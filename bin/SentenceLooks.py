@@ -415,6 +415,7 @@ class Looks:
         self._prefix_checkpoints = None
         self._final_receipts = None
         self._round_log_ref = None
+        self._node_rows_cache = None
 
     @property
     def fields(self):
@@ -1154,6 +1155,7 @@ class Looks:
         model, state = self.model, self.walk
         self._walk_state = None
         self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
+        self._node_rows_cache = None
         owner = model._concept_owner()
         opened = model._sentence_open_fields[self.sid]
         bank = model.perceptualSpace.set_sentence_bank(model.perceptualSpace.sentence_bank(self.sid))
@@ -1294,11 +1296,26 @@ class Looks:
         # The history moves with the vine's entries, the newest first.
         previous = UnaryHistory.last(grammar[2][1][22][:, 0])
         needs = language.needs(held_stack, words_left.long(), previous_unary=previous)
-        columns = torch.cat((language._compose_binary_availability, language._compose_unary_availability))
+        bin_av = language._compose_binary_availability
+        un_av = language._compose_unary_availability
+        if torch.compiler.is_compiling():
+            columns = torch.cat((bin_av, un_av)).to(needs.device)
+        else:
+            col_key = (
+                id(bin_av), getattr(bin_av, '_version', None),
+                id(un_av), getattr(un_av, '_version', None),
+                needs.device,
+            )
+            cached = language.__dict__.get('_compose_avail_dev_cache')
+            if cached is not None and cached[0] == col_key:
+                columns = cached[3]
+            else:
+                columns = torch.cat((bin_av, un_av)).to(needs.device)
+                language.__dict__['_compose_avail_dev_cache'] = (col_key, bin_av, un_av, columns)
         column = rounds_turn.expand(len(rows))
         with torch.no_grad():
             could = self._rules_open(rows, ~words_left, word_at, column, (limit - column).expand(len(rows)), *grammar)
-        rules = needs.index_select(-1, columns.to(needs.device)) & could[:, :-1] & rows[:, None]
+        rules = needs.index_select(-1, columns) & could[:, :-1] & rows[:, None]
         return rules, could[:, -1] & ~words_left
 
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer):
@@ -1318,7 +1335,25 @@ class Looks:
         language = getattr(self.model, 'languageSpace', None)
         if held_stack is not None and language is not None and getattr(chooser, '_menu_seats', None) is not None:
             from TreeRead import node_rows
-            prefix = node_rows(language, held_stack)
+            if torch.compiler.is_compiling():
+                prefix = node_rows(language, held_stack)
+            else:
+                val_args = getattr(getattr(language, 'parts_of_speech', None), '_value_arguments', None)
+                key = (
+                    id(language),
+                    id(held_stack[0]), held_stack[0]._version,
+                    id(held_stack[STMChunks.CHILDREN]), held_stack[STMChunks.CHILDREN]._version,
+                    id(held_stack[STMChunks.OPERATOR]), held_stack[STMChunks.OPERATOR]._version,
+                    id(held_stack[STMChunks.STACK]), held_stack[STMChunks.STACK]._version,
+                    id(held_stack[STMChunks.DEPTH]), held_stack[STMChunks.DEPTH]._version,
+                    id(val_args), None if val_args is None else getattr(val_args, '_version', None),
+                )
+                cached = self._node_rows_cache
+                if cached is not None and cached[0] == key:
+                    prefix = cached[3]
+                else:
+                    prefix = node_rows(language, held_stack)
+                    self._node_rows_cache = (key, held_stack, val_args, prefix)
         rules = done_open = None
         if self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
@@ -1587,6 +1622,7 @@ class Looks:
         if s is not None and self._look_inputs.observed is not None:
             Looks._commit(s.owner, self.final)
         self.done_field = None
+        self._node_rows_cache = None
         if s is not None and self._stack is not None:
             self._held = STMChunks.held_percepts(self._stack())
         return self.walk.reading()

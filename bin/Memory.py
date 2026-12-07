@@ -240,7 +240,7 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
-    def prefix(state, *, right_first=None):
+    def prefix(state, *, right_first=None, parent=None):
         """Each row's nodes read in prefix order, ``[B, C]`` (``-1`` after
         them): every vine entry's subtree from the head to the end, each
         operator's node before its left and its right. An optional per-node
@@ -253,8 +253,9 @@ class STMChunks:
         children, stack, depth = state[STMChunks.CHILDREN], state[STMChunks.STACK], state[STMChunks.DEPTH]
         B, C = stack.shape
         rounds = max(1, C.bit_length())
-        held = STMChunks.held(state)
-        parent = STMChunks.parents(state)
+        if parent is None:
+            parent = STMChunks.parents(state)
+        held = (stack >= 0) | (parent >= 0)
         left, right = children[..., 0], children[..., 1]
         if right_first is not None:
             # A pending operator may have only one child. Visit whichever

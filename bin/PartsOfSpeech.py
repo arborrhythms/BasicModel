@@ -136,7 +136,18 @@ class PartsOfSpeech(nn.Module):
             return values.new_zeros(*values.shape[:-1], len(self.arguments))
         direction = torch.nn.functional.normalize(
             values[..., self._value_start:self._value_start+self._value_width], dim=-1)
-        return meet_ratios(direction[..., None, :], self._value_arguments.to(values))[0]
+        args = self._value_arguments
+        if torch.compiler.is_compiling():
+            args_dev = args.to(values)
+        else:
+            key = (id(args), getattr(args, '_version', None), values.device, values.dtype)
+            cached = self.__dict__.get('_value_arguments_dev_cache')
+            if cached is not None and cached[0] == key:
+                args_dev = cached[2]
+            else:
+                args_dev = args.to(values)
+                self.__dict__['_value_arguments_dev_cache'] = (key, args, args_dev)
+        return meet_ratios(direction[..., None, :], args_dev)[0]
 
     @property
     def owner(self):

@@ -12311,12 +12311,34 @@ class LanguageSpace(nn.Module):
         the vine."""
         excluded = None
         operations = getattr(self.language_layer, 'operation_layer', None)
+        compiling = torch.compiler.is_compiling()
         if previous_unary is not None and operations is not None and operations.r_apply:
             inverse = operations._unary_inverse_pairs[previous_unary.clamp_min(0)] & (previous_unary >= 0)[:, None]
-            columns = F.one_hot(self._unary_menu_columns, len(self.rule_names)).to(inverse.device)
+            unary_cols = self._unary_menu_columns
+            if compiling:
+                columns = F.one_hot(unary_cols, len(self.rule_names)).to(inverse.device)
+            else:
+                oh_key = (id(unary_cols), getattr(unary_cols, '_version', None), len(self.rule_names), inverse.device)
+                oh_cached = self.__dict__.get('_unary_menu_onehot_cache')
+                if oh_cached is not None and oh_cached[0] == oh_key:
+                    columns = oh_cached[2]
+                else:
+                    columns = F.one_hot(unary_cols, len(self.rule_names)).to(inverse.device)
+                    self.__dict__['_unary_menu_onehot_cache'] = (oh_key, unary_cols, columns)
             excluded = (inverse.long() @ columns.long()) > 0
         needs = operator_needs(self._operator_needs, state, words_left, pending=pending, excluded=excluded, motor=motor)
-        return needs & self.rule_available.to(needs.device)
+        avail = self.rule_available
+        if compiling:
+            avail_dev = avail.to(needs.device)
+        else:
+            av_key = (id(avail), getattr(avail, '_version', None), needs.device)
+            av_cached = self.__dict__.get('_rule_available_dev_cache')
+            if av_cached is not None and av_cached[0] == av_key:
+                avail_dev = av_cached[2]
+            else:
+                avail_dev = avail.to(needs.device)
+                self.__dict__['_rule_available_dev_cache'] = (av_key, avail, avail_dev)
+        return needs & avail_dev
 
     def operator_concept(self, kind, local):
         """``[B]``: the concept of the compose rule taken, by its kind (1
@@ -12659,6 +12681,41 @@ class LanguageSpace(nn.Module):
         ones), which the loop's round offers, and last whether it could
         stop."""
         from Memory import STMChunks
+        if legality and not torch.compiler.is_compiling():
+            layer = self.language_layer.operation_layer
+            state_tensors = tuple(t for i, t in enumerate(state)
+                                  if (len(state) <= STMChunks.READ or i != STMChunks.READ) and torch.is_tensor(t))
+            state_sig = tuple((id(t), getattr(t, '_version', None)) for t in state_tensors)
+            raw_bank = self._reference_bank if reference_scope is not None else None
+            _present_fn = getattr(self._symbol_space.conceptualSpace._model, 'present_code', None)
+            present_code = _present_fn() if callable(_present_fn) else None
+            bank_sig = (None if raw_bank is None else (
+                id(raw_bank), id(raw_bank.values), getattr(raw_bank.values, '_version', None),
+                id(raw_bank.query), getattr(raw_bank.query, '_version', None),
+            ))
+            binds = (any(getattr(rule, 'method_name', None) == 'bind' for rule in self._compose_binary_rules)
+                     if reference_scope is not None else False)
+            prep_key = (
+                state_sig,
+                id(reference_scope), None if reference_scope is None else getattr(reference_scope, '_version', None),
+                id(previous_unary), None if previous_unary is None else getattr(previous_unary, '_version', None),
+                id(present_code), None if present_code is None else getattr(present_code, '_version', None),
+                bank_sig,
+                binds,
+            )
+            cached = self.__dict__.get('_legality_prep_cache')
+            if cached is not None and cached[0] == prep_key:
+                window, window_depth, depth, references, prev_unary_g, swap_ready = cached[2]
+                B = window.shape[0]
+                limit = slots if torch.is_tensor(slots) and slots.device == window.device else torch.as_tensor(slots, device=window.device)
+                stop_slots = torch.where(depth <= limit, window.shape[1], 0)
+                out = layer.rule_legality(
+                    window, depth=window_depth, slots=stop_slots,
+                    allowance=slots if allowance is None else allowance,
+                    rounds_left=rounds_left, load_depth=depth, closing=closing,
+                    reference_data=references, previous_unary=prev_unary_g, swap_ready=swap_ready)
+                gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
+                return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         original = state
         # The source band is retained in STM. Grammar reads its age in this
         # presentation, so shifting the whole clock cannot choose a rule.
@@ -12672,7 +12729,7 @@ class LanguageSpace(nn.Module):
         window_depth = depth.clamp(0, n)
         source = (window_depth[:, None] - 1 - torch.arange(n, device=buffer.device)[None, :]).clamp_min(0)
         window_live = torch.arange(n, device=buffer.device)[None] < window_depth[:, None]
-        window_active = window_live & row_gate.reshape(B, 1)
+        window_active = window_live if legality else (window_live & row_gate.reshape(B, 1))
         from ReferenceContext import OrderReference
         from ChunkJournal import TIMELINE
         window_timelines = (torch.zeros_like(source, dtype=torch.bool) if reference_scope is None or reference_scope.shape[-1] <= TIMELINE
@@ -12691,7 +12748,7 @@ class LanguageSpace(nn.Module):
             magnitudes = torch.where(state[4] >= 0, state[5].abs(), buffer.ne(0).any(-1).to(buffer))
             window_activations = magnitudes.gather(1, source)
         # STOP tests the whole sentence/STM depth, not the two-slot window.
-        limit = torch.as_tensor(slots, device=buffer.device)
+        limit = slots if torch.is_tensor(slots) and slots.device == buffer.device else torch.as_tensor(slots, device=buffer.device)
         stop_slots = torch.where(depth <= limit, n, 0)
         # A STOP departure cannot improve already exact leaf read-back. This
         # uses the same primed bank as reconstruction and the leaves' source
@@ -12778,7 +12835,15 @@ class LanguageSpace(nn.Module):
                                           active=window_active)
         if legality:
             layer = self.language_layer.operation_layer
-            return layer.rule_legality(
+            prev_unary_g = None if previous_unary is None else previous_unary.gather(1, source)
+            swap_ready = (STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+            if not torch.compiler.is_compiling():
+                self.__dict__['_legality_prep_cache'] = (
+                    prep_key,
+                    (state_tensors, reference_scope, previous_unary, raw_bank, present_code),
+                    (window, window_depth, depth, references, prev_unary_g, swap_ready),
+                )
+            out = layer.rule_legality(
                 window,
                 depth=window_depth,
                 slots=stop_slots,
@@ -12787,8 +12852,10 @@ class LanguageSpace(nn.Module):
                 load_depth=depth,
                 closing=closing,
                 reference_data=references,
-                previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
-                swap_ready=(STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1))
+                previous_unary=prev_unary_g,
+                swap_ready=swap_ready)
+            gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
+            return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         structural_context = self._structural_context(phase='compose', input_stream=buffer)
         if structural_context is not None and case_state is not None:
             from dataclasses import replace

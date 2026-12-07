@@ -115,20 +115,33 @@ def read_identity(state, identities, timelines):
 
 def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=None):
     """Reserve a free pool id in this fork's chunks/journal, never in MTM."""
-    used = (state[chunks.IDENTITY][..., None] == free_ids).any(1)
-    # A journal can refer to an evicted introduction, so its id cannot be
-    # reused within the same open reading. All six integer event fields are
-    # checked; false conflicts with predicate symbols only withhold a seat.
-    used |= (records[..., 2:8, None] == free_ids).any(1).any(1)
-    used |= (records[:, :, (12,24), None] == free_ids).any(1).any(1)
-    available = (free_ids >= 0) & ~used
+    ids = state[chunks.IDENTITY]
+    B = ids.shape[0]
+    free_2d = free_ids if free_ids.ndim == 2 else free_ids.unsqueeze(0).expand(B, -1)
+    if free_2d.shape[1] == 0:
+        used = torch.zeros_like(free_2d, dtype=torch.bool)
+    else:
+        # A journal can refer to an evicted introduction, so its id cannot be
+        # reused within the same open reading. All six integer event fields are
+        # checked; false conflicts with predicate symbols only withhold a seat.
+        all_used = torch.cat(
+            (ids, records[..., 2:8].flatten(1), records[..., 12], records[..., 24]),
+            dim=1,
+        )
+        if all_used.shape[1] == 0:
+            used = torch.zeros_like(free_2d, dtype=torch.bool)
+        else:
+            sorted_used, _ = all_used.to(free_2d.dtype).sort(dim=-1)
+            pos = torch.searchsorted(sorted_used, free_2d.contiguous()).clamp_max(sorted_used.shape[1] - 1)
+            used = sorted_used.gather(1, pos) == free_2d
+    available = (free_2d >= 0) & ~used
     index = available.long().argmax(-1)
-    candidate = free_ids.expand(used.shape[0],-1).gather(1,index[:,None])[:,0]
+    candidate = free_2d.gather(1, index[:, None])[:, 0]
     fallback = torch.full_like(candidate,-1)
     if trial_base is not None:
         # One maximum over provenance replaces a quadratic candidate matrix
         # for journal-local names. Pool candidates remain bounded by mtmCapacity.
-        latest = torch.maximum(state[chunks.IDENTITY].amax(-1),
+        latest = torch.maximum(ids.amax(-1),
             records[:,:,(2,3,4,6,12,24)].flatten(1).amax(-1))
         fallback = (latest+1).clamp_min(trial_base)
         fallback = torch.where(fallback < trial_limit,fallback,-1)

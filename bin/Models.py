@@ -22667,6 +22667,7 @@ class BasicModel(BaseModel):
                 self._attention_meters = sentence_meters
                 self._sentence_pullback = None
                 self._compose_fork = self._compose_forced_slots = None
+                self.languageSpace.__dict__.pop('_legality_prep_cache', None)
                 if reducer is not None:
                     reducer._expectation_prime = None
                     reducer._symbol_expectation_read = None
@@ -23410,27 +23411,12 @@ class BasicModel(BaseModel):
             (symbolic_event, symbolic_orders, row, activation,
              object_row, object_order, object_atom, row_gate, commit,
              routing, routing_valid, leaf_evidence) = cs_sym_payload[:12]
-            word_idea = symbolic_event[:, 0, :]
-            word_atoms = getattr(isp, '_ar_word_concept_atoms', None)
-            if torch.is_tensor(word_atoms):
-                # The read is signed; a stored word carries its unsigned
-                # form presence and the payload's two independent lanes.
-                word_idea = interpretation.activate(
-                    _gather_word(word_atoms, index).reshape(B, concept_dim),
-                    activation.reshape(B), evidence=leaf_evidence)
-                when_start = self.symbolSpace.ltm_store.when_start
-                if when_start is not None:
-                    band_start = max(0, when_start - WHERE_WIRES)
-                    word_idea[:, band_start:when_start + 4] = (
-                        symbolic_event[:, 0, band_start:when_start + 4])
             fork = fork_context
             if fork is None and sentence_transactions:
                 fork = getattr(self, '_compose_fork', None)
             if fork is not None and fork.explore:
                 row_gate = row_gate & fork.joined[:, None]
                 commit = commit & fork.joined[:, None]
-            if torch.is_tensor(grammar_leaf_mask) and not sentence_transactions:
-                commit = commit & _gather_word(grammar_leaf_mask, index).reshape_as(commit)
             if legal and not deposit:
                 from Memory import STMChunks
                 rows_in = row_gate.reshape(B)
@@ -23454,6 +23440,21 @@ class BasicModel(BaseModel):
                     reference_scope=clause_state if sentence_transactions else None,
                     previous_unary=current_cs_lang[22],
                     policy_grad=False, symbol_read=None, legality=True)
+            word_idea = symbolic_event[:, 0, :]
+            word_atoms = getattr(isp, '_ar_word_concept_atoms', None)
+            if torch.is_tensor(word_atoms):
+                # The read is signed; a stored word carries its unsigned
+                # form presence and the payload's two independent lanes.
+                word_idea = interpretation.activate(
+                    _gather_word(word_atoms, index).reshape(B, concept_dim),
+                    activation.reshape(B), evidence=leaf_evidence)
+                when_start = self.symbolSpace.ltm_store.when_start
+                if when_start is not None:
+                    band_start = max(0, when_start - WHERE_WIRES)
+                    word_idea[:, band_start:when_start + 4] = (
+                        symbolic_event[:, 0, band_start:when_start + 4])
+            if torch.is_tensor(grammar_leaf_mask) and not sentence_transactions:
+                commit = commit & _gather_word(grammar_leaf_mask, index).reshape_as(commit)
 
             # With every node of the tree held the word is dropped: it is not
             # placed, and nothing of it is written.
