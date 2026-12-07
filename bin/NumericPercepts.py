@@ -75,7 +75,8 @@ class NumericPercepts:
         nominate(owner, things, 'thing')
         nominated = sorted(basic.promoted_rows)
         bank = replace(bank, rows=tuple(nominated), codes=basic.bank_codes(nominated).to(values.device))
-        presence = basic.read_values(bank)
+        self.model.perceptualSpace.set_sentence_bank(bank)
+        presence = basic.read_bank(bank).values
         if self.model.training:
             # The places' concepts read together at the bracket recur, and
             # their conjunction is nominated.

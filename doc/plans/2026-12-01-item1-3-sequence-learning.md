@@ -165,3 +165,21 @@ Consolidation and forgetting (Alec, 2026-12-01): "If consolidation is
 training cognition with LTM, it is 1.3 (Which we will probably split a/b so
 two LLMs can run it). Simple forgetting can go with LTM architecture in
 1.3". Both were unscheduled in [FutureWork](../FutureWork.md#2-forgetting-and-consolidation).
+
+## Replay and rollout contract
+
+At sentence close, `LTM0.keep_transitions` joins consecutive M0 occurrences of the same
+stream with directed M1 relations. A stream reset ends the chain. Replay samples surviving
+relations by stable row name. Physical neighbors alone supply no target. A retained preceding
+occurrence supplies one step of history where available.
+
+The expectation loss trains both lanes of the next symbol field. Several target symbols can
+be active on the same tick. At rollout, the first cue initializes the field and each predicted
+field becomes the next input. The stored sequence and its targets are unnecessary during
+rollout. [Replay, branch and simultaneous-output tests](../../test/test_item13_sequence_learning.py)
+
+Sequence replay currently runs in the model's expectation loss. Item 1.35 owns the shared
+consolidation pass that will drive candidate admission. The cutover must retain the statement
+as durable evidence, demonstrate that replay alone establishes the naming or kind relation,
+and allow a full row to extend during consolidation. Until that pass exists, `Interpret.define`,
+`ConceptIndex.index_part_row`, and `ConceptStore.state` still have statement-time effects.

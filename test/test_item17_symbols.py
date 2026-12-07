@@ -475,7 +475,7 @@ def test_a_concept_row_is_the_concepts_alone_and_the_symbol_has_a_distinct_addre
     assert keys and all(isinstance(key, tuple) and key[0] in ('concept', store.LADDER, store.TIED)
                         for key in keys)
     assert not hasattr(owner, '_csw_row_of') and not hasattr(owner, '_csw_rows_of')
-    assert model.where_registry.slices['symbols'] != model.where_registry.slices['concepts']
+    assert 'symbols' in model.where_registry.slices and 'concepts' not in model.where_registry.slices
 
 
 def test_the_concept_a_row_brought_is_recorded_at_its_nomination(lesson_at_start):

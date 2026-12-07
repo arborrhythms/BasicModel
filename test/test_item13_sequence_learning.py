@@ -116,3 +116,32 @@ def test_two_recalled_sequences_choose_different_exits_from_the_same_symbol():
     expected[:, 0, 1, 0] = 1.
     expected[0, 1, 3, 0] = expected[1, 1, 4, 0] = 1.
     torch.testing.assert_close(forecast, expected, atol=.15, rtol=0)
+
+
+@torch.random.fork_rng(devices=[])
+def test_consecutive_ltm_openings_teach_simultaneous_successors_after_reset():
+    torch.manual_seed(27)
+    width = WHERE_WIRES + WHEN_WIRES + 4
+    keys = torch.eye(width)[:3]
+    store, symbols = native_store(width, 4, points=keys, percept_width=width, episodic_concepts=2)
+    predictor = SymbolExpectation(3, 4, width, hidden_dim=12)
+    predictor.set_symbol_bank(keys, identities=torch.tensor(symbols))
+    before = store.row_names[:len(store)].clone()
+    store.append_idea(keys[0], trust=1., referent=('sym', symbols[0]))
+    store.keep_transitions(0, before)
+    before = store.row_names[:len(store)].clone()
+    store.append_idea(keys[1], trust=1., referent=('sym', symbols[1]),
+                      entry=(torch.tensor(symbols[1:]), torch.tensor([1., -.8])))
+    store.keep_transitions(0, before)
+    store.end_transitions(0)
+    optimizer = torch.optim.Adam(predictor.parameters(), lr=.02)
+    for _ in range(120):
+        optimizer.zero_grad()
+        replay_transitions(predictor, store, 1).backward()
+        optimizer.step()
+    seed = keys.new_zeros(1, 3, 2)
+    seed[0, 0, 0] = 1.
+    with torch.no_grad():
+        forecast = predictor.predict_sequence(seed, 1)
+    torch.testing.assert_close(forecast[0, 0], torch.tensor([[0., 0.], [1., 0.], [0., .8]]),
+                               rtol=0, atol=.12)

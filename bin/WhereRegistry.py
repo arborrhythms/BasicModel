@@ -41,6 +41,11 @@ class WhereRegistry:
                       else (end,) + (0,) * (WHERE_AXES - 1))
             if len(origin) != WHERE_AXES or min(origin) < 0:
                 raise ValueError('a box has a place of whole numbers for its origin')
+            # An explicit start preserves previously serialized occurrence intervals.
+            if len(entry) > 3:
+                if int(entry[3]) < end:
+                    raise ValueError('where address ranges must be ordered and disjoint')
+                end = int(entry[3])
             slices[name] = (end, end + capacity)
             boxes[name] = (origin, shape)
             end += capacity
@@ -134,7 +139,9 @@ class WhereRegistry:
         from util import TheDevice
         with torch.inference_mode(False), torch.no_grad():
             addresses = torch.arange(max(1, self.capacity), dtype=torch.long)
-            grid = self.encoding.encode_place(self.place(addresses).clamp_min(0)).float()
+            places = self.place(addresses)
+            grid = self.encoding.encode_place(places.clamp_min(0)).float()
+            grid.masked_fill_((places[:, :1] < 0), 0.)
             return torch.nn.Parameter(grid.to(TheDevice.get()), requires_grad=True)
 
     def band(self, addresses):
@@ -159,7 +166,7 @@ class WhereRegistry:
 
     def __deepcopy__(self, memo):
         from copy import deepcopy
-        copied = type(self)((name, self.boxes[name][1], self.boxes[name][0])
+        copied = type(self)((name, self.boxes[name][1], self.boxes[name][0], self.slices[name][0])
                             for name in self.slices)
         memo[id(self)] = copied
         copied.encoding = deepcopy(self.encoding, memo)
@@ -225,7 +232,7 @@ def install_where_registry(model):
 
     conceptual = max(int(space.stm.nodes) for space in model.conceptualSpaces)
     own, z = [], 1
-    for name, n in (('parts', capacity(parts)), ('wholes', capacity(whole)), ('conceptual', conceptual)):
+    for name, n in (('parts', capacity(parts)), ('wholes', capacity(whole))):
         shape, origin = line_on_z(n, z)
         own.append((name, shape, origin))
         z += max(0, n)
@@ -238,19 +245,25 @@ def install_where_registry(model):
     # A scene's box, where the model declares one, comes after every other
     # range, so its addresses follow theirs; it lies with the other
     # intensities, beyond them on y.
+    # Leave the former STM-slot and concept-row intervals unassigned. Old
+    # scene occurrences and subjective symbol codes retain their coordinates.
+    from math import prod
+    first = sum(prod(extent if isinstance(extent, tuple) else (extent,))
+                for _, extent, _ in ranges) + conceptual
     if model.inputSpace.scene_shape:
-        ranges.append(('scene', model.inputSpace.scene_shape, (1, y, 1)))
-    # Append the internal stores after the existing address ranges so a
-    # scene keeps its addresses. These are physical rows on the subjective
-    # axis. An occurrence still carries the place of the percept it read.
+        shape = tuple(model.inputSpace.scene_shape)
+        ranges.append(('scene', shape, (1, y, 1), first))
+        first += prod(shape)
+    count = model._concept_owner().nVectors
+    shape, origin = line_on_z(count, z + conceptual + count)
+    ranges.append(('symbols', shape, origin, first + count))
+    registry = WhereRegistry(ranges)
+    # Old episodes also carry encoded places. Keep the original periods even
+    # though MTM and LTM no longer consume rows in the spatial grid.
     owner = model._concept_owner()
     durable = model.symbolSpace.ltm_store
-    for name, count in (('concepts', owner.nVectors), ('symbols', owner.nVectors),
-                        ('mtm', owner.mtm.capacity), ('ltm', durable.capacity if durable is not None else 0)):
-        shape, origin = line_on_z(count, z)
-        ranges.append((name, shape, origin))
-        z += count
-    registry = WhereRegistry(ranges)
+    registry.encoding.set_capacity(registry.capacity + owner.mtm.capacity +
+                                   (durable.capacity if durable is not None else 0))
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]
     whole.where_offset = registry.slices['wholes'][0]

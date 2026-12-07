@@ -36,16 +36,16 @@ def test_modal_lesson_holds_out_predicates_and_preserves_scope():
 
 
 def test_free_personality_observation_restores_model_and_records_available_costs(tmp_path, monkeypatch):
-    from AgeChart import Question
-    from educate import personality_observations
+    from educate import ComparisonQuestion, personality_observations
     model = model_for(tmp_path, monkeypatch)
     model._tensor_peer_while_eager = True
     try:
         store = model.symbolSpace.ltm_store
         count = len(store)
-        groups = personality_observations(model, {'speech': [Question('Hi', None)]})
+        groups = personality_observations(model, {'speech': [ComparisonQuestion('Hi', None, probes=('unseen',))]})
         result, = groups['speech']
         assert isinstance(result['returned'], str) and 'expected' not in result
+        assert result['concept_evidence'] == {'unseen': {}}
         assert 'clause_evidence' in result and len(store) == count
     finally:
         model.End()
@@ -61,5 +61,38 @@ def test_character_property_admission_starts_from_ignoto_and_retains_other_bytes
         assert basis.observed.nonzero().tolist() == [[0, 65], [0, 90]]
         assert whole.member_cut.admitted.nonzero().flatten().tolist() == [65, 90]
         assert not basis.observed[1:].any()
+    finally:
+        model.End()
+
+
+def test_matched_math_hypotheses_keep_probes_and_expected_answers_separate():
+    from educate import personality_questions
+    groups = personality_questions()
+    assert all(case.probes for cases in groups.values() for case in cases)
+    contradiction = groups['reasoning from contradiction']
+    assert len({q.text for q in contradiction}) == 1
+    assert {q.answer for q in contradiction} == {'two', 'three'}
+    felt = groups['negative balance and positive feeling']
+    assert {q.answer for q in felt if 'balance' in q.text} == {'negative two'}
+    assert {q.answer for q in felt if 'worry' in q.text} == {'strong', 'mild'}
+
+
+def test_basho_returns_an_order_zero_field_from_public_answer(tmp_path, monkeypatch, eager_reading):
+    from SentenceField import inventory
+    from What import What
+    model = model_for(tmp_path, monkeypatch, architecture_overrides={'personality': 'Basho'})
+    try:
+        model._tensor_peer_while_eager = True
+        understood = model.understand(model.inputSpace.prepInput(['Hi']))
+        answer = model.resolveAnswer(understood, What.inference(0))
+        result = model.reverseOutput(understood, answer)
+        assert any(step.get('operation') == 'output:single' for step in result.trace)
+        field = result.answer_field
+        owner = model._concept_owner()
+        rows = inventory(owner, field)
+        higher = rows >= owner._order_caps()[0]
+        if rows.ndim == 1:
+            higher = higher[:, None].expand(-1, field.evidence.shape[1])
+        assert not field.evidence[higher].any()
     finally:
         model.End()

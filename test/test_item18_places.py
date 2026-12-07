@@ -105,3 +105,27 @@ def test_level_percepts_have_native_bounds_and_distinct_places():
             basic.value_whole(felt))))
         torch.testing.assert_close(basic.felt([percept])[0], felt.to(basic.value_codes))
     assert basic.width == model.perceptualSpace.nWhat
+
+
+def test_numeric_opening_is_available_to_the_ordinary_fixation_reader():
+    from recon_bench import _build_model
+    model, *_ = _build_model('data/MM_xor.xml')
+    try:
+        owner = model._concept_owner()
+        sample = torch.tensor([[[.25], [.75]]])
+        for _ in range(owner.concept_mint_count):
+            model.forward(sample)
+        bank = model.perceptualSpace.sentence_bank()
+        assert bank is not None
+        for index in (0, 1, -1):
+            from SentenceLooks import perceive
+            perceive(model, bank.activity, bank, fixation=torch.tensor([index]))
+            field = owner._percept_field
+            if index >= 0:
+                torch.testing.assert_close(field.where[:, 0], bank.span[:, index])
+                assert field.values.any()
+                assert field.when[0, 0, 0] == bank.time[0, index]
+            else:
+                assert not field.values.any() and (field.where == -1).all()
+    finally:
+        model.End()

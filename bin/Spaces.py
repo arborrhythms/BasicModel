@@ -12695,17 +12695,6 @@ class ConceptualSpace(Space):
         from MemoryLink import link
         return link(self, occurrence, candidates, value=value, where=where, when=when, stream=stream)
 
-    @property
-    def where(self):
-        """Sinusoidal indices of the live eight-space, independent of its ideas.
-
-        The shared registry gives these slots their own range beside the
-        codebooks. Slot coordinates are derived from the model's one ladder,
-        so content changes, batch changes and reset cannot relabel them.
-        """
-        slots = torch.arange(self.stm.nodes, device=self.stm._buffer.device)
-        return self.where_registry.encode('conceptual', slots)
-
     def __init__(self, inputShape, spaceShape, outputShape,
                  stage_idx=None, is_last=False,
                  shared_similarity_codebook=None,

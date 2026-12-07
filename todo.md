@@ -16,6 +16,13 @@
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
 `main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
 
+- **Item 1.7 symbol certificates on main at `6f2c89ee0`.** In `test_item17_symbols.py`,
+  `test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step_back`
+  also matches two scratch allocations in `Layers.py`. The operator class in
+  `test_cert_c_an_operator_class_reads_its_arguments_through_symbols` has no stated entries.
+  The two expected sentence outputs in `test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_apart`
+  were absent on the baseline and present on a subsequent run.
+
 - **Swap of the root node.** Reconstruction after a `swap` of the root fails: a value outside the
   cube reaches the inner surface inverse. `ParseForest`'s operands show the swapped tree while the
   node values are not recomputed. `test_item55_mechanisms.py::test_surface_inverses` takes one swap
@@ -632,19 +639,18 @@ Standing rules:
      on X. STM is illumination of that space, so does not need a seperate representation.
      Memories are content addressible (MTM is a cache for LTM) and LTM is .when addressible
      also, so I think neither need an explicit .where , let me know if that breaks any
-     queries." Checked against `bin/WhereRegistry.py`: text is on x and the parts, the wholes
-     and the symbols are on z already. To remove: the ranges `mtm` and `ltm`, which no code and
-     no test reads; the range `concepts`, read by one test (`test_item17_symbols.py:478`); and
-     the range `conceptual` of the STM slots, read by `ConceptualSpace.where`
-     (`bin/Spaces.py`) and `test/test_coordinate_registry.py`. No query breaks: `query` matches
-     the `.where` and `.when` of what an episode holds, which each record keeps, and an STM
-     leaf is found by the `.where` of the word it holds (`STMChunks.locate`).
+     queries."
+     Text occupies positive x, internal percept and symbol rows positive z, and intensities
+     their own boxes. An STM node uses its occurrence's place. MTM and LTM are queried by
+     their content and retained occurrence coordinates. The retired intervals stay unassigned
+     so previously stored scene addresses and symbol codes remain valid.
      **Verified on the integrated model:** words and scene pixels share an occurrence bank
      and a fixation aperture. A word and a pixel each return their own interval and clock
      tick; a missing fixation returns no evidence. A focused look applies bounded salience
      once. Its word choices are restricted to eligible words while its spatially weighted
-     concept field retains other observed readings, including pixels. The independent
-     numeric stem and its opening remain separate.
+     concept field retains other observed readings, including pixels. The numeric opening publishes its occurrences on the same perceptual space.
+     Numeric tensors and scene pixels use the same value Pi and fixation aperture. The
+     numeric decoder still uses the opening sums for exact inverse reconstruction.
    - **The entry below is item 1.35's too**, for the same reason; the value put back at a place
      of an image stays here.
    - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
@@ -707,8 +713,8 @@ Standing rules:
      keep moving after a division (built in `MemberCut`).
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
-     to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
-     the grammar, which this item's operators work on. To build: Erasmus with For and Against exchanged on a contrary read and the two sums
+     to each hypothesis"). Implemented through `architecture.personality`. Each is a setting of the Not, of the orders, or of
+     the grammar, which this item's operators work on. Erasmus uses For and Against exchanged on a contrary read and the two sums
      retained independently at every order, alongside Basic with For minus Against; Animus as order zero alone;
      Basho as a grammar whose sentences reduce to order zero; one way to select a personality, in
      place of the Shamatha Speech switch.
@@ -720,6 +726,9 @@ Standing rules:
      unkind speech scored by a judge outside the model as the scale on the Not is lowered. What is
      read of each model: its answer, its reconstruction error, and whether the concepts asked
      about stand at neither, for or against. Item 1.1 takes these sets into the corpus proper.
+     The final-transfer runner reads the common held-out comparison set. The paired
+     contradiction cases reverse the excluded number. The feeling cases hold debt constant
+     and vary reported intensity. Each named probe reports its two evidence lanes per reading.
      Also (Alec, 2026-11-30): "questions about negative numbers, which may be imaginary for
      low-order minds", and "the correlation of negative numbers with feelings (also strictly
      positive)": whether a number below nothing is held by way of a feeling, which is itself
@@ -734,6 +743,9 @@ Standing rules:
      that should persist; reverse the roles of a transitive example and recover the operands; then
      two candidate verbs on one noun, composed apart against two selections from one shared
      activation, timed at the same batch width to the same held-out accuracy.
+     Verified by the held-out unicorn, role-reversal, and same-width timing experiments in
+     `test_item13_extend_prototype.py`. The written-command regression separately tests the
+     learned predictor with a noun–verb pairing omitted from its demonstrations.
    - Sequence learning over LTM (Alec, 2026-12-01: "this is 1.3 as a part of sequence
      learning"; his words in
      [the sequence-learning plan](doc/plans/2026-12-01-item1-3-sequence-learning.md)):
@@ -747,7 +759,8 @@ Standing rules:
      `SentenceLooks.where_match`. Consolidation, as the training of cognition from LTM, and
      simple forgetting were this item's too; the consolidation pass, the replay of relations and
      forgetting are now item 1.35's (Alec, 2026-12-07), and this item keeps the sequences, run
-     through that pass. To specify.
+     through that pass. The replay and rollout contract, with tests and the admission
+     dependency, is in the sequence-learning plan.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
    item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on
