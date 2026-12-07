@@ -2585,9 +2585,10 @@ class BasicPercepts(nn.Module):
         bracket = torch.stack((places[:, 0, 0], places[:, -1, 1]), -1)
         where = torch.cat((places, bracket[:, None]), 1)
         activity = real.to(what)
+        when = torch.full_like(where, int(time.amax()) if time.numel() else 0)
         return PerceptBank((), what.new_zeros(0, self.width), span, token, time, table, activity,
-                           where, torch.full_like(where, int(time.amax()) if time.numel() else 0),
-                           self.width, self.identity_width, None, registry,
+                           where, when, self.width, self.identity_width,
+                           when_encoding.encode(when[..., 0]).to(what), registry,
                            values=values.to(self.value_codes) * real)
 
     def aperture(self, run):

@@ -230,8 +230,8 @@ def open_request(model, like):
     owner = model._concept_owner()
     read = getattr(model, 'request_read', None)
     V = int(owner.nVectors) if read is None else read.rows
-    from BasicPercepts import WHERE_WIRES
-    place = 0 if read is None else 2 * WHERE_WIRES
+    from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+    place = 0 if read is None else 2 * WHERE_WIRES + WHEN_WIRES
     request = torch.zeros(V + place, len(like), 2, device=like.device)
     request[:V, :, 0] = 1.
     return request
@@ -574,8 +574,8 @@ class Looks:
                                 scored=flag.new_zeros(budget, batch))
         if s.forecasts is not None:
             observations['surprise'] = score.new_zeros(budget, batch, 2)
-        from BasicPercepts import WHERE_WIRES
-        request_width = s.read.rows + (2 * WHERE_WIRES if self.supplied is None else 0)
+        from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+        request_width = s.read.rows + (2 * WHERE_WIRES + WHEN_WIRES if self.supplied is None else 0)
         # At each round: whether the row pushed and the unit it pushed
         # (``-1`` none), and its look's request and scores.
         decisions = dict(pushed=flag.new_zeros(budget, batch), word=ids.new_full((budget, batch), -1),
@@ -720,7 +720,7 @@ class Looks:
             before_look = inputs
             _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
                                                  dict(pushed, pushed=pushing, word=word),
-                                                 in_place=not capturing)
+                                                 attended=buffer.percepts, in_place=not capturing)
             _, unit, fragment, percepts, activity, rows, index, prediction = result
             # A row that made no look at this round (it pushed or took a
             # rule) reads at its next look what its last look left: its
@@ -993,7 +993,7 @@ class Looks:
         if primed is not None:
             # The opening is look zero: the first look reads its trace.
             memory = primed[1]
-        if model.training and torch.is_grad_enabled() and self.supplied is None:
+        if self.supplied is None:
             from LookForecast import OccurrenceCredit
             self.look_credit = (self.prior.look_credit.fork() if self.prior is not None and self.prior.look_credit is not None
                                 else OccurrenceCredit(owner, bank, choose_extent=False))
@@ -1038,9 +1038,9 @@ class Looks:
         if self._forget is not None:
             self._forget(self.present)
 
-    def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, in_place=False):
+    def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None, in_place=False):
         turn = inputs.history.occurrences.turn
-        rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled, pushed)
+        rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled, pushed, attended=attended)
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
             entry['extent'], entry['active'], entry['surprise'], choice, costs,
@@ -1124,7 +1124,7 @@ class Looks:
             **self._round_options(rounds.turn))
         return rounds, left, operator['fragment'], rows, rule, push, tree
 
-    def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed):
+    def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None):
         """The look of one round of the loop, for the rows ``scheduled``
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``pushed`` is what the
@@ -1162,7 +1162,7 @@ class Looks:
         current = current.transpose(0, 1)[:, :, None]
         previous = None if observed is None else observed.transpose(0, 1)
         anticipated = (None if self.look_credit is None else
-                       self.look_credit.forecast(request, current, previous))
+                       self.look_credit.forecast(request, current, previous, attended=attended))
         unread = live & ~state.accepted & rows[:, None]
         narrow_field = s.narrow_fn
         look_field, extent, words, looked, lit, perceived, inventory_rows = narrow_field(

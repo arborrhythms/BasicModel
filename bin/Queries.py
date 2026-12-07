@@ -968,22 +968,20 @@ class ThoughtLTMCapability:
         from Memory import IdeaRows
         if not isinstance(store, IdeaRows):
             return {'value': (), 'records_scanned': 0, 'incomplete': ('unavailable_ltm',)}
-        from EpisodicMemory import query, stm_key, held_rows
+        from EpisodicMemory import query, stm_key, held_rows, stm_address
         owner_ref = getattr(store, '_concept_owner', None)
         owner = None if owner_ref is None else owner_ref()
         scoped = tuple(dict.fromkeys((*references, *(ref for ref in description.role_refs if ref is not None))))
         occupied = description.role_mask if role_mask is None else role_mask
         found = dict(value=(), records_scanned=0, incomplete=())
-        start = max(0,len(store)-store.ltm_window)
-        if (owner is not None and store.episodic_capacity and bool(occupied.any())
-                and bool(store.episodic_values[start:len(store)].any())):
+        if owner is not None and bool(occupied.any()):
             # The key is the most recent STM, the top of its stack (rule 60),
             # whatever the request; a row STM already holds is left out.
             row = object.__getattribute__(self, '_ThoughtLTMCapability__row')
             stm = getattr(owner, 'stm', None)
             cue = stm_key(store, stm, row, work=work)
             found = query(store,cue,stream=row,max_records=max_records,work=work,references=scoped,
-                          excluded=held_rows(store, stm, row))
+                          excluded=held_rows(store, stm, row), **stm_address(stm, row))
         result = store.cued_rows(description,
             primed=object.__getattribute__(self, '_ThoughtLTMCapability__primed'),
             references=scoped,
@@ -1469,7 +1467,7 @@ class ThoughtLTMCapability:
         raise ValueError('description occurrence is unavailable within the query read limit')
 
     @_read_stream(attribute='_ThoughtLTMCapability__row')
-    def query(self, pattern, *, max_records, work, references=()):
+    def query(self, pattern, *, max_records, work, references=(), where=None, when=None):
         """Read semantic content with its scope, and recall matching episodes.
 
         A field cues episodic readings. A proposition takes the operated
@@ -1477,7 +1475,7 @@ class ThoughtLTMCapability:
         distinct. Rows share one history.
         """
         from Understanding import ConceptualField
-        from EpisodicMemory import query, stm_key, held_rows
+        from EpisodicMemory import query, stm_key, held_rows, stm_address
         store = object.__getattribute__(self, '_ThoughtLTMCapability__store')()
         stream = object.__getattribute__(self, '_ThoughtLTMCapability__row')
         owner_ref = getattr(store, '_concept_owner', None)
@@ -1486,9 +1484,12 @@ class ThoughtLTMCapability:
         held = held_rows(store, stm, stream)
         # The key is the top of STM's stack, whatever the pattern (rule 60):
         # a question when one is there, or any other idea.
+        located = where is not None or when is not None
+        address = dict(where=where, when=when) if located else stm_address(stm, stream)
         matched = query(store, stm_key(store, stm, stream, work=work), stream=stream,
-                        max_records=1, work=work, references=references, excluded=held)
-        if isinstance(pattern, ConceptualField):
+                        max_records=min(1, max_records), work=work, references=references,
+                        excluded=held, **address)
+        if located or isinstance(pattern, ConceptualField):
             found = matched
             frames = found['value']
         else:

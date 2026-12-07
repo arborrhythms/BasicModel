@@ -222,14 +222,24 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request, field=None, previous=None):
-        """The same descending content request, at the same field ``field``,
-        and native place query used to look."""
+    def forecast(self, request, field=None, previous=None, *, attended=None):
+        """Reverse the focused concept field onto the attended percept rows,
+        then locate the prediction with the look's place and time request."""
         from RequestRead import spatial_match
-        from Salience import asked_rows
+        from Salience import reverse
         rows = self.owner.nVectors
-        # A row asked below zero is forecast inactive (kept within 0 to 1).
-        what = asked_rows(self.owner, self.bank.rows, request[:rows], field, previous).transpose(0, 1)
+        # Predict the percept content before accepting the fixation. The
+        # current activated field is already charted by the forward read.
+        if field is None:
+            what = request.new_zeros(request.shape[1], len(self.bank.rows))
+        else:
+            focused = field * request[:rows, :, None, :1]
+            what = reverse(self.owner, focused, self.bank.rows, charted=True,
+                           previous=previous).amax(-1).T
+        if attended is not None:
+            ids = self.bank.row_ids
+            kept = (ids[None, :, None] == attended[:, None, :]).any(-1)
+            what = what * kept
         where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 

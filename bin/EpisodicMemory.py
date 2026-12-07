@@ -66,18 +66,50 @@ def relevance(results, present):
     return reduce(poles, operation='intersection', dim=1, mask=present)[..., 0]
 
 
-def query(store, cue, *, stream=0, max_records, work=None, references=(), excluded=()):
-    """Rank the window by per-order content, then materialize selected rows;
-    the rows ``excluded`` are left out."""
+def stm_address(stm, row):
+    """Native subjective coordinates of the held query, when available."""
+    from Memory import STMChunks
+    state = getattr(stm, 'state', None)
+    if state is None or not 0 <= row < len(state[0]):
+        return {}
+    top = int(STMChunks.at(state)[row])
+    if top < 0:
+        return {}
+    return dict(where=state[STMChunks.WHERE][row, top], when=state[STMChunks.WHEN][row, top])
+
+
+def query(store, cue, *, stream=0, max_records, work=None, references=(), excluded=(),
+          where=None, when=None):
+    """Rank retained episodes by content and native address, then read the
+    highest-scoring eligible rows under the caller's record budget."""
     from ExtendedRecall import field_forest, matches as extend_matches
     forest = field_forest(cue,stream) if isinstance(cue,ConceptualField) else cue
-    if not forest or not len(store) or not store.episodic_capacity:
+    from architecture import WHERE_WIRES
+    bands = []
+    if store.when_start is not None:
+        for wanted, start, width in ((where, store.when_start - WHERE_WIRES, WHERE_WIRES),
+                                     (when, store.when_start, 4)):
+            if wanted is not None:
+                wanted = torch.as_tensor(wanted, device=store.slots.device, dtype=store.slots.dtype)
+                if wanted.shape != (width,):
+                    raise ValueError(f'query address band requires {width} native coordinates')
+                if wanted.any():
+                    bands.append((wanted, store.slots[:len(store), start:start + width]))
+    content = bool(forest) and store.episodic_capacity > 0
+    if not len(store) or not (content or bands) or max_records <= 0:
         return dict(value=(),records_scanned=0,incomplete=())
-    start = max(0,len(store)-store.ltm_window)
-    result = extend_matches(store,forest,start=start)
-    scores = result.values[:,0]
+    # The window bounds the sparse product's working set. Every retained
+    # row competes before any record is materialized or charged to work.
+    scores = store.slots.new_ones(len(store))
+    if content:
+        for start in range(0, len(store), store.ltm_window):
+            stop = min(start + store.ltm_window, len(store))
+            scores[start:stop] = extend_matches(store, forest, start=start, stop=stop).values[:, 0]
+    for wanted, stored in bands:
+        distance = (stored - wanted.to(stored)).square().sum(-1)
+        scores = scores * torch.exp(-distance) * stored.ne(0).any(-1)
     if excluded:
-        left = torch.tensor([row-start for row in excluded if start <= row < len(store)],
+        left = torch.tensor([row for row in excluded if 0 <= row < len(store)],
                             dtype=torch.long,device=scores.device)
         scores = scores.index_fill(0,left,0.) if len(left) else scores
     # Stable ordering starts newest first, then sorts by descending relevance.
@@ -88,7 +120,7 @@ def query(store, cue, *, stream=0, max_records, work=None, references=(), exclud
         if work is not None and not work.consume('record'):
             incomplete.append('episode_read_limit')
             break
-        row = start + offset
+        row = offset
         from MemoryActivity import accessed
         accessed(store,row)
         frames.append(dict(store.row(row), index=row, match=float(scores[offset])))

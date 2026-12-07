@@ -32,6 +32,28 @@ def test_working_relations_respect_episodic_handles_after_row_and_buffer_writes(
     assert store.parts.add(7, 8) == 2
 
 
+def test_query_place_and_time_rank_all_retained_rows_with_one_record_read():
+    from EpisodicMemory import query
+    width = 4 + WHERE_WIRES + WHEN_WIRES
+    store = LTM0(width, capacity=4, percept_width=width, read_capacity=1, episodic_concepts=1)
+    where = torch.eye(WHERE_WIRES)[:2]
+    when = torch.eye(WHEN_WIRES)[:2]
+    for place, tick in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        row = store.append_idea(torch.zeros(width))
+        store.slots[row, 4:store.when_start] = where[place]
+        store.time[row] = when[tick]
+    for index in range(4):
+        result = query(store, (), where=where[index // 2], when=when[index % 2], max_records=1)
+        assert result['records_scanned'] == 1
+        assert result['value'][0]['index'] == index
+    from Extension import ConceptSet, Node
+    store.episodic_concepts[0, 0] = 7
+    store.episodic_values[0, 0] = 1.
+    cue = (Node(ConceptSet(torch.tensor([7]), torch.tensor([[1., 0.]]))),)
+    result = query(store, cue, where=where[0], when=when[0], max_records=1)
+    assert result['value'][0]['index'] == 0
+
+
 def test_selection_keeps_strongest_signed_lanes_and_zero_stores_nothing():
     # The operated set holds each concept's strongest reading on each lane.
     values = torch.tensor([[[[.5, .5], [.1, .1]]],

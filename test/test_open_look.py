@@ -18,7 +18,8 @@ def _order_zero(cs, *entries):
     sigma = cs.install_order_zero()
     for row, percept, weight in entries:
         wire_percepts(cs, row, percept)
-        assert sigma.diagonal(row) == row * sigma.K
+        if not sigma.pivotless:
+            assert sigma.diagonal(row) == row * sigma.K
         write_place(sigma, row, percept, weight)
     return sigma
 
@@ -56,6 +57,32 @@ def _reconstructed(cs, concepts, rows=(0, 1)):
     """What the reconstruction gives each row, as FieldReverse takes it:
     every active concept down the one way back."""
     return Salience.reverse(cs, concepts, list(rows), charted=True)
+
+
+def test_attention_forecast_reverses_the_current_field_on_attended_rows():
+    from types import SimpleNamespace
+    from LookForecast import OccurrenceCredit
+    cs = _cs(nS=64, order=2)
+    field = torch.zeros(cs.nVectors, 1, 1, 2)
+    for percept in (0, 1):
+        row = _mint_row(cs, 0, 9001 + percept)
+        sigma = wire_percepts(cs, row, percept)
+        sigma.set_w(sigma.find(row, percept), 1.)
+        field[row, 0, 0, 0] = .2
+    forecast = OccurrenceCredit.__new__(OccurrenceCredit)
+    forecast.owner = cs
+    forecast.choose_extent = True
+    forecast.bank = SimpleNamespace(rows=(0, 1), row_ids=torch.arange(2),
+                                    span=torch.zeros(1, 1, 2), registry=None, place_axes=None)
+    request = torch.ones(cs.nVectors, 1, 2)
+    expected = _reconstructed(cs, field)[:, 0, 0].clamp(0., 1.) * .5
+    assert expected.min() > 0
+    for row in (0, 1):
+        active = torch.tensor([[row, -1]])
+        value = forecast.forecast(request, field, attended=active)[0, 0]
+        torch.testing.assert_close(value[row], expected[row])
+        assert value[1-row] == 0
+        assert not forecast.forecast(request, torch.zeros_like(field), attended=active).any()
 
 
 def test_with_nothing_above_order_zero_the_reconstruction_is_the_order_zero_one():

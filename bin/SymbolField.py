@@ -19,11 +19,21 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         identities=identities, bank_ids=bank_addresses,
         key_orders=bank_orders, value_orders=orders)
     bound = None
+    forecast_source = source
     if application is not None:
-        roles, bound = application
+        roles, bound, subject = application
+        batch = torch.arange(len(subject), device=values.device)
+        # The observed bank still includes the VP. In the selected
+        # participant's order-zero forecast, the verb can act only through
+        # its process units, including when the verb itself has a bank key.
+        at = (batch, subject)
+        noun = symbol_activations(keys, values[at][:, None], occupied[at][:, None],
+            source_lanes[at][:, None], identities=identities[at][:, None],
+            bank_ids=bank_addresses, key_orders=bank_orders, value_orders=orders[at][:, None])
+        forecast_source = torch.where((bound[:, None] & (bank_orders == 0))[..., None], noun, source)
         zero = torch.where(bound[:, None], roles, context[:, 0])
         context = torch.cat((zero[:, None], context[:, 1:]), 1)
-    inputs = owner._prediction_inputs((keys, context, source), orders=bank_orders)
+    inputs = owner._prediction_inputs((keys, context, forecast_source), orders=bank_orders)
     logits = owner._inter_predictor(*inputs, bound=bound) if bound is not None else owner._inter_predictor(*inputs)
     return keys, logits, context, source, occupied
 

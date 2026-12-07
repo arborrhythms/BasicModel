@@ -35,7 +35,8 @@ class RequestRead(nn.Module):
         self.stack_weight = nn.Parameter(self.first.weight.new_zeros(int(width), STMChunks.request_width(*self.stack)))
         self.where = nn.Linear(int(width), WHERE_WIRES, device=device)
         self.where_end = nn.Linear(int(width), WHERE_WIRES, device=device)
-        for top in (self.ask, self.where, self.where_end):
+        self.when = nn.Linear(int(width), WHEN_WIRES, device=device)
+        for top in (self.ask, self.where, self.where_end, self.when):
             nn.init.zeros_(top.weight)
             nn.init.zeros_(top.bias)
 
@@ -46,6 +47,8 @@ class RequestRead(nn.Module):
         # A checkpoint made before the read took the stack has no
         # ``stack_weight``: it is read at zero, as it starts.
         state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
+        for name, value in self.when.named_parameters():
+            state_dict.setdefault(prefix + 'when.' + name, torch.zeros_like(value))
         # A saved read's stop weights are ignored: the read has no stop.
         for name in ('stop.weight', 'stop.bias'):
             state_dict.pop(prefix + name, None)
@@ -71,7 +74,7 @@ class RequestRead(nn.Module):
 
     def forward(self, units):
         """One query over concept evidence and the native location band."""
-        location = torch.cat((self.where(units), self.where_end(units)), dim=-1).T
+        location = torch.cat((self.where(units), self.where_end(units), self.when(units)), dim=-1).T
         return torch.cat((self.request(units), torch.stack((location, torch.zeros_like(location)), -1)))
 
 
@@ -144,17 +147,24 @@ def prepare_place_axes(bank):
 
 def spatial_match(bank, direction, *, readings=None, choose_extent=True):
     """Apply the request to observed parts, or to the first requested reading spans."""
-    axes = bank.place_axes
-    if axes is None:
-        axes = place_axes(bank)
-    if axes is None:
-        return direction.new_zeros((len(direction), bank.span.shape[1] if readings is None else readings))
-    start, end = axes[0 if readings is None else 1]
-    if readings is not None:
-        start, end = start[:, :readings], end[:, :readings]
-    position, extent = direction.chunk(2, -1)
-    score = (start * position[:, None]).sum(-1)
-    return score + (end * extent[:, None]).sum(-1) if choose_extent else score
+    from BasicPercepts import WHERE_WIRES, when_of
+    size = bank.span.shape[1] if readings is None else readings
+    score = direction.new_zeros((len(direction), size))
+    if not direction.shape[-1]:
+        return score
+    position, extent = direction[:, :2 * WHERE_WIRES].split(WHERE_WIRES, -1)
+    axes = bank.place_axes if bank.place_axes is not None else place_axes(bank)
+    if axes is not None:
+        start, end = axes[0 if readings is None else 1]
+        score = (start[:, :size] * position[:, None]).sum(-1)
+        if choose_extent:
+            score = score + (end[:, :size] * extent[:, None]).sum(-1)
+    time = direction[:, 2 * WHERE_WIRES:]
+    if time.shape[-1] and getattr(bank, 'table', None) is not None:
+        band = when_of(bank.table, bank.width)[..., 0] if readings is None else bank.when_band
+        if band is not None:
+            score = score + (band[:, :size].to(time) * time[:, None]).sum(-1)
+    return score
 
 
 def lit_symbols(owner, field):

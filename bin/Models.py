@@ -22038,7 +22038,7 @@ class BasicModel(BaseModel):
                     # nothing: it returns the rules a round there could take.
                     current_stm, current_lang, _ = path
                     if legal is not None:
-                        symbol_field.anticipate(current_stm)
+                        symbol_field.anticipate(current_stm, language=self.languageSpace)
                         symbol_read = symbol_field.read(
                             incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
                             incoming_lanes=payload[11], incoming_rows=payload[8].reshape(B))
