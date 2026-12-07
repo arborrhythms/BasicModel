@@ -411,6 +411,11 @@ Standing rules:
      `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
      the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
      what was asked and what came back, with the longer words in the teaching sentences.
+   - *The embedding is not trained by a pass of its own* (Alec, 2026-12-07: "the embedding (the
+     location of concepts) is taxonomically and similarity trained (since sigma and pi,
+     respectively)";
+     [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07)).
+     The entry below is the earlier design, which this replaces.
    - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
      conceptual space trained from the activation over concepts, "such that concepts that fire
      together, collocate", in the open pass after the priming and before the expectation round;

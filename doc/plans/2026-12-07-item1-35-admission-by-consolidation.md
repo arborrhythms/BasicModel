@@ -265,3 +265,14 @@ def test_a_pass_with_nothing_pending_changes_no_parameter(taught_model):
 2. **Item 1.35 already holds "the embedding"** (`trainEmbedding`: concepts' vectors trained so that "concepts that fire together, collocate"). The wiring space did the same for lists. Does the embedding stay, as a topography that selects nothing?
 3. **Stage 2 needs this:** with no nomination, what makes a percept's row the first time, before any pass has replayed it: its first direct reading?
 4. **Item 1.2's scouts** (`SparsePi4.enable_scouts`, `SparseSigma4.enable_scouts`, landed 2026-12-07, called by nothing yet) are dense rows over every input whose concentrated weights are promoted to sparse entries. That is an all-connected admission set of another kind, taught by the sentence's loss and not by replay. Are they the admission neurons you meant, to be taught by the pass, or do they go?
+
+## Revised by Alec's answers (2026-12-07); the tasks above are rewritten before they are built
+
+The spec's later paragraphs ("Candidate nodes", "Replay teaches over the concept and its symbol", "The bound is on the trust", "The embedding is what the Sigma and the Pi teach") change this plan:
+
+- **Tasks 1 and 2.** There is no `OrderZeroAdmission` and no pointed floating symbol. A row is its sparse Sigma and its candidate nodes; the table of stated inputs and the wait for the sentence's end move into the Sigma. The floating symbols, their owners and `floatingSymbolsPerColumn` go with the wiring.
+- **Task 6.** The pass does not call `implies`. It replays a relation over the concept and its pass-through symbol, which teaches the candidate nodes of the row concerned, and a candidate whose weight has gathered on a member is admitted as a sparse entry (item 1.2's `check_promote`, repaired first: scouts drawn alike, a negative weight promoted as positive, optimizer state not carried).
+- **Stage 2 is the same mechanism** on the Pis' candidate nodes, so the two stages may be one.
+- **Task 4** waits on the rule for reading a weight as a degree (the spec's "Not decided").
+- **Question 2 is answered:** the embedding trained from activation is not built. **Question 3 is answered:** candidate nodes nominate. **Question 4:** that the scouts are the candidate nodes is Claude's reading, to confirm.
+

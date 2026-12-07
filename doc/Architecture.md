@@ -1958,6 +1958,80 @@ taught as it is read, bounded by one, and the echo tests
 (`test/test_item17_echo.py`) stand. What the word means is taught by the
 pass.
 
+**Candidate nodes.** A row's sparse entries stand beside a few candidate
+nodes with full receptive fields; nomination is theirs. "The way a concept
+reads a column (of symbols?) is just the sparse sigma with several
+admissibility rows that are fully interconnected", and for the Pis: "We have
+nomination for pi's that have nomination/candidate/admissibility nodes
+(let's call them candidate nodes, with full receptive fields)." A candidate
+node reads everything of the level below; what it learns to weigh is admitted
+as sparse entries of a row. Item 1.2's scouts (`SparsePi4.enable_scouts`,
+`SparseSigma4.enable_scouts`, `check_promote`; landed 2026-12-07, called by
+nothing, with defects listed under "Open issues" in `todo.md`) are dense rows
+of this shape; that they are the candidate nodes is Claude's reading. With
+candidate nodes a concept reads its columns through its Sigma alone: the
+floating symbols, which point at a column so that the wiring could move
+them, have no use left (Claude's reading).
+
+**Replay teaches over the concept and its symbol.** "M0s are currently
+concepts. If we want to teach is-a and has-a, we will need to teach over the
+concept and the pass-through symbol." A has-a is an entry of the kind's
+Sigma on the member's symbol; an is-a is an entry of a symbol's Pi on a
+concept. Every row of the concept store has its symbol, symbol `r` being row
+`r` and a pass-through of it at one (`bin/Symbols.py`), so one row number
+names the concept and its symbol.
+
+**One reference, not two.** "I have some concern of referencing both
+concepts and percepts/symbols from outside of cognition itself; it double
+the amount of references, and in most cases they can be treated identically.
+Since in symbolic or perceptual form we get .where and .when explicitly,
+there might be some advantage to handling percepts instead of ever handling
+concepts directly." Not decided. What the code holds today: a basic percept
+has its place and time; a symbol above order zero "holds no code, place or
+time" (`bin/Symbols.py`), its row number locating it.
+
+**The bound is on the trust.** "The bound is on the trust. So we can learn
+2+2 is 4, and if we learn it on our own, we can have certainty. If we learn
+it from someone else telling us who we trust at 0.5, then (assuming 0 is
+unknown and 1 is certain), we can't learn that is true beyond a 0.5 level
+(by training on their statement)." What the weight must satisfy to be read as
+that 0-to-1 degree is under "Not decided".
+
+**The embedding is what the Sigma and the Pi teach.** The location of a
+concept is not trained by a pass of its own: "the embedding (the location of
+concepts) is taxonomically and similarity trained (since sigma and pi,
+respectively), and since both pi and sigma are monotone, it may be monotone
+across orders." Checked against the code on 2026-12-07:
+
+- The Pi is monotone: its entries are at zero or above and it is
+  `exp(W log m)`, so a row does not fall when an input rises ("a Pi keeps an
+  order already there", above).
+- The Sigma is monotone on the lanes: `tanh` of a sum with weights at zero or
+  above, each lane a pile that nothing is subtracted from.
+- Two things as built are not monotone. A read by the not-value falls as its
+  thing rises, once the Not has reduced the two lanes to one signed value.
+  And at order zero, which is built without pivots, a place is read as its
+  value less the row's `common` (`SelectedSigma._factors`), which can be
+  below zero.
+- A composition of monotone maps is monotone, so across orders the claim
+  holds wherever neither of those two is in the path.
+
+**Not decided** (Claude's list, 2026-12-07):
+
+- What a weight must satisfy to be read as the 0-to-1 degree of a membership.
+  Claude's answer, for Alec to rule on: the number read must be the effective
+  weight (`SelectedSigma.w`: above order zero the stored factor times its
+  LDU scale and products, at order zero the value less `common`); it must lie
+  from zero to one; the member's value must be one when it is fully present;
+  and it is the degree only for the member alone, since a concept reads
+  `tanh` of the sum, which is not the weight (a weight of one reads 0.76) and
+  does not add across members. So either the degree is read from the matrix,
+  as thought reads `parts` and `wholes`, and the weight is bounded by the
+  trust; or the degree is what the concept reads of the member alone, and the
+  weight is bounded by `atanh` of the trust, with no bound at certainty.
+- Whether what is outside cognition refers to percepts and symbols only
+  ("One reference, not two", above).
+
 #### The first layer: basic percepts and the concepts of order zero
 
 **A basic percept is a row of the first Pi** over its parts and wholes
