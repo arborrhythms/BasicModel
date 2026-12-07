@@ -56,15 +56,40 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_output_synthesis.py` (3), `test_trial_policy_ownership.py` (2),
   `test_sentence_fullgraph_regions.py` (1: "HOP: Unsafe side effect" in `torch.while_loop`),
   `test_item17_looks.py::test_15`.
-
-## Known Issues
-
-Errors observed during `item1-2` integration and verification (CPU on `ArborStudio.local`):
-
-- **`test/test_form_subspaces.py::test_native_lesson_certificate`**: Fails at `assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1 for look in looks)` on an untaught reader (reproduces even when bypassing `MereologicalCodes` caching and `LTM0.read_only_sentence()`).
-- **`test/test_assessment.py::test_probe_restores_memory_clocks`**: Pre-existing failure on memory-clock restoration check.
-- **`test/test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop`**: Pre-existing upstream failure (`OccurrenceCredit` constructed inside `torch.no_grad()`, corresponding to `test_item135_look_history.py (1)` under `Open issues`).
-- **`test/test_item17_looks.py::test_15_*`**: Pre-existing failure (corresponding to `test_item17_looks.py::test_15` under `Open issues`).
+- **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on
+  CPU, eager; the compiled path and MPS were not reviewed):
+  - **`architecture.learnedLegality` is in no config file** and defaults to on
+    (`bin/Language.py`, `LanguageSpace.__init__`): absent from `data/model.xml`, `data/model.xsd`
+    and `doc/Params.md`. Beside it `illegal_operator_cost` is a quarter of `operatorCost` read
+    raw, so it is charged with `minimalWFF` off, where `operator_cost` is zero.
+  - **Existing tests turn the new default off.** `test/reading_fixtures.py` (three fixtures) and
+    `test/test_item14_loop_takes_rules.py` (two tests) set `learned_legality` false, so the
+    rule-offering tests no longer run the model as it is configured.
+  - **Fixed seeds added:** `test/test_learned_legality.py:77,121`, `test/test_sparse_scouts.py:35,75`,
+    and `test/test_explore_prefix_skip.py:137`, which reseeds inside the explore path's round; a
+    late departure (round 63) gave a different sampled action with resume on than full replay.
+  - **The identity cursor can give out an id STM still holds.** `ChunkJournal.fresh_identity` with
+    `cursor` returns `free_ids[cursor]` without reading the state's identities, and the cursor is
+    zeroed at each sentence's start while STM carries over. Shown on a hand-made state (16 where
+    the scan gives 17); whether a carried identity is always marked used first is not traced. The
+    scan branch has no caller left in `bin/`.
+  - **Scouts are drawn identical and are called by nothing.** `enable_scouts` and `check_promote`
+    (`bin/SigmaPi4.py`) draw inside `torch.random.fork_rng`, so two layers' scouts are equal;
+    `SparsePi4.check_promote` promotes a weight of -0.9 as +1; `forward_scouts`, `check_promote`,
+    `MediumTermMemory.demote_check`, `MTMTrialOverlay` and `STMChunks.parse_table_empty` have no
+    caller in `bin/`.
+  - **Deferred LTM writes return nothing to their caller** under `read_only_sentence`
+    (`bin/Memory.py`): a caller that uses the returned rows, as
+    `ReadingMemory`'s `written_complete(durable, durable.retain_idea_batch(...))` does, would act on
+    empty rows. No model run queued a write in the files run, so the path is untested.
+  - **`--speed-only` does nothing** (`bin/Assessment.py`: `store_true` with a default of true).
+  - **`test_mental_age.py::test_counting_above_the_input_bound_reports_the_unavailable_presentation`**
+    fails (`'16 units'` expected, the message says `16 occurrences`); not bisected.
+- **Observed in item 1.2's integration** (CPU on ArborStudio, 2026-12-07; moved here from a
+  section of its own):
+  - **`test/test_form_subspaces.py::test_native_lesson_certificate`**: Fails at `assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1 for look in looks)` on an untaught reader (reproduces even when bypassing `MereologicalCodes` caching and `LTM0.read_only_sentence()`).
+  - **`test/test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams`**: Pre-existing failure on memory-clock restoration check.
+  - **`test/test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop`**: Pre-existing upstream failure (`OccurrenceCredit` constructed inside `torch.no_grad()`, corresponding to `test_item135_look_history.py (1)` under `Open issues`).
 
 ## Countdown to the full training session
 
@@ -81,6 +106,12 @@ Standing rules:
   2026-09-21). Exception (Alec, 2026-11-09): Codex builds item 0.5 while Claude builds item 1. Items
   1.4 and 1.5 are code-reviewed before they are combined (Alec, 2026-11-26); item 1.5's work is
   now under items 1.4 and 1.2 (Alec, 2026-11-28).
+- **Access by symbol or percept (Alec, 2026-12-07).** What is outside the conceptual space reaches a
+  concept by its symbol or its percept, each of which has a `.where`, never by the concept:
+  "conceptual accesses outside of CS happen by corresponding symbol or percept"
+  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07)).
+  `test/test_item135_symbol_access.py` counts the accesses by concept that remain, file by file;
+  a count may fall and none may rise.
 - **Tests until the long run (Alec, 2026-11-18).** "We need to run only targetted test from now on
   during the point build rounds (e.g. 1.x), and the complete sweep only at the item numbers (e.g.
   1.0). No Run_Slow until after all architecture is baked"; corrected the same day: each item gets
@@ -364,6 +395,13 @@ Standing rules:
    before it is combined. The design and Alec's words are in the
    [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
    terms are in the [Glossary](doc/Glossary.md).
+   - *Members admitted by consolidation* (Alec, 2026-12-07; the spec is
+     [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07),
+     the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md)). The wiring
+     space goes from every Sigma; a weight is bounded by the trust of what taught it; a sentence
+     stores a relation and a pass over LTM after it admits and teaches the entry. Stage 1 is the
+     Sigmas and the pass, seven tasks; stage 2, not yet planned, is the Pis and the end of MTM's
+     nomination. Not built. Three questions wait on Alec at the plan's end.
    - *A short word read inside a longer one* (moved from item 1.4; Alec, 2026-12-02: "if reading
      a unit involves a grammar operation, it should figure into the loss. If it is not, we
      should not be able to call it repeatedly", then "Mark expected failures, move to 1.35").
@@ -379,6 +417,11 @@ Standing rules:
      `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
      the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
      what was asked and what came back, with the longer words in the teaching sentences.
+   - *The embedding is not trained by a pass of its own* (Alec, 2026-12-07: "the embedding (the
+     location of concepts) is taxonomically and similarity trained (since sigma and pi,
+     respectively)";
+     [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07)).
+     The entry below is the earlier design, which this replaces.
    - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
      conceptual space trained from the activation over concepts, "such that concepts that fire
      together, collocate", in the open pass after the priming and before the expectation round;

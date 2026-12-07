@@ -1926,16 +1926,140 @@ implicitly, perhaps when trained by memory consolidation (LTM replay)."
 (`BasicPercepts.ENTRIES_PER_ROW`), the symbols' Pi and a Sigma eight; that
 stands (Alec, 2026-12-07).
 
+**Sigma has, Pi is.** "a set has membership, and a small area in a
+similarity space such as our CS is a region of identity under a cone. So
+Sigma has, Pi is". A Sigma's entry is a membership: the kind has the member.
+A Pi's entry is identity: what falls under the row's cone is that thing.
+Claude's reading, for Alec to correct: "an apple is a fruit", which he gave
+as "an operation over sigma", admits apple as a member that fruit's Sigma
+has; the Pi's "is" is the identity of a thing, not the English copula.
+
+**Verified: the luminosity check.** Before an association is replayed the
+pass checks luminosity and rejects contradictory evidence: "We should run a
+luminousity check and reject contradictory evidence. This was an old path,
+related to the rejection of false statements based on the truth provided by
+the user. But that step of memory consolidation can be stubbed out and added
+to future work if not present." What exists today (checked 2026-12-07): the
+truth store measures it (`TruthLayer.luminosity`, `TruthLayer.consistency`)
+and words each contradiction (`TruthLayer.suggest_clarifications`), run when
+truths are supplied and kept on the model as `_last_clarifications`
+(`bin/Models.py`); `bin/serve.py` returns them in the response's
+`clarifications`. It is not a step of a consolidation pass, since there is no
+pass yet, so the step is in
+[FutureWork](FutureWork.md#the-luminosity-check-of-memory-consolidation-alec-2026-12-07).
+
+**Words are objects.** "Words are objects: the direct perception of them is
+unmistaken. However, what they might mean symbolically is not known, so the
+meaning of the word is only slowly known (unless defined by a trusted speaker
+and replayed during memory consolidation, in whihc case the weights will
+learn it as if it were direct experience)." So reading a word is direct
+experience of the word as an object: what puts a word back as it was read is
+taught as it is read, bounded by one, and the echo tests
+(`test/test_item17_echo.py`) stand. What the word means is taught by the
+pass.
+
+**Candidate nodes.** A row's sparse entries stand beside a few candidate
+nodes with full receptive fields; nomination is theirs. "The way a concept
+reads a column (of symbols?) is just the sparse sigma with several
+admissibility rows that are fully interconnected", and for the Pis: "We have
+nomination for pi's that have nomination/candidate/admissibility nodes
+(let's call them candidate nodes, with full receptive fields)." A candidate
+node reads everything of the level below; what it learns to weigh is admitted
+as sparse entries of a row. Item 1.2's scouts (`SparsePi4.enable_scouts`,
+`SparseSigma4.enable_scouts`, `check_promote`; landed 2026-12-07, called by
+nothing, with defects listed under "Open issues" in `todo.md`) are dense rows
+of this shape; that they are the candidate nodes is Claude's reading. With
+candidate nodes a concept reads its columns through its Sigma alone: the
+floating symbols, which point at a column so that the wiring could move
+them, have no use left (Claude's reading).
+
+The candidates of a layer compete: "Candidate rows (several) might be
+adversarial, which would allow a winner to have a field of expertise. Please
+use your judgment on the size of the pool." Claude's judgment: eight
+candidate nodes for each Sigma and each Pi, at every order
+(`architecture.candidateNodes`), and at each replay only the candidate that
+answers most takes the step, so each comes to answer for a region of the
+level below. Eight dense rows over the level below cost as many numbers as
+the layer's own sparse entries where it has as many rows as inputs (eight
+times the inputs, against the rows times eight), so the pool at most doubles
+a layer.
+
+**Replay teaches over the concept and its symbol.** "M0s are currently
+concepts. If we want to teach is-a and has-a, we will need to teach over the
+concept and the pass-through symbol." A has-a is an entry of the kind's
+Sigma on the member's symbol; an is-a is an entry of a symbol's Pi on a
+concept. Every row of the concept store has its symbol, symbol `r` being row
+`r` and a pass-through of it at one (`bin/Symbols.py`), so one row number
+names the concept and its symbol.
+
+**One reference, by the symbol or the percept** (standing order, Alec,
+2026-12-07). "I have some concern of referencing both concepts and
+percepts/symbols from outside of cognition itself; it double the amount of
+references, and in most cases they can be treated identically." What is
+outside the conceptual space reaches a concept by its symbol or its percept
+and never by the concept: "symbols need a where, otherwise attention could
+not select them by location; our subjective field must be able to be
+managed, as by the four foundations of mindfulness. So let's make a standing
+order and write a test to ensure that conceptual accesses outside of CS
+happen by corresponding symbol or percept (which should all have .where, the
+.when having come from their constituents, but the .where describing the
+location of the subjective activation of the symbol itself, rather than what
+it references)." As built: every symbol has its place in the where
+registry's `symbols` range, one for each row of the concept store, on the
+subjective axis (`install_where_registry`, `bin/WhereRegistry.py`); that a
+symbol "holds no code, place or time" (`bin/Symbols.py`) is said of what it
+references, not of where it is. `test/test_item135_symbol_access.py` holds
+the order: every symbol and basic percept has a place, and the uses of
+`_concept_row_of` outside the conceptual space's modules, 150 or so in some
+forty files on the day of the order, are counted file by file and may only
+fall.
+
+**The bound is on the trust.** "The bound is on the trust. So we can learn
+2+2 is 4, and if we learn it on our own, we can have certainty. If we learn
+it from someone else telling us who we trust at 0.5, then (assuming 0 is
+unknown and 1 is certain), we can't learn that is true beyond a 0.5 level
+(by training on their statement)." The degree is not read from a weight; it
+is where the teaching stops: "we might just be able to learn it as a training
+limit, since we can't read it from the weight. So 'say this until you
+believe it at 0.5 level' is determined by a query 'do you believe part(a,b)'
+that yields a 0.5 or greater." The pass replays a relation until the model's
+own answer to that query reaches the relation's trust, and no further. No
+weight carries a bound.
+
+**The embedding is what the Sigma and the Pi teach.** The location of a
+concept is not trained by a pass of its own: "the embedding (the location of
+concepts) is taxonomically and similarity trained (since sigma and pi,
+respectively), and since both pi and sigma are monotone, it may be monotone
+across orders." Checked against the code on 2026-12-07:
+
+- The Pi is monotone: its entries are at zero or above and it is
+  `exp(W log m)`, so a row does not fall when an input rises ("a Pi keeps an
+  order already there", above).
+- The Sigma is monotone on the lanes: `tanh` of a sum with weights at zero or
+  above, each lane a pile that nothing is subtracted from.
+- Two things as built are not monotone. A read by the not-value falls as its
+  thing rises, once the Not has reduced the two lanes to one signed value.
+  And at order zero, which is built without pivots, a place is read as its
+  value less the row's `common` (`SelectedSigma._factors`), which can be
+  below zero.
+- A composition of monotone maps is monotone, so across orders the claim
+  holds wherever neither of those two is in the path.
+
 **Not decided** (Claude's list, 2026-12-07):
 
-- Which relation admits into which layer. Alec gave is-a as an operation over
-  Sigma. That has-a admits into a Pi is Claude's reading, not his word.
-- What makes an association verified, apart from its trust bounding the
-  weight it may teach.
-- Whether reading a word counts as direct experience of its percept, taught
-  at a trust of one as it is read. The echo tests
-  (`test/test_item17_echo.py`) teach a word alone to be put back; if reading
-  is not direct experience they test what is no longer taught.
+- Whether order zero's Sigma stays unlike the Sigmas above it. Above order
+  zero a Sigma is an LDU with a pivot: a concept's own thing is its diagonal,
+  held at one or above, and the way back is the exact solve. Order zero is
+  built without pivots (`SelectedSigma(..., pivotless=True)`,
+  `ConceptualSpace.install_order_zero`, since `077c6932c0`, 2026-12-04): a
+  concept's own percept begins small as every other read, and each place is
+  read as its value less the row's `common`, "evidence common to both output
+  piles". The two Pis differ as well: the percepts' Pi is the product of a
+  percept's members with no learned diagonal (`SparsePiLayer3`), the
+  symbols' Pi an LDU with its principal at one (`SparsePiLDU`). The section
+  above says "one structure at every order", and Alec, 2026-12-07: "This
+  would seem to indicate that order zero pi is significantly different than
+  high-order pi, and I don't understand why that is the case".
 
 #### The first layer: basic percepts and the concepts of order zero
 
