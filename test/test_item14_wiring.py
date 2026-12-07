@@ -10,8 +10,8 @@ its concept. A kept index keeps its number, a new one begins anew; the
 positions are learned by skip-gram with negative sampling; a checkpoint
 keeps the positions, the tables, the numbers, the slots and the ladders.
 Order zero is wired the same way (:class:`Layers.OrderZeroWiring`): each
-concept reads at most ``sigmaInputs`` basic percepts, its own first, as its
-diagonal.
+concept reads at most ``sigmaInputs`` basic percepts, its own first; order
+zero holds no pivot, so its own begins at the random start as every other.
 
 A concept present at several orders is a ladder: a member far below its
 reader is raised a rung at a time to one order below it, and a reader of
@@ -673,6 +673,46 @@ def test_a_brought_concept_reads_its_row_first_and_nothing_else_moves():
     after = sigma.value.detach().clone()
     assert not cs.bring_concept(p, y)
     assert torch.equal(sigma.value.detach(), after)
+
+
+def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_weight():
+    """The start of a brought concept's own place does not decide where it
+    ends. Concept x is left at the random start it is brought at; concept
+    y's own place is written at one plus its start, as a diagonal began.
+    Both are taught the same thing, .6 with their own percept present and
+    nothing with it absent, whatever the other's presence: both come to
+    read it, and their own weights to atanh(.6), the one weight that
+    does."""
+    cs = _cs(nS=64, order=2)
+    x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
+    basic = cs.basic_percepts
+    p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
+    sigma = cs.install_order_zero()
+    assert cs.bring_concept(p, x) and cs.bring_concept(q, y)
+    own = torch.tensor([sigma.find(x, p), sigma.find(y, q)])
+    write_place(sigma, y, q, 1. + float(sigma.value.detach()[own[1]]))
+    begun = sigma.w().detach().view(-1)[own]
+    assert float(begun[0]) < 2. ** -4 and float(begun[1]) > 1.
+    # Each percept alone, the two together, and neither.
+    presence = torch.tensor([[1., 0., 1., 0.], [0., 1., 1., 0.]])
+    target = .6 * presence
+
+    def read():
+        lanes = torch.zeros(2, presence.shape[1], 1, 2)
+        lanes[..., 0, 0] = presence
+        field = cs.order_zero_field(lanes, [p, q], torch.tensor([x, y]))
+        return field[..., 0, 0] - field[..., 0, 1]
+    assert float((read().detach() - target).abs().max()) > .5
+    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -5)
+    for _ in range(1024):
+        optimizer.zero_grad()
+        (read() - target).square().sum().backward()
+        optimizer.step()
+    ended = sigma.w().detach().view(-1)[own]
+    print(dict(begun=begun.tolist(), ended=ended.tolist()))
+    torch.testing.assert_close(read().detach(), target, atol=1e-5, rtol=0.)
+    torch.testing.assert_close(ended, torch.atanh(torch.tensor([.6, .6])), atol=1e-5, rtol=0.)
+    assert float((ended[0] - ended[1]).abs()) < 1e-5
 
 
 def test_a_pair_read_by_its_value_and_by_its_not_value():
