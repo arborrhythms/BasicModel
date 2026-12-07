@@ -1400,6 +1400,13 @@ def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_pat
         from order_fixtures import sized_feature
         sized_feature(owner, row, 'bp', value, 1.)
         sized_feature(owner, row, 'bp', text[0], 1.)
+        # This fixture specifies a unit effective weight on each positive
+        # read. Training may also have put weight on its common lane, which
+        # the pivotless signed read subtracts from the stated positive size.
+        sigma = owner.order_zero
+        with torch.no_grad():
+            for percept in (value, text[0]):
+                sigma.common[sigma.find(row, percept), 0] = 0.
         print(dict(word=word, intensity=intensity, row=row, text=text, value=value))
         assert owner.order_zero.entry([row, row], [value, text[0]]).tolist() == [1., 1.]
         assert owner._row_order(row) == 0 and owner._concept_allocator.order_of(word) == 0
