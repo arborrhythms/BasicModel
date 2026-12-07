@@ -138,8 +138,11 @@ def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, 
     model = build(tmp_path, monkeypatch)
     try:
         nominate(model, ('This', 'is', 'This is'))
-        # This check measures learning from two model-chosen fixations.
-        # The trained "is" can also occur inside "This".
+        # The budget counts all operations. Schedule two attend rounds so a
+        # retain or done choice cannot consume the second observation. The
+        # model still requests and selects both fixation locations itself.
+        from test_item14_single_output import forced_looks
+        forced_looks(monkeypatch).update(looks=2, push=False)
         model.attention_budget = 2
         recorded = []
         register = OccurrenceCredit.register

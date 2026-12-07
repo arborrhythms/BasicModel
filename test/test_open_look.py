@@ -83,6 +83,8 @@ def test_attention_forecast_reverses_the_current_field_on_attended_rows():
         value = forecast.forecast(request, field, attended=active)[0, 0]
         torch.testing.assert_close(value[row], expected[row])
         assert value[1-row] == 0
+        half = forecast.forecast(request * .5, field, attended=active)[0, 0]
+        torch.testing.assert_close(half, value * .5)
         assert not forecast.forecast(request, torch.zeros_like(field), attended=active).any()
 
 
