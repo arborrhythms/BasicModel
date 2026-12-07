@@ -718,7 +718,7 @@ Questions for Alec that these raise, none decided:
 
 ## 5a. Alec's answers (2026-12-06), in his words
 
-Given directly, with a pointer to `doc/RunLoop.md` ("there is some work in RunLoop.md related
+Given directly, with a pointer to `doc/ModelLoop.md` ("there is some work in ModelLoop.md related
 to operators") and: "Important renames: output → act(), think(), probably some others".
 Questions 3, 8, 10, 11 and 15 were settled by his earlier rulings and are built (a look with
 no `push` leaves its word unread; one cost a round; `attentionBudget` 64; `push` opens in the
@@ -781,14 +781,14 @@ What I take from them, mine and not his words, to be corrected where wrong:
   answer's error under a bound, per sentence or per lesson) is a question for him.
 - Every round is charged to the attention meters (13), where today only a look is.
 - Compilation stays at `done` (14); nothing partial is built.
-- `output` is renamed `act`; `think` is named in `doc/RunLoop.md`. `act` takes one element
+- `output` is renamed `act`; `think` is named in `doc/ModelLoop.md`. `act` takes one element
   from the right branch (where pushes go) and removes it; `drop` removes the root. The
   forced close compiles the formula, remembers its head to LTM and calls `act`; where no
   `act` was called in the loop it is called then and its error is felt.
 - (d) is the large one: STM's tree is to be held as relations and ideas (M1 and M0) with one
   root, and `STMChunks` goes. He thought item 1.2 had done it; it has not (`Memory.STMChunks`
   is the tree's store on `main`). It needs its own plan.
-- `doc/RunLoop.md` at `a06bba92a9` has `process` and no `select`.
+- `doc/ModelLoop.md` at `a06bba92a9` has `process` and no `select`.
 
 ## 5b. Alec's second round of answers (2026-12-06), in his words
 
@@ -824,7 +824,7 @@ On STM without chunks needing its own plan:
 > mostly about operators.
 
 On `select`: "see the 1.4 at origin, please merge with main" (`origin/item1-4` at
-`32f23fadec` adds `select` to `doc/RunLoop.md`; merged into `main` at `d322d39848`).
+`32f23fadec` adds `select` to `doc/ModelLoop.md`; merged into `main` at `d322d39848`).
 
 What these change in this plan:
 
@@ -866,7 +866,7 @@ section 5a, where it popped the right branch. `drop` removes the root. `next` is
 
 ## 5d. Alec on `interpret` as two operations (2026-12-06), in his words
 
-`doc/RunLoop.md` lists `interpret` twice (the inverse of `symbolize`, and sign to referent).
+`doc/ModelLoop.md` lists `interpret` twice (the inverse of `symbolize`, and sign to referent).
 Asked whether they are one operation, he wrote:
 
 > if we have a word-concept, and we want to find its object-concept, I think the right move
@@ -914,7 +914,7 @@ activates concepts in conceptual space from symbols in symbolic space").
 My decisions, not his words: a symbol is represented by the concepts tied through it and
 has no row of its own; where interpretation is forced at admission (`mandatory`), both are
 implied, as `interpret` alone was; a generation lesson names the walk's steps from the
-root down, `['symbolize', ['interpret', 0]]`; `doc/RunLoop.md`'s System2 entries for
+root down, `['symbolize', ['interpret', 0]]`; `doc/ModelLoop.md`'s System2 entries for
 `interpret` and `name` were replaced by one entry for `interpret(symbolize(X))`.
 
 ## 5e. Alec on the tree's order (2026-12-06), in his words

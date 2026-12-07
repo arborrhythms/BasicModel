@@ -44,7 +44,7 @@ def test_referenced_phrase_is_an_occurrence_part_argument(monkeypatch):
 
 def test_closing_part_and_implies_never_ask_thought_authorization(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    entry = f.program(('implies', ('part', 'cat', 'animal'), ('change', 'cat', 'runs')))
+    entry = f.program(('implies', ('part', 'cat', 'animal'), 'runs'))
     def unavailable(*args, **kwargs):
         raise AssertionError('closing asked the thought registry for its relation identity')
     monkeypatch.setattr(f.registry, 'clause_reference', unavailable)

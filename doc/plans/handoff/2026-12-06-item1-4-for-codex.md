@@ -15,8 +15,8 @@ Work on `main`. Claude is working on `main` too; section 6 says which files are 
 | `e1d3a135f2` (step 1) | a path pays one `operatorCost` for each round taken |
 | `34cc7be4af` (step 2) | `push` is an action of the round, the last of a choice; the loop forces none, so a word `attend` took reaches STM only where a round takes `push` |
 | `e1c5a7ecf9` | merge of `origin/item1-2` (resolution in `todo.md`) |
-| `a06bba92a9` | item 1.3's merge (`doc/RunLoop.md`) |
-| `d322d39848` | merge of `origin/item1-4` (`select` in `doc/RunLoop.md`) |
+| `a06bba92a9` | item 1.3's merge (`doc/ModelLoop.md`) |
+| `d322d39848` | merge of `origin/item1-4` (`select` in `doc/ModelLoop.md`) |
 | after it | `architecture.minimalWFF`: `operatorCost` is charged only with it on (default off) |
 
 **The consequence that explains most new failures.** After step 2 an untaught chooser may
@@ -132,7 +132,7 @@ of it, and "the looks' buffer" for what it holds, which is **the attended field*
 ## 5. `output` becomes `act`: not yours
 
 Alec gave this to Claude on 2026-12-06, with what `act` and `drop` do. Do not rename the
-operator `output` and do not touch its tests. `doc/RunLoop.md` implies other renames
+operator `output` and do not touch its tests. `doc/ModelLoop.md` implies other renames
 (`done` and `close`, `think`): list what you find in your report and change none of them.
 
 ## 6. What binds a change
@@ -154,7 +154,7 @@ operator `output` and do not touch its tests. `doc/RunLoop.md` implies other ren
 - `interpret` left uncompiled until `done`; `output` renamed `act`, reading the root;
   `drop`; `next`; the forced close.
 - STM without `STMChunks` (the tree held as relations and ideas): item 1.2's.
-- The operators of `doc/RunLoop.md` that are not built (`select`, `process`, `think`, …):
+- The operators of `doc/ModelLoop.md` that are not built (`select`, `process`, `think`, …):
   item 1.3's.
 
 ## 8. What to report

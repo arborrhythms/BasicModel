@@ -22,7 +22,7 @@ The model works back from its current reading toward the percepts that would acc
 
 ## Multiple Focussed Attention Rounds
 
-On each round the model chooses an operation according to the current field, the request, and what it holds in short-term memory (STM). 
+On each round the model chooses an operation according to the current field, the request, and what it holds in short-term memory (STM).
 A look can narrow the evidence, a thought can change what is available for the next round, and an action can contribute to the requested output.
 #### Expected STM traversal for comprehension
 
@@ -48,9 +48,53 @@ The complete grammar declares operations by phase. The STM chooser also supplies
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure` |
 | Loop controls | `attend`, `retain`, `enqueue`, `dequeue`, `next`, `drop`, `act`, `done`, and the grammar's sixteen delimiter choices (`Delimiter1` through `Delimiter16`) |
 
-The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The chooser reads STM in prefix order. The tested predictor path recognizes an explicitly declared `change` node, carries its VP selection across the round, and reads its subject on the next forecast. The complete grammar uses the unary `pending` rule to mark an operator subtree. The predictor retains its illumination across the next round. When an operand follows it on the STM vine, the predictor reads that operand through the retained units. A compound can retain the pending subtree and operand as its two children. For a bound order-zero symbol, the selected units specify a shared two-lane update at the operand’s active seats. A point without an addressed seat uses the gated geometric forecast.
+The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The chooser reads STM in prefix order. An earlier predictor fixture supplied an explicit `change` node. The active grammar has no such rule. The complete grammar uses the unary `pending` rule to mark an operator subtree. The predictor retains its illumination across the next round. When an operand follows it on the STM vine, the predictor reads that operand through the retained units. A compound can retain the pending subtree and operand as its two children. For a bound order-zero symbol, the selected units specify a shared two-lane update at the operand’s active seats. A point without an addressed seat uses the gated geometric forecast.
 
 The [utterance test](../test/test_item13_pending_utterance.py) teaches the grammar choices and lamp outcomes on three written commands. It reads the fourth, *dim lantern*, with the learned chooser and checks both lights. The lesson supplies word boundaries and attention in text order.
+
+### Preorder execution contract
+
+Use the [glossary’s definitions of concept and symbol](Glossary.md#what-the-layers-make), [paired evidence](Glossary.md#evidence-and-logic), and [STM and unit delay](Glossary.md#memory). A leaf presents an M0 or its CS reference. An M1 supplies ordered links. Visit the operator first and traverse its children in application order. Keep the original grammatical roles when the conditioning child is stored on the right.
+
+* **Apply.** Present one reference in the current operator’s scope. Keep a pending operand and a return point while visiting a child subtree. On return, use the child’s completed value. A same-step reduction consumes both operands before its parent can use the result.
+* **Cognize.** Pump CS and SS once using the held input, STM focus and recurrent state. Commit the selected units or resulting forecast before releasing the cue. PS runs on the opening input and on attention requests.
+* **Boundaries.** Compose and generate provide directional faces. A thought effect runs when selected on completed content. Percept reads, reference writes, motor actions and stream termination keep their own effects. Counting children alone cannot determine elapsed mental steps.
+
+For `union(A,B)`, visit union and apply A and B in order within one mental step. For `brighten(union(A,B))`, first complete the in-place operand reduction for admission into STM. On the execution traversal, present brighten, cognize, present the completed operand, cognize. Preserve both child references for reconstruction. Releasing the verb cue leaves the motor queue intact.
+
+The table defines the contract for each accepted dispatch spelling. The test column names the particular behavior checked. Full compilation of arbitrary nested trees is still open. The tested pending application and same-step field reductions are the starting cases.
+
+| Accepted spelling | Operand, result or effect | Unit or focused behavioral test |
+| --- | --- | --- |
+| `stop`, `boundary`, `uniform` | PS cover declarations. Stop has one input and one output in either direction. Boundary and uniform each join two units or expose two units in analysis. Their separate cut-selection criteria are unspecified. | [test_percept_cover_rule_has_directional_operands](../test/test_operator_catalogue.py) |
+| `synthesize` | Combine two percepts. Analysis recovers a pair whose synthesis gives the original whole. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
+| `symbolize`, `interpret` | Apply Π forward to the concept to find its symbol, then inverse from the symbol to its denoted concept. Preserve the reference across the two applications. | [test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word](../test/test_item14_symbolize.py) |
+| `intersection`, `union`, `not`, `non` | Apply the scoped field operation to its child references and retain both evidence lanes. The lattice pair takes two applications. Negation exchanges the lanes and non clears both. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
+| `part`, `whole` | Bind the two formal roles in order. The chart carries the encompassing operand, the second argument of part and the first of whole. At a thought boundary read the relation. The two live-field restrictions specified below remain open. | [test_part_and_converse_keep_the_encompassing_chart_operand](../test/test_operator_catalogue.py) |
+| `implies` | Keep antecedent and consequent as ordered roles. Compose the conditional without firing its consequent during parsing. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
+| `ask` | Keep the question and its open roles. At the thought boundary schedule the question on the controller. | [test_ask_preserves_the_complete_open_question_and_schedules_same_controller](../test/test_query_executors.py) |
+| `lift`, `lower` | Apply the order change to the operand and preserve the direction when returning its result to the parent. | [test_72_lift_and_lower_have_opposite_orders_and_kernels](../test/test_item18_operators_a.py) |
+| `add`, `subtract`, `multiply`, `divide` | Apply the chart operation to ordered operands and map its result back. Subtraction clips negative differences. Division by zero returns zero in the affected coordinate. | [test_71_arithmetic_is_in_the_chart_on_each_lane](../test/test_item18_operators_a.py) |
+| `compound` | Keep the two constituent links and their composed value. Generation searches the supplied primed candidates for a decomposition. | [test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols](../test/test_compound_cases.py) |
+| `surface` | Apply the surface transformation in its context. Recover the content using the supplied witness during generation. | [test_surface_content_chart_and_witness_inverse](../test/test_identity_cube.py) |
+| `swap` | Exchange the two child links of the selected binary node before compiling its subsequent traversal. | [test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps](../test/test_stm_parse.py) |
+| `marker` | Apply the selected marking to one operand and preserve the lexical form needed for its inverse. | [test_86_marker_preserves_form_and_has_an_exact_selected_inverse](../test/test_item18_marker.py) |
+| `sign` | Keep the word as the lexical carrier for perceptual readout. | [test_sign_keeps_the_lexical_carrier](../test/test_operator_catalogue.py) |
+| `bind` | Resolve an open role against eligible referents and retain its selected identity for the enclosing operation. | [test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents](../test/test_trust_round2.py) |
+| `measure` | Apply once to the scoped pair, cancel shared evidence and return the remainder on the winning lane. | [test_measure_cancels_shared_evidence_in_scope](../test/test_operator_catalogue.py) |
+| `pending` | Present the operator, pump, present its operand, pump. Retain the selected units across the operand arrival and phrase closure. | [test_pending_gate_survives_operand_arrival_and_phrase_closure](../test/test_item13_stm_prediction.py) |
+| `query` | At a completed boundary, use the held description to retrieve matching content with its evidence and references. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
+| `exist` | Read the strongest signed witness for the description. Keep exact support available to the proof reader. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
+| `define` | At the thought boundary write the two directed definition relations with their witnesses. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |
+| `infer`, `inferBackward` | Apply a rule to its premise to obtain a consequence. In the backward direction open a question for the missing premise. | [test_backward_writes_unknown_question_then_forward_uses_filled_premise](../test/test_thought_infer.py) |
+| `intuit` | Apply the learned intuition to the held content and deposit the inferred basic-level activity on the selected stream. | [test_intuit_deposits_its_intuited_basic_block_then_closes](../test/test_item18_shared_expectation.py) |
+| `attend` | Read the selected perceptual extent into the current input buffer and keep its location with the look. | [test_each_look_records_its_request_and_the_where_and_code_of_its_word](../test/test_item17_tree_attend_trial.py) |
+| `retain` | Place the selected material from the current look in STM so a later look can replace the input buffer. | [test_i_a_look_alone_keeps_nothing_in_stm_and_a_push_keeps_its_percepts](../test/test_item14_single_output.py) |
+| `enqueue`, `dequeue`, `act` | Append a prepared motor pattern to the FIFO. Dequeue transfers its head to the action buffer. Act emits that buffer. Preserve stream, location and activity. | [test_two_patterns_keep_order_activity_location_and_gradient](../test/test_motor_queue.py) |
+| `drop` | Discard the queue head and preserve the action buffer. | [test_drop_discards_the_head_without_overwriting_the_action_buffer](../test/test_motor_queue.py) |
+| `next` | Rotate the STM vine, carrying the referenced subtree with its root. | [test_next_carries_the_root_with_what_is_under_it](../test/test_item14_stm_tree.py) |
+| `done` | Close the selected stream. Return the emissions already made, including an empty response. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
+| `Delimiter1–Delimiter16` | Apply the selected learned delimiter effect to the attended delimiter context. Each choice has its own menu seat and trainable effect. | [test_each_delimiter_can_supply_its_own_context](../test/test_item135_delimiters.py) |
 
 ### System1 Operations
 These operations control what the model attends to, retains, releases, or sends to action. A row can take them in different orders and repeat a look while ambiguity remains.
@@ -107,19 +151,19 @@ These operations work on the meaning and grammatical structure of the material t
 
 ### Misc. Syntactic operations
   - **`compound`** — A compound corresponds to the fragment of a sentence that occurs at some derivation of the grammar (i.e. it may comprise multiple words).
-  - **`surface`** — Attach a surface trasformation to a word (tense, aspect) with the rest of the sentence as context.
+  - **`surface`** — Attach a surface transformation to a word (tense, aspect) with the rest of the sentence as context.
   - **`marker`** — Apply a learned grammatical marking to one operand. The choice among the marker’s learned effects depends on the operand (it may be punctuation or verbal syntactic sugar).
 
 ### Future Work
   - **Cognitive feedback to PS.** The present PS grammar provides synthesis and analysis faces. The proposed feedback lets cognition request a finer look at the properties of this occurrence (`analyze`) or chunk its parts into a larger percept (`synthesize`). Conflict on both lanes and repeated absence on both lanes are candidate inputs to the learned request. Evaluate on held-out readings at matched accuracy, counting PS work, extra looks and elapsed time.
-  - **`overlap`** — 
-  - **`underlap`** — 
-  - **`complement`** — 
-  - **`connected`** — 
-  - **`internaIdentity`** — 
-  - **`externalIdentity`** — 
-  - **`isomorphicIdentity`** — 
-  - **`referentialIdentity`** — 
+  - **`overlap`** —
+  - **`underlap`** —
+  - **`complement`** —
+  - **`connected`** —
+  - **`internaIdentity`** —
+  - **`externalIdentity`** —
+  - **`isomorphicIdentity`** —
+  - **`referentialIdentity`** —
 
 ### Retired from the complete grammar
 

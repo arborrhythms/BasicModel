@@ -304,6 +304,8 @@ one structure, read by `Taxonomy.capture_taxonomy`.
 
 ## The grammars
 
+**Application and cognitive round.** In STM execution, `apply` presents one reference to the current operation. The operation can hold that reference for its next operand. `cognize` advances the recurrent CS and SS state by one mental step. A pair of operand presentations can share a step. The [model loop](ModelLoop.md#preorder-execution-contract) specifies where the pump occurs.
+
 **Grammar.** A set of operators, each taking meanings and giving a meaning,
 with a chooser that picks the next operator. The model has three, and all
 three belong to the mind that has symbols: "compose, think, and generate
@@ -316,7 +318,7 @@ of the sentence. Its chooser is `OperationSelectionLayer`.
 **Think grammar.** The grammar of thought, also called the thought grammar.
 Its operators work on what is already known: the ideas held in STM and what a
 query brings from LTM. They change knowing into knowing between the reading of
-a sentence and any answer. Among them are `query`, `ask` and `isTrue`.
+a sentence and any answer. Among them are `query`, `ask` and `exist`.
 
 **Generate grammar.** The grammar of speaking, the inverse of compose. Its
 operators take an idea apart, step by step, into words in their order
