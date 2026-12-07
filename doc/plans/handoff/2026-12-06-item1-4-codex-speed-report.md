@@ -48,3 +48,7 @@ The six-file uncached run on ArborStudio used two workers with `--dist loadfile`
 The revised lesson presents each word before a space and before punctuation within a four-row group. The mark alternates across readings of each group. Neither marked probe, *the cat.* or *the cat?*, occurs in the closing examples. Both probes still require a boundary before punctuation. The fixture uses unlabeled input and makes no assertion about Π or whether the readings have the same concept.
 
 A replay of the perceptual boundary updates separated the two words after 96 pair presentations and passed both closing probes after 48 marked presentations. The ArborStudio benchmark uses the full model and gives the same revised examples to the original in-process teacher and the disk-cached teacher.
+
+## Full-model build of the varied lesson
+
+The full teacher passed the word boundary and both held-out punctuation checks on ArborStudio. Building and publishing the two tensors took **768.77 s**. This cold build was timed separately from the warm six-file run.
