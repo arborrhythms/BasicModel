@@ -632,7 +632,7 @@
       <interpretation>0.5</interpretation>
       <!-- The operators that run at the start, by name, separated by
            spaces: the compose and generate rules, the compose loop's
-           attend, done, push and fragments (lowerFragment and so on, one
+           attend, done, retain and fragments (lowerFragment and so on, one
            for each composing operation with a result), interpret, and each
            thought operator. "*" is every one that is not a fragment,
            "*Fragment" every fragment, empty is none; "-name" or
@@ -641,7 +641,8 @@
            neither the compose chooser's menu nor the walk's. Where done
            does not run, a row's rounds end when no operator can be taken
            or its turns are spent. Nothing reaches the STM tree but by
-           push. A fragment not running is still taught which
+           retain. Name enqueue, dequeue and act to enable prepared motor output.
+           A fragment not running is still taught which
            is taken. The curriculum raises the flags as it teaches
            (LanguageSpace.make_available); they are saved with the model. -->
       <rulesAvailable>* -done</rulesAvailable>

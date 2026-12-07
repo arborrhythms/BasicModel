@@ -196,11 +196,11 @@ def field_symbols(model):
     return None if field is None else lit_symbols(model._concept_owner(), field)
 
 
-def at_rows(rows, field, V, B, index=None):
+def at_rows(rows, field, V, B, index=None, *, detach=True):
     """A field's concepts at their inventory rows ``rows`` (``[S]`` or ``[S,
     B]``), ``[B, V, 2]``: each concept's greatest reading on each lane, in 0
-    to 1, detached."""
-    evidence = field.evidence.detach()[:, :B]                                 # [S, B, W, 2]
+    to 1. Motor preparation keeps the gradient to the field."""
+    evidence = (field.evidence.detach() if detach else field.evidence)[:, :B]                                 # [S, B, W, 2]
     S = evidence.shape[0]
     rows = rows[:, None].expand(S, B) if rows.ndim == 1 else rows[:, :B]
     if index is None:

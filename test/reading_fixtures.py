@@ -464,7 +464,7 @@ def pushing(chooser, options, can_attend):
     offered = options.get('push_open')
     if offered is None or not chooser._push_menu_column.numel():
         return torch.zeros_like(can_attend)
-    runs = chooser.operator_runs('push')
+    runs = chooser.operator_runs('retain')
     return offered if runs is None else offered & runs
 
 

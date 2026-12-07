@@ -1,11 +1,4 @@
-"""``next`` and ``drop`` are taken by a round of the one loop (Alec,
-2026-12-06). ``act`` reads the root of a row's STM tree, the head of its
-vine; ``drop`` removes the root; ``next`` is push(drop), the root put at the
-end of the vine, so that acting on the root and taking ``next`` goes through
-a vine in order. Each is an action of the round's choice after ``push``.
-``act`` taken by a round paints the root's readings on the row's one output,
-which is what the answer is made from at the end; a row that never acts has
-the whole tree painted at its close."""
+"""Compose-loop tree controls and motor output."""
 import torch
 
 from Memory import STMChunks as C
@@ -58,7 +51,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done push next drop act'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done retain next drop act enqueue dequeue'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -86,12 +79,13 @@ def test_next_taken_by_a_round_puts_the_root_at_the_end(tmp_path, monkeypatch):
     assert int(C.root(after)[0]) == order[1]
 
 
-def test_drop_taken_by_a_round_removes_the_root(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['next', 'drop'])
+def test_drop_discards_the_queued_entry(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['enqueue', 'drop'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
-    assert leaves(after) == order[1:]
-    assert int(after[C.DEPTH][0]) == 2
+    assert leaves(after) == order
+    assert len(order) == 3
+    assert filled(painted[-1]) == []
 
 
 def filled(readings):
@@ -104,23 +98,22 @@ def of(tree, slot):
     return tuple(tree[C.PERCEPTS][0, slot].tolist())
 
 
-def test_a_row_that_never_acts_has_its_whole_tree_painted_at_the_close(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, [])
-    order = leaves(trees[-1])
-    assert len(order) == 3
-    assert sorted(filled(painted[-1])) == sorted(of(trees[-1], slot) for slot in order)
+def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
+    read(tmp_path, monkeypatch, [])
+    assert filled(painted[-1]) == []
 
 
-def test_act_taken_by_a_round_paints_the_root_alone(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['act'])
-    before, after = trees[-2], trees[-1]
-    root = int(C.root(before)[0])
-    assert filled(painted[-1]) == [of(before, root)]
-    # The root is read, not removed.
-    assert leaves(after) == leaves(before)
+def test_enqueued_output_survives_tree_rotation(tmp_path, monkeypatch):
+    from SentenceLooks import Looks
+    original = Looks._prepare_output
+    prepared = []
 
+    def record(self, inputs):
+        pattern = original(self, inputs)
+        prepared.append(tuple(pattern[0][0].tolist()))
+        return pattern
 
-def test_act_then_next_then_act_paints_two_entries_in_turn(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['act', 'next', 'act'])
-    order = leaves(trees[-4])
-    assert filled(painted[-1]) == [of(trees[-4], order[0]), of(trees[-4], order[1])]
+    monkeypatch.setattr(Looks, '_prepare_output', record)
+    trees = read(tmp_path, monkeypatch, ['enqueue', 'next', 'dequeue', 'act'])
+    assert filled(painted[-1]) == [prepared[-1]]
+    assert leaves(trees[-1]) != leaves(trees[-5])

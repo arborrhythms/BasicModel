@@ -330,7 +330,7 @@ class STMChunks:
         painted."""
         percepts, activity, where, count = painted
         new = (readings[0] >= 0).any(-1)                                   # [B, columns]
-        columns = new.shape[1]
+        columns = percepts.shape[1]
         # Each new reading's column, after those filled; the column past the
         # last takes what does not fit and is cut off.
         target = torch.where(new, count[:, None] + new.long().cumsum(1) - 1, columns).clamp_max(columns)

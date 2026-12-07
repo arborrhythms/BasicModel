@@ -42,16 +42,18 @@ The complete grammar declares operations by phase. The STM chooser also supplies
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `change`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `verb`, `compound`, `modifier`, `preposition`, `surface`, `swap`, `marker` |
 | Additional compose rules | `sign`, `bind`, `measure` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `isTrue`, `exist`, `isPart`, `isWhole`, `define`, `isEqual`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure` |
-| Loop controls | `attend`, `push`, `next`, `drop`, `act`, `done`, and the grammar's delimiter choices |
+| Loop controls | `attend`, `retain`, `enqueue`, `dequeue`, `next`, `drop`, `act`, `done`, and the grammar's delimiter choices |
 
 The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The current chooser reads STM in prefix order, and the symbol predictor can evaluate a completed `change` node. The sentence loop carries the VP’s selected units and the bound STM slots across its round boundary. On the next forecast the subject passes through those units. A legality probe reads this state without advancing it. Executing every nested presentation and pump from that prefix is still open.
 
 ### System1 Operations
 These operations control what the model attends to, retains, releases, or sends to action. A row can take them in different orders and repeat a look while ambiguity remains.
   - **`attend`** — Look up percepts by subjective `.where` and `.when`, replacing the current look’s percept buffer. A later look can examine the final *s* while evidence for both *cat* and *cats* is still available. It incurs a reconstruction gain when it is called and matches the input.
-  - **`push`** — Register selected material from the current look in STM. The retained occurrence remains available after another look replaces the percept buffer.
-  - **`drop`** — Remove the current root and its subtree from STM. Releasing a temporary focus during comprehension must preserve the stored tree.
-  - **`act`** — Route selected material to the output system. For a spoken answer, the system realizes that material as part of the response. It incurs an output gain when it is called and matches the output.
+  - **`retain`** — Register selected material from the current look in STM. The retained occurrence remains available after another look replaces the percept buffer.
+  - **`drop`** — Discard the oldest queued motor pattern. The action buffer and STM tree keep their current contents.
+  - **`enqueue`** — Append a snapshot of the prepared motor pattern to this stream’s bounded FIFO. Patterns carry basic-percept identities, activities and location.
+  - **`dequeue`** — Move the oldest queued pattern into the output buffer.
+  - **`act`** — Emit the prepared output buffer. A cognitive field can prepare it directly through top-down reconstruction, or a dequeue can restore a previously prepared pattern. For a spoken answer, the system realizes that material as part of the response. It incurs an output gain when it is called and matches the output.
   - **`done`** — End the focussed rounds for this input. The response consists of what the model has emitted and can be empty.
   - **`query`** — Use the held cue’s `.where` and `.when` to search across subjective space. Every retained episode is eligible regardless of age. The work budget limits the records read back. The result keeps the question that was searched, including when it remains unanswered.
   - **`cognize`** — Do a round of bottom-up and top-down processing with the current state (vertical, synchronic). One call runs both Π and Σ across the available orders in the current look.
