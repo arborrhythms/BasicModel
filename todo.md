@@ -60,9 +60,8 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     journal keeps the operand’s occurrence and event across a close. Binary field rules
     enter the STM chooser only when the grammar declares `stm="field"`.
   - The pending process gate runs over a batch and has a CPU full-graph capture test.
-    Reduction against a standalone symbol bank also passes full-graph capture. When the
-    operand needs the conceptual hierarchy, the reducer stages sparse tree topology on
-    the host. Full-graph projection through learned definitions remains open.
+    Reduction against both a standalone symbol bank and learned conceptual hierarchy
+    definitions passes full-graph capture with eager parity (`test/test_item13_stm_prediction.py`).
   - The positional checkpoint and Sigma4 marker tests pass. Recalled naming consumes
     three generation steps per addressed operand (symbolize, interpret, terminal
     emission). The budget test checks both the last insufficient and first sufficient allowance.
@@ -558,7 +557,7 @@ Standing rules:
      operators so the available operations and their effects match the specification.
      The phase inventory is checked against the live grammar and chooser in
      `test_run_loop_inventory_matches_complete_grammar_and_chooser`. The run loop now records
-     the distinct operand roles of `verb`, `change` and `modifier` and the measured evidence formula.
+     the measured evidence formula. Pending and compound carry the cue and operand roles.
    - **Integrated language design (2026-12-04).** The shared account of predictor selection,
      modifiers, learned modal operations, measured semantic M0 and episodic replay is in the
      [NP and VP learning proposal](doc/plans/2026-12-04-new-proposal-for-language.md).
@@ -566,7 +565,14 @@ Standing rules:
      predicts the selected participant’s symbols at T1 from its state at T0. Keep the noun
      hierarchy at one time. Test automatic application on a held-out noun–verb pairing by
      changing the verb or the selected participant and reading the predicted symbols from
-     the field. Use item 1.2’s solve-free verb factorization for the inversion comparison.
+     the field. The lamp regression now compares all four forecasts from complete-grammar
+     utterances and their supplied STM trees, then clears the binding. A separate journal
+     regression checks both participant orders in a curried transitive clause. With the curried parse demonstrated, the predictor learns opposite effects from
+     two objects and transfers them to the subjects of both held-out swapped utterances.
+     For basic nouns, preorder replay also tests changing the presented noun with the verb
+     units fixed and no STM operand address. Open: repeat that ablation with a reduced NP
+     and test independently learned transitive syntax.
+     Use item 1.2’s solve-free verb factorization for the inversion comparison.
    - **To consider before implementation: verbs as operations**, moved from item 1.4 (Alec,
      2026-11-29: "The 'verbs as operations' part of this item should move to 1.3, as its work may
      change the way that verbs work"; [the item 1.4

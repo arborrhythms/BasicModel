@@ -11330,31 +11330,37 @@ def sigma_transpose(matrix, request, *, observed=None, start=0, end=None):
     case, the first written among equals). The greatest where several
     reach one column."""
     end = matrix.nOutput if end is None else int(end)
-    result = request.new_zeros(matrix.nInput, *request.shape[1:])
+    result = request.new_zeros(matrix.nInput + 1, *request.shape[1:])
     if matrix.values is None or not matrix.nnz:
-        return result
-    keep, rows, cols = _entry_range(matrix, start, end, request.device)
-    weights = _reader_weights(matrix).to(request).index_select(0, keep)
-    live = weights.ne(0).any((-1, -2))
-    keep, weights = keep[live], weights[live]
-    if not len(keep):
-        return result
-    rows, cols = rows.index_select(0, keep), cols.index_select(0, keep)
-    lanes = _requested_inputs(request.index_select(0, rows), weights)
+        return result[:matrix.nInput]
+    rows, cols = matrix._indices(request.device)
+    active = (rows >= int(start)) & (rows < end)
+    missing = getattr(matrix, '_missing_sources', None)
+    if missing is not None and len(missing):
+        active = active & ~missing.to(request.device)
+    weights = _reader_weights(matrix).to(request)
+    live = active & weights.ne(0).any((-1, -2))
+    safe_rows = rows.clamp(0, max(request.shape[0] - 1, 0))
+    lanes = _requested_inputs(request.index_select(0, safe_rows), weights)
     if observed is not None:
         lanes = torch.minimum(lanes, observed.index_select(0, cols))
+        chosen = live
     else:
-        size = weights.amax((-1, -2))
-        strongest = size.new_full((matrix.nOutput,), -1.).scatter_reduce(
-            0, rows, size, reduce='amax', include_self=True)
+        size = torch.where(live, weights.amax((-1, -2)), -1.)
+        row_target = torch.where(live, safe_rows, matrix.nOutput)
+        strongest = size.new_full((matrix.nOutput + 1,), -1.).scatter_reduce(
+            0, row_target, size, reduce='amax', include_self=True)[:matrix.nOutput]
         first = torch.arange(len(rows), device=rows.device)
-        top = size == strongest.index_select(0, rows)
-        chosen_at = torch.full((matrix.nOutput,), len(rows), dtype=torch.long, device=rows.device)
-        chosen_at = chosen_at.scatter_reduce(0, rows[top], first[top], reduce='amin', include_self=True)
-        chosen = chosen_at.index_select(0, rows) == first
-        lanes = lanes * chosen.reshape(-1, *([1] * (lanes.ndim - 1))).to(lanes)
-    index = cols.reshape(-1, *([1] * (lanes.ndim - 1))).expand_as(lanes)
-    return result.scatter_reduce(0, index, lanes, reduce='amax', include_self=True)
+        top = live & (size == strongest.index_select(0, safe_rows))
+        top_row = torch.where(top, safe_rows, matrix.nOutput)
+        chosen_at = torch.full((matrix.nOutput + 1,), len(rows), dtype=torch.long, device=rows.device)
+        chosen_at = chosen_at.scatter_reduce(
+            0, top_row, first, reduce='amin', include_self=True)[:matrix.nOutput]
+        chosen = live & (chosen_at.index_select(0, safe_rows) == first)
+    lanes = torch.where(chosen.reshape(-1, *([1] * (lanes.ndim - 1))), lanes, 0.)
+    target_cols = torch.where(chosen, cols, matrix.nInput)
+    index = target_cols.reshape(-1, *([1] * (lanes.ndim - 1))).expand_as(lanes)
+    return result.scatter_reduce(0, index, lanes, reduce='amax', include_self=True)[:matrix.nInput]
 
 
 def _member_requests(request, seats, routes):

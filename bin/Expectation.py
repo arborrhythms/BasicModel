@@ -269,7 +269,11 @@ class ActivationPredictor(nn.Module):
         """A modifier's retained process field conditions the next operator cue."""
         # Project the change from full illumination through the predictor's
         # existing readout. A fully open field leaves the lexical cue intact.
-        feedback = torch.nn.functional.linear(eligible - 1., self.context[2].weight[:self.width])
+        cut = eligible - 1.
+        feedback = torch.nn.functional.linear(cut, self.context[2].weight[:self.width])
+        # A wide cut can project many inactive units into one lexical point.
+        # Keep that feedback on the scale of a single normalized cue.
+        feedback = feedback / cut.norm(dim=-1, keepdim=True).clamp_min(1.)
         return eligible * self.illuminate(cue + feedback)
 
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
@@ -557,9 +561,14 @@ class SymbolRead:
     observed_mask: object = None
     orders: object = None
 
+    # Candidate eligibility is independent of both evidence lanes.
+    eligibility: object = None
+
     def gains(self, values, occupied=None, lanes=None, *, identities=None, orders=None):
         """A content view of exact raw identities, never a write to their carrier."""
-        if self.strength == 0.:
+        if self.eligibility is False:
+            return values.new_zeros(values.shape[:-1])
+        if self.strength == 0. and self.eligibility is None:
             return values.new_ones(values.shape[:-1])
         index, matched = match_symbols(self.keys, values, identities=identities, bank_ids=self.identities,
             key_orders=self.orders, value_orders=orders)
@@ -574,7 +583,10 @@ class SymbolRead:
             actual = torch.where(known[..., None], factual, actual)
         field = gain_field(actual, expected, strength=self.strength,
             epsilon=self.epsilon, saturation=self.saturation)
-        return torch.where(matched & occupied, field.gain, 1.)
+        gain = torch.where(matched & occupied, field.gain, 1.)
+        if self.eligibility is not None:
+            gain = gain * torch.where(matched & occupied, self.eligibility.gather(1, index), 0.)
+        return gain
 
 
 @dataclass(frozen=True)

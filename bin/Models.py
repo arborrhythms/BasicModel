@@ -22203,6 +22203,7 @@ class BasicModel(BaseModel):
                         round_compounds.codes, round_compounds.valid = (value.clone() for value in compounds)
                         round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
                             epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
+                    round_symbols.opening = symbol_field.opening
                     round_symbols.source_lanes, round_symbols.process_state = symbol_state
                     return use_scratch, round_compounds, round_symbols
 
