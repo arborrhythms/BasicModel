@@ -1926,16 +1926,37 @@ implicitly, perhaps when trained by memory consolidation (LTM replay)."
 (`BasicPercepts.ENTRIES_PER_ROW`), the symbols' Pi and a Sigma eight; that
 stands (Alec, 2026-12-07).
 
-**Not decided** (Claude's list, 2026-12-07):
+**Sigma has, Pi is.** "a set has membership, and a small area in a
+similarity space such as our CS is a region of identity under a cone. So
+Sigma has, Pi is". A Sigma's entry is a membership: the kind has the member.
+A Pi's entry is identity: what falls under the row's cone is that thing.
+Claude's reading, for Alec to correct: "an apple is a fruit", which he gave
+as "an operation over sigma", admits apple as a member that fruit's Sigma
+has; the Pi's "is" is the identity of a thing, not the English copula.
 
-- Which relation admits into which layer. Alec gave is-a as an operation over
-  Sigma. That has-a admits into a Pi is Claude's reading, not his word.
-- What makes an association verified, apart from its trust bounding the
-  weight it may teach.
-- Whether reading a word counts as direct experience of its percept, taught
-  at a trust of one as it is read. The echo tests
-  (`test/test_item17_echo.py`) teach a word alone to be put back; if reading
-  is not direct experience they test what is no longer taught.
+**Verified: the luminosity check.** Before an association is replayed the
+pass checks luminosity and rejects contradictory evidence: "We should run a
+luminousity check and reject contradictory evidence. This was an old path,
+related to the rejection of false statements based on the truth provided by
+the user. But that step of memory consolidation can be stubbed out and added
+to future work if not present." What exists today (checked 2026-12-07): the
+truth store measures it (`TruthLayer.luminosity`, `TruthLayer.consistency`)
+and words each contradiction (`TruthLayer.suggest_clarifications`), run when
+truths are supplied and kept on the model as `_last_clarifications`
+(`bin/Models.py`); `bin/serve.py` returns them in the response's
+`clarifications`. It is not a step of a consolidation pass, since there is no
+pass yet, so the step is in
+[FutureWork](FutureWork.md#the-luminosity-check-of-memory-consolidation-alec-2026-12-07).
+
+**Words are objects.** "Words are objects: the direct perception of them is
+unmistaken. However, what they might mean symbolically is not known, so the
+meaning of the word is only slowly known (unless defined by a trusted speaker
+and replayed during memory consolidation, in whihc case the weights will
+learn it as if it were direct experience)." So reading a word is direct
+experience of the word as an object: what puts a word back as it was read is
+taught as it is read, bounded by one, and the echo tests
+(`test/test_item17_echo.py`) stand. What the word means is taught by the
+pass.
 
 #### The first layer: basic percepts and the concepts of order zero
 
