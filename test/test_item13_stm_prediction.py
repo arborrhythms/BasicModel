@@ -189,6 +189,19 @@ def test_geometric_part_and_whole_restrict_the_first_operands_domain():
     assert witness.values[0, 0] > 0 and witness.values[1, 0] == 0
 
 
+def test_ownerless_part_and_whole_keep_the_candidate_domain_with_unknown_evidence():
+    from Extension import ConceptSet
+    from Language import PartLayer, WholeLayer
+    left = ConceptSet(torch.tensor([2]), torch.tensor([[.8, .1]]))
+    right = ConceptSet(torch.tensor([3]), torch.tensor([[.4, .2]]))
+    for operator in (PartLayer(), WholeLayer()):
+        result = operator.compose_extend(left, right)
+        first, second = operator.generate_extend(result, left, right)
+        for field, domain in ((result, left), (first, left), (second, right)):
+            assert field.missing and torch.equal(field.ids, domain.ids)
+            assert torch.equal(field.values, torch.zeros_like(domain.values))
+
+
 def test_pending_predictor_uses_both_lanes_of_a_reduced_stm_operand(monkeypatch):
     from OperatorStores import UNARY
     from test_basicmodel import _populate_test_config
@@ -224,6 +237,13 @@ def test_pending_predictor_uses_both_lanes_of_a_reduced_stm_operand(monkeypatch)
     lanes[sample, slots[0]] = torch.tensor([.8, .2])
     lanes[sample, slots[1]] = torch.tensor([.6, .4])
     predictor.source_lanes = lanes
+    from SymbolField import reduced_operand
+    application = predictor.focus_process(tree, language, previous=prior)
+    compiled = torch.compile(reduced_operand, backend="eager", fullgraph=True)
+    kept, values, seats = compiled(owner, tree, language, application, lanes)
+    assert kept.all() and seats[0, :2].all()
+    torch.testing.assert_close(values[:, :2], torch.tensor([[[.8, 0.], [.6, 0.]],
+                                                           [[0., .2], [0., .4]]]))
     seen = []
     def capture(module, args):
         seen.append(args[2].clone())
@@ -349,6 +369,8 @@ def test_modified_verb_keeps_conditioned_process_until_noun_arrives():
     tree = write(tree, BINARY, 9)
     tree = write(tree, UNARY, 8)
     process = field.focus_process(tree, language, previous=modifier)
+    compiled_focus = torch.compile(field.focus_process, backend="eager", fullgraph=True)
+    torch.testing.assert_close(compiled_focus(tree, language, previous=modifier).units, process.units)
     assert not process.bound.any()
     torch.testing.assert_close(process.units, net.refine_process(verb, net.illuminate(adv)))
     torch.testing.assert_close(net.refine_process(verb, torch.ones_like(process.units)), net.illuminate(verb))

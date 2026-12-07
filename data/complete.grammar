@@ -169,8 +169,8 @@
            codebook recommender (Ops._binary_op_recommend). -->
       <!-- §27.1: <rule>conjunction_argout1 = conjunction.forward(conjunction_argin1, conjunction_argin2)</rule> -->
       <!-- §27.1: <rule>disjunction_argout1 = disjunction.forward(disjunction_argin1, disjunction_argin2)</rule> -->
-      <rule>intersection_argout1 = intersection.forward(intersection_argin1, intersection_argin2)</rule>
-      <rule>union_argout1 = union.forward(union_argin1, union_argin2)</rule>
+      <rule stm="field">intersection_argout1 = intersection.forward(intersection_argin1, intersection_argin2)</rule>
+      <rule stm="field">union_argout1 = union.forward(union_argin1, union_argin2)</rule>
 
       <!-- Arithmetic concept ops: sum is the mean (a+b)/2 and the additive
            composition control; product is a*b. Structural chunk still adds.
@@ -178,8 +178,8 @@
       <!-- §27.1: <rule>sum_argout1 = sum.forward(sum_argin1, sum_argin2)</rule> -->
       <!-- §27.1: <rule>product_argout1 = product.forward(product_argin1, product_argin2)</rule> -->
 
-      <!-- Composition / projection. verb = VP spectral operator; modifier =
-           VP eigenmodifier; lift composes the sentence at its subject order;
+      <!-- Composition / projection. A pending VP conditions its operand;
+           lift composes the sentence at its subject order;
            lower = DET: mint, bind an address, or retain the kind. -->
       <!-- Retired: <rule clause="S">change_argout1 = change.forward(change_argin1, change_argin2)</rule> -->
       <!-- Mark the operator subtree. Its next completed STM sibling supplies the operand. -->
@@ -212,10 +212,10 @@
       <rule>marker_argout1 = marker.forward(marker_argin1)</rule>
       <rule head="argin1">bind_argout1 = bind.forward(bind_argin1, bind_argin2)</rule>
       <rule>measure_argout1 = measure.forward(measure_argin1)</rule>
-      <rule>overlap_argout1 = overlap.forward(overlap_argin1, overlap_argin2)</rule>
-      <rule>underlap_argout1 = underlap.forward(underlap_argin1, underlap_argin2)</rule>
-      <rule>complement_argout1 = complement.forward(complement_argin1, complement_argin2)</rule>
-      <rule>connected_argout1 = connected.forward(connected_argin1, connected_argin2)</rule>
+      <rule stm="field">overlap_argout1 = overlap.forward(overlap_argin1, overlap_argin2)</rule>
+      <rule stm="field">underlap_argout1 = underlap.forward(underlap_argin1, underlap_argin2)</rule>
+      <rule stm="field">complement_argout1 = complement.forward(complement_argin1, complement_argin2)</rule>
+      <rule stm="field">connected_argout1 = connected.forward(connected_argin1, connected_argin2)</rule>
     </compose>
 
     <!-- Explicit boundary allow-list. Structural declarations alone never

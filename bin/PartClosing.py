@@ -74,7 +74,7 @@ class PartClosing:
             return self._planned[id(value)]
         children = tuple(self._plan_term(child, True) for child in value.children)
         reference = self._reference(value)
-        if children and value.operation not in (*self._assertions, 'change', 'verb'):
+        if children and not value.applied and value.operation not in (*self._assertions, 'change', 'verb'):
             if value.head_role:
                 children = (children[value.head_role-1],)
             if len(children) == 1 and reference is None:
@@ -104,7 +104,7 @@ class PartClosing:
             # Its containing pair therefore remains a chain as well.
             resolved = False
         if children and not selected_bind:
-            child = children[-1 if value.operation == 'verb' else 0]
+            child = children[-1 if value.applied or value.operation == 'verb' else 0]
             identity = child.get('identity') or child['reference']
         record = dict(value=value, reference=reference, identity=identity,
                       children=children, resolved=resolved)
@@ -367,7 +367,7 @@ class PartClosing:
             # The selected introduction still names its own located mention.
             reference = self._mentions.get(id(term.binding),
                 self._entries.get(id(term.binding), reference))
-        if term.operation in ('change', 'verb') and children:
+        if (term.applied or term.operation in ('change', 'verb')) and children:
             child = children[0 if term.operation == 'change' else -1]
             reference = child['reference']
             if reference is None or reference[0] != OCCURRENCE:
@@ -426,7 +426,7 @@ class PartClosing:
             elif term.binding is not None:
                 target = self._planned[id(term.binding)]
             elif (not dict(metadata.bindings).get('_identity')
-                    and term.operation in ('change', 'verb') and record['children']):
+                    and (term.applied or term.operation in ('change', 'verb')) and record['children']):
                 child = record['children'][0 if term.operation == 'change' else -1]
                 if child['reference'] is None or child['reference'][0] != OCCURRENCE:
                     target = child
@@ -529,7 +529,7 @@ class PartClosing:
         """The writer's storage choice, also read before a link departure."""
         term, children = record['value'], record['children']
         if (not sentence and not force and record['reference'] is not None
-                and (not children or term.operation not in (*self._assertions, 'change', 'verb'))):
+                and (not children or not term.applied and term.operation not in (*self._assertions, 'change', 'verb'))):
             return record['reference'][0]
         forced = (force or (sentence and record.get('selected_reference') is not None)) and (
             term.binding is not None or record.get('mention'))
@@ -572,7 +572,7 @@ class PartClosing:
             metadata = record.get('metadata')
         assertion = term.operation in self._assertions and len(children) == 2
         if (not sentence and not force and record['reference'] is not None
-                and (not children or term.operation not in (*self._assertions, 'change', 'verb'))):
+                and (not children or not term.applied and term.operation not in (*self._assertions, 'change', 'verb'))):
             result = self._working_reference(record['reference'])
         elif self.entry_kind(record, sentence=sentence, force=force) == OCCURRENCE:
             stm_idea = None

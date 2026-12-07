@@ -58,20 +58,18 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_item17_looks.py::test_15`.
 - **Found in the review of item 1.3's landing** (`23a195b7d3..347cb35aee`, merged 2026-12-07; the
   whole review is [here](doc/plans/2026-12-07-item1-3-code-review.md); CPU, eager):
-  - **The tests of the eight retired rules are left failing:** 38 failures in thirteen files run
-    (3 before), among them `test_clause_acceptance` (8), `test_predicate_identity` (6),
-    `test_grammatical_query_vps` (5), `test_reference_participants` (4); 127 test files name a
-    retired rule.
-  - **Host reads and Python loops in the round** (`bin/SymbolField.py`: `focus_process`,
-    `reduced_operand`; `Extension.project_reference` over the whole inventory); not run compiled.
-  - **Residue of the retired rules:** the `change` branch of `TreeRead.prediction_operands`, the
-    lists of `bin/Extension.py`, twelve `Retired:` comments in `data/complete.grammar`; and the
-    alias `stimulate = wholes` in `bin/FieldProjection.py`.
-  - **Failing on `item1-3`'s own tip:**
-    `test_item135_delimiters.py::test_positional_checkpoints_restore_the_flags_of_the_named_operators`,
-    `test_item18_operators_a.py::test_73`,
-    `test_item18_marker.py::test_86` (`'Sigma4' object has no attribute 'weight'`),
-    `test_sentence_identity.py` (2), `test_item18_extend.py::test_39[6]`.
+  - The thirteen named suites pass using the pending-application grammar. The STM
+    journal keeps the operand’s occurrence and event across a close. Binary field rules
+    enter the STM chooser only when the grammar declares `stm="field"`.
+  - The pending process gate runs over a batch and has a CPU full-graph capture test.
+    Reduction against a standalone symbol bank also passes full-graph capture. When the
+    operand needs the conceptual hierarchy, the reducer stages sparse tree topology on
+    the host. Full-graph projection through learned definitions remains open.
+  - The positional checkpoint and Sigma4 marker tests pass. Recalled naming consumes
+    three generation steps per addressed operand (symbolize, interpret, terminal
+    emission). The budget test checks both the last insufficient and first sufficient allowance.
+  - The eight retired operators stay inactive in `complete.grammar`. Other grammars
+    retain their declared implementations. The upper field projection is named `wholes`.
 - **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on
   CPU, eager; the compiled path and MPS were not reviewed):
   - **`architecture.learnedLegality` is in no config file** and defaults to on

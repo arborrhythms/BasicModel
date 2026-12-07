@@ -1,4 +1,5 @@
 """Round-4 Z / first AG probes: forced readings, no selected seed."""
+from reading_fixtures import application
 import copy
 from types import SimpleNamespace
 import pytest
@@ -18,7 +19,7 @@ def inventory(cs):
 
 def test_closing_idea_is_narrow_without_a_derivation_part(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    clause = f.clause(('change', 'cat', 'runs'))
+    clause = f.clause(application('runs', 'cat'))
     before = inventory(f.cs)
     row = f.store.write_clause(clause)
     assert row >= 0
@@ -30,7 +31,7 @@ def test_closing_idea_is_narrow_without_a_derivation_part(monkeypatch):
 
 def test_referenced_phrase_is_an_occurrence_part_argument(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    clause = f.clause(('part', 'cat', ('change', 'chases', 'mouse')))
+    clause = f.clause(('part', 'cat', application('mouse', 'chases')))
     row = f.store.write_clause(clause)
     reference = int(f.store.row(row)['refs'][1])
     from Memory import OCCURRENCE

@@ -29,7 +29,8 @@ PRE_REFRESH = REFERENCE_WITNESS + 4
 OPERAND_REFRESH = PRE_REFRESH + 6
 IDEA_WRITES = OPERAND_REFRESH + 6
 BIND_READ = IDEA_WRITES + 18
-RECORD_WIDTH = BIND_READ + 3
+PENDING_CUE = BIND_READ + 3
+RECORD_WIDTH = PENDING_CUE + 1
 
 
 def action_rows(table, columns, operations, *, fill=0):
@@ -258,7 +259,9 @@ class ChunkJournal(nn.Module):
                 rule.method_name == 'modifier',
                 bool(getattr(rule, 'order_delta', 0)),
                 TRUTH_ACTION.get(rule.method_name, 0),
-            ) for rule in rules] or [(0,)*11], dtype=torch.long)
+                rule.method_name == 'pending',
+                rule.method_name == 'compound',
+            ) for rule in rules] or [(0,)*13], dtype=torch.long)
         self.register_buffer('binary',table(binary),persistent=False)
         self.register_buffer('unary',table(unary),persistent=False)
 
@@ -424,9 +427,18 @@ class ChunkJournal(nn.Module):
         inherited = active & ~reset & ~sentence & (head[:, EVENT] > 0) & ((rule[:, 0] > 0) | (kind == 2))
         wrapped = inherited & (timeline > 0)
         event = sentence | post | wrapped
-        subject = torch.where(sentence, left[:, IDENTITY], head[:, IDENTITY])
+        # A completed pending application acts on the right participant.
+        # SOURCE is one-based for operations and negative for shifted words.
+        source = left[:, SOURCE]
+        marked = chunks.gather(records[:, :, PENDING_CUE], (source - 1).clamp(0, records.shape[1]-1)[:, None])[:, 0]
+        application = pair & rule[:, 12].bool() & (source > 0) & marked.eq(1) & (right[:, IDENTITY] >= 0)
+        sentence = sentence | application
+        event = event | application
+        subject = torch.where(application, right[:, IDENTITY],
+                              torch.where(sentence, left[:, IDENTITY], head[:, IDENTITY]))
         obj = torch.where(rule[:, 5].bool(), right[:, IDENTITY], right[:, OBJECT])
-        verb = right[:, VERB]
+        obj = torch.where(application, left[:, OBJECT], obj)
+        verb = torch.where(application, left[:, VERB], right[:, VERB])
         obj = torch.where(sentence, obj, head[:, OBJECT])
         verb = torch.where(sentence, verb, head[:, VERB])
         parent[:, IDENTITY] = torch.where(event, subject, parent[:, IDENTITY])
@@ -504,7 +516,7 @@ class ChunkJournal(nn.Module):
             torch.cat((opened, joined_kind[:, None], torch.full_like(prior[:, None], -1)), -1),
             torch.cat((updated, result_kind[:, None], torch.full_like(prior[:, None], -1)), -1)), 1)
         record = torch.cat((record, previous[:, PRE_REFRESH:PRE_REFRESH + 6],
-                            refresh.reshape(batch, 6), writes.reshape(batch, 18), bind_read), -1)
+                            refresh.reshape(batch, 6), writes.reshape(batch, 18), bind_read, rule[:, 11:12]), -1)
         records = chunks.write(records, column, record, valid)
         base, ended = ClauseScope._apply_core(
             scope[:, :, :2], cs_binary, cs_unary, cs_binary_det, cs_unary_det,

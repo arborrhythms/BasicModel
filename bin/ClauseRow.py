@@ -85,6 +85,12 @@ class Composition:
     interpretation: str | None = None
     extension: tuple = ()
 
+    @property
+    def applied(self):
+        """A completed application retains its operand as the participant."""
+        return (self.operation == 'compound' and len(self.children) == 2
+                and self.children[0].operation == 'pending')
+
 
 @dataclass(frozen=True, eq=False)
 class Clause:
@@ -576,7 +582,7 @@ class ClauseRows:
                 return previous
             ref, children = record['reference'], record['children']
             if (not sentence and not force and ref is not None
-                    and (not children or term.operation not in (*closing._assertions, 'change', 'verb'))):
+                    and (not children or not term.applied and term.operation not in (*closing._assertions, 'change', 'verb'))):
                 result = ref[0]
             elif closing.entry_kind(record, sentence=sentence, force=force) == OCCURRENCE:
                 from IdentityRows import carrier

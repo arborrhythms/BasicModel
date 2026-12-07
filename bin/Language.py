@@ -484,9 +484,9 @@ class Grammar:
          'operand_kinds', 'effect_writes', 'relation_kind', 'scope_transparent',
          'polarity_effect', 'same_reference_idempotent',
          'effect_reads', 'field_eligible', 'case_head_role',
-         'footprint_reads', 'footprint_writes', 'determiner_mode', 'substrate', 'mandatory', 'semantic_operand', 'order_delta', 'kernel_index'],
+         'footprint_reads', 'footprint_writes', 'determiner_mode', 'substrate', 'mandatory', 'semantic_operand', 'order_delta', 'kernel_index', 'stm_field'],
     )
-    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, 0, (), (), None, False, False, None, 0, None)
+    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, 0, (), (), None, False, False, None, 0, None, False)
 
     @staticmethod
     def _declared_rule(rule):
@@ -1351,6 +1351,11 @@ class Grammar:
                     raise ValueError(f'field operator {implementation} is retired; use {replacement}')
                 self._check_operator_availability(implementation, face=face)
                 contract = GRAMMAR_LAYER_CLASSES.get(implementation)
+                if 'stm' in attributes:
+                    if (attributes['stm'] != 'field' or target is not self.rules_upward or rule.arity != 2
+                            or not getattr(contract, 'field_only', False)):
+                        raise ValueError('stm="field" requires a binary compose field operator')
+                    rule = rule._replace(stm_field=True)
                 if contract is not None:
                     for method in ('compose_extend', 'generate_extend'):
                         if not callable(getattr(contract, method, None)):
@@ -1461,7 +1466,7 @@ class Grammar:
         retired = {'and': 'intersection', 'or': 'union',
                    'what': 'ask (open references) or query (LTM lookup)',
                    'lookup': 'query', 'chunk': 'synthesize; inverse analyze',
-                   'true': 'isTrue', 'queryPart': 'isPart', 'queryEqual': 'isEqual',
+                   'true': 'measure', 'queryPart': 'part', 'queryEqual': 'a grammar-declared equality query',
                    'quantize': 'all concepts are symbolized; conceptualize is future work',
                    'arma': 'sentenceExpectation and gain', 'expect': 'sentenceExpectation and gain'}
         if implementation in retired:
@@ -10968,7 +10973,7 @@ class SymbolSubSpace(SubSpace):
             rule_name = rule.method_name
             # Binary field expressions need an STM node with both child links.
             # Unary attention folds stay on the perceptual field menu.
-            binary_field = arity == 2 and getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
+            binary_field = getattr(rule, 'stm_field', False)
             if (not rule_name or (rule.mandatory and rule_name != 'interpret')
                     or (getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
                         and not binary_field)):

@@ -1,4 +1,5 @@
 """Only the kept parse's participant constituents can enter a bind menu."""
+from reading_fixtures import application
 from chunk_fixtures import context as chunk_context
 from dataclasses import replace
 from types import SimpleNamespace
@@ -142,8 +143,8 @@ def test_journal_and_close_use_the_reading_order_and_argument_position(monkeypat
     # Objectless words have their separate pending-reference certificate.
     obj = f.noun('m', order=order)
     word = f.words['m'][0]
-    tree = (('change', 'm', 'v') if position == 'participant' else
-            ('surface', 'm', 'v') if position == 'marker' else ('change', 'v', 'm'))
+    tree = (application('v', 'm') if position == 'participant' else
+            ('surface', 'm', 'v') if position == 'marker' else application('m', 'v'))
     program = f.program(tree)
     orders = torch.zeros(2, dtype=torch.long)
     orders[program.word_ids == word] = f.cs._concept_source_order(obj)
@@ -156,7 +157,7 @@ def test_journal_and_close_use_the_reading_order_and_argument_position(monkeypat
     if expected:
         node = plan['items'][0]['node']
         assert node.order == order and node.reference_request['mode'] == 'bind'
-        torch.testing.assert_close(node.point, program.leaves[0], rtol=0, atol=0)
+        torch.testing.assert_close(node.point, program.leaves[program.word_ids == word][0], rtol=0, atol=0)
     unchanged(f.resolver, held)
     _, committed = keep(f.resolver, clause)
     assert len(committed['items']) == expected

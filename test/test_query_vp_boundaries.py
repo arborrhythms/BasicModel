@@ -203,5 +203,5 @@ def test_query_proposition_preserves_live_operand_gradients_without_new_paramete
 
 def test_unknown_negated_query_remains_unknown():
     _, _, registry, a, b, context = _world()
-    result = registry.execute(registry.form('isPart', b, a, polarity=False), context)
+    result = registry.execute(registry.form('measure', (0., 0.), polarity=False), context)
     assert result.support_true == result.support_false == 0

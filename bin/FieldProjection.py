@@ -246,7 +246,7 @@ def wholes(owner, point, *, order=0, where=None, when=None):
     return _project(owner, point, order, where, when, lower=False, upper=True)
 
 
-stimulate = wholes
+
 
 
 def extend(owner, point, *, order=0, where=None, when=None, with_wholes=False):
@@ -338,7 +338,6 @@ def _project(owner, point, order, where, when, *, lower, upper):
     return publish(below if lower else above)
 
 
-
 def orders(owner, field, *, stream=None):
     """Orders represented by evidence, read from their allocated blocks."""
     ids = field.concept_ids
@@ -349,8 +348,8 @@ def orders(owner, field, *, stream=None):
         evidence = field.evidence.amax((-1, -2)).ne(0)
         ids, active = ((ids.flatten(), evidence.flatten()) if stream is None else
                        (ids[:, stream], evidence[:, stream]))
-    return tuple(sorted({owner._row_order(row) for cid, live in zip(ids, active)
-        if bool(live) and int(cid) >= 0 and (row := owner._concept_row_of(int(cid))) is not None}))
+    rows = owner._concept_allocator.layer(0).concept_rows(ids[active])
+    return tuple(sorted({owner._row_order(row) for row in rows.tolist() if row >= 0}))
 
 
 def key(owner, field, *, order):

@@ -234,6 +234,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     realization = ConceptualField(field.concept_ids,
         torch.stack((presence * strength[None], torch.zeros_like(presence).to(words)), -1),
         where, when, None)
+    lexical_field = realization
     from Extension import generated as extend_generated, stored_field
     # A spelling identifies a word; it cannot replace the generated point's
     # live meaning in the percept reconstruction cost. Both reads use the
@@ -267,6 +268,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         raise ValueError('an emitted field requires the native generate walk root count')
     emitted_references = tuple(tuple(said[b][w] if said[b][w] is not None else
         references[b][w] if references else None for w in range(W)) for b in range(B))
-    extension, field = extend_generated(model,trace[0],counts,depths,field,emitted_references)
+    extension, field = extend_generated(model,trace[0],counts,depths,field,emitted_references,
+                                    lexical_field=lexical_field)
     return Generated(words, counts, truncated, bank, trace, field, tuple(map(tuple, said)),
                      realization, extension, reconstruction)

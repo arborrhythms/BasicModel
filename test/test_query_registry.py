@@ -40,7 +40,7 @@ def test_checked_operations_share_grammar_owned_identity_and_explicit_roles():
         Mind.SERIAL, Mind.SYMBOLIC, Mind.KNOWING}
     assert 'gain' not in registry.descriptors  # §27.1 retires the thought face.
     assert registry.descriptors['ask'].result_kind == 'subgoal'
-    assert 'isPart' in registry.executable_operation_ids
+    assert 'part' in registry.executable_operation_ids and 'isPart' not in registry.executable_operation_ids
     for descriptor in registry.descriptors.values():
         assert descriptor.read_scope
         assert callable(descriptor.executor)

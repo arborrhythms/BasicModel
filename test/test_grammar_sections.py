@@ -47,7 +47,7 @@ def test_all_shipped_grammars_load_with_rules():
 def test_thought_ops_derive_from_structural_families():
     G = _fresh('complete.grammar')
     ids = {operation.semantic_id for operation in G.thought_operations}
-    assert {'part', 'define', 'ask', 'query', 'isTrue', 'exist', 'isPart', 'isEqual', 'infer', 'intuit', 'implies', 'not', 'non'} <= ids
+    assert {'part', 'define', 'ask', 'query', 'measure', 'exist', 'infer', 'intuit', 'implies', 'not', 'non'} <= ids
     part = next(operation for operation in G.thought_operations
                 if operation.semantic_id == 'part')
     whole = next(form for form in part.forms if form.structural_id == 'whole')
@@ -82,3 +82,11 @@ def test_legacy_flat_form_still_works():
 if __name__ == "__main__":
     import pytest
     pytest.main([__file__, "-v"])
+
+def test_binary_field_rules_opt_in_to_the_stm_menu_per_grammar():
+    complete = _fresh('complete.grammar')
+    assert {r.method_name for r in complete.rules_upward if r.stm_field} == {
+        'union', 'intersection', 'overlap', 'underlap', 'complement', 'connected'}
+    grammar = L.Grammar()
+    grammar.configure({'Symbolic': {'compose': {'rule': 'F = union.forward(F, F)'}}})
+    assert not next(r for r in grammar.rules_upward if r.method_name == 'union').stm_field

@@ -1,4 +1,5 @@
 """The kept close consumes a derivation, never a reconstructed STM identity."""
+from reading_fixtures import application
 from order_fixtures import force_order
 from chunk_fixtures import context as chunk_context
 import pytest
@@ -36,7 +37,7 @@ def test_word_composition_is_not_a_definition_without_an_object_argument(monkeyp
 
 def test_absolute_close_keeps_one_idea_without_derivation_pairs(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    clause = f.clause(('change', 'a', ('verb', 'v', 'b')))
+    clause = f.clause(application(application('v', 'b'), 'a'))
     before = len(f.store.parts)
     row = f.store.write_clause(clause, evidence=(.9, 0.))
     assert isinstance(row, int)
@@ -50,7 +51,7 @@ def test_absolute_close_keeps_one_idea_without_derivation_pairs(monkeypatch):
 
 def test_complete_idea_capacity_failure_has_no_prefix(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    clause = f.clause(('change', 'a', ('verb', 'v', 'b')))
+    clause = f.clause(application(application('v', 'b'), 'a'))
     alloc = f.cs._concept_allocator
     f.store.count.fill_(f.store.capacity)
     before = alloc.next_id, len(alloc.parts), len(f.store)

@@ -216,7 +216,12 @@ def test_reference_match_readers_use_the_shared_function():
     import MemoryLink
     import FieldProjection
     readers = (STMChunks.bind_menu, MediumTermMemory.merge, ReferenceClose.score_order,
-               ReferenceClose.individuals, MemoryLink.menu, MemoryLink.link, FieldProjection.stimulate)
+               ReferenceClose.individuals, MemoryLink.menu, MemoryLink.link, FieldProjection._point_seed)
+    for caller, callee in ((FieldProjection.wholes, FieldProjection._project),
+                           (FieldProjection._project, FieldProjection._point_seed)):
+        body = ast.parse(textwrap.dedent(inspect.getsource(caller)))
+        assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                   and node.func.id == callee.__name__ for node in ast.walk(body))
     for reader in readers:
         tree = ast.parse(textwrap.dedent(inspect.getsource(reader)))
         names = [node.id for node in ast.walk(tree) if isinstance(node, ast.Name)]

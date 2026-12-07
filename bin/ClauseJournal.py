@@ -285,6 +285,9 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 mode = operation_modes(rule).get('argin'+str(role+1))
                 binding_order, binding_mode = binding_spec(
                     rule, 'argin'+str(role+1), operand['order'], implicit=True)
+                if (role == 1 and rule.method_name == 'compound'
+                        and getattr(operands[0]['rule'], 'method_name', None) == 'pending'):
+                    binding_order = operand['order']
                 binding = (binding_order is not None and binding_order >= 0
                            and binding_mode not in ('kind', 'generic'))
                 chosen_antecedent = (native(reference) and reference != selected['ref'])
@@ -528,6 +531,8 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         if node.get('timeline'):
             attached(node)
         source_action = semantic.get('identity_action', action)
+        applied = application_cue(semantic) is not None
+        subject_slot, cue_slot = (1, 0) if applied else (0, 1)
         return dict(handle=node.get('identity_handle', 0),
             event=node.get('identity_event'), action=action,
             event_order=source_action,
@@ -536,8 +541,9 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 node['children'][1] if getattr(node['rule'], 'relation_kind', None) == 'equal' else node),
             result=None if action is None else frames[action,
                 1 if getattr(node['rule'], 'relation_kind', None) == 'equal' else 2].clone(),
-            before=None if source_action is None else frames[source_action, 0].clone(), basis=basis,
-            verb_meaning=None if source_action is None else frames[source_action, 1].clone(),
+            applied=applied,
+            before=None if source_action is None else frames[source_action, subject_slot].clone(), basis=basis,
+            verb_meaning=None if source_action is None else frames[source_action, cue_slot].clone(),
             operation=None if semantic['rule'] is None else semantic['rule'].method_name,
             alternative=node.get('timeline', False), modifiers=tuple(modifiers),
             timeline_order=number('timeline_actions') is not None,
@@ -606,8 +612,17 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
     relative = {'part', 'whole', 'equal', 'implies'}
     absolute_starts = set(TheGrammar.ws_absolute_starts)
 
+    def application_cue(node):
+        if getattr(node['rule'], 'method_name', None) == 'compound':
+            left = node['children'][0]
+            if getattr(left['rule'], 'method_name', None) == 'pending':
+                return left['children'][0]
+        return None
+
     def head(node, *, clause=False):
         while node['children']:
+            if application_cue(node) is not None:
+                break
             if (getattr(node['rule'], 'clause_form', None) == 'S'
                     or getattr(node['rule'], 'relation_kind', None) is not None):
                 break  # a clause's declared head does not erase its subject
@@ -666,7 +681,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         node = head(node, clause=True)
         while len(node['children']) == 1 and getattr(node['rule'], 'scope_transparent', False):
             node = head(node['children'][0], clause=True)
-        return (getattr(node['rule'], 'relation_kind', None) is not None or
+        return (application_cue(node) is not None or getattr(node['rule'], 'relation_kind', None) is not None or
                 getattr(node['rule'], 'clause_form', None) in ('S', 'implies') or
                 getattr(node['rule'], 'lhs', None) in absolute_starts or
                 (len(node['children']) == 2 and not node['has_point']
@@ -722,6 +737,8 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             current = item
             request = current.get('close_request')
             while request is None and current['children']:
+                if application_cue(current) is not None:
+                    break
                 rule = current['rule']
                 if getattr(rule, 'clause_form', None) in ('S', 'VP'):
                     break
@@ -859,7 +876,8 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             return value(item) if item['has_point'] else None, reference
 
         relation = operator if operator in relative else None
-        operands = node['children']
+        cue = application_cue(node)
+        operands = node['children'] if cue is None else (node['children'][1], cue)
         if (len(operands) == 2 and getattr(node['rule'], 'clause_form', None) == 'S'
                 and generic(operands[0])):
             relation = 'part'
@@ -874,8 +892,9 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 predicate = predicate_ref.point
             if predicate is None:
                 vp = head(operands[1], clause=True)
-                if len(vp['children']) == 2 and getattr(vp['rule'], 'clause_form', None) == 'VP':
-                    verb = head(vp['children'][0])
+                inner_cue = application_cue(vp)
+                if inner_cue is not None or (len(vp['children']) == 2 and getattr(vp['rule'], 'clause_form', None) == 'VP'):
+                    verb = head(inner_cue if inner_cue is not None else vp['children'][0])
                     predicate, predicate_ref = value(verb), concept(verb)
                     right, right_ref = operand(vp['children'][1])
                     role_nodes = operands[0], verb, head(vp['children'][1])
@@ -906,7 +925,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             references = ((left_ref, predicate_ref, right_ref) if relation is not None else
                           (left_ref, concept(operands[1]), -1))
             factored_refs = left_ref, predicate_ref, right_ref
-            if relation is None and node.get('operand_refs') is not None:
+            if relation is None and cue is None and node.get('operand_refs') is not None:
                 # Unknown composite addresses stay unknown. The temporary
                 # factored target cannot invent a durable operand reference.
                 retained = []
@@ -957,6 +976,9 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             occupied = occupied[::-1]
             described = replace(described, roles=described.roles[[2, 1, 0]],
                                 role_mask=described.role_mask[[2, 1, 0]])
+
+        if cue is not None:
+            owned.add(id(cue))
 
         def retain_completed(part):
             pending = [part]

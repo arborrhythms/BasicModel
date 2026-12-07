@@ -25,7 +25,7 @@ def test_empty_extension_has_no_native_percept_demand():
 
 @pytest.fixture
 def declared_object(tmp_path, monkeypatch):
-    from FieldProjection import stimulate
+    from FieldProjection import wholes
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_meaning_width=8)
     owner = model._concept_owner()
     word, *_ = recurrent_interpretation(owner, 
@@ -46,7 +46,7 @@ def declared_object(tmp_path, monkeypatch):
         chart.trust.content[row] = point
         chart.mereology.placement[row].zero_()
         chart.mereology.placement[row,0] = 1.
-    field = stimulate(owner, point[None,None], order=owner._concept_source_order(obj))
+    field = wholes(owner, point[None,None], order=owner._concept_source_order(obj))
     assert field.concept_ids[field.evidence[:,0,0,0] == 1.].tolist() == [obj]
     chart.trust.lengths[owner._concept_row_of(word),0] = 1.
     owner.interpret.define(word, obj)

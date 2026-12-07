@@ -75,11 +75,12 @@ MEREOLOGICAL = frozenset(('part', 'whole', *DERIVED_RELATIONS))
 
 def project_reference(owner, reference, rows, *, downward):
     """Read one input's constituent or containing witnesses on the shared inventory."""
-    from FieldProjection import close
-    names = reference.ids.new_tensor([owner.concept_id_at_row(row) for row in rows])
+    from FieldProjection import close, seated_names
+    addresses = reference.ids.new_tensor(rows)
+    seats, _ = seated_names(owner._concept_allocator, owner.similarity_codebook.W.shape[0], addresses)
+    names = seats[addresses]
     # Raised copies participate in projection. Each identity seeds its native seat once.
-    native = names.new_tensor([owner._concept_row_of(name) for name in names.tolist()])
-    addresses = names.new_tensor(rows)
+    native = owner._concept_allocator.layer(0).concept_rows(names)
     seed = reference.aligned(names) * (native == addresses)[:, None]
     if downward:
         # Every case is eligible in an existential witness search. An
@@ -104,36 +105,37 @@ def boundary_witnesses(owner, left, right):
         return empty
     # A place percept whose two wires locate one cell grounds its concept.
     # Text positions and other one-dimensional domains have point boundaries.
-    active = set(left.ids[(left.values.ne(0) | right.values.ne(0)).any(-1)].tolist())
-    cells = []
-    for percept, (plus, minus) in basic.place_rows.items():
-        row = owner._concept_allocator.brought.get(percept)
-        if row is None or not torch.allclose(plus + minus, torch.ones_like(plus)):
-            continue
-        name = owner.concept_id_at_row(row)
-        if name not in active:
-            continue
-        address = int(registry.decode(plus))
-        for domain, (lo, hi) in registry.slices.items():
-            if lo <= address < hi and sum(n > 1 for n in registry.boxes[domain][1]) >= 2:
-                place = tuple(registry.place(plus.new_tensor(address, dtype=torch.long)).tolist())
-                cells.append((domain, place, name))
-                break
-    # Manhattan-adjacent cells share a codimension-one face. Index by
-    # location so disconnected sets do not acquire a bounding-box bridge.
-    by_place = {}
-    for domain, place, name in cells:
-        by_place.setdefault((domain, place), []).append(name)
-    edges = []
-    for domain, place, name in cells:
-        for axis in range(len(place)):
-            neighbor = list(place)
-            neighbor[axis] += 1
-            for other in by_place.get((domain, tuple(neighbor)), ()):
-                edges.extend(((name, other), (other, name)))
-    if not edges:
+    cells = [(owner.concept_id_at_row(basic_row), plus, minus)
+             for percept, (plus, minus) in basic.place_rows.items()
+             if (basic_row := owner._concept_allocator.brought.get(percept)) is not None]
+    if not cells:
         return empty
-    ends = left.ids.new_tensor(edges)
+    names, plus, minus = zip(*cells)
+    names = left.ids.new_tensor(names)
+    plus, minus = torch.stack(plus), torch.stack(minus)
+    grounded = torch.isclose(plus + minus, torch.ones_like(plus)).all(-1)
+    addresses = registry.decode(plus)
+    # Advance one cell along each axis, rejecting wraparound and crossings
+    # between registry domains. Equal addresses can name several concepts.
+    place = registry.place(addresses)
+    axes = torch.eye(place.shape[-1], device=place.device, dtype=place.dtype)
+    neighbors = registry.address(place[:, None] + axes)
+    within = torch.zeros_like(neighbors, dtype=torch.bool)
+    for domain, (lo, hi) in registry.slices.items():
+        if sum(n > 1 for n in registry.boxes[domain][1]) >= 2:
+            within |= ((addresses >= lo) & (addresses < hi))[:, None] & (neighbors >= lo) & (neighbors < hi)
+    addresses, order = addresses[grounded].sort()
+    names_at = names[grounded][order]
+    starts = names[:, None].expand_as(neighbors)[within & grounded[:, None]]
+    neighbors = neighbors[within & grounded[:, None]]
+    first_at = torch.searchsorted(addresses, neighbors)
+    counts = torch.searchsorted(addresses, neighbors, right=True) - first_at
+    groups = torch.arange(len(starts), device=names.device).repeat_interleave(counts)
+    if not len(groups):
+        return empty
+    offsets = torch.arange(len(groups), device=names.device) - (counts.cumsum(0) - counts)[groups]
+    forward = torch.stack((starts[groups], names_at[first_at[groups] + offsets]), -1)
+    ends = torch.cat((forward, forward.flip(-1)))
     first, second = left.aligned(ends[:, 0]), right.aligned(ends[:, 1])
     witnessed = first.ne(0).any(-1) & second.ne(0).any(-1)
     ends = ends[witnessed]
@@ -150,10 +152,8 @@ def boundary_witnesses(owner, left, right):
 
 
 def restrict(owner, candidate, reference, operation):
-    if candidate.missing or reference.missing:
+    if owner is None or candidate.missing or reference.missing:
         return ConceptSet(candidate.ids, torch.zeros_like(candidate.values), True)
-    if owner is None:
-        raise ValueError(f'{operation} requires the conceptual hierarchy')
     from FieldProjection import inventory
     rows = inventory(owner)
     if not rows:
@@ -167,8 +167,8 @@ def restrict(owner, candidate, reference, operation):
     if operation == 'complement':
         # A relative difference is read on the basic constituents. Keeping
         # the enclosing whole itself would reintroduce every removed part.
-        basic = lhs.ids.new_tensor([owner._row_order(owner._concept_row_of(i)) == 0
-                                    for i in lhs.ids.tolist()], dtype=torch.bool)
+        native = owner._concept_allocator.layer(0).concept_rows(lhs.ids)
+        basic = (native >= 0) & (native < owner._order_caps()[0])
         x, y = lhs.values[basic], rhs.values[basic]
         outside = (x[:, 0] > y[:, 0]).any()
         retained = torch.maximum((y[:, 0] - x[:, 0]).clamp_min(0), torch.minimum(y[:, 0], x[:, 1]))
@@ -537,7 +537,7 @@ def understand(model, record, programs, *, trust=1.):
     return forest,field,tuple(meanings)
 
 
-def generated(model, actions, counts, depths, leaf_field, references):
+def generated(model, actions, counts, depths, leaf_field, references, *, lexical_field=None):
     """Read the tree of this generate walk, never a compose tree or new walk."""
     owner, language = model._concept_owner(), model.languageSpace
     rules = (*language._generate_binary_rules,*language._generate_unary_rules)
@@ -568,11 +568,16 @@ def generated(model, actions, counts, depths, leaf_field, references):
                     source = ConceptSet(extended.concept_ids, extended.evidence[:, b, position])
                 else:
                     matched = ids == identity if identity is not None else ids < 0
-                    source = stored(owner, ConceptSet(ids[matched], leaf_field.evidence[matched,b,position]))
+                    # The naming walk carries the object's point through
+                    # interpret. Its terminal supplies the identified word
+                    # to that operator with the evidence of the emission.
+                    field = (lexical_field if lexical_field is not None and current.get('named')
+                             else leaf_field)
+                    source = stored(owner, ConceptSet(ids[matched], field.evidence[matched,b,position]))
                 current['node'] = Node(source,reference=reference)
             else:
                 arity = 2 if choice < binary else 1
-                children = [dict() for _ in range(arity)]
+                children = [dict(named=choice == getattr(language, 'name_action', None)) for _ in range(arity)]
                 current.update(choice=choice,children=children)
                 stack.extend(children)
         for node in reversed(nodes):

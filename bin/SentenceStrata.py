@@ -322,7 +322,7 @@ class Tree:
         prior = marks.get('extension', ())
         marks.update((name, getattr(composition, name)) for name in (
             'reference', 'operation', 'head_role', 'order', 'leaves', 'binding',
-            'word_id', 'formal_name', 'interpretation', 'extension'))
+            'word_id', 'formal_name', 'interpretation', 'extension', 'applied'))
         if not marks['extension']:
             marks['extension'] = prior
         return view
