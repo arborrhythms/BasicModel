@@ -6643,7 +6643,11 @@ def operator_ceiling():
     it); the ``done`` that ends the loop; and the output's trips
     (``generateBudget``)."""
     rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
-    words = int(TheXMLConfig.get('architecture.occurrenceCapacity'))
+    words = TheXMLConfig.get('architecture.occurrenceCapacity', default=None)
+    if words in (None, ''):
+        # The bound is declared, never defaulted (Models: the same refusal).
+        raise ValueError('<occurrenceCapacity> must declare the sentence occurrence bound')
+    words = int(words)
     trips = int(TheXMLConfig.get('architecture.generateBudget', default=32))
     return max(rounds, words) + 1 + trips
 
