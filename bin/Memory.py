@@ -5621,6 +5621,16 @@ class MediumTermMemory(Memory):
             dropped_values=sum(len(record['timelines']) for record in state['entries']) if state['version'] < 12 else 0,
             dropped_event_after=sum(len(timeline[0]) for record in state['entries'] for timeline in record['timelines']) if state['version'] < 12 else 0)
 
+    @torch.no_grad()
+    def demote_check(self, sparse_layers=(), *, min_abs_weight: float = 1e-3):
+        """Run dormant sparse-entry demotion across ``sparse_layers`` that support it."""
+        removed = {}
+        for idx, layer in enumerate(sparse_layers):
+            demote = getattr(layer, 'demote_rows', None)
+            if callable(demote):
+                removed[idx] = int(demote(min_abs_weight=min_abs_weight))
+        return removed
+
 
 class LTM0(Memory, Memory.Ideas):
     memory_tier = 'ltm'

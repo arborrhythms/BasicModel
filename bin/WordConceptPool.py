@@ -19,6 +19,7 @@ class WordConceptPool(nn.Module):
     hidden forms are -1. Promotion of a perceptual form is independent of
     nomination of its word concept.
     """
+    INITIAL_PLACE_CHUNK = 256
 
     def __init__(self, form_capacity, symbols, *, threshold=3):
         super().__init__()
@@ -38,6 +39,37 @@ class WordConceptPool(nn.Module):
         self.register_buffer('seats_used', symbols.new_zeros(()), persistent=False)
         self.register_buffer('seat_forms', symbols.new_empty(0), persistent=False)
         self.register_buffer('initial_places', None, persistent=False)
+
+    @torch.no_grad()
+    def ensure_initial_places(self, needed: int, prototype: torch.Tensor):
+        """Ensure at least ``needed`` reserved initial placement vectors exist.
+
+        Seeds only the active prefix in power-of-two chunks starting at
+        :attr:`INITIAL_PLACE_CHUNK` instead of materializing all 65k rows at
+        Brick 0 startup. ``_draw(symbol_id, shape)`` is pure in symbol id,
+        so chunked seeding is bit-exact with upfront seeding.
+        """
+        from ConceptPlacement import reserved_seeds
+        total = len(self.symbols)
+        if (self.initial_places is not None
+                and (self.initial_places.dtype != prototype.dtype
+                     or self.initial_places.device != prototype.device
+                     or len(self.initial_places) > total)):
+            self.initial_places = None
+        if not total:
+            self.initial_places = prototype.new_empty((0, *prototype.shape))
+            return self.initial_places
+        needed = max(0, min(int(needed), total))
+        have = 0 if self.initial_places is None else len(self.initial_places)
+        if needed <= have:
+            return self.initial_places
+        target = self.INITIAL_PLACE_CHUNK
+        while target < needed:
+            target <<= 1
+        target = min(target, total)
+        extra = reserved_seeds(self.symbols[have:target].tolist(), prototype)
+        self.initial_places = extra if self.initial_places is None else torch.cat((self.initial_places, extra), dim=0)
+        return self.initial_places
 
     @torch.no_grad()
     def read(self, forms, *, learn=True, available=None):
@@ -173,13 +205,11 @@ def prepare(model):
             for key, _, _ in pending:
                 del owner.mtm.sightings[key]
     # Concept placement uses a private CPU generator seeded by the symbol's
-    # name. Reserve exactly those starting positions along with the names.
+    # name. Seed initial positions lazily in power-of-two chunks on demand.
     # They acquire physical rows only when the device nominates a word.
-    from ConceptPlacement import positions, reserved_seeds
+    from ConceptPlacement import positions
     places = positions(owner)
-    if (pool.initial_places is None or len(pool.initial_places) != len(pool.symbols)
-            or pool.initial_places.dtype != places.dtype):
-        pool.initial_places = reserved_seeds(pool.symbols.tolist(), places[0])
+    pool.ensure_initial_places(max(int(pool.used.item()), 1), places[0])
     pool.free_rows = table.left.new_tensor(free_rows, dtype=torch.long)
     pool.seats_used.zero_()
     known = set(owner.definitions.word_ids) | set(owner.interpret.objectless())
@@ -503,6 +533,10 @@ def stage(model, fi):
             packet = torch.cat((headers.flatten(), registrations.flatten(), inside, added)).tolist()
             values = iter(packet)
             head_rows = [tuple(islice(values, headers.shape[1])) for _ in range(len(headers))]
+            max_ord = max((row[3] for row in head_rows), default=-1)
+            if max_ord >= 0:
+                from ConceptPlacement import positions
+                pool.ensure_initial_places(max_ord + 1, positions(owner)[0])
             witnesses = iter([tuple(islice(values, registrations.shape[1])) for _ in range(len(registrations))])
             contained = iter(tuple(islice(values, len(inside))))
             for form, word, seat, ordinal, bits, seated in head_rows:
