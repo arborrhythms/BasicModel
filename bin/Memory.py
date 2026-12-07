@@ -456,6 +456,24 @@ class STMChunks:
         """A read-only positional view for grammar and legacy stack consumers."""
         return STMChunks.stack_view_with_indices(state)[0]
 
+    @staticmethod
+    def parse_table_empty(state, width: int, *, dtype=torch.float32, fill=0):
+        """``[B, stmNodes, width]`` parse table indexed by STM tree node slot."""
+        B, C = state[STMChunks.STACK].shape
+        return state[STMChunks.BUFFER].new_full((B, C, int(width)), fill, dtype=dtype)
+
+    @staticmethod
+    def parse_write(table, physical, values, gate):
+        """Write ``values`` ``[B, width]`` at node ``physical`` ``[B]`` where ``gate`` ``[B]``."""
+        return STMChunks.write(table, physical, values.to(table), gate)
+
+    @staticmethod
+    def parse_read(table, physical):
+        """Gather ``[B, width]`` from node ``physical`` ``[B]`` (zeros where ``physical < 0``)."""
+        valid = physical >= 0
+        gathered = STMChunks.gather(table, physical.clamp_min(0)[:, None])[:, 0]
+        return torch.where(valid.reshape(-1, *([1] * (gathered.ndim - 1))), gathered, 0)
+
 
     @staticmethod
     def request_width(capacity, width):
@@ -5630,6 +5648,88 @@ class MediumTermMemory(Memory):
             if callable(demote):
                 removed[idx] = int(demote(min_abs_weight=min_abs_weight))
         return removed
+
+    @torch.no_grad()
+    def pack_free_transient_ids(self, device=None):
+        """Pack unused transient MTM identities to the front, padded with ``-1``."""
+        free = self.transient_ids[~self.transient_used]
+        n_free = int(free.numel())
+        packed = self.transient_ids.new_full((self.capacity,), -1)
+        if n_free:
+            packed[:n_free] = free
+        if device is not None:
+            packed = packed.to(device=device)
+        return packed, n_free
+
+    def trial_overlay(self):
+        """Create a trial-local dynamic ``M0`` identity overlay without mutating MTM."""
+        return MTMTrialOverlay(self)
+
+
+class MTMTrialOverlay:
+    """Mid-sentence dynamic ``M0`` identity overlay for explore/exploit branches.
+
+    Sentence composition explores and forks identity bindings (``bind()``) and
+    dynamic ``M0`` definitions without mutating MTM mid-sentence; closing commits
+    resolved trial updates into :class:`MediumTermMemory` once.
+    """
+
+    def __init__(self, mtm: MediumTermMemory):
+        self.mtm = mtm
+        self.identities: dict[int, dict] = {}
+        self.bindings: list[tuple[int, object]] = []
+
+    def bind(self, identity: int, value=None, *, kind=None, when: int = 0, occurrence=None):
+        """Record a trial-local dynamic ``M0`` value/binding for ``identity``."""
+        key = int(identity)
+        record = dict(self.identities.get(key) or {})
+        if value is not None:
+            record['value'] = value.detach().clone() if torch.is_tensor(value) else value
+        if kind is not None:
+            record['kind'] = kind
+        record['when'] = int(when)
+        if occurrence is not None:
+            record['occurrence'] = occurrence
+            self.bindings.append((key, occurrence))
+        self.identities[key] = record
+        return record
+
+    def lookup(self, identity: int):
+        """Return trial-local definition first, falling back to MTM's cached entry."""
+        key = int(identity)
+        if key in self.identities:
+            return self.identities[key]
+        for occ_key, entry in self.mtm.entries.items():
+            if entry.symbol == key or entry.transient == key:
+                return dict(key=occ_key, entry=entry, kind=entry.kind, when=entry.when)
+        return None
+
+    def fork(self) -> 'MTMTrialOverlay':
+        """Return an independent trial overlay for a departing explore/exploit fork."""
+        child = MTMTrialOverlay(self.mtm)
+        child.identities = {
+            k: {fk: (fv.clone() if torch.is_tensor(fv) else fv) for fk, fv in rec.items()}
+            for k, rec in self.identities.items()
+        }
+        child.bindings = list(self.bindings)
+        return child
+
+    def commit(self, mtm: MediumTermMemory | None = None, *, when: int | None = None) -> int:
+        """Commit dynamic trial identity updates into ``mtm`` at sentence close."""
+        target = self.mtm if mtm is None else mtm
+        committed = 0
+        for occ_key, entry in list(target.entries.items()):
+            ident = entry.symbol if entry.symbol is not None else entry.transient
+            if ident is None or int(ident) not in self.identities:
+                continue
+            rec = self.identities[int(ident)]
+            updated = entry.with_actual(
+                kind=rec.get('kind', entry.kind) if rec.get('kind') is not None else entry.kind,
+                when=entry.when if when is None else int(when),
+            )
+            target.entries[occ_key] = updated
+            committed += 1
+        return committed
 
 
 class LTM0(Memory, Memory.Ideas):

@@ -20681,7 +20681,7 @@ class BasicModel(BaseModel):
         trace._parse_pairs, trace._parse_roots = lang[26:28]
         trace._parse_order = lang[28]
         trace._parse_word_events, trace._parse_depths = lang[29:31]
-        trace._case_state = lang[31:] or None
+        trace._case_state = lang[32:] or None
         self._sentence_roots = lang[6]
         self._tensor_sentence_roots_live = lang[10]
         self._tensor_sentence_roots_depth = lang[11]
@@ -21909,14 +21909,17 @@ class BasicModel(BaseModel):
             from SentenceLooks import Looks
             self.languageSpace._compose_primed_bank = self._sentence_primed_bank
             pool = self._concept_owner().mtm
-            self.languageSpace._free_transient_ids[:pool.capacity].copy_(torch.where(pool.transient_used,-1,pool.transient_ids).to(stm[0].device))
+            packed_free, free_count = pool.pack_free_transient_ids(device=stm[0].device)
+            self.languageSpace._free_transient_ids[:pool.capacity].copy_(packed_free)
+            self.languageSpace._free_transient_count = free_count
             pending = self.languageSpace.chunk_journal.pending_ids
             pending.fill_(-1)
             pending_values = [entry.symbol if entry.symbol is not None else entry.transient
                               for entry in pool.entries.values() if entry.pending]
             pending[:len(pending_values)] = pending.new_tensor(pending_values)
             self.languageSpace.stage_verb_groups(resolver, self.inputSpace._ar_word_concept_ids, stm[0])
-            lang = lang[:31]
+            zero_cursor = torch.zeros_like(lang[31]) if len(lang) > 31 else torch.zeros(B, dtype=torch.long, device=words.device)
+            lang = (*lang[:31], zero_cursor)
             before = self._snapshot_sentence_state((stm, lang, feedback))
             from SentenceTraining import separate, strength, combine
             single = self._sentence_training and torch.is_grad_enabled()
@@ -21979,7 +21982,7 @@ class BasicModel(BaseModel):
                 import CaseFlow
                 cases = CaseFlow.empty(before[0][0], cases=len(reference_bank.cases.ids),
                                        journal=before[1][19].shape[1])
-                before = (before[0], (*before[1][:31], *cases), before[2])
+                before = (before[0], (*before[1][:32], *cases), before[2])
             reducer = self._stm_reducer()
             if reducer is not None:
                 from Expectation import OrderPrime
@@ -22901,7 +22904,9 @@ class BasicModel(BaseModel):
             reset = present & (lang[11][:, 0] <= 0)
             stm = FunctionalPeerSTM.soft_reset_rows(stm, reset)
             lang = (*lang[:7], ShortTermMemory.functional_wholes_reset(lang[7], reset),
-                    *lang[8:17], self.languageSpace.clause_scope.reset(lang[17], reset), *lang[18:])
+                    *lang[8:17], self.languageSpace.clause_scope.reset(lang[17], reset), *lang[18:31],
+                    torch.where(reset, 0, lang[31]) if len(lang) > 31 else lang[31:32],
+                    *lang[32:])
         self._publish_sentence_scratch((stm, lang, feedback))
         self._stm_single_S = live_root if live_root is not None else lang[6][:, 0]
         self._stm_post_depth = lang[11][:, 0]
@@ -23175,6 +23180,7 @@ class BasicModel(BaseModel):
             torch.full_like(choices[0], -1),  # choice order; fixation can visit columns out of order
             torch.full((B, width, 3), -1, dtype=torch.long, device=words.device),
             torch.zeros_like(choices[0]),  # STM depth after each applied choice
+            torch.zeros(B, dtype=torch.long, device=words.device),  # per-stream MTM transient id cursor
         )
         case_start = len(cs_lang_state)
         case_enabled = any(getattr(getattr(op, 'gl', op), 'case_head_role', 0) and
@@ -23521,20 +23527,22 @@ class BasicModel(BaseModel):
                         else torch.full_like(current_stm[1], -1))
             clause_state = scope.push(current_cs_lang[17], commit.reshape(B), word_ids)
             from ChunkJournal import push as chunk_push
-            resolved, clause_state = chunk_push(resolved, clause_state, commit.reshape(B),
+            id_cursor = current_cs_lang[31]
+            resolved, clause_state, id_cursor = chunk_push(resolved, clause_state, commit.reshape(B),
                 word=word_ids,index=index.clamp(0,width-1),resolved=object_gate,
                 free_ids=language._free_transient_ids,records=current_cs_lang[20],
                 trial_base=language.chunk_journal.trial_base,trial_limit=language.chunk_journal.trial_limit,
                 pending_ids=language.chunk_journal.pending_ids,
                 lexical_word=(_gather_word(word_view(isp, 'concept_ids'), index).reshape(B)
                     if torch.is_tensor(word_view(isp, 'concept_ids')) else None),
+                id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
                 _regions=_compiled_regions)
             import STMParse
             final_stm = STMParse.push(resolved, index.clamp(0, width - 1), commit.reshape(B))
             word_events = STMChunks.write(current_cs_lang[29], index.reshape(-1).expand(B),
                 torch.stack((current_cs_lang[28].amax(-1) + 1,
                     (current_cs_lang[29][..., 0] >= 0).sum(-1), final_stm[STMChunks.DEPTH]), -1), commit.reshape(B))
-            current_cs_lang = (*current_cs_lang[:29], word_events, *current_cs_lang[30:])
+            current_cs_lang = (*current_cs_lang[:29], word_events, current_cs_lang[30], id_cursor, *current_cs_lang[32:])
             case_state = current_cs_lang[case_start:] if case_enabled else ()
             if case_enabled and sentence_transactions:
                 case_state = CaseFlow.push(case_state, language._reference_bank.cases,
@@ -23811,15 +23819,19 @@ class BasicModel(BaseModel):
                         working_operation_values, j_col_idx, frame, choice.applied)
                     working_reference_relations = self._tensor_record_selected_values(
                         working_reference_relations, j_col_idx, relative, choice.applied)
-                    working_stm, working_clause_state, working_operation_refs, ended = language.chunk_journal.apply(
+                    working_id_cursor = working_cs_lang[31]
+                    working_stm, working_clause_state, working_operation_refs, ended, working_id_cursor = language.chunk_journal.apply(
                         before_stm, working_clause_state, choice, operands, refs, working_operation_refs,
                         (working_cs_lang[19], working_operation_values, journal_columns),
-                        column=j_col, free_ids=language._free_transient_ids, clause_scope=scope)
+                        column=j_col, free_ids=language._free_transient_ids, clause_scope=scope,
+                        id_cursor=working_id_cursor, free_count=getattr(language, '_free_transient_count', None))
                     if case_enabled:
                         working_case_state = CaseFlow.apply(working_case_state, language._reference_bank.cases, choice,
                             operands, language._compose_binary_rules, language._compose_unary_rules,
                             language._tree_layer(2).ops, column=j_col_idx.expand(B),
                             unary_ops=language._tree_layer(1).unary_ops)
+                else:
+                    working_id_cursor = working_cs_lang[31]
                 working_occupation_words = update_flow(
                     working_occupation_words, choice, language._occupation_binary_flow, language._occupation_unary_flow)
                 if not sentence_transactions:
@@ -23842,7 +23854,7 @@ class BasicModel(BaseModel):
                     working_cs_lang[26], working_cs_lang[28], language.parts_of_speech._operation_symbols,
                     language._parse_binary_operators, language._parse_unary_operators)
                 parse_depths = STMChunks.write(working_cs_lang[30], slot.expand(B), working_stm[STMChunks.DEPTH], choice.applied)
-                working_cs_lang = (*working_cs_lang[:26], parse_pairs, working_cs_lang[27], parse_order, working_cs_lang[29], parse_depths, *working_cs_lang[31:])
+                working_cs_lang = (*working_cs_lang[:26], parse_pairs, working_cs_lang[27], parse_order, working_cs_lang[29], parse_depths, working_id_cursor, *working_cs_lang[32:])
                 (working_trace_state, working_position_slab, working_action_slab, working_attempted_slab) = self._tensor_record_operation(
                     working_trace_state, working_position_slab, working_action_slab, working_attempted_slab, slot,
                     choice, binary_map, unary_map)
@@ -24012,7 +24024,7 @@ class BasicModel(BaseModel):
                             (current_cs_lang[4], current_cs_lang[5], current_cs_lang[6],
                              current_cs_lang[10], current_cs_lang[11], current_cs_lang[19],
                              current_cs_lang[21], current_cs_lang[26], current_cs_lang[27],
-                             current_cs_lang[28], current_cs_lang[29], *current_cs_lang[case_start:]),
+                             current_cs_lang[28], current_cs_lang[29], current_cs_lang[31], *current_cs_lang[case_start:]),
                             working_stm, working_active, wholes, chunk_slab, chunk_count, working_log,
                             clause_state, closing_events, operation_values, operation_refs,
                             reference_relations, unary_history, explorable_slab, log_probability_slab,
@@ -24038,7 +24050,7 @@ class BasicModel(BaseModel):
                             clause_state, closing_events, lang_carry[5], operation_refs, lang_carry[6],
                             unary_history, explorable_slab, log_probability_slab, occupation_words,
                             lang_carry[7], lang_carry[8], lang_carry[9], lang_carry[10], depth_slab,
-                            *lang_carry[11:])
+                            lang_carry[11], *lang_carry[12:])
                         return resumed_stm, resumed_active
                 # Each row's round stands at its own column. The visits
                 # stay tensors: a round no row takes is a masked no-op, so no
@@ -24093,11 +24105,14 @@ class BasicModel(BaseModel):
                             operation_values, journal_slot, frame, choice.applied)
                         reference_relations = self._tensor_record_selected_values(
                             reference_relations, journal_slot, relative, choice.applied)
-                        final_stm, clause_state, operation_refs, ended = language.chunk_journal.apply(
+                        final_stm, clause_state, operation_refs, ended, next_cursor = language.chunk_journal.apply(
                             before,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
                             column=journal_column,free_ids=language._free_transient_ids,
-                            clause_scope=scope,_regions=_compiled_regions)
+                            clause_scope=scope,id_cursor=current_cs_lang[31],
+                            free_count=getattr(language,'_free_transient_count',None),
+                            _regions=_compiled_regions)
+                        current_cs_lang = (*current_cs_lang[:31], next_cursor, *current_cs_lang[32:])
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
                                 operands, language._compose_binary_rules, language._compose_unary_rules,
@@ -24190,11 +24205,14 @@ class BasicModel(BaseModel):
                             operation_values, journal_slot, frame, choice.applied)
                         reference_relations = self._tensor_record_selected_values(
                             reference_relations, journal_slot, relative, choice.applied)
-                        end_stm, clause_state, operation_refs, ended = language.chunk_journal.apply(
+                        end_stm, clause_state, operation_refs, ended, next_cursor = language.chunk_journal.apply(
                             pre_closing,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
                             column=journal_column,free_ids=language._free_transient_ids,
-                            clause_scope=scope,_regions=_compiled_regions)
+                            clause_scope=scope,id_cursor=current_cs_lang[31],
+                            free_count=getattr(language,'_free_transient_count',None),
+                            _regions=_compiled_regions)
+                        current_cs_lang = (*current_cs_lang[:31], next_cursor, *current_cs_lang[32:])
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
                                 operands, language._compose_binary_rules, language._compose_unary_rules,
@@ -24288,6 +24306,7 @@ class BasicModel(BaseModel):
                 torch.where(reset[:, None, None], 0., occupation_words),
                 current_cs_lang[26], next_parse_roots, current_cs_lang[28],
                 current_cs_lang[29], current_cs_lang[30],
+                torch.where(reset, 0, current_cs_lang[31]),
                 *(CaseFlow.reset(case_state, reset) if case_enabled else ()))
             language_feedback = language.feedback_from_local_choices(
                 (pre_op, post_op), (pre_valid, post_valid),
