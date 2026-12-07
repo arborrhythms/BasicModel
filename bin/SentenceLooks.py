@@ -356,6 +356,7 @@ class LoopOperators(NamedTuple):
     rounds: torch.Tensor
     dones: torch.Tensor
     first_done: torch.Tensor
+    failed: torch.Tensor | None = None
 
 
 from MotorQueue import MotorBuffer
@@ -393,7 +394,7 @@ class Looks:
         # and one decision at each look taken.
         self._opening = None
         self._field_count = self._decision_count = 0
-        self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
+        self._compose_rounds, self._look_inputs, self._round_count, self._failed_ops = None, None, 0, None
         self.look_credit = None
         self.open_forecast = None
         self.open_look = None
@@ -780,7 +781,7 @@ class Looks:
             # of whose rounds the row has taken ``closed``. The round's own
             # number is the column the rule is written at.
             count = torch.zeros_like(self.present, dtype=torch.long)
-            slots = (count - 1, count)
+            slots = (count - 1, count, count)
             buffer = self._open_buffer()
             if grammar[2][0] is not None:
                 # Nothing is painted yet: readings of no node, and none counted.
@@ -816,9 +817,10 @@ class Looks:
 
         def condition(*tensors):
             rounds = unpack(tensors)[0]
-            # A round is run while a row makes a look, takes a rule, pushes
-            # or takes a tree operator.
-            return (rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0)).any()
+            # A round is run while a row remains open (including no-op turns
+            # under learned legality) or takes a look, rule, push, or tree op.
+            return ((self.present & ~rounds[0].closed)
+                    | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0)).any()
 
         def _write_receipt(turn, column, value):
             if (not capturing and not column.requires_grad and not value.requires_grad
@@ -832,7 +834,7 @@ class Looks:
         def _body(tensors, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
                   has_tree=True, word_active_ops=None, close_active_ops=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = unpack(tensors)
-            rounds, left, kind, rows, rule, pushing, tree = scheduled
+            rounds, left, kind, rows, rule, pushing, tree, step_failed = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
@@ -900,7 +902,8 @@ class Looks:
                 state.taken = state.taken + 1
                 prediction = previous_prediction
             # A word that arrived is the row's current word.
-            word_at, closed = slots
+            word_at, closed, failed_ops = slots
+            failed_ops = failed_ops + step_failed.long()
             if has_push:
                 word_at = torch.where(pushing, word, word_at)
             if has_tree:
@@ -927,6 +930,8 @@ class Looks:
                              torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
                 # ``rounds`` stands after this round's choice.
                 column = (rounds.turn - 1).expand(len(took))
+                prev_order = (grammar[2][1][28]
+                              if grammar[2][1] is not None and len(grammar[2][1]) > 28 else None)
                 self._round_branch_hint = (None if capturing else
                                            (has_word_rule, has_close_rule, word_active_ops, close_active_ops))
                 try:
@@ -941,9 +946,14 @@ class Looks:
                                        if torch.is_tensor(old) else old, grammar, advanced)
                 else:
                     grammar = advanced
-                slots = (word_at, closed + closing.long())
+                if prev_order is not None:
+                    next_order = grammar[2][1][28]
+                    rule_applied = took & (next_order.gather(1, column[:, None])[:, 0]
+                                           != prev_order.gather(1, column[:, None])[:, 0])
+                    failed_ops = failed_ops + (took & ~rule_applied).long()
+                slots = (word_at, closed + closing.long(), failed_ops)
             else:
-                slots = (word_at, closed)
+                slots = (word_at, closed, failed_ops)
             if save_prefix:
                 ckpt_turn = len(prefix_checkpoints)
                 ckpt_grammar = grammar
@@ -995,6 +1005,7 @@ class Looks:
                 word_rule_mask = took & ~closing
                 close_rule_mask = took & closing
                 flags = torch.cat((
+                    (self.present & ~scheduled[0].closed).any().long().reshape(1),
                     rows_r.any().long().reshape(1),
                     push_r.any().long().reshape(1),
                     word_rule_mask.any().long().reshape(1),
@@ -1003,13 +1014,13 @@ class Looks:
                     torch.where(word_rule_mask, rule_r, -1),
                     torch.where(close_rule_mask, rule_r, -1),
                 )).tolist()
-                has_look, has_push, has_word_rule, has_close_rule, has_tree = (
-                    bool(flags[0]), bool(flags[1]), bool(flags[2]), bool(flags[3]), bool(flags[4]))
-                if not (has_look or has_push or has_word_rule or has_close_rule or has_tree):
+                still_open, has_look, has_push, has_word_rule, has_close_rule, has_tree = (
+                    bool(flags[0]), bool(flags[1]), bool(flags[2]), bool(flags[3]), bool(flags[4]), bool(flags[5]))
+                if not (still_open or has_look or has_push or has_word_rule or has_close_rule or has_tree):
                     break
                 B_loop = len(rule_r)
-                word_rules = flags[5:5 + B_loop]
-                close_rules = flags[5 + B_loop:5 + 2 * B_loop]
+                word_rules = flags[6:6 + B_loop]
+                close_rules = flags[6 + B_loop:6 + 2 * B_loop]
                 word_active_ops = ((frozenset(r for r in word_rules if 0 <= r < r_reduce),
                                     frozenset(r - r_reduce for r in word_rules if r >= r_reduce))
                                    if has_word_rule else None)
@@ -1020,11 +1031,12 @@ class Looks:
                                has_word_rule=has_word_rule, has_close_rule=has_close_rule, has_tree=has_tree,
                                word_active_ops=word_active_ops, close_active_ops=close_active_ops)
                 rounds_run += 1
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, _, buffer = unpack(result)
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer = unpack(result)
         if save_prefix:
             self._prefix_checkpoints = prefix_checkpoints
             self._final_receipts = receipts
         self._compose_rounds = scheduled[0]
+        self._failed_ops = final_slots[2]
         self._painted = buffer.painted
         self._motor_output = self.model.languageSpace.tree_runs()[1:].any()
         walk.accepted, walk.descended, walk.values = reading
@@ -1123,7 +1135,8 @@ class Looks:
         rounds = ((history.action >= 0) & (history.action != 1)).sum(0)
         dones = ((history.action == 1).any(0) & self.present).long()
         first = history.logits[0].softmax(-1)[:, 1]
-        return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.))
+        return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.),
+                             failed=getattr(self, '_failed_ops', None))
 
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from
@@ -1154,7 +1167,7 @@ class Looks:
         there is nothing to look at)."""
         model, state = self.model, self.walk
         self._walk_state = None
-        self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
+        self._compose_rounds, self._look_inputs, self._round_count, self._failed_ops = None, None, 0, None
         self._node_rows_cache = None
         owner = model._concept_owner()
         opened = model._sentence_open_fields[self.sid]
@@ -1289,7 +1302,7 @@ class Looks:
         read: its inverse is not offered next. ``done``: with no word left,
         where the grammar's closing round could stop."""
         import UnaryHistory
-        word_at, closed = slots
+        word_at, closed, *_ = slots
         free = torch.where(words_left, word_at >= 0,
                            closed < self._closing_cap if self._closing_cap > 0 else torch.ones_like(words_left))
         rows = open_rows & free
@@ -1317,6 +1330,27 @@ class Looks:
             could = self._rules_open(rows, ~words_left, word_at, column, (limit - column).expand(len(rows)), *grammar)
         rules = needs.index_select(-1, columns) & could[:, :-1] & rows[:, None]
         return rules, could[:, -1] & ~words_left
+
+    def _static_rule_availability(self, language, device):
+        bin_av = language._compose_binary_availability
+        un_av = language._compose_unary_availability
+        avail = language.rule_available
+        if torch.compiler.is_compiling():
+            columns = torch.cat((bin_av, un_av)).to(device)
+            return avail.to(device).index_select(0, columns)
+        key = (
+            id(bin_av), getattr(bin_av, '_version', None),
+            id(un_av), getattr(un_av, '_version', None),
+            id(avail), getattr(avail, '_version', None),
+            device,
+        )
+        cached = language.__dict__.get('_compose_static_rules_cache')
+        if cached is not None and cached[0] == key:
+            return cached[4]
+        columns = torch.cat((bin_av, un_av)).to(device)
+        static_rules = avail.to(device).index_select(0, columns)
+        language.__dict__['_compose_static_rules_cache'] = (key, bin_av, un_av, avail, static_rules)
+        return static_rules
 
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer):
         """One round's choice: a look, ``done``, one of the compose rules
@@ -1354,29 +1388,69 @@ class Looks:
                 else:
                     prefix = node_rows(language, held_stack)
                     self._node_rows_cache = (key, held_stack, val_args, prefix)
-        rules = done_open = None
-        if self._rule_columns(chooser):
-            rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
-                                                   rounds.turn, state.limit)
-        push_open = open_rows & (buffer.unit >= 0)
-        if held_stack is not None:
-            push_open = push_open & STMChunks.room(held_stack)
+        learned = bool(getattr(language, 'learned_legality', False))
+        has_room = STMChunks.room(held_stack) if held_stack is not None else torch.ones_like(open_rows)
+        push_open = open_rows & (buffer.unit >= 0) & has_room
         # Next requires a root. Motor operations depend on each row's buffers.
         tree_open = None
+        motor_ready = torch.zeros_like(open_rows)
+        motor_queued = torch.zeros_like(open_rows)
+        rooted = (open_rows & (STMChunks.root(held_stack) >= 0)
+                  if held_stack is not None else torch.zeros_like(open_rows))
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
-            rooted = open_rows & (STMChunks.root(held_stack) >= 0)
             motor = buffer.motor
             gates = (torch.zeros_like(rooted),) * 3 if motor is None else motor.available()
-            ready, room, queued = gates
-            tree_open = torch.stack((rooted, queued, ready, room, queued), -1)
+            motor_ready, motor_room, motor_queued = gates
+            tree_open = torch.stack((rooted, motor_queued, motor_ready, motor_room, motor_queued), -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
+        rules = done_open = loop_context = rule_exec = None
+        if learned:
+            if held_stack is not None:
+                depth = held_stack[STMChunks.DEPTH]
+                cap = max(1, int(STMChunks.entries(held_stack)))
+                norm_depth = depth.to(torch.float32) / float(cap)
+                depth_two = (depth >= 2).to(torch.float32)
+            else:
+                depth = None
+                norm_depth = words_left.new_zeros(len(open_rows), dtype=torch.float32)
+                depth_two = norm_depth
+            loop_context = torch.stack((
+                words_left.to(torch.float32),
+                (buffer.unit >= 0).to(torch.float32),
+                has_room.to(torch.float32),
+                norm_depth,
+                depth_two,
+                rooted.to(torch.float32),
+                motor_ready.to(torch.float32),
+                motor_queued.to(torch.float32),
+            ), dim=-1)
+            if self._rule_columns(chooser):
+                rules = self._static_rule_availability(language, left.device)[None].expand(len(open_rows), -1)
+                done_open = ~words_left
+                if depth is not None:
+                    word_at, closed, *_ = slots
+                    free = torch.where(
+                        words_left, word_at >= 0,
+                        closed < self._closing_cap if self._closing_cap > 0 else torch.ones_like(words_left))
+                    needs_pair_cache = chooser.__dict__.get('_learned_needs_pair_cache')
+                    if needs_pair_cache is None or needs_pair_cache[0] != left.device:
+                        pair_flags = [not is_bind for is_bind in chooser.bind_rules] + [False] * chooser.r_apply
+                        needs_pair = torch.tensor(pair_flags, dtype=torch.bool, device=left.device)
+                        chooser.__dict__['_learned_needs_pair_cache'] = (left.device, needs_pair)
+                    else:
+                        needs_pair = needs_pair_cache[1]
+                    rule_exec = free[:, None] & torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
+        elif self._rule_columns(chooser):
+            rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
+                                                   rounds.turn, state.limit)
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
+            loop_context=loop_context, learned_legality=learned, rule_exec=rule_exec,
             **self._round_options(rounds.turn))
-        return rounds, left, operator['fragment'], rows, rule, push, tree
+        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed']
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None):
         """The look of one round of the loop, for the rows ``scheduled``

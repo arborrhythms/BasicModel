@@ -508,6 +508,7 @@ def take_named_rules(model, monkeypatch, names):
     at the round after its look; then, of the unary rules ``names``, the
     first in that order the round is offered, round after round while one
     is; then the next look; with no word left, ``done``."""
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
     unary = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
@@ -535,6 +536,7 @@ def take_binary_rules(model, monkeypatch, operation=None):
     where named, else the first offered that makes a node of two: not
     ``swap``, not ``bind``); then the next look; with no word left and no
     such rule offered, ``done``. No unary rule is taken."""
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
     binary = [rule.method_name for rule in model.languageSpace._compose_binary_rules]
@@ -563,6 +565,7 @@ def take_offered_rules(model, monkeypatch):
     then the next look; with no word left one rule more where one is
     offered, then ``done``. Returns the rounds' offers as they are made,
     ``[B, C]`` each."""
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
     held, offers = {}, []

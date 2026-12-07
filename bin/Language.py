@@ -6756,6 +6756,7 @@ def _hash_coeffs(width: int, device: torch.device):
 
 
 class OperationSelectionLayer(nn.Module):
+    LOOP_CONTEXT_DIM = 8
     """One global categorical choice over operations at all live locations.
 
     The slab width and round budget are static. Only the occupied depth changes;
@@ -6845,7 +6846,17 @@ class OperationSelectionLayer(nn.Module):
         # after draws differently.
         with torch.random.fork_rng(devices=[]):
             self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
+            self.loop_context_proj = nn.Linear(self.LOOP_CONTEXT_DIM, self.d_model, bias=False)
+            nn.init.zeros_(self.loop_context_proj.weight)
         self._active_only_rules = None
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        key = prefix + 'loop_context_proj.weight'
+        if key not in state_dict:
+            state_dict[key] = self.loop_context_proj.weight.detach().clone()
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
 
     def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
                        tree_columns=None):
@@ -7191,7 +7202,8 @@ class OperationSelectionLayer(nn.Module):
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
-                    prefix=None, rules=None, done_open=None, push_open=None, tree_open=None):
+                    prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
+                    loop_context=None, learned_legality=False, open_rows=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7250,7 +7262,9 @@ class OperationSelectionLayer(nn.Module):
         ``rule_kind`` (1 binary, 2 unary, 0 none) and ``rule_local`` (its
         place among its kind's rules)."""
         runs_attend, runs_done = self.operator_runs('attend'), self.operator_runs('done')
-        attend_legal = can_attend if runs_attend is None else can_attend & runs_attend
+        row_open = can_attend if not learned_legality else (
+            torch.ones_like(can_attend) if open_rows is None else open_rows.to(can_attend.device))
+        attend_legal = row_open if runs_attend is None else row_open & runs_attend
         done_legal = torch.ones_like(can_attend) if runs_done is None else runs_done.expand_as(can_attend)
         if done_open is not None:
             done_legal = done_legal | done_open
@@ -7260,15 +7274,19 @@ class OperationSelectionLayer(nn.Module):
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
+        if loop_context is not None:
+            key = key + self.loop_context_proj(loop_context.detach().to(key))
         menu = self.menu_scores(key, prefix)
         scores = menu.index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
-                           can_attend[:, None] & fragments_run[None]), -1)
+                           row_open[:, None] & fragments_run[None]), -1)
         looks = legal.shape[-1]
         done_only = self._done_only
         if rules is not None:
             scores = torch.cat((scores, menu.index_select(-1, self._rule_menu_columns)), -1)
             rules = rules.to(legal.device)
+            if learned_legality and open_rows is not None:
+                rules = rules & row_open[:, None]
             if replay_action is not None:
                 # A rule the path replays was offered on the path it replays.
                 columns = torch.arange(rules.shape[-1], device=legal.device)
@@ -7278,7 +7296,8 @@ class OperationSelectionLayer(nn.Module):
         if push_open is not None and self._push_menu_column.numel():
             scores = torch.cat((scores, menu.index_select(-1, self._push_menu_column)), -1)
             runs_push = self.operator_runs('retain')
-            push_legal = push_open if runs_push is None else push_open & runs_push
+            push_source = row_open if learned_legality else push_open
+            push_legal = push_source if runs_push is None else push_source & runs_push
             if replay_action is not None:
                 # A push the path replays was offered on the path it replays.
                 push_legal = push_legal | (replay_action == pushes)
@@ -7286,13 +7305,20 @@ class OperationSelectionLayer(nn.Module):
         trees = legal.shape[-1]
         if tree_open is not None and self._tree_menu_columns.numel():
             scores = torch.cat((scores, menu.index_select(-1, self._tree_menu_columns)), -1)
-            tree_legal = tree_open.to(legal.device)
+            if learned_legality:
+                tree_runs = (owner.tree_runs().to(legal.device) if owner is not None
+                             else torch.ones(tree_open.shape[-1], dtype=torch.bool, device=legal.device))
+                tree_legal = row_open[:, None] & tree_runs[None]
+            else:
+                tree_legal = tree_open.to(legal.device)
             if replay_action is not None:
                 # A tree operator the path replays was offered on the path it replays.
                 columns = torch.arange(tree_legal.shape[-1], device=legal.device)
                 tree_legal = tree_legal | (columns[None] == (replay_action - trees)[:, None])
             legal = torch.cat((legal, tree_legal), -1)
         done_only = torch.arange(legal.shape[-1], device=legal.device) == 1
+        if learned_legality:
+            legal = torch.where(row_open[:, None], legal, done_only)
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
@@ -7679,6 +7705,7 @@ class OperationSelectionLayer(nn.Module):
             possible = (torch.isfinite(binary_scores).flatten(1).any(-1)
                         | torch.isfinite(unary_scores).flatten(1).any(-1))
             stop = stop.masked_fill(demanded & possible, -torch.inf)
+            stop = torch.where(demanded & ~possible, torch.zeros_like(stop), stop)
         logits = torch.cat((binary_scores.reshape(B, -1),
                             unary_scores.reshape(B, -1), stop[:, None]), -1)
         # Credit always uses the model's own distribution over legal actions.
@@ -11849,6 +11876,8 @@ class LanguageSpace(nn.Module):
     def __init__(self, symbol_space, stm=None):
         super().__init__()
         self.operator_cost = charged_operator_cost()
+        self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
+        self.illegal_operator_cost = 0.25 * float(TheXMLConfig.get('architecture.operatorCost', default=1.))
         self.not_trying_cost = configured_not_trying_cost()
         self.reduction_cost = configured_reduction_cost()
         object.__setattr__(self, "_symbol_space", symbol_space)

@@ -242,6 +242,7 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
     chooser = model._stm_reducer()
     looks = 2 + len(chooser.fragment_kinds)
     if every_rule:
+        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
         choose_look = chooser.choose_look
 
         def greedy(key, can_attend, **options):
@@ -316,6 +317,7 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
     install(model, cut)
     TheData.load('xor')
     model.eval()
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     native, calls, paths = [], [], []
     bricks = type(model)._run_sentence_word_bricks
 
