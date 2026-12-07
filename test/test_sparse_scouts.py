@@ -32,9 +32,10 @@ def test_word_concept_pool_lazy_seeding_bit_exact():
 def test_sparse_pi4_scouts_promote_demote_and_load_checkpoint():
     from SigmaPi4 import SparsePi4
     from Memory import MediumTermMemory
-    torch.manual_seed(0)
     layer = SparsePi4(nInput=16, nOutput=8, entries=32, n_scouts=2)
+    other = SparsePi4(nInput=16, nOutput=8, entries=32, n_scouts=2)
     assert tuple(layer.scout_weight.shape) == (2, 16)
+    assert not torch.equal(layer.scout_weight, other.scout_weight)
 
     # Checkpoint without scout_weight loads cleanly under strict=True.
     legacy = {k: v.clone() for k, v in layer.state_dict().items() if k != "scout_weight"}
@@ -57,7 +58,22 @@ def test_sparse_pi4_scouts_promote_demote_and_load_checkpoint():
     assert promoted[0][0] == 0
     assert {inp for inp, _ in promoted[0][1]} == {2, 5}
     assert layer.find(0, 2) is not None and layer.find(0, 5) is not None
-    assert float(layer.scout_weight[0].detach().abs().max()) < 0.5
+    reset_0 = layer.scout_weight[0].detach().clone()
+    assert float(reset_0.abs().max()) < 0.5
+
+    # Negative scout weights are never promoted onto SparsePiLDU (negated=False).
+    with torch.no_grad():
+        layer.scout_weight.zero_()
+        layer.scout_weight[0, 3] = -0.9
+    assert layer.check_promote(target_rows=[1], top_k=4, min_concentration=0.5, min_weight=0.1) == []
+    assert layer.find(1, 3) is None
+
+    # A second scout promotion resets to distinct random weights, not identical ones.
+    with torch.no_grad():
+        layer.scout_weight.zero_()
+        layer.scout_weight[0, 1] = 0.8
+    layer.check_promote(target_rows=[1], top_k=4, min_concentration=0.5, min_weight=0.1)
+    assert not torch.equal(layer.scout_weight[0].detach(), reset_0)
 
     # MTM.demote_check removes dormant non-diagonal sparse entries whose weight drops below min_abs_weight.
     layer.add(1, 3, weight=1.0)  # isolated diagonal
@@ -72,9 +88,10 @@ def test_sparse_pi4_scouts_promote_demote_and_load_checkpoint():
 def test_sparse_sigma4_scouts_promote_demote_and_load_checkpoint():
     from SigmaPi4 import SparseSigma4
     from Memory import MediumTermMemory
-    torch.manual_seed(0)
     layer = SparseSigma4(nInput=16, nOutput=8, inputs=4, symbols=None, n_scouts=2)
+    other = SparseSigma4(nInput=16, nOutput=8, inputs=4, symbols=None, n_scouts=2)
     assert tuple(layer.scout_weight.shape) == (2, 16)
+    assert not torch.equal(layer.scout_weight, other.scout_weight)
 
     legacy = {k: v.clone() for k, v in layer.state_dict().items() if k != "scout_weight"}
     layer.load_state_dict(legacy, strict=True)

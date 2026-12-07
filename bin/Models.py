@@ -12662,19 +12662,35 @@ class BasicModel(BaseModel):
     def _word_symbol_concept_ids(self):
         """Native word handles for the formula, or a numeric input's handle."""
         isp = getattr(self, 'inputSpace', None)
+        words = word_view(isp, 'concept_rows')
+        objects = word_view(isp, 'object_rows')
+        cids = word_view(isp, 'concept_ids')
+        oids = word_view(isp, 'object_ids')
+        if not torch.compiler.is_compiling() and isp is not None:
+            key = tuple(
+                None if not torch.is_tensor(t) else (id(t), t._version)
+                for t in (words, objects, cids, oids)
+            )
+            cached = isp.__dict__.get('_word_symbol_concept_ids_cache')
+            if cached is not None and cached[0] == key:
+                return cached[1]
+        else:
+            key = None
         rows = self._word_symbol_rows()
         if rows is None or (not torch.compiler.is_compiling() and not bool((rows >= 0).any())):
-            return None
-        unknown = torch.full_like(rows, -1)
-        def addresses(name):
-            values = word_view(isp, name)
-            if not torch.is_tensor(values) or values.shape != rows.shape:
-                return unknown
-            if values.dtype != torch.long:
-                raise TypeError('native concept IDs must use integer address tensors')
-            return torch.where(values.to(rows.device) > 0, values.to(rows.device), unknown)
-        words = word_view(isp, 'concept_rows')
-        return torch.where(words >= 0, addresses('concept_ids'), addresses('object_ids'))
+            out = None
+        else:
+            unknown = torch.full_like(rows, -1)
+            def addresses(values):
+                if not torch.is_tensor(values) or values.shape != rows.shape:
+                    return unknown
+                if values.dtype != torch.long:
+                    raise TypeError('native concept IDs must use integer address tensors')
+                return torch.where(values.to(rows.device) > 0, values.to(rows.device), unknown)
+            out = torch.where(words >= 0, addresses(cids), addresses(oids))
+        if key is not None:
+            isp.__dict__['_word_symbol_concept_ids_cache'] = (key, out)
+        return out
 
     def _word_lexical_forms(self, batch, width):
         """Gather forward-resolved grammar forms by retained WORD row.
@@ -22418,6 +22434,7 @@ class BasicModel(BaseModel):
                     looks.compose_state = (open_compose_loop, packed_arrival, close_arrivals,
                                            record_arrival, packed_round, int(self.syntacticOrder),
                                            packed_legal)
+                    looks._hop_safe = bool(native_support)
                     looks._round_log_ref = round_log_ref
                     reading = looks.run(stack=lambda: path[0])
                     if exploit is None:
@@ -23914,27 +23931,13 @@ class BasicModel(BaseModel):
                     policy_grad=False, symbol_read=symbol_read, legality=True)
             plan_fork = fork is not None and fork.explore
             if torch.compiler.is_compiling():
-                from torch.utils._pytree import tree_flatten, tree_unflatten
+                from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
                 def _clone_fresh(obj):
                     leaves, spec = tree_flatten(obj)
                     fresh = []
                     for v in leaves:
                         if torch.is_tensor(v):
                             v = v.clone()
-                        fresh.append(v)
-                    return tree_unflatten(fresh, spec)
-                def _clone_return(inputs, outputs):
-                    in_leaves, _ = tree_flatten(inputs)
-                    # Tensor identity comparisons are resolved while tracing.
-                    # A nested graph's intermediate tensors have no Python id.
-                    seen = [v for v in in_leaves if torch.is_tensor(v)]
-                    out_leaves, spec = tree_flatten(outputs)
-                    fresh = []
-                    for v in out_leaves:
-                        if torch.is_tensor(v):
-                            if any(v is other for other in seen):
-                                v = v.clone()
-                            seen.append(v)
                         fresh.append(v)
                     return tree_unflatten(fresh, spec)
                 inverse_prefix = (() if fork is None or fork.explore or fork.inverse_candidates is None
@@ -23949,17 +23952,21 @@ class BasicModel(BaseModel):
                     log_probability_slab, post_op, unary_op, post_valid,
                     unary_valid, occupation_words, case_state, fork_pack,
                 ))
-                if at_close is not True:
+                if at_close is not True and word_count > 0:
                     _p, _j, _pg = (True, True, True) if plan_fork else (False, False, fork is None)
-                    def _word_cond(ri, st):
-                        return (ri < word_count) if plan_fork else ((ri < word_count) & st[0].any())
-                    def _word_body(ri, st):
+                    for _ri in range(word_count):
+                        ri_t = index.new_full((), _ri)
                         nxt = _apply_round_step(
-                            ri, round_slot, journal_place, st, closing_flag=False, slots_val=None,
+                            ri_t, round_slot, journal_place, carry, closing_flag=False, slots_val=None,
                             rounds_left_val=round_turns, pending_flag=_p,
                             joining_flag=_j, policy_grad_flag=_pg)
-                        return ri + 1, _clone_return(st, nxt)
-                    _, carry = torch.while_loop(_word_cond, _word_body, (index.new_zeros(()), carry))
+                        if plan_fork:
+                            carry = nxt
+                        else:
+                            active_flag = carry[0].any()
+                            carry = tree_map(
+                                lambda o, n: torch.where(active_flag, n, o) if torch.is_tensor(o) else n,
+                                carry, nxt)
                 (round_active, final_stm, current_cs_lang, wholes,
                  chunk_slab, chunk_count, trace_state, left_rows, right_rows,
                  position_slab, action_slab, attempted_slab, clause_state,
@@ -23969,7 +23976,7 @@ class BasicModel(BaseModel):
                  unary_valid, occupation_words, case_state, fork_pack) = carry
                 end_stm = final_stm
                 closing_active = intermediate_end
-                if at_close is not False:
+                if at_close is not False and closing_count > 0:
                     _p, _j, _pg = (True, True, True) if plan_fork else (False, False, fork is None)
                     closing_carry = _clone_fresh((
                         closing_active, end_stm, current_cs_lang, wholes,
@@ -23980,15 +23987,19 @@ class BasicModel(BaseModel):
                         log_probability_slab, post_op, unary_op, post_valid,
                         unary_valid, occupation_words, case_state, fork_pack,
                     ))
-                    def _close_cond(ci, st):
-                        return (ci < closing_count) if plan_fork else ((ci < closing_count) & st[0].any())
-                    def _close_body(ci, st):
+                    for _ci in range(closing_count):
+                        ci_t = index.new_full((), _ci)
                         nxt = _apply_round_step(
-                            ci, round_slot, journal_place, st, closing_flag=True, slots_val=None,
+                            ci_t, round_slot, journal_place, closing_carry, closing_flag=True, slots_val=None,
                             rounds_left_val=round_turns, pending_flag=_p,
                             joining_flag=_j, policy_grad_flag=_pg)
-                        return ci + 1, _clone_return(st, nxt)
-                    _, closing_carry = torch.while_loop(_close_cond, _close_body, (index.new_zeros(()), closing_carry))
+                        if plan_fork:
+                            closing_carry = nxt
+                        else:
+                            active_flag = closing_carry[0].any()
+                            closing_carry = tree_map(
+                                lambda o, n: torch.where(active_flag, n, o) if torch.is_tensor(o) else n,
+                                closing_carry, nxt)
                     (closing_active, end_stm, current_cs_lang, wholes,
                      chunk_slab, chunk_count, trace_state, left_rows, right_rows,
                      position_slab, action_slab, attempted_slab, clause_state,

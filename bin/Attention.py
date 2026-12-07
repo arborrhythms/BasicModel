@@ -206,12 +206,19 @@ def select_occurrence(probabilities, *, sample, replay=None, masked=None, return
     live = weights.any(-1, keepdim=True)
     if not sample:
         weights = (weights == weights.amax(-1, keepdim=True)).to(weights) * live
-    # An empty row has no draw. A temporary unit mass keeps the batched sampler defined.
-    index = torch.multinomial(torch.where(live, weights, 1.), 1).squeeze(1)
-    index = torch.where(live[:, 0], index, -1)
-    if replay is not None:
-        # A supplied reading may explicitly request a word absent from the policy.
-        index = torch.where(replay >= 0, replay, index)
+    if (
+        not torch.compiler.is_compiling()
+        and replay is not None
+        and bool(((replay >= 0) | ~live[:, 0]).all())
+    ):
+        index = torch.where(replay >= 0, replay.to(dtype=torch.long, device=weights.device), -1)
+    else:
+        # An empty row has no draw. A temporary unit mass keeps the batched sampler defined.
+        index = torch.multinomial(torch.where(live, weights, 1.), 1).squeeze(1)
+        index = torch.where(live[:, 0], index, -1)
+        if replay is not None:
+            # A supplied reading may explicitly request a word absent from the policy.
+            index = torch.where(replay >= 0, replay, index)
     if not return_proposal:
         return index
     proposal = weights.new_zeros(len(index))
