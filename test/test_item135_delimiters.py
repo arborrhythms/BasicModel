@@ -34,7 +34,8 @@ def test_positional_checkpoints_restore_the_flags_of_the_named_operators(tmp_pat
     model = running(tmp_path, monkeypatch, 'attend Delimiter2')
     try:
         language = model.languageSpace
-        assert language.rule_names[-len(language._fragment_kinds):] == tuple(n for n, _ in language._fragment_kinds)
+        fragment_names = tuple(n for n, _ in language._fragment_kinds)
+        assert tuple(n for n in language.rule_names if n in fragment_names) == fragment_names
         for names, has_delimiters in ((language._pre_delimiter_rules, False),
                                        (language._post_delimiter_rules, True)):
             saved = language.state_dict()

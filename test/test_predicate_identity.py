@@ -1,4 +1,5 @@
 """AK: closing and thought use the same row-free predicate identity and point."""
+from reading_fixtures import application
 import pytest
 import torch
 from order_fixtures import force_order
@@ -18,7 +19,7 @@ from test_sentence_identity import inventory
 def test_closing_and_registry_share_predicate(monkeypatch, relation, component):
     f = SentenceFixture(monkeypatch)
     tree = (('part', 'cat', 'animal') if relation == 'part' else
-            ('implies', ('change', 'cat', 'runs'), ('change', 'dog', 'sleeps')))
+            ('implies', application('runs', 'cat'), application('sleeps', 'dog')))
     clause = f.clause(tree)
     written = {}
     row = f.store.write_clause(clause, written_rows=written)
@@ -76,8 +77,8 @@ def test_full_inventory_still_installs_and_forms_part_question():
 @pytest.mark.parametrize('use_registry', [False, True])
 def test_first_three_slot_predicate_occurrence(monkeypatch, relation, use_registry):
     f = SentenceFixture(monkeypatch)
-    left = f.store.write_clause(f.clause(('change', 'cat', 'runs')))
-    right = f.store.write_clause(f.clause(('change', 'dog', 'sleeps')))
+    left = f.store.write_clause(f.clause(application('runs', 'cat')))
+    right = f.store.write_clause(f.clause(application('sleeps', 'dog')))
     reference = f.registry.clause_reference(relation)
     point = f.registry._payload(reference)
     leaves = torch.stack((f.store.slots[left], point, f.store.slots[right]))

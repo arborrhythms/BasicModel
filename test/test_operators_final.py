@@ -1,4 +1,5 @@
 """Final operators update: independent switches and catalogue §5–§6."""
+from reading_fixtures import application
 from types import SimpleNamespace
 from dataclasses import replace
 
@@ -48,14 +49,18 @@ def test_meaning_width_zero_disables_bootstrap_without_changing_form(monkeypatch
         derived = model._concept_owner().similarity_codebook.mereology
         assert derived.context_audit()
         from MereologicalCodes import MereologicalCodes
+        rows = [record['row'] for record in derived.context_audit()]
+        # Placement and trust are independent. Give the witnessed forms
+        # positive support before comparing their meaning wires.
+        derived.owner.similarity_codebook.trust.lengths[rows, 0] = 1.
+        derived.begin_forward()
+        active = derived.derive(rows)
         monkeypatch.setitem(TheXMLConfig.data['ConceptualSpace'], 'meaningWidth', 0)
         off = MereologicalCodes(derived.owner, torch.zeros_like(derived.owner.similarity_codebook.W),
             percept_width=derived.percept_width, percept_event_width=derived.percept_event_width,
             identity_width=derived.identity_width, property_width=derived.property_width)
         assert off.context_width == 0 and off.context_audit() == []
-        rows = [record['row'] for record in derived.context_audit()]
-        derived.begin_forward()
-        active, absent = derived.derive(rows), off.derive(rows)
+        absent = off.derive(rows)
         width = derived.percept_event_width
         torch.testing.assert_close(active[:, :width], absent[:, :width])
         assert not absent[:, width:].any() and active[:, width:].any()
@@ -87,7 +92,7 @@ def test_sentences_keep_distinct_occurrences(monkeypatch):
     from test_clause_acceptance import SentenceFixture
     f = SentenceFixture(monkeypatch)
     f.noun('cat', order=1)
-    clause = f.clause(('change', ('lower_unary', 'cat'), 'sleeps'))
+    clause = f.clause(application('sleeps', ('lower_unary', 'cat')))
     writes_a, writes_b = {}, {}
     a = f.store.write_clause(clause,   written_rows=writes_a)
     b = f.store.write_clause(clause,   written_rows=writes_b)
@@ -141,19 +146,20 @@ def test_unary_lowering_reads_existing_order_without_minting_a_composing_argumen
     with torch.no_grad():
         f.cs.similarity_codebook.W[f.cs._concept_row_of(member)].sigmoid_()
     f.cs.interpret.define(word, member)
-    program = f.program(('change', ('lower_unary', 'cat'), 'sleeps'))
+    program = f.program(application('sleeps', ('lower_unary', 'cat')))
     before = len(f.cs._concept_allocator.parts), len(f.cs._concept_allocator.concepts)
     refs, orders = LanguageSpace.resolve_lexical_references(f.language, f.cs,
         program.word_rows, program.concept_ids, program.actions,
-        leaf_orders=torch.tensor([2, 0]), admit=True)
+        leaf_orders=2 * (program.word_ids == word).long(), admit=True)
     assert (len(f.cs._concept_allocator.parts), len(f.cs._concept_allocator.concepts)) == before
-    assert program.concept_ids[0] == source
-    assert refs[0] == member and orders[0] == 1
+    slot, = (program.word_ids == word).nonzero().flatten().tolist()
+    assert program.concept_ids[slot] == source
+    assert refs[slot] == member and orders[slot] == 1
     from chunk_fixtures import record
     from ClauseJournal import finish_clause
-    reading, _, _ = record(f, ('change', ('lower_unary', 'cat'), 'sleeps'))
+    reading, _, _ = record(f, application('sleeps', ('lower_unary', 'cat')))
     clause = finish_clause(f.language, reading, registry=f.registry)
-    assert clause.order == 0 and clause.children[0].order == 1
+    assert clause.order == clause.children[0].order == 1
     written = {}
     row = f.store.write_clause(clause, written_rows=written)
     # The native lowered participant has its own occurrence. The removed

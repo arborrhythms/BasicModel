@@ -922,8 +922,8 @@ class ReferenceClose(nn.Module):
             # The perceived member stays in MTM. Recognition concludes with
             # its class, before any answer or retained-thought writer reads it.
             owner = self.components.owner
-            from FieldProjection import stimulate
-            field = stimulate(owner, point[None, None])
+            from FieldProjection import wholes
+            field = wholes(owner, point[None, None])
             classes = owner.interpret.recognized_objects(field, batch=0, position=0)
             chosen = owner.interpret.preferred_objects(classes, batch=plan.get('stream'))
             if not chosen:
@@ -2125,7 +2125,7 @@ class ReferenceClose(nn.Module):
                 timeline = (mtm.alternative(token, when=when,
                             before=record.get('before') if role == 0 else None)
                             if alternative else 0)
-                is_action = role == 0 and record.get('operation') == 'change'
+                is_action = role == 0 and (record.get('applied') or record.get('operation') == 'change')
                 basis = record.get('basis')
                 if is_action and basis is None and verb_action is not None:
                     basis = verb_action.groups.assignments.get(int(verb), -1)

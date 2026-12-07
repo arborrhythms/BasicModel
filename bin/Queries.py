@@ -2377,7 +2377,7 @@ class GrammaticalThoughtRegistry:
         """
         retired = {'what': 'ask (thought) or query (LTM)', 'lookup': 'query',
             'chunk': 'synthesize / analyze', 'quantize': 'future symbolization',
-            'arma': 'sentenceExpectation / gain', 'expect': 'sentenceExpectation / gain', 'true': 'isTrue'}
+            'arma': 'sentenceExpectation / gain', 'expect': 'sentenceExpectation / gain', 'true': 'measure'}
         if semantic_id in retired:
             raise ValueError(f'{semantic_id} is retired; use {retired[semantic_id]}')
         operation, form = self._operation_form(semantic_id)

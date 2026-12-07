@@ -1,4 +1,5 @@
 """Round A's operator contracts; certificate 70 is deferred by §31.3."""
+from reading_fixtures import application
 from pathlib import Path
 from types import SimpleNamespace
 import json
@@ -160,15 +161,16 @@ def test_73_lowered_word_keeps_its_selected_concept_through_an_event_close(monke
         f.cs.similarity_codebook.W[f.cs._concept_row_of(high)].fill_(.4)
         f.cs.similarity_codebook.W[f.cs._concept_row_of(low)].fill_(.2)
     f.ops['lower_unary'] = SimpleNamespace(compose=lambda value: value)
-    reading, _, _ = record(f, ('change', ('lower_unary', 'kind'), ('modifier', 'move', 'shift')))
+    reading, _, _ = record(f, application(application('shift', 'move'), ('lower_unary', 'kind')))
     lowered = next(i for i, (kind, local, _) in enumerate(reading.actions.tolist())
                    if kind == 2 and f.unary[local].method_name == 'lower_unary')
     assert reading.operation_refs[lowered, 0] == low
     assert reading.identity_actions[lowered, 0] > 0
     clause, _, row, _ = close(f, reading, actions=(action, modifier))
-    entry, = f.cs.mtm.entries.values()
+    participant = f.store.raw_meaning_of(row).role_refs[0]
+    entry = f.cs.mtm.entries[f.cs.mtm.token_of(participant)]
     assert clause.order == f.store.order_of_row(row) == 1
-    assert not entry.events and len(entry.timelines[1].events) == 1
+    assert len(entry.events) == 1
     assert f.store.raw_meaning_of(f.store.location(entry.occurrences[0])).role_refs[0] == ('sym', low)
 
 

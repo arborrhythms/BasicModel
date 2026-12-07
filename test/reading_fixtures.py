@@ -55,6 +55,10 @@ def resolve_reading_references(language, entry, *, frames=(), prediction=None,
                    reference_values=torch.stack(values), reference_relations=relations)
 
 
+def application(cue, operand):
+    return ('compound', ('pending', cue), operand)
+
+
 def record_reading(language, entry):
     import Language
     stack, frames, references = [], [], []
@@ -94,6 +98,8 @@ def record_reading(language, entry):
             else:
                 operations[kind, local] = (cls(width, width) if name in
                     ('change', 'verb', 'lower', 'surface', 'preposition', 'sum', 'implies') else cls())
+        if name == "compound":
+            operations[kind, local].meaning_layout = (0, width)
         arguments = [value.reshape(1,1,-1) for value,_ in operands]
         if field_bind:
             arguments.append(torch.zeros_like(arguments[0]))

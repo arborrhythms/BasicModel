@@ -146,19 +146,19 @@ def test_numeric_field_key_keeps_its_order():
 
 
 def test_stimulation_reads_only_the_requested_order_before_definition_closure(monkeypatch):
-    from FieldProjection import stimulate
+    from FieldProjection import wholes
     codes = torch.tensor([[1.,0.],[1.,0.]])
     owner = NS(similarity_codebook=NS(lookup_rows=lambda rows: codes[rows]),
         _row_order=lambda row: row, concept_id_at_row=lambda row: row)
     monkeypatch.setattr('FieldProjection.inventory', lambda owner: [0,1])
     monkeypatch.setattr('FieldProjection.close', lambda owner,rows,evidence: evidence)
-    before = stimulate(owner, torch.tensor([[1.,0.]]))
+    before = wholes(owner, torch.tensor([[1.,0.]]))
     assert before.evidence[0,0,0,0] == 1
     assert not before.evidence[1].any()
     codes[1] = torch.tensor([0.,1.])
-    after = stimulate(owner, torch.tensor([[1.,0.]]))
+    after = wholes(owner, torch.tensor([[1.,0.]]))
     torch.testing.assert_close(after.evidence, before.evidence, atol=1e-6, rtol=0)
-    own = stimulate(owner, torch.tensor([[0.,1.]]), order=1)
+    own = wholes(owner, torch.tensor([[0.,1.]]), order=1)
     assert own.evidence[1,0,0,0] == 1 and not own.evidence[0].any()
 
 

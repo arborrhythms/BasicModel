@@ -140,7 +140,7 @@ def test_36_definite_reads_the_held_identity_and_both_its_lanes(monkeypatch):
     torch.testing.assert_close(result.values[result.ids == members[1]],torch.tensor([[.7,.2]]))
 
 
-def test_35_native_compose_journal_extends_in_order_without_stimulate(monkeypatch):
+def test_35_native_compose_journal_extends_in_order_without_wholes(monkeypatch):
     from test_clause_acceptance import SentenceFixture
     from Extension import reading
     from Understanding import ConceptualField
@@ -157,7 +157,7 @@ def test_35_native_compose_journal_extends_in_order_without_stimulate(monkeypatc
         monkeypatch.setattr(op,'compose_extend',checked)
     def forbidden(*args,**kwargs):
         raise AssertionError('compose_extend must read the existing field')
-    monkeypatch.setattr(FieldProjection,'stimulate',forbidden)
+    monkeypatch.setattr(FieldProjection,'wholes',forbidden)
     model=SimpleNamespace(_concept_owner=lambda:f.cs,languageSpace=f.language)
     field=ConceptualField(program.concept_ids,
         torch.tensor([[[[.9,0.],[.8,0.],[.7,0.]]],
@@ -381,12 +381,29 @@ def test_40_pervasion_comes_from_the_kind_relation_not_the_members():
     assert check(last)['support_true'] == pytest.approx(.4)
 
 
-def test_37_recalled_idea_extends_without_its_stm_sentence(named_scalar_model):
+def naming_walk(monkeypatch, model):
+    """Select the native naming path in tests of extension and work accounting."""
+    language = model.languageSpace
+    steps = language.symbolize_action, language.name_action, language._generate_choices - 1
+
+    def scores(parent, features=None):
+        result = parent.new_zeros(len(parent), language._generate_choices)
+        result[:, steps[0]] = 3
+        result[:, steps[1]] = 2
+        result[:, steps[2]] = 1
+        return result
+
+    monkeypatch.setattr(language, 'generate_policy_logits', scores)
+    return steps
+
+
+def test_37_recalled_idea_extends_without_its_stm_sentence(named_scalar_model, monkeypatch):
     from ExtendedRecall import forest
     from Extension import as_field,joined,ConceptSet,reading
     from Understanding import Reading,ConceptualField
     from ClauseJournal import finish_clause
     model,objects=named_scalar_model
+    steps = naming_walk(monkeypatch, model)
     owner=model._concept_owner()
     word=owner.interpret.word_for_form('alpha')
     obj=owner.interpret.forward(word)
@@ -414,6 +431,8 @@ def test_37_recalled_idea_extends_without_its_stm_sentence(named_scalar_model):
     model.conceptualSpace.stm.strata.clear()
     with torch.no_grad():
         roots=forest(owner,recalled)
+    trace = model._last_output_walk_trace[0][0]
+    assert tuple(trace[trace >= 0].tolist()) == steps
     empty=ConceptSet(expected.ids.new_empty(0),expected.values.new_empty(0,2))
     result=joined(roots,empty)
     ids=torch.cat((expected.ids,result.ids)).unique(sorted=True)
@@ -532,18 +551,17 @@ def test_40_thought_negation_transforms_its_existing_extension():
 
 # Naming an object is an expense: each referenced object takes a naming and
 # an output, two steps of the shared allowance.
-STEPS_PER_OBJECT = 2
+STEPS_PER_OBJECT = 3  # symbolize, interpret, then emit the terminal
 RECALLED = ('alpha','beta','gamma')
 
 
-@pytest.mark.parametrize('allowance', [0,1,STEPS_PER_OBJECT*len(RECALLED)])
+@pytest.mark.parametrize('allowance', [0, 1, STEPS_PER_OBJECT*len(RECALLED)-1, STEPS_PER_OBJECT*len(RECALLED)])
 def test_39_recalled_generation_obeys_the_shared_allowance_before_walking(named_scalar_model, monkeypatch, allowance):
     from Meaning import ConceptualMeaning
     from ExtendedRecall import forest
     from QueryWork import QueryWorkBudget, QueryWorkExhausted
-    from test_item18_finish import name_then_output
     model,objects=named_scalar_model
-    name_then_output(model)
+    steps = naming_walk(monkeypatch, model)
     owner=model._concept_owner()
     ids=tuple(objects[name] for name in RECALLED)
     roles=owner.similarity_codebook.lookup_rows([owner._concept_row_of(cid) for cid in ids]).detach()
@@ -566,4 +584,5 @@ def test_39_recalled_generation_obeys_the_shared_allowance_before_walking(named_
     assert budgets == ([] if allowance==0 else [allowance])
     assert meter.spent == allowance
     if allowance:
-        assert int((model._last_output_walk_trace[0]>=0).sum()) == allowance
+        trace = model._last_output_walk_trace[0][0]
+        assert tuple(trace[trace >= 0].tolist()) == (steps * len(ids))[:allowance]

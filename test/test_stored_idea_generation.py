@@ -438,8 +438,8 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
         _concept_allocator=SimpleNamespace(layer=lambda order: definitions, refs=lambda *args: ()),
         _compose_order0=lambda evidence, **kw: evidence,
         concept_id_at_row=int, word_surface_for_row=lambda row: bytes([97 + row]))
-    from FieldProjection import stimulate
-    field = stimulate(owner, words, where=field.where, when=field.when)
+    from FieldProjection import wholes
+    field = wholes(owner, words, where=field.where, when=field.when)
     bank = PrimedSymbols(torch.tensor([[0, 1]]), words, torch.ones(1, 2),
         torch.ones(1, 2, dtype=torch.bool), torch.tensor([[[97], [98]]]),
         torch.ones(1, 2, 1, dtype=torch.bool), meaning_start=meaning_start)

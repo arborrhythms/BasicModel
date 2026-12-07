@@ -96,12 +96,12 @@ def test_scalar_has_no_private_bounds_or_membership_reader():
     retired = 'field_' + 'memberships'
     for path in Path('bin').glob('*.py'):
         assert retired not in path.read_text(), path
-    assert 'ScalarPercepts' not in inspect.getsource(FieldProjection.stimulate)
+    assert 'ScalarPercepts' not in inspect.getsource(FieldProjection.wholes)
 
 
 def test_point_and_native_read_share_the_collection_boundaries(named_scalar_model):
     from ScalarPercepts import code, observe, reading
-    from FieldProjection import stimulate
+    from FieldProjection import wholes
     model, objects = named_scalar_model
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     word = owner.interpret.word_for_form('alpha')
@@ -122,7 +122,7 @@ def test_point_and_native_read_share_the_collection_boundaries(named_scalar_mode
         write_place(sigma, concept_row, percept, 1.)
     for value in (.5, 1., 2., 3., 4.):
         point = code(owner, value)[None, None]
-        native, projected = reading(owner, point), stimulate(owner, point)
+        native, projected = reading(owner, point), wholes(owner, point)
         actual = [field.evidence[field.concept_ids == objects['alpha'], 0, 0]
                   for field in (native, projected)]
         torch.testing.assert_close(*actual)

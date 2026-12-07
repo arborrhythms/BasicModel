@@ -73,7 +73,7 @@ def commit(model, sid, active):
 
 def reading(owner, points):
     """One scalar-place reading: each percept collection read at the points
-    by its boundaries, the reader that ``FieldProjection.stimulate`` uses
+    by its boundaries, the reader that ``FieldProjection.wholes`` uses
     (``PerceptCollections.read``)."""
     from PerceptCollections import read
     B, E = points.shape[:2]

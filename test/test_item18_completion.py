@@ -134,7 +134,7 @@ def test_only_an_output_departure_credits_the_walk_policy(output_round):
 
 def test_stimulation_reads_positive_and_negative_meaning_lanes_independently():
     from types import SimpleNamespace
-    from FieldProjection import stimulate
+    from FieldProjection import wholes
     from test_cs_sparse_weights import _cs, _mint_row
     # The rows are a percept event of 4 and two lanes of 2; this concept
     # holds no band, so it keeps its own width of 8 (not the fixtures' _D).
@@ -147,7 +147,7 @@ def test_stimulation_reads_positive_and_negative_meaning_lanes_independently():
     owner.similarity_codebook.mereology = SimpleNamespace(percept_event_width=4,
         derive=lambda indices, b=None: owner.similarity_codebook.W[indices])
     point = torch.tensor([[1., 1., 1., 1., .3, 0., .8, 0.]])
-    field = stimulate(owner, point)
+    field = wholes(owner, point)
     torch.testing.assert_close(field.evidence[:, 0, 0], torch.tensor([[.3, .8], [0., 0.]]))
 
 

@@ -14,6 +14,62 @@ class ProcessFocus(NamedTuple):
     addressed: torch.Tensor
 
 
+def _bank_operand(tree, owner, root, selected, lanes, operation):
+    """Fold an STM subtree directly over a symbol bank without a hierarchy.
+
+    In reverse preorder both children are ready at their parent's slot. Read
+    one block of identities at a time to bound the tree-by-bank workspace.
+    """
+    from FieldLogic import reduce, scoped_truth
+    from Memory import STMChunks as Tree
+    values, children = tree[Tree.BUFFER], tree[Tree.CHILDREN]
+    keys = owner._bank_keys.to(values)[None].expand(len(values), -1, -1)
+    index, exact = match_symbols(keys, values, identities=tree[Tree.ROWS],
+        bank_ids=owner._bank_addresses, key_orders=owner._bank_orders, value_orders=tree[Tree.ORDERS])
+    named = exact & values.ne(0).any(-1)
+    ids = owner._bank_ids
+    names = ids[index]
+    postfix = Tree.prefix(tree).flip(-1)
+    batch = torch.arange(len(values), device=values.device)
+    results, members = [], []
+    for block in ids.split(64):
+        seats = named[..., None] & (names[..., None] == block)
+        fields = seats[..., None] * lanes[:, :, None]
+        missing = torch.zeros_like(named)
+        for slot in postfix.unbind(-1):
+            at = slot.clamp_min(0)
+            left, right = children[batch, at].unbind(-1)
+            op = operation[batch, at]
+            unary = (left >= 0) & (right < 0) & (op >= 1) & (op <= 3)
+            binary = (left >= 0) & (right >= 0) & (op >= 4)
+            left, right = left.clamp_min(0), right.clamp_min(0)
+            a, b = fields[batch, left], fields[batch, right]
+            x, y = seats[batch, left], seats[batch, right]
+            ma, mb = missing[batch, left], missing[batch, right]
+            join = (op == 4)[:, None]
+            pair = torch.stack((a, b), 2)
+            present = ~torch.stack((ma, mb), -1)[:, None]
+            joined = torch.where(join[..., None], reduce(pair, operation='union', dim=2, mask=present),
+                                 reduce(pair, operation='intersection', dim=2, mask=present))
+            held = (x & ~ma[:, None]) | (y & ~mb[:, None])
+            held &= join | joined.ne(0).any(-1) | (x & y)
+            # A geometric restriction needs a hierarchy to supply witnesses.
+            # With no owner it has missing evidence at both poles.
+            geometric = op >= 6
+            joined = torch.where(geometric[:, None, None], 0., joined)
+            held = held & ~geometric[:, None]
+            value = torch.where(binary[:, None, None], joined,
+                torch.where(unary[:, None, None], scoped_truth(a, op[:, None]), fields[batch, at]))
+            member = torch.where(binary[:, None], held, torch.where(unary[:, None], x, seats[batch, at]))
+            absent = torch.where(binary, geometric | (ma & mb), torch.where(unary, ma, missing[batch, at]))
+            fields = fields.index_put((batch, at), value)
+            seats = seats.index_put((batch, at), member)
+            missing = missing.index_put((batch, at), absent)
+        results.append(fields[batch, root])
+        members.append(seats[batch, root])
+    return selected, torch.cat(results, 1), torch.cat(members, 1)
+
+
 def reduced_operand(owner, tree, language, application, lanes):
     """Evaluate a bound field subtree before the predictor's tensor round."""
     from Extension import ConceptSet, DERIVED_RELATIONS, apply, scope_evidence
@@ -31,24 +87,44 @@ def reduced_operand(owner, tree, language, application, lanes):
     has_child = tree[Tree.CHILDREN][rows, root, 0] >= 0
     selected = application.bound & has_child & (operators[rows, root] >= 0)
     selected = selected & torch.isin(operators[rows, root], symbols.to(operators.device))
-    if not bool(selected.any()):
+    owner_ref = getattr(owner._ltm_store, '_concept_owner', None)
+    space = None if owner_ref is None else owner_ref()
+    if not torch.compiler.is_compiling() and not bool(selected.any()):
         return None
+    if space is None:
+        codes = {**TRUTH_ACTION, 'union': 4, 'intersection': 5}
+        operation = torch.zeros_like(operators)
+        for symbol, name in zip(symbols.unbind(), names):
+            operation = torch.where((operators == symbol) & (symbol >= 0), codes.get(name, 6), operation)
+        return _bank_operand(tree, owner, root, selected, lanes, operation)
     lookup = {symbol: name for symbol, name in zip(symbols.tolist(), names) if symbol >= 0}
     ids = owner._bank_ids
     keys = owner._bank_keys.to(tree[Tree.BUFFER])
-    owner_ref = getattr(owner._ltm_store, '_concept_owner', None)
-    space = None if owner_ref is None else owner_ref()
     fields = keys.new_zeros(len(rows), len(ids), 2)
     seats = torch.zeros_like(fields[..., 0], dtype=torch.bool)
-    for row in selected.nonzero().flatten().tolist():
+    # Stage the compact integer topology together. Sparse hierarchy walks run
+    # on the host, while evidence, matching, and gradients stay on the device.
+    selected_rows = selected.nonzero().flatten()
+    buffers = tree[Tree.BUFFER].index_select(0, selected_rows)
+    addresses = tree[Tree.ROWS].index_select(0, selected_rows)
+    orders = tree[Tree.ORDERS].index_select(0, selected_rows)
+    index, matched = match_symbols(keys[None].expand(len(buffers), -1, -1), buffers,
+        identities=addresses, bank_ids=owner._bank_addresses,
+        key_orders=owner._bank_orders, value_orders=orders)
+    live = buffers.ne(0).any(-1)
+    may_project = live & ~matched & (addresses < 0) & (orders >= 0)
+    topology = torch.cat((operators[selected_rows, :, None], tree[Tree.CHILDREN][selected_rows],
+                          (live & matched)[..., None], may_project[..., None]), -1).tolist()
+    starts = torch.stack((selected_rows, root[selected_rows]), -1).tolist()
+    for stream, (row, start) in enumerate(starts):
         # The tree is bounded and acyclic. Read the selected operator first,
         # then return each completed child to the operation that owns it.
-        work = [(int(root[row]), False)]
+        work = [(start, False)]
         operands = []
         while work:
             slot, returning = work.pop()
-            name = lookup.get(int(operators[row, slot]))
-            left, right = tree[Tree.CHILDREN][row, slot].tolist()
+            operator, left, right, known, project = topology[stream][slot]
+            name = lookup.get(operator)
             if name in TRUTH_ACTION and left >= 0 and right < 0:
                 if returning:
                     operands.append(scope_evidence(operands.pop(), name))
@@ -70,16 +146,12 @@ def reduced_operand(owner, tree, language, application, lanes):
                 else:
                     work.extend(((slot, True), (right, False), (left, False)))
                 continue
-            value = tree[Tree.BUFFER][row, slot].reshape(1, 1, -1)
-            address = tree[Tree.ROWS][row, slot].reshape(1, 1)
-            order = tree[Tree.ORDERS][row, slot].reshape(1, 1)
-            index, matched = match_symbols(keys[None], value, identities=address,
-                bank_ids=owner._bank_addresses, key_orders=owner._bank_orders, value_orders=order)
             poles = lanes[row, slot]
-            if bool(matched.all()) and bool(value.any()):
-                leaf = ConceptSet(ids[index.flatten()], poles[None])
-            elif space is not None and int(address) < 0 and int(order) >= 0 and bool(value.any()):
-                field = at_order(space, value, order=order)
+            if known:
+                leaf = ConceptSet(ids[index[stream, slot:slot + 1]], poles[None])
+            elif space is not None and project:
+                field = at_order(space, buffers[stream, slot].reshape(1, 1, -1),
+                                 order=orders[stream, slot].reshape(1, 1))
                 evidence = field.evidence[:, 0, 0]
                 seats_here = evidence.ne(0).any(-1)
                 evidence = evidence[seats_here]
@@ -280,29 +352,39 @@ class SymbolField:
             operators, children = state[STMChunks.OPERATOR], state[STMChunks.CHILDREN]
             fresh = addressed if reuse is None else addressed & ~reuse
             nested = fresh & (compound >= 0) & (pending >= 0) & (operators[rows, verb] == compound)
-            for row in nested.nonzero().flatten().tolist():
-                slot = int(verb[row])
-                arguments = []
-                inherited = None
-                while slot >= 0 and operators[row, slot] == compound:
-                    left, right = children[row, slot].tolist()
-                    if min(left, right) < 0 or operators[row, left] != pending:
-                        break
-                    arguments.append(right)
-                    slot = int(children[row, left, 0])
-                    if previous and int(previous.root[row]) == left and int(previous.verb[row]) == slot:
-                        inherited = previous.units[row:row+1]
-                        break
-                if slot < 0:
-                    units = units.index_fill(0, rows[row:row+1], 0.)
-                elif arguments:
-                    def present(at):
-                        return cue_value(state[0][row:row+1, at].detach(), addressed[row:row+1])
-                    predictor = self.owner.word_predictor
-                    gate = predictor.illuminate(present(slot)) if inherited is None else inherited
-                    for argument in reversed(arguments):
-                        gate = predictor.refine_process(present(argument), gate)
-                    units = units.index_copy(0, rows[row:row+1], gate)
+            # Each descent consumes a distinct compound and pending node.
+            # Keep the cursor and inherited gate independent for each stream.
+            limit = children.shape[1]
+            slot = verb
+            walking = nested
+            inherited = torch.zeros_like(nested)
+            arguments = []
+            eager_cpu = verb.device.type == 'cpu' and not torch.compiler.is_compiling()
+            for _ in range(limit // 2):
+                if eager_cpu and not walking.any():
+                    break
+                left, right = children[rows, slot.clamp(0, limit - 1)].unbind(-1)
+                left_valid = (left >= 0) & (left < limit)
+                left_slot = left.clamp(0, limit - 1)
+                step = (walking & left_valid & (right >= 0) & (right < limit)
+                        & (operators[rows, left_slot] == pending))
+                arguments.append((right.clamp(0, limit - 1), step))
+                slot = torch.where(step, children[rows, left_slot, 0], slot)
+                if previous:
+                    inherited |= step & (slot >= 0) & (slot < limit) & (previous.root == left) & (previous.verb == slot)
+                walking = (step & ~inherited & (slot >= 0) & (slot < limit)
+                           & (operators[rows, slot.clamp(0, limit - 1)] == compound))
+            if arguments:
+                predictor = self.owner.word_predictor
+                def present(slots):
+                    return cue_value(state[0][rows, slots].detach(), addressed)
+                valid = (slot >= 0) & (slot < limit)
+                gate = predictor.illuminate(present(slot.clamp(0, limit - 1)))
+                if previous:
+                    gate = torch.where(inherited[:, None], previous.units, gate)
+                for argument, step in reversed(arguments):
+                    gate = torch.where(step[:, None], predictor.refine_process(present(argument), gate), gate)
+                units = torch.where(nested[:, None], torch.where(valid[:, None], gate, 0.), units)
         if reuse is not None:
             units = torch.where(reuse[:, None], previous.units, units)
         return ProcessFocus(units, bound, subject, verb, root, addressed)

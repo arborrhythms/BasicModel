@@ -47,6 +47,8 @@ def participant_terms(roots, rules=()):
             positions = {(head or len(children))-1: noun}
         elif name in ('equal', 'part', 'whole'):
             positions = {i: True for i in range(len(children))}
+        elif term.applied:
+            positions = {1: True}
         elif name == 'change' and len(children) == 2:
             positions = {i: i+1 != head for i in range(len(children))}
         elif noun and head and not clause:
@@ -107,7 +109,7 @@ def clause_participants(clause, rules=()):
                 and (request or node.order == 1)
                 and (node.composition is None or not node.composition.children
                      or node.relation is None and node.order == 1 and node.composition.head_role
-                     and node.composition.operation not in ('change', 'verb', 'equal', 'part', 'whole')
+                     and not node.composition.applied and node.composition.operation not in ('change', 'verb', 'equal', 'part', 'whole')
                      and not any(rule.method_name == node.composition.operation
                          and (getattr(rule, 'clause_form', None) in ('S', 'VP')
                               or getattr(rule, 'relation_kind', None) is not None) for rule in rules))):

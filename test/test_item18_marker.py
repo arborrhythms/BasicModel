@@ -60,11 +60,12 @@ def test_86_compose_and_generate_choose_each_kernel(tmp_path, monkeypatch):
     values = torch.linspace(.1, .85, width).expand(8, -1)
     with torch.no_grad():
         for index, candidate in enumerate(compose):
-            for stage in candidate.stack.stages:
-                stage.pi.raw.zero_(); stage.pi.raw[:, 0, 0] = 1.
-                stage.sigma.weight.zero_(); stage.sigma.weight[0, 0] = 1.
-            final = candidate.stack.stages[-1].sigma.weight
-            final.zero_(); final[0, :] = .05 * (index+1)
+            sigma = candidate.stack.stages[-1].sigma
+            if hasattr(sigma, 'svd'):
+                final = sigma.d if sigma.nonneg else sigma.svd.raw_sigma
+            else:
+                final = sigma.weight
+            final.fill_(.05 * (index + 1))
     parents = torch.cat([op.compose(values[i:i+1]) for i,op in enumerate(compose)])
     assert not torch.equal(parents, values)
     selected, active = torch.arange(8), torch.ones(8, dtype=torch.bool)

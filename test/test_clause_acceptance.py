@@ -3,6 +3,7 @@
 The strings label reconstruction leaves. Only selected rules classify them;
 these fixtures do not assert that an untrained chooser parses these sentences.
 """
+from reading_fixtures import application
 from types import SimpleNamespace
 import torch
 from architecture import WHERE_WIRES
@@ -48,6 +49,10 @@ class SentenceFixture:
                     self.ops[name] = cls(base)
                 else:
                     self.ops[name] = cls(width, width) if name in ('change', 'verb', 'lower', 'surface', 'sum', 'implies') else cls()
+                if name == 'compound':
+                    # A point-only reading has no staged case bank. Use the
+                    # native meaning face for an ungrounded head.
+                    self.ops[name].meaning_layout = (0, width)
             return self.ops[name]
         self.operation = operation
         self.language = SimpleNamespace(_compose_binary_rules=self.binary, _compose_unary_rules=self.unary,
@@ -130,7 +135,7 @@ class SentenceFixture:
 
 def test_01_compound_vp_has_one_idea_and_readable_cat_chase_mouse(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    clause = f.clause(('change', ('surface', 'the', 'cat'), ('verb', 'chased', ('surface', 'the', 'mouse'))))
+    clause = f.clause(application(application('chased', ('surface', 'the', 'mouse')), ('surface', 'the', 'cat')))
     row = f.store.write_clause(clause, trust=.7)
     assert len(f.store) == 1 and f.store.ideas().tolist() == [row]
     assert not hasattr(f.store, 'refs')
@@ -144,9 +149,9 @@ def test_01_compound_vp_has_one_idea_and_readable_cat_chase_mouse(monkeypatch):
 
 def test_04_absolute_clauses_close_bottom_up_with_their_part_edges(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    inner = ('change', 'it', ('verb', 'is', ('surface', 'so', 'beautiful')))
-    middle = ('change', 'she', ('verb', 'said', inner))
-    clause = f.clause(('change', 'he', ('verb', 'said', middle)))
+    inner = application(application('is', ('surface', 'so', 'beautiful')), 'it')
+    middle = application(application('said', inner), 'she')
+    clause = f.clause(application(application('said', middle), 'he'))
     row = f.store.write_clause(clause, trust=.8)
     assert row == 0 and f.store.ideas().tolist() == [row]
     assert len(f.store.parts) == 0  # definitions take no relation row
@@ -156,7 +161,7 @@ def test_04_absolute_clauses_close_bottom_up_with_their_part_edges(monkeypatch):
 
 def test_05_verb_over_completed_part_closes_an_idea_without_operator_edges(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    clause = f.clause(('change','he',('verb','said',('part','cats','animals'))))
+    clause = f.clause(application(application('said', ('part','cats','animals')), 'he'))
     row = f.store.write_clause(clause,trust=.6)
     assert isinstance(row,int) and len(f.store) == 1
     assert f.store.parts.find(f.noun('cats'),f.noun('animals')) is None
@@ -168,7 +173,7 @@ def test_05_verb_over_completed_part_closes_an_idea_without_operator_edges(monke
 def test_completed_relative_predicate_is_fused_into_its_idea(monkeypatch):
     f = SentenceFixture(monkeypatch)
     predicate = ('union',('part','cats','animals'),'present')
-    clause = f.clause(('change','he',('verb',predicate,'mice')))
+    clause = f.clause(application(application(predicate, 'mice'), 'he'))
     row = f.store.write_clause(clause,trust=.5)
     assert isinstance(row,int) and len(f.store) == 1
     assert f.store.parts.find(f.noun('cats'),f.noun('animals')) is None
@@ -188,10 +193,10 @@ def test_02_part_uses_object_concepts_and_reassertion_joins_evidence(monkeypatch
     assert f.noun('animals') in [ref for _, ref, _ in f.store.consequents_by_row(f.noun('cats'))]
 
 
-@pytest.mark.parametrize('predicate', ['black', ('verb', 'is', 'animal')])
+@pytest.mark.parametrize('predicate', ['black', application('is', 'animal')])
 def test_03_particular_subject_ends_an_idea(monkeypatch, predicate):
     f = SentenceFixture(monkeypatch)
-    row = f.store.write_clause(f.clause(('change', ('surface', 'the', 'cat'), predicate)))
+    row = f.store.write_clause(f.clause(application(predicate, ('surface', 'the', 'cat'))))
     assert f.store.ideas().tolist() == [row]
     assert len(f.store.parts) == 0  # definitions take no relation row
 
@@ -237,7 +242,7 @@ def test_09_attribution_cannot_assert_its_child_and_negation_is_content(monkeypa
     f = SentenceFixture(monkeypatch)
     inner = ('part', 'cats', 'animals')
     for attitude in ('certain', 'doubtful'):
-        f.store.write_clause(f.clause(('change', 'it', ('verb', attitude, inner))), trust=.8)
+        f.store.write_clause(f.clause(application(application(attitude, inner), 'it')), trust=.8)
     assert f.store.parts.find(f.noun('cats'),f.noun('animals')) is None
     edge = f.store.write_clause(f.clause(('not', inner)), trust=.6, evidence=(0., .6))
     assert stored_pair(f.store, edge) == pytest.approx((0., .36))
@@ -245,7 +250,7 @@ def test_09_attribution_cannot_assert_its_child_and_negation_is_content(monkeypa
 
 def test_end_clause_survives_a_later_head_projection(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    earlier = ('change', 'rain', 'falls')
-    clause = f.clause(('change', ('surface', earlier, 'cat'), 'runs'))
+    earlier = application('falls', 'rain')
+    clause = f.clause(application('runs', ('surface', earlier, 'cat')))
     row = f.store.write_clause(clause)
     assert row == 0 and len(f.store) == 1
