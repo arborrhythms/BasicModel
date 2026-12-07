@@ -8,6 +8,39 @@
 > starts. When a spec or plan leaves residue, that residue is a line here or
 > it is lost. Reconcile this file at every landing, before the commit.
 
+## Open issues
+
+Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
+`main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
+
+- **Swap of the root node.** Reconstruction after a `swap` of the root fails: a value outside the
+  cube reaches the inner surface inverse. `ParseForest`'s operands show the swapped tree while the
+  node values are not recomputed. `test_item55_mechanisms.py::test_surface_inverses` takes one swap
+  a row and avoids the case; a test of the root swap is owed with the fix.
+- **`test_item18_trust.py`: 4 failed, 1 error.** The evidence of a read is sometimes exactly
+  `(0.0, 0.0)`, cause not traced; `test_51[True]` raises `OverflowError: LTM0 construction
+  capacity exhausted`. Not the order-zero start: they fail with a brought concept begun near one too.
+- **`test_item12_optimization.py::test_step5_compact_back_rows_and_salience_above_parity`.**
+  `Salience.above` differs from its dense reference by 2.5e-4 in one value of 64. Item 1.2's; the
+  tolerance is not to be loosened.
+- **Alias `push` for `retain`.** `rulesAvailable` in `bin/Language.py` still maps `push` to
+  `retain` after the rename (`9d27e6104a`); no legacy names are kept.
+- **The order-zero start and the lessons.** A brought concept's own percept begins at the random
+  start (ignorance: Alec, 2026-12-07), and the short lessons do not raise it far enough for a word
+  to come back through its own concept. Failing for it: `test_item17_echo.py` (6),
+  `test_reading_curriculum.py::test_curriculum_gate_counts_one_word_only_for_active_rows`, and one
+  each in `test_final_generation.py`, `test_joint_objectives.py`, `test_item17_reading_memory.py`
+  and `test_objective_ownership.py`. Claude's (item 1.4), in progress.
+- **Failures not traced** (count failing in each file; they fail with either start):
+  `test_item16_things.py` (1), `test_item17_word_said_back.py` (1-2), `test_item17_symbols.py` (3),
+  `test_item18_expect.py::test_81`, `test_item18_finish.py` (3-4), `test_item135_look_history.py`
+  (1), `test_percept_collection_binding.py` (1), `test_derived_concept_codes.py` (1),
+  `test_item14_positive_evidence.py` (1), `test_operators_round2c.py` (1-2),
+  `test_prepared_answer_boundary.py` (1-2), `test_operators_round4a.py` (1),
+  `test_output_synthesis.py` (3), `test_trial_policy_ownership.py` (2),
+  `test_sentence_fullgraph_regions.py` (1: "HOP: Unsafe side effect" in `torch.while_loop`),
+  `test_item17_looks.py::test_15`.
+
 ## Countdown to the full training session
 
 Items count **down**: the next item to do has the highest number and **item 0 is the full training
