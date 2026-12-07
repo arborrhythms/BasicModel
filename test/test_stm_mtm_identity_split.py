@@ -41,6 +41,36 @@ def test_mtm_pack_free_transient_ids_and_o1_cursor_overflow():
     assert out_exhausted.tolist() == [-1, -1]
 
 
+def test_fresh_identity_cursor_skips_identities_still_held_in_stm():
+    from Memory import STMChunks
+    from ChunkJournal import RECORD_WIDTH, fresh_identity
+
+    state = list(STMChunks.empty(1, 4, 8))
+    state[STMChunks.IDENTITY] = state[STMChunks.IDENTITY].clone()
+    state[STMChunks.IDENTITY][0, 0] = 16
+    state = tuple(state)
+    records = torch.full((1, 4, RECORD_WIDTH), -1, dtype=torch.long)
+    free_ids = torch.tensor([16, 17, 18, -1], dtype=torch.long)
+
+    # Zeroed cursor must skip 16 (still held in STM) just like the scan path.
+    scan = fresh_identity(state, records, free_ids, trial_base=100, trial_limit=104, cursor=None)
+    cur0 = fresh_identity(state, records, free_ids, trial_base=100, trial_limit=104, cursor=torch.tensor([0]))
+    assert scan.tolist() == [17]
+    assert cur0.tolist() == [17]
+
+    cur1 = fresh_identity(state, records, free_ids, trial_base=100, trial_limit=104, cursor=torch.tensor([1]))
+    assert cur1.tolist() == [18]
+
+    # Overflow also clears carried high IDs held in STM.
+    state2 = list(STMChunks.empty(1, 4, 8))
+    state2[STMChunks.IDENTITY] = state2[STMChunks.IDENTITY].clone()
+    state2[STMChunks.IDENTITY][0, 0] = 16
+    state2[STMChunks.IDENTITY][0, 1] = 100
+    state2 = tuple(state2)
+    cur2 = fresh_identity(state2, records, free_ids, trial_base=100, trial_limit=104, cursor=torch.tensor([2]))
+    assert cur2.tolist() == [101]
+
+
 def test_chunk_push_cursor_advances_only_on_non_pending_named():
     from Memory import MediumTermMemory, STMChunks
     from ChunkJournal import RECORD_WIDTH, empty_scope, push

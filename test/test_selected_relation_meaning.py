@@ -276,7 +276,7 @@ def test_forward_anchor_capture_survives_text_and_grammar_changes(
     # The paired rows repeated attend and done, leaving one reading empty.
     # Both anchored forms must arrive before their readings are compared.
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16",
-                                  language_overrides={'rulesAvailable': 'attend push symbolize interpret'})
+                                  language_overrides={'rulesAvailable': 'attend retain symbolize interpret'})
     model.eval()
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None

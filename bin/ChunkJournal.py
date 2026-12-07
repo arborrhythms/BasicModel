@@ -132,13 +132,24 @@ def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=Non
         if C == 0:
             candidate = torch.full((B,), -1, dtype=free_2d.dtype, device=free_2d.device)
             has_pool = torch.zeros(B, dtype=torch.bool, device=free_2d.device)
+            n_free = torch.zeros(B, dtype=torch.long, device=free_2d.device)
         else:
-            candidate = free_2d.gather(1, cur.clamp(0, C - 1)[:, None])[:, 0]
-            has_pool = (cur >= 0) & (cur < C) & (candidate >= 0)
+            if ids.shape[1] > 0:
+                in_stm = (free_2d[:, :, None] == ids[:, None, :]).any(-1)
+            else:
+                in_stm = torch.zeros_like(free_2d, dtype=torch.bool)
+            avail = (free_2d >= 0) & ~in_stm
+            rank = avail.long().cumsum(-1) - 1
+            match = avail & (rank == cur[:, None])
+            has_pool = (cur >= 0) & match.any(-1)
+            candidate = free_2d.gather(1, match.long().argmax(-1)[:, None])[:, 0]
+            n_free = avail.sum(-1)
         if trial_base is None:
             return torch.where(has_pool, candidate, -1)
-        n_free = (free_2d >= 0).sum(-1) if free_count is None else free_count
-        overflow = trial_base + (cur - n_free).clamp_min(0)
+        base = torch.full((B,), int(trial_base), dtype=free_2d.dtype, device=free_2d.device)
+        if ids.shape[1] > 0:
+            base = torch.maximum(base, ids.amax(-1).to(free_2d.dtype) + 1)
+        overflow = base + (cur - n_free).clamp_min(0)
         if trial_limit is not None:
             overflow = torch.where(overflow < trial_limit, overflow, -1)
         return torch.where(has_pool, candidate, overflow)

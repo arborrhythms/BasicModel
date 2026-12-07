@@ -6984,21 +6984,28 @@ class OperationSelectionLayer(nn.Module):
         proposal_inverse = logits.new_zeros(logits.shape[0])
         action=structural_argmax(selected,structural)
         if self.training and sample and self.temperature>0:
-            noise=-torch.log(-torch.log(torch.rand_like(logits).clamp(torch.finfo(logits.dtype).tiny,1-torch.finfo(logits.dtype).eps)))
-            action=(selected/self.temperature+noise).argmax(-1)
+            replayed_all = (
+                replay_action is not None
+                and not torch.compiler.is_compiling()
+                and bool((replay_action >= 0).all())
+            )
+            if not replayed_all:
+                noise=-torch.log(-torch.log(torch.rand_like(logits).clamp(torch.finfo(logits.dtype).tiny,1-torch.finfo(logits.dtype).eps)))
+                action=(selected/self.temperature+noise).argmax(-1)
         if masked_action is not None:
             departure = (masked_action >= 0) & torch.isfinite(other).any(-1)
-            from Expectation import alternative_probabilities, sample_alternative
-            free = logits if alternative_logits is None else alternative_logits
-            free = free.masked_fill(~torch.isfinite(other), -torch.inf)
-            proposal = alternative_probabilities(free, fraction=self.exploration_fraction,
-                                                 temperature=self.exploration_temperature)
-            # CDF sampling works for empty rows without NaNs or an invalid multinomial.
-            draw = torch.rand_like(proposal[:, :1])
-            picked = sample_alternative(proposal, draw)
-            action = torch.where(departure, picked, action)
-            q = proposal.gather(1, action[:, None])[:, 0]
-            proposal_inverse = torch.where(departure, q.clamp_min(torch.finfo(q.dtype).tiny).reciprocal(), 0.)
+            if torch.compiler.is_compiling() or bool(departure.any()):
+                from Expectation import alternative_probabilities, sample_alternative
+                free = logits if alternative_logits is None else alternative_logits
+                free = free.masked_fill(~torch.isfinite(other), -torch.inf)
+                proposal = alternative_probabilities(free, fraction=self.exploration_fraction,
+                                                     temperature=self.exploration_temperature)
+                # CDF sampling works for empty rows without NaNs or an invalid multinomial.
+                draw = torch.rand_like(proposal[:, :1])
+                picked = sample_alternative(proposal, draw)
+                action = torch.where(departure, picked, action)
+                q = proposal.gather(1, action[:, None])[:, 0]
+                proposal_inverse = torch.where(departure, q.clamp_min(torch.finfo(q.dtype).tiny).reciprocal(), 0.)
 
         if replay_action is not None:
             action=torch.where(replay_action>=0,replay_action,action)
@@ -11877,7 +11884,7 @@ class LanguageSpace(nn.Module):
         super().__init__()
         self.operator_cost = charged_operator_cost()
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
-        self.illegal_operator_cost = 0.25 * float(TheXMLConfig.get('architecture.operatorCost', default=1.))
+        self.illegal_operator_cost = 0.25 * self.operator_cost
         self.not_trying_cost = configured_not_trying_cost()
         self.reduction_cost = configured_reduction_cost()
         object.__setattr__(self, "_symbol_space", symbol_space)
@@ -12159,7 +12166,6 @@ class LanguageSpace(nn.Module):
                              dtype=torch.long), persistent=False)
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
-        listed = tuple({'push': 'retain', '-push': '-retain'}.get(name, name) for name in listed)
         from FragmentRead import ALL
         unknown = [name for name in listed
                    if name != '*' and name.removeprefix('-') not in (*names, ALL)]
@@ -12430,7 +12436,6 @@ class LanguageSpace(nn.Module):
             flags = self.rule_available.clone()
             slots = {name: i for i, name in enumerate(self.rule_names)}
             for i, name in enumerate(order[:len(saved)]):
-                name = 'retain' if name == 'push' else name
                 if name in slots:
                     flags[slots[name]] = saved[i]
             state_dict[key] = flags

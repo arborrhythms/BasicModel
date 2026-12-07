@@ -142,3 +142,8 @@ def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatc
         assert admitted <= {'surface', 'STOP'}
     finally:
         model.End()
+
+
+def test_legacy_push_name_is_rejected_in_rules_available(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match='rulesAvailable names operators the model does not have'):
+        model_for(tmp_path, monkeypatch, rules='attend push')

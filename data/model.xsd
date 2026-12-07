@@ -51,6 +51,7 @@
       <xs:element name="explorePaths" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="operatorCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="minimalWFF" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="learnedLegality" type="xs:boolean" minOccurs="0"/>
       <xs:element name="reductionCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="wordTieCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="candidateCapacity" type="xs:positiveInteger" minOccurs="0"/>

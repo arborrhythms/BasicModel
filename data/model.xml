@@ -29,6 +29,9 @@
     <!-- Charge C(O): off while a model is learning to get the right answer,
          on to ask it for the least well-formed formula that gets it. -->
     <minimalWFF>false</minimalWFF>
+    <!-- Expose available operators and loop context to the chooser so it
+         learns legality instead of hard-masking inapplicable operations. -->
+    <learnedLegality>true</learnedLegality>
     <!-- Path-cost units per step for the working-memory load left, as a
          fraction of the allowance; the chooser reads the rounds left. -->
     <reductionCost>1</reductionCost>

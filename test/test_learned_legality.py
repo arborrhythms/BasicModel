@@ -74,7 +74,6 @@ def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
 
 
 def test_loop_context_receives_grad_and_reduces_illegal_prob():
-    torch.manual_seed(0)
     chooser = _tiny_chooser(16)
     opt = torch.optim.Adam(chooser.parameters(), lr=0.1)
 
@@ -118,7 +117,6 @@ def test_loop_context_receives_grad_and_reduces_illegal_prob():
 
 def test_forward_only_rule_stops_safely_when_inapplicable():
     from Language import OperationSelectionLayer
-    torch.manual_seed(0)
 
     class _BinOp(torch.nn.Module):
         def __init__(self, d):
@@ -142,3 +140,36 @@ def test_forward_only_rule_stops_safely_when_inapplicable():
     assert bool(routing["stopped"].all())
     assert int(routing["kind"][0]) == 0
     assert torch.isfinite(routing["probability"]).all()
+
+
+def test_illegal_operator_cost_respects_minimal_wff_and_xml_default(tmp_path):
+    import xml.etree.ElementTree as ET
+    import Language
+    import util
+
+    model_xml = ROOT / "data" / "model.xml"
+    model_xsd = ROOT / "data" / "model.xsd"
+    xml_text = model_xml.read_text(encoding="utf-8")
+    xsd_text = model_xsd.read_text(encoding="utf-8")
+    assert "<learnedLegality>true</learnedLegality>" in xml_text
+    assert 'name="learnedLegality"' in xsd_text
+
+    # Default model.xml has minimalWFF=false -> charged_operator_cost() is 0 -> illegal cost is 0.
+    util.init_config(path=str(model_xml), defaults_path=str(model_xml))
+    try:
+        assert float(Language.charged_operator_cost()) == 0.0
+        assert 0.25 * Language.charged_operator_cost() == 0.0
+
+        # With minimalWFF=true and operatorCost=2, charged_operator_cost() is 2 -> illegal cost is 0.5.
+        root = ET.fromstring(xml_text)
+        arch = root.find("architecture")
+        assert arch is not None and arch.find("learnedLegality") is not None
+        arch.find("minimalWFF").text = "true"
+        arch.find("operatorCost").text = "2"
+        tmp_xml = tmp_path / "model.xml"
+        ET.ElementTree(root).write(tmp_xml, encoding="utf-8", xml_declaration=True)
+        util.init_config(path=str(tmp_xml), defaults_path=str(model_xml))
+        assert float(Language.charged_operator_cost()) == 2.0
+        assert 0.25 * Language.charged_operator_cost() == 0.5
+    finally:
+        util.init_config(path=str(model_xml), defaults_path=str(model_xml))

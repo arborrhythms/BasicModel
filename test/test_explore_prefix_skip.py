@@ -76,8 +76,6 @@ def _run_case(
     allow_prefix_resume,
     departure_builder,
     texts,
-    seed=1234,
-    rng_sync_round=None,
     read_source_order=False,
     encourage_looks=False,
 ):
@@ -89,7 +87,6 @@ def _run_case(
         sub_dir = tmp_path / f"run_{'on' if allow_prefix_resume else 'off'}"
         sub_dir.mkdir(parents=True, exist_ok=True)
         util.init_device("cpu")
-        torch.manual_seed(seed)
         model = _build_pair_model(sub_dir, mp, explore_paths=1)
         if encourage_looks:
             chooser = model._stm_reducer()
@@ -133,8 +130,6 @@ def _run_case(
             if self.prior is None:
                 records["exploit_choose_calls"] += 1
             else:
-                if rng_sync_round is not None and int(rounds.turn) == rng_sync_round:
-                    torch.manual_seed(seed + 777)
                 records["explore_choose_calls"] += 1
             return orig_choose(self, state, rounds, inputs, held_stack, slots, grammar, pending)
 
@@ -215,7 +210,6 @@ def _run_case(
         mp.setattr(SentenceCredit, "path_comparison", wrapped_path_comparison)
 
         try:
-            torch.manual_seed(seed + 100)
             source = model.inputSpace.prepInput(texts)
             optimizer = model.getOptimizer(lr=0.003)
             orig_step = optimizer.step
@@ -244,7 +238,7 @@ def _run_case(
         return records
 
 
-def _make_close_departure():
+def _make_close_departure(*, pick_last=False):
     import SentenceCredit
 
     def builder(narrowing, compose, *, active, closings, **kwargs):
@@ -252,7 +246,11 @@ def _make_close_departure():
         c0 = [r for r in closings[0].nonzero().flatten().tolist() if r >= 1]
         c1 = [r for r in closings[1].nonzero().flatten().tolist() if r >= 1]
         assert len(c0) >= 1 and len(c1) >= 2, f"need >=2 close rounds >=1: {(c0, c1)}"
-        r0, r1 = c0[0], c1[1] if c1[1] != c0[0] else c1[0]
+        if pick_last:
+            r0 = c0[-1]
+            r1 = c1[-2] if c1[-1] == r0 else c1[-1]
+        else:
+            r0, r1 = c0[0], c1[1] if c1[1] != c0[0] else c1[0]
         assert r0 != r1
         at = torch.tensor([r0, r1], device=active.device, dtype=torch.long)
         result = {name + "_round": torch.full((B,), -1, device=active.device, dtype=torch.long)
@@ -305,23 +303,36 @@ def _make_attention_departure(*, start_at_zero=False):
     return builder
 
 
-@pytest.mark.usefixtures("taught_models")
-def test_prefix_skip_close_round_asymmetric_exact_equivalence(tmp_path):
-    texts = ["alpha gamma alpha gamma", "beta delta beta delta"]
+def _run_pair(tmp_path, *, departure_builder, texts, read_source_order=False, encourage_looks=False):
+    """Run replay-off and resume-on from the same live RNG snapshot without pinning a fixed seed."""
+    rng_state = torch.get_rng_state()
     off = _run_case(
         tmp_path,
         allow_prefix_resume=False,
-        departure_builder=_make_close_departure(),
+        departure_builder=departure_builder,
         texts=texts,
-        rng_sync_round=1,
-        read_source_order=True,
+        read_source_order=read_source_order,
+        encourage_looks=encourage_looks,
     )
+    torch.set_rng_state(rng_state)
     on = _run_case(
         tmp_path,
         allow_prefix_resume=True,
+        departure_builder=departure_builder,
+        texts=texts,
+        read_source_order=read_source_order,
+        encourage_looks=encourage_looks,
+    )
+    return off, on
+
+
+@pytest.mark.usefixtures("taught_models")
+def test_prefix_skip_close_round_asymmetric_exact_equivalence(tmp_path):
+    texts = ["alpha gamma alpha gamma", "beta delta beta delta"]
+    off, on = _run_pair(
+        tmp_path,
         departure_builder=_make_close_departure(),
         texts=texts,
-        rng_sync_round=1,
         read_source_order=True,
     )
 
@@ -344,23 +355,34 @@ def test_prefix_skip_close_round_asymmetric_exact_equivalence(tmp_path):
 
 
 @pytest.mark.usefixtures("taught_models")
+def test_prefix_skip_late_departure_preserves_exact_rng_stream(tmp_path):
+    texts = ["alpha gamma alpha beta", "beta delta beta alpha"]
+    off, on = _run_pair(
+        tmp_path,
+        departure_builder=_make_close_departure(pick_last=True),
+        texts=texts,
+        read_source_order=True,
+    )
+
+    expected_start = int(on["draw"]["close_round"].min().item())
+    assert on["start_round"] == expected_start >= 2
+    assert on["explore_choose_calls"] == off["explore_choose_calls"] - expected_start
+    _compare_trees(on["explore_reading"], off["explore_reading"], label="reading")
+    _compare_trees(on["explore_decisions"], off["explore_decisions"], label="decisions")
+    _compare_trees(on["explore_receipts"], off["explore_receipts"], label="receipts")
+    torch.testing.assert_close(on["primary_costs"], off["primary_costs"], rtol=0, atol=0)
+    torch.testing.assert_close(on["audit_costs"], off["audit_costs"], rtol=0, atol=0)
+    for name in sorted(on["grads"]):
+        torch.testing.assert_close(on["grads"][name], off["grads"][name], rtol=0, atol=0, msg=f"grad[{name}]")
+
+
+@pytest.mark.usefixtures("taught_models")
 def test_prefix_skip_attention_round_asymmetric_exact_equivalence(tmp_path):
     texts = ["alpha gamma alpha gamma", "beta delta beta delta"]
-    off = _run_case(
+    off, on = _run_pair(
         tmp_path,
-        allow_prefix_resume=False,
         departure_builder=_make_attention_departure(),
         texts=texts,
-        rng_sync_round=1,
-        read_source_order=False,
-        encourage_looks=True,
-    )
-    on = _run_case(
-        tmp_path,
-        allow_prefix_resume=True,
-        departure_builder=_make_attention_departure(),
-        texts=texts,
-        rng_sync_round=1,
         read_source_order=False,
         encourage_looks=True,
     )
@@ -418,17 +440,8 @@ def test_prefix_skip_fallback_compose_round_and_start_zero(tmp_path):
 
     # End-to-end fallback when start_round == 0.
     texts = ["alpha gamma alpha gamma", "beta delta beta delta"]
-    on_zero = _run_case(
+    off_zero, on_zero = _run_pair(
         tmp_path,
-        allow_prefix_resume=True,
-        departure_builder=_make_attention_departure(start_at_zero=True),
-        texts=texts,
-        read_source_order=False,
-        encourage_looks=True,
-    )
-    off_zero = _run_case(
-        tmp_path,
-        allow_prefix_resume=False,
         departure_builder=_make_attention_departure(start_at_zero=True),
         texts=texts,
         read_source_order=False,

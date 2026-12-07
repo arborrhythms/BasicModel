@@ -5994,20 +5994,28 @@ class LTM0(Memory, Memory.Ideas):
         self.defer_writes(False)
         try:
             import MemoryActivity
+            last_retained = None
             for rec in records:
                 if rec.target == 'ltm0':
-                    getattr(self, rec.op)(*rec.args, **rec.kwargs)
+                    res = getattr(self, rec.op)(*rec.args, **rec.kwargs)
+                    if rec.op in ('retain_idea_batch', 'retain_ideas') and res is not None:
+                        last_retained = res
                 elif rec.target == 'ltm1':
                     getattr(self.parts, rec.op)(*rec.args, **rec.kwargs)
                 elif rec.target == 'activity':
-                    store = self.parts if rec.kwargs.get('is_parts', False) else self
+                    is_parts = rec.kwargs.get('is_parts', False)
+                    store = self.parts if is_parts else self
                     if rec.op == 'apply_effects':
                         counts = rec.args[0]
                         MemoryActivity._apply_store_effects(store, counts)
                     elif rec.op == 'decay':
                         MemoryActivity.decay(store, rec.args[0])
                     elif rec.op == 'written_complete':
-                        MemoryActivity.written_complete(store, rec.args[0])
+                        rows_arg = rec.args[0]
+                        if not is_parts and len(rows_arg) == 0 and last_retained is not None:
+                            rows_arg = last_retained
+                            last_retained = None
+                        MemoryActivity.written_complete(store, rows_arg)
                 else:
                     raise ValueError(f'unknown LTM write target {rec.target!r}')
         finally:

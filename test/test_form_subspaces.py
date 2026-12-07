@@ -390,7 +390,7 @@ def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
     # An untaught reader can repeat bind or non until the close. Let it
     # attend to both words and compose them with part on its own looks.
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, word_buckets='16',
-                                  language_overrides={'rulesAvailable': 'attend push symbolize interpret part'})
+                                  language_overrides={'rulesAvailable': 'attend retain symbolize interpret part'})
     try:
         owner = model._concept_owner()
         identity = model.perceptualSpace.percept_store.identity
