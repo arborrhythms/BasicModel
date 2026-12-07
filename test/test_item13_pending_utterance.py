@@ -10,6 +10,18 @@ from test_compiled_word_chunk import _tiny_canonical_model
 from test_item18_expect import read
 
 
+def can_demonstrate(options, column, arity):
+    rules = options.get('rules')
+    if rules is None:
+        return False
+    ready = rules[:, column]
+    context = options.get('loop_context')
+    if context is not None:
+        # The learned menu offers the rule even before STM has operands.
+        ready = ready & (context[:, 3 if arity == 1 else 4] > 0)
+    return bool(ready.all())
+
+
 @contextmanager
 def grammar_lesson(chooser, pending_column, monkeypatch):
     """Demonstrate retain/operator/operand choices; collect the real chooser inputs."""
@@ -23,7 +35,7 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
         retain = pushing(chooser, options, can_attend)
         action = torch.where(can_attend, 0, 1)
         rules = options.get('rules')
-        if rules is not None and not opened and rules[:, pending_column].all() and not retain.any():
+        if not opened and can_demonstrate(options, pending_column, 1) and not retain.any():
             action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + pending_column)
             opened.add('operator')
         options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
@@ -32,7 +44,8 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
             columns = torch.cat((chooser._look_menu_columns, chooser._rule_menu_columns,
                                  chooser._push_menu_column, chooser._tree_menu_columns))
             delimiter = options.get('delimiter_context')
-            examples.append((key if delimiter is None else key + delimiter, options['prefix'],
+            key = key if delimiter is None else key + delimiter
+            examples.append((key.detach(), options['loop_context'].detach(), options['prefix'],
                              columns, choice['logits'].isfinite(), choice['action']))
         return choice
 
@@ -40,12 +53,13 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
         patch.setattr(chooser, 'choose_look', demonstrate)
         yield opened.clear
 
-    keys, prefixes, columns, legal, actions = zip(*examples)
+    keys, contexts, prefixes, columns, legal, actions = zip(*examples)
     keys, legal, actions = map(torch.cat, (keys, legal, actions))
     prefix = {name: torch.cat([row[name] for row in prefixes]) for name in prefixes[0]}
-    opt = torch.optim.Adam(chooser.chooser.parameters(), lr=.005)
+    contexts = torch.cat(contexts).to(keys)
+    opt = torch.optim.Adam([*chooser.chooser.parameters(), *chooser.loop_context_proj.parameters()], lr=.005)
     for _ in range(300):
-        logits = chooser.menu_scores(keys, prefix).index_select(-1, columns[0])
+        logits = chooser.menu_scores(keys + chooser.loop_context_proj(contexts), prefix).index_select(-1, columns[0])
         loss = torch.nn.functional.cross_entropy(logits.masked_fill(~legal, -torch.inf), actions)
         opt.zero_grad()
         loss.backward()
@@ -187,7 +201,7 @@ def test_written_command_can_bind_a_demonstrated_union(monkeypatch, tmp_path, ea
                 rules = options.get('rules')
                 if rules is not None and not retain.any():
                     target = pending if not scheduled else union
-                    if (not scheduled or (len(scheduled) == 1 and not can_attend.any())) and rules[:, target].all():
+                    if (not scheduled or (len(scheduled) == 1 and not can_attend.any())) and can_demonstrate(options, target, 1 if not scheduled else 2):
                         action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + target)
                         scheduled.append(target)
                 options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
@@ -229,7 +243,7 @@ def test_written_modifier_returns_a_process_for_the_final_noun(monkeypatch, tmp_
                 action = torch.where(can_attend, 0, 1)
                 if len(taken) < len(schedule) and rules is not None and not retain.any():
                     target = schedule[len(taken)]
-                    if rules[:, target].all():
+                    if can_demonstrate(options, target, 2 if target == compound else 1):
                         action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + target)
                         taken.append(target)
                 options['replay_action'] = torch.where(retain, push_action(chooser, options), action)

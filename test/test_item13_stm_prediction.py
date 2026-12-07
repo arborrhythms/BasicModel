@@ -357,6 +357,14 @@ def test_modified_verb_keeps_conditioned_process_until_noun_arrives():
     reverse = net.refine_process(adv, net.illuminate(verb))
     assert not torch.equal(process.units, reverse)
     torch.testing.assert_close(field.focus_process(tree, language).units, process.units)
+    broken = list(tree)
+    broken[Tree.CHILDREN] = tree[Tree.CHILDREN].clone()
+    broken[Tree.CHILDREN][0, modifier.root[0], 0] = -1
+    broken[Tree.BUFFER] = tree[Tree.BUFFER].clone()
+    broken[Tree.BUFFER][0, -1] = adv[0]
+    missing_cue = field.focus_process(broken, language)
+    assert not missing_cue.units[0].any()
+    torch.testing.assert_close(missing_cue.units[1], process.units[1])
     # Teach opposite changes on one noun, then use the same pending
     # process with a different noun that has never supplied a target.
     train, _ = Tree.deposit(tree, torch.eye(4)[0].expand(2, -1), active, order=0)

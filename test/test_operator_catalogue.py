@@ -293,9 +293,15 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
 
     shared = table['Compose and generate']
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
-    assert rules('generate') == shared
+    accepted_generate = set(("intersection union symbolize interpret part whole implies ask not non "
+                             "lift lower add subtract multiply divide compound surface swap marker").split())
+    accepted_compose = accepted_generate | set("overlap underlap complement connected sign bind measure pending".split())
+    assert rules('compose') == accepted_compose
+    assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
-    assert rules('thought') == table['Thought at a completed boundary']
+    accepted_thought = set(("ask query part whole not non bind exist define infer "
+                            "inferBackward intuit implies act measure").split())
+    assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.RETAIN_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
     assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}

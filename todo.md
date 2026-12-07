@@ -58,15 +58,10 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_item17_looks.py::test_15`.
 - **Found in the review of item 1.3's landing** (`23a195b7d3..347cb35aee`, merged 2026-12-07; the
   whole review is [here](doc/plans/2026-12-07-item1-3-code-review.md); CPU, eager):
-  - **Learned legality breaks item 1.3's pending operator tests.**
-    `test_item13_pending_utterance.py` (3) passes on `item1-3` and fails on `main`; with
-    `learned_legality` off it passes. An interaction of items 1.2 and 1.3.
   - **The tests of the eight retired rules are left failing:** 38 failures in thirteen files run
     (3 before), among them `test_clause_acceptance` (8), `test_predicate_identity` (6),
     `test_grammatical_query_vps` (5), `test_reference_participants` (4); 127 test files name a
     retired rule.
-  - **No test pins the grammar's inventory** since `test_item18_operators_a.py` lost its three
-    sets of rule names.
   - **Host reads and Python loops in the round** (`bin/SymbolField.py`: `focus_process`,
     `reduced_operand`; `Extension.project_reference` over the whole inventory); not run compiled.
   - **Residue of the retired rules:** the `change` branch of `TreeRead.prediction_operands`, the
@@ -74,7 +69,7 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     alias `stimulate = wholes` in `bin/FieldProjection.py`.
   - **Failing on `item1-3`'s own tip:**
     `test_item135_delimiters.py::test_positional_checkpoints_restore_the_flags_of_the_named_operators`,
-    `test_item18_operators_a.py::test_73`, `test_thought_operation_catalog.py` (1),
+    `test_item18_operators_a.py::test_73`,
     `test_item18_marker.py::test_86` (`'Sigma4' object has no attribute 'weight'`),
     `test_sentence_identity.py` (2), `test_item18_extend.py::test_39[6]`.
 - **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on

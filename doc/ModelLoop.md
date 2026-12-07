@@ -26,6 +26,8 @@ On each round the model chooses an operation according to the current field, the
 A look can narrow the evidence, a thought can change what is available for the next round, and an action can contribute to the requested output.
 #### Expected STM traversal for comprehension
 
+The names `think()`, `apply()`, and `cognize()` below describe the proposed scheduling interface. In the current predictor, `SymbolField.focus_process` retains the cue and `SymbolField.anticipate` runs the conditioned forecast.
+
 Visit the operator tree in preorder (root, left subtree, right subtree). For a predictor application, `think()` presents the current STM reference via internal `apply()`. Call `cognize()` while the cue is present, then release it from focus. Releasing the cue preserves the recurrent state just computed and the STM links needed to resume a pending operator. Run the final word’s cognitive round before reading the result.
 
 For *brighten(lamp)*, start with every predictor node eligible. The *brighten* round sets the illumination carried into the *lamp* round. Only lit predictor nodes participate in transforming the selected lamp at T0 into its expected state at T1. With no nodes lit, the verb contributes no change. With every node forced lit for both verbs, the illumination carries no distinction between *brighten* and *dim*.

@@ -284,7 +284,7 @@ class SymbolField:
                 slot = int(verb[row])
                 arguments = []
                 inherited = None
-                while operators[row, slot] == compound:
+                while slot >= 0 and operators[row, slot] == compound:
                     left, right = children[row, slot].tolist()
                     if min(left, right) < 0 or operators[row, left] != pending:
                         break
@@ -293,7 +293,9 @@ class SymbolField:
                     if previous and int(previous.root[row]) == left and int(previous.verb[row]) == slot:
                         inherited = previous.units[row:row+1]
                         break
-                if arguments:
+                if slot < 0:
+                    units = units.index_fill(0, rows[row:row+1], 0.)
+                elif arguments:
                     def present(at):
                         return cue_value(state[0][row:row+1, at].detach(), addressed[row:row+1])
                     predictor = self.owner.word_predictor
