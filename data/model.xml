@@ -323,6 +323,8 @@
          when a pair is stated), by the algorithm sigmaSelector names. Each
          unit of the Pi of nearest centres keeps piNeighbours centres. -->
     <sigmaInputs>8</sigmaInputs>
+    <!-- Dense candidate pool per Sigma/Pi layer competing to admit new sparse entries. -->
+    <candidateNodes>8</candidateNodes>
     <!-- Every Sigma entry, at every order, begins at a random start drawn
          from a normal of this standard deviation over the square root of
          the concept's inputs; a diagonal at one plus it. -->

@@ -922,6 +922,309 @@ class Layer(nn.Module):
         else:
             assert y.shape[1] == self.nOutput
         return y
+
+
+class SparsePositiveSVDLayer(Layer):
+    """Shared sparse positive matrix with cached consolidation SVD and candidate pool.
+
+    Stores at most ``max_k`` strictly non-negative entries per row (no ``common``,
+    no pivots, exact zero off-support); full rows extend onto tied rows via
+    ``tied_next`` without evicting live entries. A dense candidate pool competes
+    winner-takes-step and promotes concentrated positive entries. Consolidation
+    computes compact exact SVD factors over the occupied submatrix into static
+    buffers; sentence reverse runs a single transposed SVD pass plus optional
+    1-step differentiable Cauchy ``W^T`` refinement (or falls back to ``cgls_solve_free``
+    when occupied rank exceeds ``max_svd_rank``).
+    """
+
+    EPS = 2.0 ** -20
+
+    def __init__(self, nInput, nOutput, *, max_k=8, n_candidates=None,
+                 max_svd_rank=512, rcond=2.0 ** -12, damp=2.0 ** -20,
+                 cgls_steps=16, refine_step=True, tied_headroom=None):
+        super().__init__(int(nInput), int(nOutput))
+        if n_candidates is None:
+            n_candidates = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+        self.max_k = int(max_k)
+        self.n_candidates = max(0, int(n_candidates))
+        self.max_svd_rank = int(max_svd_rank)
+        self.rcond = float(rcond)
+        self.damp = float(damp)
+        self.cgls_steps = int(cgls_steps)
+        self.refine_step = bool(refine_step)
+        headroom = int(nOutput) if tied_headroom is None else int(tied_headroom)
+        self.max_out = int(nOutput) + max(0, headroom)
+        self.active_out = int(nOutput)
+        self.svd_cap = min(self.nInput, self.max_out, self.max_svd_rank) if (self.nInput > 0 and self.max_out > 0) else 0
+
+        self.register_buffer("indices", torch.full((self.max_out, self.max_k), -1, dtype=torch.long))
+        self.register_buffer("mask", torch.zeros((self.max_out, self.max_k), dtype=torch.bool))
+        self.register_buffer("tied_next", torch.full((self.max_out,), -1, dtype=torch.long))
+        self.register_buffer("_active_out_buf", torch.tensor(self.active_out, dtype=torch.long))
+        self.register_buffer("svd_u", torch.zeros((self.max_out, self.svd_cap), dtype=torch.float32))
+        self.register_buffer("svd_s_inv", torch.zeros((self.svd_cap,), dtype=torch.float32))
+        self.register_buffer("svd_vh", torch.zeros((self.svd_cap, self.nInput), dtype=torch.float32))
+        self.register_buffer("_svd_active_buf", torch.tensor(False, dtype=torch.bool))
+        self._svd_active = False
+
+        self.raw_values = nn.Parameter(torch.zeros((self.max_out, self.max_k), dtype=torch.float32))
+        if self.n_candidates > 0:
+            scale = (2.0 ** -2) / math.sqrt(max(1, self.nInput))
+            self.candidate_weight = nn.Parameter(
+                torch.randn((self.n_candidates, self.nInput), dtype=torch.float32) * scale
+            )
+            self.register_buffer("_candidate_activity", torch.zeros(self.n_candidates, dtype=torch.float32), persistent=False)
+        else:
+            self.register_parameter("candidate_weight", None)
+            self.register_buffer("_candidate_activity", torch.zeros(0, dtype=torch.float32), persistent=False)
+
+    def weights(self):
+        """Strictly non-negative masked weights ``[max_out, max_k]`` (STE clamp at 0)."""
+        w = self.raw_values
+        nonneg = w + (w.clamp_min(0.0) - w).detach()
+        return torch.where(self.mask, nonneg.clamp_min(0.0), 0.0)
+
+    def _safe_idx(self):
+        return self.indices.clamp(0, max(0, self.nInput - 1))
+
+    def forward_linear(self, x):
+        """``O(max_out * max_k)`` Sigma forward ``x @ W^T`` -> ``[..., max_out]``."""
+        w = self.weights().to(x)
+        gathered = x[..., self._safe_idx()]
+        return (gathered * w).sum(dim=-1)
+
+    def adjoint_linear(self, y):
+        """``O(max_out * max_k)`` Sigma adjoint ``y @ W`` -> ``[..., nInput]``."""
+        w = self.weights().to(y)
+        contrib = y.unsqueeze(-1) * w
+        lead = y.shape[:-1]
+        out = y.new_zeros(*lead, self.nInput)
+        flat_idx = self._safe_idx().reshape(1, -1).expand(*([1] * len(lead)), -1)
+        flat_idx = flat_idx.expand(*lead, -1).reshape(-1, self.max_out * self.max_k)
+        flat_val = contrib.reshape(-1, self.max_out * self.max_k)
+        return out.reshape(-1, self.nInput).scatter_add(1, flat_idx, flat_val).reshape(*lead, self.nInput)
+
+    def forward_pi(self, memberships):
+        """Monotone log-domain Pi forward ``exp(log(m) @ W^T)`` with zero absorber."""
+        w = self.weights().to(memberships)
+        safe_idx = self._safe_idx()
+        gathered_m = memberships[..., safe_idx]
+        logs = torch.log(gathered_m.clamp_min(self.EPS))
+        weighted = (logs * w).sum(dim=-1)
+        has_entry = self.mask.any(dim=-1)
+        zero_hit = (self.mask & (gathered_m <= self.EPS)).any(dim=-1)
+        return torch.where(has_entry & ~zero_hit, torch.exp(weighted.clamp_max(0.0)), 0.0)
+
+    def forward(self, x, *, mode='sigma'):
+        if mode == 'pi':
+            return self.forward_pi(x)
+        if mode == 'sigma':
+            return self.forward_linear(x)
+        raise ValueError(f"unknown SparsePositiveSVDLayer mode {mode!r}")
+
+    def forward_candidates(self, x, *, competitive=True):
+        """Dense candidate pool forward with winner-takes-step routing."""
+        if not self.n_candidates or self.candidate_weight is None:
+            return x.new_zeros(*x.shape[:-1], 0)
+        raw = F.linear(x, self.candidate_weight.to(x))
+        if not competitive:
+            return raw
+        winner = raw.argmax(dim=-1, keepdim=True)
+        win_mask = torch.zeros_like(raw).scatter_(-1, winner, 1.0)
+        out = raw * win_mask
+        with torch.no_grad():
+            reduce_dims = tuple(range(out.ndim - 1))
+            act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
+            self._candidate_activity.mul_(1.0 - 2.0 ** -3).add_((2.0 ** -3) * act.to(self._candidate_activity))
+        return out
+
+    @torch.no_grad()
+    def consolidate(self):
+        """Refresh static SVD buffers from the compact occupied submatrix."""
+        self.svd_u.zero_()
+        self.svd_s_inv.zero_()
+        self.svd_vh.zero_()
+        occ_rows = self.mask.any(dim=-1).nonzero(as_tuple=False).flatten()
+        occ_cols = self.indices[self.mask].unique(sorted=True)
+        occ_cols = occ_cols[(occ_cols >= 0) & (occ_cols < self.nInput)]
+        if len(occ_rows) == 0 or len(occ_cols) == 0:
+            self._svd_active_buf.fill_(True)
+            self._svd_active = True
+            return
+        sub_rank = min(len(occ_rows), len(occ_cols))
+        if sub_rank > self.svd_cap:
+            self._svd_active_buf.fill_(False)
+            self._svd_active = False
+            return
+        w_full = self.weights()[:self.max_out]
+        col_lookup = occ_cols.new_full((self.nInput + 1,), -1)
+        col_lookup[occ_cols] = torch.arange(len(occ_cols), device=occ_cols.device)
+        sub_w = w_full.new_zeros((len(occ_rows), len(occ_cols)))
+        sub_mask = self.mask[occ_rows]
+        sub_idx = self.indices[occ_rows]
+        local_cols = torch.where(sub_mask, col_lookup[sub_idx.clamp(0, self.nInput)], 0)
+        sub_vals = torch.where(sub_mask, w_full[occ_rows], 0.0)
+        sub_w.scatter_add_(1, local_cols, sub_vals)
+        u, s, vh = torch.linalg.svd(sub_w, full_matrices=False)
+        cutoff = self.rcond * s[:1].clamp_min(1.0)
+        s_inv = torch.where(s > cutoff, s / (s * s + self.damp * self.damp), 0.0)
+        self.svd_u[occ_rows, :sub_rank] = u[:, :sub_rank].to(self.svd_u)
+        self.svd_s_inv[:sub_rank] = s_inv[:sub_rank].to(self.svd_s_inv)
+        self.svd_vh[:sub_rank, occ_cols] = vh[:sub_rank, :].to(self.svd_vh)
+        self._svd_active_buf.fill_(True)
+        self._svd_active = True
+
+    def reverse_linear(self, y, *, refine=None):
+        """Single transposed SVD pass with optional 1-step Cauchy ``W^T`` refinement, or CGLS fallback."""
+        use_refine = self.refine_step if refine is None else bool(refine)
+        if not self._svd_active:
+            from SigmaPi4 import cgls_solve_free
+            return cgls_solve_free(
+                self.forward_linear,
+                self.adjoint_linear,
+                y,
+                steps=self.cgls_steps,
+                damping=self.damp,
+                sum_dim=-1,
+            )
+        x0 = ((y @ self.svd_u.to(y)) * self.svd_s_inv.to(y)) @ self.svd_vh.to(y)
+        if not use_refine:
+            return x0
+        res = y - self.forward_linear(x0)
+        g = self.adjoint_linear(res)
+        wg = self.forward_linear(g)
+        denom = (wg * wg).sum(dim=-1, keepdim=True)
+        num = (g * g).sum(dim=-1, keepdim=True)
+        alpha = torch.where(denom > self.EPS, num / denom.clamp_min(self.EPS), 0.0)
+        return x0 + alpha * g
+
+    def reverse_pi(self, y, *, refine=None):
+        """Log-domain Pi reverse via shared SVD core."""
+        log_y = torch.where(y > self.EPS, torch.log(y.clamp_min(self.EPS)), 0.0)
+        return torch.exp(self.reverse_linear(log_y, refine=refine))
+
+    def tied_chain(self, row):
+        """Return ``row`` followed by its linked tied extension rows."""
+        chain = [int(row)]
+        cur = int(self.tied_next[int(row)])
+        while cur >= 0:
+            chain.append(cur)
+            cur = int(self.tied_next[cur])
+        return chain
+
+    @torch.no_grad()
+    def admit(self, row, inp, weight):
+        """Insert or update a non-negative entry; allocate a tied extension if full."""
+        cur = int(row)
+        inp = int(inp)
+        val = max(0.0, float(weight))
+        while True:
+            row_mask = self.mask[cur]
+            row_idx = self.indices[cur]
+            existing = (row_mask & (row_idx == inp)).nonzero(as_tuple=False).flatten()
+            if len(existing):
+                slot = int(existing[0])
+                self.raw_values.data[cur, slot] = val
+                return cur, slot
+            free = (~row_mask).nonzero(as_tuple=False).flatten()
+            if len(free):
+                slot = int(free[0])
+                self.indices[cur, slot] = inp
+                self.mask[cur, slot] = True
+                self.raw_values.data[cur, slot] = val
+                return cur, slot
+            nxt = int(self.tied_next[cur])
+            if nxt >= 0:
+                cur = nxt
+                continue
+            if self.active_out >= self.max_out:
+                raise RuntimeError("SparsePositiveSVDLayer tied extension capacity exhausted")
+            ext = self.active_out
+            self.active_out += 1
+            self._active_out_buf.fill_(self.active_out)
+            self.tied_next[cur] = ext
+            self.indices[ext, 0] = inp
+            self.mask[ext, 0] = True
+            self.raw_values.data[ext, 0] = val
+            return ext, 0
+
+    @torch.no_grad()
+    def forget_zeroed(self, *, min_weight=2.0 ** -10):
+        """Remove entries below ``min_weight`` and compact each row's slots."""
+        removed = 0
+        w = self.weights().detach()
+        for r in range(self.active_out):
+            kept = []
+            for k in range(self.max_k):
+                if self.mask[r, k]:
+                    if float(w[r, k]) < min_weight:
+                        removed += 1
+                    else:
+                        kept.append((int(self.indices[r, k]), float(self.raw_values.data[r, k])))
+            self.mask[r].zero_()
+            self.indices[r].fill_(-1)
+            self.raw_values.data[r].zero_()
+            for k, (inp, val) in enumerate(kept):
+                self.indices[r, k] = inp
+                self.mask[r, k] = True
+                self.raw_values.data[r, k] = val
+        return removed
+
+    @torch.no_grad()
+    def promote_candidates(self, target_rows, *, optimizer=None, top_k=4,
+                           min_concentration=0.5, min_weight=2.0 ** -3):
+        """Promote positive concentrated candidates into sparse rows and reset only those candidate slots."""
+        if not self.n_candidates or self.candidate_weight is None:
+            return []
+        targets = iter(target_rows)
+        promoted = []
+        scale = (2.0 ** -2) / math.sqrt(max(1, self.nInput))
+        k = min(int(top_k), self.nInput)
+        for c in range(self.n_candidates):
+            w = self.candidate_weight.detach()[c]
+            pos = w.clamp_min(0.0)
+            total = float(w.abs().sum())
+            if total <= 0.0:
+                continue
+            top_vals, top_idx = torch.topk(pos, k)
+            if float(top_vals[0]) < min_weight:
+                continue
+            if float(top_vals.sum()) / max(total, self.EPS) < min_concentration:
+                continue
+            try:
+                row = int(next(targets))
+            except StopIteration:
+                break
+            added = []
+            for inp, mag in zip(top_idx.tolist(), top_vals.tolist()):
+                if mag < min_weight:
+                    continue
+                val = float(w[inp])
+                if val < min_weight:
+                    continue
+                dest_row, slot = self.admit(row, inp, val)
+                added.append((dest_row, slot, inp, val))
+            if added:
+                promoted.append((c, row, added))
+                fresh = torch.randn(self.nInput, device=w.device, dtype=w.dtype) * scale
+                self.candidate_weight.data[c].copy_(fresh)
+                self._candidate_activity[c] = 0.0
+                if optimizer is not None and self.candidate_weight in optimizer.state:
+                    st = optimizer.state[self.candidate_weight]
+                    for buf_key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq", "momentum_buffer"):
+                        if buf_key in st and torch.is_tensor(st[buf_key]):
+                            st[buf_key][c].zero_()
+        return promoted
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        if self.n_candidates and self.candidate_weight is not None and prefix + "candidate_weight" not in state_dict:
+            state_dict = dict(state_dict)
+            state_dict[prefix + "candidate_weight"] = self.candidate_weight.detach().clone()
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
+        self.active_out = int(self._active_out_buf.item())
+        self._svd_active = bool(self._svd_active_buf.item())
 class ErgodicLayer(Layer):
     """Layer base class that adapts its explore/exploit balance over training.
 
