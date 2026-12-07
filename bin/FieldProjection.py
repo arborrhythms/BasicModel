@@ -112,9 +112,12 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
     entries = [entry for entry in entries if entry[0] in positions]
     if values is not None and entries:
         indices = torch.tensor([entry[2] for entry in entries], device=values.device)
-        active = (values.detach().index_select(0, indices).ne(0) |
-                  adjustments.detach().index_select(0, indices).ne(0) |
-                  common.detach().index_select(0, indices).ne(0).any(-1)).tolist()
+        if torch.compiler.is_compiling():
+            active = [True] * len(entries)
+        else:
+            active = (values.detach().index_select(0, indices).ne(0) |
+                      adjustments.detach().index_select(0, indices).ne(0) |
+                      common.detach().index_select(0, indices).ne(0).any(-1)).tolist()
         for (row, column, index), enabled in zip(entries, active, strict=True):
             if enabled and behind is not None and behind(column) is not None:
                 if not geometric:
@@ -168,6 +171,7 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
                 # the separate sum of entries on basic percepts.
                 reduced = bool(store.negation.scale)
                 total = value.new_zeros(value.shape[:-1] if reduced else value.shape)
+                edge_active = None
                 if operands:
                     pairs = torch.stack(operands)
                     indices = torch.tensor([index for _, index in edges], dtype=torch.long, device=values.device)
@@ -179,12 +183,16 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
                         total = sigma_sums(weight, torch.zeros_like(indices), torch.arange(len(indices),
                                            device=indices.device), read, 1)[0]
                         total = total + (shift * pairs[..., 1]).sum(0)
+                        if geometric:
+                            edge_active = weight.reshape_as(shift).ne(0) | shift.ne(0)
                     else:
                         w = weight.reshape_as(shift)
                         overlap = common.index_select(0, indices).to(value).reshape(
                             len(indices), *([1] * (pairs.ndim - 2)), 2)
                         total = (counted_lanes(pairs, lane_coefficients(w, shift))
                                  + (pairs * overlap).sum(-1, keepdim=True)).sum(0)
+                        if geometric:
+                            edge_active = w.ne(0) | shift.ne(0) | overlap.ne(0).any(-1)
                 if bound:
                     indices = torch.tensor([i for i, _ in bound], device=percepts[0].device)
                     presence = percepts[0].index_select(0, indices)[..., 0].to(value)
@@ -197,7 +205,7 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
                 if geometric and operands:
                     # A learned bias/floor may light an unobserved concept
                     # during cognition. A restriction follows a witnessed path.
-                    support = pairs.ne(0).any(-1).any(0)
+                    support = (pairs.ne(0).any(-1) & edge_active).any(0)
                     read = torch.where(support[..., None], read, 0.)
                 value = torch.maximum(value, read)
             done[row] = value

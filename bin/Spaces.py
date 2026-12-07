@@ -16574,7 +16574,7 @@ class ConceptualSpace(Space):
             previous = result
             source_field = result * higher[:, None, None, None]
             result = torch.maximum(result, descend(store, source_field, 0, S))
-            if torch.equal(previous, result):
+            if not torch.compiler.is_compiling() and torch.equal(previous, result):
                 break
         return result
 

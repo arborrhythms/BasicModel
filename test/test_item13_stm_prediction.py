@@ -475,3 +475,120 @@ def test_predictor_reads_scoped_evidence_from_stm_children():
     torch.testing.assert_close(read([1, 'measure']), torch.zeros(2, 2))
     torch.testing.assert_close(read([0, 1, 'union', 'not']), torch.tensor([[0., .8], [0., .6]]))
     torch.testing.assert_close(read([0, 'not', 1, 'union']), torch.tensor([[.5, 0.], [.6, 0.]]))
+
+
+def test_reduced_operand_with_conceptual_hierarchy_compiles_fullgraph_parity(monkeypatch):
+    import weakref
+    import torch._dynamo
+    from BasicPercepts import PlaceRows
+    from OperatorStores import UNARY
+    from SymbolField import reduced_operand
+    from WhereRegistry import WhereRegistry
+    from symbol_fixtures import readable, weigh
+    from test_basicmodel import _populate_test_config
+    from test_cs_sparse_weights import _cs, _mint_row
+
+    _populate_test_config()
+    space = _cs(nS=64, order=2)
+    a1, a2, a3 = [_mint_row(space, 0, cid) for cid in (101, 102, 103)]
+    k1, k2 = [_mint_row(space, 1, cid) for cid in (201, 202)]
+    readable(space, a1, a2, a3, k1, k2)
+    for kind, weights in zip((k1, k2), ((1., 1., 0.), (0., 1., 1.))):
+        for atom, weight in zip((a1, a2, a3), weights):
+            weigh(space, space.add_concept_edge(kind, atom), weight)
+
+    registry = WhereRegistry([('image', (4, 4))])
+    space.where_registry = registry
+    places = PlaceRows(16)
+    for number, (cell, atom) in enumerate(zip((0, 1, 5), (a1, a2, a3))):
+        wires = registry.encode('image', torch.tensor(cell))
+        places.append(number, wires, 1 - wires)
+        space._concept_allocator.brought[number] = atom
+    object.__setattr__(space, '_basic_percepts', SimpleNamespace(place_rows=places))
+
+    width = 4
+    keys = torch.zeros(space.nVectors, width)
+    for idx, row in enumerate((a1, a2, k1, k2)):
+        keys[row, idx] = 1.
+    # Un-banked leaf matches k2 at order=1 via similarity codebook lookup.
+    monkeypatch.setattr(space.similarity_codebook, 'lookup_rows', lambda rows: keys[rows])
+
+    owner = SymbolExpectation(width, width, 4, hidden_dim=8)
+    owner.set_symbol_bank(
+        torch.eye(width)[:4],
+        addresses=torch.tensor([a1, a2, k1, k2]),
+        orders=torch.tensor([0, 0, 1, 1]),
+        identities=torch.tensor([101, 102, 201, 202]),
+    )
+    class _LTMStub:
+        def __init__(self, target):
+            self._concept_owner = weakref.ref(target)
+            self.when_start = None
+
+    ltm_stub = _LTMStub(space)
+    owner._ltm_store = ltm_stub
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+
+    names = ['pending', 'union', 'intersection', 'part', 'whole', 'overlap', 'underlap', 'complement', 'connected']
+    marks = torch.arange(10, 10 + len(names))
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(operations=names, _operation_symbols=marks))
+    stores = OperatorStores()
+
+    def build_tree(op_name, left_key, left_order, left_addr, right_key, right_order, right_addr, *, bound=True):
+        active = torch.tensor([bound])
+        tree = Tree.empty(1, 12, width, percepts=1)
+        tree, _ = Tree.deposit(tree, torch.eye(width)[0:1], torch.ones(1, dtype=torch.bool), order=0)
+        stores.open(tree)
+        stores.write(torch.zeros(1, width), UNARY, present=torch.ones(1, dtype=torch.bool),
+                     operator=marks[names.index('pending')][None])
+        tree = stores.close()
+        tree, l_slot = Tree.deposit(tree, left_key, torch.ones(1, dtype=torch.bool),
+                                    order=left_order, identity=left_addr)
+        tree, r_slot = Tree.deposit(tree, right_key, torch.ones(1, dtype=torch.bool),
+                                    order=right_order, identity=right_addr)
+        stores.open(tree)
+        stores.write(torch.zeros(1, width), BINARY, present=torch.ones(1, dtype=torch.bool),
+                     operator=marks[names.index(op_name)][None])
+        tree = stores.close()
+        lanes = tree[Tree.BUFFER].new_zeros(*tree[Tree.BUFFER].shape[:2], 2)
+        lanes[0, l_slot] = torch.tensor([0.9, 0.1])
+        lanes[0, r_slot] = torch.tensor([0.8, 0.2])
+        app = field.focus_process(tree, language)._replace(bound=active)
+        return tree, app, lanes
+
+    compiled = torch.compile(reduced_operand, backend='eager', fullgraph=True)
+
+    # 1. All-False selected compiles cleanly with zero graph breaks.
+    t0, app0, l0 = build_tree('part', torch.eye(width)[0:1], 0, a1, torch.eye(width)[2:3], 1, k1, bound=False)
+    torch._dynamo.reset()
+    torch._dynamo.utils.counters.clear()
+    kept0, vals0, seats0 = compiled(owner, t0, language, app0, l0)
+    breaks0 = dict(torch._dynamo.utils.counters.get('graph_break', {}))
+    assert not breaks0, f"unexpected graph breaks for unselected hierarchy fold: {breaks0}"
+    assert not bool(kept0.any()) and not bool(vals0.any()) and not bool(seats0.any())
+
+    # 2. Learned hierarchy definitions + un-banked order=1 leaf match eager bit-for-bit.
+    cases = [
+        ('part', torch.eye(width)[0:1], 0, a1, torch.eye(width)[2:3], 1, k1),
+        ('whole', torch.eye(width)[2:3], 1, k1, torch.eye(width)[0:1], 0, a1),
+        ('overlap', torch.eye(width)[2:3], 1, k1, keys[k2:k2 + 1], 1, -1),
+        ('underlap', torch.eye(width)[0:1], 0, a1, torch.eye(width)[1:2], 0, a2),
+        ('complement', torch.eye(width)[0:1], 0, a1, torch.eye(width)[2:3], 1, k1),
+        ('connected', torch.eye(width)[0:1], 0, a1, torch.eye(width)[1:2], 0, a2),
+        ('connected', torch.eye(width)[2:3], 1, k1, keys[k2:k2 + 1], 1, -1),
+        ('union', torch.eye(width)[0:1], 0, a1, torch.eye(width)[1:2], 0, a2),
+        ('intersection', torch.eye(width)[2:3], 1, k1, torch.eye(width)[2:3], 1, k1),
+    ]
+    for op_name, lk, lo, la, rk, ro, ra in cases:
+        t_c, app_c, l_c = build_tree(op_name, lk, lo, la, rk, ro, ra, bound=True)
+        e_kept, e_vals, e_seats = reduced_operand(owner, t_c, language, app_c, l_c)
+        torch._dynamo.reset()
+        torch._dynamo.utils.counters.clear()
+        c_kept, c_vals, c_seats = compiled(owner, t_c, language, app_c, l_c)
+        stats = dict(torch._dynamo.utils.counters.get('stats', {}))
+        breaks = dict(torch._dynamo.utils.counters.get('graph_break', {}))
+        assert not breaks, f"graph breaks on {op_name}: {breaks}"
+        assert stats.get('unique_graphs', 0) == 1, f"expected 1 graph on {op_name}: {stats}"
+        assert torch.equal(c_kept, e_kept), op_name
+        assert torch.equal(c_seats, e_seats), (op_name, c_seats, e_seats)
+        torch.testing.assert_close(c_vals, e_vals, rtol=1e-5, atol=1e-5, msg=op_name)
