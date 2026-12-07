@@ -131,6 +131,11 @@ class SymbolField:
                     & (verb == previous.verb) & (root == previous.root))
             if written is not None:
                 reuse = reuse & ~written
+        if reuse is not None and not torch.compiler.is_compiling() and verb.device.type == 'cpu':
+            # Reading the same STM references again costs no cognitive round.
+            # A CPU chooser can skip the cue gather and projection altogether.
+            if bool(reuse.all()):
+                return previous
         cue = state[0][rows, verb].detach()
         store = self.owner._ltm_store
         start = None if store is None else store.when_start

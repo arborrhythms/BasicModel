@@ -97,9 +97,15 @@
       <rule operands="field">F = intersection.forward(F)</rule>
       <rule operands="field">F = union.forward(F)</rule>
 
-      <!-- The compose loop's operators, one taken at each round: attend
-           makes one look, done closes the sentence. -->
+      <!-- Loop controls. Each choice takes one round. The act terminal is also
+           available during generation. -->
       <operator>attend</operator>
+      <operator>retain</operator>
+      <operator>enqueue</operator>
+      <operator>dequeue</operator>
+      <operator>drop</operator>
+      <operator>next</operator>
+      <operator>act</operator>
       <operator>done</operator>
       <operator>Delimiter1</operator>
       <operator>Delimiter2</operator>

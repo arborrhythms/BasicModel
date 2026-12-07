@@ -240,12 +240,17 @@ def extend(owner, point, *, order=0, where=None, when=None):
 
 
 def _project(owner, point, order, where, when, *, descending):
-    if point.ndim == 2:
+    requested = torch.as_tensor(order, device=point.device, dtype=torch.long)
+    if point.ndim == 1:
+        point = point[None, None]
+    elif point.ndim == 2:
         point = point[:, None]
+        if requested.ndim == 1:
+            requested = requested[:, None]
     if point.ndim != 3:
         raise ValueError('point projection expects batch by reading by code')
+    requested = torch.broadcast_to(requested, point.shape[:2])
     rows = inventory(owner)
-    requested = torch.as_tensor(order, device=point.device, dtype=torch.long)
     native = requested.new_tensor([owner._row_order(row) for row in rows])
     # A point is compared with the codes of the orders it is read at only.
     compared = torch.isin(native, requested.flatten().unique()).nonzero().flatten()
@@ -269,7 +274,8 @@ def _project(owner, point, order, where, when, *, descending):
         evidence = direct
         if rows and bool((requested > 0).any()):
             addresses = requested.new_tensor(rows)
-            evidence = owner.cs_reverse_presence(direct, inventory_rows=addresses)
+            descended = owner.cs_reverse_presence(direct, inventory_rows=addresses)
+            evidence = torch.where((requested > 0)[None, ..., None], descended, direct)
     else:
         evidence = close(owner, rows, direct)
     B, E = point.shape[:2]

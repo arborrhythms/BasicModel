@@ -295,5 +295,5 @@ def test_run_loop_inventory_matches_complete_grammar_and_chooser():
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.RETAIN_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
     assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
-    assert {op.text for op in grammar.findall('.//compose/operator')} == set(LanguageSpace.LOOK_OPERATORS) | delimiters
+    assert {op.text for op in grammar.findall('.//compose/operator')} == controls | delimiters
     assert [op.text for op in grammar.findall('.//generate/operator')] == ['act']

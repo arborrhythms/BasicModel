@@ -9,7 +9,7 @@ from OperatorStores import OperatorStores, BINARY
 from SymbolField import SymbolField
 
 
-def test_bound_roles_drive_forecast_even_with_identical_pooled_field():
+def test_bound_roles_drive_forecast_even_with_identical_pooled_field(monkeypatch):
     from test_basicmodel import _populate_test_config
     _populate_test_config()
     with torch.random.fork_rng(devices=[]):
@@ -47,7 +47,11 @@ def test_bound_roles_drive_forecast_even_with_identical_pooled_field():
     released[Tree.BUFFER] = tree[Tree.BUFFER].clone()
     released[Tree.BUFFER][torch.arange(len(root)), verb] = 0.
     predictor.process_state = focus
-    predictor.anticipate(released, language=language)
+    with monkeypatch.context() as patch:
+        def duplicate(_):
+            raise AssertionError('reading an unchanged focus projected the verb twice')
+        patch.setattr(owner.word_predictor, 'illuminate', duplicate)
+        predictor.anticipate(released, language=language)
     torch.testing.assert_close(predictor.pending[1][:, :2], logits[:, :2])
     released[Tree.BUFFER][torch.arange(len(root)), subject] = torch.eye(4)[1]
     predictor.anticipate(released, language=language)

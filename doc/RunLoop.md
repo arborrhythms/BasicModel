@@ -30,9 +30,13 @@ Visit the operator tree in preorder (root, left subtree, right subtree). At each
 
 For *brighten(lamp)*, start with every predictor node eligible. The *brighten* round sets the illumination carried into the *lamp* round. Only lit predictor nodes participate in transforming the selected lamp at T0 into its expected state at T1. With no nodes lit, the verb contributes no change. With every node forced lit for both verbs, the illumination carries no distinction between *brighten* and *dim*.
 
+A binary field operation such as `union` takes two `apply` calls within the same mental time step. The first holds the operand by reference. The second combines both operands on their for and against lanes. Neither application calls `cognize()`. Their result is available to the enclosing operation. The same timing applies to binary field intersection.
+
 Each completed `cognize()` advances mental time once. Its bottom-up pass reads the focused input across orders. Its top-down pass projects the resulting state back to the basic level, where the prediction is available for the next thought. The two passes share one round boundary. A predicted bright lamp can therefore be present in thought before any percept confirms it. Every graph pump supplies its own unit delay.
 
 ### Grammar and runtime names
+
+A CS point can be extended directly. `FieldProjection.extend` reads the point at its order on both evidence lanes. At higher orders it calls `cs_reverse_presence` to descend to the basic level. At order zero the matched field is already at that boundary. A point can be newly composed and have no stored symbol identity.
 
 The complete grammar declares operations by phase. The STM chooser also supplies tree controls. The following inventory uses the dispatch spellings in [complete.grammar](../data/complete.grammar) and [Language.py](../bin/Language.py).
 

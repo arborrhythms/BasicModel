@@ -51,6 +51,27 @@ def test_35_operator_sets_use_the_common_two_lane_logic(name, expected):
     torch.testing.assert_close(out.values, torch.tensor(expected))
 
 
+def test_union_applies_both_operands_in_order_without_a_cognitive_round(monkeypatch):
+    import Extension
+    from Language import UnionLayer
+    left = Extension.ConceptSet(torch.tensor([11]), torch.tensor([[.8, .2]]))
+    right = Extension.ConceptSet(torch.tensor([23]), torch.tensor([[.6, .4]]))
+    seen = []
+    original = Extension.apply
+
+    def observe(field, operand, *, operation):
+        seen.append((field, operand))
+        return original(field, operand, operation=operation)
+
+    monkeypatch.setattr(Extension, 'apply', observe)
+    result = UnionLayer().compose_extend(left, right)
+    assert len(seen) == 2
+    assert seen[0][0] is None and seen[0][1] is left
+    assert seen[1][0] is left and seen[1][1] is right
+    torch.testing.assert_close(result.ids, torch.tensor([11, 23]))
+    torch.testing.assert_close(result.values, torch.tensor([[.8, 0.], [.6, 0.]]))
+
+
 def test_35_missing_membership_is_zero_in_an_intersection():
     from Extension import ConceptSet
     from Language import IntersectionLayer, UnionLayer

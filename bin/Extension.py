@@ -65,6 +65,17 @@ def combine(operands, operation):
     return ConceptSet(ids, reduce(values, operation=operation, dim=1))
 
 
+def apply(field, operand, *, operation):
+    """Present one operand of a lattice operation without pumping cognition.
+
+    None is an unopened operation. Its first application holds the operand
+    by reference, including missingness. Its second produces the result.
+    """
+    if field is None:
+        return operand
+    return combine((field, operand), operation)
+
+
 def _stored_values(owner, ids, values):
     """Read declared members once across the whole batch and reading axis."""
     from Meaning import require_sentence_tensor
@@ -153,6 +164,9 @@ def compose(operator, operands, context=None):
     name = context.name or operator.rule_name
     if not operands:
         raise ValueError('compose_extend requires its declared operands')
+    if name in ('union', 'intersection') and len(operands) == 2:
+        field = apply(None, operands[0], operation=name)
+        return apply(field, operands[1], operation=name)
     if name in NARROW | JOIN:
         return combine(operands, 'intersection' if name in NARROW else 'union')
     source = operands[content_index(operator, operands, context)]
