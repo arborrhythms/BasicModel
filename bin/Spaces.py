@@ -2478,7 +2478,8 @@ class Codebook(Tensor):
         """
         if getattr(self, 'mereology', None) is not None:
             value = self.mereology.derive(idx, b=stream)
-            if not streams and stream == 0 and not torch.compiler.is_compiling():
+            if (not streams and stream == 0 and not torch.compiler.is_compiling()
+                    and not getattr(self.mereology, '_last_derive_cached', False)):
                 with torch.no_grad():
                     address = idx if isinstance(idx, (int, slice)) else torch.as_tensor(idx, device=self.W.device, dtype=torch.long)
                     self.W[address] = value.detach()

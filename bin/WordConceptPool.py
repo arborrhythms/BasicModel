@@ -522,9 +522,11 @@ def stage(model, fi):
         group_size = max(1, min((1 << 20) // columns, isqrt((1 << 20) // max(1, width))))
         # The width of the input bounds the scratch. Only actual nominations
         # cross to the catalog, with their physical addresses already resolved.
+        nominated = False
         for group in records.split(group_size):
             if not torch.compiler.is_compiling() and not bool((group[:, 0] >= 0).any()):
                 continue
+            nominated = True
             known, longest_stored, runs = identity.nomination_inventory()
             headers, registrations, inside, added = nomination_records(
                 table, known, longest_stored, group, width, runs)
@@ -563,5 +565,7 @@ def stage(model, fi):
                 description = owner._concept_allocator.word_descriptions[word]
                 labels[word] = next(iter(description['forms']), '')
         pool.labels = labels
+        if nominated and hasattr(model, '_refresh_invalidated_form_charts'):
+            model._refresh_invalidated_form_charts()
     fi['pool_word_texts'] = WordLabels(words, pool.labels)
     return True

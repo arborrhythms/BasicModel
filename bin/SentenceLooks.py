@@ -703,6 +703,15 @@ class Looks:
 
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
+        from contextlib import nullcontext
+        from Memory import LTM0, StagedIdeas
+        ltm = getattr(getattr(self.model, 'symbolSpace', None), 'ltm_store', None)
+        ctx = ltm.read_only_sentence() if isinstance(ltm, LTM0) and not isinstance(ltm, StagedIdeas) else nullcontext()
+        with ctx:
+            return self._run_compose_loop_body()
+
+    def _run_compose_loop_body(self):
+        """Inner compose loop executed with LTM held read-only during the sentence."""
         from Attention import SentenceReading
         from Models import _carries_with_grad
         from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten

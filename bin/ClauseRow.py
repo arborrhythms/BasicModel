@@ -526,6 +526,12 @@ class ClauseRows:
         from ThoughtReferences import bindings
         if not isinstance(clause,Clause):
             raise TypeError('write_clause requires a completed field')
+        if hasattr(self, '_defer_ltm0_op') and self._defer_ltm0_op(
+            'write_clause', clause, trust=trust, stream=stream, evidence=evidence,
+            written_rows=written_rows, episode=episode, surprise=surprise,
+            stm_idea=stm_idea, stm_head=stm_head,
+        ):
+            return None
         authority=self.__dict__.get('_clause_assertion')
         if authority is not None:
             if bindings(clause.meaning).get('_open_references'):

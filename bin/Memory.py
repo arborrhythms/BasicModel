@@ -38,6 +38,28 @@ from Meaning import ConceptualMeaning
 from ClauseRow import ClauseRows
 from EntryRead import EntryRead
 
+
+@dataclass(frozen=True)
+class LTMWriteRecord:
+    """Deferred LTM modification recorded while LTM is read-only during a sentence."""
+    target: str
+    op: str
+    args: tuple = ()
+    kwargs: dict = field(default_factory=dict)
+
+
+def _detach_ltm_arg(value):
+    if torch.is_tensor(value):
+        return value.detach().clone()
+    if isinstance(value, tuple):
+        return tuple(_detach_ltm_arg(v) for v in value)
+    if isinstance(value, list):
+        return [_detach_ltm_arg(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _detach_ltm_arg(v) for k, v in value.items()}
+    return value
+
+
 class STMChunks:
     """Functional operations over each row's STM tree.
 
@@ -1613,7 +1635,15 @@ class Memory(MemoryStore, nn.Module):
                 return OCCURRENCE,int(reference[2])
             raise ValueError('a referent must name a concept or a retained idea')
 
+        def _defer_ltm0_op(self, op, *args, **kwargs):
+            return False
+
         def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None):
+            if self._defer_ltm0_op(
+                'append_meaning', meaning, trust=trust, evidence=evidence,
+                surprise=surprise, referent=referent, entry=entry,
+            ):
+                return None
             if not isinstance(meaning,ConceptualMeaning) or meaning.roles.shape[-1] != self.nDim:
                 raise ValueError('idea width differs from its store')
             occupied=[i for i, v in enumerate(meaning.role_mask_flags()) if v]
@@ -1675,6 +1705,8 @@ class Memory(MemoryStore, nn.Module):
 
         @torch.no_grad()
         def compact_rows(self,keep):
+            if self._defer_ltm0_op('compact_rows', keep):
+                return
             keep_list = (None if torch.is_tensor(keep) else [int(r) for r in keep])
             keep=torch.as_tensor(keep,device=self.slots.device,dtype=torch.long)
             n_before = len(self)
@@ -1752,7 +1784,8 @@ class Memory(MemoryStore, nn.Module):
                 drop = {row for row, pair in self.parts.reference_pairs(sorted(transitions)).items()
                         if any(kind == OCCURRENCE and value in gone for kind, value in pair)}
                 if drop:
-                    self.parts.retain([row for row in self.parts.indices().tolist() if row not in drop])
+                    self.parts._index()
+                    self.parts.retain([row for row in sorted(self.parts._endpoints) if row not in drop])
             if openings:
                 for stream in [i for i, opening in openings.items() if opening[-1] in gone]:
                     del openings[stream]
@@ -1853,7 +1886,61 @@ class Memory(MemoryStore, nn.Module):
             self.activity_config = Activity.from_xml()
             self._concept_owner = None
             self._symbol_epoch = 0
+            self._writes_deferred = False
+            self._pending_writes = None
+            self._ltm_write_owner = None
             self.clear_caches()
+
+        def _defer_ltm_op(self, op, *args, **kwargs):
+            if not self.__dict__.get('_writes_deferred', False):
+                return False
+            record = LTMWriteRecord('ltm1', op, _detach_ltm_arg(args), _detach_ltm_arg(kwargs))
+            owner_ref = self.__dict__.get('_ltm_write_owner')
+            owner = None if owner_ref is None else owner_ref()
+            if owner is not None:
+                pending = owner.__dict__.get('_pending_writes')
+                if pending is None:
+                    pending = owner._pending_writes = []
+                pending.append(record)
+            else:
+                pending = self.__dict__.get('_pending_writes')
+                if pending is None:
+                    pending = self._pending_writes = []
+                pending.append(record)
+            return True
+
+        def _unindex_row(self, row):
+            pair = self._endpoints.pop(row, None)
+            if pair is None:
+                return
+            left, right = pair
+            if self._pairs.get((left, right)) == row:
+                del self._pairs[(left, right)]
+            transitions = self.__dict__.get('_transition_rows')
+            is_transition = False
+            if transitions and row in transitions:
+                transitions.discard(row)
+                is_transition = True
+            handles = self.__dict__.get('_sentence_handles')
+            if handles is not None:
+                handles.discard(row)
+            if not is_transition:
+                held = self._parts.get(right)
+                if held is not None and left in held:
+                    held.remove(left)
+                    if not held:
+                        del self._parts[right]
+                held = self._wholes.get(left)
+                if held is not None and right in held:
+                    held.remove(right)
+                    if not held:
+                        del self._wholes[left]
+                for reference in {left, right}:
+                    rows_ref = self._references.get(reference)
+                    if rows_ref is not None and row in rows_ref:
+                        rows_ref.remove(row)
+                        if not rows_ref:
+                            del self._references[reference]
 
         def _clear_index(self):
             self._pairs, self._parts, self._wholes, self._references, self._endpoints = {}, {}, {}, {}, {}
@@ -2069,6 +2156,8 @@ class Memory(MemoryStore, nn.Module):
             It is read as neither a part nor a kind: :meth:`parts` and
             :meth:`wholes` do not give it, so it gives no concept or idea an
             order or a member."""
+            if self._defer_ltm_op('add_transition', before, after):
+                return None
             pair = (OCCURRENCE, int(before)), (OCCURRENCE, int(after))
             row = self.find(*pair)
             if row is not None:
@@ -2101,6 +2190,11 @@ class Memory(MemoryStore, nn.Module):
 
         def add(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL), truth_plus=0., truth_minus=0.,
                 surprise=-1., symbol=None):
+            if self._defer_ltm_op(
+                'add', part, whole, ref_kinds=ref_kinds,
+                truth_plus=truth_plus, truth_minus=truth_minus, surprise=surprise, symbol=symbol,
+            ):
+                return None
             left, right = self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])
             if (SYMBOL, NULL_CONCEPT) in (left, right):
                 raise ValueError('a null-concept cannot be a relation endpoint')
@@ -2156,13 +2250,16 @@ class Memory(MemoryStore, nn.Module):
 
         @torch.no_grad()
         def retain(self, indices):
-            indices = torch.as_tensor(indices, dtype=torch.long, device=self.refs.device)
+            if self._defer_ltm_op('retain', indices):
+                return
+            kept_list = indices.tolist() if torch.is_tensor(indices) else [int(i) for i in indices]
             source = getattr(self, '_occurrence_store', None)
             source = None if source is None else source()
             temporal = getattr(source, '_temporal_owner', None)
-            if not indices.numel():
+            if not kept_list:
                 if temporal is not None and temporal() is not None:
-                    temporal().forget_heads(indices, relations=True)
+                    empty = indices if torch.is_tensor(indices) else self.refs.new_empty(0, dtype=torch.long)
+                    temporal().forget_heads(empty, relations=True)
                 # An expiring trial has no retained dependencies. Reset the
                 # physical rows and publish the known empty order directly.
                 if not len(self):
@@ -2180,14 +2277,44 @@ class Memory(MemoryStore, nn.Module):
                 self._order_revision = self._index_version = self._topology_revision
                 self.__dict__.pop('_transition_rows', None)
                 return
-            selected = set(indices.tolist())
+            selected = set(kept_list)
             if self.__dict__.get('_transition_rows'):
                 self._transition_rows &= selected
-            if len(selected) != len(indices) or not all(self.contains_rows(indices)):
+            if self._index_version == self._topology_revision:
+                if len(selected) != len(kept_list) or not all(i in self._endpoints for i in kept_list):
+                    raise ValueError('invalid LTM1 retention selection')
+                if any(kind == RELATION and child not in selected
+                       for i in kept_list for kind, child in self._endpoints[i]):
+                    raise ValueError('cannot discard a retained relation dependency')
+                removed_rows = [r for r in self._endpoints if r not in selected]
+                if temporal is not None and temporal() is not None and removed_rows:
+                    kept_t = (indices.to(device=self.refs.device, dtype=torch.long)
+                              if torch.is_tensor(indices)
+                              else self.refs.new_tensor(kept_list, dtype=torch.long))
+                    temporal().forget_heads(kept_t, relations=True)
+                if removed_rows:
+                    if any(self._endpoints[r][1][0] == SYMBOL for r in removed_rows):
+                        self._symbol_epoch += 1
+                    drop_t = self.refs.new_tensor(removed_rows, dtype=torch.long)
+                    for name in self.columns:
+                        getattr(self, name)[drop_t] = -1 if name == 'refs' else 0
+                    for r in removed_rows:
+                        self._unindex_row(r)
+                self._write_count(len(kept_list))
+                ordered = self._ordered_from_endpoints(self._endpoints)
+                self.relation_order.fill_(-1)
+                if ordered:
+                    self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
+                self._order_revision = self._index_version = self._topology_revision
+                return
+            indices = (indices.to(device=self.refs.device, dtype=torch.long)
+                       if torch.is_tensor(indices)
+                       else self.refs.new_tensor(kept_list, dtype=torch.long))
+            if len(selected) != len(kept_list) or not all(self.contains_rows(indices)):
                 raise ValueError('invalid LTM1 retention selection')
             if any(kind == RELATION and child not in selected for pair in self.reference_pairs(indices).values() for kind, child in pair):
                 raise ValueError('cannot discard a retained relation dependency')
-            if temporal is not None and temporal() is not None and len(indices) < len(self):
+            if temporal is not None and temporal() is not None and len(kept_list) < len(self):
                 temporal().forget_heads(indices, relations=True)
             erase = torch.ones(self.capacity, dtype=torch.bool, device=self.refs.device)
             erase[indices] = False
@@ -2195,7 +2322,7 @@ class Memory(MemoryStore, nn.Module):
                 self._symbol_epoch += 1
             for name in self.columns:
                 getattr(self, name)[erase] = -1 if name == 'refs' else 0
-            self._write_count(len(indices))
+            self._write_count(len(kept_list))
             self._index()
             self._sort()
 
@@ -2268,6 +2395,30 @@ class Memory(MemoryStore, nn.Module):
             self.rebuild_caches()
 
         @staticmethod
+        def _ordered_from_endpoints(endpoints):
+            """Pure-host topological order from cached endpoints (zero GPU reads)."""
+            children = {row: [v for k, v in endpoints[row] if k == RELATION]
+                        for row in sorted(endpoints)}
+            visiting, visited, ordered = set(), set(), []
+            for root in children:
+                pending = [(root, False)]
+                while pending:
+                    row, finished = pending.pop()
+                    if finished:
+                        visiting.remove(row)
+                        visited.add(row)
+                        ordered.append(row)
+                    elif row in visiting:
+                        raise ValueError('cyclic relation reference')
+                    elif row not in visited:
+                        if row not in children:
+                            raise ValueError('dangling relation reference')
+                        visiting.add(row)
+                        pending.append((row, True))
+                        pending.extend((value, False) for value in children[row])
+            return ordered
+
+        @staticmethod
         def ordered_rows(refs, kinds):
             """Topological order for a live slab or an epoch snapshot."""
             rows = kinds[:, 0].ne(0).nonzero().flatten()
@@ -2298,7 +2449,10 @@ class Memory(MemoryStore, nn.Module):
             """Keep the constructed order slab in dependency order; handles stay stable."""
             if self._order_revision == self._topology_revision:
                 return
-            ordered = self.ordered_rows(self.refs, self.ref_kinds)
+            if self._index_version == self._topology_revision:
+                ordered = self._ordered_from_endpoints(self._endpoints)
+            else:
+                ordered = self.ordered_rows(self.refs, self.ref_kinds)
             self.relation_order.fill_(-1)
             if ordered:
                 self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
@@ -2383,13 +2537,38 @@ class Memory(MemoryStore, nn.Module):
             return 2 if any(kind == RELATION for kind, _ in self.references(row)) else 1
 
 
+        @torch.no_grad()
         def remove(self, part, whole):
+            if self._defer_ltm_op('remove', part, whole):
+                return
             row = self.find(part, whole)
-            if row is not None:
-                self.retain([i for i in self.indices().tolist() if i != row])
+            if row is None:
+                return
+            if self._references.get((RELATION, row)):
+                raise ValueError('cannot discard a retained relation dependency')
+            source = getattr(self, '_occurrence_store', None)
+            source = None if source is None else source()
+            temporal = getattr(source, '_temporal_owner', None)
+            if temporal is not None and temporal() is not None:
+                self.retain([i for i in sorted(self._endpoints) if i != row])
+                return
+            _, right = self._endpoints[row]
+            if right[0] == SYMBOL:
+                self._symbol_epoch += 1
+            for name in self.columns:
+                getattr(self, name)[row] = -1 if name == 'refs' else 0
+            self._unindex_row(row)
+            self._write_count(len(self._endpoints))
+            ordered = self._ordered_from_endpoints(self._endpoints)
+            self.relation_order.fill_(-1)
+            if ordered:
+                self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
+            self._order_revision = self._index_version = self._topology_revision
 
 
         def remove_symbol(self, symbol):
+            if self._defer_ltm_op('remove_symbol', symbol):
+                return
             removed = set(self.rows_referencing(SYMBOL, symbol))
             if self.contains(symbol):
                 removed.add(int(symbol))
@@ -2398,7 +2577,7 @@ class Memory(MemoryStore, nn.Module):
                 for parent in self.rows_referencing(RELATION, pending.pop()):
                     if parent not in removed:
                         removed.add(parent); pending.append(parent)
-            self.retain([i for i in self.indices().tolist() if i not in removed])
+            self.retain([i for i in sorted(self._endpoints) if i not in removed])
 
 
         def row(self, index):
@@ -3612,9 +3791,9 @@ class MTMLinks(Memory.Relations):
 
     @torch.no_grad()
     def retain(self, indices):
-        indices_t = torch.as_tensor(indices, dtype=torch.long, device=self.refs.device)
-        super().retain(indices_t)
-        if not indices_t.numel():
+        super().retain(indices)
+        kept = indices.numel() if torch.is_tensor(indices) else len(indices)
+        if not kept:
             self.link_kinds.zero_()
             self._kind_counts.clear()
             return
@@ -3741,7 +3920,10 @@ def _cache_clear_kind(pool, kind_bit):
     for key in [k for k in counts if k[2] == bit]:
         del counts[key]
     rel.link_kinds &= ~bit
-    keep = (rel.ref_kinds[:, 0].ne(0) & rel.link_kinds.ne(0)).nonzero().flatten()
+    rel._index()
+    live_pairs = {(l, r) for (l, r, _b), c in counts.items() if c > 0}
+    keep = sorted(rel._pairs[(rel.reference(l), rel.reference(r))] for (l, r) in live_pairs
+                  if (rel.reference(l), rel.reference(r)) in rel._pairs)
     if len(keep) < len(rel):
         rel.retain(keep)
 
@@ -5754,6 +5936,83 @@ class LTM0(Memory, Memory.Ideas):
             episodic_concepts=episodic_concepts)
         if self.when_start is None:
             raise ValueError('LTM0 requires the native percept time band')
+        self._writes_deferred = False
+        self._pending_writes = None
+        self.parts._ltm_write_owner = weakref.ref(self)
+
+    @property
+    def writes_deferred(self):
+        return bool(self.__dict__.get('_writes_deferred', False))
+
+    @property
+    def pending_writes(self):
+        pending = self.__dict__.get('_pending_writes')
+        return () if not pending else tuple(pending)
+
+    def _defer_ltm0_op(self, op, *args, **kwargs):
+        if not self.__dict__.get('_writes_deferred', False):
+            return False
+        self.queue_write('ltm0', op, *args, **kwargs)
+        return True
+
+    def defer_writes(self, enabled=True):
+        flag = bool(enabled)
+        self._writes_deferred = flag
+        parts = self.__dict__.get('parts')
+        if parts is not None:
+            parts._writes_deferred = flag
+            parts._ltm_write_owner = weakref.ref(self)
+
+    def queue_write(self, target, op, *args, **kwargs):
+        pending = self.__dict__.get('_pending_writes')
+        if pending is None:
+            pending = self._pending_writes = []
+        pending.append(
+            LTMWriteRecord(target, op, _detach_ltm_arg(args), _detach_ltm_arg(kwargs))
+        )
+
+    @contextmanager
+    def read_only_sentence(self):
+        """Hold LTM read-only during sentence processing; queued writes flush at Reset()."""
+        previous = self.writes_deferred
+        self.defer_writes(True)
+        try:
+            yield self
+        finally:
+            self.defer_writes(previous)
+
+    @torch.no_grad()
+    def flush_pending_writes(self):
+        """Apply all deferred LTM modifications at sentence reset / document boundary."""
+        pending = self.__dict__.get('_pending_writes')
+        if not pending:
+            self._pending_writes = None
+            return 0
+        records = list(pending)
+        self._pending_writes = None
+        previous = self.writes_deferred
+        self.defer_writes(False)
+        try:
+            import MemoryActivity
+            for rec in records:
+                if rec.target == 'ltm0':
+                    getattr(self, rec.op)(*rec.args, **rec.kwargs)
+                elif rec.target == 'ltm1':
+                    getattr(self.parts, rec.op)(*rec.args, **rec.kwargs)
+                elif rec.target == 'activity':
+                    store = self.parts if rec.kwargs.get('is_parts', False) else self
+                    if rec.op == 'apply_effects':
+                        counts = rec.args[0]
+                        MemoryActivity._apply_store_effects(store, counts)
+                    elif rec.op == 'decay':
+                        MemoryActivity.decay(store, rec.args[0])
+                    elif rec.op == 'written_complete':
+                        MemoryActivity.written_complete(store, rec.args[0])
+                else:
+                    raise ValueError(f'unknown LTM write target {rec.target!r}')
+        finally:
+            self.defer_writes(previous)
+        return len(records)
 
     @torch.no_grad()
     def _write_point(self,row,point):
@@ -5774,6 +6033,8 @@ class LTM0(Memory, Memory.Ideas):
         does. The caller offers the rows to consolidation
         (``MemoryActivity.written_complete``) once their relations are
         written too."""
+        if self._defer_ltm0_op('retain_idea_batch', selections, written=written):
+            return range(0)
         selections = [entry for entry in selections if entry[1].numel()]
         if not selections:
             return range(0)
@@ -5806,6 +6067,8 @@ class LTM0(Memory, Memory.Ideas):
         relation of this store over two of its rows. The last idea of each
         stream is held across sentences and batches until the stream's hard
         reset (``end_transitions``) or until that idea is forgotten."""
+        if self._defer_ltm0_op('keep_transitions', stream, before):
+            return
         names = self.row_names[:len(self)]
         kept = names[~torch.isin(names, before.to(names))].tolist()
         if not kept:
@@ -5888,6 +6151,9 @@ class StagedIdeas(LTM0):
     def __init__(self, width, capacity, **layout):
         # An isolated semantic store can have no perceptual clock coordinates.
         IdeaRows.__init__(self, width, capacity, **layout)
+
+    def _defer_ltm0_op(self, op, *args, **kwargs):
+        return False
 
     def snapshot(self):
         return dict(domain=self.address_domain, width=self.nDim, capacity=self.capacity,

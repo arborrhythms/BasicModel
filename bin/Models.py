@@ -7015,6 +7015,11 @@ class BasicModel(BaseModel):
         Released after forward + reverse + loss have consumed the cached
         state. Called from runBatch.
         """
+        store = getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None)
+        if store is not None and hasattr(store, 'flush_pending_writes'):
+            from Memory import StagedIdeas
+            if not isinstance(store, StagedIdeas):
+                store.flush_pending_writes()
         for space in self.spaces:
             if hasattr(space, 'End'):
                 space.End()
@@ -8676,7 +8681,13 @@ class BasicModel(BaseModel):
             inv_rev = (id(layer._tensor_row_keys), len(layer._tensor_row_keys), getattr(layer, '_record_revision', 0))
             derived._feature_table.inventory(alloc, derived.owner.basic_percepts, derived._form_valid)
             key = (derived._form_revision, inv_rev, derived._feature_table.inventory_revision)
-            if derived._fast_derive_key != key:
+            if (derived._fast_derive_key != key
+                    or derived._w_cache_state is None
+                    or derived._w_cache_state != (
+                        derived._compute_form_key(),
+                        derived._compute_meaning_key(),
+                        (id(cb.W), cb.W._version),
+                    )):
                 derived.begin_forward()
 
     def begin_reading(self):

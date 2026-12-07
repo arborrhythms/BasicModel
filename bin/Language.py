@@ -14657,6 +14657,11 @@ class SymbolSpace(Space):
                 object.__setattr__(self, attribute, torch.where(selected, fill, value))
 
     def Reset(self, batch=None, hard=True):
+        store = getattr(self, 'ltm_store', None)
+        if store is not None and hasattr(store, 'flush_pending_writes'):
+            from Memory import StagedIdeas
+            if not isinstance(store, StagedIdeas):
+                store.flush_pending_writes()
         if hard:
             self._clear_word_references(batch)
         return self.subspace.Reset(batch=batch, hard=hard)
