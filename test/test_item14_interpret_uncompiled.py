@@ -9,52 +9,55 @@ from Memory import STMChunks as C
 
 
 def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, monkeypatch):
-    from Interpret import InterpretLayer
     from SentenceLooks import Looks
-    from reading_fixtures import take_offered_rules
+    from reading_fixtures import take_named_rules
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
     cut = taught_cut()
     model = install(lesson(tmp_path, monkeypatch, 'attend push symbolize interpret'), cut)
+    # Interpretation is a round's choice here, not forced at admission.
+    model._concept_owner().interpret.mandatory = False
     try:
-        take_offered_rules(model, monkeypatch)
+        # Each word is known before the sentence is read.
+        from test_item17_places import nominate
+        nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
+        take_named_rules(model, monkeypatch, ('symbolize', 'interpret'))
         language = model.languageSpace
         local = [rule.method_name for rule in language._compose_unary_rules].index('interpret')
         one = torch.zeros(1, dtype=torch.long)
         concept = int(language.operator_concept(one + 2, one + local)[0])
         assert concept >= 0
-        events, trees = [], []
-        forward, choose_round, end = InterpretLayer.forward, Looks._choose_round, Looks.end
+        import TreeEvaluation
+        events, trees, at_done = [], [], []
+        evaluate, choose_round, end = TreeEvaluation.evaluate, Looks._choose_round, Looks.end
 
-        def computed(self, *args, **kwargs):
-            events.append('interpret')
-            return forward(self, *args, **kwargs)
+        def evaluated(language, tree, **kwargs):
+            events.append('evaluate')
+            values, computed = evaluate(language, tree, **kwargs)
+            at_done.append((tree, computed))
+            return values, computed
 
         def recorded(self, state, rounds, inputs, held_stack, *args, **kwargs):
             events.append('round')
             trees.append(held_stack)
             return choose_round(self, state, rounds, inputs, held_stack, *args, **kwargs)
 
-        def ended(self):
-            result = end(self)
-            trees.append(self._stack())
-            return result
-        monkeypatch.setattr(InterpretLayer, 'forward', computed)
+        monkeypatch.setattr(TreeEvaluation, 'evaluate', evaluated)
         monkeypatch.setattr(Looks, '_choose_round', recorded)
-        monkeypatch.setattr(Looks, 'end', ended)
         with torch.no_grad():
             read(model, 'alpha gamma beta')
         last = len(events) - 1 - events[::-1].index('round')
-        assert 'interpret' not in events[:last], 'interpret was computed inside the loop'
-        assert 'interpret' in events[last:], 'the tree was not computed at done'
-        # Its nodes were made in the loop, each above a leaf, holding what
-        # is under it.
-        tree = trees[-2]
+        assert 'evaluate' not in events[:last], 'the tree was computed inside the loop'
+        assert 'evaluate' in events[last:], 'the tree was not computed at done'
+        # Its nodes were made in the loop, each above the symbolize over a
+        # leaf, holding what is under it; at done each is computed.
+        tree, computed = at_done[-1]
         nodes = (C.held(tree)[0] & (tree[C.OPERATOR][0] == concept)).nonzero().flatten().tolist()
         assert len(nodes) == 3
         for node in nodes:
             left, right = tree[C.CHILDREN][0, node].tolist()
             assert left >= 0 and right < 0
             assert torch.equal(tree[C.BUFFER][0, node], tree[C.BUFFER][0, left])
+            assert bool(computed[0, node])
     finally:
         model.End()

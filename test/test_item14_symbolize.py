@@ -24,11 +24,16 @@ def _concept(language, name):
 
 def _read(tmp_path, monkeypatch, operators):
     from SentenceLooks import Looks
-    from reading_fixtures import take_offered_rules
+    from reading_fixtures import take_named_rules
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
     model = install(lesson(tmp_path, monkeypatch, operators), taught_cut())
-    take_offered_rules(model, monkeypatch)
+    # Interpretation is a round's choice here, not forced at admission.
+    model._concept_owner().interpret.mandatory = False
+    # Each word is known before the sentence is read.
+    from test_item17_places import nominate
+    nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
+    take_named_rules(model, monkeypatch, [name for name in ('symbolize', 'interpret') if name in operators.split()])
     trees, end = [], Looks.end
 
     def ended(self):
@@ -74,12 +79,20 @@ def test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word(tmp_pa
     from test_item18_expect import lesson
     model = install(lesson(tmp_path, monkeypatch, 'attend push symbolize interpret'), taught_cut())
     try:
+        from test_item17_places import nominate
+        nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
         owner = model._concept_owner()
         layer, index = owner.interpret, owner.definitions
+        # One of the words read is given an object: the two read each other.
+        named = next(iter(layer.objectless()))
+        from order_fixtures import force_order
+        obj = owner.new_concept()
+        force_order(owner, obj, 2)
+        assert layer.define(named, obj)
         pairs = [(word, index.objects(word)) for word in index.word_ids]
         pairs = [(word, objects[0]) for word, objects in pairs
                  if len(objects) == 1 and index.words(objects[0]) == (word,)]
-        assert pairs, 'the taught cut defines no word with one object'
+        assert [word for word, _ in pairs] == [named]
         for word, obj in pairs:
             symbol = layer.symbolize(word)
             assert symbol.source == word and set(symbol.concepts) == {word, obj}

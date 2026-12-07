@@ -503,6 +503,31 @@ def read_in_source_order(model, monkeypatch):
     push_where_offered(model, monkeypatch)
 
 
+def take_named_rules(model, monkeypatch, names):
+    """Supply the loop's operator at every round: the ``push`` of each unit
+    at the round after its look; then, of the unary rules ``names``, the
+    first in that order the round is offered, round after round while one
+    is; then the next look; with no word left, ``done``."""
+    chooser = model._stm_reducer()
+    choose_look = chooser.choose_look
+    unary = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
+    columns = [chooser.r_reduce + unary.index(name) for name in names]
+
+    def round_choice(key, can_attend, **options):
+        rules = options.get('rules')
+        if options.get('replay_action') is None:
+            looks = 2 + len(chooser.fragment_kinds)
+            push = pushing(chooser, options, can_attend)
+            action = torch.where(can_attend, 0, 1)
+            if rules is not None:
+                for column in reversed(columns):
+                    action = torch.where(rules[:, column], looks + column, action)
+            options['replay_action'] = torch.where(push, push_action(chooser, options), action)
+        return choose_look(key, can_attend, **options)
+
+    monkeypatch.setattr(chooser, 'choose_look', round_choice)
+
+
 def take_offered_rules(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of what follows
     the choice: after each look the ``push`` of the unit it took, then one

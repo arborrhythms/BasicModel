@@ -58,8 +58,12 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend push next drop act'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done push next drop act'), cut)
     try:
+        # Each word is known before the sentence is read: a leaf holds its
+        # word's percepts.
+        from test_item17_places import nominate
+        nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
         trees = supplied(model, monkeypatch, after)
         with torch.no_grad():
             read(model, 'alpha gamma beta')
