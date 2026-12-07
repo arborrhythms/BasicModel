@@ -83,3 +83,20 @@ Cases that failed in both runs
 - `test.test_item17_looks::test_40_a_literal_enters_only_under_a_rule_that_takes_it` (failure)
 - `test.test_item17_looks::test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence` (failure)
 - `test.test_item18_expect::test_81_expectation_restores_the_omitted_native_word` (failure)
+
+## Full trust file with the varied lesson and warm cache
+
+ArborStudio ran the entire trust file under cProfile in 3,143.65 wall seconds. Outcomes were 10 error, 1 failure, 3 passed. Own time excludes callees. Callers are ordered by own time attributed to each incoming call.
+
+| Own seconds | Calls | Function | Principal direct callers |
+|---:|---:|---|---|
+| 217.58 | 106,293,068 | `<built-in method torch.where>` | `Memory.py:501 clear`, `SentenceLooks.py:620 <lambda>`, `Memory.py:483 write` |
+| 199.20 | 745 | `<method 'run_backward' of 'torch._C._EngineBase' objects>` | `graph.py:1100 _engine_run_backward` |
+| 133.21 | 31,175,466 | `<method 'gather' of 'torch._C.TensorBase' objects>` | `Expectation.py:401 match_symbols`, `ReferenceContext.py:139 composition_orders`, `Language.py:7027 _distinct_departures` |
+| 118.83 | 97,153 | `Language.py:7027 _distinct_departures` | `Language.py:7346 forward` |
+| 82.93 | 97,153 | `ReferenceContext.py:139 composition_orders` | `Language.py:12487 choose_operation` |
+| 69.02 | 338,909 | `Expectation.py:401 match_symbols` | `Expectation.py:374 symbol_activations` |
+| 65.24 | 289,376 | `SigmaPi4.py:58 cgls_solve_free` | `SigmaPi4.py:1101 _compact_back`, `SigmaPi4.py:1013 back` |
+| 55.25 | 8,753,812 | `<method 'all' of 'torch._C.TensorBase' objects>` | `Language.py:7027 _distinct_departures`, `CandidateGrowth.py:323 unpromoted_offers`, `Generative.py:556 observe` |
+| 51.01 | 37,641,895 | `<method 'index_select' of 'torch._C.TensorBase' objects>` | `Layers.py:5341 unit_apply`, `SigmaPi4.py:51 unit_apply_t`, `ConceptSpread.py:254 _carry_lanes` |
+| 48.62 | 368,650 | `<built-in method torch.cdist>` | `functional.py:1483 cdist` |
