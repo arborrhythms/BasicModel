@@ -89,7 +89,10 @@ class MereologicalCodes(nn.Module):
             raise ValueError('placement rate and negative controls must be finite and nonnegative')
         from FeatureTable import FeatureTable
         self._feature_table = FeatureTable()
-        self._form_revision = self._inventory_revision = None
+        self._form_revision = self._inventory_revision = self._fast_derive_key = self._w_cache_state = None
+        self._last_derive_cached = False
+        self._auto_resync = False
+        self._in_begin_forward = False
         self.last_rederived_rows = self.form_rows_derived = 0
 
     @torch.no_grad()
@@ -298,6 +301,8 @@ class MereologicalCodes(nn.Module):
             target.copy_(saved[key])
         self.placement_dirty.fill_(True)
         self._form_valid.zero_()
+        self._forms.zero_()
+        self._fast_derive_key = self._w_cache_state = None
 
     @staticmethod
     def _validate_placement(codes, witnesses):
@@ -333,7 +338,8 @@ class MereologicalCodes(nn.Module):
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
         self.placement_dirty.fill_(True)
         self._form_valid.zero_()
-        self._form_revision = None
+        self._forms.zero_()
+        self._form_revision = self._fast_derive_key = self._w_cache_state = None
 
     def _retired_flags(self, saved, names):
         """Old class flags have no reader; retain their learned directions."""
@@ -374,28 +380,105 @@ class MereologicalCodes(nn.Module):
         revision = self._form_sources()
         if revision != self._form_revision:
             self._form_valid.zero_()
+            self._forms.zero_()
             self._form_revision = revision
+            self._fast_derive_key = self._w_cache_state = None
+
+    def _compute_form_key(self):
+        from Spaces import _concept_alloc_of
+        alloc = _concept_alloc_of(self.owner)
+        layer = alloc.layer()
+        inv_rev = (id(layer._tensor_row_keys), len(layer._tensor_row_keys), getattr(layer, '_record_revision', 0))
+        retained_ids = frozenset((
+            {cid for cid, kinds in alloc.symbol_types.items() if 'concept' in kinds}
+            | set(alloc.individuals) | set(alloc.form_regions.values())
+        ) - alloc.retired)
+        has_collections = any(
+            'percept_collection' in kinds and cid not in alloc.retired
+            for cid, kinds in alloc.symbol_types.items()
+        )
+        basic = self.owner.basic_percepts
+        return (
+            self._form_sources(),
+            inv_rev,
+            retained_ids,
+            tuple(basic.words.items()),
+            id(self._form_valid), self._form_valid._version,
+            has_collections,
+        )
+
+    def _compute_meaning_key(self):
+        trust_lengths = self.owner.similarity_codebook.trust.lengths
+        return (
+            id(self.placement), self.placement._version,
+            id(trust_lengths), trust_lengths._version,
+        )
+
+    @staticmethod
+    def _gather_cached(cached, indices):
+        if isinstance(indices, slice):
+            return cached[indices]
+        if isinstance(indices, int):
+            if not 0 <= indices < len(cached):
+                raise IndexError('concept row is outside the constructed inventory')
+            return cached[indices]
+        idx = torch.as_tensor(indices, dtype=torch.long, device=cached.device)
+        if idx.numel():
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(((idx >= 0) & (idx < len(cached))).all(),
+                                    'concept row is outside the constructed inventory', IndexError)
+        return cached[idx]
 
     def begin_forward(self):
         """Refresh changed forms and placement only; paired trials share the cache."""
-        self._invalidate_forms()
-        from Spaces import _concept_alloc_of
-        layer = _concept_alloc_of(self.owner).layer()
-        revision = (id(layer._tensor_row_keys), len(layer._tensor_row_keys), getattr(layer, '_record_revision', 0))
-        if revision != self._inventory_revision:
-            self._allocated.zero_()
-            # A ladder's rung and a tied concept hold no form
-            # of their own.
-            rows = [row for row in layer._tensor_row_keys if not layer.continuation(row)]
-            if rows:
-                self._allocated[rows] = True
-            self._inventory_revision = revision
-        dirty = self._allocated & (self.placement_dirty | ~self._form_valid)
-        rows = dirty.nonzero().flatten()
-        self.last_rederived_rows = len(rows)
-        if len(rows):
-            self.owner.similarity_codebook.lookup_rows(rows)
-        self.placement_dirty.zero_()
+        self._in_begin_forward = True
+        try:
+            self._invalidate_forms()
+            from Spaces import _concept_alloc_of
+            alloc = _concept_alloc_of(self.owner)
+            layer = alloc.layer()
+            revision = (id(layer._tensor_row_keys), len(layer._tensor_row_keys), getattr(layer, '_record_revision', 0))
+            if revision != self._inventory_revision:
+                self._allocated.zero_()
+                # A ladder's rung and a tied concept hold no form
+                # of their own.
+                rows = [row for row in layer._tensor_row_keys if not layer.continuation(row)]
+                if rows:
+                    self._allocated[rows] = True
+                self._inventory_revision = revision
+            dirty = self._allocated & (self.placement_dirty | ~self._form_valid)
+            rows = dirty.nonzero().flatten()
+            self.last_rederived_rows = len(rows)
+            if len(rows):
+                self.owner.similarity_codebook.lookup_rows(rows)
+            self.placement_dirty.zero_()
+            retained, _ = self._feature_table.inventory(alloc, self.owner.basic_percepts, self._form_valid)
+            self._fast_derive_key = (self._form_revision, self._inventory_revision, self._feature_table.inventory_revision)
+            if not torch.compiler.is_compiling():
+                self._auto_resync = True
+                W = self.owner.similarity_codebook.W
+                form_key = self._compute_form_key()
+                meaning_key = self._compute_meaning_key()
+                w_ver = (id(W), W._version)
+                if form_key[-1]:
+                    self._w_cache_state = None
+                elif self._w_cache_state != (form_key, meaning_key, w_ver):
+                    with torch.no_grad():
+                        row_ids = torch.arange(len(W), device=W.device)
+                        basic_mask = row_ids < self.owner._order_caps()[0]
+                        keep_form = basic_mask & retained
+                        alloc_form = basic_mask & self._allocated & ~retained
+                        form_block = torch.where(
+                            keep_form[:, None], W[:, :self.percept_event_width],
+                            torch.where(alloc_form[:, None], self._forms, 0.)
+                        )
+                        W[:, :self.percept_event_width] = form_block
+                        if self.meaning_pairs:
+                            start, k = self.percept_event_width, self.meaning_pairs
+                            W[:, start:start + k] = self.positive_codes(row_ids)
+                    self._w_cache_state = (form_key, meaning_key, (id(W), W._version))
+        finally:
+            self._in_begin_forward = False
 
     def context_audit(self):
         return [dict(row=row, placement_witnesses=int(self.placement_witnesses[row]),
@@ -491,55 +574,81 @@ class MereologicalCodes(nn.Module):
                 start, k = self.percept_event_width, self.meaning_pairs
                 out = torch.cat((out[..., :start], self.positive_codes(idx), out[..., start + k:]), dim=-1)
             return out.reshape(*shape, self.code_width)
+        self._last_derive_cached = False
+        if not self._in_begin_forward:
+            form_key = self._compute_form_key()
+            if not form_key[-1]:
+                meaning_key = self._compute_meaning_key()
+                w_ver = (id(cached), cached._version)
+                state = self._w_cache_state
+                if state is not None and state == (form_key, meaning_key, w_ver):
+                    self._last_derive_cached = True
+                    return self._gather_cached(cached, indices)
+                if state is not None and state[0] == form_key and state[2] == w_ver:
+                    if self.meaning_pairs:
+                        start, k = self.percept_event_width, self.meaning_pairs
+                        row_ids = torch.arange(len(cached), device=cached.device)
+                        cached[:, start:start + k] = self.positive_codes(row_ids)
+                    self._w_cache_state = (form_key, meaning_key, (id(cached), cached._version))
+                    self._last_derive_cached = True
+                    return self._gather_cached(cached, indices)
+                if self._auto_resync and (state is None or state[0][:4] != form_key[:4] or state[2] != w_ver):
+                    self.begin_forward()
+                    if self._w_cache_state is not None:
+                        self._last_derive_cached = True
+                        return self._gather_cached(cached, indices)
         # Allocation and reference readers often already hold a Python row
         # address. Validate it before staging it on the accelerator.
-        if isinstance(indices, slice):
-            unique = torch.arange(len(cached), device=cached.device)[indices]
-            shape, inverse = unique.shape, None
+        is_slice = isinstance(indices, slice)
+        if is_slice:
+            flat = torch.arange(len(cached), device=cached.device)[indices]
+            shape = flat.shape
         else:
             scalar_row = isinstance(indices, int)
             if scalar_row and not 0 <= indices < len(cached):
                 raise IndexError('concept row is outside the constructed inventory')
             indices = torch.as_tensor(indices, dtype=torch.long, device=cached.device)
             shape = indices.shape
-            if indices.numel() == 1:
-                unique, inverse = indices.reshape(-1), None
-            else:
-                unique, inverse = torch.unique(indices.flatten(), return_inverse=True)
-            if not scalar_row and unique.numel():
+            flat = indices.reshape(-1)
+            if not scalar_row and flat.numel():
                 from Meaning import require_sentence_tensor
-                require_sentence_tensor(((unique >= 0) & (unique < len(cached))).all(),
+                require_sentence_tensor(((flat >= 0) & (flat < len(cached))).all(),
                                         'concept row is outside the constructed inventory', IndexError)
         self._invalidate_forms()
         from Spaces import _concept_alloc_of
         alloc = _concept_alloc_of(owner)
-        basic = unique < owner._order_caps()[0]
+        basic = flat < owner._order_caps()[0]
         retained, fallback = self._feature_table.inventory(alloc, owner.basic_percepts, self._form_valid)
-        kept = retained[unique]
-        needed = unique[basic & ~kept & ~self._form_valid[unique]]
-        if len(needed):
-            self._forms[needed] = self._feature_table.forms(owner,
-                                                           needed, fallback[needed],
-                                                           band=self.percept_event_width - self.percept_width)
-            self.form_rows_derived += len(needed)
-        forms = torch.where(basic[:, None], self._forms[unique], 0.)
-        self._forms[unique] = forms
-        self._form_valid[unique] = True
-        out = cached.new_zeros(len(unique), self.code_width)
+        kept = retained[flat]
+        fast = (
+            not is_slice
+            and self._fast_derive_key is not None
+            and self._fast_derive_key == (self._form_revision, self._inventory_revision, self._feature_table.inventory_revision)
+        )
+        if not fast:
+            missing = basic & ~kept & ~self._form_valid[flat]
+            if bool(missing.any()):
+                needed = torch.unique(flat[missing])
+                self._forms[needed] = self._feature_table.forms(
+                    owner, needed, fallback[needed],
+                    band=self.percept_event_width - self.percept_width)
+                self.form_rows_derived += len(needed)
+                self._form_valid[needed] = True
+        forms = torch.where(basic[:, None], self._forms[flat], 0.)
+        out = cached.new_zeros(len(flat), self.code_width)
         out[:, :self.percept_event_width] = torch.where((basic & kept)[:, None],
-            cached[unique, :self.percept_event_width], forms)
+            cached[flat, :self.percept_event_width], forms)
         from PerceptCollections import definitions, code
         collections = definitions(owner)
         if collections:
             for row in collections:
-                where = (unique == row) & basic
+                where = (flat == row) & basic
                 if bool(where.any()):
                     out[where, :self.percept_width] = code(owner, row)[:self.percept_width]
-        if len(unique) and self.meaning_pairs:
+        if len(flat) and self.meaning_pairs:
             start, k = self.percept_event_width, self.meaning_pairs
-            out[:, start:start+k] = self.positive_codes(unique)
-            out[:, start+k:start+2*k] = cached[unique][:, start+k:start+2*k]
+            out[:, start:start+k] = self.positive_codes(flat)
+            out[:, start+k:start+2*k] = cached[flat][:, start+k:start+2*k]
         # Placement supplies only for evidence; written
         # against evidence keeps its own magnitude and direction.
-        result = out if inverse is None else out[inverse]
-        return result.reshape(*shape, self.code_width)
+        return out.reshape(*shape, self.code_width)

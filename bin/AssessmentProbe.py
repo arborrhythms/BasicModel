@@ -1,8 +1,9 @@
 """The reviewed known ladder; expectations never enter the model's read."""
 import json
+import time
 from pathlib import Path
 
-from Assessment import read_sentence, format_record
+from Assessment import read_sentence, format_record, format_speed
 from game_corpus import render
 
 
@@ -55,6 +56,8 @@ def known_probe(model, vocabulary, *, source, scalar=None, trace=False):
     """
     spec = specification()
     table = []
+    n_reads = 0
+    elapsed = 0.0
     for rung in spec['rungs']:
         result = dict(rung=rung['rung'], status='not applicable', records=[])
         missing = [kind for kind in rung['kinds'] if not vocabulary.get(kind)]
@@ -75,8 +78,11 @@ def known_probe(model, vocabulary, *, source, scalar=None, trace=False):
                 context = [render(frame, slots) for frame in rung.get('context', [])]
                 readings = []
                 for _ in range(spec['repetitions'] if rung['rung'] <= 2 else 1):
+                    t0 = time.perf_counter()
                     record = read_sentence(model, text, scalar=scalar, context=context,
                         answer='said_back' in rung['checks'], trace=trace)
+                    elapsed += time.perf_counter() - t0
+                    n_reads += 1
                     readings.append(record)
                     failures.extend(_checks(record, rung))
                 if 'same_object' in rung['checks']:
@@ -89,7 +95,12 @@ def known_probe(model, vocabulary, *, source, scalar=None, trace=False):
                 failures.append('objects are not distinct')
             result.update(status='failed' if failures else 'passed', reasons=list(dict.fromkeys(failures)))
         table.append(result)
-    return dict(source=source, status=spec['status'], vocabulary=vocabulary, rungs=table)
+    speed = (
+        dict(sentences=n_reads, seconds=elapsed, sentences_per_second=n_reads / elapsed)
+        if n_reads > 0 and elapsed > 0.0
+        else None
+    )
+    return dict(source=source, status=spec['status'], vocabulary=vocabulary, rungs=table, speed=speed)
 
 
 def unavailable(source, reason):
@@ -108,4 +119,6 @@ def format_table(report):
         lines.append(f"{row['rung']} | {row['status']} | "+row.get('reason', ', '.join(row.get('reasons', []))))
         if row['status'] == 'failed':
             lines.extend(format_record(record) for record in row['records'])
+    if report.get('speed') is not None:
+        lines.append(f"speed: {format_speed(report['speed'])}")
     return '\n'.join(lines)

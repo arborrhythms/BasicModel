@@ -382,11 +382,18 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
         # A reused prefix may already hold this term. Replace its complete
         # count after the changed suffix, rather than charging the prefix twice.
         registry._terms.pop('operator.application', None)
+        registry._terms.pop('operator.illegal', None)
         registry._terms.pop('compose.not_trying', None)
         like = observation['record'].root.new_zeros(len(active))
         count = operator_count(model.languageSpace, observation, output_trace, like)
         registry.add('operator.application', count * model.languageSpace.operator_cost,
             category='reg', objective='reconstruction', side='R')
+        loop = observation.get('operators')
+        if (loop is not None and getattr(loop, 'failed', None) is not None
+                and getattr(model.languageSpace, 'learned_legality', False)):
+            registry.add('operator.illegal',
+                loop.failed.to(like) * model.languageSpace.illegal_operator_cost,
+                category='reg', objective='reconstruction', side='R')
         registry.add('compose.not_trying',
             not_trying(model.languageSpace, observation, count, like) * active.to(like),
             category='reconstruction', objective='reconstruction', side='R', kind='relative')

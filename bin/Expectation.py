@@ -87,6 +87,21 @@ class GainField:
         return (self.excess + self.omission).square().mean(-1)
 
 
+def _check_unit_arg(value, observed, *, detach=False):
+    if isinstance(value, (int, float)):
+        v = float(value)
+        if not (math.isfinite(v) and 0.0 <= v <= 1.0):
+            raise RuntimeError('attention, confidence and exemptions must be in [0, 1]')
+        return v
+    t = (value if (torch.is_tensor(value) and value.device == observed.device and value.dtype == observed.dtype)
+         else torch.as_tensor(value, device=observed.device, dtype=observed.dtype))
+    if detach:
+        t = t.detach()
+    torch._assert_async((torch.isfinite(t) & (t >= 0) & (t <= 1)).all(),
+                        'attention, confidence and exemptions must be in [0, 1]')
+    return t
+
+
 def gain_field(observed, expected, *, strength=1., attention=1., confidence=1.,
                exempt=0., withheld=0., epsilon=1e-6, saturation='clip'):
     """Last dimension is evidence lanes; one scalar gain per identity.
@@ -100,17 +115,24 @@ def gain_field(observed, expected, *, strength=1., attention=1., confidence=1.,
     if saturation not in ('clip', 'smooth'):
         raise ValueError('expectation saturation must be clip or smooth')
     expected = expected.to(observed)
-    attention = torch.as_tensor(attention, device=observed.device, dtype=observed.dtype)
-    exempt = torch.as_tensor(exempt, device=observed.device, dtype=observed.dtype).detach()
-    confidence = torch.as_tensor(confidence, device=observed.device, dtype=observed.dtype).detach()
-    withheld = torch.as_tensor(withheld, device=observed.device, dtype=observed.dtype).detach()
-    for value in (attention, exempt, confidence, withheld):
-        torch._assert_async((torch.isfinite(value) & (value >= 0) & (value <= 1)).all(),
-                            'attention, confidence and exemptions must be in [0, 1]')
+    attention = _check_unit_arg(attention, observed)
+    exempt = _check_unit_arg(exempt, observed, detach=True)
+    confidence = _check_unit_arg(confidence, observed, detach=True)
+    withheld = _check_unit_arg(withheld, observed, detach=True)
     # Deep expectations have no domain outside the admitted region. A withheld
     # dimension has no prior, including no expected prime or omission.
-    expected = expected * (1. - withheld[..., None]) * (attention > 0)[..., None]
-    residual = (observed - expected) * (attention > 0)[..., None]
+    keep_w = (1. - withheld[..., None]) if torch.is_tensor(withheld) else (1.0 - withheld)
+    if torch.is_tensor(attention):
+        att_pos = (attention > 0)[..., None]
+        expected = expected * keep_w * att_pos
+        residual = (observed - expected) * att_pos
+    elif attention <= 0.0:
+        expected = torch.zeros_like(expected)
+        residual = torch.zeros_like(observed)
+    else:
+        if torch.is_tensor(keep_w) or keep_w != 1.0:
+            expected = expected * keep_w
+        residual = observed - expected
     excess, omission = residual.relu(), (-residual).relu()
     magnitude = (excess + omission).sum(-1)
     denominator = expected.abs().sum(-1) + epsilon

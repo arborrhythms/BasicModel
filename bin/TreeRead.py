@@ -34,21 +34,36 @@ from Memory import STMChunks
 FLAGS = 8
 
 
-def seat_tables(language):
+def seat_tables(language, *, device=None, dtype=None):
     """Each operator of the grammar on its seats: its concept ``[O]``, the
     seats it takes ``[O, A]`` (``argin``) and the seat it gives ``[O, A]``
     (``argout``)."""
     speech = language.parts_of_speech
+    op_syms = speech._operation_symbols
+    compiling = torch.compiler.is_compiling()
+    key = (
+        id(speech), tuple(speech.operations), tuple(speech.arguments),
+        id(op_syms), None if op_syms is None else getattr(op_syms, '_version', None),
+        device, dtype,
+    )
+    if not compiling:
+        cached = language.__dict__.get('_seat_tables_cache')
+        if cached is not None and cached[0] == key:
+            return cached[2]
     operations, arguments = speech.operations, speech.arguments
-    takes = torch.zeros(len(operations), len(arguments))
-    gives = torch.zeros(len(operations), len(arguments))
+    takes = torch.zeros(len(operations), len(arguments), device=device, dtype=dtype)
+    gives = torch.zeros(len(operations), len(arguments), device=device, dtype=dtype)
     for o, name in enumerate(operations):
         for a, argument in enumerate(arguments):
             if argument.rsplit('_argin', 1)[0] == name and '_argin' in argument:
                 takes[o, a] = 1.
             elif argument.rsplit('_argout', 1)[0] == name and '_argout' in argument:
                 gives[o, a] = 1.
-    return speech._operation_symbols, takes, gives
+    syms_out = op_syms if device is None else op_syms.to(device)
+    result = (syms_out, takes, gives)
+    if not compiling:
+        language.__dict__['_seat_tables_cache'] = (key, op_syms, result)
+    return result
 
 
 def menu_seats(language):
@@ -69,12 +84,28 @@ def menu_seats(language):
     return rows
 
 
-def application_prefix(language, tree):
+def application_prefix(language, tree, *, parent=None):
     """Visit each conditioning child before the operand it will act on."""
     operators = tree[STMChunks.OPERATOR]
-    symbols = language.parts_of_speech._operation_symbols[language._right_first_operations]
-    right_first = (operators >= 0) & (operators[..., None] == symbols.to(operators.device)).any(-1)
-    return STMChunks.prefix(tree, right_first=right_first)
+    speech = language.parts_of_speech
+    op_syms = speech._operation_symbols
+    rf_ops = language._right_first_operations
+    compiling = torch.compiler.is_compiling()
+    key = (
+        id(speech), id(op_syms), getattr(op_syms, '_version', None),
+        id(rf_ops), getattr(rf_ops, '_version', None), operators.device,
+    )
+    symbols = None
+    if not compiling:
+        cached = language.__dict__.get('_right_first_symbols_cache')
+        if cached is not None and cached[0] == key:
+            symbols = cached[3]
+    if symbols is None:
+        symbols = op_syms[rf_ops].to(operators.device)
+        if not compiling:
+            language.__dict__['_right_first_symbols_cache'] = (key, op_syms, rf_ops, symbols)
+    right_first = (operators >= 0) & (operators[..., None] == symbols).any(-1)
+    return STMChunks.prefix(tree, right_first=right_first, parent=parent)
 
 
 def prediction_operands(language, tree):
@@ -98,7 +129,8 @@ def node_rows(language, tree):
     row's nodes first, in order). Detached: the chooser reads the tree as
     given."""
     speech = language.parts_of_speech
-    order = application_prefix(language, tree)
+    parent_all = STMChunks.parents(tree)
+    order = application_prefix(language, tree, parent=parent_all)
     valid = order >= 0
     index = order.clamp_min(0)
     children, stack, depth = tree[STMChunks.CHILDREN], tree[STMChunks.STACK], tree[STMChunks.DEPTH]
@@ -106,14 +138,14 @@ def node_rows(language, tree):
     seats = len(speech.arguments)
     fits = speech.value_scores(value) if seats else value.new_zeros(*index.shape, 0)
     operator = tree[STMChunks.OPERATOR].gather(1, index)
-    symbols, takes, gives = seat_tables(language)
-    match = ((operator[..., None] == symbols.to(operator.device)) & valid[..., None]).to(value)
-    takes, gives = match @ takes.to(value), match @ gives.to(value)
+    symbols, takes, gives = seat_tables(language, device=value.device, dtype=value.dtype)
+    match = ((operator[..., None] == symbols) & valid[..., None]).to(value)
+    takes, gives = match @ takes, match @ gives
     is_operator = (operator >= 0) & valid
     left, right = (children[..., side].gather(1, index) for side in (0, 1))
     had = ((left >= 0).to(value) + (right >= 0).to(value))
     taken = takes.sum(-1)
-    parent = STMChunks.parents(tree).gather(1, index)
+    parent = parent_all.gather(1, index)
     above = children.gather(1, parent.clamp_min(0)[..., None].expand(-1, -1, 2))
     first = (parent >= 0) & (above[..., 0] == index)
     second = (parent >= 0) & (above[..., 1] == index)

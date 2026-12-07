@@ -100,7 +100,9 @@ def evaluate(language, tree, *, leaves=None):
     left, right = children[..., 0], children[..., 1]
     held = STMChunks.held(tree)
     table, concepts = _kernels_and_concepts(language, operator.device)
-    computable = held & (left >= 0) & (operator[..., None] == concepts).any(-1) if table else torch.zeros_like(held)
+    if not table:
+        return value, torch.zeros_like(held)
+    computable = held & (left >= 0) & (operator[..., None] == concepts).any(-1)
     # A leaf, and a node no kernel computes, is known as it stands.
     known = held & ~computable
     out = value

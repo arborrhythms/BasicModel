@@ -4,8 +4,72 @@ from ReadingIndex import steps as recorded_steps
 from contextlib import contextmanager
 from pathlib import Path
 import json
+import time
 
 import torch
+
+
+SPEED_PROBE_SENTENCES = (
+    'the cat sat.',
+    'the dog ran.',
+    'a red ball.',
+    'one plus one is two.',
+)
+
+
+def _model_device(model):
+    for tensor in model.parameters():
+        return tensor.device
+    for tensor in model.buffers():
+        return tensor.device
+    return torch.device('cpu')
+
+
+def _sync_device(model):
+    device = _model_device(model)
+    if device.type == 'mps' and torch.backends.mps.is_available():
+        torch.mps.synchronize()
+    elif device.type == 'cuda' and torch.cuda.is_available():
+        torch.cuda.synchronize(device)
+
+
+def format_speed(speed):
+    if not speed or not speed.get('sentences'):
+        return 'unavailable'
+    return f"{speed['sentences_per_second']:.2f} sentences/s ({speed['sentences']} sentences in {speed['seconds']:.2f}s)"
+
+
+def measure_speed(model, sentences=None, *, warmup=1):
+    """Measure non-mutating sentence throughput via ``model.understand`` under ``preserved(model)``."""
+    sentences = tuple(SPEED_PROBE_SENTENCES if sentences is None else sentences)
+    warmup_count = max(0, int(warmup))
+    device = str(_model_device(model))
+    if not sentences:
+        return dict(sentences=0, seconds=0.0, sentences_per_second=0.0, warmup=warmup_count, device=device)
+
+    def _step_sentence(text):
+        model.understand(model.inputSpace.prepInput([text]))
+        model.End()
+        model.flush_word_buffers()
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+
+    with preserved(model):
+        for index in range(warmup_count):
+            _step_sentence(sentences[index % len(sentences)])
+        _sync_device(model)
+        t0 = time.perf_counter()
+        for text in sentences:
+            _step_sentence(text)
+        _sync_device(model)
+        elapsed = max(time.perf_counter() - t0, 1e-9)
+    return dict(
+        sentences=len(sentences),
+        seconds=elapsed,
+        sentences_per_second=len(sentences) / elapsed,
+        warmup=warmup_count,
+        device=device,
+    )
 
 
 class _State:
@@ -448,11 +512,13 @@ def present_context(model, texts):
             model.post_tick_compact()
 
 
-def _answer(model, case, index, answers, inputs, state):
+def _answer(model, case, index, answers, inputs, state, *, timing=None):
     """Present a supervised pair. The target belongs to Data.what alone."""
     from What import What
     with preserved(model, state):
         data = model.inputSpace.data
+        _sync_device(model)
+        t0 = time.perf_counter()
         present_context(model, case.context)
         data.has_supervised_outputs = True
         data.train_input = inputs
@@ -461,6 +527,9 @@ def _answer(model, case, index, answers, inputs, state):
         source = model.inputSpace.prepInput([case.text])
         batch, _ = model.runBatch(train=False, optimizer=None, batchSize=1, split='train',
             questions=(question,), batch_override=(source, torch.empty(1, 0, device=source.device)))
+        _sync_device(model)
+        if timing is not None:
+            timing.append(time.perf_counter() - t0)
         returned = None if batch is None else batch.outputPred
         if returned is None or returned.is_floating_point():
             return None
@@ -493,12 +562,13 @@ def _text_row(model, cases):
     # Every case starts from the same snapshot, including the random states.
     # Each case restores it in finally, so later cases cannot observe it.
     state = _State(model) if cases else None
+    timing = []
     for index, case in enumerate(cases):
         place = getattr(case.answer, 'place', 0)
         expected = '\0' * place + case.answer if place else case.answer
         record = dict(input=case.text, prompt=case.prompt, context=case.context, expected=expected)
         try:
-            record['returned'] = _answer(model, case, index, answers, inputs, state)
+            record['returned'] = _answer(model, case, index, answers, inputs, state, timing=timing)
         except SentenceTooLong as error:
             record['unavailable'] = str(error)
         records.append(record)
@@ -508,7 +578,18 @@ def _text_row(model, cases):
         status = 'failed'
     else:
         status = 'unavailable' if unavailable else 'passed'
-    return dict(status=status, passed=passed, total=len(records), unavailable=unavailable, cases=records)
+    ran = len(records) - unavailable
+    seconds = float(sum(timing))
+    sentences_per_second = (ran / seconds) if (ran > 0 and seconds > 0.0) else 0.0
+    return dict(
+        status=status,
+        passed=passed,
+        total=len(records),
+        unavailable=unavailable,
+        seconds=seconds,
+        sentences_per_second=sentences_per_second,
+        cases=records,
+    )
 
 
 def units_across_modality(model):
@@ -615,7 +696,18 @@ def assess_age(model, *, all_rows=True):
     with torch.no_grad():
         model.age.fill_(earned)
     raised = open_assessed_operators(model.languageSpace, earned) if text_model else ()
-    return dict(age=earned, rows=rows, operators_raised=raised)
+    total_sentences = sum(row['total'] - row['unavailable'] for row in rows if 'seconds' in row)
+    total_seconds = float(sum(row['seconds'] for row in rows if 'seconds' in row))
+    speed = (
+        dict(
+            sentences=total_sentences,
+            seconds=total_seconds,
+            sentences_per_second=total_sentences / total_seconds,
+        )
+        if total_sentences > 0 and total_seconds > 0.0
+        else None
+    )
+    return dict(age=earned, rows=rows, operators_raised=raised, speed=speed)
 
 
 def qualification(age, years):
@@ -648,3 +740,39 @@ def at_age(model, years, measure):
     if result['status'] == 'qualified':
         result['result'] = measure()
     return result
+
+
+def main(argv=None):
+    import argparse
+    import util
+    from Models import BaseModel
+    from data import Data
+    root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description='Run non-mutating speed and age assessment.')
+    parser.add_argument('--model', type=Path, default=root / 'data/BasicModel.xml')
+    parser.add_argument('--checkpoint', type=Path, default=None)
+    parser.add_argument('--warmup', type=int, default=1)
+    parser.add_argument('--sentences', type=int, default=None)
+    parser.add_argument('--speed-only', action='store_true', default=True)
+    parser.add_argument('--age', action='store_true', help='Also run full age-chart assessment.')
+    args = parser.parse_args(argv)
+    cfg_path = str(args.model.resolve())
+    util.init_config(path=cfg_path, defaults_path=str((root / 'data/model.xml').resolve()))
+    model, _ = BaseModel.from_config(cfg_path, data=Data())
+    try:
+        if args.checkpoint is not None:
+            model.load_weights(str(args.checkpoint), require_match=True)
+        probes = SPEED_PROBE_SENTENCES if args.sentences is None else [
+            SPEED_PROBE_SENTENCES[i % len(SPEED_PROBE_SENTENCES)] for i in range(max(0, int(args.sentences)))
+        ]
+        speed = measure_speed(model, sentences=probes, warmup=args.warmup)
+        print('speed:', format_speed(speed))
+        if args.age:
+            report = assess_age(model, all_rows=False)
+            print('age:', report['age'], 'chart_speed:', format_speed(report.get('speed')))
+    finally:
+        model.End()
+
+
+if __name__ == '__main__':
+    main()

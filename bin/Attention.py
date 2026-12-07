@@ -91,35 +91,51 @@ class ComposeRounds(NamedTuple):
         return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
                    RoundHistory.empty(keys, budget, operators))
 
-    def choose(self, chooser, key, left, *, open_rows=None, push_open=None, tree_open=None, **options):
+    def choose(self, chooser, key, left, *, open_rows=None, push_open=None, tree_open=None,
+               learned_legality=False, rule_exec=None, **options):
         """One round's choice. Returns the rounds after it, the choice, the
         rows that make a look, the compose rule each row took (``-1``
         none), the rows that push and the tree operator each row took
         (``-1`` none). A row's rounds end by ``done`` (Alec,
-        2026-12-04): a row that makes no look, takes no rule, does not
-        push and takes no tree operator is closed, and its action at this
-        round is ``done`` whatever was named for it (a replayed look with no
-        word left, a replayed rule in a row out of turns, a replayed push
-        with no unit to place). ``open_rows``
-        ``[B]``: the rows with a turn left, where a rule can be taken (every
-        row where not given). ``push_open`` ``[B]``: the rows where ``push``
-        can be taken (none where not given). ``tree_open`` ``[B, T]``: where
-        each tree operator can be taken (none where not given)."""
-        choice = chooser.choose_look(key, left, push_open=push_open, tree_open=tree_open, **options)
+        2026-12-04): under hard legality, a row that makes no look, takes no
+        rule, does not push and takes no tree operator is closed, and its
+        action at this round is ``done`` whatever was named for it; under
+        learned legality, only ``done`` or closed rows end the stream while
+        illegal choices execute as no-ops marked in ``choice['failed']``.
+        ``open_rows`` ``[B]``: the rows with a turn left, where a rule can be
+        taken (every row where not given). ``push_open`` ``[B]``: the rows
+        where ``push`` can be taken (none where not given). ``tree_open``
+        ``[B, T]``: where each tree operator can be taken (none where not
+        given). ``rule_exec`` ``[B, C]``: optional execution-time arity check
+        applied after the chooser picks freely under ``learned_legality``."""
+        choice = chooser.choose_look(
+            key, left, push_open=push_open, tree_open=tree_open,
+            open_rows=open_rows, learned_legality=learned_legality, **options)
         rows = left & choice['looks']
         rule = torch.where(rows, -1, choice['rule'])
         if open_rows is not None:
             rule = torch.where(open_rows, rule, -1)
-        push = choice['push'] & push_open if push_open is not None else torch.zeros_like(rows)
         none = torch.full_like(rule, -1)
+        rule_failed = torch.zeros_like(rows)
+        if rule_exec is not None:
+            rule_ok = (rule >= 0) & rule_exec.to(rule.device).gather(1, rule.clamp_min(0)[:, None])[:, 0]
+            rule_failed = (rule >= 0) & ~rule_ok
+            rule = torch.where(rule_ok, rule, none)
+        push = choice['push'] & push_open if push_open is not None else torch.zeros_like(rows)
         tree = none
         if tree_open is not None:
             taken = choice['tree'].clamp_min(0)[:, None]
             tree = torch.where((choice['tree'] >= 0) & tree_open.gather(1, taken)[:, 0], choice['tree'], none)
-        ends = ~(rows | (rule >= 0) | push | (tree >= 0))
+        if learned_legality:
+            row_open = torch.ones_like(rows) if open_rows is None else open_rows
+            ends = ~row_open | choice['action'].eq(1)
+            failed = row_open & ~ends & ((choice['looks'] & ~rows) | rule_failed | (choice['push'] & ~push) | ((choice['tree'] >= 0) & (tree < 0)))
+        else:
+            ends = ~(rows | (rule >= 0) | push | (tree >= 0))
+            failed = torch.zeros_like(rows)
         choice = dict(choice, action=torch.where(ends, 1, choice['action']), attend=choice['attend'] & ~ends,
                       looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
-                      rule=rule, push=push, tree=tree)
+                      rule=rule, push=push, tree=tree, failed=failed)
         history = self.history.record(self.turn, choice)
         return ComposeRounds(self.turn + 1, self.closed | ends, history), choice, rows, rule, push, tree
 
