@@ -1930,9 +1930,16 @@ stands (Alec, 2026-12-07).
 similarity space such as our CS is a region of identity under a cone. So
 Sigma has, Pi is". A Sigma's entry is a membership: the kind has the member.
 A Pi's entry is identity: what falls under the row's cone is that thing.
-Claude's reading, for Alec to correct: "an apple is a fruit", which he gave
-as "an operation over sigma", admits apple as a member that fruit's Sigma
-has; the Pi's "is" is the identity of a thing, not the English copula.
+[The model loop](ModelLoop.md#binary-operations-on-concepts) (item 1.3,
+merged 2026-12-07) records the two as relations of LTM: `is-a`, "A
+definition recorded as an M1 across Π, with a concept on the left and a
+symbol on the right", and `has-a`, "Membership recorded as an M1 across Σ,
+with a symbol on the left and a concept on the right". These are what the
+pass replays: an `is-a` teaches the symbol's Pi over the concept, a `has-a`
+the concept's Sigma over the symbol. Alec's earlier sentence gave "an apple
+is a fruit" as "an operation over sigma"; by these definitions that sentence
+is an `is-a`, across Π, unless it is read as fruit having apple. Which it is
+stored as is the grammar's to say when the sentence is read.
 
 **Verified: the luminosity check.** Before an association is replayed the
 pass checks luminosity and rejects contradictory evidence: "We should run a
@@ -2080,9 +2087,10 @@ As built this is not so, and each difference goes with the change (checked
   diagonal stays, as the LDU's own scale for each row, learned and held
   above zero, and it is no longer a read of the concept's own thing at one;
   the concept's own thing is a member like any other.
-- Which norm `||part(a,b)|| / ||a||` is taken in, and of what: Claude's
-  reading is the field of `a` projected onto `b` over the field of `a`
-  (`FieldProjection`, where item 1.3 projects geometric parthood).
+- Which norm `||part(a,b)|| / ||a||` is taken in. What it is taken of is
+  given by [the model loop](ModelLoop.md#binary-operations-on-concepts):
+  `part(a,b)` is "the portion of `a` under `b`. Full parthood means the
+  restriction retains all of `a`", so the ratio is one at full parthood.
 
 #### The first layer: basic percepts and the concepts of order zero
 
