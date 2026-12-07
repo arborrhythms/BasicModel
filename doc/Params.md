@@ -196,8 +196,7 @@ Training loop and I/O.
 | `negSamples` | int | `64` | Negative samples per positive for CBOW / SBOW. Memory cost: $O(\text{batch} \cdot \text{negSamples} \cdot \text{dim})$ vs $O(\text{batch} \cdot \text{vocab})$ for full softmax. |
 | `TruthLoss` | float | `0.0` | Additive penalty for opposite-evidence overlap with the TruthSet: affirmed coordinates overlap denials, and denied coordinates overlap affirmations. `0.0` disables. |
 | `maskRate` | float | `0.15` | Within-sentence IR Bernoulli mask rate. BERT default 0.15. |
-| `trainEmbedding` | string | `"SBOW"` | Embedding update mode: `NONE`, `CBOW`, `SBOW`, `BACKPROP`, `BOTH`, `JOINT`. See table below. |
-| `embeddingScale` | float | `0.25` | JOINT-mode embedding loss weight $\lambda$: $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{model}} + \lambda \cdot \mathcal{L}_{\text{emb}}$. Ignored by other modes. |
+| `embeddingScale` | float | `0.25` | Embedding regularization scale (historical). |
 | `autoload` | bool | `true` | Load weights from `weightsPath` at construction. Stale incompatible checkpoints fail fast. |
 | `autosave` | bool | `false` | Save weights after training completes. |
 | `checkpointEveryBatches` | int | `0` | Save mid-training checkpoint every N optimizer steps. `0` disables periodic checkpoints. |
@@ -223,21 +222,6 @@ Training loop and I/O.
 | `actionRateRatio` | float in `(0,1]` | `1` | Ratio $\kappa$ of the action learning rates inside reconstruction's descent: the verb's action (`change`) uses $\kappa$ times the configured rate and the modifier's action $\kappa^2$ times it; codes keep the configured rate. See [GradientFlow](GradientFlow.md). |
 
 Which objective trains which parameters is in [GradientFlow](GradientFlow.md).
-
-#### `<trainEmbedding>` --- Embedding Update Modes
-
-During a training sentence's open pass, each enabled mode moves concept
-directions after priming and before the first forecast. Coactivation within
-a reading pulls same-order concepts together. Random inactive concepts of
-that order move toward the antipode of the active context. The step keeps
-the radius of each vector and excludes frozen rows. The symbol and percept
-forms supply no training context.
-
-| Mode | Open-pass concept embedding | Percept embeddings in the model optimizer |
-|------|-----------------------------|------------------------------------------|
-| `NONE` | Off | No |
-| `CBOW`, `SBOW` | On | No |
-| `BACKPROP`, `BOTH`, `JOINT` | On | Yes |
 
 
 ---
@@ -617,7 +601,6 @@ configuration and is set only by a runtime override.
 | `TetralemmaPolicy` block (+ per-space `tetralemmaOverride`) | `util.py` (`tetralemma_policy`) | `allowExcludedMiddle=1`, `allowContradiction=0`, `neitherThreshold=0.1` | Shared catuskoti policy under `<architecture>`; a space sets `<tetralemmaOverride enabled="true">` + its own `<TetralemmaPolicy>` to override. Legacy top-level `<TetralemmaPolicy>` still read as fallback. |
 | `hetTolerance` | `AttentionContext.install`, `SentenceField.arrive` | `1.0` | The fraction of overlapping evidence retained on both lanes of an arrival. Zero removes the shared overlap, and one preserves both lanes. |
 | `device` | `Models.py` (run entry) | unset | Runtime device (`cpu`, `gpu`, `cuda`, `mps`), used only when `BASICMODEL_DEVICE` is unset. |
-| `trainEmbeddings` | `Models.py` (BaseModel init) | unset | Architecture-level boolean read ahead of `<training><trainEmbedding>`: `true` selects `BOTH`, `false` selects `NONE`. |
 
 ### `<architecture><training>` level
 
@@ -739,7 +722,6 @@ Abridged from `data/MM_xor.xml`:
       <numEpochs>400</numEpochs>
       <learningRate>0.005</learningRate>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>JOINT</trainEmbedding>
       <embeddingScale>0.05</embeddingScale>
       <autoload>false</autoload>
     </training>
@@ -820,7 +802,6 @@ only the field operators `intersection`, `union` and `not`.
       <numEpochs>2</numEpochs>
       <batchSize>128</batchSize>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>BACKPROP</trainEmbedding>
       <autosave>true</autosave>
       <checkpointEveryBatches>500</checkpointEveryBatches>
       <sentenceExpectation>true</sentenceExpectation>
@@ -834,7 +815,6 @@ only the field operators `intersection`, `union` and `not`.
 Key points:
 
 - `<data><dataType>embedding</dataType>` activates the embedding-based input pipeline alongside the neural model.
-- `trainEmbedding=BACKPROP` trains model layers with gradients flowing through the codebook.
 - XML config defines the architecture. `weightsPath` stores the neural model checkpoint.
 - `minFrequency` gates vocabulary admission; words below it are buffered until they exceed the threshold.
 

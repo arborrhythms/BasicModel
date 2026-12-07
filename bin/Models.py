@@ -2506,34 +2506,12 @@ class BaseModel(Mereology, nn.Module):
         self.prediction_trial_ratio = float(
             TheXMLConfig.get("architecture.predictionTrialRatio"))
 
-        if "trainEmbedding" in arch and not isinstance(arch["trainEmbedding"], dict):
-            te = arch["trainEmbedding"]
-        elif "trainEmbeddings" in arch and not isinstance(arch["trainEmbeddings"], dict):
-            te = arch["trainEmbeddings"]
-        else:
-            te = _t("trainEmbedding")
-        if te is True:
-            te = "BOTH"
-        elif te is False or te is None:
-            te = "NONE"
-        self.train_embedding = te.upper()
-        self.optimize_embedding = self.train_embedding not in ("NONE", "CBOW", "SBOW")
-        # Stage 7 (doc/plans/2026-05-27-perceptstore-meta-taxonomy-
-        # reentrancy.md): radix mode reroutes ``vocabulary`` to the
-        # PerceptStore, but the orthographic-API Embedding still lives
-        # on ``subspace.what`` (constructed by ``_build_what_basis``).
-        # Resolve the Embedding via ``subspace.what`` so the back-ref
-        # wiring + optimizer hook reach the right object regardless of
-        # chunking mode.
         _emb_legacy = getattr(self.perceptualSpace.subspace, "what", None)
         if not isinstance(_emb_legacy, Embedding):
             _emb_legacy = (self.perceptualSpace.vocabulary
                            if isinstance(self.perceptualSpace.vocabulary,
                                          Embedding)
                            else None)
-        if self.optimize_embedding and _emb_legacy is not None:
-            emb_params = _emb_legacy.embedding_parameters()
-            self.perceptualSpace.params = self.perceptualSpace.params + emb_params
         self.loss.embedding_scale = float(_t("embeddingScale") or 0.1)
         self.loss.conceptual_similarity_scale = float(
             _t("conceptualSimilarityScale", 0.0) or 0.0)
@@ -2549,7 +2527,6 @@ class BaseModel(Mereology, nn.Module):
         set_clamps(str(TheXMLConfig.get('architecture.clampWeights')),
                    str(TheXMLConfig.get('architecture.clampActivations')))
         if _emb_legacy is not None:
-            _emb_legacy.optimize_embedding = self.optimize_embedding
             object.__setattr__(_emb_legacy, "_model", self)
 
         self.checkpoint_every_batches = int(os.environ.get(
@@ -2842,9 +2819,6 @@ class BaseModel(Mereology, nn.Module):
         ``getParameters()`` (which excludes alpha-managed params).
         Dedup by tensor ``data_ptr`` so a parameter owned by multiple
         modules is only optimized once.
-
-        When ``trainEmbedding`` is NONE or AR, embedding parameters
-        are excluded from the optimizer.
         """
         if lr is None:
             lr = float(self.cfg["architecture"]["training"]["learningRate"])
@@ -2901,10 +2875,10 @@ class BaseModel(Mereology, nn.Module):
                 embedding_ptrs.add(p.data_ptr())
                 if sparse_grad:
                     sparse_ptrs.add(p.data_ptr())
-        # Exclude embedding params entirely when trainEmbedding is NONE / AR
-        if not getattr(self, 'optimize_embedding', False):
+        # Embeddings are not trained in a standalone pass (item 1.35).
+        if embedding_ptrs:
             params = [p for p in params if p.data_ptr() not in embedding_ptrs]
-            sparse_ptrs.clear()
+            sparse_ptrs -= embedding_ptrs
 
         # The shared aligned ConceptualSpace dictionary has a stronger memory
         # contract than an ordinary sparse embedding. Stock SparseAdam still

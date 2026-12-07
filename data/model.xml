@@ -461,9 +461,6 @@
            NULL_PERCEPT.  Range [0,1]; BERT default 0.15. -->
       <maskRate>0.15</maskRate>
 
-      <!-- Embedding update mode:
-           NONE | CBOW | SBOW | BACKPROP | BOTH | JOINT. -->
-      <trainEmbedding>SBOW</trainEmbedding>
       <!-- Embedding co-occurrence loss weight λ in JOINT mode. -->
       <embeddingScale>0.25</embeddingScale>
 

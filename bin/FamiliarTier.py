@@ -535,9 +535,6 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
         from ConceptSpread import prepare_prime
         prepared = prepare_prime(owner, int(owner.nVectors), int(acts.shape[1]), acts.device)
         opened = open_fn(model, sid, acts, prepared)
-    if model.training and getattr(model, "train_embedding", None) not in (None, "NONE"):
-        from ConceptPlacement import embed_opening
-        embed_opening(owner, opened.primed, present)
     model._definition_fold_field = acts.detach()
     from ConceptEvidence import symbols
     readings = symbols(acts)

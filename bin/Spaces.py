@@ -4648,7 +4648,6 @@ class Embedding(Basis):
         self.pretrain = None       # PretrainModel, created in create()
         self.wv = None             # WordVectors (nn.Module with nn.Parameter)
         self.doc_spans = []
-        self.optimize_embedding = False  # set by ModelFactory from <trainEmbedding>
         object.__setattr__(self, '_model', None)  # back-ref to BasicModel, avoids nn.Module submodule registration
         self.doc_sources = []
         # Ergodic-noise rate parameter. Read by ``_ergodic_var`` to
@@ -5365,10 +5364,7 @@ class Embedding(Basis):
         if oov_words and not getattr(self, 'byte_mode', False):
             self.stage_oov(oov_words)
             codebook = self.getW()
-            # ``self.optimize_embedding`` previously triggered a model-
-            # wide optimizer rebuild after insert. Under the preallocated
-            # contract the optimizer never needs rebuilding; the model-
-            # level rebuild call is also retired.
+            # Under the preallocated contract the optimizer never needs rebuilding.
 
         # Phase 3: Build result tensor (all tokens now in codebook)
         result = torch.zeros([batch, self.nInput, self.nDim], device=TheDevice.get())

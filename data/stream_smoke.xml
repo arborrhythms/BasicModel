@@ -22,7 +22,6 @@
       <numEpochs>1</numEpochs>
       <batchSize>4</batchSize>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>BACKPROP</trainEmbedding>
       <autoload>false</autoload>
       <sentenceExpectation>true</sentenceExpectation>
     </training>
