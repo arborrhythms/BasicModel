@@ -895,53 +895,58 @@ class SparsePi4(SparsePiLDU):
     """
 
     def __init__(self, nInput: int, nOutput: int, entries: int, *,
-                 cgls_steps: int = 12, naive: bool = False, n_scouts: int = 0):
+                 cgls_steps: int = 12, naive: bool = False, n_candidates: int = 0):
         self.cgls_steps = int(cgls_steps)
         self.naive = bool(naive)
         self._bucket_n = 256
         self._bucket_slots = 256
         super().__init__(nInput, nOutput, entries)
         self._sync_buckets()
-        self.n_scouts = 0
-        if int(n_scouts) > 0:
-            self.enable_scouts(int(n_scouts))
+        self.n_candidates = 0
+        if int(n_candidates) > 0:
+            self.enable_candidates(int(n_candidates))
 
-    def enable_scouts(self, n_scouts: int = 2) -> None:
-        """Enable ``n_scouts`` dense spare scout rows operating over all inputs."""
-        k = int(n_scouts)
+    def enable_candidates(self, n_candidates: int = 2) -> None:
+        """Enable ``n_candidates`` dense candidate rows operating over all inputs."""
+        k = int(n_candidates)
         if k <= 0:
-            raise ValueError("n_scouts must be positive")
-        self.n_scouts = k
+            raise ValueError("n_candidates must be positive")
+        self.n_candidates = k
         device = self.value.device
         dtype = self.value.dtype
         scale = 0.25 / math.sqrt(max(1, self.nInput))
         w = torch.randn(k, self.nInput, device=device, dtype=dtype) * scale
-        self.scout_weight = nn.Parameter(w)
-        self.register_buffer("_scout_activity", torch.zeros(k, device=device, dtype=dtype), persistent=False)
+        self.candidate_weight = nn.Parameter(w)
+        self.register_buffer("_candidate_activity", torch.zeros(k, device=device, dtype=dtype), persistent=False)
 
-    def forward_scouts(self, x: torch.Tensor) -> torch.Tensor:
-        """Dense projection of ``x`` onto spare scout rows for coverage discovery."""
-        if not self.n_scouts:
+    def forward_candidates(self, x: torch.Tensor, *, competitive: bool = False) -> torch.Tensor:
+        """Dense projection of ``x`` onto candidate rows, optionally winner-takes-step."""
+        if not self.n_candidates:
             return x.new_zeros(*x.shape[:-1], 0)
-        out = F.linear(x, self.scout_weight.to(x))
+        out = F.linear(x, self.candidate_weight.to(x))
+        if competitive:
+            winner = out.argmax(dim=-1, keepdim=True)
+            win_mask = torch.zeros_like(out).scatter_(-1, winner, 1.0)
+            out = out * win_mask
         with torch.no_grad():
             reduce_dims = tuple(range(out.ndim - 1))
             act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
-            self._scout_activity.mul_(0.875).add_(0.125 * act.to(self._scout_activity))
+            self._candidate_activity.mul_(0.875).add_(0.125 * act.to(self._candidate_activity))
         return out
 
     @torch.no_grad()
-    def check_promote(self, target_rows, *, top_k: int = 4,
-                      min_concentration: float = 0.5, min_weight: float = 0.1):
-        """Promote any scout row whose weight concentrates on ``<= top_k`` inputs."""
-        if not self.n_scouts:
+    def promote_candidates(self, target_rows, *, top_k: int = 4,
+                           min_concentration: float = 0.5, min_weight: float = 0.1,
+                           optimizer=None):
+        """Promote any positive concentrated candidate row into sparse entries."""
+        if not self.n_candidates:
             return []
         targets = iter(target_rows)
         promoted = []
         k = min(int(top_k), self.nInput)
         scale = 0.25 / math.sqrt(max(1, self.nInput))
-        for s in range(self.n_scouts):
-            w = self.scout_weight.detach()[s]
+        for s in range(self.n_candidates):
+            w = self.candidate_weight.detach()[s]
             pos_w = w.clamp_min(0.0)
             total = float(w.abs().sum())
             if total <= 0.0:
@@ -969,9 +974,14 @@ class SparsePi4(SparsePiLDU):
                     added.append((inp, val))
             if added:
                 promoted.append((row, added))
-                fresh = torch.randn(self.nInput, device=self.scout_weight.device, dtype=w.dtype) * scale
-                self.scout_weight.data[s].copy_(fresh)
-                self._scout_activity[s] = 0.0
+                fresh = torch.randn(self.nInput, device=self.candidate_weight.device, dtype=w.dtype) * scale
+                self.candidate_weight.data[s].copy_(fresh)
+                self._candidate_activity[s] = 0.0
+                if optimizer is not None and self.candidate_weight in optimizer.state:
+                    st = optimizer.state[self.candidate_weight]
+                    for buf_key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq", "momentum_buffer"):
+                        if buf_key in st and torch.is_tensor(st[buf_key]):
+                            st[buf_key][s].zero_()
         return promoted
 
     @torch.no_grad()
@@ -993,9 +1003,9 @@ class SparsePi4(SparsePiLDU):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
-        if self.n_scouts and prefix + "scout_weight" not in state_dict:
+        if self.n_candidates and prefix + "candidate_weight" not in state_dict:
             state_dict = dict(state_dict)
-            state_dict[prefix + "scout_weight"] = self.scout_weight.detach().clone()
+            state_dict[prefix + "candidate_weight"] = self.candidate_weight.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
@@ -1168,56 +1178,60 @@ class SparseSigma4(SelectedSigma):
     def __init__(self, nInput: int, nOutput: int, inputs: int, *,
                  nonlinear: bool = True, symbols: int | None = None,
                  cgls_steps: int = 12, naive: bool = False, pivotless: bool = False,
-                 n_scouts: int = 0):
+                 n_candidates: int = 0):
         super().__init__(nInput, nOutput, inputs, nonlinear=nonlinear, symbols=symbols, pivotless=pivotless)
         self.cgls_steps = int(cgls_steps)
         self.naive = bool(naive)
-        self.n_scouts = 0
-        if int(n_scouts) > 0:
-            self.enable_scouts(int(n_scouts))
+        self.n_candidates = 0
+        if int(n_candidates) > 0:
+            self.enable_candidates(int(n_candidates))
 
-    def enable_scouts(self, n_scouts: int = 2) -> None:
-        """Enable ``n_scouts`` dense spare scout rows operating over all inputs."""
-        k = int(n_scouts)
+    def enable_candidates(self, n_candidates: int = 2) -> None:
+        """Enable ``n_candidates`` dense candidate rows operating over all inputs."""
+        k = int(n_candidates)
         if k <= 0:
-            raise ValueError("n_scouts must be positive")
-        self.n_scouts = k
+            raise ValueError("n_candidates must be positive")
+        self.n_candidates = k
         device = self.value.device
         dtype = self.value.dtype
         scale = 0.25 / math.sqrt(max(1, self.nInput))
         w = torch.randn(k, self.nInput, device=device, dtype=dtype) * scale
-        self.scout_weight = nn.Parameter(w)
-        self.register_buffer("_scout_activity", torch.zeros(k, device=device, dtype=dtype), persistent=False)
+        self.candidate_weight = nn.Parameter(w)
+        self.register_buffer("_candidate_activity", torch.zeros(k, device=device, dtype=dtype), persistent=False)
 
-    def forward_scouts(self, x: torch.Tensor) -> torch.Tensor:
-        """Dense projection of ``x`` onto spare scout rows for coverage discovery."""
-        if not self.n_scouts:
+    def forward_candidates(self, x: torch.Tensor, *, competitive: bool = False) -> torch.Tensor:
+        """Dense projection of ``x`` onto candidate rows, optionally winner-takes-step."""
+        if not self.n_candidates:
             return x.new_zeros(*x.shape[:-1], 0)
-        out = F.linear(x, self.scout_weight.to(x))
+        out = F.linear(x, self.candidate_weight.to(x))
+        if competitive:
+            winner = out.argmax(dim=-1, keepdim=True)
+            win_mask = torch.zeros_like(out).scatter_(-1, winner, 1.0)
+            out = out * win_mask
         with torch.no_grad():
             reduce_dims = tuple(range(out.ndim - 1))
             act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
-            self._scout_activity.mul_(0.875).add_(0.125 * act.to(self._scout_activity))
+            self._candidate_activity.mul_(0.875).add_(0.125 * act.to(self._candidate_activity))
         return out
 
     @torch.no_grad()
-    def check_promote(self, target_rows, *, top_k: int = 4,
-                      min_concentration: float = 0.5, min_weight: float = 0.1,
-                      optimizer=None):
-        """Promote any scout row whose weight concentrates on ``<= top_k`` inputs."""
-        if not self.n_scouts:
+    def promote_candidates(self, target_rows, *, top_k: int = 4,
+                           min_concentration: float = 0.5, min_weight: float = 0.1,
+                           optimizer=None):
+        """Promote any positive concentrated candidate row into sparse reads."""
+        if not self.n_candidates:
             return []
         targets = iter(target_rows)
         promoted = []
         k = min(int(top_k), self.nInput)
         scale = 0.25 / math.sqrt(max(1, self.nInput))
-        for s in range(self.n_scouts):
-            w = self.scout_weight.detach()[s]
-            abs_w = w.abs()
-            total = float(abs_w.sum())
+        for s in range(self.n_candidates):
+            w = self.candidate_weight.detach()[s]
+            pos_w = w.clamp_min(0.0)
+            total = float(w.abs().sum())
             if total <= 0.0:
                 continue
-            top_vals, top_idx = torch.topk(abs_w, k)
+            top_vals, top_idx = torch.topk(pos_w, k)
             if float(top_vals[0]) < min_weight:
                 continue
             if float(top_vals.sum()) / max(total, 1e-12) < min_concentration:
@@ -1232,18 +1246,25 @@ class SparseSigma4(SelectedSigma):
                 if mag < min_weight:
                     continue
                 val = float(w[inp])
-                read_id = (inp + self.nSymbols) if (val < 0 and inp < self.nSymbols) else inp
+                if val < min_weight:
+                    continue
+                read_id = inp
                 if read_id in existing:
                     continue
                 place = self.add_read(row, read_id, optimizer=optimizer)
-                self.set_w(place, abs(val))
+                self.set_w(place, val)
                 existing.add(read_id)
                 added.append((read_id, val))
             if added:
                 promoted.append((row, added))
-                fresh = torch.randn(self.nInput, device=self.scout_weight.device, dtype=w.dtype) * scale
-                self.scout_weight.data[s].copy_(fresh)
-                self._scout_activity[s] = 0.0
+                fresh = torch.randn(self.nInput, device=self.candidate_weight.device, dtype=w.dtype) * scale
+                self.candidate_weight.data[s].copy_(fresh)
+                self._candidate_activity[s] = 0.0
+                if optimizer is not None and self.candidate_weight in optimizer.state:
+                    st = optimizer.state[self.candidate_weight]
+                    for buf_key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq", "momentum_buffer"):
+                        if buf_key in st and torch.is_tensor(st[buf_key]):
+                            st[buf_key][s].zero_()
         return promoted
 
     @torch.no_grad()
@@ -1264,9 +1285,9 @@ class SparseSigma4(SelectedSigma):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
-        if self.n_scouts and prefix + "scout_weight" not in state_dict:
+        if self.n_candidates and prefix + "candidate_weight" not in state_dict:
             state_dict = dict(state_dict)
-            state_dict[prefix + "scout_weight"] = self.scout_weight.detach().clone()
+            state_dict[prefix + "candidate_weight"] = self.candidate_weight.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
