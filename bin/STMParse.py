@@ -153,7 +153,9 @@ def program(word_events, order, kind, local, offsets, word_owners, owners, sente
     stamps = word_events[..., 0].gather(1, positions.clamp_min(0))
     word_actions = torch.stack((torch.zeros_like(positions), torch.full_like(positions, -1),
         torch.arange(width, device=order.device)[None].expand(batch, -1)), -1)
-    op_actions = torch.stack((kind, local, torch.where(kind == 2, offsets, -1)), -1)
+    # A unary rule's third number is its depth; a swap's, here, the trace
+    # column of the binary rule that made its node, named below by action.
+    op_actions = torch.stack((kind, local, torch.where((kind == 2) | (kind == 3), offsets, -1)), -1)
     actions = torch.cat((word_actions, op_actions), 1)
     live = torch.cat((words_live, ops_live), 1)
     stamps = torch.cat((2 * stamps, 2 * order + 1), 1)
@@ -162,6 +164,15 @@ def program(word_events, order, kind, local, offsets, word_owners, owners, sente
     take = torch.where(live, stamps, torch.iinfo(torch.long).max).argsort(dim=1, stable=True)
     actions = torch.where(live[..., None], actions, -1).gather(1, take[..., None].expand(-1, -1, 3))
     columns = torch.where(live, slots, -1).gather(1, take)
+    # The reading replays a swap by the action that made its node
+    # (ReadingIndex): each trace column's place among the actions.
+    places = torch.arange(take.shape[1], device=order.device)[None].expand(batch, -1)
+    placed = torch.full((batch, order.shape[1] + 1), -1, dtype=places.dtype, device=order.device)
+    placed = placed.scatter(1, torch.where(columns >= 0, columns, order.shape[1]), places)[:, :-1]
+    swaps = actions[..., 0] == 3
+    made = placed.gather(1, actions[..., 2].clamp(0, order.shape[1] - 1))
+    actions = torch.cat((actions[..., :2], torch.where(swaps, torch.where(actions[..., 2] >= 0, made, -1),
+                                                       actions[..., 2])[..., None]), -1)
     count = live.sum(1, keepdim=True)
     from Meaning import require_sentence_tensor
     require_sentence_tensor((count <= target_width).all(), 'parse events exceed their constructed capacity')
