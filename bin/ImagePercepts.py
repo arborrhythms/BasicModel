@@ -160,6 +160,72 @@ def attach(model, sid, bank):
     )
 
 
+def _identified_pixels(model, field, place, levels):
+    """Match an admitted intensity's forward code at the requested pixel.
+
+    The transpose gives graded support for possibly overlapping percepts.
+    An intensity is a codebook value: its magnitude is independent of the
+    strength of its recognition. Compare hypotheses through the same pixel
+    and order-zero readers, including the preceding tick.
+    """
+    from SentenceField import inventory
+    owner = model._concept_owner()
+    basic = owner.basic_percepts
+    columns = place.any(0).nonzero().flatten()
+    pattern = field.evidence
+    result = pattern.new_zeros(place.shape)
+    identified = torch.zeros_like(place)
+    if not columns.numel() or not levels.numel():
+        return result, identified
+    seats = inventory(owner, field)
+    if seats.ndim == 1:
+        seats = seats[:, None].expand(-1, place.shape[0])
+    n0 = owner.order_zero.nOutput
+    valid = (seats >= 0) & (seats < n0)
+    seats = seats.clamp(0, n0 - 1)
+    target = pattern.index_select(2, columns)
+    where = field.where.index_select(1, columns)
+    B, E = where.shape[:2]
+    shape = (B * E, 1)
+    addresses = where.reshape(*shape, 2)
+    # Other streams can have padding or a different modality at this column.
+    addresses = torch.where(place.index_select(1, columns).reshape(*shape, 1), addresses, 0)
+    rows = image_rows(model)
+    codes = basic.bank_codes(rows)
+    best = target.new_full((B, E), torch.inf)
+    reference = torch.zeros_like(target)
+    recognized_level = target.new_zeros(B, E)
+    unique = torch.zeros_like(best, dtype=torch.bool)
+    for level in levels.unique():
+        with torch.no_grad():
+            bank = basic.value_bank(level.expand(shape), addresses, registry=model.where_registry,
+                                    when_encoding=model.when_encoding, time=model.present(),
+                                    observed=torch.ones(shape, device=place.device, dtype=torch.bool))
+            bank = replace(bank, rows=tuple(rows), codes=codes)
+            values = basic.read_values(bank)[:, :, 0].reshape(len(rows), B, E, 2)
+            inputs = rows
+            if owner.percept_delay:
+                values, inputs = owner.delayed_percepts(values, rows, publish=False, keep=False)
+            expected = owner.order_zero_field(values, inputs, seats)
+            expected = expected * valid[..., None, None]
+            distance = ((expected - target.detach()).square() * valid[..., None, None]).sum((0, 3))
+            closer = distance < best
+            unique = closer | (unique & (distance > best))
+            reference = torch.where(closer[None, ..., None], expected, reference)
+            recognized_level = torch.where(closer, level, recognized_level)
+            best = torch.minimum(best, distance)
+    # Emit the discrete centroid. Use the projection along its forward code
+    # as the straight-through gradient for the reconstruction loss.
+    energy = reference.square().sum((0, 3))
+    residual = ((target - reference) * reference).sum((0, 3))
+    amplitude = (1. + residual / torch.where(energy > 0, energy, 1.)).clamp(0., 1.)
+    live = place.index_select(1, columns) & (energy > 0) & (amplitude > 0)
+    graded = recognized_level * amplitude
+    result[:, columns] = recognized_level + (graded - graded.detach())
+    identified[:, columns] = live & unique & target.ne(0).any((0, 3))
+    return result, identified
+
+
 def _given_back(model, field):
     """Recover pixel and thing intensities from the field, with their place masks.
 
@@ -187,11 +253,13 @@ def _given_back(model, field):
     value = basic.felt(rows).to(found) if rows else found.new_zeros(0)
     candidates = degree[:len(rows)] * value[:, None, None]
     back = torch.cat((found.new_zeros(1, B, E), candidates)).amax(0) * place
+    decoded, recognized = _identified_pixels(model, field, place, value)
+    back = torch.where(recognized, decoded, back)
     index = (where[..., 0] - lo).clamp(0, hi - lo - 1)
     spread = F.one_hot(index, hi - lo).to(back) * place[..., None].to(back)            # [B, E, P]
     pixels = (back[..., None] * spread).amax(1)
     read = (degree[:len(rows)].detach() > 0).any(0)
-    by_pixels = (read[..., None] & spread.bool()).any(1)
+    by_pixels = ((read | recognized)[..., None] & spread.bool()).any(1)
     if not things:
         return pixels, by_pixels, torch.zeros_like(pixels), torch.zeros_like(by_pixels)
     thing, given = basic.thing_back(things, degree[len(rows):], where, model.where_registry, lo, hi)
