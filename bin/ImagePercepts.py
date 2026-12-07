@@ -182,6 +182,7 @@ def _identified_pixels(model, field, place, levels):
     if seats.ndim == 1:
         seats = seats[:, None].expand(-1, place.shape[0])
     n0 = owner.order_zero.nOutput
+    inventory_rows = seats
     valid = (seats >= 0) & (seats < n0)
     seats = seats.clamp(0, n0 - 1)
     target = pattern.index_select(2, columns)
@@ -222,6 +223,9 @@ def _identified_pixels(model, field, place, levels):
             expected = owner.order_zero_field(values, inputs, seats)
             expected = expected * valid[..., None, None]
             if projection is not None:
+                caps = owner._field_caps()
+                if sum(caps) == expected.shape[0]:
+                    expected, _, _ = owner._compose_at_rows(expected[:caps[0]], caps, inventory_rows, packed=True)
                 hypothesis = replace(field, evidence=expected, where=where, primed=None)
                 expected = primed(owner, hypothesis, prepared_prime=projection).evidence
             distance = ((expected - target.detach()).square() * valid[..., None, None]).sum((0, 3))
