@@ -518,7 +518,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         score = spelling_scores(held, kept, spelled)
         w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1)
         spelt = F.one_hot(table.clamp_min(0), 256).to(w) * (table >= 0)[..., None].to(w)   # [P, L, 256]
-        offsets = torch.einsum('bep,plv->belv', w * presence[..., None], spelt)
+        offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
         choice = drawn(score.detach(), noise=rand_what)
     else:
         offsets = value.new_zeros(B, E, L, 256)
@@ -555,10 +555,16 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
             when = when.scatter_reduce(1, at[..., None].expand(-1, -1, when.shape[-1]),
                                        strength.reshape(B, -1, when.shape[-1]), 'amax', include_self=True)
     else:
-        for i in range(L):
-            amounts[:, i:i + A] += torch.einsum('bea,bev->bav', q, offsets[:, :, i])
+        if L:
+            q_t = q.transpose(-2, -1)
+            pasted_all = torch.matmul(q_t[:, None], offsets.permute(0, 2, 1, 3))
             if when is not None:
-                when[:, i:i + A] += torch.einsum('bea,be,bed->bad', q, offsets[:, :, i].sum(-1), when_code)
+                when_rhs = offsets.sum(-1).transpose(1, 2).unsqueeze(-1) * when_code[:, None, :, :]
+                when_all = torch.matmul(q_t[:, None], when_rhs)
+            for i in range(L):
+                amounts[:, i:i + A] += pasted_all[:, i]
+                if when is not None:
+                    when[:, i:i + A] += when_all[:, i]
     # A percept said with no concept row (a delimiter held between two
     # readings) is pasted whole at its own start: each byte of its spelling.
     said = getattr(field, 'said', None)

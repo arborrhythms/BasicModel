@@ -12662,19 +12662,35 @@ class BasicModel(BaseModel):
     def _word_symbol_concept_ids(self):
         """Native word handles for the formula, or a numeric input's handle."""
         isp = getattr(self, 'inputSpace', None)
+        words = word_view(isp, 'concept_rows')
+        objects = word_view(isp, 'object_rows')
+        cids = word_view(isp, 'concept_ids')
+        oids = word_view(isp, 'object_ids')
+        if not torch.compiler.is_compiling() and isp is not None:
+            key = tuple(
+                None if not torch.is_tensor(t) else (id(t), t._version)
+                for t in (words, objects, cids, oids)
+            )
+            cached = isp.__dict__.get('_word_symbol_concept_ids_cache')
+            if cached is not None and cached[0] == key:
+                return cached[1]
+        else:
+            key = None
         rows = self._word_symbol_rows()
         if rows is None or (not torch.compiler.is_compiling() and not bool((rows >= 0).any())):
-            return None
-        unknown = torch.full_like(rows, -1)
-        def addresses(name):
-            values = word_view(isp, name)
-            if not torch.is_tensor(values) or values.shape != rows.shape:
-                return unknown
-            if values.dtype != torch.long:
-                raise TypeError('native concept IDs must use integer address tensors')
-            return torch.where(values.to(rows.device) > 0, values.to(rows.device), unknown)
-        words = word_view(isp, 'concept_rows')
-        return torch.where(words >= 0, addresses('concept_ids'), addresses('object_ids'))
+            out = None
+        else:
+            unknown = torch.full_like(rows, -1)
+            def addresses(values):
+                if not torch.is_tensor(values) or values.shape != rows.shape:
+                    return unknown
+                if values.dtype != torch.long:
+                    raise TypeError('native concept IDs must use integer address tensors')
+                return torch.where(values.to(rows.device) > 0, values.to(rows.device), unknown)
+            out = torch.where(words >= 0, addresses(cids), addresses(oids))
+        if key is not None:
+            isp.__dict__['_word_symbol_concept_ids_cache'] = (key, out)
+        return out
 
     def _word_lexical_forms(self, batch, width):
         """Gather forward-resolved grammar forms by retained WORD row.

@@ -808,28 +808,30 @@ class Looks:
                        None if s.forecasts is None else inputs.memory.new_zeros(
                            len(self.present), len(s.forecasts.inventory_rows()), 2), slots, buffer)
 
-        # Some configurations have optional columns or fixed layout integers. Only
-        # tensors travel across the higher-order operator boundary.
-        leaves, spec = tree_flatten(initial)
-        slots = tuple(i for i, v in enumerate(leaves) if torch.is_tensor(v))
-        def unpack(tensors):
-            columns = list(leaves)
-            for i, value in zip(slots, tensors):
-                columns[i] = value
-            return tree_unflatten(columns, spec)
+        if capturing:
+            # Some configurations have optional columns or fixed layout integers. Only
+            # tensors travel across the higher-order operator boundary.
+            leaves, spec = tree_flatten(initial)
+            slots = tuple(i for i, v in enumerate(leaves) if torch.is_tensor(v))
+            def unpack(tensors):
+                columns = list(leaves)
+                for i, value in zip(slots, tensors):
+                    columns[i] = value
+                return tree_unflatten(columns, spec)
 
-        def pack(state):
-            values = spec.flatten_up_to(state)
-            if capturing:
+            def pack(state):
+                values = spec.flatten_up_to(state)
                 return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
-            return tuple(values[i] for i in slots)
 
-        def condition(*tensors):
-            rounds = unpack(tensors)[0]
-            # A round is run while a row remains open (including no-op turns
-            # under learned legality) or takes a look, rule, push, or tree op.
-            return ((self.present & ~rounds[0].closed)
-                    | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0)).any()
+            def condition(*tensors):
+                rounds = unpack(tensors)[0]
+                # A round is run while a row remains open (including no-op turns
+                # under learned legality) or takes a look, rule, push, or tree op.
+                return ((self.present & ~rounds[0].closed)
+                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0)).any()
+
+            def body(*tensors):
+                return pack(_body_step(unpack(tensors)))
 
         def _write_receipt(turn, column, value):
             if (not capturing and not column.requires_grad and not value.requires_grad
@@ -837,12 +839,9 @@ class Looks:
                 return column.index_copy_(0, turn, value[None])
             return column.index_copy(0, turn, value[None])
 
-        def body(*tensors):
-            return _body(tensors)
-
-        def _body(tensors, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
-                  has_tree=True, word_active_ops=None, close_active_ops=None):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = unpack(tensors)
+        def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
+                       has_tree=True, word_active_ops=None, close_active_ops=None):
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = loop_state
             rounds, left, kind, rows, rule, pushing, tree, step_failed = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
@@ -993,21 +992,21 @@ class Looks:
                     rec_grads,
                 ))
             scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer)
-            return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
-                         prediction, slots, buffer))
+            return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
+                    prediction, slots, buffer)
 
-        packed_initial = pack(initial)
-        result = _carries_with_grad(packed_initial) if capturing else packed_initial
         rounds_run = start_round
         if capturing:
+            result = _carries_with_grad(pack(initial))
             result = torch.while_loop(condition, body, result)
+            loop_out = unpack(result)
         else:
-            # Eager runs the same body round after round; the native loop
-            # would trace the body even here, and nothing a round calls could
-            # be watched as it runs.
+            # Eager runs the same body round after round; skip pytree pack/unpack
+            # on every iteration while keeping identical loop state tuples.
             r_reduce = int(walk.chooser.r_reduce)
+            loop_out = initial
             while True:
-                scheduled, _, reading, _, _, _, _, _ = unpack(result)
+                scheduled, _, reading, _, _, _, _, _ = loop_out
                 rows_r, rule_r, push_r, tree_r = scheduled[3], scheduled[4], scheduled[5], scheduled[6]
                 took = rule_r >= 0
                 closing = took & ~(s.live & ~reading[0]).any(-1)
@@ -1036,11 +1035,11 @@ class Looks:
                 close_active_ops = ((frozenset(r for r in close_rules if 0 <= r < r_reduce),
                                      frozenset(r - r_reduce for r in close_rules if r >= r_reduce))
                                     if has_close_rule else None)
-                result = _body(result, has_look=has_look, has_push=has_push,
-                               has_word_rule=has_word_rule, has_close_rule=has_close_rule, has_tree=has_tree,
-                               word_active_ops=word_active_ops, close_active_ops=close_active_ops)
+                loop_out = _body_step(loop_out, has_look=has_look, has_push=has_push,
+                                      has_word_rule=has_word_rule, has_close_rule=has_close_rule, has_tree=has_tree,
+                                      word_active_ops=word_active_ops, close_active_ops=close_active_ops)
                 rounds_run += 1
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer = unpack(result)
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer = loop_out
         if save_prefix:
             self._prefix_checkpoints = prefix_checkpoints
             self._final_receipts = receipts

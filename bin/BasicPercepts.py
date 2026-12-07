@@ -2878,7 +2878,8 @@ class BasicPercepts(nn.Module):
             pad = torch.iinfo(torch.long).min
             members = rows.new_tensor([list(group) + [pad] * (width - len(group))
                                        for group in groups] + [[pad] * width], dtype=torch.long)
-            cached = self.index, len(self.index), members, rows.new_tensor(valued + [False], dtype=torch.bool)
+            has_any_whole = any(bool(group) for group in groups)
+            cached = self.index, len(self.index), members, rows.new_tensor(valued + [False], dtype=torch.bool), has_any_whole
             self.__dict__['_property_members'] = cached
         members = cached[2]
         known = (rows >= 0) & (rows < len(self.index))
@@ -2892,7 +2893,7 @@ class BasicPercepts(nn.Module):
                 and torch.is_grad_enabled() and weights.requires_grad):
             # With no addressed member the scalar reader has no parameter in
             # its graph. Preserve absent gradients for the optimizer.
-            if not bool(held.any()):
+            if not cached[4] or not bool(held.any()):
                 return neutral
         size = weights.shape[0]
         require_sentence_tensor((~held | ((refs >= -size) & (refs < size))).all(),

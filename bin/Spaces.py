@@ -9646,6 +9646,7 @@ class InputSpace(Space):
         self._occurrence_width = int(
             getattr(self, "_occurrence_width", 0) or 0)
         self._cached_embedding = None
+        self.__dict__.pop('_word_symbol_concept_ids_cache', None)
         self._clear_sentence_layout()
         # _end_of_stream is a host-side ``list[bool]`` under the
         # rolling-cursor contract (the canonical hard-reset signal is
@@ -20110,12 +20111,17 @@ class WholeSpace(Space):
 
     def _predicate_masks(self):
         """``(atom_on, discard_on)`` over the columns, on the host."""
+        key = (id(self.atom_level), self.atom_level._version)
+        cached = self.__dict__.get("_predicate_masks_host")
+        if cached is not None and self.__dict__.get("_predicate_masks_version") == key:
+            return cached
         with torch.no_grad():
             atom_on = (torch.sigmoid(self.atom_level) > 0.5).to("cpu")
         discard_on = torch.zeros_like(atom_on)
         discard_on[0] = True                                # the absence of input
         masks = (atom_on, discard_on)
         self.__dict__["_predicate_masks_host"] = masks
+        self.__dict__["_predicate_masks_version"] = key
         return masks
 
     def _predicate_masks_host_cached(self):
