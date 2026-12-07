@@ -52,3 +52,5 @@ A replay of the perceptual boundary updates separated the two words after 96 pai
 ## Full-model build of the varied lesson
 
 The full teacher passed the word boundary and both held-out punctuation checks on ArborStudio. Building and publishing the two tensors took **768.77 s**. This cold build was timed separately from the warm six-file run.
+
+The successful build used 192 presentations. Two new Python processes then called `taught_cut()` with the builder replaced by an assertion that would fail on a miss. They loaded the same key in 0.067 s and 0.062 s, including hash computation and deserialization, excluding interpreter and module startup. Both returned CPU tensors shaped `(265,)` and `(9, 256)`. These measurements isolate fixture lookup from the six-file suite's other work.
