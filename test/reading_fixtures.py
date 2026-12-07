@@ -528,6 +528,34 @@ def take_named_rules(model, monkeypatch, names):
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
 
 
+def take_binary_rules(model, monkeypatch, operation=None):
+    """Supply the loop's operator at every round, for tests of a completed
+    binary tree: the ``push`` of each unit at the round after its look;
+    then a binary rule wherever the round is offered one (``operation``
+    where named, else the first offered that makes a node of two: not
+    ``swap``, not ``bind``); then the next look; with no word left and no
+    such rule offered, ``done``. No unary rule is taken."""
+    chooser = model._stm_reducer()
+    choose_look = chooser.choose_look
+    binary = [rule.method_name for rule in model.languageSpace._compose_binary_rules]
+    columns = [column for column, name in enumerate(binary)
+               if (name == operation if operation is not None else name not in ('swap', 'bind'))]
+
+    def round_choice(key, can_attend, **options):
+        rules = options.get('rules')
+        if options.get('replay_action') is None:
+            looks = 2 + len(chooser.fragment_kinds)
+            push = pushing(chooser, options, can_attend)
+            action = torch.where(can_attend, 0, 1)
+            if rules is not None:
+                for column in reversed(columns):
+                    action = torch.where(rules[:, column], looks + column, action)
+            options['replay_action'] = torch.where(push, push_action(chooser, options), action)
+        return choose_look(key, can_attend, **options)
+
+    monkeypatch.setattr(chooser, 'choose_look', round_choice)
+
+
 def take_offered_rules(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of what follows
     the choice: after each look the ``push`` of the unit it took, then one
