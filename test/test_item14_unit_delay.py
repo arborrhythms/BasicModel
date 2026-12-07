@@ -247,11 +247,16 @@ def test_a_kind_reads_a_concept_one_step_back_and_the_step_is_the_percepts(monke
     from FieldProjection import close
     cs, store, rows = _two_orders(monkeypatch)
     x, gained, before = rows['x'], rows['gained'], rows['before']
-    weigh(cs, cs.add_concept_edge(gained, x), 1.)
-    weigh(cs, cs.link_delayed_concept(gained, x), 1., negated=True)
-    weigh(cs, cs.link_delayed_concept(before, x), 1.)
-    # Each kind reads its written entries alone (the others begin at random).
+    # Each kind reads its written entries alone: the symbols its list
+    # selected beside them begin at random, and are written at nothing
+    # before a weight is written by hand, so that the weight written is the
+    # weight read.
     from symbol_fixtures import only_stated
+    for kind, state, negated in ((gained, cs.add_concept_edge, False), (gained, cs.link_delayed_concept, True),
+                                 (before, cs.link_delayed_concept, False)):
+        position = state(kind, x)
+        only_stated(store, kind)
+        weigh(cs, position, 1., negated=negated)
     only_stated(store, gained, before)
     clock = _Clock()
     object.__setattr__(cs, '_model', clock)
@@ -336,7 +341,7 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
     ``lost`` is seated through its entry on ``x`` and reads nothing. At the
     opening after ``x``, nothing active now reaches it: it is seated from
     what was active at the opening before and reads above nothing, as
-    ``x`` one step back. With ``x`` at neither opening it is never seated."""
+    ``x`` one step back. With ``x`` at neither opening it reads nothing."""
     import Spaces
     from basic_fixtures import feature, with_own_codes
     from order_fixtures import force_order
@@ -379,16 +384,21 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
     assert first['seated'] and first['lost'] <= 0.
     assert second['seated'] and second['x_back'] > 0 and second['lost'] > 0
     assert second['lost'] == pytest.approx(math.tanh(second['x_back']), abs=1e-3)
-    assert [step['seated'] for step in measured['y then y']] == [False, False]
+    # With one symbol for each column ``lost``'s list also selects the
+    # symbols nearest it (``y``'s among them), written at nothing above: it
+    # may be seated through one, and reads nothing.
+    assert all(step['lost'] in (None, 0.) for step in measured['y then y'])
     assert all(step['x_back'] == 0. for step in measured['y then y'])
     # The plan a forward compiled whole reads, staged on the host, holds the
-    # entry; from ``x`` at the last opening it reaches ``lost`` with ``y`` now.
+    # entry; from ``x`` at the last opening it reaches ``lost`` with nothing
+    # active now. (With ``y`` now ``lost`` is reached either way: its list
+    # selects ``y``'s symbol.)
     from FieldProjection import reachable_rows
     cs.clear_delay()
     opening(100)
     cs._prepare_closure_plan_host(torch.device('cpu'))
     standing, sources, targets, rounds, back = Spaces._concept_alloc_of(cs).layer().__dict__['_closure_plan']
-    S, now = int(Spaces._concept_alloc_of(cs).layer().nOutput), torch.tensor([[False, True]]).T
+    S, now = int(Spaces._concept_alloc_of(cs).layer().nOutput), torch.tensor([[False, False]]).T
     members = torch.tensor([rows['x'], rows['y']])
     with pytest.MonkeyPatch.context() as compiling:
         # The plan is padded with row S, which only the compiled closure has.
@@ -680,6 +690,7 @@ def test_what_attend_predicted_masks_the_way_down():
         assert measured[name]['x'] == 1. and measured[name]['A'] == measured['open']['A'] > 0
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_openings_are_compared_with_openings(tmp_path, monkeypatch):
     """(b) Two sentences, each of two words. At the second sentence's
     opening what is one step back is the first sentence's opening field,

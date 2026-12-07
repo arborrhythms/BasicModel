@@ -10,8 +10,8 @@ its concept. A kept index keeps its number, a new one begins anew; the
 positions are learned by skip-gram with negative sampling; a checkpoint
 keeps the positions, the tables, the numbers, the slots and the ladders.
 Order zero is wired the same way (:class:`Layers.OrderZeroWiring`): each
-concept reads at most ``sigmaInputs`` basic percepts, its own first, as its
-diagonal.
+concept reads at most ``sigmaInputs`` basic percepts, its own first; order
+zero holds no pivot, so its own begins at the random start as every other.
 
 A concept present at several orders is a ladder: a member far below its
 reader is raised a rung at a time to one order below it, and a reader of
@@ -42,6 +42,21 @@ import torch
 from Layers import ConceptStore, Layer, NotLayer, OrderZeroWiring, SelectedSigma, WiringSelector, WiringSpace, signed_lanes
 from symbol_fixtures import readable, store_columns, wire_percepts, write_place
 from test_cs_sparse_weights import _cs, _mint_row
+
+
+@pytest.fixture
+def floating_owners():
+    """The floating-owner scheme (``architecture.floatingSymbolsPerColumn``
+    above one): several symbols for each column, each taking an owner. At
+    one, the default, each symbol reads one fixed column."""
+    from util import TheXMLConfig
+    key = 'architecture.floatingSymbolsPerColumn'
+    before = TheXMLConfig.get(key)
+    TheXMLConfig.set(key, 4)
+    try:
+        yield
+    finally:
+        TheXMLConfig.set(key, before)
 
 
 def _positions(*points):
@@ -255,7 +270,7 @@ def test_the_way_back_with_two_concepts_that_share_a_row():
 def test_order_zero_is_wired_like_every_order():
     """The order-zero Sigma holds ``sigmaInputs`` places for each concept,
     not one for each basic percept; a concept brought by a percept reads it
-    first, as its diagonal, and then the admitted percepts nearest it in the
+    first, and then the admitted percepts nearest it in the
     order-zero wiring space; a percept not admitted is never read."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
@@ -266,10 +281,12 @@ def test_order_zero_is_wired_like_every_order():
     assert cs.bring_concept(percepts[3], x)
     read = sigma.inputs_read(x)
     print(read)
-    assert read[0] == percepts[3] and sigma.diagonal(x) == x * sigma.K and len(read) == sigma.K
+    # Order zero is built without pivots: the percept that brought the
+    # concept is first in its list and no place is a diagonal.
+    assert read[0] == percepts[3] and sigma.diagonal(x) is None and len(read) == sigma.K
     admitted = cs._order_zero_admitted()
     assert all(bool(admitted[i]) for i in read)
-    assert abs(float(sigma.weights()[x, 0]) - 1.) < .5
+    assert 0. <= float(sigma.weights()[x, 0]) < 1.
     assert all(abs(w) < .5 for w in sigma.weights()[x, 1:].tolist())
 
 
@@ -636,10 +653,11 @@ def test_a_statement_gives_neither_a_weight_nor_a_side():
         assert 'negated' not in inspect.signature(writer).parameters
 
 
-def test_a_brought_concept_holds_its_row_as_its_diagonal_and_nothing_else_moves():
+def test_a_brought_concept_reads_its_row_first_and_nothing_else_moves():
     """Bringing a concept records it and states the row that brought it
-    first in its order-zero list, its slot's diagonal: that place begins at
-    one plus a start, and no other concept's list moves."""
+    first in its order-zero list. Order zero has no pivots: the place
+    begins at the random start, its slot holds no symbol, and no other
+    concept's list moves."""
     cs = _cs(nS=64, order=2)
     x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
     basic = cs.basic_percepts
@@ -649,12 +667,52 @@ def test_a_brought_concept_holds_its_row_as_its_diagonal_and_nothing_else_moves(
     assert cs.bring_concept(p, x) and cs.concept_percepts(x) == [p]
     changed = (sigma.value.detach() != before).nonzero().flatten()
     assert set((changed // sigma.K).tolist()) == {x}
-    assert sigma.inputs_read(x)[0] == p and abs(float(sigma.value[x * sigma.K]) - 1.) < .5
-    assert int(sigma.held[x]) == p
+    assert sigma.inputs_read(x)[0] == p and 0. < float(sigma.value[x * sigma.K]) < 1.
+    assert int(sigma.held[x]) == -1
     # The row brought its concept already: another records nothing.
     after = sigma.value.detach().clone()
     assert not cs.bring_concept(p, y)
     assert torch.equal(sigma.value.detach(), after)
+
+
+def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_weight():
+    """The start of a brought concept's own place does not decide where it
+    ends. Concept x is left at the random start it is brought at; concept
+    y's own place is written at one plus its start, as a diagonal began.
+    Both are taught the same thing, .6 with their own percept present and
+    nothing with it absent, whatever the other's presence: both come to
+    read it, and their own weights to atanh(.6), the one weight that
+    does."""
+    cs = _cs(nS=64, order=2)
+    x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
+    basic = cs.basic_percepts
+    p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
+    sigma = cs.install_order_zero()
+    assert cs.bring_concept(p, x) and cs.bring_concept(q, y)
+    own = torch.tensor([sigma.find(x, p), sigma.find(y, q)])
+    write_place(sigma, y, q, 1. + float(sigma.value.detach()[own[1]]))
+    begun = sigma.w().detach().view(-1)[own]
+    assert float(begun[0]) < 2. ** -4 and float(begun[1]) > 1.
+    # Each percept alone, the two together, and neither.
+    presence = torch.tensor([[1., 0., 1., 0.], [0., 1., 1., 0.]])
+    target = .6 * presence
+
+    def read():
+        lanes = torch.zeros(2, presence.shape[1], 1, 2)
+        lanes[..., 0, 0] = presence
+        field = cs.order_zero_field(lanes, [p, q], torch.tensor([x, y]))
+        return field[..., 0, 0] - field[..., 0, 1]
+    assert float((read().detach() - target).abs().max()) > .5
+    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -5)
+    for _ in range(1024):
+        optimizer.zero_grad()
+        (read() - target).square().sum().backward()
+        optimizer.step()
+    ended = sigma.w().detach().view(-1)[own]
+    print(dict(begun=begun.tolist(), ended=ended.tolist()))
+    torch.testing.assert_close(read().detach(), target, atol=1e-5, rtol=0.)
+    torch.testing.assert_close(ended, torch.atanh(torch.tensor([.6, .6])), atol=1e-5, rtol=0.)
+    assert float((ended[0] - ended[1]).abs()) < 1e-5
 
 
 def test_a_pair_read_by_its_value_and_by_its_not_value():
@@ -928,7 +986,7 @@ def test_a_definitions_entry_on_a_basic_percept_reads_its_presence_by_signed_wei
     assert float(absent.abs().sum()) == 0.
 
 
-def test_the_selector_runs_every_wiring_period_of_optimizer_steps():
+def test_the_selector_runs_every_wiring_period_of_optimizer_steps(floating_owners):
     """Row 1 states columns 5 to 8 (floating symbols 0 to 3), row 2 column
     9 (symbol 4); with the symbols at 0, 1, 2, ... and row 2 at 2.2, the
     list row 2 reads after a period is its stated symbol, then the nearest
@@ -961,7 +1019,7 @@ def _owners_store():
     return store, columns
 
 
-def test_a_floating_symbol_takes_the_owner_active_with_its_readers_not_the_nearest():
+def test_a_floating_symbol_takes_the_owner_active_with_its_readers_not_the_nearest(floating_owners):
     """Floating symbol 5, in no list, stands at 0 beside row 4, its reader;
     the owners stand at 0.1 (row 0), 1 (row 1), 10 (row 2) and 0.2 (row
     3). In the reads rows 1 and 2 are active and rows 0 and 3 are not:
@@ -1005,7 +1063,7 @@ def test_a_symbol_with_no_evidence_keeps_its_owner_and_one_that_moves_begins_ane
     assert abs(float(sigma.value.view(sigma.nOutput, sigma.K)[0, 0]) - 1.) < .5
 
 
-def test_a_read_that_keeps_a_gradient_is_kept_for_the_wiring_loss():
+def test_a_read_that_keeps_a_gradient_is_kept_for_the_wiring_loss(floating_owners):
     store = ConceptStore(8, 3, blocks=(1, 2))
     store.state(1, 3)
     sigma = store.order_sigma(1)
@@ -1128,9 +1186,10 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     tanh(-.5) with q alone, on its against lane: a present inhibiting
     percept takes it below nothing. Taught toward minus one from random
     presences, the lists selected again every eight steps (the boundary),
-    the wiring comes to read not-values and the concepts' values go below
-    zero, each on its against lane alone;
-    no weight is below zero."""
+    the taught weights go below zero by their common coordinate
+    (``SelectedSigma.common``; order zero has no pivots) and the concepts'
+    values go below zero, each on its against lane alone; no number held
+    (``value``) is below zero."""
     cs = _cs(nS=64, order=2)
     rows = [_mint_row(cs, 0, 9001 + k) for k in range(3)]
     x = rows[0]
@@ -1153,7 +1212,7 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     torch.testing.assert_close(both[0], torch.tanh(torch.tensor(.5)))
     torch.testing.assert_close(q_alone, torch.stack((torch.tensor(0.), torch.tanh(torch.tensor(.5)))))
     assert float(both[1]) == 0.
-    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -3)
+    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -3)
 
     def field(presence):
         lanes = torch.zeros(len(percepts), presence.shape[1], 1, 2)
@@ -1161,14 +1220,20 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
         return cs.order_zero_field(lanes, percepts, torch.tensor(rows))
     for step in range(64):
         optimizer.zero_grad()
-        (field(torch.rand(len(percepts), 8))[..., 0] + 1.).square().sum().backward()
+        taught = field(torch.rand(len(percepts), 8))
+        (taught[..., 0] - taught[..., 1] + 1.).square().sum().backward()
         optimizer.step()
         if step % 8 == 7:
             cs.order_zero_wiring.select(optimizer=optimizer)
     read = field(torch.rand(len(percepts), 64)).detach()
     print(dict(least_weight=float(sigma.value.min()), least_value=float(read[..., 0].min())))
     assert float(sigma.value.min()) >= 0. and float(sigma.w().min()) < 0.
-    assert len(cs._concept_allocator.layer(0).denials(sigma)) > 1
+    # Order zero is built without pivots: a taught row's weight goes below
+    # zero by its coordinate common to both piles, with no place on a
+    # not-value drawn for it.
+    taught_rows = torch.tensor(rows[1:])
+    assert float(sigma.w().detach().view(sigma.nOutput, sigma.K)[taught_rows].min()) < 0.
+    assert float(read[1:, ..., 1].max()) > 0.
     assert float(read[..., 1].max()) > 0.
     assert float((read[..., 0] * read[..., 1]).abs().max()) == 0.
 

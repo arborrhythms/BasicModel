@@ -14,7 +14,7 @@ Percepts activate candidate concepts with independent amounts of evidence for an
   - **Symbolic Space**
 Learned signs and their ties to concepts make possible symbolic readings available. A word occurrence can therefore participate in grammar while retaining the location and form by which it was recognized.
 - **Expectation**
-The model uses its current context to estimate which percepts and symbols it expects to find. It compares expectation with arrival, tracking what was missing and what arrived in excess.
+For attention, `reverse()` projects the current concept activations back onto the percepts available to the look (up to `attendedPercepts`, currently 256 by default). The expected percept activity at the requested place and time can be compared with what arrives there.
 - **Priming**
 Activation spreads once through learned conceptual links, including links from the preceding step. A related concept can consequently become more available at one location before the model directs its next look there.
 - **Top-down Reconstruction**
@@ -24,18 +24,40 @@ The model works back from its current reading toward the percepts that would acc
 
 On each round the model chooses an operation according to the current field, the request, and what it holds in short-term memory (STM). 
 A look can narrow the evidence, a thought can change what is available for the next round, and an action can contribute to the requested output.
+#### Expected STM traversal for comprehension
+
+Visit the operator tree in preorder (root, left subtree, right subtree). At each word, `think()` places the current STM entry in focus. Call `cognize()` while the word is present, then drop the word from focus before the next `think()`. Dropping the cue preserves the recurrent state just computed and the STM links needed to resume a pending operator. Run the final word’s cognitive round before reading the result.
+
+For *brighten(lamp)*, start with every predictor node eligible. The *brighten* round sets the illumination carried into the *lamp* round. Only lit predictor nodes participate in transforming the selected lamp at T0 into its expected state at T1. With no nodes lit, the verb contributes no change. With every node forced lit for both verbs, the illumination carries no distinction between *brighten* and *dim*.
+
+Each completed `cognize()` advances mental time once. Its bottom-up pass reads the focused input across orders. Its top-down pass projects the resulting state back to the basic level, where the prediction is available for the next thought. The two passes share one round boundary. A predicted bright lamp can therefore be present in thought before any percept confirms it. Every graph pump supplies its own unit delay.
+
+### Grammar and runtime names
+
+The complete grammar declares operations by phase. The STM chooser also supplies tree controls. The following inventory uses the dispatch spellings in [complete.grammar](../data/complete.grammar) and [Language.py](../bin/Language.py).
+
+| Phase | Operations |
+| --- | --- |
+| Percept synthesis and analysis | `stop`, `boundary`, `uniform`, `synthesize` |
+| Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `change`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `verb`, `compound`, `modifier`, `preposition`, `surface`, `swap`, `marker` |
+| Additional compose rules | `sign`, `bind`, `measure` |
+| Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `isTrue`, `exist`, `isPart`, `isWhole`, `define`, `isEqual`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure` |
+| Loop controls | `attend`, `retain`, `enqueue`, `dequeue`, `next`, `drop`, `act`, `done`, and the grammar's sixteen delimiter choices (`Delimiter1` through `Delimiter16`) |
+
+The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The current chooser reads STM in prefix order, and the symbol predictor can evaluate a completed `change` node. The sentence loop carries the VP’s selected units and the bound STM slots across its round boundary. On the next forecast the subject passes through those units. A legality probe reads this state without advancing it. Executing every nested presentation and pump from that prefix is still open.
 
 ### System1 Operations
 These operations control what the model attends to, retains, releases, or sends to action. A row can take them in different orders and repeat a look while ambiguity remains.
-  - **`attend`** — Select a location or subset of the input and replace the current look’s percept buffer. A later look can examine the final *s* while evidence for both *cat* and *cats* is still available. It incurs a reconstruction gain when it is called and matches the input.
-  - **`push`** — Register selected material from the current look in STM. The retained occurrence remains available after another look replaces the percept buffer.
-  - **`pop`** — Remove the item at the head of STM from the sequence waiting to be processed. This draft uses the name for removal and describes what is done with the item under `think` and `act`.
-  - **`act`** — Route selected material to the output system. For a spoken answer, the system realizes that material as part of the response. It incurs an output gain when it is called and matches the output.
-  - **`close`** — End the focussed rounds for this input. The response consists of what the model has emitted and can be empty.
-  - **`query`** — Search long-term memory for a held meaning under the available work budget. The result keeps the question that was searched, including when it remains unanswered.
+  - **`attend`** — Look up percepts by subjective `.where` and `.when`, replacing the current look’s percept buffer. A later look can examine the final *s* while evidence for both *cat* and *cats* is still available. It incurs a reconstruction gain when it is called and matches the input.
+  - **`retain`** — Register selected material from the current look in STM. The retained occurrence remains available after another look replaces the percept buffer.
+  - **`drop`** — Discard the oldest queued motor pattern. The action buffer and STM tree keep their current contents.
+  - **`enqueue`** — Append a snapshot of the prepared motor pattern to this stream’s bounded FIFO. Patterns carry basic-percept identities, activities and location.
+  - **`dequeue`** — Move the oldest queued pattern into the output buffer.
+  - **`act`** — Emit the prepared output buffer. A cognitive field can prepare it directly through top-down reconstruction, or a dequeue can restore a previously prepared pattern. For a spoken answer, the system realizes that material as part of the response. It incurs an output gain when it is called and matches the output.
+  - **`done`** — End the focussed rounds for this input. The response consists of what the model has emitted and can be empty.
+  - **`query`** — Use the held cue’s `.where` and `.when` to search across subjective space. Every retained episode is eligible regardless of age. The work budget limits the records read back. The result keeps the question that was searched, including when it remains unanswered.
   - **`cognize`** — Do a round of bottom-up and top-down processing with the current state (vertical, synchronic). One call runs both Π and Σ across the available orders in the current look.
   - **`select`** — Select the current learned associations (within the pi-sigma that updates the cognitive field).
-  - **`process`** — Apply learned associations to the current conceptual state, which evaluates its selected operation on that state.
 #### Relations on individual Sigmas and Pis
   - **`conceptualize`** — Call Σ to form a whole from the selected parts and give it a concept code at the next order. Its pass-through symbol lets another Σ take that whole as one part, as when a wheel made from a hub, spokes, and rim becomes part of a bicycle.
   - **`visualize`** — The inverse of conceptualize.
@@ -46,12 +68,12 @@ These operations control what the model attends to, retains, releases, or sends 
 These operations work on the meaning and grammatical structure of the material the model is considering. The grammar distinguishes building an expression, evaluating a completed expression in thought, and unfolding a meaning for output.
   - **`think`** — Bring the top STM entry into cognition and isolate it, as apoha does.
  (horizontal, diachronic).
-  - **`infer`** — Use a premise and an applicable rule (such as a verb, inference) to derive a consequence. This is an alias for process; it carries the current network state to tis mereological whole, consequent, or implication.
+  - **`infer`** — Use a premise and an applicable rule (such as a verb, inference) to derive a consequence. The next graph pump carries the selected premise to its consequent.
   - **`parts`** — Illuminate the parts, anteceedents, or things that imply a cognitive state.
   - **`wholes`** — Illuminate the wholes, consequents, or the things that are implied by a cognitive state.
   - **`implies`** — Build a conditional relation from an antecedent and a consequent. Its conceptual evaluation asks how far the antecedent is contained in the consequent.
   - **`interpret(symbolize(X))`** — The two operations of the relations above, taken on a concept the tree holds: `symbolize` finds the symbol that holds X, and `interpret` finds the other concept that symbol holds. From a word this is its object, which lets a retained word serve as an operand by virtue of its meaning; from an object it is its word, which supplies a word that can be emitted for the object the model has in mind. This replaces the separate `interpret` and `name` of earlier drafts (2026-12-06).
-  - **`next`** — push(drop()), which takes the head of the tree and makes it the tail, and uses the rightmost branch of that new tail to be the new head. This is a no-op fo a tree with only
+  - **`next`** — Rotate the head entry and its subtree to the tail. The next entry becomes the head. Rotation preserves an empty or single-entry vine.
   - **`bind`** — Connect an open reference in a meaning to an accessible candidate in MTM. The result records the selected referent and the evidence for that choice.
   - **`ask`** — Turn a meaning into a question, carrying forward any roles still open. A completed question can request a subgoal or a memory search for an answer.
   - **`define`** — Declare an identity evidence between the two terms of a proposed definition: "is".
@@ -69,7 +91,7 @@ These operations work on the meaning and grammatical structure of the material t
 
 ### Unary operations on concepts
   - **`negate`** — Negate a reading by exchanging its evidence for and against. A reading with evidence on both sides still has evidence on both sides after negation.
-  - **`measure`** — Decide a truth value by combining (or collapsing) its evidence for and against. This eliminates contradiction (both).
+  - **`measure`** — Collapse the operand’s evidence pair in compose or at a thought boundary. For support `p` and opposition `n`, the signed result is `(p − n) / (1 − p·n)`. Equal poles, including two saturated poles, give zero. Positive results occupy the for lane and negative results occupy the against lane by magnitude. For example, `(.8, .5)` becomes `(.5, 0)`. Measurement discards shared evidence, so the grammar provides no generate inverse.
   - **`ignore`** — Withhold affirmation and denial of the operand. The marked operand remains available as a witness even though its two evidence values are cleared.
   - **`lift`** — Raise an operand by one conceptual order. The raised value can fill a grammatical role at that higher order.
   - **`lower`** — Take an operand down one conceptual order. The complete grammar calls this unary operation `lower` and selects the implementation named `lower_unary`.
@@ -91,12 +113,14 @@ These operations work on the meaning and grammatical structure of the material t
   - **`isomorphicIdentity`** — 
   - **`referentialIdentity`** — 
 
-### Obsolete
+### Operations proposed for retirement
+
+These dispatch names remain active in the phases listed above.
   - **`isTrue`** — Retrieve the evidence for and against a stated meaning. If the question refers to a particular stored episode, use that episode’s evidence.
   - **`isPart`** — Check recorded relations and the learned taxonomy for evidence that one referent is part of another. When one role is open, the model can retrieve a candidate and the link that supports it.
   - **`isWhole`** — Check whether one referent is a whole containing the other. This uses the same evidence search as `isPart` with the roles exchanged.
   - **`isEqual`** — Retrieve stored evidence that two referents are equal. The result can carry evidence for and against the asserted identity.
-  - **`verb`** — alias for infer()
-  - **`change`** — alias for verb()
-  - **`modifier`** — Was adverb, disappears when we realize that ADV = VP, so ADV(VP)(NP). also note ADJ = N . 
+  - **`verb`** — Compose the verb with its object to form a VP. The verb conditions the object. Generating the object from that VP uses the verb as a witness.
+  - **`change`** — Compose the subject with the VP to form a sentence. The VP conditions the subject. In the order-zero forecast the VP selects the predictor units that read the subject.
+  - **`modifier`** — The modifier adjusts the gain on its head. Its supplied modifier operand lets generation recover the head. The proposal to learn adverbs as VP operators would generalize this operation.
   - **`preposition`** — Form a phrase around the preposition’s object. The operation carries the object’s meaning and modifies its spatial relation.

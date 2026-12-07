@@ -271,7 +271,7 @@ def test_d_the_assessment_raises_done_for_the_echo_lesson(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
         assert not bool(language.runs('done'))
-        assert begin_echo_lesson(model) == ('push', 'done')
+        assert begin_echo_lesson(model) == ('retain', 'done')
         assert bool(language.runs('done')) and bool(language.runs('attend'))
         assert language.answers_once(), 'attend and done alone: still one output'
         assert begin_echo_lesson(model) == ()
@@ -301,7 +301,7 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
     row = next(cases for age, _, cases in chart() if age == 1.0)
     model = running(tmp_path, monkeypatch, 'attend')
     try:
-        assert begin_echo_lesson(model) == ('push', 'done')
+        assert begin_echo_lesson(model) == ('retain', 'done')
         nominate(model, tuple(case.text for case in row) + tuple(case.text for case in lesson))
         answers = [case.answer for case in lesson]
         supervise(model, monkeypatch, answers)
@@ -391,7 +391,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
     chosen = [n // 2 for n in lengths]
     model = running(tmp_path, monkeypatch, 'attend', words=16, width=128)
     try:
-        assert begin_echo_lesson(model) == ('push', 'done')
+        assert begin_echo_lesson(model) == ('retain', 'done')
         nominate(model, tuple(words) + tuple(' '.join(row) for row in inputs))
         supervise(model, monkeypatch, [row[at] for row, at in zip(inputs, chosen)])
         looks, single, run = [], Output.single_output, Looks.run
@@ -561,7 +561,7 @@ def _one_look(tmp_path, monkeypatch, *, push):
     text = 'This is Felix'
     model = running(tmp_path, monkeypatch, 'attend')
     try:
-        assert begin_echo_lesson(model) == ('push', 'done')
+        assert begin_echo_lesson(model) == ('retain', 'done')
         nominate(model, ('This', 'is', 'Felix', text))
         supervise(model, monkeypatch, [text])
         paths, seen = [], []
@@ -659,7 +659,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
     at = count // 2
     model = running(tmp_path, monkeypatch, 'attend', words=count, width=1 << (len(text) - 1).bit_length())
     try:
-        assert begin_echo_lesson(model) == ('push', 'done')
+        assert begin_echo_lesson(model) == ('retain', 'done')
         nominate(model, tuple(words))
         supervise(model, monkeypatch, [text])
         made, paths = {}, []

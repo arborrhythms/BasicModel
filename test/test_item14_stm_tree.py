@@ -376,3 +376,30 @@ def test_act_reads_the_root_and_paint_puts_it_beside_what_was_painted():
     assert int(painted[0][1, 0, 0]) == second
     # The root is read and stays.
     assert int(state[C.DEPTH][0]) == 3
+
+
+def test_a_recorded_swap_names_the_action_of_the_rule_that_made_its_node():
+    """The journal holds a swap's node as the trace column of the binary
+    rule that made it. The packed program names it as the reading replays
+    it (``ReadingIndex``): by that rule's place among the actions, after
+    the words are interleaved."""
+    from STMParse import program
+    from ReadingIndex import ReadingIndex
+    # Three words arrive before any rule; the trace's columns 5, 6 and 7
+    # hold a join, a swap of the node the join made, and a join.
+    width, columns = 3, 8
+    word_events = torch.tensor([[[0, 0], [0, 1], [0, 2]]])
+    order = torch.full((1, columns), -1)
+    kind, local, offsets = (torch.full((1, columns), -1) for _ in range(3))
+    order[0, 5:] = torch.arange(3)
+    kind[0, 5:] = torch.tensor([1, 3, 1])
+    local[0, 5:] = 0
+    offsets[0, 6] = 5
+    owners = torch.zeros(1, columns, dtype=torch.long)
+    _, actions, _, placed = program(word_events, order, kind, local, offsets,
+                                    torch.zeros(1, width, dtype=torch.long), owners, 0, 1, 9, 8)
+    assert actions[0, :6].tolist() == [[0, -1, 0], [0, -1, 1], [0, -1, 2], [1, 0, -1], [3, 0, 3], [1, 0, -1]]
+    assert placed[0, :6].tolist() == [-1, -1, -1, 5, 6, 7]
+    language = SimpleNamespace(_compose_binary_rules=(SimpleNamespace(method_name='join'),))
+    reading = ReadingIndex(actions[0], 3, language, padded=True)
+    assert reading.operands[3] == (2, 1) and reading.roots == (5,)

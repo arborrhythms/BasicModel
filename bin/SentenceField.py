@@ -68,6 +68,10 @@ def primed(owner, field, *, prepared_prime=None):
     from dataclasses import replace
     from ConceptSpread import prime
     after = prime(owner, field_concepts(owner, field), prepared=prepared_prime)
+    # Padding is not a reading. A recurrent prediction has no location
+    # there even when that concept was active on the previous tick.
+    occupied = (field.where[..., 1] > field.where[..., 0])[None, ..., None]
+    after = after * occupied
     rows_at = inventory(owner, field)
     if rows_at.ndim == 1:
         rows_at = rows_at[:, None].expand(-1, field.evidence.shape[1])
@@ -75,7 +79,7 @@ def primed(owner, field, *, prepared_prime=None):
     seated = (rows_at >= 0) & (rows_at < V)
     streams = torch.arange(rows_at.shape[1], device=rows_at.device)[None]
     at = after[rows_at.clamp(0, V - 1), streams]                              # [S, B, readings, 2]
-    evidence = torch.where(seated[..., None, None], at, field.evidence)
+    evidence = torch.where(seated[..., None, None], at, field.evidence * occupied)
     return replace(field, evidence=evidence, primed=after)
 
 

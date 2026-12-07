@@ -95,7 +95,7 @@ Standing rules:
        left are the image's way back graded, the embedding (the
        concepts' vectors trained from the activation over concepts, after the priming and
        before the expectation round) and exclusive-or learned from every random start.
-       `test_item14_meta_concept` stage B waits on 1.4b's step 2 and on item 1.3's alternation.
+       Item 1.3 supplies the serial naming lesson for `test_item14_meta_concept` stage B.
      - **1.4b, the loop, the two kinds of input and output, and memory** (the other LLM): the
        remainder of step 1 (the lesson, the assessment raising the later operators, `name` and
        several outputs in the generate grammar, the compose loop as `torch.while_loop`, the
@@ -187,13 +187,13 @@ Standing rules:
         entry on a's column (`ConceptualSpace.implies`), the reader raised one order above what
         it reads, so two concepts that imply each other read each other through rungs one order
         above the greater of their orders; `createMetaConcepts` and its setting are gone. A link
-        is stated (`Interpret.define`, both ways). Stages A and C pass. *Left, waiting on item
+        is stated (`Interpret.define`, both ways). Stages A and C pass. *Requirement assigned to item
         1.3:* a link is not learned from a parse (Alec, 2026-12-03: "'Learning a link' right now
         should come from sequence learning. Which is implicit (no MTM) ... word-object
         association cannot depend on that, and explicit creation of part relationships should
         probably be deferred until it is actually possible (which means that objects must be
         identified and understood in the intensity field"), so stage B, the word and the
-        intensity tied by conditioning, waits on the sequence learning of item 1.3. *Thought
+        intensity tied by conditioning, was assigned to item 1.3. Its atomic naming lesson is now implemented. *Thought
         without words* (Alec, 2026-12-03; plan §9.17.5.18): a sentence with no word read (an
         intensity alone) has no clause today, so its sentence state is none and nothing is
         emitted (`WholePaths.fields`). The operators that need concepts and no words: `attend`;
@@ -265,8 +265,7 @@ Standing rules:
        word's code is no longer its identity form after training);
        `test_native_lesson_certificate` (`FeatureTable.forms` averages the wiring's
        neighbours with a concept's own members; fails about one run in two).
-     - *Waiting on a scene's reading as an idea* (To do 4): `test_item14_meta_concept` stage B
-       (the word and the intensity are tied; the intensity alone has no clause to answer from).
+     - Item 1.3 now resolves the isolated pixel at stage B of `test_item14_meta_concept` as a grounded operand for generation.
      - *Not diagnosed*: `test_item55_mechanisms::test_surface_inverses` (the stack holds two
        units where three are expected; failing since before `a9df7c9a21`);
        `test_checkpoint_certifies_sampled_and_evaluation_reading` (the reader takes the units
@@ -390,8 +389,10 @@ Standing rules:
      is squashed before the two are compared; the model as built compares inside the sum and
      learns exclusive-or exactly. Settled: the reduction above makes the comparison of the
      sums from the two squashed lanes, at every order, so the bound does not apply to it.
-   - Not in this item: what states an entry by rule at the moment of a statement, and
-     `SentenceLooks.where_match`, stay as they are until item 1.3 removes them.
+   - The rule that states an entry at the moment of a statement remains for item 1.3.
+     Item 1.3 removed the second salience weighting in `SentenceLooks.mapped_look`. A focused
+     look reads each occurrence at its bounded salience. An explicit location request still
+     scores the returned evidence at its requested place.
 - **1.3. A shared `extend()`** (built after item 1.2; [the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
@@ -408,6 +409,9 @@ Standing rules:
      [complete.grammar](data/complete.grammar) and the Python implementation, including
      `measure()`. Resolve missing definitions, differences in behavior, aliases, and obsolete
      operators so the available operations and their effects match the specification.
+     The phase inventory is checked against the live grammar and chooser in
+     `test_run_loop_inventory_matches_complete_grammar_and_chooser`. The run loop now records
+     the distinct operand roles of `verb`, `change` and `modifier` and the measured evidence formula.
    - **Integrated language design (2026-12-04).** The shared account of predictor selection,
      modifiers, learned modal operations, measured semantic M0 and episodic replay is in the
      [NP and VP learning proposal](doc/plans/2026-12-04-new-proposal-for-language.md).
@@ -487,6 +491,12 @@ Standing rules:
      in a book at Y=2". As built every range is a line or box of whole numbers on x at y = 0,
      the part rows, the whole rows and the STM slots among them, and symbols, concepts, MTM
      and LTM have no place.
+     **Verified on the integrated model:** words and scene pixels share an occurrence bank
+     and a fixation aperture. A word and a pixel each return their own interval and clock
+     tick; a missing fixation returns no evidence. A focused look applies bounded salience
+     once. Its word choices are restricted to eligible words while its spatially weighted
+     concept field retains other observed readings, including pixels. The independent
+     numeric stem and its opening remain separate.
    - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
      also, inverted in the same way"; [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md)
      section 3.2a; and of the symbols' Pi, which is sparse, 2026-12-03: "the solution is the

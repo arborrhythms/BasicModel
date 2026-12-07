@@ -44,6 +44,11 @@ def truth_model(eager_reading, monkeypatch, request):
     # tests use, in training, until out of training its look finds the word
     # and the sentence closes. Its episodes stay in LTM (concepts it formed
     # read them); the tests count the rows written after them.
+    # The subject is trust, not the reading: the look reads in the text's
+    # order and each push is supplied (the loop forces none).
+    from reading_fixtures import SourceOrder, push_where_offered
+    model._attention_supplied_reading = SourceOrder()
+    push_where_offered(model, monkeypatch)
     optimizer = model.getOptimizer(lr=1e-3)
     for _ in range(LESSON_PASSES):
         present(model, ['hello'] * LESSON_READINGS, optimizer)

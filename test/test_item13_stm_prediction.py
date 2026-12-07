@@ -39,10 +39,86 @@ def test_bound_roles_drive_forecast_even_with_identical_pooled_field():
     torch.testing.assert_close(logits[:, 2:], neutral[:, 2:])
     for swap in (1, 2):
         assert (logits[0, :2] - logits[swap, :2]).abs().max() > 1e-6
+    # Release the VP cue after its own round. Keeping its selected units is
+    # sufficient to forecast from the noun, and a later noun still matters.
+    focus = predictor.focus_process(tree, language)
+    subject, verb = tree[Tree.CHILDREN][torch.arange(len(root)), root].unbind(-1)
+    released = list(tree)
+    released[Tree.BUFFER] = tree[Tree.BUFFER].clone()
+    released[Tree.BUFFER][torch.arange(len(root)), verb] = 0.
+    predictor.process_state = focus
+    predictor.anticipate(released, language=language)
+    torch.testing.assert_close(predictor.pending[1][:, :2], logits[:, :2])
+    released[Tree.BUFFER][torch.arange(len(root)), subject] = torch.eye(4)[1]
+    predictor.anticipate(released, language=language)
+    assert (predictor.pending[1][0, :2] - logits[0, :2]).abs().max() > 1e-6
     logits[:, :2].sum().backward()
     assert owner.word_predictor.context[0].weight.grad.abs().sum() > 0
+    # A rewrite can reuse the same addresses. Refresh just the written stream.
+    written = torch.arange(len(root)) == 0
+    updated = predictor.focus_process(released, language, previous=focus, written=written)
+    fresh = predictor.focus_process(released, language)
+    torch.testing.assert_close(updated.units[0], fresh.units[0])
+    torch.testing.assert_close(updated.units[1:], focus.units[1:])
     # Losing an operand reverts only that stream to its ordinary forecast.
     tree[Tree.CHILDREN][0, root[0], 0] = -1
     predictor.anticipate(tree, language=language)
     torch.testing.assert_close(predictor.pending[1][0], neutral[0])
     torch.testing.assert_close(predictor.pending[1][1:], logits[1:])
+
+
+def test_learned_lamp_change_reads_the_bound_noun_after_the_verb(monkeypatch):
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(6, 6, 6, hidden_dim=24)
+    # Include the verb keys, so clearing the gate will expose any leak
+    # from the still-recognizable verb through the ordinary symbol bank.
+    owner.set_symbol_bank(torch.eye(6))
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(
+        operations=['change'], _operation_symbols=torch.tensor([9])))
+
+    def examples(bindings, levels):
+        rows = [(verb, lamp, level) for verb, lamp in bindings for level in levels]
+        verbs, lamps, before = map(torch.tensor, zip(*rows))
+        noun = torch.zeros(len(rows), 6)
+        noun[:, 0], noun[:, 1], noun[:, 2], noun[:, 3] = before, 1 - before, lamps, 1.
+        cue = torch.eye(6)[4 + verbs]
+        active = torch.ones(len(rows), dtype=torch.bool)
+        tree = Tree.empty(len(rows), 4, 6, percepts=1)
+        for word in (noun, cue):
+            tree, _ = Tree.deposit(tree, word, active, order=0)
+        stores = OperatorStores()
+        stores.open(tree)
+        stores.write(torch.zeros_like(noun), BINARY, present=active, operator=torch.full((len(rows),), 9))
+        after = before + .2 - .4 * verbs
+        targets = torch.stack((after, lamps), -1)
+        return stores.close(), torch.stack((targets, 1 - targets), -1)
+
+    def predict(tree):
+        field.anticipate(tree, language=language)
+        return field.pending[1][:, :2].sigmoid()
+
+    train, observed = examples([(0, .25), (0, .5), (0, .75), (1, .25), (1, .75)], [.3, .5, .7])
+    held, expected = examples([(1, .5), (0, .5)], [.35, .45, .65])
+    optimizer = torch.optim.Adam(owner.parameters(), lr=.01)
+    for _ in range(450):
+        optimizer.zero_grad()
+        (predict(train) - observed).square().mean().backward()
+        optimizer.step()
+    with torch.no_grad():
+        result = predict(held)
+        field.process_state = field.focus_process(held, language)
+        released = list(held)
+        released[Tree.BUFFER] = held[Tree.BUFFER].clone()
+        streams = torch.arange(len(result))
+        released[Tree.BUFFER][streams, field.process_state.verb] = 0.
+        torch.testing.assert_close(predict(released), result)
+        field.process_state = ()
+        assert (result - expected).abs().mean((0, 2)).max() < .05
+        assert (result[3:, 0, 0] - result[:3, 0, 0]).mean() > .3
+        for constant in (0., 1.):
+            monkeypatch.setattr(owner.word_predictor, 'illuminate',
+                                lambda verb: verb.new_full((len(verb), 24), constant))
+            fixed = predict(held)
+            torch.testing.assert_close(fixed[3:], fixed[:3])

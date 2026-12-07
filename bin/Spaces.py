@@ -9198,6 +9198,7 @@ class InputSpace(Space):
         # for a row with no image, otherwise its pixels ``(x, y, z, value)``
         # with the value its steps over 255 (an empty image is empty).
         self._scenes = None
+        self._scene_value_reading = None
         # Per-sentence layout masks installed by ``_finalize_sentence_word_layout``
         # (one complete sentence per batch row).
         self._sentence_end_mask = None
@@ -9282,6 +9283,7 @@ class InputSpace(Space):
         """
         self._scalar_values = None
         self._scenes = None
+        self._scene_value_reading = None
         if isinstance(inputBatch,list) and inputBatch and isinstance(inputBatch[0],dict):
             unknown = sorted({key for item in inputBatch for key in item} - {'text', 'scalar', 'scene'})
             if unknown:
@@ -14960,9 +14962,10 @@ class ConceptualSpace(Space):
         percepts' values, each from 0 to 1, by the order-zero concepts, each
         reading at most ``sigmaInputs`` of them, chosen through a wiring
         space as at every order above (:class:`Layers.OrderZeroWiring`,
-        ``order_zero_wiring``). Each weight is at or above zero and begins at
-        the size of the random start, a concept's own basic percept, its
-        diagonal, at one plus it (:class:`Layers.SelectedSigma`). Its Not
+        ``order_zero_wiring``). Order zero is built without pivots: each
+        weight is at or above zero and begins at the size of the random
+        start, a concept's own basic percept as every other
+        (:class:`Layers.SelectedSigma`). Its Not
         (:class:`Layers.NotLayer`) gives each percept's value and not-value:
         an absent percept adds nothing, and a present one read by its
         not-value lowers the concept below zero. It reads no code and no
@@ -15385,11 +15388,11 @@ class ConceptualSpace(Space):
         order-zero concept ``row``; a row brings one concept, the first
         recorded. The record names the concept a percept started (a
         place's concept, a form's case), and the concept's own input in the
-        order-zero wiring (:meth:`Layers.OrderZeroWiring.state`): its place
-        there is the slot's diagonal, begun at one plus the random start, so
-        that the way back returns the row from its concept; with the unit
-        delay its row one step back is stated too. Returns whether this
-        recorded it."""
+        order-zero wiring (:meth:`Layers.OrderZeroWiring.state`): it is
+        the first place of the concept's list, begun at the random start
+        as every place of order zero is (no pivot is held there); with the
+        unit delay its row one step back is stated too. Returns whether
+        this recorded it."""
         row, percept = int(row), int(percept)
         if not self._order0_inventory_row(row) or not 0 <= percept < len(self.basic_percepts.index):
             raise ValueError('a concept is brought by an admitted basic percept to an order-zero row')

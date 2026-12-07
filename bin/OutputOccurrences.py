@@ -102,7 +102,7 @@ def symbol_references(owner, references, like):
 
 
 def generated(model, words, counts, truncated, bank, trace, *, when=None, references=(), depths=None,
-              places=None, delimiters=None):
+              places=None, delimiters=None, naming_rows=None):
     """The walk's leaves ``words`` ``[B, W, D]`` as a field of terminals.
     ``places`` (``starts`` ``[B, W]``, ``placed`` ``[B, W]``), where
     given, are each placed leaf's own start (a reconstruction's, from the
@@ -124,7 +124,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     selected = bank.rows.gather(1, chosen)
     active = (torch.arange(W, device=words.device)[None] < counts[:, None]) & bank.terminal_valid.any(-1)[:, None]
     selected = torch.where(active, selected, -1)
-    from FieldProjection import stimulate
+    from FieldProjection import extend, stimulate
     orders = selected.new_zeros(B, W)
     for b, terminals in enumerate(references):
         for w, reference in enumerate(terminals[:W]):
@@ -182,6 +182,8 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
             spoken[b][gap][k] = [row, cursor]
             cursor += len(spelled[row])
         return cursor
+    named_percepts = [[] for _ in range(B)]
+    anchored = torch.zeros_like(active)
     for b in range(B):
         cursor = say(b, 0, 0)
         for w in range(min(W, int(counts[b]))):
@@ -196,6 +198,22 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
             if places is not None and bool(places[1][b, w]):
                 start = int(places[0][b, w])
                 where[b, w] = where.new_tensor((start, start + len(raw)))
+            reference = said[b][w]
+            emitted_word = reference is not None and reference == ('sym', int(lexical[b, w]))
+            if emitted_word or (reference is not None and naming_rows is not None and bool(naming_rows[b])):
+                # The grammar emitted an identified name. Supply the percepts
+                # of that spelling to the same native writer that says a delimiter.
+                radix = model.perceptualSpace.percept_store
+                start = int(where[b, w, 0])
+                form = radix.get_id(raw)
+                if form is not None:
+                    named_percepts[b].append((form, start))
+                    anchored[b, w] = True
+                else:
+                    units = [radix.get_id(bytes([v])) for v in raw]
+                    if all(unit is not None for unit in units):
+                        named_percepts[b].extend((unit, start + i) for i, unit in enumerate(units))
+                        anchored[b, w] = True
             cursor = say(b, w + 1, int(where[b, w, 1])) + cursor + len(raw) - int(where[b, w, 1])
     spoken = None if spoken is None else torch.tensor(spoken, device=words.device).flatten(1, 2)
     wires = None
@@ -217,7 +235,8 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     # A spelling identifies a word; it cannot replace the generated point's
     # live meaning in the percept reconstruction cost. Both reads use the
     # same native inverse, with no further answer derivation or grammar walk.
-    reconstruction = stored_field(owner, field)
+    extension_field = extend(owner, words * emitted[..., None], order=orders, where=where, when=when)
+    reconstruction = stored_field(owner, extension_field)
     width = bank.meaning_start or bank.percept_width or D
     has_spelling = words[..., :width].detach().ne(0).any(-1) | scalar
     if references:
@@ -230,9 +249,14 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         evidence = value.evidence.new_zeros(len(ids), *value.evidence.shape[1:])
         evidence[torch.searchsorted(ids, value.concept_ids)] = value.evidence
         return evidence
-    realization = ConceptualField(ids,
-        torch.where(has_spelling[None, ..., None], align(realization), align(reconstruction)),
-        where, when, None, wires, spoken)
+    evidence = torch.where(has_spelling[None, ..., None], align(realization), align(reconstruction))
+    surface_spoken = spoken
+    if any(named_percepts):
+        count = max(map(len, named_percepts))
+        named = selected.new_tensor([row + [(-1, -1)] * (count - len(row)) for row in named_percepts])
+        surface_spoken = named if spoken is None else torch.cat((spoken, named), 1)
+        evidence = evidence.masked_fill(anchored[None, ..., None], 0.)
+    realization = ConceptualField(ids, evidence, where, when, None, wires, surface_spoken)
     from dataclasses import replace as with_wires
     reconstruction = with_wires(reconstruction, said=spoken)
     if wires is not None:

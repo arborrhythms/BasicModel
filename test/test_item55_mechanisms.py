@@ -56,6 +56,10 @@ def _serial_read(tmp_path, clock=0, offset=0):
         issued.append(int(RowTime.encoder().decode_index(result)))
         return result
     patches.setattr(RowTime, 'present_stamp', issue_time)
+    # The loop forces no push: the reading is supplied here, each push and
+    # the first offered rule, so that the certificate has a kept reading.
+    from reading_fixtures import take_offered_rules
+    take_offered_rules(model, patches)
     try:
         programs = []
         for text in ('cat sat','cat ran'):
@@ -373,6 +377,8 @@ def _native_step_comparison(tmp_path, monkeypatch):
 
     The fixture controls the route, not the cost or comparison. Replaying both
     walks from their start makes the additional step independently auditable.
+    The route is supplied at the loop's chooser, where the single loop takes
+    its rules; the grammar runs the rule the round took.
     """
     import SentenceCredit
     from test_compiled_word_chunk import _tiny_canonical_model
@@ -386,61 +392,65 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 word_buckets='8', batch_size=batch, stm_capacity=8, concept_rows=64,
                 training_overrides={ 'reconstructionPlacement':'eager'})
             model._tensor_peer_while_eager = True
-            from reading_fixtures import read_in_source_order
-            read_in_source_order(model, patch)
+            from reading_fixtures import SourceOrder
+            patch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
             model.inputSpace.data.has_supervised_outputs = False
             language = model.languageSpace
             operation = language.language_layer.operation_layer
             if not paired:
                 surface=next(op.gl for op in operation.ops if op.gl.rule_name=='surface')
                 with torch.no_grad():surface.marker_map.weight.mul_(2.)
-            ordinary = language.choose_operation
-            selected = {}
-            observed = []
-            def word_slot(word, step=0):
-                # Each unit has three rounds; a delimiter is a unit and no
-                # word, so the words are the units that are no delimiter.
-                active = model.inputSpace._word_active_mask[0]
-                delimiters = model.perceptualSpace._forward_input['unit_delimiters'][0]
-                return 3 * int((active & ~delimiters).nonzero().flatten()[word]) + step
-            def choose(state, gate, **kwargs):
-                slot = int(kwargs['lesson_slot'].flatten()[0])
-                width = model.inputSpace._word_active_mask.shape[1]
-                name = (extra if model._sentence_trial == 'explore' and slot == word_slot(2)
-                                    else 'add' if slot >= 3*width and bool((state[1]>1).any())
-                                    else None)
-                if paired and name == extra:
-                    assert state[1].tolist() == [3]
-                selected['names']=[name]*batch
-                if not paired:
-                    if slot==word_slot(1):selected['names']=['swap','surface','surface']
-                    elif slot==word_slot(1, 1):selected['names']=['surface']*batch
-                    elif slot>=3*width:
-                        closing=slot-3*width
-                        if closing==0:
-                            assert state[1].tolist()==[3]*batch
-                            assert not torch.equal(state[0][0,0],state[0][0,1])
-                        selected['names']=[{0:'swap',1:'preposition',2:'surface'}.get(closing)]*batch
-                    else:selected['names']=[None]*batch
-                return ordinary(state, gate, **kwargs)
-            patch.setattr(language,'choose_operation',choose)
-            original_binary = operation.chooser.score_binary
-            original_unary = operation.chooser.score_unary
-            def scores(x,candidates,*args,op_indices=None,unary=False,**kwargs):
-                names = operation.unary_names if unary else operation.op_names
-                if op_indices is None or bool((op_indices >= len(names)).any()):
-                    return (original_unary if unary else original_binary)(
-                        x,candidates,*args,op_indices=op_indices,**kwargs)
-                values = x.new_full(candidates.shape[:-1],-1e6)
-                names = operation.unary_names if unary else operation.op_names
-                stop=x.new_full((*x.shape[:2],1),-1e6)
-                for b,name in enumerate(selected['names']):
-                    for column,index in enumerate(op_indices.tolist()):
-                        if names[index]==name:values[b,...,column]=1e6
-                    if name is None:stop[b]=1e6
-                return stop,values
-            patch.setattr(operation.chooser,'score_binary',scores)
-            patch.setattr(operation.chooser,'score_unary',lambda *a,**k:scores(*a,unary=True,**k))
+            # The route is the loop's: each unit's push at the round after
+            # it is attended to, then the rules named for the row, one a
+            # round. Swap exchanges the sides of a node a binary rule made,
+            # so it follows one.
+            if paired:
+                closes = dict(exploit=('add', 'add'), explore=('add', extra, 'add'))
+                route = lambda trial, b: ({}, closes[trial])
+            else:
+                # The marks are no words and are not pushed: two entries are
+                # held at the close, and surface, whose inverse needs no
+                # marker, makes both nodes.
+                after = (('surface', 'swap'), ('surface',), ('surface',))
+                route = lambda trial, b: ({2: after[b]}, ('surface',))
+            from reading_fixtures import pushing, push_action
+            chooser = model._stm_reducer()
+            choose_look = chooser.choose_look
+            names = list(operation.op_names) + list(operation.unary_names)
+            assert len(operation.op_names) == chooser.r_reduce
+            walk, observed = {}, []
+            def round_choice(key, can_attend, **options):
+                rules = options.get('rules')
+                if rules is None:
+                    return choose_look(key, can_attend, **options)
+                trial = model._sentence_trial
+                if walk.get('trial') != trial or walk.get('closed'):
+                    walk.update(trial=trial, closed=False, pushed=[0] * batch,
+                                queue=[[] for _ in range(batch)], closing=[False] * batch)
+                looks = 2 + len(chooser.fragment_kinds)
+                push, pushes = pushing(chooser, options, can_attend), push_action(chooser, options)
+                action = torch.ones_like(can_attend, dtype=torch.long)
+                for b in range(batch):
+                    words, close = route(trial, b)
+                    queue = walk['queue'][b]
+                    if bool(push[b]):
+                        walk['pushed'][b] += 1
+                        queue[:] = words.get(walk['pushed'][b], ())
+                        action[b] = pushes
+                        continue
+                    if not queue and not bool(can_attend[b]) and not walk['closing'][b]:
+                        walk['closing'][b] = True
+                        queue[:] = close
+                    if queue:
+                        column = names.index(queue.pop(0))
+                        assert bool(rules[b, column]), (trial, b, names[column], walk['pushed'][b])
+                        action[b] = looks + column
+                    elif bool(can_attend[b]):
+                        action[b] = 0
+                walk['closed'] = all(walk['closing']) and not any(walk['queue']) and bool((action == 1).all())
+                options['replay_action'] = action
+                return choose_look(key, can_attend, **options)
+            patch.setattr(chooser, 'choose_look', round_choice)
             departure = SentenceCredit.departure
             def replay(*a,**k):
                 draw = departure(*a,**k)
@@ -480,7 +490,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                     document_keys=('cost',) if paired else ('question','declarative','control'))
                 if not paired:
                     programs=observed[0]['observed_entries']
-                    assert int((programs[0].actions[:,0]==3).sum())==2
+                    assert int((programs[0].actions[:,0]==3).sum())==1
                     torch.testing.assert_close(programs[0].end_state,programs[1].end_state,rtol=0,atol=0)
                     assert not torch.equal(programs[0].end_state,programs[2].end_state)
                     live=model.symbolSpace.ltm_store

@@ -448,7 +448,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     from LookForecast import _occurrence_observe_core
     from Models import _carries_with_grad, _reconstruction_while_loop
     from RequestRead import at_rows, spread_once
-    from SentenceLooks import attend, read_look, request_occurrences, round_key
+    from SentenceLooks import attend, read_look, request_occurrences, round_key, lit_rows, returned
     owner, reader = model._concept_owner(), model.request_read
     chooser = model._stm_reducer()
     observation = model.conceptualSpace.stm.model_state
@@ -476,13 +476,14 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     owner._open_read()
     graph = structure(owner, opened.device)
     active = can_look(context, left, torch.ones_like(left[:, 0]))
+    attended, _ = returned(bank, credit.observed.amax(1).T)
     initial = (indices.new_zeros(()), active, left, own, opened.clone(), memory,
-               observation.last_where.clone(), context, indices, trust, wires, ids, values, *grade)
+               observation.last_where.clone(), context, attended, indices, trust, wires, ids, values, *grade)
 
     def running(turn, active, *state):
         return (turn < budget) & active.any()
 
-    def step(turn, active, left, own, looked, memory, where, context, *history):
+    def step(turn, active, left, own, looked, memory, where, context, attended, *history):
         slot = turn.reshape(1)
         state = observation.request_state(model.where_registry, where)
         units = reader.units(reader.given(opened, memory, active), state)
@@ -493,12 +494,12 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         index = torch.where(active, index, -1)
         found = index >= 0
         where = observation.observe_look(bank.span, index, where)
-        field, _, binding, _, _, _ = read_look(owner, activity, bank, fixation=index)
+        field, perception, binding, _, _, _ = read_look(owner, activity, bank, fixation=index)
         seats = index.clamp_min(0)
         episode = select(field, episode_width, found)
         record = (index, scores[batch, seats].detach().clamp(0, 1), field.wires[:, 0], *episode)
         if grade:
-            anticipated = credit.forecast(request, previous)
+            anticipated = credit.forecast(request, previous, attended=attended)
             record = (*record, *_occurrence_observe_core(credit.observed, bank.span, bank.activity,
                        bank.surface_width, anticipated, torch.where(found[:, None], where, -1)))
         saved = tuple(column.index_copy(0, slot, value[None].to(column))
@@ -508,6 +509,8 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         current = at_rows(binding[1], field, reader.rows, len(active))
         memory = torch.where(found[:, None, None], spread_once(owner, current, graph), memory)
         looked = torch.where(found[:, None, None], current, looked)
+        next_rows, _ = returned(bank, lit_rows(perception))
+        attended = torch.where(found[:, None], next_rows, attended)
         if model.languageSpace.delimiter_names:
             start = bank.span[batch, seats, 0].clamp(0, surface.shape[1] - 1)
             context = model.languageSpace.read_delimiter(context, surface[batch, start], found & ~content[batch, seats])
@@ -515,9 +518,9 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
             context = context.clone()
         active = can_look(context, left, active & found.any() & (turn + 1 < budget))
         return (turn + 1, active, left, torch.where(left, own, 0.), looked, memory,
-                where, context, *saved)
+                where, context, attended, *saved)
 
-    count, _, _, _, _, _, where, _, *history = _reconstruction_while_loop(running, step, _carries_with_grad(initial))
+    count, _, _, _, _, _, where, _, _, *history = _reconstruction_while_loop(running, step, _carries_with_grad(initial))
     observation.last_where = where
     return count, history
 
@@ -565,7 +568,7 @@ def read(model, bank, concepts):
                 else torch.full_like(bank.time, -1))
     observation = model.conceptualSpace.stm.model_state
     observation.begin_looks(bank.span, left.any(-1))
-    credit = OccurrenceCredit(owner, bank) if model.training and torch.is_grad_enabled() else None
+    credit = OccurrenceCredit(owner, bank)
     count, history = _memory_looks(model, bank, opened, content, surface,
                                    model.conceptualSpace.stm.capacity, stores[0].episodic_capacity, credit)
     indices, trust_history, wires, episode_ids, episode_values, *grades = history
