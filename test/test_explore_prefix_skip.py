@@ -138,12 +138,12 @@ def _run_case(
                 records["explore_choose_calls"] += 1
             return orig_choose(self, state, rounds, inputs, held_stack, slots, grammar, pending)
 
-        def wrapped_read(self, state, rounds, inputs, held_stack, scheduled, pushed):
+        def wrapped_read(self, state, rounds, inputs, held_stack, scheduled, pushed, *args, **kwargs):
             if self.prior is None:
                 records["exploit_read_calls"] += 1
             else:
                 records["explore_read_calls"] += 1
-            return orig_read(self, state, rounds, inputs, held_stack, scheduled, pushed)
+            return orig_read(self, state, rounds, inputs, held_stack, scheduled, pushed, *args, **kwargs)
 
         def wrapped_run_loop(self):
             if self.prior is not None:
