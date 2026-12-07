@@ -102,6 +102,14 @@ def prediction_operands(language, tree):
         taking = marked(before, 'pending') & ~opening
         anchor = torch.where(opening, end, torch.where(taking, before, -1))
         operand = torch.where(taking, end, -1)
+        # An operator can stay open while two or more following entries
+        # are being reduced to its single argument.
+        symbol = symbols[speech.operations.index('pending')]
+        places = tree[STMChunks.STACK]
+        waiting = (symbol >= 0) & (ops == symbol) & (places >= 0)
+        place, slot = places.masked_fill(~waiting, -1).max(-1)
+        building = (anchor < 0) & (place >= 0) & (place < tree[STMChunks.DEPTH] - 2)
+        anchor = torch.where(building, slot, anchor)
         if 'compound' in speech.operations:
             # Once the two vine entries have been joined, the same references
             # live under the phrase. A compound without a pending child is inert.

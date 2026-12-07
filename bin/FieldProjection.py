@@ -90,7 +90,7 @@ def inventory(owner):
                   if owner.concept_id_at_row(row) is not None)
 
 
-def close(owner, rows, evidence, percepts=None):
+def close(owner, rows, evidence, percepts=None, *, geometric=False):
     """Read each definition once in dependency order. A signed entry
     routes its source lanes onto the concept's for and against piles.
     A basic percept contributes presence on its for lane alone."""
@@ -117,10 +117,12 @@ def close(owner, rows, evidence, percepts=None):
                   common.detach().index_select(0, indices).ne(0).any(-1)).tolist()
         for (row, column, index), enabled in zip(entries, active, strict=True):
             if enabled and behind is not None and behind(column) is not None:
-                delayed[row].append((behind(column), index))
+                if not geometric:
+                    delayed[row].append((behind(column), index))
             elif enabled:
                 sources = None if store.thing_of_column(column) is None else store.column_rows(column)
-                definitions[row].append((sources, index))
+                if sources is not None or not geometric:
+                    definitions[row].append((sources, index))
     # Each basic percept's place among the lanes given.
     percept_at = {} if percepts is None else {int(p): i for i, p in enumerate(percepts[1])}
     done, pending = {}, set(positions)
@@ -192,6 +194,11 @@ def close(owner, rows, evidence, percepts=None):
                     else:
                         total = total + signed_lanes(w * presence).sum(0)
                 read = signed_lanes(torch.tanh(total)) if reduced else store.negation.from_sums(total)
+                if geometric and operands:
+                    # A learned bias/floor may light an unobserved concept
+                    # during cognition. A restriction follows a witnessed path.
+                    support = pairs.ne(0).any(-1).any(0)
+                    read = torch.where(support[..., None], read, 0.)
                 value = torch.maximum(value, read)
             done[row] = value
             pending.remove(row)
@@ -222,6 +229,11 @@ def close_bracket(owner, field, bracket):
     return replace(field, evidence=torch.cat((field.evidence, folded), 2),
         where=torch.cat((field.where, bracket[:, None]), 1),
         when=torch.cat((field.when, when[:, None]), 1))
+
+
+def at_order(owner, point, *, order):
+    """The two-lane field of a new point at its own order, before projection."""
+    return _project(owner, point, order, None, None, lower=False, upper=False)
 
 
 def parts(owner, point, *, order=0, where=None, when=None):
@@ -321,6 +333,8 @@ def _project(owner, point, order, where, when, *, lower, upper):
 
     if lower and upper:
         return publish(below), publish(above)
+    if not lower and not upper:
+        return publish(direct)
     return publish(below if lower else above)
 
 

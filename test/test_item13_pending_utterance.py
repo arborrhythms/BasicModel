@@ -74,6 +74,8 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
     chooser = model._stm_reducer()
     language = model.languageSpace
     assert {'change', 'verb'}.isdisjoint(language.parts_of_speech.operations)
+    assert {'union', 'intersection', 'part', 'whole'} <= {
+        rule.method_name for rule in language._compose_binary_rules}
     column = chooser.r_reduce + [r.method_name for r in language._compose_unary_rules].index('pending')
     expectation = model.symbolSpace.expectation
     predictor = expectation.word_predictor
@@ -144,5 +146,56 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
                 patch.setattr(predictor, 'illuminate', fixed)
                 bright, dim = [utter(command)[3] for command in commands[:2]]
                 torch.testing.assert_close(bright, dim, atol=.065, rtol=0)
+    finally:
+        model.End()
+
+
+def test_written_command_can_bind_a_demonstrated_union(monkeypatch, tmp_path, eager_reading):
+    import SymbolField
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, input_width=32,
+        word_buckets='8', concept_rows=128, concept_meaning_width=4, grammar='complete.grammar',
+        language_overrides={'rulesAvailable': '*'}, training_overrides={'reconstructionPlacement': 'eager'})
+    try:
+        model._tensor_peer_while_eager = True
+        install(model, taught_cut())
+        model.eval()
+        model._attention_supplied_reading = SourceOrder()
+        space = model._concept_owner()
+        words = ('brighten', 'lamp', 'lantern')
+        for name in words:
+            recurrent_interpretation(space, model.perceptualSpace.percept_store.spell_out(name.encode()),
+                                     model.wholeSpace.property_rows_for_bytes(name), key=name)
+        chooser, language = model._stm_reducer(), model.languageSpace
+        choose = chooser.choose_look
+        pending = chooser.r_reduce + [r.method_name for r in language._compose_unary_rules].index('pending')
+        union = [r.method_name for r in language._compose_binary_rules].index('union')
+        scheduled = []
+        def demonstrate(key, can_attend, **options):
+            if options.get('replay_action') is None:
+                retain = pushing(chooser, options, can_attend)
+                action = torch.where(can_attend, 0, 1)
+                rules = options.get('rules')
+                if rules is not None and not retain.any():
+                    target = pending if not scheduled else union
+                    if (not scheduled or (len(scheduled) == 1 and not can_attend.any())) and rules[:, target].all():
+                        action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + target)
+                        scheduled.append(target)
+                options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
+            return choose(key, can_attend, **options)
+
+        seen = []
+        reduce_operand = SymbolField.reduced_operand
+        def observe(owner, *args):
+            result = reduce_operand(owner, *args)
+            if result is not None:
+                members = [space.interpret.word_for_form(word) for word in words]
+                seen.append(torch.stack([result[1][0, owner._bank_ids == cid].amax(0) for cid in members]))
+            return result
+        monkeypatch.setattr(chooser, 'choose_look', demonstrate)
+        monkeypatch.setattr(SymbolField, 'reduced_operand', observe)
+        with torch.no_grad():
+            read(model, 'brighten lamp lantern')
+        assert scheduled == [pending, union]
+        assert seen and not seen[-1][0].any() and (seen[-1][1:, 0] > 0).all(), seen
     finally:
         model.End()

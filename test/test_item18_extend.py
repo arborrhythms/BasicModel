@@ -144,13 +144,11 @@ def test_35_native_compose_journal_extends_in_order_without_stimulate(monkeypatc
     from test_clause_acceptance import SentenceFixture
     from Extension import reading
     from Understanding import ConceptualField
-    from Language import ModifierLayer
     import FieldProjection
     f=SentenceFixture(monkeypatch)
-    f.ops['modifier']=ModifierLayer(f.cs.nDim,f.cs.nDim)
-    program=f.program(('verb',('modifier','subject','modifier'),'predicate'))
+    program=f.program(('intersection',('union','lamp','lantern'),'bright'))
     calls=[]
-    for name in ('modifier','verb'):
+    for name in ('union','intersection'):
         op=f.ops[name]
         original=op.compose_extend
         def checked(*args,_name=name,_original=original,**kwargs):
@@ -167,8 +165,8 @@ def test_35_native_compose_journal_extends_in_order_without_stimulate(monkeypatc
                       [[[1.,0.],[0.,0.],[1.,0.]]]]),
         torch.tensor([[[0,7],[8,16],[17,26]]]),torch.tensor([[[0,1],[0,1],[0,1]]]),None)
     root,=reading(model,program,field,0,torch.arange(3))
-    assert calls == ['modifier','verb']
-    torch.testing.assert_close(root.field.values[:,0],torch.tensor([.7,0.,0.]))
+    assert calls == ['union','intersection']
+    torch.testing.assert_close(root.field.values[:,0],torch.tensor([.7,0.,1.]))
 
 
 def recall_tree(name, *children):
@@ -247,8 +245,8 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     from ThoughtReferences import fill,with_slots,open_slots
     from Understanding import ConceptualField
     f=SentenceFixture(monkeypatch)
-    clause=f.clause(('change','I',('verb','ate','rice')))
-    subject,predicate,obj=(f.noun(word) for word in ('I','ate','rice'))
+    clause=f.clause(('part','bulb',('intersection','lit','lamp')))
+    subject,predicate,obj=(f.noun(word) for word in ('bulb','lit','lamp'))
     # The predicate's declared extension includes the object. Nothing is
     # inferred from a cosine or from a surface word in the implementation.
     f.cs._concept_allocator.store_of(predicate).add_constituent(predicate,'part',('sym',obj))
@@ -258,10 +256,10 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     binary=tuple(r for r in f.grammar.rules_downward if ',' in r.lhs and r.space_role == 'CS')
     unary=tuple(r for r in f.grammar.rules_downward if ',' not in r.lhs)
     f.language._generate_binary_rules=binary;f.language._generate_unary_rules=unary
-    f.language._generate_binary_ops=tuple(f.operation(r) if r.method_name in ('change','verb') else None for r in binary)
+    f.language._generate_binary_ops=tuple(f.operation(r) if r.method_name in ('part','intersection') else None for r in binary)
     f.language._generate_unary_ops=(None,)*len(unary)
-    lift=next(i for i,r in enumerate(binary) if r.method_name == 'change')
-    verb=next(i for i,r in enumerate(binary) if r.method_name == 'verb')
+    part=next(i for i,r in enumerate(binary) if r.method_name == 'part')
+    intersection=next(i for i,r in enumerate(binary) if r.method_name == 'intersection')
     stop=len(binary)+len(unary)
     # A controlled independent generate trace. Certificate 37 separately
     # exercises acquisition of this trace through the native generate walk.
@@ -269,7 +267,7 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     leaves=ConceptualField(ids,torch.eye(3)[:,None,:,None]*torch.tensor([1.,0.]),
         torch.tensor([[[0,1],[2,5],[6,10]]]),torch.tensor([[[1,2],[1,2],[1,2]]]),None)
     model=SimpleNamespace(_concept_owner=lambda:f.cs,languageSpace=f.language)
-    trees,_field=generated(model,torch.tensor([[lift,verb,stop,stop,stop]]),torch.tensor([3]),
+    trees,_field=generated(model,torch.tensor([[part,intersection,stop,stop,stop]]),torch.tensor([3]),
         torch.tensor([1]),leaves,
         ((('sym',subject),('sym',predicate),('sym',obj)),))
     root,=trees[0]

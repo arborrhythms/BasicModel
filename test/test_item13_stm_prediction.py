@@ -154,6 +154,114 @@ def test_pending_gate_survives_operand_arrival_and_phrase_closure():
     assert binding.units is opening.units
     stores.open(tree)
     stores.write(torch.zeros(1, 4), BINARY, present=active, operator=torch.tensor([10]))
-    kept = field.focus_process(stores.close(), language, previous=binding)
+    kept = field.focus_process(stores.close(), language, previous=binding, written=active)
     assert kept.bound.all() and kept.units is opening.units
     torch.testing.assert_close(kept.subject, binding.subject)
+
+
+def test_geometric_part_and_whole_restrict_the_first_operands_domain():
+    from Extension import ConceptSet, Context
+    from Language import PartLayer, WholeLayer
+    from symbol_fixtures import readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    owner = _cs(nS=64, order=2)
+    bulb, spare, lamp, lantern = [_mint_row(owner, order, cid) for order, cid in
+                                  ((0, 9101), (0, 9102), (1, 9201), (1, 9202))]
+    readable(owner, bulb, spare, lamp, lantern)
+    weigh(owner, owner.add_concept_edge(lamp, bulb), 1.)
+    weigh(owner, owner.add_concept_edge(lantern, spare), 1.)
+    weigh(owner, owner.add_concept_edge(lamp, spare), 0.)
+    weigh(owner, owner.add_concept_edge(lantern, bulb), 0.)
+    context = Context(owner=owner)
+    bulbs = ConceptSet(torch.tensor([9101, 9102]), torch.tensor([[.5, .1], [.7, 0.]], requires_grad=True))
+    lamps = ConceptSet(torch.tensor([9201, 9202]), torch.tensor([[1., 0.], [0., 0.]]))
+    part = PartLayer().compose_extend(bulbs, lamps, context=context)
+    torch.testing.assert_close(part.ids, bulbs.ids)
+    torch.testing.assert_close(part.values, torch.tensor([[.5, .1], [0., 0.]]))
+    part.values[0, 0].backward()
+    assert bulbs.values.grad[0, 0] == 1
+    bulb_alone = ConceptSet(bulbs.ids[:1], bulbs.values[:1].detach())
+    candidates = ConceptSet(lamps.ids, torch.tensor([[1., 0.], [1., 0.]]))
+    whole = WholeLayer().compose_extend(candidates, bulb_alone, context=context)
+    torch.testing.assert_close(whole.ids, candidates.ids)
+    assert 0 < whole.values[0, 0] <= .5 and whole.values[1, 0] == 0
+    _, witness = PartLayer().generate_extend(part, bulbs, lamps, context=context)
+    assert witness.values[0, 0] > 0 and witness.values[1, 0] == 0
+
+
+def test_pending_predictor_uses_both_lanes_of_a_reduced_stm_operand(monkeypatch):
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=8)
+    owner.set_symbol_bank(torch.eye(4), orders=torch.tensor([0, 1, 0, 0]))
+    predictor = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(
+        operations=['pending', 'union', 'intersection'], _operation_symbols=torch.tensor([8, 9, 10])))
+    active = torch.tensor([True, True])
+    tree = Tree.empty(2, 8, 4, percepts=1)
+    stores = OperatorStores()
+
+    def write(tree, kind, symbol):
+        stores.open(tree)
+        stores.write(torch.zeros(2, 4), kind, present=active, operator=symbol)
+        return stores.close()
+
+    tree, _ = Tree.deposit(tree, torch.eye(4)[2].expand(2, -1), active, order=0)
+    tree = write(tree, UNARY, torch.tensor([8, 8]))
+    opening = predictor.focus_process(tree, language)
+    prior = opening
+    slots = []
+    for key in (0, 1):
+        tree, slot = Tree.deposit(tree, torch.eye(4)[key].expand(2, -1), active, order=key)
+        slots.append(slot)
+        prior = predictor.focus_process(tree, language, previous=prior, written=active)
+        assert prior.units is opening.units
+    tree = write(tree, BINARY, torch.tensor([9, 10]))
+    predictor.process_state = prior
+    sample = torch.arange(2)
+    lanes = tree[Tree.BUFFER].new_zeros(*tree[Tree.BUFFER].shape[:2], 2)
+    lanes[sample, slots[0]] = torch.tensor([.8, .2])
+    lanes[sample, slots[1]] = torch.tensor([.6, .4])
+    predictor.source_lanes = lanes
+    seen = []
+    def capture(module, args):
+        seen.append(args[2].clone())
+    with owner.word_predictor.register_forward_pre_hook(capture):
+        predictor.anticipate(tree, language=language)
+    torch.testing.assert_close(seen[0][:, :2], torch.tensor([[[.8, 0.], [.6, 0.]],
+                                                            [[0., .2], [0., .4]]]))
+    assert not seen[0][:, 2:].any()
+    with torch.no_grad():
+        owner.word_predictor.participant_update.fill_(1.)
+        kept = predictor.focus_process(tree, language, previous=prior)
+        predictor.anticipate(tree, language=language, application=kept._replace(units=torch.zeros_like(kept.units)))
+        dark = predictor.pending[1]
+        predictor.anticipate(tree, language=language, application=kept._replace(units=torch.ones_like(kept.units)))
+        delta = predictor.pending[1] - dark
+    assert (delta[:, :2] > 0).all()
+    torch.testing.assert_close(delta[:, 2:], torch.zeros_like(delta[:, 2:]))
+
+
+def test_unnamed_point_is_refined_at_its_order_before_it_descends(monkeypatch):
+    from Extension import ConceptSet, Context
+    from FieldProjection import at_order
+    from Language import PartLayer
+    from symbol_fixtures import readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    space = _cs(nS=64, order=2)
+    member, kind = [_mint_row(space, order, cid) for order, cid in ((0, 901), (1, 902))]
+    readable(space, member, kind)
+    weigh(space, space.add_concept_edge(kind, member), 1.)
+    keys = torch.zeros(space.nVectors, 2)
+    keys[member, 0] = keys[kind, 1] = 1.
+    monkeypatch.setattr(space.similarity_codebook, 'lookup_rows', lambda rows: keys[rows])
+    point = torch.tensor([.2, .7], requires_grad=True)
+    native = at_order(space, point, order=1)
+    region = ConceptSet(native.concept_ids, native.evidence[:, 0, 0])
+    candidate = ConceptSet(torch.tensor([901]), torch.tensor([[1., 0.]]))
+    assert region.aligned(candidate.ids).sum() == 0
+    result = PartLayer().compose_extend(candidate, region, context=Context(owner=space))
+    torch.testing.assert_close(result.values, torch.tensor([[.7, 0.]]))
+    result.values.sum().backward()
+    assert point.grad[1] > 0

@@ -242,7 +242,7 @@ class ActivationPredictor(nn.Module):
         return (drive > 0).to(drive) + (soft - soft.detach())
 
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
-                key_age=None, age_start=None, *, bound=None, illumination=None, addressed=None):
+                key_age=None, age_start=None, *, bound=None, illumination=None, addressed=None, participant_seats=None):
         """``keys`` are the bank as it is held, made once a sentence. Where
         ``key_age`` is given, it stands for the four coordinates of each key
         from ``age_start`` (their stamps in the bank), so that only those are
@@ -313,8 +313,9 @@ class ActivationPredictor(nn.Module):
                 # Where the operand resolves in the basic symbol field, carry
                 # the noun-only forecast and apply the verb at those seats.
                 # Unresolved points still use the dense geometric forecast.
-                resolved = addressed & bound & ((activation != 0).any(-1)
-                                                & (key_orders == 0)).any(-1)
+                if participant_seats is None:
+                    participant_seats = (key_orders == 0)[None]
+                resolved = addressed & bound & ((activation != 0).any(-1) & participant_seats).any(-1)
                 update = (illumination @ self.participant_update).reshape(-1, 2, 2) * resolved[:, None, None]
                 dense = bound & ~resolved
             first = torch.where(dense[:, None], units[:, 0] * illumination, units[:, 0])
@@ -336,7 +337,7 @@ class ActivationPredictor(nn.Module):
             local = self.local(torch.cat((activation[:, start:start + 1024], similarity), -1))
             if update is not None:
                 delta = activation[:, start:start + 1024] @ update
-                local = local + delta * (orders == 0)[None, :, None]
+                local = local + delta * participant_seats[:, start:start + 1024, None]
             scores.append(local)
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
 

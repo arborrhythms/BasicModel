@@ -65,7 +65,37 @@ def combine(operands, operation):
     return ConceptSet(ids, reduce(values, operation=operation, dim=1))
 
 
-def apply(field, operand, *, operation):
+MEREOLOGICAL = frozenset(('part', 'whole'))
+
+
+def restrict(owner, candidate, reference, operation):
+    """Intersect a candidate with constituents or containers of the reference."""
+    from FieldProjection import close, inventory
+    if candidate.missing or reference.missing:
+        return ConceptSet(candidate.ids, torch.zeros_like(candidate.values), True)
+    if owner is None:
+        raise ValueError(f'{operation} requires the conceptual hierarchy')
+    rows = inventory(owner)
+    if not rows:
+        return candidate.withheld()
+    names = reference.ids.new_tensor([owner.concept_id_at_row(row) for row in rows])
+    # Raised copies participate in projection. Each identity seeds its native seat once.
+    native = names.new_tensor([owner._concept_row_of(name) for name in names.tolist()])
+    addresses = names.new_tensor(rows)
+    seed = reference.aligned(names) * (native == addresses)[:, None]
+    if operation == 'part':
+        projected = owner.cs_reverse_presence(seed[:, None, None], inventory_rows=addresses)
+    else:
+        projected = close(owner, rows, seed[:, None, None], geometric=True)
+    ids, inverse = names.unique(sorted=True, return_inverse=True)
+    evidence = seed.new_zeros(len(ids), 2).scatter_reduce(
+        0, inverse[:, None].expand_as(seed), projected[:, 0, 0], 'amax', include_self=False)
+    restriction = ConceptSet(ids, evidence).aligned(candidate.ids)
+    return ConceptSet(candidate.ids, reduce(torch.stack((candidate.values, restriction), 1),
+                                            operation='intersection', dim=1))
+
+
+def apply(field, operand, *, operation, owner=None):
     """Present one operand of a lattice operation without pumping cognition.
 
     None is an unopened operation. Its first application holds the operand
@@ -73,6 +103,8 @@ def apply(field, operand, *, operation):
     """
     if field is None:
         return operand
+    if operation in MEREOLOGICAL:
+        return restrict(owner, field, operand, operation)
     return combine((field, operand), operation)
 
 
@@ -164,6 +196,10 @@ def compose(operator, operands, context=None):
     name = context.name or operator.rule_name
     if not operands:
         raise ValueError('compose_extend requires its declared operands')
+    if name in MEREOLOGICAL:
+        left, right = operands
+        field = apply(None, left, operation=name, owner=context.owner)
+        return apply(field, right, operation=name, owner=context.owner)
     if name in ('union', 'intersection') and len(operands) == 2:
         field = apply(None, operands[0], operation=name)
         return apply(field, operands[1], operation=name)
@@ -223,6 +259,9 @@ def generate(operator, parent, operands, context=None):
     """Return each operand's part of the parent's already composed extension."""
     context = Context() if context is None else context
     name = context.name or operator.rule_name
+    if name in MEREOLOGICAL:
+        converse = 'whole' if name == 'part' else 'part'
+        return parent, restrict(context.owner, operands[1], parent, converse)
     if name == 'not':
         return (ConceptSet(parent.ids, parent.values.flip(-1)),)
     if name in ('non', 'null'):

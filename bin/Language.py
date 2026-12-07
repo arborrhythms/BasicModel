@@ -10891,6 +10891,7 @@ class SymbolSubSpace(SubSpace):
         # a unary op would call ``LowerLayer.forward(x)`` with one
         # argument and trip the layer's binary kernel.
         by_space_role_arity = {}
+        field_expressions = []
         n_upward = len(TheGrammar.rules_upward)
         for rule_id in range(n_upward):
             rule = TheGrammar.rules_upward[rule_id]
@@ -10899,16 +10900,23 @@ class SymbolSubSpace(SubSpace):
             if arity not in (1, 2):
                 continue
             rule_name = rule.method_name
+            # Binary field expressions need an STM node with both child links.
+            # Unary attention folds stay on the perceptual field menu.
+            binary_field = arity == 2 and rule_name in ('union', 'intersection')
             if (not rule_name or (rule.mandatory and rule_name != 'interpret')
-                    or getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)):
+                    or (getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
+                        and not binary_field)):
                 continue
             layer = self._resolve_rule_layer(
                 space_role, _dispatch_method_name_for_rule(rule))
             if layer is None:
                 continue
             for candidate in getattr(layer, 'candidates', (layer,)):
-                by_space_role_arity.setdefault((space_role, arity), []).append(
-                    (rule_id, candidate, rule_name))
+                if binary_field:
+                    field_expressions.append((space_role, (rule_id, candidate, rule_name)))
+                else:
+                    by_space_role_arity.setdefault((space_role, arity), []).append(
+                        (rule_id, candidate, rule_name))
 
         # plan \xa76: collapse CS and SS into a single reduction space_role in CS.
         # Instead of attaching one layer per (space_role, arity), aggregate every
@@ -10922,7 +10930,11 @@ class SymbolSubSpace(SubSpace):
         # stable (space_role, original-order) ordering for determinism.
         REDUCE_SPACE_ROLE = 'CS'
         by_arity = {}
-        for (space_role, arity), entries in sorted(by_space_role_arity.items()):
+        # Local binary indices occur in stored programs. Append the newly
+        # admitted field rules after the existing catalogue.
+        groups = sorted(by_space_role_arity.items())
+        groups.extend(((role, 2), (entry,)) for role, entry in field_expressions)
+        for (space_role, arity), entries in groups:
             for rule_id, layer, name in entries:
                 if arity == 2:
                     op = _BinaryGrammarOpAdapter(layer)

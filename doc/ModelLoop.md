@@ -50,7 +50,7 @@ The complete grammar declares operations by phase. The STM chooser also supplies
 
 The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The chooser reads STM in prefix order. An earlier predictor fixture supplied an explicit `change` node. The active grammar has no such rule. The complete grammar uses the unary `pending` rule to mark an operator subtree. The predictor retains its illumination across the next round. When an operand follows it on the STM vine, the predictor reads that operand through the retained units. A compound can retain the pending subtree and operand as its two children. For a bound order-zero symbol, the selected units specify a shared two-lane update at the operand’s active seats. A point without an addressed seat uses the gated geometric forecast.
 
-The [utterance test](../test/test_item13_pending_utterance.py) teaches the grammar choices and lamp outcomes on three written commands. It reads the fourth, *dim lantern*, with the learned chooser and checks both lights. The lesson supplies word boundaries and attention in text order.
+The [utterance test](../test/test_item13_pending_utterance.py) teaches the grammar choices and lamp outcomes on three written commands. It reads the fourth, *dim lantern*, with the learned chooser and checks both lights. The lesson supplies word boundaries and attention in text order. A separate three-word test demonstrates the parse of *brighten lamp lantern* and checks that the union reaching the predictor contains both nouns and excludes the verb.
 
 ### Preorder execution contract
 
@@ -60,7 +60,7 @@ Use the [glossary’s definitions of concept and symbol](Glossary.md#what-the-la
 * **Cognize.** Pump CS and SS once using the held input, STM focus and recurrent state. Commit the selected units or resulting forecast before releasing the cue. PS runs on the opening input and on attention requests.
 * **Boundaries.** Compose and generate provide directional faces. A thought effect runs when selected on completed content. Percept reads, reference writes, motor actions and stream termination keep their own effects. Counting children alone cannot determine elapsed mental steps.
 
-For `union(A,B)`, visit union and apply A and B in order within one mental step. For `brighten(union(A,B))`, first complete the in-place operand reduction for admission into STM. On the execution traversal, present brighten, cognize, present the completed operand, cognize. Preserve both child references for reconstruction. Releasing the verb cue leaves the motor queue intact.
+For `union(A,B)`, visit union and apply A and B in order within one mental step. For `brighten(union(A,B))`, first complete the in-place operand reduction for admission into STM. On the execution traversal, present brighten, cognize, present the completed operand, cognize. The predictor reads the completed field through the two child references. It carries both evidence lanes at each represented seat. A separate weighted centroid supplies the geometric context for each order. Preserve both child references for reconstruction. Releasing the verb cue leaves the motor queue intact.
 
 The table defines the contract for each accepted dispatch spelling. The test column names the particular behavior checked. Full compilation of arbitrary nested trees is still open. The tested pending application and same-step field reductions are the starting cases.
 
@@ -70,7 +70,7 @@ The table defines the contract for each accepted dispatch spelling. The test col
 | `synthesize` | Combine two percepts. Analysis recovers a pair whose synthesis gives the original whole. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
 | `symbolize`, `interpret` | Apply Π forward to the concept to find its symbol, then inverse from the symbol to its denoted concept. Preserve the reference across the two applications. | [test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word](../test/test_item14_symbolize.py) |
 | `intersection`, `union`, `not`, `non` | Apply the scoped field operation to its child references and retain both evidence lanes. The lattice pair takes two applications. Negation exchanges the lanes and non clears both. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
-| `part`, `whole` | Bind the two formal roles in order. The chart carries the encompassing operand, the second argument of part and the first of whole. At a thought boundary read the relation. The two live-field restrictions specified below remain open. | [test_part_and_converse_keep_the_encompassing_chart_operand](../test/test_operator_catalogue.py) |
+| `part`, `whole` | Bind the two formal roles in order. The chart carries the encompassing operand, the second argument of part and the first of whole. At a thought boundary read the relation. On conceptual fields the first argument supplies the candidate seats. Project the second downward for part or upward for whole and intersect on those seats. | [test_geometric_part_and_whole_restrict_the_first_operands_domain](../test/test_item13_stm_prediction.py) |
 | `implies` | Keep antecedent and consequent as ordered roles. Compose the conditional without firing its consequent during parsing. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
 | `ask` | Keep the question and its open roles. At the thought boundary schedule the question on the controller. | [test_ask_preserves_the_complete_open_question_and_schedules_same_controller](../test/test_query_executors.py) |
 | `lift`, `lower` | Apply the order change to the operand and preserve the direction when returning its result to the parent. | [test_72_lift_and_lower_have_opposite_orders_and_kernels](../test/test_item18_operators_a.py) |
@@ -134,7 +134,7 @@ These operations work on the meaning and grammatical structure of the material t
   - **`part(a,b)`** — Keep the portion of `a` under `b`. Full parthood means the restriction retains all of `a`.
   - **`whole(b,a)`** — Keep the whole of `b` that covers `a`.
 
-  These are the intended binary field results. The existing chart rules construct a relation and carry a parent operand. Implementing the restrictions on two live fields remains open.
+  These operations retain both evidence lanes on the candidate seats. The chart keeps the encompassing operand and both role references. The field computation follows the learned hierarchy and leaves the resulting idea available as an operand without naming it. Episodic recall uses its surviving concept identities.
 
   - **`add`** — Add the operands coordinate by coordinate in the model’s arithmetic representation. The result is mapped back into the bounded concept coordinates.
   - **`subtract`** — Subtract the second operand from the first in that representation. A negative difference is clipped to zero before mapping back.
