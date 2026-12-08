@@ -4635,10 +4635,27 @@ class BaseModel(Mereology, nn.Module):
             if state[first_key].shape[1] == width + reader.rows:
                 state[first_key] = state[first_key][:, :width].clone()
                 attention_transforms[first_key] = (first_key, 1, tuple(range(width)))
-        for key in retired_attention:
+        if reader is not None:
+            reader_state = reader.state_dict()
+            for key in [k for k in list(state) if k.startswith('request_read.')]:
+                sub = key[len('request_read.'):]
+                target = reader_state.get(sub)
+                if target is None:
+                    state.pop(key)
+                    attention_transforms[key] = None
+                    warnings.warn(f'Dropped legacy RequestRead checkpoint key {key}')
+                elif state[key].shape != target.shape or state[key].dtype != target.dtype:
+                    state[key] = target.detach().clone()
+                    attention_transforms[key] = None
+                    warnings.warn(f'Reset shape-migrated RequestRead checkpoint key {key}')
+        for key in [k for k in list(state) if k.startswith('answer_attention.scorer.')]:
             state.pop(key)
             attention_transforms[key] = None
-            warnings.warn(f'Dropped retired candidate chooser checkpoint key {key}')
+        for key in retired_attention:
+            if key in state:
+                state.pop(key)
+                attention_transforms[key] = None
+                warnings.warn(f'Dropped retired candidate chooser checkpoint key {key}')
         # The linear chooser's anchors and the brackets' space prior are
         # retired: the chooser of acts is the network alone, which reads
         # none of them, and attention asks for concepts, not brackets.

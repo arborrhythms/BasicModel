@@ -11,6 +11,7 @@ STM with the look's word. The request assigns selection
 probabilities to the eligible words, and a retained word is lowered in
 the bank's own activity over its extent.
 """
+import contextlib
 from typing import NamedTuple
 from collections.abc import Sequence
 from Memory import STMChunks, STMLookHistory
@@ -1724,24 +1725,26 @@ class Looks:
                 measurements.update(zip(('error', 'mass', 'scored'), term, strict=True))
         before = None if primed is None else primed[0]
         kind_arg = torch.where(rows, kind, -1) if s.fragments else None
-        if regions and 'look_and_spread' in regions:
-            from dataclasses import replace as _dc_replace
-            from ConceptSpread import structure as _spread_structure
-            alloc = getattr(owner, '_concept_allocator', None)
-            if alloc is not None:
-                alloc.layer(0)._symbol_members(own.device)
-            spread_graph = _dc_replace(_spread_structure(owner, own.device), part_keys=())
-            unit, own, memory, primed, fragment_leaf = s.look_fn(
-                model, owner, bank, state, where,
-                look_field, inventory_rows, extent, words, rows, index, found,
-                request, own, memory, stream, word_slots, primed, kind_arg, spread_graph)
-        else:
-            unit, own, memory, primed, fragment_leaf = Looks._look_and_spread(
-                self, model, owner, bank, state, where,
-                look_field, inventory_rows, extent, words, rows, index, found,
-                request,
-                own, memory, stream, word_slots, turn, primed,
-                kind=kind_arg)
+        with (torch.no_grad() if kind_arg is None else contextlib.nullcontext()):
+            if regions and 'look_and_spread' in regions:
+                with torch.no_grad():
+                    from dataclasses import replace as _dc_replace
+                    from ConceptSpread import structure as _spread_structure
+                    alloc = getattr(owner, '_concept_allocator', None)
+                    if alloc is not None:
+                        alloc.layer(0)._symbol_members(own.device)
+                    spread_graph = _dc_replace(_spread_structure(owner, own.device), part_keys=())
+                unit, own, memory, primed, fragment_leaf = s.look_fn(
+                    model, owner, bank, state, where,
+                    look_field, inventory_rows, extent, words, rows, index, found,
+                    request, own, memory, stream, word_slots, primed, kind_arg, spread_graph)
+            else:
+                unit, own, memory, primed, fragment_leaf = Looks._look_and_spread(
+                    self, model, owner, bank, state, where,
+                    look_field, inventory_rows, extent, words, rows, index, found,
+                    request,
+                    own, memory, stream, word_slots, turn, primed,
+                    kind=kind_arg)
         # The round's record: one row a round, a look's or a push's.
         choice = dict(pushed, request=request.detach(), scores=words.detach())
         if model.languageSpace.delimiter_names:

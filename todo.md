@@ -1609,9 +1609,19 @@ Standing rules:
        integration tests and `test_81_expectation_restores_the_omitted_native_word` scoring `0.9976 vs 8.88e-5`
        and `0.9987 vs 1.96e-4`); `B=4` MPS Inductor steady **`2.418 sent/s`** (`0` steady recompiles, exact primary
        recon parity, peak `4.91 GiB` alloc / `9.76 GiB` driver; receipts in [Testing](doc/Testing.md)).
-     - **Stage 2C next:** Replace `RequestRead`'s row-indexed dense tables (`40.8M` params) and retire
-       `answer_attention.scorer` (`PrimedSymbolReader`) with a flat-STM attention MLP reading
-       `STMChunks.flat_view(state)` directly.
+     - **Stage 2C DONE (`RequestRead` flat-STM geometry MLP & retired `answer_attention.scorer`, 2026-12-08):**
+       Replaced `RequestRead`'s `41.33M`-param row-indexed dense tables (`bin/RequestRead.py`, `bin/Models.py`,
+       `bin/SentenceLooks.py`, `data/BasicModel.xml` `<requestReadWidth>256</requestReadWidth>`) with codebook-geometry
+       centroids/inner-products and a flat-STM encoder reading `STMChunks.flat_view(state)` directly, and retired
+       `answer_attention.scorer` in `PrimedSymbolReader` (`bin/Attention.py`, `7` params remaining) while keeping
+       legacy checkpoint migration. Restored target parameter hierarchy (`BasicModel.xml` total `92.38M`):
+       **Chooser (`10.89M`) > Attention (`1.51M`, 27.3× smaller) > Expectations (`0.40M`, `0.40M`, `0.05M`)**.
+       Verified on `ArborStudio.local`: 10-file unit suite `98 passed, 1 skipped` (`task-20913`), post-final-edit
+       7-file verification `68 passed, 1 skipped` (`task-21003`, only known unseeded explore flake
+       `test_native_training_keeps_one_topology_until_sentence_close` failed), `B=4` MPS Inductor steady
+       **`2.413 sent/s`** (`0` steady recompiles, peak `4.76 GiB` alloc / `9.58 GiB` driver), `B=8` `fp32` completed
+       Brick 0 (`45.42s`, 15 graphs) and hit `16.84 / 16.85 GiB` on Brick 1 inside `_look_and_spread_core` on
+       `ConceptSpread._flow` edge buffers (receipts in [Testing](doc/Testing.md)).
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

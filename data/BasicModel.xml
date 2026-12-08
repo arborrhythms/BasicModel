@@ -94,6 +94,7 @@
     <transformChooserDepth>1</transformChooserDepth>
     <whatThinkingHidden>16</whatThinkingHidden>
     <whatThinkingDepth>1</whatThinkingDepth>
+    <requestReadWidth>256</requestReadWidth>
     <!-- Resolve an owned answer before producing its words through the
          declared generate grammar (outputInLoop below), the tied perceptual
          inverse and OutputSpace. The curriculum selects questions; it never

@@ -176,8 +176,9 @@ def test_thought_retrieval_is_live_bounded_and_does_not_write_keys():
     assert not torch.equal(fed, base) and work.spent == 1
     torch.testing.assert_close(fed[-10:], base[-10:])
     fed.square().sum().backward()
+    assert not hasattr(reader, 'scorer')
     assert reader.consume_gate.grad.abs().sum() > 0
-    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in reader.scorer.parameters())
+    assert reader.space_bias.grad is not None
     exhausted = attend_meanings(query, records, reader=reader, work=work)
     torch.testing.assert_close(exhausted, base)
     assert work.spent == 1

@@ -1043,6 +1043,41 @@ these tests, run on its own source.
       Brick 2 `1.561s` / `2.562 sent/s`, Brick 3 `1.966s` / `2.035 sent/s`, Brick 4 `1.579s` / `2.533 sent/s` — **`0` new graphs / `0.00s` compile**
       across Bricks 1–4); exact primary recon costs (`0.746532`, `0.777718`, `0.755589`, `0.770315`, `0.805877`);
       `135.75` host reads/sent (`543` total); peak `mps_alloc_bytes = 5,270,635,520` (`4.91 GiB`), `mps_driver_bytes = 10,474,831,872` (`9.76 GiB`).
+- **Item 1.2 Stage 2C (`RequestRead` flat-STM codebook geometry, retired `answer_attention.scorer`, 2026-12-08):**
+  - Replaced `RequestRead`'s `41.33M`-param row-indexed dense tables with codebook-geometry projections and a flat-STM
+    encoder reading `STMChunks.flat_view(state)` directly (`bin/RequestRead.py`, `bin/Models.py`, `bin/SentenceLooks.py`,
+    `data/BasicModel.xml` `<requestReadWidth>256</requestReadWidth>`), keeping standalone `concept_dim=0` compat and
+    legacy checkpoint migration.
+  - Retired `answer_attention.scorer` in `PrimedSymbolReader` (`bin/Attention.py`) down to geometric scoring
+    (`cos_c + cos_s + boost_feat + space_bias[sid]`) + `consume_gate` (`7` params total, legacy `.scorer.` keys dropped
+    on strict load).
+  - Wrapped `spread_once`, `prime`'s `structure()` build, and `Looks._read_round`'s `look_and_spread` call (when no
+    fragment runs) in `torch.no_grad()`.
+  - Measured `BasicModel.xml` parameter hierarchy (CPU): total `92,380,210` — **Chooser (`10,886,821`) > Attention
+    (`1,511,965` `request_read` + `7` `answer_attention`, 27.3× smaller) > Expectation MLPs (`401,770` `concept_expectation`,
+    `401,770` `symbol_expectation`, `49,738` `percept_expectation`)**.
+  - Unit & integration verification on `ArborStudio.local`:
+    - Before final `SentenceLooks.py` `no_grad` guard (`task-20913`): 10 unit files (`test_stage2c_attention.py`,
+      `test_item17_request_read.py`, `test_native_candidate_attention.py`, `test_one_attention.py`,
+      `test_review11_contracts.py`, `test_truth_grounded_reasoning.py`, `test_data_ownership_contract.py`,
+      `test_stage2a_expectation.py`, `test_stage2b_memory.py`, `test_look_forecast.py`) **`98 passed, 1 skipped, 0 failed`**.
+    - After final `SentenceLooks.py` `no_grad` guard (`task-21003`, 7 files): **`68 passed, 1 skipped`** across
+      `test_stage2c_attention.py`, `test_item17_request_read.py`, `test_native_candidate_attention.py`,
+      `test_one_attention.py`, `test_review11_contracts.py`, `test_data_ownership_contract.py`, and 6/7 of
+      `test_item135_sentence_loop.py` (including full-loop `torch.while_loop` capture
+      `test_captured_compose_graph_contains_the_complete_reading`; only the pre-existing `todo.md` unseeded explore-departure
+      flake `test_native_training_keeps_one_topology_until_sentence_close` failed on explore trial `[0, 2] -> [] -> [0, 2] -> [0, 2]`).
+  - Benchmarks on `ArborStudio.local` (`data/BasicModel.xml`, `math_chain`, MPS Inductor, after final edit):
+    - `B=4` (`task-20994`, `/tmp/bench_stage2c_b4_v2`): Warmup Brick 0 `28.086s` (`24.95s` compile, 11 graphs);
+      steady (Bricks 1–2) **`2.413 sent/s`** (`2.4127 sent/s`: Brick 1 `1.741s` / `2.298 sent/s`, Brick 2 `1.575s` /
+      `2.540 sent/s`, Brick 3 `1.942s` / `2.059 sent/s`, Brick 4 `1.553s` / `2.576 sent/s` — **`0` new graphs / `0.00s`
+      compile** across Bricks 1–4); exact primary recon costs (`0.746532`, `0.777718`, `0.755589`, `0.770315`,
+      `0.805877`); `135.75` host reads/sent (`543` total); peak `mps_alloc_bytes = 5,107,776,256` (**`4.76 GiB`**,
+      `-155 MiB` vs Stage 2B), `mps_driver_bytes = 10,290,282,496` (**`9.58 GiB`**, `-176 MiB` vs Stage 2B).
+    - `B=8` (`task-20988`, `/tmp/bench_stage2c_b8_v2`, `fp32`, `MODEL_AMP=off`): Warmup Brick 0 completed (`45.422s`,
+      `40.63s` compile, 15 graphs, cost `0.758010`), then hit the 24 GiB Mac `16.85 GiB` MPS cap on Brick 1 at
+      `16.84 / 16.85 GiB` inside `Looks._read_round -> _look_and_spread_core` on `ConceptSpread._flow`'s compiled
+      edge buffers (`buf37`, `8.25 MiB`, `s51`-edge fp32/int64 pool over `V=127k` graph).
 
 ## Future work: bounded fixture reuse
 

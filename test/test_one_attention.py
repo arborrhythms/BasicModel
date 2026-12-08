@@ -45,8 +45,9 @@ def test_attention_modules_retire_after_the_answer_reader_takes_their_contract()
     torch.testing.assert_close(reader.consume(base,result['content']),base)
     reader.consume_gate.data.fill_(.5)
     reader.consume(base,result['content']).square().sum().backward()
+    assert not hasattr(reader, 'scorer')
     assert keys.grad is None
-    assert any(p.grad is not None for p in reader.scorer.parameters())
+    assert reader.consume_gate.grad is not None and reader.space_bias.grad is not None
 
 
 def test_word_expectation_is_a_trained_distribution_with_one_gain():

@@ -334,18 +334,20 @@ class PrimedSymbolReader(nn.Module):
 
     def __init__(self, hidden=16):
         super().__init__()
-        self.scorer = nn.Sequential(
-            nn.Linear(self._N_FEATURES, int(hidden)),
-            nn.ReLU(),
-            nn.Linear(int(hidden), 1),
-        )
         # A learned per-space prior (which address space to prefer a priori).
         self.space_bias = nn.Parameter(torch.zeros(self._N_SPACES))
         # The CONSUMER gate (zero-init): how much of the soft-read to inject back
         # into a thought/generation operand. At init the consume is a no-op
-        # residual; the answer loss trains it (and, through the read, the scorer)
+        # residual; the answer loss trains it (and, through the read, the bias)
         # to retrieve content that lowers the loss.
         self.consume_gate = nn.Parameter(torch.zeros(1))
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        for key in [k for k in list(state_dict) if k.startswith(prefix + 'scorer.')]:
+            state_dict.pop(key)
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
 
     def consume(self, symbols, content, *, identity=True):
         """Feed the soft-read ``content`` ``[B, Dc]`` into an owned operand
@@ -468,10 +470,7 @@ class PrimedSymbolReader(nn.Module):
                 boost_feat = F.pad(bv[:, :M], (0, max(0, M-bv.shape[1])))
             else:
                 boost_feat = zeros_bm
-            sid_feat = torch.full((B, M), sid / max(self._N_SPACES - 1, 1),
-                                  dtype=dtype, device=dev)
-            feats = torch.stack([cos_c, cos_s, boost_feat, sid_feat], dim=-1)
-            logit = self.scorer(feats).squeeze(-1) + self.space_bias[sid]
+            logit = cos_c + cos_s + boost_feat + self.space_bias[sid]
             where = s.get("where")
             if where is None or not torch.is_tensor(where):
                 idx = torch.arange(M, device=dev, dtype=dtype)
