@@ -28,7 +28,8 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   Causes D, E and F were placed by running the files on the trees either side; A, B, C and H
   by the message and the analyses in the entries after this one, which give the detail.
 
-  *A. The retired `isPart`: no operation reads the recorded taxonomy (for Alec)* (23 tests)
+  *A. The retired `isPart`: its replacement, `imagine` then a read of the attended buffer, is
+  unfinished (Gemini's to build; see "The `isPart` replacement" below)* (23 tests)
 
   | File | Failing | Message |
   |---|---|---|
@@ -260,6 +261,24 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     where None is expected): `test_embedded_event_takes_its_sentences_authority` (2),
     `test_staged_action_outcome_survives_restore_and_expires_with_its_participant`. Cause
     not traced.
+  - **The `isPart` replacement is unfinished: Gemini's to build (Alec, 2026-12-07: "I would
+    like gemeni to do it").** The intended sequence is to call `imagine`, then judge parthood
+    from the sensory activity it lights in the attended buffer, with no truth value handed
+    to the network. A reader defined in a test has shown the judgment can be learned from
+    those fields on held-out pairs (next entry). Two pieces are not built, both in the
+    sentence loop (`bin/SentenceLooks.py`, `bin/Language.py`):
+    1. *The loop reads the judgment from the attended buffer.* `act` and `dequeue` emit
+       percepts; nothing gives a true, false or graded answer from the attended field.
+    2. *The first field is kept while the second is imagined.* Each `imagine` overwrites the
+       attended buffer (`Looks._imagine`), so two terms cannot be compared. Not decided:
+       enqueue the imagined field into STM as an entry, or give the buffer a second field.
+    Done means: a model trained through its own loop answers held-out part questions above
+    chance with `imagine` available, and the 23 tests of group A are restated against that
+    path or removed with the retired walk over recorded Part edges (entry "No operation of
+    the complete grammar reads the recorded taxonomy" below). Known before starting: in the
+    small lesson model each word's concept goes back to its own one row, so `imagine` is the
+    identity there and a model whose way back fans out is needed to show more; and a
+    nominated word sometimes imagines to nothing (entry below).
   - **Parthood with and without `imagine`, measured in a reduced harness**
     (`test/test_item14_parthood_imagine.py`, 2026-12-07; Alec: "Can the network figure that
     out even without that, if we asked it to output a true or false? Could it figure it out
