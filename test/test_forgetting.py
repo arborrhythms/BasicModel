@@ -287,6 +287,11 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
     assert store.capacity == 32
     counters = ('forget_passes', 'forget_sentences', 'forget_last_sentence')
     retained_reads = []
+    # The field of understanding each unforced reading leaves, read when its
+    # sentence closes: the document's end releases it with the rest of the
+    # sentence scratch (``dispatch_per_row_reset``, e36c882efe, whose
+    # contract is test_data_ownership_contract.py).
+    left_fields = []
     def document(name, sentences):
         data.source_addresses = {'validation': [dict(document=name, document_key=name,
             sentence=i, split='validation') for i in range(len(sentences))]}
@@ -323,6 +328,7 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
                     model.runBatch(train=False, batchSize=1, split='validation',
                         batch_override=(inputs, torch.empty(1, 0)), source_rows=[[idx]],
                         questions=(What.present(0, split='validation'),))
+                    left_fields.append(model._last_sentence_field)
                     if idx + 1 < len(sentences):
                         model.flush_word_buffers()
                         model.dispatch_sentence_soft_reset([False])
@@ -364,7 +370,7 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
             # The field survives in the entry, not as a second stored tree.
             assert store.episodic_concepts[len(store)-1].eq(words['cat'][1]).any()
         else:
-            assert model._last_sentence_field is not None
+            assert left_fields and all(field is not None for field in left_fields)
     finally:
         model.End()
     fresh = tmp_path/'fresh'

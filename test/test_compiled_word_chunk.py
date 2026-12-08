@@ -655,11 +655,12 @@ def test_peer_leg_profiler_executes_real_ps_ws_and_conceptual_bodies(
     assert capacity_calls == 0
 
 
-def test_cuda_selects_lazy_fullgraph_word_loop_and_cudagraph_policy(
-        tmp_path, monkeypatch):
-    """CUDA uses the complete fused W loop, not the eager peer scheduler."""
-    model = _tiny_canonical_model(
-        tmp_path, monkeypatch, word_buckets="16")
+def _select_on_cuda(model, monkeypatch):
+    """Run ``enable_compiled_step`` as on CUDA with Inductor and
+    ``max-autotune``, without CUDA hardware: construction is complete on CPU,
+    no module moves (the model's, and each concept store's symbol table,
+    which the region path places on the device) and nothing is compiled
+    (``util.compile`` records its calls). Returns ``(calls, tables)``."""
     previous_device = util.TheDevice.get()
     previous_backend = util.TheCompileBackend
     previous_mode = util.TheCompileMode
@@ -670,28 +671,70 @@ def test_cuda_selects_lazy_fullgraph_word_loop_and_cudagraph_policy(
         return source
 
     try:
-        # Exercise selection without requiring CUDA hardware: construction is
-        # complete on CPU, and lazy loop installation performs no CUDA work.
         monkeypatch.setattr(
             model, "to",
             types.MethodType(lambda self, *_args, **_kwargs: self, model))
+        tables = [space._concept_allocator.symbol_table() for space in model.conceptualSpaces
+                  if getattr(space, "_concept_allocator", None) is not None]
+        for table in tables:
+            monkeypatch.setattr(
+                table.pi, "to",
+                types.MethodType(lambda self, *_args, **_kwargs: self, table.pi))
         monkeypatch.setattr(util, "compile", fake_compile)
         util.TheCompileBackend = "inductor"
         util.TheCompileMode = "max-autotune"
         util.TheDevice.set(util.DeviceHandle("cuda"))
-
         model.enable_compiled_step()
-
-        assert model._compiled_word_loop_fullgraph
-        assert model._compiled_word_loop_compile is fake_compile
-        assert model._compiled_word_steps == {}
-        assert compile_calls == [], "fixed-W lowering must remain first-use lazy"
-        assert model._brick_compiled
-        assert model._brick_cuda_graph_mode == "max-autotune"
+        return compile_calls, tables
     finally:
         util.TheDevice.set(previous_device)
         util.TheCompileBackend = previous_backend
         util.TheCompileMode = previous_mode
+
+
+def test_cuda_selects_region_compile_for_a_sentence_composing_model(
+        tmp_path, monkeypatch):
+    """On CUDA a sentence-composing model compiles the whole-sentence tensor
+    regions, each fullgraph, and keeps the outer scheduler eager; it does not
+    take the fused W loop or its CUDAGraph policy. Since 4513eab804 the
+    region path is taken where ``conceptLayers`` > 1 and the model composes
+    sentences (``_composes_sentences``), word brackets or not (f29852d427
+    brought the path, then for models without word brackets only). This
+    pins what ``enable_compiled_step`` selects now."""
+    model = _tiny_canonical_model(
+        tmp_path, monkeypatch, word_buckets="16")
+    assert model.concept_order_limit > 0 and model._composes_sentences()
+    compile_calls, tables = _select_on_cuda(model, monkeypatch)
+    assert model._compiled_sentence_regions_only
+    assert model._compiled_step == model.forward
+    assert model._compiled_word_steps == {}
+    assert not model._compiled_word_loop_fullgraph
+    assert model._compiled_word_loop_compile is None
+    assert not model._brick_compiled
+    assert model._brick_cuda_graph_mode is None
+    regions = model._compiled_sentence_regions
+    assert regions and len(compile_calls) == len(regions) + len(tables)
+    assert all(kwargs["fullgraph"] for _, kwargs in compile_calls)
+    assert set(map(id, regions.values())) <= {id(source) for source, _ in compile_calls}
+
+
+def test_cuda_selects_lazy_fullgraph_word_loop_and_cudagraph_policy_at_order_zero(
+        tmp_path, monkeypatch):
+    """A model of one concept layer (``conceptLayers`` 1, order zero only, as
+    ``data/Animus.xml`` and the math configs) takes no region path: CUDA uses
+    the complete fused W loop, lowered lazily on first use, with the
+    CUDAGraph policy of a CUDAGraph-bearing compile mode."""
+    model = _tiny_canonical_model(
+        tmp_path, monkeypatch, word_buckets="16", architecture_overrides=dict(conceptLayers=1))
+    assert model.concept_order_limit == 0
+    compile_calls, _ = _select_on_cuda(model, monkeypatch)
+    assert not model._compiled_sentence_regions_only
+    assert model._compiled_word_loop_fullgraph
+    assert model._compiled_word_loop_compile is util.compile
+    assert model._compiled_word_steps == {}
+    assert compile_calls == [], "fixed-W lowering must remain first-use lazy"
+    assert model._brick_compiled
+    assert model._brick_cuda_graph_mode == "max-autotune"
 
 
 def test_compiled_sentence_state_is_an_explicit_result_not_a_side_effect():

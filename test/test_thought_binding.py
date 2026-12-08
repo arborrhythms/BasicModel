@@ -297,6 +297,17 @@ def test_unchanged_read_chain_still_reuses_its_witness(monkeypatch, producer):
     assert (len(store), len(store.parts)) == before
 
 
+#: The operation of the open goal an ``ask`` answers in the two tests below:
+#: a registered binary thought operation that is not a relation
+#: (``ThoughtStream.relation``), so the goal takes no chain path and what the
+#: ``ask`` returned is what binds it. It was ``part`` until 7b757effb1 made
+#: ``part`` a relation; ``ask`` and ``part`` have no a priori connection
+#: (Alec, 2026-12-08: "part() is computing a formula on the extension of two
+#: symbols, in cognition, and ask() is a method to transform a sentence into a
+#: query about the region in conceptual space specified by that sentence.").
+GOAL_OPERATION = 'define'
+
+
 @pytest.mark.parametrize('producer', ('ask', 'query'))
 @pytest.mark.parametrize('incomplete', ((), ('work_budget',)))
 def test_empty_read_does_not_bind_its_temporary_question_address(producer, incomplete):
@@ -320,7 +331,7 @@ def test_empty_read_does_not_bind_its_temporary_question_address(producer, incom
         if value.role_refs[1] is None:
             raise ValueError('a point is not a registered relation')
         return SimpleNamespace(operation=SimpleNamespace(
-            semantic_id='part' if value.role_refs[1] == ('sym', 99) else producer))
+            semantic_id=GOAL_OPERATION if value.role_refs[1] == ('sym', 99) else producer))
     registry = SimpleNamespace(signature_for=signature,
         space=SimpleNamespace(mtm=SimpleNamespace(entries={})))
     result = integrate_thought(registry, goal, materialized, (), stm=None)
@@ -355,7 +366,7 @@ def test_returned_ask_content_keeps_both_evidence_poles(payload, pair):
     result = materialize(ThoughtResult('ask', 'conceptual-subgoal', 'subgoal', 'subgoal',
         request, _freeze_boundary_value(evidence)))
     registry = SimpleNamespace(signature_for=lambda *args, **kwargs:
-        SimpleNamespace(operation=SimpleNamespace(semantic_id='part')), space=SimpleNamespace())
+        SimpleNamespace(operation=SimpleNamespace(semantic_id=GOAL_OPERATION)), space=SimpleNamespace())
     bound = integrate_thought(registry, goal, result, (), stm=None)
     assert bound.role_refs == returned.role_refs and not open_slots(bound)
     assert evidence_pair(bound) == pair
