@@ -16,9 +16,15 @@ def test_old_modes_and_order_budgets_cannot_be_selected(tag,value):
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('name,grammatical',[('MM_xor_loopback.xml',True),('MM_text.xml',True)])
-def test_native_carrier_contract_replaces_traversal_switch(name,grammatical,eager_reading):
+def test_native_carrier_contract_replaces_traversal_switch(name,grammatical,eager_reading,monkeypatch):
     from test_mm_xor import _fresh_model,_PROJECT
     model=_fresh_model(str(Path(_PROJECT)/'data'/name))[0]
+    # The loop forces no enqueue (item 1.4) and an untaught chooser need not
+    # read on: the looks and their words are supplied, in source order,
+    # attend while a word is left, the enqueue after each look, then done.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
+    take_no_rule(model,monkeypatch)
     assert not hasattr(model,'serial') and not hasattr(model,'symbolicOrder')
     assert not hasattr(model,'subsymbolic_loop') and not hasattr(model,'mode_schedule')
     assert isinstance(model.attention_budget,int) and model.attention_budget>0

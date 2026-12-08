@@ -83,6 +83,10 @@ def test_grammar_reconstruction_reads_the_concluded_state_before_trace_disposal(
         readback = False
         return commit(state, sid, active, *args)
     monkeypatch.setattr(model, '_commit_sentence', observe)
+    # The loop forces no enqueue (572b84e38b, f33463d869): the test supplies
+    # the reading of each sentence in source order.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     try:
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms

@@ -263,6 +263,9 @@ def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
     import SentenceLooks
     from test_item18_expect import read
     model = model_for(tmp_path, monkeypatch)
+    # The looks are chosen among the legal operators: with learned legality
+    # (item 1.2, on by default) the untaught chooser takes no look.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         nominate(model, ('This is Felix.', 'That is Ciao.', 'Here is Felix.', 'Who is there?'))
         basic, concept = places_of(model)

@@ -294,7 +294,11 @@ def test_recurring_units_are_admitted_at_rung_zero():
 # -- Phase 2, step 1: the descending tiling ladder (coarse over fine) -----------
 
 def test_tiling_ladder_nests_units_in_delimiter_bounded_wholes(tmp_path):
-    ws = _build_ladder().wholeSpace
+    # The test turns on the taught whitespace class, which exists only
+    # without perceptsFromIgnoto (on by default since 077c6932c0).
+    ws = _build_ladder_variant(tmp_path, "taught_classes", [(
+        "<architecture>",
+        "<architecture>\n    <perceptsFromIgnoto>false</perceptsFromIgnoto>")]).wholeSpace
     WholeSpace.stage_analysis_spans(ws, _bytes("12 ab, ok"))
     clause, coarse, fine = ws._staged_tiling_ladder
     # The cold start: nothing is learned, so there is no delimiter; the row

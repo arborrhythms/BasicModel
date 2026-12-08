@@ -450,7 +450,7 @@ def test_output_departure_runs_only_the_last_stage(monkeypatch):
         inputSpace=NS(data=NS(has_supervised_outputs=True)),
         # The stub path takes no operator; its cost of not trying is not
         # what is measured here.
-        languageSpace=NS(operator_cost=1., not_trying_cost=2., _generate_binary_ops=(), _generate_unary_ops=()))
+        languageSpace=NS(not_trying_cost=2., _generate_binary_ops=(), _generate_unary_ops=()))
     __import__('clock_fixtures').install(model, 7)
     before = ThoughtTrialState(model)
     registry = Error(row_mask=active)
@@ -539,12 +539,14 @@ def test_kept_verbal_output_reaches_the_live_understanding_and_conditioner(tmp_p
         training_overrides={'reconstructionPlacement': 'eager'},
         architecture_overrides={'answerSynthesis': True, 'explorePaths': 0, 'omissionTarget': 1})
     model._tensor_peer_while_eager = True
-    from test_reverse_traversal import _select_completed_binary_path
     # The whole grammar is open (§17.18). Select a parametric composition
     # for this gradient contract; the first catalog rule is logical part.
-    _select_completed_binary_path(model, operation='compound')
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # The reading is supplied in source order with compound taken where it
+    # is offered: the loop's rounds choose the rules (572b84e38b), unmasked
+    # by legality, so the operation layer's rule scores no longer select it.
+    from reading_fixtures import SourceOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_binary_rules(model, monkeypatch, operation='compound')
     model.inputSpace.data.has_supervised_outputs = True
     monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)
     # An explicit continuous thought transformation isolates the graph contract
@@ -693,21 +695,21 @@ def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
     from pathlib import Path
     import Models
     import util
-    from reading_fixtures import force_absolute_reading
     from test_mm_xor import _fresh_model
 
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     config = Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'
     model, _, data = _fresh_model(str(config))
-    force_absolute_reading(model)
-    from reading_fixtures import SourceOrder, push_where_offered
+    from reading_fixtures import SourceOrder, take_binary_rules
     class RightFirst(SourceOrder):
         def positions(self, forms, spans):
             return [row[::-1] for row in super().positions(forms, spans)]
-    # The words are read right first (a supplied reading).
+    # The words are read right first (a supplied reading): each is enqueued
+    # at the round after its look and a binary rule taken where one is
+    # offered. The loop's rounds choose the rules (572b84e38b), unmasked by
+    # legality, so the rule scores of the operation layer no longer force it.
     monkeypatch.setattr(model, '_attention_supplied_reading', RightFirst(), raising=False)
-
-    push_where_offered(model, monkeypatch)
+    take_binary_rules(model, monkeypatch)
 
     captured = []
     program = model._parse_program

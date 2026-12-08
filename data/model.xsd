@@ -50,7 +50,7 @@
       <xs:element name="reconstructionJitter" type="unitInterval" minOccurs="0"/>
       <xs:element name="explorePaths" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="operatorCost" type="nonNegativeFloat" minOccurs="0"/>
-      <xs:element name="minimalWFF" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="minimalWFF" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="learnedLegality" type="xs:boolean" minOccurs="0"/>
       <xs:element name="reductionCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="wordTieCapacity" type="xs:positiveInteger" minOccurs="0"/>
@@ -176,6 +176,10 @@
            selections, the random columns given to each pair read together,
            the selector's algorithm, and the centres each Pi unit keeps. -->
       <xs:element name="sigmaInputs" type="xs:positiveInteger" minOccurs="0"/>
+      <!-- Number of competing candidate rows per sparse Sigma/Pi layer (item 1.35). -->
+      <xs:element name="candidateNodes" type="xs:nonNegativeInteger" minOccurs="0"/>
+      <!-- Maximum consolidation replay passes per call (item 1.35). -->
+      <xs:element name="consolidationRepeats" type="xs:positiveInteger" minOccurs="0"/>
       <!-- The standard deviation of a learned weight's random start, before it
            is divided by the square root of the inputs its unit reads. -->
       <xs:element name="sigmaStartScale" type="xs:double" minOccurs="0"/>
@@ -190,12 +194,6 @@
         </xs:restriction></xs:simpleType>
       </xs:element>
       <xs:element name="eventLevelSpeech" type="xs:boolean" minOccurs="0" default="false"/>
-      <!-- The floating symbols for each column of the concept store. -->
-      <xs:element name="floatingSymbolsPerColumn" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="wiringDim" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="wiringPeriod" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="wiringNegatives" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="sigmaSelector" type="sigmaSelectorEnum" minOccurs="0"/>
       <xs:element name="piNeighbours" type="xs:positiveInteger" minOccurs="0"/>
       <!-- How a bounded weight is kept: clamped where read, or projected after each step. -->
       <xs:element name="clampWeights" type="clampWeightsEnum" minOccurs="0"/>
@@ -514,12 +512,6 @@
       <xs:element name="maxResponseLength" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="data" type="dataType" minOccurs="0"/>
       <xs:element name="training" type="trainingType" minOccurs="0"/>
-      <!-- Architecture-level embedding-training override. Models.py reads
-           ``trainEmbeddings`` (and singular ``trainEmbedding``) from the
-           architecture block ahead of ``<training><trainEmbedding>``; the
-           boolean plural form maps true -> BOTH, false -> NONE. -->
-      <xs:element name="trainEmbeddings" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="trainEmbedding" type="trainEnum" minOccurs="0"/>
       <xs:element name="server" type="serverType" minOccurs="0"/>
       <xs:element name="nWhere" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="nWhen" type="xs:nonNegativeInteger" minOccurs="0"/>
@@ -612,11 +604,6 @@
     </xs:restriction>
   </xs:simpleType>
 
-  <xs:simpleType name="sigmaSelectorEnum">
-    <xs:restriction base="xs:string">
-      <xs:enumeration value="nearest"/>
-    </xs:restriction>
-  </xs:simpleType>
   <xs:simpleType name="clampWeightsEnum">
     <xs:restriction base="xs:string">
       <xs:enumeration value="forward"/>
@@ -729,17 +716,6 @@
     </xs:all>
     <xs:attribute name="enabled" type="xs:boolean" use="optional"/>
   </xs:complexType>
-
-  <xs:simpleType name="trainEnum">
-    <xs:restriction base="xs:string">
-      <xs:enumeration value="NONE"/>
-      <xs:enumeration value="CBOW"/>
-      <xs:enumeration value="SBOW"/>
-      <xs:enumeration value="BACKPROP"/>
-      <xs:enumeration value="BOTH"/>
-      <xs:enumeration value="JOINT"/>
-    </xs:restriction>
-  </xs:simpleType>
 
   <xs:simpleType name="datasetEnum">
     <xs:restriction base="xs:string">
@@ -970,7 +946,6 @@
            collapse). 0.0 = off (byte-identical; the head is not built). -->
       <xs:element name="leafDistillWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="maskRate" type="unitInterval" minOccurs="0"/>
-      <xs:element name="trainEmbedding" type="trainEnum" minOccurs="0" default="SBOW"/>
       <xs:element name="embeddingScale" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Weight of the conceptual-similarity SBOW loss (the rotation SBOW that
            situates ConceptualSpace.similarity_codebook, which is always built).

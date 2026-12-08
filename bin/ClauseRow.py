@@ -128,7 +128,7 @@ class Clause:
         if len(self.evidence) != 2 or any(not math.isfinite(float(x)) or not 0 <= float(x) <= 1
                                         for x in self.evidence):
             raise ValueError('clause evidence requires two finite poles in [0, 1]')
-        if self.relation not in (None, 'part', 'whole', 'equal', 'define', 'implies'):
+        if self.relation not in (None, 'part', 'whole', 'equal', 'define', 'is-a', 'has-a', 'implies'):
             raise ValueError('unknown clause relation')
         if len(self.refs) != 3:
             raise ValueError('a clause has three reference slots')

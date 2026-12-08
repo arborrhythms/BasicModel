@@ -29,7 +29,9 @@ def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monke
                             if v.is_floating_point())
             assert all(v.requires_grad for v in carries), (
                 'restored and later word carries must all require grad')
-            seen.append((model._sentence_trial, int(index)))
+            # ``index`` is each row's word, ``[B]``: the rows' loops are
+            # their own (item 1.4).
+            seen.extend((model._sentence_trial, int(i)) for i in torch.as_tensor(index).reshape(-1).tolist())
             return compose(payload, index, unused, lang, stm, at_close=at_close, **kwargs)
 
         return original(*args[:-1], checked, **kwargs)

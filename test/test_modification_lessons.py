@@ -114,4 +114,11 @@ def test_np_grammar_admits_all_declared_operations():
     layer=OperationSelectionLayer(d_model=4,ops=[Pair() for _ in binary],unary_ops=[Unary() for _ in unary])
     layer.configure_arguments(arguments,binary,unary)
     logits=layer(torch.ones(1,2,4),slots=2,occupation=torch.ones(1,2,len(arguments)))[2]['logits']
-    assert torch.isfinite(logits).all()
+    # The menu: each binary rule on the pair, each unary rule at each of the
+    # two slots, then STOP. Rules act at the end of the vine (e346a40367,
+    # item 1.4): a unary rule is offered on the last entry, not the first.
+    # Every declared operation is admitted there.
+    unary_at=logits[:,len(binary):len(binary)+2*len(unary)].reshape(1,2,len(unary))
+    assert logits.shape[-1]==len(binary)+2*len(unary)+1
+    assert torch.isfinite(logits[:,:len(binary)]).all() and torch.isfinite(logits[:,-1]).all()
+    assert torch.isfinite(unary_at[:,-1]).all() and not torch.isfinite(unary_at[:,0]).any()

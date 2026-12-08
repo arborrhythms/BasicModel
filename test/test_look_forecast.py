@@ -103,9 +103,10 @@ def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch)
 
         def capture(stage, targets):
             original = getattr(ConceptSpread, stage)
-            def score(owner, before, arrived):
+            def score(owner, before, arrived, **options):
+                # The forecast passes its stage modules (stages=) through.
                 targets.append(arrived.clone())
-                return original(owner, before, arrived)
+                return original(owner, before, arrived, **options)
             monkeypatch.setattr(ConceptSpread, stage, score)
         concept_targets, percept_targets = [], []
         capture('look_cost', concept_targets)

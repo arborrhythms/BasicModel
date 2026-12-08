@@ -355,7 +355,9 @@ memory, which the chooser reads ([STM](STM.md#1-stm-data-model)). Beside the
 looks, two operators act on the root of a row's STM tree, the head of its
 vine (`STMChunks.root`). `dequeue` takes the root, the oldest entry, with
 what is under it off the tree into the output buffer (`STMChunks.dequeue`),
-which `act` emits. `next` puts the root at the end of the
+which `act` emits. `imagine` takes the root down the way back to the basic
+percepts and lights the attended buffer with it, leaving the root where it is
+(`Looks._imagine`). `next` puts the root at the end of the
 vine (`STMChunks.next`), so that reading the root and taking `next`, again and
 again, goes through the vine in order and comes round, which is how a row does
 one thing after another. Each is taken by a round of the compose loop, an
@@ -876,7 +878,7 @@ needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `attend` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `query`, two
 for a binary one), a generate rule and `next` a node in
-the tree, `dequeue` an entry on the vine, `act` an output buffer that holds
+the tree, `dequeue` and `imagine` an entry on the vine, `act` an output buffer that holds
 something, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two
 entries, a unary rule on its last. The compose loop reads `attend`, `done` and

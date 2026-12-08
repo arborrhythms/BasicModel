@@ -535,7 +535,11 @@ class TestBlindSpot:
         for name in ('read_back', 'blind_spot', 'present_parts', '_down_elsewhere'):
             assert not hasattr(ConceptSpread, name)
         assert not hasattr(FieldReverse, '_blind_spot_support')
-        model = lesson(tmp_path, monkeypatch)
+        # The subject assumes words: the model reads with the taught cut (an
+        # untaught model reads a row as one unit). The space is then a unit
+        # of its own (column 1) and the second word is column 2.
+        from taught_cut import install, taught_cut
+        model = install(lesson(tmp_path, monkeypatch), taught_cut())
         try:
             for text in ('alpha gamma', 'beta delta'):
                 readings_before_nomination(model, lambda: read(model, text))
@@ -548,7 +552,7 @@ class TestBlindSpot:
                 if every is None:
                     model.omission.draw = ordinary
                 else:
-                    self._withhold(monkeypatch, model, 1, every)
+                    self._withhold(monkeypatch, model, 2, every)
                 seen = self._reconstructed(model, monkeypatch, text)
                 assert seen, 'the reconstruction was read'
                 # The sentence's own reconstruction: the one over all its places.
@@ -654,7 +658,11 @@ class TestBellSalivate:
         from PrependedSymbols import word_view
         from nomination_fixtures import readings_before_nomination
         from test_item18_expect import lesson, read, omit_second
-        model = lesson(tmp_path, monkeypatch)
+        # The subject assumes words: the model reads with the taught cut (an
+        # untaught model reads a row as one unit). The space is then a unit
+        # of its own (column 1) and the second word is column 2.
+        from taught_cut import install, taught_cut
+        model = install(lesson(tmp_path, monkeypatch), taught_cut())
         ordinary = model.omission.draw
         try:
             pairs = ('bell food', 'horn rest')
@@ -662,7 +670,7 @@ class TestBellSalivate:
             for text in pairs:
                 readings_before_nomination(model, lambda: read(model, text))
                 read(model, text)
-                rows[text] = [int(r) for r in word_view(model.inputSpace, 'concept_rows')[0, :2]]
+                rows[text] = [int(r) for r in word_view(model.inputSpace, 'concept_rows')[0, [0, 2]]]
             owner = model._concept_owner()
             looks = []
             forecast, write = LookForecast.forecast, ConceptSpread.write_look
@@ -674,7 +682,7 @@ class TestBellSalivate:
                 looks[-1][2] = owner_._expected_knowing[0].detach().clone()
             monkeypatch.setattr(LookForecast, 'forecast', forecast_extent)
             monkeypatch.setattr(ConceptSpread, 'write_look', write_kept)
-            omit_second(monkeypatch, model)
+            omit_second(monkeypatch, model, column=2)
             # The words are read in their order (a supplied reading).
             monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
             # The push of each word is supplied in the test only: the loop forces none.

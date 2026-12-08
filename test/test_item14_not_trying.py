@@ -1,11 +1,15 @@
 """Item 1.4: the cost of not trying (plan §9.17.5.18, "The cost of not
-trying"). A path's error is its answer's error, C(O) (``operatorCost``) for
-each operator it took (``WholePaths.operator_count``: each look of the
-compose loop, a miss among them; its compose and generated applications),
-and, where it took none, MAX_N (``LanguageSpace.not_trying_cost``), the
-least power of two above MAX_O × C(O) (``Language.operator_ceiling``). The
-last is graded in the loop's choice: its gradient is that of MAX_N × the
-probability the first round put on ``done`` (``WholePaths.not_trying``)."""
+trying"). A path's error is its answer's error, C(O) on its answer's length
+(``Language.answer_length_cost``: ``operatorCost`` at a full output buffer,
+nothing at ``minimalWFF`` 0), a quarter of ``operatorCost`` for each illegal
+operator, and, where it took no operator but ``done``
+(``WholePaths.operator_count``: each round of the compose loop, a miss
+among them, its ``done``; its compose and generated applications), MAX_N
+(``LanguageSpace.not_trying_cost``), the least power of two above MAX_O ×
+C(O) (``Language.operator_ceiling``), which is above the most the rest can
+be. The last is graded in the loop's choice: its gradient is that of MAX_N
+× the probability the first round put on ``done``
+(``WholePaths.not_trying``)."""
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -15,7 +19,9 @@ import torch
 
 def test_a_not_trying_costs_more_than_every_operator_in_the_shipped_configurations():
     from util import init_config
-    from Language import TheGrammar, operator_ceiling, configured_operator_cost, configured_not_trying_cost
+    from Language import (TheGrammar, operator_ceiling, configured_operator_cost, configured_not_trying_cost,
+                          illegal_operator_cost)
+    from util import TheXMLConfig
     data = Path(__file__).resolve().parents[1] / 'data'
     defaults = data / 'model.xml'
     read, invalid = [], []
@@ -31,6 +37,11 @@ def test_a_not_trying_costs_more_than_every_operator_in_the_shipped_configuratio
         most, cost, none = operator_ceiling(), configured_operator_cost(), configured_not_trying_cost()
         print(path.name, 'MAX_O', most, 'C(O)', cost, 'MAX_N', none)
         assert none > most * cost, path.name
+        # The most a path's operators can be charged at any ``minimalWFF``:
+        # a full answer, ``operatorCost``, and an illegal operator at every
+        # round.
+        rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
+        assert none > cost + rounds * illegal_operator_cost(), path.name
         assert none >= 1 and float(none).is_integer() and int(none) & (int(none) - 1) == 0, path.name
         read.append(path.name)
     print('refused by the schema:', invalid)
@@ -63,18 +74,27 @@ def test_b_the_graded_term_and_its_gradient():
     assert flat.tolist() == [256.] and not flat.requires_grad
 
 
-def test_b2_a_right_answer_after_every_operator_costs_less_than_a_wrong_one_after_one():
+def test_b2_a_right_answer_after_every_operator_costs_less_than_a_wrong_one_after_one(monkeypatch):
     """In a path's cost the answer's error stands times MAX_N, which is above
-    the most its operators can cost: a path that took every operator it can
-    and answered rightly costs less than one that took one and answered
-    wrongly."""
-    from Language import operator_ceiling, configured_operator_cost, configured_not_trying_cost
+    the most its operators can cost: a path that filled its output buffer,
+    took an illegal operator at every round and answered rightly costs less
+    than one that said nothing, took no illegal operator and answered
+    wrongly, at every ``minimalWFF``."""
+    from Language import (operator_ceiling, configured_not_trying_cost, answer_length_cost,
+                          illegal_operator_cost)
     from WholePaths import answer_part
-    most, charge = operator_ceiling(), configured_operator_cost()
-    language = NS(not_trying_cost=configured_not_trying_cost())
-    right = most * charge + answer_part(language, torch.zeros(()))
-    wrong = charge + answer_part(language, torch.ones(()))
-    assert float(right) < float(wrong)
+    from util import TheXMLConfig
+    values = {}
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **k:
+                        values[key] if key in values else get(key, *a, **k))
+    for k in (0, 1, 8, 40):
+        values['architecture.minimalWFF'] = k
+        language = NS(not_trying_cost=configured_not_trying_cost())
+        most = answer_length_cost(torch.ones(1), 1)[0] + operator_ceiling() * illegal_operator_cost()
+        right = most + answer_part(language, torch.zeros(()))
+        wrong = answer_length_cost(torch.zeros(1), 1)[0] + answer_part(language, torch.ones(()))
+        assert float(right) < float(wrong), k
     assert answer_part(language, None) is None
 
 
@@ -104,7 +124,8 @@ def _finished(monkeypatch):
         terms = path.registry._terms
         seen.append(dict(path=path, cost=float(path.parts[0, 0] + path.parts[0, 2]),
                          not_trying=sum(terms['compose.not_trying']['values']),
-                         operators=float(sum(terms['operator.application']['values'])[0])))
+                         answer=path.observation['operators'].answer,
+                         length=float(sum(terms['operator.answer_length']['values'])[0])))
         return path
     monkeypatch.setattr(WholePaths, 'finish', finished)
     return seen
@@ -114,16 +135,16 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
         tmp_path, monkeypatch, eager_reading):
     """With ``attend`` and ``done`` running, a sentence read with no look
     and read with one look that finds nothing (both forced from outside, in
-    the test only): the first takes ``done`` alone and pays MAX_N with
-    C(O) for it; the second pays C(O) for its look and for its ``done``
-    and costs less."""
+    the test only): the first takes ``done`` alone and pays MAX_N; the
+    second does not, and costs less. Each pays C(O) on its answer's length
+    alone, at ``minimalWFF`` 8, and nothing for its look or its ``done``."""
     import Attention
     from Assessment import begin_echo_lesson
+    from Language import answer_length_cost
     from test_item14_single_output import running, forced_looks
     from test_item17_echo import echo
     from test_item17_places import nominate
-    # C(O) is charged with ``minimalWFF`` on.
-    model = running(tmp_path, monkeypatch, 'attend', architecture={'minimalWFF': True})
+    model = running(tmp_path, monkeypatch, 'attend', architecture={'minimalWFF': 8})
     try:
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
@@ -143,14 +164,15 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
             model.End()
             (path,) = seen
             print('looks', looks, '| cost', path['cost'], '| not trying', float(path['not_trying'][0]),
-                  '| operators', path['operators'])
+                  '| answer', path['answer'], '| its charge', path['length'])
             costs[looks] = path
         none = model.languageSpace.not_trying_cost
-        charge = model.languageSpace.operator_cost
-        assert charge > 0
-        assert float(costs[0]['not_trying'][0]) == none and costs[0]['operators'] == charge
+        assert float(costs[0]['not_trying'][0]) == none
         assert float(costs[1]['not_trying'][0]) == 0.
-        assert costs[1]['operators'] == 2 * charge
+        for path in costs.values():
+            length, capacity = path['answer']
+            assert capacity > 0
+            assert path['length'] == float(answer_length_cost(length.float(), capacity)[0])
         assert costs[1]['cost'] < costs[0]['cost']
     finally:
         model.End()

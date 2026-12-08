@@ -20,15 +20,16 @@
     <separateChooser>false</separateChooser>
     <reconstructionJitter>0</reconstructionJitter>
     <explorePaths>1</explorePaths>
-    <!-- C(O): one logit unit per compose or generate application's choice,
-         and one path-cost unit per operator a path takes, each look of the
-         compose loop among them. A path that takes none costs MAX_N, the
-         least power of two above MAX_O × C(O), MAX_O read from the
-         attention, word, STM and generate budgets (Language.operator_ceiling). -->
+    <!-- C(O): what a path's answer pays at a full output buffer
+         (Language.answer_length_cost), and four times what an illegal
+         operator pays. A path that takes no operator but done costs MAX_N,
+         the least power of two above MAX_O × C(O), MAX_O read from the
+         attention, word and generate budgets (Language.operator_ceiling). -->
     <operatorCost>1</operatorCost>
-    <!-- Charge C(O): off while a model is learning to get the right answer,
-         on to ask it for the least well-formed formula that gets it. -->
-    <minimalWFF>false</minimalWFF>
+    <!-- k >= 0: an answer of n units of its output buffer's N pays
+         operatorCost (exp(k n/N) - 1) / (exp(k) - 1); 0 charges nothing.
+         k = 8, N = 64: a dozen words about 0.001, 48 words about 0.13. -->
+    <minimalWFF>0</minimalWFF>
     <!-- Expose available operators and loop context to the chooser so it
          learns legality instead of hard-masking inapplicable operations. -->
     <learnedLegality>true</learnedLegality>
@@ -308,21 +309,14 @@
          absolute distance of each weight from where it began, added to the
          objective that owns it. 0 adds nothing. -->
     <basicFullL1>0</basicFullL1>
-    <!-- Each concept above order zero reads at most sigmaInputs floating
-         symbols. At one symbol per column each owner is fixed and the wiring
-         is one-to-one. Legacy configurations can allocate multiple symbols per column of the
-         concept store, each taking the value of the column it points at
-         (its owner), of the order just below the concept's: its stated
-         symbols first, then the nearest in the wiring space, a space of wiringDim
-         numbers with a position for each floating symbol and for each
-         concept row. The positions are learned by skip-gram with negative
-         sampling (wiringNegatives random symbols for each pair read
-         together). Every wiringPeriod optimizer steps each symbol not
-         stated takes the owner among its sigmaInputs nearest that was
-         active with its readers, and the lists are selected again (also
-         when a pair is stated), by the algorithm sigmaSelector names. Each
-         unit of the Pi of nearest centres keeps piNeighbours centres. -->
+    <!-- Each concept above order zero reads at most sigmaInputs admitted
+         symbols (1-to-1 with columns; full rows extend onto tied concepts).
+         Each unit of the Pi of nearest centres keeps piNeighbours centres. -->
     <sigmaInputs>8</sigmaInputs>
+    <!-- Dense candidate pool per Sigma/Pi layer competing to admit new sparse entries. -->
+    <candidateNodes>8</candidateNodes>
+    <!-- Maximum consolidation replay passes per call (power of two; item 1.35). -->
+    <consolidationRepeats>16</consolidationRepeats>
     <!-- Every Sigma entry, at every order, begins at a random start drawn
          from a normal of this standard deviation over the square root of
          the concept's inputs; a diagonal at one plus it. -->
@@ -332,11 +326,6 @@
     <perceptsFromIgnoto>true</perceptsFromIgnoto>
     <collapseEveryOrder>yes</collapseEveryOrder>
     <eventLevelSpeech>false</eventLevelSpeech>
-    <floatingSymbolsPerColumn>1</floatingSymbolsPerColumn>
-    <wiringDim>4</wiringDim>
-    <wiringPeriod>1024</wiringPeriod>
-    <wiringNegatives>4</wiringNegatives>
-    <sigmaSelector>nearest</sigmaSelector>
     <piNeighbours>32</piNeighbours>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its
@@ -457,9 +446,6 @@
            NULL_PERCEPT.  Range [0,1]; BERT default 0.15. -->
       <maskRate>0.15</maskRate>
 
-      <!-- Embedding update mode:
-           NONE | CBOW | SBOW | BACKPROP | BOTH | JOINT. -->
-      <trainEmbedding>SBOW</trainEmbedding>
       <!-- Embedding co-occurrence loss weight λ in JOINT mode. -->
       <embeddingScale>0.25</embeddingScale>
 
@@ -646,6 +632,8 @@
            or its turns are spent. Nothing reaches the STM tree but by
            enqueue. Name dequeue and act to enable motor output: dequeue
            takes the oldest STM entry into the output buffer, act emits it.
+           Name imagine to let a row light the attended buffer with its
+           oldest STM entry, taken down the way back; the entry stays.
            A fragment not running is still taught which
            is taken. The curriculum raises the flags as it teaches
            (LanguageSpace.make_available); they are saved with the model. -->

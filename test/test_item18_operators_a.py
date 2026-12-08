@@ -275,3 +275,21 @@ def test_77_np_and_pp_meanings_use_one_basis_reader(monkeypatch):
         matrices.append(change.meaning_action.basis(v[:, 12:], object_value=phrase[:, 12:])[0])
     assert len(seen) == 3
     assert not torch.equal(matrices[1], matrices[2])
+
+def test_directed_definition_queues_one_bridge():
+    from ThoughtReferences import with_slots
+    from ThoughtStream import write
+    from test_item6_2_thinking import world
+
+    for name in ('is-a', 'has-a'):
+        model, registry, store, (left, right, _) = world()
+        owner = model.conceptualSpace
+        proposed = registry.form(name, left, right)
+        assert registry.signature_for(proposed).operation.semantic_id == name
+        assert not owner.pending_relations()
+        write(model, with_slots(proposed, (), pair=(.75, 0.)), row=0)
+        relation, = owner.pending_relations()
+        assert (relation.antecedent, relation.consequent, relation.kind) == (left[1], right[1], name)
+        assert relation.trust == .75
+        assert store.parts.find(left[1], right[1]) == relation.row_handle
+        assert store.parts.find(right[1], left[1]) is None

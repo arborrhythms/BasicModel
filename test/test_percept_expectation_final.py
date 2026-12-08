@@ -63,12 +63,16 @@ def test_arrival_state_updates_forecast_and_accumulated_loss_teaches_once(monkey
     assert observed.grad is not None and all(p.grad is None for p in parameters)
     observed.grad=None
     loss=torch.stack(local).sum()
-    expected=torch.autograd.grad(loss,parameters,retain_graph=True)
+    # The participant parameters (8b7e45079c) read only an STM participant's
+    # addressed seats; with none here they are not in the graph.
+    participant={owner.predictor.participant_update,owner.predictor.participant_offset}
+    expected=torch.autograd.grad(loss,parameters,retain_graph=True,allow_unused=True)
+    assert [g is None for g in expected]==[p in participant for p in parameters]
     optimizer=torch.optim.Adam(parameters,lr=.01)
     loss.backward()
     for p,g in zip(parameters,expected):torch.testing.assert_close(p.grad,g)
     assert observed.grad is None and next_observed.grad is None and keys.grad is None
-    assert any(p.grad.abs().sum() for p in parameters)
+    assert any(p.grad.abs().sum() for p in parameters if p.grad is not None)
     optimizer.step()
     assert any(not torch.equal(x,y) for x,y in zip(original,parameters))
     assert not hasattr(owner,'optimizer')
@@ -108,7 +112,7 @@ def test_arrival_brick_compiles_and_equals_eager_loop_state_loss_and_gradient(mo
         summed.backward()
         assert observed.grad is None
         outputs.append(dict(state=copy.deepcopy(owner.state_dict()),loss=summed.detach(),
-            gradients=[p.grad.clone() for p in owner.parameters()],forecasts=forecasts,contexts=contexts))
+            gradients=[None if p.grad is None else p.grad.clone() for p in owner.parameters()],forecasts=forecasts,contexts=contexts))
     assert calls
     for key,value in outputs[0]['state'].items():torch.testing.assert_close(value,outputs[1]['state'][key],rtol=0,atol=0)
     for key in ('gradients','forecasts','contexts'):
@@ -248,6 +252,12 @@ def test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_wor
             return result
         monkeypatch.setattr(model,'_sentence_path_cost',checked_cost)
         admit_training_forms(model,TheData.train_input)
+        # The arrival runs only at a round that enqueues (f33463d869) and the
+        # model's loop forces no enqueue: the test supplies the reading.
+        # Learned legality (item 1.2) would let the untaught chooser take
+        # no look at all; the supplied reading is chosen among legal operators.
+        from reading_fixtures import read_in_source_order
+        read_in_source_order(model,monkeypatch)
         present(model,split='train',optimizer=optimizer,batch_size=1)
         assert graphs and checks and costs
         assert len(checks)==int(owner.updates)

@@ -8,6 +8,17 @@ from test_item17_one_reconstruction import _grammar_free_text_model
 from test_item17_places import nominate
 
 
+
+def _supply_source_reading(model, monkeypatch):
+    """The looks' tests read each sentence's words in source order: at each
+    look the request for the next unread word, the ``enqueue`` of the unit
+    it took at the round after it, then ``done``. The loop forces no enqueue
+    (572b84e38b) and an untaught chooser need not look at the words."""
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_no_rule(model, monkeypatch)
+
+
 def test_working_tree_bulk_write_preserves_handles_and_duplicate_activity():
     from Memory import STM1, OCCURRENCE, RELATION, SYMBOL
     # Seat 2 is an external relation. Seat 3 becomes an operator symbol
@@ -96,6 +107,7 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
     import SentenceField
 
     model = _grammar_free_text_model(tmp_path, monkeypatch)
+    _supply_source_reading(model, monkeypatch)
     try:
         nominate(model, ('This is Felix.', 'What is this?', 'Felix Felix.'))
         durable = model.symbolSpace.ltm_store
@@ -254,6 +266,7 @@ def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypat
 def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkeypatch, eager_reading):
     from test_item18_expect import read
     model = _grammar_free_text_model(tmp_path, monkeypatch)
+    _supply_source_reading(model, monkeypatch)
     try:
         nominate(model, ('Felix', 'Felix Felix.'))
         state = model.conceptualSpace.stm.model_state

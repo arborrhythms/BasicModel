@@ -73,6 +73,12 @@ def _read_lesson_at_start(sentences, cut=None):
         from taught_cut import install
         install(model, cut)
     model._tensor_peer_while_eager = True
+    # The lesson's words go on the tree: the loop forces no enqueue
+    # (572b84e38b), so the reading supplies it, chosen among the legal
+    # operators (learned legality, item 1.2, would let the untaught chooser
+    # close a sentence unread).
+    from reading_fixtures import push_where_offered
+    push_where_offered(model, patch)
     optimizer = model.getOptimizer(lr=0.)
     curriculum = json.loads(Path('data/corpus-lessons.json').read_text())
     texts, targets = stage_documents(TheData, curriculum['stages'][0])
@@ -197,11 +203,10 @@ def test_51d_the_gradient_brings_in_the_not_value():
     read, whose weight grows; every number stays at or above zero. A pair read
     for and read against are each other's opposite, so it settles between,
     the two readings each other's opposite."""
-    from Layers import OrderZeroWiring
     sigma = SelectedSigma(2, 1, 2)
-    wiring = OrderZeroWiring(sigma, lambda: torch.ones(2, dtype=torch.bool), lambda: [0])
-    wiring.state(0, 1, own=True)
-    wiring.state(0, 0)
+    sigma.enable_stated()
+    sigma.state_input(0, 1, own=True)
+    sigma.state_input(0, 0)
     lanes = torch.tensor([[[1., 0.], [0., 1.]], [[0., 0.], [0., 0.]]])  # 0 read for, read against
     target = torch.tensor([0., 1.])
     read = lambda: sigma(_signed(lanes), [0, 1], [0])[0]
@@ -215,7 +220,7 @@ def test_51d_the_gradient_brings_in_the_not_value():
         ((read() - target) ** 2).mean().backward()
         optimizer.step()
         if step % 32 == 31:
-            wiring.select(optimizer=optimizer)
+            sigma.select_stated(optimizer=optimizer)
     after = entry()
     print(dict(before=before, after=after))
     assert after['entry'] < 0 and after['negated'] and bool((sigma.value >= 0).all())
@@ -333,6 +338,10 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
     from nomination_fixtures import readings_before_nomination
     from PrependedSymbols import word_view
     model = lesson(tmp_path, monkeypatch)
+    # The words go on the tree (the loop forces no enqueue, 572b84e38b), chosen
+    # among the legal operators (learned legality, item 1.2, off here).
+    from reading_fixtures import push_where_offered
+    push_where_offered(model, monkeypatch)
     try:
         examples = ('alpha gamma', 'beta delta')
         concepts = []
@@ -745,7 +754,7 @@ def test_71_a_restore_makes_the_symbols_of_the_rungs_and_tied_concepts_from_the_
     of its named concepts alone, it makes each rung's and each tied
     concept's symbol too, a pass-through of that row, and the columns read
     as they did."""
-    from test_item14_wiring import _square, _concept, _full_class, _read_up
+    from test_item135_admission import _square, _concept, _full_class, _read_up
     store = _square()
     members = [_concept(store, 0, 100 + k) for k in range(9)]
     A = _full_class(store, members)
@@ -774,9 +783,7 @@ def _store_things(owner):
 
 
 def _stated_things(owner, row):
-    """What ``row`` states. With one symbol for each column
-    (``architecture.floatingSymbolsPerColumn``) its list also selects the
-    symbols nearest it, which it does not state."""
+    """What ``row`` states."""
     store = owner._concept_allocator.layer(0)
     return [store.thing_of_column(column) for column in store.stated_columns(row)]
 
@@ -1065,42 +1072,6 @@ def test_the_read_above_order_zero_goes_through_each_orders_sigma(monkeypatch):
     cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 2,
                               inventory_rows=torch.tensor(inventory))
     assert seen == [sigma for sigma in store.orders if sigma.nnz] and len(seen) >= 1
-
-
-def test_cert_23d_above_order_zero_a_symbol_read_by_a_weight_below_zero_reads_its_pair_denied(monkeypatch):
-    """Certificate 23 (d): above order zero a kind reads a symbol's pair as
-    one signed value, for less against, by a signed weight: at -1 (written
-    by hand) it is denied, and a kind of presence and one of absence over
-    one owner (each through a floating symbol of its own) are each other's
-    opposite. The floating-owner scheme
-    (``architecture.floatingSymbolsPerColumn`` above one) gives each kind
-    its own symbol; at one, the default, the two kinds would read one
-    symbol, whose slot one of them holds."""
-    import test_cs_sparse_weights
-    populate = test_cs_sparse_weights._populate_test_config
-
-    def floating(*args, **kwargs):
-        from util import TheXMLConfig
-        result = populate(*args, **kwargs)
-        TheXMLConfig.set('architecture.floatingSymbolsPerColumn', 4)
-        return result
-    monkeypatch.setattr(test_cs_sparse_weights, '_populate_test_config', floating)
-    cs, store, ids, rows = _small_space()
-    word, cats, dogs, green, _ = rows
-    weigh(cs, cs.add_concept_edge(cats, word), 1., negated=True)
-    weigh(cs, cs.add_concept_edge(dogs, word), 1.)
-    # Each reads only what it states.
-    only_stated(store, cats, dogs)
-    assert cs.concept_weights(cats) == [(word, -1.)] and cs.concept_weights(dogs) == [(word, 1.)]
-    denied = {(concept, input) for _, concept, input, _ in store.denials()}
-    assert all((store._rows[at], store._cols[at]) in denied for at in cs.concept_entries(cats, word))
-    assert not any((store._rows[at], store._cols[at]) in denied for at in cs.concept_entries(dogs, word))
-    inventory = [word, cats, dogs]
-    read = cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 3,
-                                     inventory_rows=torch.tensor(inventory))[:, 0, 0]
-    print(f'\ncertificate 23 (d): member (.7, .2): absence {read[0].tolist()}, presence {read[1].tolist()}')
-    torch.testing.assert_close(read[0], torch.tensor([0., math.tanh(.5)]))
-    torch.testing.assert_close(read[0], read[1].flip(-1))
 
 
 def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():
@@ -1400,13 +1371,6 @@ def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_pat
         from order_fixtures import sized_feature
         sized_feature(owner, row, 'bp', value, 1.)
         sized_feature(owner, row, 'bp', text[0], 1.)
-        # This fixture specifies a unit effective weight on each positive
-        # read. Training may also have put weight on its common lane, which
-        # the pivotless signed read subtracts from the stated positive size.
-        sigma = owner.order_zero
-        with torch.no_grad():
-            for percept in (value, text[0]):
-                sigma.common[sigma.find(row, percept), 0] = 0.
         print(dict(word=word, intensity=intensity, row=row, text=text, value=value))
         assert owner.order_zero.entry([row, row], [value, text[0]]).tolist() == [1., 1.]
         assert owner._row_order(row) == 0 and owner._concept_allocator.order_of(word) == 0

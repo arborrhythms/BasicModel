@@ -1728,7 +1728,7 @@ class ThoughtExecutorDescriptor:
 
     def __post_init__(self):
         if (not isinstance(self.semantic_id, str)
-                or re.fullmatch(r'[A-Za-z_]\w*', self.semantic_id,
+                or re.fullmatch(r'[A-Za-z_]\w*(?:-\w+)*', self.semantic_id,
                                 re.ASCII) is None):
             raise ValueError('thought executor requires a canonical semantic id')
         if not isinstance(self.domain, str) or not self.domain:
@@ -1795,6 +1795,11 @@ _thought_executors = (
         'conceptual-identity', _define, evidence_pair=True, predicate_name='operation:define',
         relation_directions=((0, 2), (2, 0)),
         method_grants=(('conceptual_space', ('payload', 'equal')),)),
+    *(ThoughtExecutorDescriptor(name, 'directed-definition', ('concept', 'concept'), Mind.SERIAL,
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,),
+        'containment', _conceptual_part, evidence_pair=True, predicate_name='operation:' + name,
+        relation_directions=((0, 2),), method_grants=(('conceptual_space', ('payload',)),))
+      for name in ('is-a', 'has-a')),
     ThoughtExecutorDescriptor('part', 'conceptual-containment', ('concept', 'concept'), Mind.SERIAL,
         (Mind.KNOWING, Mind.SYMBOLIC, Mind.SERIAL, Mind.MERONYMY, Mind.BUDGET),
         (Mind.SERIAL, Mind.SYMBOLIC, Mind.KNOWING), 'meronymy', _conceptual_part,

@@ -9,7 +9,7 @@ from Spaces import _concept_alloc_of
 
 
 class PartClosing:
-    _assertions = frozenset(('part', 'assertPart', 'whole', 'implies', 'equal', 'define'))
+    _assertions = frozenset(('part', 'assertPart', 'whole', 'implies', 'equal', 'define', 'is-a', 'has-a'))
 
     def __init__(self, owner, store, *, working=None):
         self.owner, self.store = owner, store
@@ -602,6 +602,18 @@ class PartClosing:
                 # opposite direction is not a new durable relation kind.
                 reverse = self._pair(right, left, pair, surprise)
                 self.edges.append(reverse)
+            if (self.working is None and assertion and left[0] == SYMBOL
+                    and right[0] == SYMBOL and pair[0] > 0
+                    and hasattr(self.owner, 'queue_relation')):
+                self.owner.queue_relation(
+                    int(left[1]), int(right[1]),
+                    row_handle=int(row), kind='is-a' if term.operation == 'is-a' else 'has-a', trust=float(pair[0]),
+                )
+                if term.operation == 'define':
+                    self.owner.queue_relation(
+                        int(right[1]), int(left[1]),
+                        row_handle=int(reverse), kind='has-a', trust=float(pair[0]),
+                    )
             promoted = False
             if self.working is None and assertion and term.operation in ('equal', 'define', 'part', 'assertPart') and pair[0] > 0:
                 from FamiliarTier import define_pending

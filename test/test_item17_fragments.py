@@ -86,7 +86,10 @@ def test_50a_each_kind_is_an_operator_derived_from_the_grammar(tmp_path, monkeyp
         rules = (*language._compose_binary_rules, *language._compose_unary_rules)
         composing = {operation_name(rule) for rule in rules}
         assert kinds['lowerFragment'] == 'lower_argout1'
-        assert kinds['changeFragment'] == 'change_argout1' and kinds['verbFragment'] == 'verb_argout1'
+        # 28e060c45e retired the compose rules change and verb from the
+        # complete grammar (a clause is a pending application): no fragment
+        # derives from them.
+        assert 'changeFragment' not in kinds and 'verbFragment' not in kinds
         for name, seat in kinds.items():
             op = FragmentRead.operation(name)
             assert name == op + 'Fragment' and seat == op + '_argout1' and op in composing

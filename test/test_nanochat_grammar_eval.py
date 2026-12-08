@@ -156,6 +156,11 @@ def test_word_gate_says_nothing_without_a_sentence_and_builds_no_answer(monkeypa
     model, _, data = _fresh_model('data/XOR_grammar.xml')
     model.eval()
     model.set_sigma(0)
+    # The full forward's sentence needs its words on the tree: the loop forces
+    # no enqueue (572b84e38b), so the test supplies it, chosen among the legal
+    # operators (learned legality, item 1.2, off here).
+    from reading_fixtures import push_where_offered
+    push_where_offered(model, monkeypatch)
     item = dict(prefix='hello ', shuffled_prefix='hello ',
                 candidates=['world', 'there'])
     texts = [item['prefix'] + candidate for candidate in item['candidates']]

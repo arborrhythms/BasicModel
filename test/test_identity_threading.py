@@ -217,7 +217,6 @@ def test_compose_bind_locations_share_the_operation_chooser_and_zero_dummy(compi
     rule=SimpleNamespace(method_name='bind',head_role=1)
     layer=OperationSelectionLayer(d_model=2,ops=[BindLayer()],unary_ops=[])
     stand_in(layer)
-    layer.operator_cost = 0.  # This certificate isolates the unlearned dummy score.
     with torch.no_grad():
         layer.stand_in.reduce.fill_(1)
         layer.stand_in.stop.fill_(-100)

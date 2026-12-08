@@ -6,6 +6,7 @@ import torch
 from ImagePercepts import put_back
 from Understanding import ConceptualField
 from symbol_fixtures import wire_percepts, write_place
+from clock_fixtures import install
 from test_cs_sparse_weights import _cs, _mint_row
 
 
@@ -21,7 +22,10 @@ def test_the_image_inverse_uses_the_recovered_degree():
     field = owner.order_zero_field(lanes, [pixel], [row])
     where = torch.tensor([[[0, 1], [1, 2], [2, 3], [3, 4]]])
     observed = ConceptualField(torch.tensor([9001]), field, where, where, None)
-    model = SimpleNamespace(_concept_owner=lambda: owner, where_registry=SimpleNamespace(slices={'scene': (0, 4)}))
+    # The inverse decodes intensities from their forward codes at the
+    # model's present (0388e3957a): the stand-in owns a clock.
+    from WhereRegistry import WhereRegistry
+    model = install(SimpleNamespace(_concept_owner=lambda: owner, where_registry=WhereRegistry([('scene', 4)])))
     back = put_back(model, observed)
     torch.testing.assert_close(back[0], basic.felt([pixel])[0] * evidence)
 
@@ -44,5 +48,5 @@ def test_recovered_black_pixel_meets_a_bright_thing_at_the_same_place():
     where = torch.tensor([[[0, 1], [0, 2]]])
     field = ConceptualField(torch.tensor([9001, 9002]), owner.order_zero_field(lanes, inputs, rows),
                             where, where, None)
-    model = SimpleNamespace(_concept_owner=lambda: owner, where_registry=WhereRegistry([('scene', 2)]))
+    model = install(SimpleNamespace(_concept_owner=lambda: owner, where_registry=WhereRegistry([('scene', 2)])))
     torch.testing.assert_close(put_back(model, field), torch.tensor([[.5, 1.]]))

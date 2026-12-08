@@ -84,6 +84,9 @@ def test_inverse_action_compiles_through_nested_control_flow_with_its_gradient()
 
 def test_inverse_action_reports_an_unsuccessful_solve(monkeypatch):
     action = action_with_basis(4)
+    # Only the naive inverse (architecture.naive) solves; the default inverse
+    # is solve-free (660704b675), so the failed solve is the naive path's.
+    action.naive = True
     solve = torch.linalg.solve_ex
     def unsuccessful(*args, **kwargs):
         value, info = solve(*args, **kwargs)

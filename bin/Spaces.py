@@ -4648,7 +4648,6 @@ class Embedding(Basis):
         self.pretrain = None       # PretrainModel, created in create()
         self.wv = None             # WordVectors (nn.Module with nn.Parameter)
         self.doc_spans = []
-        self.optimize_embedding = False  # set by ModelFactory from <trainEmbedding>
         object.__setattr__(self, '_model', None)  # back-ref to BasicModel, avoids nn.Module submodule registration
         self.doc_sources = []
         # Ergodic-noise rate parameter. Read by ``_ergodic_var`` to
@@ -5365,10 +5364,7 @@ class Embedding(Basis):
         if oov_words and not getattr(self, 'byte_mode', False):
             self.stage_oov(oov_words)
             codebook = self.getW()
-            # ``self.optimize_embedding`` previously triggered a model-
-            # wide optimizer rebuild after insert. Under the preallocated
-            # contract the optimizer never needs rebuilding; the model-
-            # level rebuild call is also retired.
+            # Under the preallocated contract the optimizer never needs rebuilding.
 
         # Phase 3: Build result tensor (all tokens now in codebook)
         result = torch.zeros([batch, self.nInput, self.nDim], device=TheDevice.get())
@@ -13177,6 +13173,8 @@ class ConceptualSpace(Space):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
+            raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         retired = (prefix + 'intuit_stack.',)
         if self.intuit_map is None:
             retired += (prefix + 'intuit_map.',)
@@ -14593,7 +14591,7 @@ class ConceptualSpace(Space):
         refused = int(getattr(store, 'statement_drops', 0) or 0)
         if refused:
             drops['full list at the top order'] = refused
-        wiring = self.__dict__.get('_modules', {}).get('order_zero_wiring')
+        wiring = self.__dict__.get('_modules', {}).get('order_zero')
         if wiring is not None and wiring.statement_drops:
             drops['full list at order zero'] = int(wiring.statement_drops)
         return drops
@@ -14951,40 +14949,35 @@ class ConceptualSpace(Space):
     def install_order_zero(self):
         """Order zero after its Pi: the Sigma (``order_zero``) over the basic
         percepts' values, each from 0 to 1, by the order-zero concepts, each
-        reading at most ``sigmaInputs`` of them, chosen through a wiring
-        space as at every order above (:class:`Layers.OrderZeroWiring`,
-        ``order_zero_wiring``). Order zero is built without pivots: each
-        weight is at or above zero and begins at the size of the random
-        start, a concept's own basic percept as every other
-        (:class:`Layers.SelectedSigma`). Its Not
-        (:class:`Layers.NotLayer`) gives each percept's value and not-value:
-        an absent percept adds nothing, and a present one read by its
-        not-value lowers the concept below zero. It reads no code and no
-        place."""
+        holding only its admitted inputs (at most ``sigmaInputs``). Order zero
+        is built without pivots: each weight is at or above zero and begins at
+        the size of the random start, a concept's own basic percept as every
+        other (:class:`Layers.SelectedSigma`). Its Not (:class:`Layers.NotLayer`)
+        gives each percept's value and not-value."""
         if getattr(self, 'order_zero', None) is not None:
             return self.order_zero
-        from Layers import SelectedSigma, OrderZeroWiring
+        from Layers import SelectedSigma
         capacity, concepts = int(self.basic_percepts.capacity), int(self._order_caps()[0])
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
         rows = capacity * (2 if self.percept_delay else 1)
         if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
             from SigmaPi4 import SparseSigma4
+            n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
             sigma = SparseSigma4(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                                 pivotless=True, nonlinear=self.nonlinear,
-                                 naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
+                                 nonlinear=self.nonlinear,
+                                 naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
+                                 n_candidates=n_cand)
         else:
             sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                                  pivotless=True, nonlinear=self.nonlinear)
+                                  nonlinear=self.nonlinear)
+        sigma.enable_stated()
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
-        wiring = OrderZeroWiring(sigma, self._order_zero_admitted, self._order_zero_rows)
-        self.order_zero_wiring = wiring.to(self.similarity_codebook.W.device)
         # A frozen concept is read as a reference and never by perception.
-        for parameter in (sigma.value, sigma.contrary, sigma.common):
+        for parameter in (sigma.value, sigma.contrary):
             self.params.append(parameter)
             parameter.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
-        self.params.extend(wiring.wiring.parameters())
         return sigma
 
     def _order_zero_admitted(self):
@@ -15342,8 +15335,8 @@ class ConceptualSpace(Space):
 
     def add_concept_feature(self, row, tower, feature, *, negated=False):
         """A declared member of an order-zero concept. A literal on a basic
-        percept is stated in the order-zero wiring
-        (:meth:`Layers.OrderZeroWiring.state`): the concept reads it, its
+        percept is stated in the order-zero Sigma
+        (:meth:`Layers.SelectedSigma.state_input`): the concept reads it, its
         weight begun at the random start and only learned; the statement
         gives no side (``negated`` writes nothing more). A literal over a boundary (``ps``, ``ws``)
         is recorded in the first Pi's selectors (``negated``: read
@@ -15366,8 +15359,8 @@ class ConceptualSpace(Space):
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         if getattr(self, "_frozen_concepts", None) and row in self._frozen_rows():
             return False
-        return self.order_zero_wiring.state(row, int(feature),
-                                            getattr(getattr(self, '_model', None), '_optimizer', None))
+        return self.order_zero.state_input(row, int(feature),
+                                           getattr(getattr(self, '_model', None), '_optimizer', None))
 
     def concept_of_basic_percept(self, percept):
         """The order-zero concept a nominated row brought, or ``None``, as
@@ -15379,7 +15372,7 @@ class ConceptualSpace(Space):
         order-zero concept ``row``; a row brings one concept, the first
         recorded. The record names the concept a percept started (a
         place's concept, a form's case), and the concept's own input in the
-        order-zero wiring (:meth:`Layers.OrderZeroWiring.state`): it is
+        order-zero Sigma (:meth:`Layers.SelectedSigma.state_input`): it is
         the first place of the concept's list, begun at the random start
         as every place of order zero is (no pivot is held there); with the
         unit delay its row one step back is stated too. Returns whether
@@ -15395,11 +15388,11 @@ class ConceptualSpace(Space):
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         brought[percept] = row
         optimizer = getattr(getattr(self, '_model', None), '_optimizer', None)
-        self.order_zero_wiring.state(row, percept, optimizer, own=True)
+        self.order_zero.state_input(row, percept, optimizer, own=True)
         if self.percept_delay:
             # And its own row one step back: "there now and not before" is
             # read by the concept itself.
-            self.order_zero_wiring.state(row, self.delayed_input(percept), optimizer)
+            self.order_zero.state_input(row, self.delayed_input(percept), optimizer)
         return True
 
     def concept_fit(self, members, order):
@@ -15459,6 +15452,53 @@ class ConceptualSpace(Space):
         no row for the raising."""
         stated = [self.implies(right, left), self.implies(left, right)]
         return all(stated)
+
+    @property
+    def consolidation(self):
+        """Lazy inter-pass consolidation driver (:class:`Consolidation.Consolidation`)."""
+        cons = self.__dict__.get('_consolidation')
+        if cons is None:
+            from Consolidation import Consolidation
+            cons = self.__dict__['_consolidation'] = Consolidation()
+        return cons
+
+    def queue_relation(self, antecedent: int, consequent: int, row_handle: int = 0,
+                       *, kind: str = 'has-a', trust: float = 1.0):
+        """Queue a parthood relation for inter-pass consolidation without admitting it yet."""
+        from Consolidation import PendingRelation
+        rel = PendingRelation(
+            antecedent=int(antecedent),
+            consequent=int(consequent),
+            row_handle=int(row_handle),
+            kind=str(kind),
+            trust=float(trust),
+        )
+        self.__dict__.setdefault('_pending_relations', []).append(rel)
+        return rel
+
+    def pending_relations(self) -> list:
+        """Return queued pending relations awaiting consolidation."""
+        return list(self.__dict__.get('_pending_relations', ()))
+
+    def clear_pending_relations(self) -> list:
+        """Drain and return queued pending relations."""
+        queue = self.__dict__.get('_pending_relations')
+        if not queue:
+            return []
+        drained = list(queue)
+        queue.clear()
+        return drained
+
+    def _relation_rows(self, antecedent: int, consequent: int):
+        return self._concept_row_of(int(antecedent)), self._concept_row_of(int(consequent))
+
+    @torch.no_grad()
+    def consolidate_pending(self, optimizer=None, *, evidence_fn=None, max_repeats=None) -> dict:
+        """Replay queued LTM relations through :meth:`consolidation`."""
+        with torch.enable_grad():
+            return self.consolidation.run_on_space(
+                self, optimizer=optimizer, evidence_fn=evidence_fn, max_repeats=max_repeats
+            )
 
     def implies(self, antecedent, consequent):
         """A link: concept ``antecedent`` implies concept ``consequent``. The
@@ -16015,9 +16055,9 @@ class ConceptualSpace(Space):
         if (model is None or not getattr(model, 'training', False) or not torch.is_grad_enabled()
                 or torch.compiler.is_compiling()):
             return
-        wiring = self.__dict__.get('_modules', {}).get('order_zero_wiring')
-        if wiring is not None:
-            wiring.reading = True
+        oz = self.__dict__.get('_modules', {}).get('order_zero')
+        if oz is not None:
+            oz.reading = True
         alloc = getattr(self, '_concept_allocator', None)
         store = None if alloc is None else alloc._layers.get(0)
         if store is not None and hasattr(store, 'admit_pending'):
@@ -16025,18 +16065,22 @@ class ConceptualSpace(Space):
 
     @torch.no_grad()
     def admit_pending(self):
-        """The sentence's end: the lists that waited for it are selected,
-        the order-zero wiring's and the store's
-        (:meth:`Layers.OrderZeroWiring.admit_pending`,
+        """The sentence's end: the deferred drops and selections that waited
+        for it are applied on the order-zero Sigma and the store
+        (:meth:`Layers.SelectedSigma.admit_pending`,
         :meth:`Layers.ConceptStore.admit_pending`)."""
         optimizer = getattr(getattr(self, '_model', None), '_optimizer', None)
-        wiring = self.__dict__.get('_modules', {}).get('order_zero_wiring')
-        if wiring is not None:
-            wiring.admit_pending(optimizer)
+        oz = self.__dict__.get('_modules', {}).get('order_zero')
+        if oz is not None:
+            oz.admit_pending(optimizer)
+            if hasattr(oz, 'consolidate_svd'):
+                oz.consolidate_svd()
         alloc = getattr(self, '_concept_allocator', None)
         store = None if alloc is None else alloc._layers.get(0)
         if store is not None and hasattr(store, 'admit_pending'):
             store.admit_pending()
+        if self.__dict__.get('_pending_relations'):
+            self.consolidate_pending(optimizer)
         pending = self.__dict__.pop('_pending_scalar_views', ())
         if pending:
             from PerceptCollections import observe
@@ -16068,9 +16112,12 @@ class ConceptualSpace(Space):
         return field
 
     def _read_percept_rows(self, perception, rows, *, publish, keep):
-        values = perception.values
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
+        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep)
+
+    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep):
+        """One Sigma step over the given percept rows and their evidence lanes."""
         if self.percept_delay:
             values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep)
         if torch.is_grad_enabled() and values.shape[1] > 1:
@@ -16241,7 +16288,7 @@ class ConceptualSpace(Space):
                 base.append(parameter)
                 seen.add(id(parameter))
         for ly in (getattr(self, "_sparse_fam", None) or {}).values():
-            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary, sigma.common)), *ly.wiring.parameters())
+            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary)),)
             for value in held:
                 if id(value) not in seen:
                     seen.add(id(value))
@@ -16274,7 +16321,7 @@ class ConceptualSpace(Space):
             matrix._optimizer = optimizer
             # The symbols' Pi, a module of the store, learns its weights too.
             pi = matrix._modules.get('symbol_pi')
-            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary, sigma.common)), *matrix.wiring.parameters(),
+            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary)),
                           None if pi is None else pi.value):
                 if value is not None and id(value) not in owned:
                     # getOptimizer places CS feature parameters in its first
@@ -17378,12 +17425,12 @@ class ConceptualSpace(Space):
                 if not (key[0] == c_row and key[1] == tower and int(code) in key[2])}
             # The basic percepts carrying the code are no longer read: each
             # place holds nothing, its weight at zero (one rule at every order).
-            wiring = self.__dict__.get('_modules', {}).get('order_zero_wiring')
-            if wiring is not None:
+            oz = self.__dict__.get('_modules', {}).get('order_zero')
+            if oz is not None:
                 read = set(self.order_zero.symbols_read(c_row))
                 for percept in basic.carrying(tower, (int(code),)):
                     if int(percept) in read:
-                        wiring.drop(c_row, int(percept))
+                        oz.drop_input(c_row, int(percept))
         if getattr(self, '_frozen_concepts', None):
             self._refresh_frozen_values_hook()
 

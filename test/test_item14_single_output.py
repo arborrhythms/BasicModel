@@ -40,7 +40,7 @@ def observe(model, monkeypatch):
     import Output
     import WholePaths
     from SentenceLooks import Looks
-    seen = dict(single=[], generate=0, walks=0, costs=[], paths=[], constructions=[])
+    seen = dict(single=[], generate=0, walks=0, costs=[], paths=[], constructions=[], generated=[])
     single, cost, run = Output.single_output, WholePaths.answer_cost, Looks.run
     generate, walk = model.generate, model._output_generate_walk
 
@@ -51,7 +51,9 @@ def observe(model, monkeypatch):
 
     def counted_generate(*args, **kwargs):
         seen['generate'] += 1
-        return generate(*args, **kwargs)
+        result = generate(*args, **kwargs)
+        seen['generated'].append((result.counts, result.words.shape[1]))
+        return result
 
     def counted_walk(*args, **kwargs):
         seen['walks'] += 1

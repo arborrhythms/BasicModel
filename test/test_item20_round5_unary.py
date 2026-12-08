@@ -1,4 +1,4 @@
-"""Every unary application pays the same cost; history retains legality only."""
+"""No unary application is charged at its choice; history retains legality only."""
 from types import SimpleNamespace as NS
 import torch
 from torch import nn
@@ -15,10 +15,9 @@ class Half(nn.Module):
         return value*2
 
 
-def test_uniform_operator_cost_does_not_forbid_a_legitimate_unary_chain(monkeypatch):
+def test_a_legitimate_unary_chain_is_not_forbidden(monkeypatch):
     from Language import OperationSelectionLayer, SumLayer
     layer = OperationSelectionLayer(d_model=2, ops=[SumLayer()], unary_ops=[Half()])
-    layer.operator_cost = 1.
     bias = nn.Parameter(torch.tensor(20.))
     monkeypatch.setattr(layer.chooser, 'score_binary', lambda x, candidates, *a, **k:
         (x.new_zeros(*x.shape[:2], 1), x.new_zeros(x.shape[0], x.shape[1]-1, 1)))
@@ -35,11 +34,12 @@ def test_uniform_operator_cost_does_not_forbid_a_legitimate_unary_chain(monkeypa
         probabilities.append(route['probabilities'][0, 0])
         history = route['previous_unary']
         assert route['kind'].item() == 2
-    assert penalties == [1.] * 6
+    # The chooser's own score at every repeat: nothing is subtracted.
+    assert penalties == [0.] * 6
     assert counts == [0, 1, 2, 3, 4, 5]
     torch.autograd.grad(-probabilities[2].log(), (bias,))
-    receipt('uniform-operator-cost', dict(penalties=penalties, counts=counts,
-        first_application_penalty=1, all_repeats_legal=True,
+    receipt('unary-chain', dict(penalties=penalties, counts=counts,
+        all_repeats_legal=True,
         graph_preserved=True, weight=1))
 
 

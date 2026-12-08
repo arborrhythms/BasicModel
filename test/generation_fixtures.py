@@ -66,11 +66,10 @@ def prefer(language, choice, *, strength=5.):
     return scores
 
 
-def native_policy(language, *, cost=0.):
-    """Isolated inverse/credit fixtures omit application pressure explicitly."""
+def native_policy(language):
+    """A stub language's generate choice, the one ``LanguageSpace`` makes."""
     from types import MethodType
     from Language import LanguageSpace
-    language.operator_cost = cost
     language.choose_generate = MethodType(LanguageSpace.choose_generate, language)
     return language
 

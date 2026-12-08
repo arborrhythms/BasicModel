@@ -16,10 +16,8 @@ from Layers import RadixLayer
 from Spaces import Embedding  # noqa: E402
 
 
-def _build_text_model(train_embeddings=False):
-    """Construct an embedding-mode XOR model. Mirrors
-    test_basicmodel.TestTrainEmbeddingsFlag._create_model.
-    """
+def _build_text_model():
+    """Construct an embedding-mode XOR model."""
     xml_path = os.path.join(os.path.dirname(_BIN), "data", "XOR_pos.xml")
     tree = ET.parse(xml_path)
     root = tree.getroot()
@@ -30,10 +28,6 @@ def _build_text_model(train_embeddings=False):
     if auto is None:
         auto = ET.SubElement(training, "autoload")
     auto.text = "false"
-    te = root.find("architecture/trainEmbeddings")
-    if te is None:
-        te = ET.SubElement(root.find("architecture"), "trainEmbeddings")
-    te.text = str(train_embeddings).lower()
     tmp = tempfile.NamedTemporaryFile(mode="wb", suffix=".xml", delete=False)
     tree.write(tmp, xml_declaration=True)
     tmp.close()
@@ -71,13 +65,6 @@ class TestLexiconOwnership(unittest.TestCase):
             self.assertTrue(os.path.exists(path))
             ok = m.load_weights(path)
             self.assertTrue(ok)
-
-    def test_optimizer_includes_emb_params_when_trainable(self):
-        m = _build_text_model(train_embeddings=True)
-        emb_weight = m.perceptualSpace.subspace.what.W
-        opt = m.getOptimizer(lr=1e-3)
-        opt_ptrs = [p.data_ptr() for g in opt.param_groups for p in g["params"]]
-        self.assertIn(emb_weight.data_ptr(), opt_ptrs)
 
 
 

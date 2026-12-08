@@ -1,15 +1,12 @@
-"""The Sigmas by geometry (item 1.4, plan of 2026-11-30): each concept above
-order zero reads a list of at most ``sigmaInputs`` floating symbols
-selected from a wiring space (:class:`Layers.WiringSpace`), its stated
-symbols first, then the nearest of the order just below
-(:class:`Layers.WiringSelector`); each order's Sigma is an LDU, full on the
-indices of those lists (:class:`Layers.SelectedSigma`): a concept's first
-place is its slot's diagonal, begun near one, every other entry at the
+"""The Sigmas by admission (item 1.35): each concept above order zero holds a
+list of at most ``sigmaInputs`` admitted/stated symbols (1-to-1 with columns,
+no wiring space or nearest-neighbor selection); each order's Sigma is an LDU,
+full on the indices of those lists (:class:`Layers.SelectedSigma`): a concept's
+first place is its slot's diagonal, begun near one, every other entry at the
 random start; its way back is the LDU's own and exact where every slot has
-its concept. A kept index keeps its number, a new one begins anew; the
-positions are learned by skip-gram with negative sampling; a checkpoint
-keeps the positions, the tables, the numbers, the slots and the ladders.
-Order zero is wired the same way (:class:`Layers.OrderZeroWiring`): each
+its concept. A kept index keeps its number, a new one begins anew; a
+checkpoint keeps the tables, the numbers, the slots and the ladders.
+Order zero holds only its admitted/stated inputs (:meth:`Layers.SelectedSigma.enable_stated`): each
 concept reads at most ``sigmaInputs`` basic percepts, its own first; order
 zero holds no pivot, so its own begins at the random start as every other.
 
@@ -30,64 +27,15 @@ on a not-value. Order zero reads each basic percept's presence, from 0 to
 1, and a concept of order zero, as every concept, is a value from -1 to 1
 on its two lanes, the unsigned split of its sign: a present percept read by
 its not-value can lower it below nothing; an absent one contributes
-nothing. Above it each column's value is its for less against. A thing's
-value and its not-value are two candidates of the wiring: a read new to a
-list is proposed on a side drawn at even odds, and a read at zero is let go
-when the list is selected again, at the boundary, so that it may be
-proposed again on a side drawn anew (:meth:`Layers.SelectedSigma.draw_sides`,
+nothing. Above it each column's value is its for less against. A read at
+zero is let go when the list is selected again (:meth:`Layers.SelectedSigma.draw_sides`,
 :meth:`Layers.SelectedSigma.release_zeros`)."""
 import pytest
 import torch
 
-from Layers import ConceptStore, Layer, NotLayer, OrderZeroWiring, SelectedSigma, WiringSelector, WiringSpace, signed_lanes
+from Layers import ConceptStore, Layer, NotLayer, SelectedSigma, signed_lanes
 from symbol_fixtures import readable, store_columns, wire_percepts, write_place
 from test_cs_sparse_weights import _cs, _mint_row
-
-
-@pytest.fixture
-def floating_owners():
-    """The floating-owner scheme (``architecture.floatingSymbolsPerColumn``
-    above one): several symbols for each column, each taking an owner. At
-    one, the default, each symbol reads one fixed column."""
-    from util import TheXMLConfig
-    key = 'architecture.floatingSymbolsPerColumn'
-    before = TheXMLConfig.get(key)
-    TheXMLConfig.set(key, 4)
-    try:
-        yield
-    finally:
-        TheXMLConfig.set(key, before)
-
-
-def _positions(*points):
-    """Points of the wiring space, each on the first axis."""
-    held = torch.zeros(len(points), 4)
-    held[:, 0] = torch.tensor(points, dtype=torch.float32)
-    return held
-
-
-def test_the_selector_takes_the_stated_columns_first_then_the_nearest_of_the_order_below():
-    """Symbols at 0, 1, 2, ..., 7 on one axis, of orders 0, 0, 1, 1, 0,
-    -1 (never chosen), 0, 2; a concept of order 1 at 0.9 and one of order 2
-    at 6.6. The first states column 6; the second states nothing."""
-    selector = WiringSelector('nearest')
-    symbols = _positions(*range(8))
-    column_orders = torch.tensor([0, 0, 1, 1, 0, -1, 0, 2])
-    concepts = _positions(.9, 6.6)
-    stated = torch.full((2, 4), -1)
-    stated[0, 2] = 6
-    table = selector.select(concepts, symbols, torch.tensor([1, 2]), column_orders, stated, 4)
-    print(table.tolist())
-    # Order one reads order zero only: 6 stated, then 1, 0, 4 by distance.
-    assert table[0].tolist() == [6, 1, 0, 4]
-    # Order two reads order one only, nearest first.
-    assert table[1].tolist() == [3, 2, -1, -1]
-
-
-def test_the_selector_is_named_by_its_setting():
-    with pytest.raises(ValueError):
-        WiringSelector('farthest')
-    assert WiringSelector('nearest').select.__self__.name == 'nearest'
 
 
 def _recording():
@@ -169,45 +117,6 @@ def test_a_kept_index_keeps_its_optimizer_state():
     assert float(state[0]) == float(moment[0]) and float(state[2]) == float(moment[1]) and float(state[1]) == 0.
 
 
-def test_co_active_symbols_and_concepts_move_together_and_negatives_apart():
-    """A concept at 0, a symbol read with it at 3 and a symbol at -0.5 on
-    the other side: a few steps of the wiring's loss bring the pair read
-    together nearer and leave the other farther, whatever symbols are drawn
-    as negatives."""
-    space = WiringSpace(2, 1, 4, 4)
-    with torch.no_grad():
-        space.symbols.copy_(_positions(3., -.5))
-        space.concepts.copy_(_positions(0.))
-    pair, other = torch.tensor([0]), torch.tensor([1])
-    concept = torch.tensor([0])
-    before = float(space.distance(concept, pair)), float(space.distance(concept, other))
-    optimizer = torch.optim.SGD(space.parameters(), lr=2 ** -6)
-    for _ in range(8):
-        space.observe(concept, pair, torch.ones(1))
-        optimizer.zero_grad()
-        space.loss().backward()
-        optimizer.step()
-    after = float(space.distance(concept, pair)), float(space.distance(concept, other))
-    print(dict(before=before, after=after))
-    assert after[0] < before[0] and after[1] > before[1]
-
-
-def test_a_stated_pair_is_a_standing_positive():
-    space = WiringSpace(3, 2, 4, 4)
-    with torch.no_grad():
-        space.symbols.copy_(_positions(5., -5., 0.))
-        space.concepts.copy_(_positions(0., 1.))
-    stated = torch.tensor([0]), torch.tensor([0])
-    before = float(space.distance(*stated))
-    optimizer = torch.optim.SGD(space.parameters(), lr=2 ** -6)
-    for _ in range(4):
-        optimizer.zero_grad()
-        space.loss(stated).backward()
-        optimizer.step()
-    assert float(space.distance(*stated)) < before
-    assert space.loss() is None
-
-
 def _trained(sigma):
     """Every number of ``sigma`` moved from its start, as learning moves
     them, by hand (the model only learns them)."""
@@ -267,11 +176,10 @@ def test_the_way_back_with_two_concepts_that_share_a_row():
     assert float(back[5]) == 0.
 
 
-def test_order_zero_is_wired_like_every_order():
-    """The order-zero Sigma holds ``sigmaInputs`` places for each concept,
-    not one for each basic percept; a concept brought by a percept reads it
-    first, and then the admitted percepts nearest it in the
-    order-zero wiring space; a percept not admitted is never read."""
+def test_a_row_of_order_zero_reads_only_what_was_admitted():
+    """Order zero holds only what was admitted: bringing a concept admits its own
+    percept (plus delayed input when ``percept_delay`` is on) with zero unstated
+    nearest neighbors; stating or dropping a percept updates only that row."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
@@ -280,49 +188,42 @@ def test_order_zero_is_wired_like_every_order():
     assert sigma.K == store_K(cs) and sigma.capacity == sigma.nOutput * sigma.K
     assert cs.bring_concept(percepts[3], x)
     read = sigma.inputs_read(x)
-    print(read)
-    # Order zero is built without pivots: the percept that brought the
-    # concept is first in its list and no place is a diagonal.
-    assert read[0] == percepts[3] and sigma.diagonal(x) is None and len(read) == sigma.K
-    admitted = cs._order_zero_admitted()
-    assert all(bool(admitted[i]) for i in read)
-    assert 0. <= float(sigma.weights()[x, 0]) < 1.
-    assert all(abs(w) < .5 for w in sigma.weights()[x, 1:].tolist())
+    expected = [percepts[3], cs.delayed_input(percepts[3])] if cs.percept_delay else [percepts[3]]
+    assert read == expected
+    assert sigma.diagonal(x) is None
+    assert cs.add_concept_feature(x, 'bp', percepts[7])
+    assert sigma.inputs_read(x) == expected + [percepts[7]]
+    assert all(p not in sigma.inputs_read(x) for k, p in enumerate(percepts) if k not in (3, 7))
+    assert sigma.drop_input(x, percepts[7]) == 1
+    assert percepts[7] not in sigma.inputs_read(x)
+    assert sigma.find(x, percepts[7]) is None
 
 
 def store_K(cs):
     return cs._concept_allocator.layer(0).K
 
 
-def test_order_zero_selects_again_every_wiring_period_and_a_dropped_input_reads_nothing():
-    """Every ``wiringPeriod`` optimizer steps that move the order-zero
-    positions, each list is selected again: the stated inputs stay first
-    (the concept's own row, and with the unit delay that row one step
-    back), the rest follow the positions. An input dropped and not replaced holds
-    nothing, its weight at zero."""
+def test_a_learned_read_at_order_zero_keeps_its_slot_and_weight_across_steps():
+    """No periodic re-selection runs on order zero: an admitted read keeps its
+    place and weight unchanged through any number of optimizer steps."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
-    percepts = [basic.promote(basic.reserve((7 + k,), ())) for k in range(12)]
+    p, q = (basic.promote(basic.reserve((7 + k,), ())) for k in range(2))
     sigma = cs.install_order_zero()
-    wiring = cs.order_zero_wiring
-    cs.bring_concept(percepts[0], x)
+    assert cs.bring_concept(p, x) and sigma.state_input(x, q)
+    place = sigma.find(x, q)
+    read_before = sigma.inputs_read(x)
+    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -5)
     with torch.no_grad():
-        where = torch.full((sigma.nInput, wiring.wiring.dim), 100.)
-        where[percepts, 0] = torch.arange(len(percepts), dtype=torch.float32)
-        wiring.wiring.symbols.copy_(where)
-        wiring.wiring.concepts[x] = torch.tensor([11.2, 0., 0., 0.])
-    optimizer = torch.optim.SGD(wiring.wiring.parameters(), lr=0.)
-    for _ in range(wiring.wiring_period):
+        sigma.value.view(-1)[place] = .25
+    for _ in range(2049):
+        optimizer.zero_grad()
+        sigma.value.sum().mul(0.).backward()
         optimizer.step()
-    read = sigma.inputs_read(x)
-    print(read)
-    own = [percepts[0], cs.delayed_input(percepts[0])] if cs.percept_delay else [percepts[0]]
-    assert read == (own + [percepts[k] for k in range(11, 0, -1)])[:sigma.K]
-    gone = read[-1]
-    assert wiring.drop(x, gone) == 1
-    assert sigma.find(x, gone) is None and float(sigma.value.view(sigma.nOutput, sigma.K)[x, -1]) == 0.
-    assert gone not in sigma.inputs_read(x)
+    assert sigma.inputs_read(x) == read_before
+    assert sigma.find(x, q) == place
+    assert float(sigma.value.detach().view(-1)[place]) == pytest.approx(.25)
 
 
 def _kind():
@@ -344,13 +245,48 @@ def test_a_stated_relation_is_read_at_once_and_gives_no_weight_by_rule():
     column, = (store.column_of_thing(thing) for thing in cs.things_reading(A, x))
     order, sigma, local = store.sigma_of(A)
     assert store.stated_columns(A) == [column]
-    assert sigma.inputs_read(local)[0] == column and sigma.diagonal(local) == local * sigma.K
+    assert sigma.inputs_read(local) == [column] and sigma.diagonal(local) == local * sigma.K
     orders = store.column_orders()
-    assert all(int(orders[c]) == order - 1 for c in sigma.inputs_read(local)[1:])
+    assert all(int(orders[c]) == order - 1 for c in sigma.inputs_read(local))
     weight = float(sigma.entry([local], [column])[0])
     assert abs(weight - 1.) < .5
     with pytest.raises(ValueError):
         store.state(x, column)
+
+
+def test_a_concept_above_order_zero_reads_only_its_stated_symbols():
+    cs = _cs(nS=64, order=2)
+    a, b, c = (_mint_row(cs, 0, k) for k in (9001, 9002, 9003))
+    whole = _mint_row(cs, 1, 9010)
+    store = cs._concept_allocator.layer(0)
+    assert store.state(whole, store.column_of_row(a)) is not None
+    store.select()
+    owners = {int(store.owners[s]) for s in store.order_sigma(1).symbols_read(whole - store.order_start(1))}
+    assert owners == {store.column_of_row(a)}
+    assert {store.column_of_row(b), store.column_of_row(c)}.isdisjoint(owners)
+
+
+def test_no_optimizer_step_changes_a_list():
+    cs = _cs(nS=64, order=2)
+    a, b = (_mint_row(cs, 0, k) for k in (9001, 9002))
+    whole = _mint_row(cs, 1, 9010)
+    store = cs._concept_allocator.layer(0)
+    col_a = store.column_of_row(a)
+    assert store.state(whole, col_a) is not None
+    sigma = store.order_sigma(1)
+    local = whole - store.order_start(1)
+    reads_before = sigma.inputs_read(local)
+    with torch.no_grad():
+        place = sigma.find(local, col_a)
+        sigma.value.data[place] = 1.25
+    w_before = sigma.value.detach().clone()
+    opt = torch.optim.Adam([p for s in store.orders for p in (s.value, s.contrary)], lr=2. ** -5)
+    for _ in range(2049):
+        opt.zero_grad()
+        sum(p.sum().mul(0.) for p in (sigma.value, sigma.contrary)).backward()
+        opt.step()
+    assert sigma.inputs_read(local) == reads_before
+    assert torch.equal(sigma.value.detach(), w_before)
 
 
 def _square(blocks=(16, 16, 8, 4)):
@@ -703,7 +639,7 @@ def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_w
         field = cs.order_zero_field(lanes, [p, q], torch.tensor([x, y]))
         return field[..., 0, 0] - field[..., 0, 1]
     assert float((read().detach() - target).abs().max()) > .5
-    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -5)
+    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -5)
     for _ in range(1024):
         optimizer.zero_grad()
         (read() - target).square().sum().backward()
@@ -806,9 +742,10 @@ def _xor_taught(scale, steps=2048):
     P, T = _xor_percepts()
     sigma = SelectedSigma(4, 1, 4)
     sigma.negation.scale = float(scale)
-    wiring = OrderZeroWiring(sigma, lambda: torch.ones(4, dtype=torch.bool), lambda: [0])
-    wiring.state(0, 0, own=True)
-    sigma.select([0], torch.tensor([[0, 1, 2, 3]]))
+    sigma.enable_stated(hold_pivots=True, draw_negated=True)
+    sigma.state_input(0, 0, own=True)
+    for inp in (1, 2, 3):
+        sigma.state_input(0, inp)
     optimizer = torch.optim.Adam([sigma.value], lr=2 ** -5)
     for step in range(steps):
         y = sigma(P, torch.arange(4), [0])[0]
@@ -818,7 +755,7 @@ def _xor_taught(scale, steps=2048):
         optimizer.step()
         if step % 64 == 63:
             # The boundary: a read at zero is let go and proposed again.
-            wiring.select(optimizer=optimizer)
+            sigma.select_stated(optimizer=optimizer)
     return sigma, sigma(P, torch.arange(4), [0])[0].detach()
 
 
@@ -986,101 +923,7 @@ def test_a_definitions_entry_on_a_basic_percept_reads_its_presence_by_signed_wei
     assert float(absent.abs().sum()) == 0.
 
 
-def test_the_selector_runs_every_wiring_period_of_optimizer_steps(floating_owners):
-    """Row 1 states columns 5 to 8 (floating symbols 0 to 3), row 2 column
-    9 (symbol 4); with the symbols at 0, 1, 2, ... and row 2 at 2.2, the
-    list row 2 reads after a period is its stated symbol, then the nearest
-    symbols with an owner: 2, 3, 1, 0, whose owners are 7, 8, 6, 5."""
-    store = ConceptStore(40, 4, blocks=(1, 3))
-    for column in (5, 6, 7, 8):
-        store.state(1, column)
-    store.state(2, 9)
-    assert store.owners[:5].tolist() == [5, 6, 7, 8, 9] and bool(store.pinned[:5].all())
-    sigma = store.order_sigma(1)
-    with torch.no_grad():
-        store.wiring.symbols.copy_(_positions(*range(store.nSymbols)))
-        store.wiring.concepts.copy_(_positions(0., 0., 2.2, 0.))
-    optimizer = torch.optim.SGD(store.wiring.parameters(), lr=0.)
-    for step in range(store.wiring_period):
-        assert sigma.inputs_read(1)[0] == 9
-        optimizer.step()
-    after = sigma.inputs_read(1)
-    print(after)
-    assert after == [9, 7, 8, 6, 5]
-
-
-def _owners_store():
-    """A store of eight concept rows, four of order zero (rows 0 to 3, each
-    with its pass-through symbol's column) and four of order one; row 4
-    states the column of row 2."""
-    store = ConceptStore.square(8, blocks=(4, 4))
-    columns = store_columns(store, 0, 1, 2, 3)
-    store.state(4, columns[2])
-    return store, columns
-
-
-def test_a_floating_symbol_takes_the_owner_active_with_its_readers_not_the_nearest(floating_owners):
-    """Floating symbol 5, in no list, stands at 0 beside row 4, its reader;
-    the owners stand at 0.1 (row 0), 1 (row 1), 10 (row 2) and 0.2 (row
-    3). In the reads rows 1 and 2 are active and rows 0 and 3 are not:
-    symbol 5 takes row 1's column, active with its reader and nearer than
-    row 2, and not row 0's, which is nearest. The stated symbol keeps its
-    owner, and every other symbol either keeps its own or takes an
-    active one."""
-    store, columns = _owners_store()
-    stated = int(store.stated[4, 0])
-    assert int(store.owners[stated]) == columns[2] and bool(store.pinned[stated])
-    with torch.no_grad():
-        far = torch.zeros(store.nSymbols, 4)
-        far[:, 0] = 100.
-        far[5] = 0.
-        store.wiring.symbols.copy_(far)
-        store.wiring.concepts.copy_(_positions(.1, 1., 10., .2, 0., 50., 50., 50.))
-    sigma = store.order_sigma(1)
-    values = torch.zeros(store.nInput, 1)
-    values[[columns[1], columns[2]], 0] = 1.
-    for _ in range(4):
-        sigma(values, torch.arange(store.nInput), torch.tensor([[0]]), stream_rows=True)
-    moved = store.reassign_owners()
-    print(dict(owner=int(store.owners[5]), columns=columns))
-    assert int(store.owners[5]) == columns[1] and bool(moved[5])
-    assert int(store.owners[stated]) == columns[2] and not bool(moved[stated])
-    assert set(store.owners[moved].tolist()) <= {columns[1], columns[2]}
-
-
-def test_a_symbol_with_no_evidence_keeps_its_owner_and_one_that_moves_begins_anew():
-    store, columns = _owners_store()
-    sigma = store.order_sigma(1)
-    store.refresh_candidates()
-    before = store.owners.clone()
-    assert not bool(store.reassign_owners().any()) and torch.equal(store.owners, before)
-    # An entry whose symbol changes owner is drawn again, a diagonal near one.
-    with torch.no_grad():
-        sigma.value.view(sigma.nOutput, sigma.K)[0, 0] = 7.
-    moved = torch.zeros(store.nSymbols, dtype=torch.bool)
-    moved[int(store.stated[4, 0])] = True
-    sigma.renew(moved)
-    assert abs(float(sigma.value.view(sigma.nOutput, sigma.K)[0, 0]) - 1.) < .5
-
-
-def test_a_read_that_keeps_a_gradient_is_kept_for_the_wiring_loss(floating_owners):
-    store = ConceptStore(8, 3, blocks=(1, 2))
-    store.state(1, 3)
-    sigma = store.order_sigma(1)
-    assert sigma.inputs_read(0) == [3] and sigma.symbols_read(0) == [0]
-    values = torch.rand(8, 1)
-    sigma(values, torch.arange(8), torch.tensor([[0], [1]]), stream_rows=True).sum().backward()
-    assert len(store.wiring._reads) == 1
-    concepts, symbols, weights = store.wiring._reads[0]
-    assert set(concepts[weights > 0].tolist()) == {1}
-    loss = store.wiring_loss()
-    assert loss is not None and loss.requires_grad and not store.wiring._reads
-    with torch.no_grad():
-        sigma(values, torch.arange(8), torch.tensor([[0]]), stream_rows=True)
-    assert not store.wiring._reads
-
-
-def test_a_checkpoint_keeps_the_positions_the_tables_the_numbers_and_the_slots():
+def test_a_checkpoint_keeps_the_tables_the_numbers_and_the_slots():
     store = ConceptStore(40, 6, blocks=(2, 2, 2))
     store.state(2, 5)
     store.state(4, 7)
@@ -1093,10 +936,8 @@ def test_a_checkpoint_keeps_the_positions_the_tables_the_numbers_and_the_slots()
     for one, two in zip(store.orders, again.orders):
         assert torch.equal(one.table, two.table) and torch.equal(one.value, two.value)
         assert torch.equal(one.held, two.held) and torch.equal(one.place_kind, two.place_kind)
-    assert torch.equal(store.wiring.symbols, again.wiring.symbols)
-    assert torch.equal(store.wiring.concepts, again.wiring.concepts)
     assert torch.equal(store.stated, again.stated) and again._index == store._index
-    assert torch.equal(store.owners, again.owners) and torch.equal(store.pinned, again.pinned)
+    assert torch.equal(store.owners, again.owners)
     assert torch.equal(store.values, again.values) and store.denials() == again.denials()
 
 
@@ -1130,12 +971,18 @@ def test_an_older_checkpoint_is_refused():
     store = ConceptStore(40, 6, blocks=(2, 2, 2))
     with pytest.raises(ValueError, match='teach the model again'):
         store.load_orders_state({1: dict(value=torch.zeros(4), entry_row=torch.zeros(4, dtype=torch.long))})
+    with pytest.raises(ValueError, match='predates item 1.35'):
+        store.load_orders_state({'orders': {}, 'store': {}, 'wiring': {}, 'steps': 0, 'ready': False})
     sigma = SelectedSigma(4, 2, 2)
     old = dict(value=torch.zeros(8), entry_row=torch.zeros(8, dtype=torch.long), count=torch.tensor(1))
     with pytest.raises(ValueError, match='teach the model again'):
         sigma.load_state_dict(old)
     with pytest.raises(ValueError, match='teach the model again'):
         sigma.load_state_dict(dict(value=torch.zeros(8)))
+    with pytest.raises(ValueError, match='predates item 1.35'):
+        sigma.load_state_dict({'wiring.symbols': torch.zeros(1)})
+    with pytest.raises(ValueError, match='predates item 1.35'):
+        sigma.load_state_dict({'order_zero_wiring.stated': torch.zeros(1)})
 
 
 def test_the_not_gives_the_value_and_the_not_value_and_has_no_parameter():
@@ -1185,11 +1032,9 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     hand), the concept reads tanh(1) with p alone, less with p and q, and
     tanh(-.5) with q alone, on its against lane: a present inhibiting
     percept takes it below nothing. Taught toward minus one from random
-    presences, the lists selected again every eight steps (the boundary),
-    the taught weights go below zero by their common coordinate
-    (``SelectedSigma.common``; order zero has no pivots) and the concepts'
-    values go below zero, each on its against lane alone; no number held
-    (``value``) is below zero."""
+    presences, positive reads stay non-negative (no ``common`` parameter and
+    no ``value`` below zero) while the negated read on ``q`` stays below
+    nothing."""
     cs = _cs(nS=64, order=2)
     rows = [_mint_row(cs, 0, 9001 + k) for k in range(3)]
     x = rows[0]
@@ -1212,7 +1057,7 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     torch.testing.assert_close(both[0], torch.tanh(torch.tensor(.5)))
     torch.testing.assert_close(q_alone, torch.stack((torch.tensor(0.), torch.tanh(torch.tensor(.5)))))
     assert float(both[1]) == 0.
-    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -3)
+    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -3)
 
     def field(presence):
         lanes = torch.zeros(len(percepts), presence.shape[1], 1, 2)
@@ -1223,18 +1068,15 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
         taught = field(torch.rand(len(percepts), 8))
         (taught[..., 0] - taught[..., 1] + 1.).square().sum().backward()
         optimizer.step()
-        if step % 8 == 7:
-            cs.order_zero_wiring.select(optimizer=optimizer)
     read = field(torch.rand(len(percepts), 64)).detach()
     print(dict(least_weight=float(sigma.value.min()), least_value=float(read[..., 0].min())))
-    assert float(sigma.value.min()) >= 0. and float(sigma.w().min()) < 0.
-    # Order zero is built without pivots: a taught row's weight goes below
-    # zero by its coordinate common to both piles, with no place on a
-    # not-value drawn for it.
+    assert float(sigma.value.min()) >= 0.
+    assert float(sigma.w()[~sigma.place_negated].min()) >= 0.
+    assert float(sigma.w()[sigma.place_negated].min()) < 0.
+    # Without SelectedSigma.common, positive-only rows never drift below zero.
     taught_rows = torch.tensor(rows[1:])
-    assert float(sigma.w().detach().view(sigma.nOutput, sigma.K)[taught_rows].min()) < 0.
-    assert float(read[1:, ..., 1].max()) > 0.
-    assert float(read[..., 1].max()) > 0.
+    assert float(sigma.w().detach().view(sigma.nOutput, sigma.K)[taught_rows].min()) >= 0.
+    assert float(read[1:, ..., 1].max()) == 0.
     assert float((read[..., 0] * read[..., 1]).abs().max()) == 0.
 
 
@@ -1334,3 +1176,45 @@ def test_the_denials_are_exactly_the_not_values_read():
     assert found == expected
     assert (1, 1, 4, pytest.approx(.75)) in found and (2, 3, 7, pytest.approx(.5)) in found
     assert all(weight > 0 for *_, weight in found)
+
+
+def test_selected_sigma_back_presence_and_lanes_finite_grad_at_tiny_weight():
+    """Sub-floor squared norms in SelectedSigma.back_presence/back_lanes and Sigma4.back_sums keep finite outputs and grads."""
+    from Sigma4 import Sigma4
+
+    sigma = SelectedSigma(4, 4, 2, nonlinear=True)
+    sigma.enable_stated()
+    sigma.state_input(0, 0, None, own=True)
+    place = int((sigma.table[0] >= 0).nonzero()[0].item())
+
+    # Normal weight parity: exact 1/w pseudoinverse on back_presence and back_lanes.
+    with torch.no_grad():
+        sigma.value[place] = 0.5
+    sums = torch.zeros(4, 1, 2)
+    sums[0, 0, 0] = 0.25
+    torch.testing.assert_close(sigma.back_presence(sums, [0]).reshape(-1), torch.tensor([0.5]))
+    cols, vals = sigma.back_lanes(sums[:1], torch.tensor([0]))
+    assert cols.tolist() == [0]
+    torch.testing.assert_close(vals[0, 0], torch.tensor([0.5, 0.0]))
+
+    # Tiny/zero weights must never produce NaN/Inf gradients during back_presence, back_lanes, or Sigma4.back_sums.
+    for tiny in (1e-10, 1e-12, 1e-20, 0.0):
+        sigma.value.grad = None
+        with torch.no_grad():
+            sigma.value[place] = tiny
+        out_p = sigma.back_presence(sums, [0])
+        out_p.sum().backward()
+        assert torch.isfinite(out_p).all() and torch.isfinite(sigma.value.grad).all()
+
+        sigma.value.grad = None
+        _, out_l = sigma.back_lanes(sums[:1], torch.tensor([0]))
+        out_l.sum().backward()
+        assert torch.isfinite(out_l).all() and torch.isfinite(sigma.value.grad).all()
+
+        sig4 = Sigma4(2, 2)
+        with torch.no_grad():
+            sig4.weight.zero_()
+            sig4.weight[0, 0, 0, 0] = tiny
+        out_4 = sig4.back_sums(torch.ones(1, 2, 2))
+        out_4.sum().backward()
+        assert torch.isfinite(out_4).all() and torch.isfinite(sig4.weight.grad).all()

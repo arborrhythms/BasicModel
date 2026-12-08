@@ -131,7 +131,7 @@ def test_temperature_does_not_enter_credit():
         torch.testing.assert_close(warm['probabilities'], cold['probabilities'])
     # The unary acts on the end of the vine only (the second entry).
     torch.testing.assert_close(cold['probabilities'], torch.tensor(
-        [[-step.operator_cost, -torch.inf, -step.operator_cost, 0.]]).softmax(-1))
+        [[0., -torch.inf, 0., 0.]]).softmax(-1))
 
 
 def test_deadline_masks_unary_and_stop_in_the_credit_distribution():
@@ -191,6 +191,23 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
         stop, unary = original(*args, **kwargs)
         return stop, unary + 1e6
     monkeypatch.setattr(chooser, 'score_unary', prefer_unary)
+    # Since e346a40367 a round's operator is chosen from one menu scored by
+    # the one chooser (``menu_scores``), not by ``score_unary``: the same
+    # preference is given to the menu's unary rules.
+    layer = model._stm_reducer()
+    menu = layer.menu_scores
+    unary_columns = layer._rule_menu_columns[layer.r_reduce:]
+    def prefer_unary_menu(read, prefix=None):
+        scores = menu(read, prefix)
+        return scores.index_add(-1, unary_columns, torch.full_like(scores[..., unary_columns], 1e6))
+    monkeypatch.setattr(layer, 'menu_scores', prefer_unary_menu)
+    # The replaced scores are a supplied preference, so the fixture supplies
+    # the reading too (as bdbb1d3453 does): the looks in source order, the
+    # enqueue after each look, and the legal menu (with learned legality,
+    # item 1.2, the forced chooser takes an illegal operator and never closes).
+    from reading_fixtures import read_in_source_order
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    read_in_source_order(model, monkeypatch)
     try:
         store = model.symbolSpace.ltm_store
         before = len(store) + len(store.parts)

@@ -309,24 +309,20 @@ def test_answer_path_operators_are_independently_owned_and_keep_learning(monkeyp
 
 
 
-def test_real_sentence_roots_and_final_ends_have_same_canonical_roles(tmp_path, eager_reading):
+def test_real_sentence_roots_and_final_ends_have_same_canonical_roles(tmp_path, eager_reading, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     model = _build_ladder_variant(tmp_path, "closing_layout", [
         ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
     ])
-    # This probes the closing layout on a completed derivation. Select one
-    # known binary operation and STOP when eligible; random unary loops
-    # can exhaust the budget and correctly leave an incomplete forest.
-    chooser = model.symbolSpace.languageLayer.operation_layer.chooser
-    def binary(x, candidates, *_args, **_kwargs):
-        scores = x.new_full(candidates.shape[:-1], -1e6)
-        scores[..., 0] = 0.
-        return x.new_full((*x.shape[:2], 1), 1e6), scores
-    def unary(x, candidates, *_args, **_kwargs):
-        return (x.new_full((*x.shape[:2], 1), 1e6),
-                x.new_full(candidates.shape[:-1], -1e6))
-    chooser.score_binary, chooser.score_unary = binary, unary
+    # This probes the closing layout on a completed derivation: the reading
+    # is supplied in source order, a binary rule taken wherever one is
+    # offered and no unary rule. The loop's rounds choose among attend,
+    # enqueue, the rules and done (572b84e38b), unmasked by legality, so
+    # replacing the rule scores alone no longer closes a sentence.
+    from reading_fixtures import SourceOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_binary_rules(model, monkeypatch)
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()

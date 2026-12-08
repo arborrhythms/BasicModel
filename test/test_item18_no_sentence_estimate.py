@@ -41,11 +41,16 @@ def test_field_loss_keeps_the_former_weight_and_parameter_gradients():
     # This is the former booking: the same field loss, .1, and the present row.
     expected = field.loss()*.1
     torch.testing.assert_close(actual, expected, rtol=0, atol=1e-6)
-    old = torch.autograd.grad(expected.sum(), parameters, retain_graph=True)
-    new = torch.autograd.grad(actual.sum(), parameters)
+    # The head's participant update and offset (8b7e45079c) serve the
+    # curried participant roles; the field loss reads neither, in the former
+    # booking or the present one.
+    old = torch.autograd.grad(expected.sum(), parameters, retain_graph=True, allow_unused=True)
+    new = torch.autograd.grad(actual.sum(), parameters, allow_unused=True)
     for a, b in zip(old, new, strict=True):
-        torch.testing.assert_close(a, b, rtol=0, atol=1e-6)
-    assert any(bool(value.abs().sum()) for value in new)
+        assert (a is None) == (b is None)
+        if a is not None:
+            torch.testing.assert_close(a, b, rtol=0, atol=1e-6)
+    assert any(value is not None and bool(value.abs().sum()) for value in new)
 
 
 def test_zero_field_weight_books_no_term_and_ladder_values_stay_zero():
@@ -124,10 +129,14 @@ def test_first_documents_kept_closes_keep_the_same_recent_frames():
     def plain(value):
         return [plain(v) for v in value] if isinstance(value, (tuple, list)) else value
     rows = {}
-    store = NS(location=lambda occurrence: occurrence if occurrence in rows else None,
-               row=lambda occurrence: rows[occurrence])
+    # The layer holds its store weakly (6abb14078b): the adapter must be
+    # weak-referenceable and owned by the test.
+    class RowReader:
+        location = staticmethod(lambda occurrence: occurrence if occurrence in rows else None)
+        row = staticmethod(lambda occurrence: rows[occurrence])
+    from test_sentence_expectation import own_store
     head = SymbolExpectation(1, 1, len(fixture['closes'][0]['retained'][0]['roles'][0]))
-    head._ltm_store = store
+    own_store(head, RowReader())
     for close, expected in zip(fixture['closes'], fixture['expected'], strict=True):
         # These are the rows the historical native close actually wrote;
         # the test adapter only exposes their existing row-reader interface.

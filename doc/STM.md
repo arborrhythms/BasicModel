@@ -158,7 +158,8 @@ the entry after it on its right, and joining two inside entries would cross a
 link. Swap exchanges the left and right of one node a binary rule made, the
 one whose value best matches the choice's candidate (`STMChunks.swap_node`).
 The root is the head of the vine (`STMChunks.root`). `dequeue` takes it with
-what is under it off the tree into the output buffer (`STMChunks.dequeue`), and `next` puts it
+what is under it off the tree into the output buffer (`STMChunks.dequeue`), `imagine` reads it
+and what is under it without removing them (`STMChunks.act`), and `next` puts it
 at the end of the vine (`STMChunks.next`), so reading the root and taking
 `next` goes through the vine in order and comes round. The tree keeps no
 separate place a row reads from.

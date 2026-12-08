@@ -60,6 +60,10 @@ def _whole_space(nS=32, **cfg_extra):
     )
     Models.TheXMLConfig._data["WholeSpace"]["analysis"] = "meronomy"
     Models.TheXMLConfig._data["WholeSpace"].update(cfg_extra)
+    # The type runs are read by the taught canonical property rows: since
+    # 077c6932c0 a new inventory starts from ignoto (no examples) unless
+    # ``architecture.perceptsFromIgnoto`` is explicitly false.
+    Models.TheXMLConfig._data["architecture"]["perceptsFromIgnoto"] = False
     return Spaces.WholeSpace([nP, _D], [nS, _D], [nS, _D])
 
 

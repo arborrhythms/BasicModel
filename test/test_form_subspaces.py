@@ -388,9 +388,15 @@ def test_cost_certificate_has_no_pairwise_or_three_axis_union_workspace():
 def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     # An untaught reader can repeat bind or non until the close. Let it
-    # attend to both words and compose them with part on its own looks.
+    # attend to both words and compose them with part; the rules are its own.
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, word_buckets='16',
                                   language_overrides={'rulesAvailable': 'attend enqueue symbolize interpret part'})
+    # The loop forces no enqueue (item 1.4): the reading is supplied, each
+    # look in source order and the enqueue after it. Learned legality
+    # (item 1.2) would leave the untaught chooser free to take an operator
+    # that cannot run, round after round.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     try:
         owner = model._concept_owner()
         identity = model.perceptualSpace.percept_store.identity

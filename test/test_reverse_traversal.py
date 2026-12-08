@@ -132,9 +132,12 @@ def test_reconstruction_uses_held_word_support_after_attention_changes(tmp_path,
     m.eval()
     _stop(m)
     # The held support exists only for words the sentence read; since the
-    # loop of looks that is the chooser's decision, so it is supplied.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(m, monkeypatch)
+    # loop of looks that is the chooser's decision, so it is supplied: every
+    # word in source order (an untaught chooser need not read on), the
+    # enqueue after each look, then done.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(m, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_no_rule(m, monkeypatch)
     try:
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms

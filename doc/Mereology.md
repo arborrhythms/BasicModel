@@ -927,7 +927,7 @@ wholes half.
 `FormContainment.audit` checks those rows and their boundaries.
 
 **A basic percept is a row of the first Pi** over its parts and wholes
-(`SparsePiLayer3`, `bin/OrderZero.py`). It reads for alone. Its entries are
+(`SparsePositivePi`, `bin/OrderZero.py`). It reads for alone. Its entries are
 its parts and wholes, joined by the product, so each must be present. In a
 row the run of parts is the percept's presence, read wherever it lies in the
 extent; the wholes are read where the run lies. So the row of `archer` reads

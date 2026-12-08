@@ -540,7 +540,7 @@ class Grammar:
 
         def __post_init__(self):
             if (not isinstance(self.structural_id, str)
-                    or re.fullmatch(r'[A-Za-z_]\w*', self.structural_id,
+                    or re.fullmatch(r'[A-Za-z_]\w*(?:-\w+)*', self.structural_id,
                                     re.ASCII) is None):
                 raise ValueError('thought operation form requires a valid structural id')
             roles = tuple(self.operand_roles)
@@ -581,7 +581,7 @@ class Grammar:
 
         def __post_init__(self):
             if (not isinstance(self.semantic_id, str)
-                    or re.fullmatch(r'[A-Za-z_]\w*', self.semantic_id,
+                    or re.fullmatch(r'[A-Za-z_]\w*(?:-\w+)*', self.semantic_id,
                                     re.ASCII) is None):
                 raise ValueError('thought operation requires a valid semantic id')
             roles = tuple(self.operand_roles)
@@ -1257,7 +1257,7 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done', 'next', 'act', 'enqueue', 'dequeue')
+        unknown = [name for name in names if name not in ('attend', 'done', 'enqueue', *LanguageSpace.TREE_OPERATORS)
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
@@ -1335,7 +1335,7 @@ class Grammar:
                         f"<rule> requires 'head = body' syntax, got: {text!r}")
                 lhs_raw, body = text.split('=', 1)
                 is_thought_face = bool(re.match(
-                    r'^\s*[A-Za-z_]\w*\.thought\s*\(', body, re.ASCII))
+                    r'^\s*[A-Za-z_]\w*(?:-\w+)*\.thought\s*\(', body, re.ASCII))
                 if face == 'thought' and not is_thought_face:
                     raise ValueError(
                         '<thought> rules require op.thought(op_argin1, ...) syntax')
@@ -1536,7 +1536,7 @@ class Grammar:
             raise ValueError(
                 'thought family and permutation attributes must be declared together')
         family = str(family_raw).strip()
-        if re.fullmatch(r'[A-Za-z_]\w*', family, re.ASCII) is None:
+        if re.fullmatch(r'[A-Za-z_]\w*(?:-\w+)*', family, re.ASCII) is None:
             raise ValueError('thought family attribute requires a valid canonical id')
         if isinstance(permutation_raw, (list, tuple)):
             values = tuple(str(value).strip() for value in permutation_raw)
@@ -1579,7 +1579,7 @@ class Grammar:
         s = str(token).strip()
         if not s:
             raise ValueError(f"Cannot parse category: {token!r}")
-        if re.fullmatch(r'(?:[A-Za-z_]\w*_)?arg(?:in|out)[1-9]\d*', s):
+        if re.fullmatch(r'(?:[A-Za-z_]\w*(?:-\w+)*_)?arg(?:in|out)[1-9]\d*', s):
             # The trailing number is an operand position, never its order.
             return Grammar.ParsedCategory(
                 name=s, order=Grammar.OrderExpr(kind='variable', delta=0))
@@ -6439,8 +6439,11 @@ class MLPTransformChooser(nn.Module):
                           ('seat_match', self.seat_match), ('flag_weight', self.flag_weight),
                           ('prefix_projection', self.prefix_projection)):
             saved = state_dict.get(prefix + name)
-            if name == 'menu_embedding' and torch.is_tensor(saved) and saved.shape == (own.shape[0] - 2, *own.shape[1:]):
-                state_dict[prefix + name] = torch.cat((saved, own.detach()[-2:].to(saved)))
+            added = getattr(self, 'field_menu_rows', 0)
+            if (name == 'menu_embedding' and torch.is_tensor(saved) and saved.ndim == 2
+                    and saved.shape[1:] == own.shape[1:] and 0 < saved.shape[0] < own.shape[0]
+                    and own.shape[0] - saved.shape[0] in (2, added, added + 2)):
+                state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
             elif saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
         if hasattr(self, 'reference_choice') and prefix + 'reference_choice.weight' not in state_dict:
@@ -6679,19 +6682,47 @@ def configured_operator_cost():
 
 def illegal_operator_cost():
     """What an illegal operator pays: a quarter of the declared ``operatorCost``,
-    with ``minimalWFF`` on or off. The loop allows an illegal operator and
+    whatever ``minimalWFF`` is. The loop allows an illegal operator and
     charges it; that charge is what teaches legality, so it is not the
-    least-formula charge that ``minimalWFF`` withholds (Alec, 2026-12-07)."""
+    charge on the answer's length that ``minimalWFF`` gates (Alec,
+    2026-12-07)."""
     return 0.25 * configured_operator_cost()
 
 
-def charged_operator_cost():
-    """C(O) as a path and a choice pay it: ``operatorCost`` with
-    ``minimalWFF`` on, nothing with it off. A model is asked for the least
-    formula only once it gets the right answer (Alec, 2026-12-06); MAX_N is
-    read from the declared cost either way."""
-    on = bool(TheXMLConfig.get('architecture.minimalWFF', default=False))
-    return configured_operator_cost() if on else 0.
+def configured_minimal_wff():
+    """k, ``architecture.minimalWFF``: how steeply C(O) rises with the
+    answer's length (:func:`answer_length_cost`), a finite number >= 0; 0
+    charges nothing. A boolean is refused: the gate is a number."""
+    k = TheXMLConfig.get('architecture.minimalWFF', default=0)
+    if isinstance(k, bool) or not isinstance(k, (int, float)) or not math.isfinite(k) or k < 0:
+        raise ValueError(f'minimalWFF must be a finite number >= 0 (0 charges nothing), not {k!r}')
+    return float(k)
+
+
+def answer_length_cost(length, capacity):
+    """C(O), the charge on a path's answer: ``length`` ``[B]``, the units the
+    answer holds of its output buffer's ``capacity`` (``WholePaths.answer_length``).
+    Alec, 2026-12-07: "Please gate operator cost with minimalWFF. It should
+    probably be an increasing cost, so a dozen words for an answer costs
+    nothing, but longer answers are increasingly penalized. Maybe cost is
+    exponentially increasing from 0..1 according to MinimalWFF parameter
+    over the length of the sentence output buffer." With k =
+    ``minimalWFF`` (:func:`configured_minimal_wff`) and C = ``operatorCost``,
+    it is C (exp(k n/N) - 1) / (exp(k) - 1) for n of N, and nothing at
+    k = 0: nothing for an empty answer, C for a full buffer, rising and
+    convex between (k = 8, N = 64: a dozen words about 0.001 C, 48 words
+    about 0.13 C). It is computed as C exp(k (n/N - 1)) expm1(-k n/N) /
+    expm1(-k), the same value, which no k overflows. A plain function of
+    the count: no gradient reaches the count."""
+    k, cost = configured_minimal_wff(), configured_operator_cost()
+    length = torch.as_tensor(length)
+    if not length.is_floating_point():
+        length = length.to(torch.get_default_dtype())
+    length = length.detach()
+    if k == 0 or cost == 0 or int(capacity) <= 0:
+        return torch.zeros_like(length)
+    share = length / int(capacity)
+    return cost * torch.exp(k * (share - 1)) * torch.expm1(-k * share) / math.expm1(-k)
 
 
 def operator_ceiling():
@@ -6714,16 +6745,15 @@ def operator_ceiling():
 
 def configured_not_trying_cost():
     """MAX_N, the cost of a path that takes no operator: the least power of
-    two above the most a path's operators can cost, MAX_O × C(O)
-    (:func:`operator_ceiling` × ``operatorCost``), so that taking none
-    costs more than taking any number of them."""
+    two above MAX_O × C(O) (:func:`operator_ceiling` × ``operatorCost``),
+    which is at least the most a path's operators can be charged, so that
+    taking none costs more than taking any number of them: C(O) on its
+    answer's length, at most ``operatorCost`` (:func:`answer_length_cost`),
+    and a quarter of it for each illegal operator, at most one a round of
+    the compose loop (:func:`illegal_operator_cost`), C(O) (1 + rounds / 4)
+    <= MAX_O × C(O), since MAX_O >= rounds + 1."""
     most = operator_ceiling() * configured_operator_cost()
     return float(2 ** (math.floor(math.log2(most)) + 1)) if most >= 1 else 1.
-
-
-def operator_scores(logits, cost):
-    """Every application pays once; the final STOP/wait pays nothing."""
-    return torch.cat((logits[..., :-1] - cost, logits[..., -1:]), -1)
 
 
 # What an operator needs to be on a round's menu (plan 2026-12-03, 3.2), one
@@ -6837,7 +6867,6 @@ class OperationSelectionLayer(nn.Module):
         # (FragmentRead.kinds), each with a row of the tool table after
         # attend's and done's.
         self.fragment_kinds = tuple(fragments)
-        self.operator_cost = charged_operator_cost()
         # The budget's code holds no learned state; kept out of the modules.
         object.__setattr__(self, '_budget_encoding', budget_encoding())
         self.separate_chooser = bool(TheXMLConfig.get("architecture.separateChooser", default=False))
@@ -7803,8 +7832,6 @@ class OperationSelectionLayer(nn.Module):
             fixed = torch.cat((binary_dummy.expand(N-1, -1).reshape(-1), binary_dummy.new_zeros(nu + 1)))[None]
             fixed_score = torch.zeros_like(logits)
             logits = torch.where(fixed & torch.isfinite(logits), fixed_score, logits)
-        logits = operator_scores(logits, self.operator_cost)
-        alternative_logits = operator_scores(alternative_logits, self.operator_cost)
         greedy = structural_argmax(logits, flags)
         reference = (greedy if masked_action is None else
                      torch.where(masked_action >= 0, masked_action, greedy))
@@ -11957,7 +11984,9 @@ class LanguageSpace(nn.Module):
     """
     def __init__(self, symbol_space, stm=None):
         super().__init__()
-        self.operator_cost = charged_operator_cost()
+        # A path's answer is charged on its length (answer_length_cost); a
+        # ``minimalWFF`` it cannot read is refused here, not at a path.
+        configured_minimal_wff()
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
         self.illegal_operator_cost = illegal_operator_cost()
         self.not_trying_cost = configured_not_trying_cost()
@@ -12186,8 +12215,13 @@ class LanguageSpace(nn.Module):
     # row's root at the end of its vine (:meth:`Memory.STMChunks.next`),
     # ``act`` emits the row's output buffer, and ``dequeue`` takes the root,
     # the oldest entry, off the tree into that buffer
-    # (:meth:`Memory.STMChunks.act`, :meth:`Memory.STMChunks.drop`).
-    TREE_OPERATORS = ('next', 'act', 'dequeue')
+    # (:meth:`Memory.STMChunks.act`, :meth:`Memory.STMChunks.dequeue`).
+    # ``imagine`` takes the root down the model's way back to the basic
+    # percepts and lights the attended buffer with it; the root stays
+    # (:meth:`SentenceLooks.Looks._imagine`).
+    DIRECTED_RELATIONS = ('is-a', 'has-a')
+    FIELD_OPERATORS = ('think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
+    TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine', *FIELD_OPERATORS)
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12235,8 +12269,9 @@ class LanguageSpace(nn.Module):
         names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *delimiters,
                                      *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
-        self._pre_delimiter_rules = tuple(dict.fromkeys((*base, *kinds)))
-        self._post_delimiter_rules = tuple(dict.fromkeys((*base, *kinds, *delimiters, *self.generate_operators)))
+        historical_base = tuple(name for name in base if name not in self.DIRECTED_RELATIONS)
+        self._pre_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds)))
+        self._post_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds, *delimiters, *self.generate_operators)))
         self.rule_names = names
         self.register_buffer('_delimiter_indices', torch.tensor([names.index(name) for name in delimiters],
                              dtype=torch.long), persistent=False)
@@ -12321,8 +12356,8 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators or name == 'next':
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'dequeue'):
-                kinds[i, {'act': NEED_PREPARED, 'dequeue': NEED_END}[name]] = True
+            if name in ('act', 'dequeue', 'imagine', 'think'):
+                kinds[i, NEED_PREPARED if name == 'act' else NEED_END] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
             if name == self.ENQUEUE_OPERATOR:
@@ -12349,6 +12384,10 @@ class LanguageSpace(nn.Module):
                 declare(i, TREE_WRITES)
             if name == 'dequeue':
                 declare(i, TREE_WRITES)
+            if name in ('imagine', 'visualize'):
+                declare(i, LOOK_WRITES)
+            elif name in self.FIELD_OPERATORS:
+                declare(i, (STORE_ACTIVATION,))
             if name == 'act':
                 declare(i, (STORE_ACTIVATION,))
             if name in generate or name in self.generate_operators:
@@ -12384,6 +12423,10 @@ class LanguageSpace(nn.Module):
         own = [name for name in names
                if name not in binary and name not in unary and name not in generate
                and name not in ('attend', 'done') and name not in kinds_of_fragments]
+        # Old menu embeddings are positional. Append the new controls after every old row.
+        added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS)]
+        own = [name for name in own if name not in added] + added
+        chooser.field_menu_rows = len(added)
         choices = self._generate_choices
         chooser.extend(len(own), choices)
         first = {}
@@ -12520,6 +12563,11 @@ class LanguageSpace(nn.Module):
         saved = state_dict.get(key)
         if saved is None:
             state_dict[key] = self.tree_available.clone()
+        elif saved.ndim == 1 and saved.numel() < self.tree_available.numel():
+            # Tree controls are appended; the old prefix retains its learned flags.
+            flags = self.tree_available.clone()
+            flags[:saved.numel()] = saved
+            state_dict[key] = flags
         if hasattr(self, 'delimiter_binding'):
             for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
                                 ('delimiter_effect', self.delimiter_effect)):
@@ -12582,7 +12630,7 @@ class LanguageSpace(nn.Module):
 
     def motor_output_enabled(self):
         """Whether the compose loop owns the output buffer for this curriculum."""
-        return self.tree_available[1:].any()
+        return self.tree_available[1:3].any()
 
     def answers_once(self):
         """Whether a sentence's answer is one output (plan §9.12, §9.15): no
@@ -12700,8 +12748,7 @@ class LanguageSpace(nn.Module):
         return self.language_layer.operation_layer.generate_logits(top[:, :cw], features)
 
     def choose_generate(self, logits, *, return_logits=False):
-        """Charge each operator and return the choice and, when needed, its scores."""
-        logits = operator_scores(logits, self.operator_cost)
+        """The choice of the generate policy's scores and, when needed, the scores."""
         if logits.shape[-1] == 1:
             choice = logits.argmax(dim=-1)  # A disabled output policy only has STOP.
             return (choice, logits) if return_logits else choice

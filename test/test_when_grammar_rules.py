@@ -27,17 +27,32 @@ def _load_complete():
     return g
 
 
+def _load_preposition():
+    """A grammar declaring the ``preposition`` rules that commit 28e060c45e
+    retired from ``complete.grammar``; the lines are the retired ones verbatim."""
+    from Language import Grammar
+    from chunk_fixtures import RETIRED_COMPOSE
+    g = Grammar()
+    g.configure({'compose': {'rule': [RETIRED_COMPOSE['preposition']]},
+                 'generate': {'rule': ['preposition_argin1, preposition_argin2 = '
+                                       'preposition.reverse(preposition_argout1)']}})
+    return g
+
+
 class TestPrepositionGrammarRules(unittest.TestCase):
     def test_preposition_rule_present(self):
-        """The broad role-only grammar declares a ``preposition`` rule."""
-        g = _load_complete()
+        """A grammar that declares ``preposition`` carries it as a compose
+        rule; the broad grammar retired it (28e060c45e)."""
+        names = {r.method_name for r in _load_complete().rules_upward if r.method_name}
+        self.assertNotIn("preposition", names)
+        g = _load_preposition()
         names = {r.method_name for r in g.rules_upward if r.method_name}
         self.assertIn("preposition", names)
 
     def test_preposition_forward_reverse_pairing(self):
         """``preposition`` has both a compose (upward) and a generate
         (downward) rule on the collapsed I/O roles."""
-        g = _load_complete()
+        g = _load_preposition()
         up = [r for r in g.rules_upward if r.method_name == "preposition"]
         dn = [r for r in g.rules_downward if r.method_name == "preposition"]
         self.assertTrue(up, "no forward preposition rule")

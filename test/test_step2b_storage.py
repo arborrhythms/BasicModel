@@ -141,12 +141,13 @@ def test_truth_ingestion_restores_caller_recall_and_isolates_each_source(failure
     caller = {4: [object()]}
     caller_pool = MediumTermMemory()
     # §50 item 100g / §52 item 111: ingestion installs an owner-bound pool.
-    # This stub is weak-referenceable and supplies its construction width.
+    # The model owns the pool (6abb14078b); the identity owner is
+    # weak-referenceable and supplies its construction width.
     class Owner:
-        mtm = caller_pool
         nVectors = 1
     owner = Owner()
     model = SimpleNamespace(_what_recall_sentence_history=caller, _what_recall_batch_size=5,
+        mtm=caller_pool,
         _concept_owner=lambda: owner,
         eval=lambda: None, set_sigma=lambda value: None, _what_memory=lambda: None,
         conceptualSpaces=(), data=SimpleNamespace(train_input=['source']),
@@ -162,7 +163,8 @@ def test_truth_ingestion_restores_caller_recall_and_isolates_each_source(failure
     def present(**kwargs):
         assert model._what_recall_sentence_history == {}
         assert model._what_recall_batch_size is None
-        assert owner.mtm is not caller_pool
+        assert model.mtm is not caller_pool
+        assert model.mtm._owner() is owner
         model._what_recall_sentence_history[0] = [object()]
         model._what_recall_batch_size = 1
         if failure:
@@ -176,4 +178,4 @@ def test_truth_ingestion_restores_caller_recall_and_isolates_each_source(failure
         assert BasicModel._ltm_ingest_truth_texts(model, store, ['first', 'second']) == [(12,), (12,)]
     assert model._what_recall_sentence_history is caller
     assert model._what_recall_batch_size == 5
-    assert owner.mtm is caller_pool
+    assert model.mtm is caller_pool

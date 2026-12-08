@@ -313,9 +313,15 @@ def synth_discourse_model(synth_discourse_config_path):
     return m.to("cpu")
 
 
-def test_past_and_future_text_answers_are_scored_in_input_space(synth_discourse_model):
+def test_past_and_future_text_answers_are_scored_in_input_space(synth_discourse_model, monkeypatch):
     m = synth_discourse_model
     assert m.word_brackets
+    # A recalled sentence is one whose words were read. The loop forces no
+    # enqueue (item 1.4), so the reading is supplied; learned legality
+    # (item 1.2) would leave the untaught chooser free to take an operator
+    # that cannot run, round after round.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(m, monkeypatch)
     data = m.inputSpace.data
     for address in data.source_addresses["train"]:      # TheData is shared
         address["document"] = 0

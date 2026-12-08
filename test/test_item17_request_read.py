@@ -91,6 +91,9 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
     from test_item17_places import minimal, model_for, nominate
     from test_item18_expect import read
     model = model_for(tmp_path, monkeypatch)
+    # The looks are chosen among the legal operators: with learned legality
+    # (item 1.2, on by default) the untaught chooser takes no look.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)

@@ -922,6 +922,341 @@ class Layer(nn.Module):
         else:
             assert y.shape[1] == self.nOutput
         return y
+
+
+class SparsePositiveSVDLayer(Layer):
+    """Shared sparse positive matrix with cached consolidation SVD and candidate pool.
+
+    Stores at most ``max_k`` strictly non-negative entries per row (no ``common``,
+    no pivots, exact zero off-support); full rows extend onto tied rows via
+    ``tied_next`` without evicting live entries. A dense candidate pool competes
+    winner-takes-step and promotes concentrated positive entries. Consolidation
+    computes compact exact SVD factors over the occupied submatrix into static
+    buffers; sentence reverse runs a single transposed SVD pass plus optional
+    1-step differentiable Cauchy ``W^T`` refinement (or falls back to ``cgls_solve_free``
+    when occupied rank exceeds ``max_svd_rank``).
+    """
+
+    EPS = 2.0 ** -20
+
+    def __init__(self, nInput, nOutput, *, max_k=8, n_candidates=None,
+                 max_svd_rank=512, rcond=2.0 ** -12, damp=2.0 ** -20,
+                 cgls_steps=16, refine_step=True, tied_headroom=None, compact_svd=False):
+        super().__init__(int(nInput), int(nOutput))
+        if n_candidates is None:
+            n_candidates = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+        self.max_k = int(max_k)
+        self.n_candidates = max(0, int(n_candidates))
+        self.max_svd_rank = int(max_svd_rank)
+        self.rcond = float(rcond)
+        self.damp = float(damp)
+        self.cgls_steps = int(cgls_steps)
+        self.refine_step = bool(refine_step)
+        self.compact_svd = bool(compact_svd)
+        self._compact_svd_factors = None
+        headroom = int(nOutput) if tied_headroom is None else int(tied_headroom)
+        self.max_out = int(nOutput) + max(0, headroom)
+        self.active_out = int(nOutput)
+        self.svd_cap = min(self.nInput, self.max_out, self.max_svd_rank) if (self.nInput > 0 and self.max_out > 0) else 0
+
+        self.register_buffer("indices", torch.full((self.max_out, self.max_k), -1, dtype=torch.long))
+        self.register_buffer("mask", torch.zeros((self.max_out, self.max_k), dtype=torch.bool))
+        self.register_buffer("tied_next", torch.full((self.max_out,), -1, dtype=torch.long))
+        self.register_buffer("_active_out_buf", torch.tensor(self.active_out, dtype=torch.long))
+        if self.compact_svd:
+            self.register_buffer("svd_u", torch.zeros((0, 0), dtype=torch.float32))
+            self.register_buffer("svd_s_inv", torch.zeros((0,), dtype=torch.float32))
+            self.register_buffer("svd_vh", torch.zeros((0, 0), dtype=torch.float32))
+        else:
+            self.register_buffer("svd_u", torch.zeros((self.max_out, self.svd_cap), dtype=torch.float32))
+            self.register_buffer("svd_s_inv", torch.zeros((self.svd_cap,), dtype=torch.float32))
+            self.register_buffer("svd_vh", torch.zeros((self.svd_cap, self.nInput), dtype=torch.float32))
+        self.register_buffer("_svd_active_buf", torch.tensor(False, dtype=torch.bool))
+        self._svd_active = False
+
+        self.raw_values = nn.Parameter(torch.zeros((self.max_out, self.max_k), dtype=torch.float32))
+        if self.n_candidates > 0:
+            scale = (2.0 ** -2) / math.sqrt(max(1, self.nInput))
+            self.candidate_weight = nn.Parameter(
+                torch.randn((self.n_candidates, self.nInput), dtype=torch.float32) * scale
+            )
+            self.register_buffer("_candidate_activity", torch.zeros(self.n_candidates, dtype=torch.float32), persistent=False)
+        else:
+            self.register_parameter("candidate_weight", None)
+            self.register_buffer("_candidate_activity", torch.zeros(0, dtype=torch.float32), persistent=False)
+
+    def weights(self):
+        """Strictly non-negative masked weights ``[max_out, max_k]`` (STE clamp at 0)."""
+        w = self.raw_values
+        nonneg = w + (w.clamp_min(0.0) - w).detach()
+        return torch.where(self.mask, nonneg.clamp_min(0.0), 0.0)
+
+    def _safe_idx(self):
+        return self.indices.clamp(0, max(0, self.nInput - 1))
+
+    def forward_linear(self, x):
+        """``O(max_out * max_k)`` Sigma forward ``x @ W^T`` -> ``[..., max_out]``."""
+        w = self.weights().to(x)
+        gathered = x[..., self._safe_idx()]
+        return (gathered * w).sum(dim=-1)
+
+    def adjoint_linear(self, y):
+        """``O(max_out * max_k)`` Sigma adjoint ``y @ W`` -> ``[..., nInput]``."""
+        w = self.weights().to(y)
+        contrib = y.unsqueeze(-1) * w
+        lead = y.shape[:-1]
+        out = y.new_zeros(*lead, self.nInput)
+        flat_idx = self._safe_idx().reshape(1, -1).expand(*([1] * len(lead)), -1)
+        flat_idx = flat_idx.expand(*lead, -1).reshape(-1, self.max_out * self.max_k)
+        flat_val = contrib.reshape(-1, self.max_out * self.max_k)
+        return out.reshape(-1, self.nInput).scatter_add(1, flat_idx, flat_val).reshape(*lead, self.nInput)
+
+    def forward_pi(self, memberships):
+        """Monotone log-domain Pi forward ``exp(log(m) @ W^T)`` with zero absorber."""
+        w = self.weights().to(memberships)
+        safe_idx = self._safe_idx()
+        gathered_m = memberships[..., safe_idx]
+        logs = torch.log(gathered_m.clamp_min(self.EPS))
+        weighted = (logs * w).sum(dim=-1)
+        has_entry = self.mask.any(dim=-1)
+        zero_hit = (self.mask & (gathered_m <= self.EPS)).any(dim=-1)
+        return torch.where(has_entry & ~zero_hit, torch.exp(weighted.clamp_max(0.0)), 0.0)
+
+    def forward(self, x, *, mode='sigma'):
+        if mode == 'pi':
+            return self.forward_pi(x)
+        if mode == 'sigma':
+            return self.forward_linear(x)
+        raise ValueError(f"unknown SparsePositiveSVDLayer mode {mode!r}")
+
+    def forward_candidates(self, x, *, competitive=True):
+        """Dense candidate pool forward with winner-takes-step routing."""
+        if not self.n_candidates or self.candidate_weight is None:
+            return x.new_zeros(*x.shape[:-1], 0)
+        raw = F.linear(x, self.candidate_weight.to(x))
+        if not competitive:
+            return raw
+        winner = raw.argmax(dim=-1, keepdim=True)
+        win_mask = torch.zeros_like(raw).scatter_(-1, winner, 1.0)
+        out = raw * win_mask
+        with torch.no_grad():
+            reduce_dims = tuple(range(out.ndim - 1))
+            act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
+            self._candidate_activity.mul_(1.0 - 2.0 ** -3).add_((2.0 ** -3) * act.to(self._candidate_activity))
+        return out
+
+    @torch.no_grad()
+    def consolidate(self):
+        """Refresh static SVD buffers from the compact occupied submatrix."""
+        if not self.compact_svd:
+            self.svd_u.zero_()
+            self.svd_s_inv.zero_()
+            self.svd_vh.zero_()
+        occ_rows = self.mask.any(dim=-1).nonzero(as_tuple=False).flatten()
+        occ_cols = self.indices[self.mask].unique(sorted=True)
+        occ_cols = occ_cols[(occ_cols >= 0) & (occ_cols < self.nInput)]
+        if len(occ_rows) == 0 or len(occ_cols) == 0:
+            self._compact_svd_factors = None
+            self._svd_active_buf.fill_(True)
+            self._svd_active = True
+            return
+        sub_rank = min(len(occ_rows), len(occ_cols))
+        if sub_rank > self.svd_cap:
+            self._compact_svd_factors = None
+            self._svd_active_buf.fill_(False)
+            self._svd_active = False
+            return
+        w_full = self.weights()[:self.max_out]
+        col_lookup = occ_cols.new_full((self.nInput + 1,), -1)
+        col_lookup[occ_cols] = torch.arange(len(occ_cols), device=occ_cols.device)
+        sub_w = w_full.new_zeros((len(occ_rows), len(occ_cols)))
+        sub_mask = self.mask[occ_rows]
+        sub_idx = self.indices[occ_rows]
+        local_cols = torch.where(sub_mask, col_lookup[sub_idx.clamp(0, self.nInput)], 0)
+        sub_vals = torch.where(sub_mask, w_full[occ_rows], 0.0)
+        sub_w.scatter_add_(1, local_cols, sub_vals)
+        u, s, vh = torch.linalg.svd(sub_w, full_matrices=False)
+        cutoff = self.rcond * s[:1].clamp_min(1.0)
+        s_inv = torch.where(s > cutoff, s / (s * s + self.damp * self.damp), 0.0)
+        if self.compact_svd:
+            self._compact_svd_factors = (
+                occ_rows.detach(),
+                occ_cols.detach(),
+                u[:, :sub_rank].detach(),
+                s_inv[:sub_rank].detach(),
+                vh[:sub_rank, :].detach(),
+            )
+        else:
+            self.svd_u[occ_rows, :sub_rank] = u[:, :sub_rank].to(self.svd_u)
+            self.svd_s_inv[:sub_rank] = s_inv[:sub_rank].to(self.svd_s_inv)
+            self.svd_vh[:sub_rank, occ_cols] = vh[:sub_rank, :].to(self.svd_vh)
+        self._svd_active_buf.fill_(True)
+        self._svd_active = True
+
+    def reverse_linear(self, y, *, refine=None):
+        """Single transposed SVD pass with optional 1-step Cauchy ``W^T`` refinement, or CGLS fallback."""
+        use_refine = self.refine_step if refine is None else bool(refine)
+        if y.shape[-1] < self.max_out:
+            y = torch.cat((y, y.new_zeros(*y.shape[:-1], self.max_out - y.shape[-1])), dim=-1)
+        if not self._svd_active:
+            from SigmaPi4 import cgls_solve_free
+            return cgls_solve_free(
+                self.forward_linear,
+                self.adjoint_linear,
+                y,
+                steps=self.cgls_steps,
+                damping=self.damp,
+                sum_dim=-1,
+            )
+        if self.compact_svd:
+            if self._compact_svd_factors is None:
+                x0 = y.new_zeros(*y.shape[:-1], self.nInput)
+            else:
+                occ_rows, occ_cols, u, s_inv, vh = self._compact_svd_factors
+                y_occ = y.index_select(-1, occ_rows.to(y.device))
+                x0_occ = ((y_occ @ u.to(y)) * s_inv.to(y)) @ vh.to(y)
+                x0 = y.new_zeros(*y.shape[:-1], self.nInput)
+                idx = occ_cols.to(y.device).reshape(*([1] * (x0_occ.ndim - 1)), -1).expand_as(x0_occ)
+                x0 = x0.scatter_add(-1, idx, x0_occ)
+        else:
+            x0 = ((y @ self.svd_u.to(y)) * self.svd_s_inv.to(y)) @ self.svd_vh.to(y)
+        if not use_refine:
+            return x0
+        res = y - self.forward_linear(x0)
+        g = self.adjoint_linear(res)
+        wg = self.forward_linear(g)
+        denom = (wg * wg).sum(dim=-1, keepdim=True)
+        num = (g * g).sum(dim=-1, keepdim=True)
+        alpha = torch.where(denom > self.EPS, num / denom.clamp_min(self.EPS), 0.0)
+        return x0 + alpha * g
+
+    def reverse_pi(self, y, *, refine=None):
+        """Log-domain Pi reverse via shared SVD core."""
+        log_y = torch.where(y > self.EPS, torch.log(y.clamp_min(self.EPS)), 0.0)
+        return torch.exp(self.reverse_linear(log_y, refine=refine))
+
+    def tied_chain(self, row):
+        """Return ``row`` followed by its linked tied extension rows."""
+        chain = [int(row)]
+        cur = int(self.tied_next[int(row)])
+        while cur >= 0:
+            chain.append(cur)
+            cur = int(self.tied_next[cur])
+        return chain
+
+    @torch.no_grad()
+    def admit(self, row, inp, weight):
+        """Insert or update a non-negative entry; allocate a tied extension if full."""
+        cur = int(row)
+        inp = int(inp)
+        val = max(0.0, float(weight))
+        while True:
+            row_mask = self.mask[cur]
+            row_idx = self.indices[cur]
+            existing = (row_mask & (row_idx == inp)).nonzero(as_tuple=False).flatten()
+            if len(existing):
+                slot = int(existing[0])
+                self.raw_values.data[cur, slot] = val
+                return cur, slot
+            free = (~row_mask).nonzero(as_tuple=False).flatten()
+            if len(free):
+                slot = int(free[0])
+                self.indices[cur, slot] = inp
+                self.mask[cur, slot] = True
+                self.raw_values.data[cur, slot] = val
+                return cur, slot
+            nxt = int(self.tied_next[cur])
+            if nxt >= 0:
+                cur = nxt
+                continue
+            if self.active_out >= self.max_out:
+                raise RuntimeError("SparsePositiveSVDLayer tied extension capacity exhausted")
+            ext = self.active_out
+            self.active_out += 1
+            self._active_out_buf.fill_(self.active_out)
+            self.tied_next[cur] = ext
+            self.indices[ext, 0] = inp
+            self.mask[ext, 0] = True
+            self.raw_values.data[ext, 0] = val
+            return ext, 0
+
+    @torch.no_grad()
+    def forget_zeroed(self, *, min_weight=2.0 ** -10):
+        """Remove entries below ``min_weight`` and compact each row's slots."""
+        removed = 0
+        w = self.weights().detach()
+        for r in range(self.active_out):
+            kept = []
+            for k in range(self.max_k):
+                if self.mask[r, k]:
+                    if float(w[r, k]) < min_weight:
+                        removed += 1
+                    else:
+                        kept.append((int(self.indices[r, k]), float(self.raw_values.data[r, k])))
+            self.mask[r].zero_()
+            self.indices[r].fill_(-1)
+            self.raw_values.data[r].zero_()
+            for k, (inp, val) in enumerate(kept):
+                self.indices[r, k] = inp
+                self.mask[r, k] = True
+                self.raw_values.data[r, k] = val
+        return removed
+
+    @torch.no_grad()
+    def promote_candidates(self, target_rows, *, optimizer=None, top_k=4,
+                           min_concentration=0.5, min_weight=2.0 ** -3):
+        """Promote positive concentrated candidates into sparse rows and reset only those candidate slots."""
+        if not self.n_candidates or self.candidate_weight is None:
+            return []
+        targets = iter(target_rows)
+        promoted = []
+        scale = (2.0 ** -2) / math.sqrt(max(1, self.nInput))
+        k = min(int(top_k), self.nInput)
+        for c in range(self.n_candidates):
+            w = self.candidate_weight.detach()[c]
+            pos = w.clamp_min(0.0)
+            total = float(w.abs().sum())
+            if total <= 0.0:
+                continue
+            top_vals, top_idx = torch.topk(pos, k)
+            if float(top_vals[0]) < min_weight:
+                continue
+            if float(top_vals.sum()) / max(total, self.EPS) < min_concentration:
+                continue
+            try:
+                row = int(next(targets))
+            except StopIteration:
+                break
+            added = []
+            for inp, mag in zip(top_idx.tolist(), top_vals.tolist()):
+                if mag < min_weight:
+                    continue
+                val = float(w[inp])
+                if val < min_weight:
+                    continue
+                dest_row, slot = self.admit(row, inp, val)
+                added.append((dest_row, slot, inp, val))
+            if added:
+                promoted.append((c, row, added))
+                fresh = torch.randn(self.nInput, device=w.device, dtype=w.dtype) * scale
+                self.candidate_weight.data[c].copy_(fresh)
+                self._candidate_activity[c] = 0.0
+                if optimizer is not None and self.candidate_weight in optimizer.state:
+                    st = optimizer.state[self.candidate_weight]
+                    for buf_key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq", "momentum_buffer"):
+                        if buf_key in st and torch.is_tensor(st[buf_key]):
+                            st[buf_key][c].zero_()
+        return promoted
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        if self.n_candidates and self.candidate_weight is not None and prefix + "candidate_weight" not in state_dict:
+            state_dict = dict(state_dict)
+            state_dict[prefix + "candidate_weight"] = self.candidate_weight.detach().clone()
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
+        self.active_out = int(self._active_out_buf.item())
+        self._svd_active = bool(self._svd_active_buf.item())
 class ErgodicLayer(Layer):
     """Layer base class that adapts its explore/exploit balance over training.
 
@@ -6213,7 +6548,9 @@ class SparseLDULayer(Layer):
         shape = (-1,) + (1,) * (y.ndim - 1)
         z = unit_solve(y, source, target, upper, self.longest_chain)
         d = d.reshape(shape)
-        z = torch.where(d != 0, z / torch.where(d != 0, d, 1.), 0.)
+        d_floor = 2.0 ** -12 if d.dtype != torch.float16 else 2.0 ** -3
+        live = d.abs() > d_floor
+        z = torch.where(live, z / torch.where(live, d, 1.), 0.)
         return unit_solve(z, source, target, lower, self.longest_chain_lower)
 
     #: Whether a record outside the module tree (the structural sidecar)
@@ -6439,34 +6776,6 @@ class SparsePiLDU(SparseLDULayer):
         return slots_in_held, back.index_select(0, held_slots)
 
 
-#: The concept stores whose wiring is selected again every ``wiringPeriod``
-#: optimizer steps (:func:`_select_after_step`).
-_WIRED = None
-_WIRING_HOOK = []
-
-
-def _register_wiring(store):
-    global _WIRED
-    import weakref
-    if _WIRED is None:
-        _WIRED = weakref.WeakSet()
-    _WIRED.add(store)
-    if not _WIRING_HOOK:
-        from torch.optim.optimizer import register_optimizer_step_post_hook
-        _WIRING_HOOK.append(register_optimizer_step_post_hook(_select_after_step))
-
-
-def _select_after_step(optimizer, args, kwargs):
-    """After a step: each concept store whose wiring positions ``optimizer``
-    holds counts it toward its period (:meth:`ConceptStore.step_wiring`)."""
-    if not _WIRED:
-        return
-    held = {id(p) for group in optimizer.param_groups for p in group['params']}
-    for store in list(_WIRED):
-        if id(store.wiring.symbols) in held:
-            store.step_wiring(optimizer)
-
-
 class SelectedSigma(Layer):
     r"""A Sigma as an LDU: ``W = L D U`` in :class:`InvertibleLinearLayer`'s
     row-vector form, ``s @ L @ D @ U``, full on the symbols each concept (an
@@ -6579,13 +6888,12 @@ class SelectedSigma(Layer):
     REFUSED = ('the Sigma of this checkpoint is not an LDU of weights at or above zero over selected values and '
                'not-values with the symbol each slot holds: teach the model again')
 
-    def __init__(self, nInput, nOutput, inputs, *, nonlinear=True, symbols=None, pivotless=False):
+    def __init__(self, nInput, nOutput, inputs, *, nonlinear=True, symbols=None):
         super().__init__(int(nInput), int(nOutput))
         K = int(inputs)
         if self.nInput < 1 or self.nOutput < 1 or K < 1:
             raise ValueError('a Sigma needs room for inputs, outputs and the inputs each output reads')
         self.K = K
-        self.pivotless = bool(pivotless)
         self.nSymbols = self.nInput if symbols is None else int(symbols)
         self.floating = symbols is not None
         # The space's ``nonlinear``: the tanh of the sum and its chart on the
@@ -6602,10 +6910,6 @@ class SelectedSigma(Layer):
         # to move in either direction from the classical value, -W.
         self.contrary = nn.Parameter(torch.zeros(E, 2))
         bound_weights(self.contrary, 0.)
-        # For each input pole, evidence common to both output piles.
-        # Together with two signed differences this spans four routes.
-        self.common = nn.Parameter(torch.zeros(E, 2))
-        bound_weights(self.common, 0., 1.)
         import weakref
         bound_weights(self.value, functools.partial(SelectedSigma._held_floor, weakref.ref(self)))
         # Whether each place reads a not-value, flat (from the table).
@@ -6642,7 +6946,108 @@ class SelectedSigma(Layer):
         self._pile_unique_symbols = None
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
+        self._stated_enabled = False
+        self._hold_pivots = False
+        self._draw_negated = False
+        self.reading = False
+        self.statement_drops = 0
+        self._pending_rows = set()
+        self._pending_drops = []
         self._place()
+
+    # --- stated-input admission (order zero) --------------------------------
+
+    def enable_stated(self, *, hold_pivots: bool = False, draw_negated: bool = False):
+        """Enable direct stated-input admission without wiring or nearest-neighbor selection."""
+        self._hold_pivots = bool(hold_pivots)
+        self._draw_negated = bool(draw_negated)
+        if self._stated_enabled:
+            return self
+        self.register_buffer(
+            'stated',
+            torch.full((self.nOutput, self.K), -1, dtype=torch.long, device=self.table.device),
+        )
+        self._stated_enabled = True
+        self.reading = False
+        self.statement_drops = 0
+        self._pending_rows = set()
+        self._pending_drops = []
+        return self
+
+    @torch.no_grad()
+    def state_input(self, row, inp, optimizer=None, *, own=False) -> bool:
+        """Admit ``inp`` into ``row``'s stated list (first when ``own=True``) and write it."""
+        if not self._stated_enabled:
+            self.enable_stated()
+        row, inp = int(row), int(inp)
+        stated_cpu = self._cpu_buf('stated').clone()
+        held = stated_cpu[row].tolist()
+        if inp in held:
+            return True
+        if -1 not in held:
+            self.statement_drops += 1
+            return False
+        held.remove(-1)
+        live = [s for s in held if s >= 0]
+        order = [inp, *live] if own else [*live, inp]
+        held = order + [-1] * (self.K - len(order))
+        new_row = torch.tensor(held, dtype=torch.long)
+        stated_cpu[row] = new_row
+        self.stated[row] = new_row.to(self.stated.device)
+        self._record_cpu_buf('stated', stated_cpu)
+        self.select_stated([row], optimizer)
+        return True
+
+    @torch.no_grad()
+    def drop_input(self, row, inp) -> int:
+        """Remove ``inp`` from ``row``'s stated inputs and zero its Sigma read."""
+        if not self._stated_enabled:
+            return 0
+        row, inp = int(row), int(inp)
+        stated_cpu = self._cpu_buf('stated').clone()
+        stated_cpu[row][stated_cpu[row] == inp] = -1
+        held = self.stated[row]
+        held[held == inp] = -1
+        self._record_cpu_buf('stated', stated_cpu)
+        if self.reading:
+            self._pending_drops.append((row, inp))
+            return 0
+        return self.remove(row, inp)
+
+    @torch.no_grad()
+    def select_stated(self, rows=None, optimizer=None) -> None:
+        """Write each row's stated inputs alone (no unstated nearest-neighbor selection)."""
+        if not self._stated_enabled:
+            return
+        stated_cpu = self._cpu_buf('stated')
+        if self.reading:
+            target = (stated_cpu >= 0).any(1).nonzero().flatten().tolist() if rows is None else (int(r) for r in rows)
+            self._pending_rows.update(target)
+            return
+        if rows is None:
+            rows = (stated_cpu >= 0).any(1).nonzero().flatten().tolist()
+        rows = sorted({int(r) for r in rows if 0 <= int(r) < self.nOutput and int(r) not in self.frozen_rows})
+        if not rows:
+            return
+        for lo in range(0, len(rows), self.CHUNK):
+            mine = rows[lo:lo + self.CHUNK]
+            table = stated_cpu.index_select(0, torch.tensor(mine, dtype=torch.long))
+            self.release_zeros(mine)
+            self.select(mine, self.draw_sides(mine, table), optimizer)
+
+    @torch.no_grad()
+    def admit_pending(self, optimizer=None) -> None:
+        """Close sentence reading and apply deferred drops and stated admissions."""
+        if not self._stated_enabled:
+            self.reading = False
+            return
+        self.reading = False
+        drops, self._pending_drops = self._pending_drops, []
+        for row, inp in drops:
+            self.remove(row, inp)
+        rows, self._pending_rows = self._pending_rows, set()
+        if rows:
+            self.select_stated(rows, optimizer)
 
     # --- starts, factors and the slots ----------------------------------------
 
@@ -6669,8 +7074,6 @@ class SelectedSigma(Layer):
         v = weight_read(self.value, self.floor() if CLAMPS['weights'] == 'forward' else 0.)
         if unsigned:
             return v
-        if self.pivotless:
-            v = torch.where(self.place_negated, v, v - weight_read(self.common[:, 0], 0., 1.))
         return v * self.negation.factor(self.place_negated, v)
 
     def symbol_list(self):
@@ -6756,7 +7159,8 @@ class SelectedSigma(Layer):
                                                    torch.where(twin, self.TWIN, self.NONE))))
         kind = torch.where(live, kind, self.NONE)
         place_kind = kind.reshape(-1)
-        # Whether any place is a TWIN, kept on the host for the reads.
+        # Whether any place is a TWIN or held slot, kept on the host for fullgraph reads/reverse.
+        self._any_held = bool(mine.any())
         self._twins = bool((kind == self.TWIN).any())
         place_source = torch.where(kind == self.NONE, 0, source).reshape(-1)
         place_target = torch.where(kind == self.NONE, 0, target).reshape(-1)
@@ -6797,7 +7201,7 @@ class SelectedSigma(Layer):
         self._pile_unique_symbols = None
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
-        if self.pivotless or not self.negation.scale:
+        if (getattr(self, '_stated_enabled', False) and not getattr(self, '_hold_pivots', True)) or not self.negation.scale:
             self._pile_layout()
         self._changed()
 
@@ -6940,7 +7344,7 @@ class SelectedSigma(Layer):
         self._pile_unique_symbols = None
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
-        if self.pivotless or not self.negation.scale:
+        if (getattr(self, '_stated_enabled', False) and not getattr(self, '_hold_pivots', True)) or not self.negation.scale:
             self._pile_layout()
         self._changed()
         return result
@@ -7263,7 +7667,7 @@ class SelectedSigma(Layer):
         """Each of ``rows`` (sparse) holds its first symbol where it held
         another or none, and no other slot holds it; a row whose first
         symbol changed lets the one it held go."""
-        if self.pivotless:
+        if getattr(self, '_stated_enabled', False) and not getattr(self, '_hold_pivots', True):
             return
         rows_cpu = torch.as_tensor(rows, dtype=torch.long, device='cpu').reshape(-1)
         table_cpu = self._cpu_buf('table')
@@ -7325,7 +7729,7 @@ class SelectedSigma(Layer):
         device = self.table.device
         rows = torch.as_tensor(rows, dtype=torch.long, device=device).reshape(-1)
         table = torch.as_tensor(table, dtype=torch.long, device=device).reshape(len(rows), self.K)
-        if self.pivotless:
+        if getattr(self, '_stated_enabled', False) and not getattr(self, '_draw_negated', True):
             return table
         old = self.table.index_select(0, rows)
         symbol = torch.where(table >= 0, table % self.nSymbols, -2)
@@ -7397,7 +7801,7 @@ class SelectedSigma(Layer):
         places = (rows[:, None] * self.K + torch.arange(self.K, device=device)[None]).reshape(-1)
         at = places[(self.table.view(-1)[places] >= 0) & (self.value.detach().to(device)[places] <= 0)
                     & (self.contrary_adjustment().detach()[places] == 0)
-                    & ~self.common.detach()[places].ne(0).any(-1) & (places % self.K > 0)]
+                    & (places % self.K > 0)]
         if not len(at):
             return 0
         at_cpu = at.detach().to('cpu')
@@ -7438,7 +7842,6 @@ class SelectedSigma(Layer):
         """Every list emptied and every slot let go."""
         self.table.fill_(-1)
         self.contrary.zero_()
-        self.common.zero_()
         self.value.data.zero_()
         self.held.fill_(-1)
         self._record_cpu_buf('table', torch.full_like(self.table, -1, device='cpu'))
@@ -7451,7 +7854,7 @@ class SelectedSigma(Layer):
         begins empty where ``source[k]`` is ``-1``; so does the gradient. A
         state not kept by place (L-BFGS's history over every parameter)
         starts again."""
-        for parameter in (self.value, self.contrary, self.common):
+        for parameter in (self.value, self.contrary):
             state = optimizer.state.get(parameter, {}) if optimizer is not None else {}
             tensors = [t for t in state.values() if torch.is_tensor(t) and t.shape == parameter.shape]
             if parameter.grad is not None:
@@ -7474,22 +7877,29 @@ class SelectedSigma(Layer):
         if self._sidecar_owned:
             # Restored by the concept store's record (:meth:`ConceptStore.load_orders_state`).
             return
+        if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
+            raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         if (prefix + 'count' in state_dict or prefix + 'entry_input' in state_dict or prefix + 'weight' in state_dict
                 or prefix + 'held' not in state_dict):
             raise ValueError(self.REFUSED)
-        state_dict.setdefault(prefix + 'common', torch.zeros_like(self.common))
+        if prefix + 'common' in state_dict:
+            if bool((state_dict[prefix + 'common'] != 0).any()):
+                raise ValueError('this checkpoint contains retired SelectedSigma.common evidence and predates item 1.35')
+            state_dict = dict(state_dict)
+            state_dict.pop(prefix + 'common')
         state_dict.setdefault(prefix + 'contrary', torch.zeros_like(self.contrary))
         if bool((state_dict[prefix + 'contrary'] < 0).any()) or bool((state_dict.get(prefix + 'value', torch.zeros(())) < 0).any()):
             raise ValueError(self.REFUSED)
-        if self.pivotless and bool((state_dict[prefix + 'held'] >= 0).any()):
-            # Keep an older factored checkpoint's pivots and its learned map.
-            self.pivotless = False
+        if getattr(self, '_stated_enabled', False) and prefix + 'stated' not in state_dict:
+            state_dict = dict(state_dict)
+            state_dict[prefix + 'stated'] = self.stated.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
+        self.__dict__.get('_cpu_buf_cache', {}).pop('stated', None)
         self._place()
 
     @torch.no_grad()
-    def load_lists(self, table, value, held, contrary=None, common=None):
+    def load_lists(self, table, value, held, contrary=None):
         """The lists, the numbers and the symbol each slot holds, as
         :meth:`ConceptStore.orders_state` keeps them."""
         for target, saved in ((self.table, table), (self.value, value), (self.held, held)):
@@ -7497,7 +7907,6 @@ class SelectedSigma(Layer):
                 raise ValueError('the concept store was saved at another construction')
         if bool((value < 0).any()):
             raise ValueError(self.REFUSED)
-        self.common.copy_(torch.zeros_like(self.common) if common is None else common)
         self.contrary.copy_(torch.zeros_like(self.contrary) if contrary is None else contrary)
         self.table.copy_(table.to(self.table))
         self.value.copy_(value.to(self.value))
@@ -7516,8 +7925,6 @@ class SelectedSigma(Layer):
                  if CLAMPS['weights'] == 'forward' else 0.)
         v = weight_read(value, floor)
         negated = self.place_negated.index_select(0, places)
-        if self.pivotless:
-            v = torch.where(negated, v, v - weight_read(self.common[:, 0].index_select(0, places), 0., 1.))
         v = v * self.negation.factor(negated, v)
         return v if dtype is None else v.to(dtype)
 
@@ -7917,8 +8324,6 @@ class SelectedSigma(Layer):
         v = weight_read(val, fl)
         if unsigned:
             return v
-        if self.pivotless:
-            v = v - weight_read(self.common[:, 0].index_select(0, ap), 0., 1.)
         return v * self.negation.factor(layout['place_neg_act'], v)
 
     def _compact_slot_d(self, v_act, layout):
@@ -8046,17 +8451,7 @@ class SelectedSigma(Layer):
         return lane_coefficients(positive, adjustment)
 
     def _pile_routes(self):
-        direct, _, _, _, pairs, group, *_ = self._pile_layout()
-        overlap = weight_read(self.common, 0., 1.)
-        if self.pivotless:
-            # At order zero the two parameters are the presence-to-for
-            # and presence-to-against weights. Their minimum is evidence
-            # shared by both piles, and their difference is the signed read.
-            shared = torch.where(self.place_negated, overlap[:, 0],
-                                 torch.minimum(weight_read(self.value, 0.), overlap[:, 0]))
-            overlap = torch.stack((shared, overlap[:, 1]), -1)
-        joined = overlap.new_zeros(len(pairs), 2).index_add(0, group[:len(direct)], overlap[direct])
-        return signed_lanes(self._pile_coefficients()) + joined[..., None]
+        return signed_lanes(self._pile_coefficients())
 
     def _pile_sums(self, symbols, slots, unique):
         """Read both piles at each requested output slot."""
@@ -8090,7 +8485,8 @@ class SelectedSigma(Layer):
         weights = routes.new_zeros(n_edges, 2, 2).index_add(0, edge, routes)
         norm = sums.new_zeros(self.nOutput, 2).index_add(0, row, weights.square().sum(1))
         dense = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)
-        normalized = dense.reshape(self.nOutput, -1, 2) / torch.where(norm > 0, norm, 1.)[:, None]
+        norm_floor = 2.0 ** -24 if sums.dtype != torch.float16 else 2.0 ** -6
+        normalized = dense.reshape(self.nOutput, -1, 2) / torch.where(norm > norm_floor, norm, 1.)[:, None]
         demand = torch.einsum('ebo,eio->ebi', normalized[row], weights)
         result = demand.new_zeros(len(cols), *demand.shape[1:]).index_add(0, compact, demand)
         return cols, result.reshape(len(cols), *sums.shape[1:])
@@ -8126,7 +8522,8 @@ class SelectedSigma(Layer):
             target = target.index_add(0, rows, -torch.where(held, contribution, 0.))
             routes = torch.where(held, 0., routes)
         norms = sums.new_zeros(self.nOutput, 1, routes.shape[-1]).index_add(0, rows, routes.square())
-        normalized = target / torch.where(norms > 0, norms, 1.)
+        norm_floor = 2.0 ** -24 if sums.dtype != torch.float16 else 2.0 ** -6
+        normalized = target / torch.where(norms > norm_floor, norms, 1.)
         sent = (normalized[rows] * routes).sum(-1)
         recovered = sums.new_zeros(len(symbols), sent.shape[1]).index_add(0, at, sent)
         pos = torch.searchsorted(symbols, asked).clamp_max(len(symbols) - 1)
@@ -8209,7 +8606,9 @@ class SelectedSigma(Layer):
         z = unit_solve(a, source.index_select(0, upper) - nS, target.index_select(0, upper) - nS,
                        factors(upper), self.depth_upper)
         d = self._concept_d(torch.arange(self.nOutput, device=device), factors)[:, None]
-        z = torch.where(d != 0, z / torch.where(d != 0, d, 1.), 0.)
+        d_floor = 2.0 ** -12 if d.dtype != torch.float16 else 2.0 ** -3
+        live_d = d.abs() > d_floor
+        z = torch.where(live_d, z / torch.where(live_d, d, 1.), 0.)
         if self.depth_lower:
             lower = self.lower_places.to(device)
             z = unit_solve(z, source.index_select(0, lower) - nS, target.index_select(0, lower) - nS,
@@ -8364,7 +8763,9 @@ class SelectedSigma(Layer):
         z = (unit_solve(y, layout['upper_src'], layout['upper_tgt'], v.index_select(0, upper_pos), self.depth_upper)
              if self.depth_upper and upper_pos.shape[0] else y)
         d = self._compact_slot_d(v, layout)[:, None]
-        z = torch.where(d != 0, z / torch.where(d != 0, d, 1.), 0.)
+        d_floor = 2.0 ** -12 if d.dtype != torch.float16 else 2.0 ** -3
+        live_d = d.abs() > d_floor
+        z = torch.where(live_d, z / torch.where(live_d, d, 1.), 0.)
         lower_pos = layout['lower_pos']
         if self.depth_lower and lower_pos.shape[0]:
             z = unit_solve(z, layout['lower_src'], layout['lower_tgt'], v.index_select(0, lower_pos), self.depth_lower)
@@ -8422,7 +8823,7 @@ class SelectedSigma(Layer):
         [Q])``: inputs whose values are given, each once (order zero's
         inputs one step back): what they add on the way up is taken out of
         each sum before the solves, and they are not reconstructed."""
-        if self.pivotless and not self.floating:
+        if not self.floating and not self._any_held:
             return self.back_presence(a[..., None], inputs, known, measured=True)
         device = a.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
@@ -8442,470 +8843,6 @@ class SelectedSigma(Layer):
         hit = (inputs >= 0) & (pos < u) & (uniq_owners.index_select(0, pos.clamp(max=u - 1)) == inputs)
         out = own_pad.index_select(0, torch.where(hit, pos, u))
         return out.reshape(inputs.shape[0], *a.shape[1:])
-
-
-class WiringSpace(Layer):
-    r"""The positions by which each concept's Sigma selects the floating
-    symbols it reads (:class:`WiringSelector`): ``wiringDim`` numbers for
-    each floating symbol and for each concept row, learned parameters moved
-    by the model's optimizer, so that their horizon is its learning rate.
-    A concept's position serves it as a reader and as an owner: a column
-    whose value is a concept's (its pass-through symbol, or the concept one
-    step back) stands at that concept's position. One space for every
-    order: a Sigma reads the symbols of every lower order.
-
-    Its loss (:meth:`loss`) is skip-gram with negative sampling (Mikolov et
-    al. 2013), the score of a pair the negative of its squared distance. A
-    floating symbol and a concept read together are a positive pair in
-    proportion to the product of the sizes of their values in the read
-    (:meth:`observe`); each positive is given ``negatives`` floating
-    symbols drawn at random as negative pairs. A stated pair is a positive
-    of weight one at every step. The loss moves only the positions.
-
-    To be removed (Alec, 2026-12-07): members are to be admitted by a
-    trust-weighted consolidation pass over LTM after the sentence, with no
-    wiring space (``doc/Architecture.md``, "Decided in direction: members
-    are admitted by consolidation").
-    """
-
-    #: The reads kept for the next loss, the latest.
-    READS = 1 << 6
-    #: The symbols of each stream of a read kept as positives: those of the
-    #: largest values.
-    READ_SYMBOLS = 1 << 6
-
-    _sidecar_owned = False
-
-    def __init__(self, symbols, concepts, dim, negatives):
-        super().__init__(int(symbols), int(concepts))
-        self.dim, self.negatives = int(dim), int(negatives)
-        if self.dim < 1 or self.negatives < 0:
-            raise ValueError('the wiring space needs a dimension and a count of negatives')
-        self.symbols = nn.Parameter(Layer.random_start((self.nInput, self.dim), scale=1.))
-        self.concepts = nn.Parameter(Layer.random_start((self.nOutput, self.dim), scale=1.))
-        self._reads = []
-        self._pending_reads = []
-
-    def _save_to_state_dict(self, destination, prefix, keep_vars):
-        if not self._sidecar_owned:
-            super()._save_to_state_dict(destination, prefix, keep_vars)
-
-    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        if not self._sidecar_owned:
-            super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
-
-    def distance(self, concepts, symbols):
-        """The squared distance of each concept ``concepts[k]`` from symbol
-        ``symbols[k]``."""
-        return (self.symbols.index_select(0, symbols) - self.concepts.index_select(0, concepts)).square().sum(-1)
-
-    @torch.no_grad()
-    def observe(self, concepts, symbols, weights):
-        """A read's positive pairs: concept rows ``[N]``, floating symbols
-        ``[N]``, the weight of each ``[N]``; kept for the next loss."""
-        self._reads.append((concepts.detach(), symbols.detach(), weights.detach().float()))
-        del self._reads[:-self.READS]
-
-    @torch.no_grad()
-    def observe_deferred(self, concepts, symbols, weights, sizes):
-        """Stage a sentence-read observation without host synchronization."""
-        if not concepts.numel():
-            return
-        pending = self.__dict__.setdefault('_pending_reads', [])
-        pending.append((concepts.detach(), symbols.detach(), weights.detach().float(), sizes.detach().amax()))
-        del pending[:-self.READS * 4]
-
-    @torch.no_grad()
-    def flush_pending_reads(self):
-        pending = self.__dict__.get('_pending_reads')
-        if not pending:
-            return
-        items = list(pending)
-        pending.clear()
-        flags = (torch.stack([item[3] for item in items]) > 0).tolist()
-        for (concepts, symbols, weights, _), active in zip(items, flags, strict=True):
-            if active:
-                self.observe(concepts, symbols, weights)
-
-    def _pairs(self, concepts, symbols, weights):
-        """Each positive pair's ``softplus(d^2)`` (``-log sigma(-d^2)``) and
-        its negatives' ``softplus(-d^2)``, weighed by the pair's weight, over
-        the sum of the weights."""
-        concepts = concepts.to(self.concepts.device)
-        symbols = symbols.to(self.symbols.device)
-        weights = weights.to(self.symbols)
-        here = self.concepts.index_select(0, concepts)
-        cost = F.softplus((self.symbols.index_select(0, symbols) - here).square().sum(-1))
-        if self.negatives:
-            drawn = torch.randint(0, self.nInput, (len(concepts), self.negatives), device=symbols.device)
-            away = (self.symbols.index_select(0, drawn.reshape(-1)).reshape(*drawn.shape, self.dim)
-                    - here[:, None]).square().sum(-1)
-            cost = cost + F.softplus(-away).sum(-1)
-        return (weights * cost).sum() / weights.sum().clamp_min(torch.finfo(weights.dtype).tiny)
-
-    def loss(self, stated=None):
-        """The wiring's loss over the reads kept since the last loss (which
-        it empties) and the stated pairs ``stated`` (``(concepts [M],
-        symbols [M])``); ``None`` where there is neither."""
-        self.flush_pending_reads()
-        reads, self._reads = self._reads, []
-        terms = []
-        if reads:
-            terms.append(self._pairs(*(torch.cat(parts) for parts in zip(*reads))))
-        if stated is not None and len(stated[0]):
-            terms.append(self._pairs(stated[0], stated[1], torch.ones(len(stated[0]), device=self.symbols.device)))
-        return sum(terms) if terms else None
-
-
-class WiringSelector:
-    """The algorithms that compute each concept's list of floating symbols
-    from the wiring space (:meth:`select`, by the method named by
-    ``sigmaSelector``: :meth:`nearest`) and that set each floating symbol's
-    owner (:meth:`assign_stated` for a stated relation, :meth:`assign`
-    at the end of each wiring period). Another algorithm is a method of
-    its own, named there."""
-
-    #: Rows whose distances are found at once.
-    CHUNK = 1 << 10
-
-    #: The algorithms of :meth:`select` that ``sigmaSelector`` may name.
-    SELECTORS = ('nearest',)
-
-    def __init__(self, name):
-        self.name = str(name)
-        if self.name not in self.SELECTORS:
-            raise ValueError(f'no wiring selector is named {name!r}')
-        self._method = getattr(self, self.name)
-
-    def select(self, concepts, symbols, row_orders, symbol_orders, stated, K):
-        """The list ``[N, K]`` of each concept's floating symbols (``-1``:
-        none) from the concepts' positions ``[N, D]`` of orders
-        ``row_orders`` ``[N]``, the symbols' positions ``[S, D]`` whose
-        owners are of orders ``symbol_orders`` ``[S]`` (``-1``: never
-        selected), and each concept's stated symbols ``stated`` ``[N, K]``
-        (``-1``: none)."""
-        return self._method(concepts, symbols, row_orders, symbol_orders, stated, int(K))
-
-    @torch.no_grad()
-    def nearest(self, concepts, symbols, row_orders, symbol_orders, stated, K):
-        """The stated symbols first, then the nearest symbols (by squared
-        distance) whose owners are of the order just below the concept's, by
-        brute force in chunks of concepts."""
-        device = concepts.device
-        N, S = concepts.shape[0], symbols.shape[0]
-        result = torch.full((N, K), -1, dtype=torch.long, device=device)
-        if not N:
-            return result
-        stated = stated.to(device)
-        stated = stated.gather(1, (stated < 0).to(torch.int8).argsort(dim=1, stable=True))
-        count = (stated >= 0).sum(1, keepdim=True)
-        places = torch.arange(K, device=device)[None]
-        symbol_orders_cpu = symbol_orders.detach() if symbol_orders.device.type == 'cpu' else symbol_orders.detach().to('cpu')
-        row_orders = row_orders.to(device)
-        active_sym_cpu = (symbol_orders_cpu >= 0).nonzero().flatten()
-        M = int(active_sym_cpu.numel())
-        k = min(K, M)
-        if k:
-            active_sym = active_sym_cpu.to(device)
-            active_symbols = symbols.index_select(0, active_sym)
-            active_orders = symbol_orders_cpu.index_select(0, active_sym_cpu).to(device)
-            chunk = max(1, min(self.CHUNK, (1 << 22) // max(1, M)))
-        else:
-            active_sym = active_symbols = active_orders = None
-            chunk = self.CHUNK
-        for lo in range(0, N, chunk):
-            hi = min(N, lo + chunk)
-            held = stated[lo:hi]
-            near = torch.full((hi - lo, K), -1, dtype=torch.long, device=device)
-            if k:
-                d = torch.cdist(concepts[lo:hi], active_symbols).square()
-                allowed = active_orders[None] == row_orders[lo:hi, None] - 1
-                taken = torch.zeros(hi - lo, S + 1, dtype=torch.bool, device=device).scatter_(
-                    1, torch.where(held >= 0, held, S), True).index_select(1, active_sym)
-                d = torch.where(allowed & ~taken, d, torch.full_like(d, float('inf')))
-                found, at = d.topk(k, dim=1, largest=False)
-                near[:, :k] = torch.where(torch.isfinite(found), active_sym[at], -1)
-            c = count[lo:hi]
-            result[lo:hi] = torch.where(places < c, held, near.gather(1, (places - c).clamp(0, K - 1)))
-        return result
-
-    @torch.no_grad()
-    def candidates(self, symbols, owners, K):
-        """Each floating symbol's ``K`` candidate owners ``[S, K]`` (``-1``:
-        none): the owners nearest its position, from the symbols' positions
-        ``[S, D]`` and the owners' ``[O, D]`` (a row of ``nan``: no position,
-        never a candidate). Owner ``j`` is the ``j``-th of ``owners``."""
-        S = symbols.shape[0]
-        result = torch.full((S, K), -1, dtype=torch.long, device=symbols.device)
-        placed = ~torch.isnan(owners).any(-1)
-        placed_idx = placed.nonzero().flatten()
-        k = min(K, int(placed_idx.numel()))
-        if not k:
-            return result
-        active_owners = owners.index_select(0, placed_idx)
-        chunk = max(1, (1 << 22) // max(1, int(placed_idx.numel())))
-        for lo in range(0, S, chunk):
-            hi = min(S, lo + chunk)
-            d = torch.cdist(symbols[lo:hi], active_owners).square()
-            found, at = d.topk(k, dim=1, largest=False)
-            result[lo:hi, :k] = torch.where(torch.isfinite(found), placed_idx[at], -1)
-        return result
-
-    @torch.no_grad()
-    def assign_stated(self, owners, pinned, owner):
-        """The owner-assignment of a stated relation: a floating symbol that
-        points at nothing is pointed at ``owner`` and pinned (no later step
-        reassigns it); returns its index. Where every unpinned symbol
-        points at something, the unpinned symbol of lowest index is taken
-        from its owner. ``None`` where every symbol is pinned."""
-        free = ((owners < 0) & ~pinned).nonzero().flatten()
-        if not len(free):
-            free = (~pinned).nonzero().flatten()
-        if not len(free):
-            return None
-        symbol = int(free[0])
-        owners[symbol] = int(owner)
-        pinned[symbol] = True
-        return symbol
-
-    @torch.no_grad()
-    def assign(self, owners, pinned, candidates, evidence, distance):
-        """The owner-assignment of a wiring period (the E step): each
-        unpinned floating symbol with evidence takes the candidate owner of
-        the greatest evidence (its activation times the activation of the
-        concepts that read the symbol, summed over the period's reads) times
-        ``1 / (1 + d^2)``, ``distance`` ``[S, K]`` the squared distance of
-        the symbol from each candidate; a symbol with no evidence, or a
-        pinned one, keeps its owner. Writes ``owners`` in place and returns
-        the symbols whose owner changed ``[S]``."""
-        score = torch.where(candidates >= 0, evidence / (1. + distance), torch.full_like(evidence, -1.))
-        best, at = score.max(1)
-        chosen = candidates.gather(1, at[:, None])[:, 0]
-        moved = (best > 0) & ~pinned & (chosen >= 0) & (chosen != owners)
-        owners.copy_(torch.where(moved, chosen, owners))
-        return moved
-
-
-class OrderZeroWiring(nn.Module):
-    """The wiring of order zero: which inputs each concept of order zero
-    reads, ``sigmaInputs`` at most, chosen through a :class:`WiringSpace` as
-    the orders above choose theirs (:meth:`ConceptStore.select`). The inputs
-    are the basic percepts' rows and, with the unit delay, each row one step
-    back; each is its own symbol, so there are no owners to assign. A
-    concept's own basic percept (the one that brought it) is stated, first
-    in its list, and is its slot's diagonal; the rest of its list is the
-    admitted inputs nearest it in the wiring space, after the inputs a
-    statement gave it (:meth:`state`). The positions are
-    learned by the wiring's loss over the reads (:meth:`_observe`), and
-    every ``wiringPeriod`` optimizer steps that move them every list is
-    selected again: an input that leaves a list and is not replaced holds
-    nothing there, its weight at zero (:meth:`SelectedSigma.select`)."""
-
-    #: Rows whose lists are selected at once.
-    CHUNK = 1 << 12
-
-    def __init__(self, sigma, admitted, rows):
-        super().__init__()
-        # The Sigma is its owner's module, not this one's.
-        object.__setattr__(self, 'sigma', sigma)
-        self.K = int(sigma.K)
-        # ``admitted()``: whether each input may be read ``[nInput]``;
-        # ``rows()``: the rows that hold a concept.
-        self._admitted, self._rows = admitted, rows
-        self.wiring = WiringSpace(sigma.nInput, sigma.nOutput, int(TheXMLConfig.get('architecture.wiringDim')),
-                                  int(TheXMLConfig.get('architecture.wiringNegatives')))
-        self.selector = WiringSelector(str(TheXMLConfig.get('architecture.sigmaSelector')))
-        self.wiring_period = int(TheXMLConfig.get('architecture.wiringPeriod'))
-        self._wiring_steps = 0
-        # Each concept's stated inputs (``-1``: none): its own basic percept
-        # first, then those a statement gave it.
-        self.register_buffer('stated', torch.full((sigma.nOutput, self.K), -1, dtype=torch.long))
-        #: Statements refused: a full list of stated inputs.
-        self.statement_drops = 0
-        #: Whether a sentence's read is open: no list changes until its end
-        #: (:meth:`admit_pending`), so no concept gains or loses an input
-        #: between a read and its backward pass.
-        self.reading = False
-        self._pending_rows, self._pending_period, self._pending_drops = set(), False, []
-        sigma._observer = self._observe
-        _register_wiring(self)
-
-    def _stated(self):
-        rows, slots = (self.stated >= 0).nonzero(as_tuple=True)
-        return rows, self.stated[rows, slots]
-
-    def _cpu_buf(self, name):
-        buf = getattr(self, name)
-        cache = self.__dict__.setdefault('_cpu_buf_cache', {})
-        can_cache = not torch.compiler.is_compiling() and not buf.is_inference()
-        entry = cache.get(name)
-        if can_cache and entry is not None and entry[0] is buf and entry[1] == buf._version:
-            return entry[2]
-        cpu_t = buf.detach() if buf.device.type == 'cpu' else buf.detach().to('cpu')
-        if can_cache:
-            cache[name] = (buf, buf._version, cpu_t)
-        return cpu_t
-
-    def _record_cpu_buf(self, name, cpu_t):
-        buf = getattr(self, name)
-        if not torch.compiler.is_compiling() and not buf.is_inference():
-            self.__dict__.setdefault('_cpu_buf_cache', {})[name] = (buf, buf._version, cpu_t)
-
-    def _stated(self):
-        """The stated pairs ``(concepts [M], inputs [M])`` on the device."""
-        rows, syms = (self._cpu_buf('stated') >= 0).nonzero(as_tuple=True)
-        stated_cpu = self._cpu_buf('stated')
-        dev = self.stated.device
-        return rows.to(dev), stated_cpu[rows, syms].to(dev)
-
-    @torch.no_grad()
-    def state(self, row, input, optimizer=None, *, own=False):
-        """A stated input of concept ``row``: ``input`` among its stated
-        inputs, first where it is the concept's ``own`` (so that its slot
-        holds it as its diagonal), else after those stated before it; its
-        list is selected at once. A row states at most ``sigmaInputs``
-        inputs: past that the statement is refused and counted
-        (``statement_drops``). Returns whether it is stated."""
-        row, input = int(row), int(input)
-        stated_cpu = self._cpu_buf('stated').clone()
-        held = stated_cpu[row].tolist()
-        if input in held:
-            return True
-        if -1 not in held:
-            self.statement_drops += 1
-            return False
-        held.remove(-1)
-        live = [s for s in held if s >= 0]
-        order = [input, *live] if own else [*live, input]
-        held = order + [-1] * (self.K - len(order))
-        new_row = torch.tensor(held, dtype=torch.long)
-        stated_cpu[row] = new_row
-        self.stated[row] = new_row.to(self.stated.device)
-        self._record_cpu_buf('stated', stated_cpu)
-        self.select([row], optimizer)
-        return True
-
-    @torch.no_grad()
-    def drop(self, row, input):
-        """Concept ``row`` no longer reads ``input``: it leaves the stated
-        inputs, and its place holds nothing, its weight at zero (at the
-        sentence's end where a read is open). Returns how many places no
-        longer read it (none yet where it waits)."""
-        row, input = int(row), int(input)
-        stated_cpu = self._cpu_buf('stated').clone()
-        row_cpu = stated_cpu[row]
-        row_cpu[row_cpu == input] = -1
-        held = self.stated[row]
-        held[held == input] = -1
-        self._record_cpu_buf('stated', stated_cpu)
-        if self.reading:
-            self._pending_drops.append((row, input))
-            return 0
-        return self.sigma.remove(row, input)
-
-    @torch.no_grad()
-    def select(self, rows=None, optimizer=None):
-        """Each of ``rows``' list (where not given, every row that holds a
-        concept or states an input and is not frozen): its stated inputs,
-        then the admitted inputs nearest it (:meth:`WiringSelector.select`,
-        whose inputs are one order below the concepts). Where a sentence's
-        read is open the rows wait for its end (:meth:`admit_pending`)."""
-        sigma = self.sigma
-        if self.reading:
-            self._pending_rows.update(self._rows() if rows is None else (int(r) for r in rows))
-            return
-        stated_cpu = self._cpu_buf('stated')
-        if rows is None:
-            held = set(int(r) for r in self._rows()) | set((stated_cpu >= 0).any(1).nonzero().flatten().tolist())
-            rows = [r for r in held if r not in sigma.frozen_rows]
-        rows = sorted({int(r) for r in rows if 0 <= int(r) < sigma.nOutput})
-        if not rows:
-            return
-        symbols = self.wiring.symbols.detach()
-        concepts = self.wiring.concepts.detach()
-        admitted = self._admitted()
-        if admitted.device.type == 'cpu':
-            admitted_cpu = admitted.detach()
-        else:
-            cache = self.__dict__.get('_admitted_cpu_cache')
-            if cache is not None and cache[0] is admitted and cache[1] == admitted._version:
-                admitted_cpu = cache[2]
-            else:
-                admitted_cpu = admitted.detach().to('cpu')
-                self.__dict__['_admitted_cpu_cache'] = (admitted, admitted._version, admitted_cpu)
-        orders = torch.where(admitted_cpu, 0, -1)
-        sigma.release_zeros(rows)
-        for lo in range(0, len(rows), self.CHUNK):
-            mine = rows[lo:lo + self.CHUNK]
-            at = torch.tensor(mine, dtype=torch.long, device=symbols.device)
-            at_cpu = torch.tensor(mine, dtype=torch.long)
-            table = self.selector.select(concepts.index_select(0, at), symbols,
-                                         torch.ones(len(mine), dtype=torch.long, device=symbols.device),
-                                         orders, stated_cpu.index_select(0, at_cpu), self.K)
-            sigma.select(mine, sigma.draw_sides(mine, table), optimizer)
-
-    @torch.no_grad()
-    def step_wiring(self, optimizer=None):
-        """One optimizer step that moved the positions; every
-        ``wiringPeriod`` of them every list is selected again, at the end of
-        the sentence where a read is open."""
-        self._wiring_steps += 1
-        if self.wiring_period > 0 and self._wiring_steps % self.wiring_period == 0:
-            if self.reading:
-                self._pending_period = True
-            else:
-                self.select(optimizer=optimizer)
-
-    @torch.no_grad()
-    def admit_pending(self, optimizer=None):
-        """The sentence's end: the read is closed, and the drops and the
-        selections that waited for it are made."""
-        self.reading = False
-        drops, self._pending_drops = self._pending_drops, []
-        for row, input in drops:
-            self.sigma.remove(row, input)
-        rows, self._pending_rows = self._pending_rows, set()
-        period, self._pending_period = self._pending_period, False
-        if period:
-            self.select(optimizer=optimizer)
-        elif rows:
-            self.select(rows, optimizer)
-
-    @torch.no_grad()
-    def _observe(self, sigma, values, symbols, rows, sums):
-        """A read that keeps a gradient: each stream's concepts read, by the
-        size of their sums, paired with the admitted inputs of the largest
-        values in that stream, each pair weighed by the product of the two
-        sizes; kept for the wiring's loss."""
-        rows = torch.as_tensor(rows, dtype=torch.long, device=sums.device)
-        if rows.ndim == 1:
-            rows = rows[:, None]
-        B = rows.shape[1]
-        sizes = sums.detach().abs().reshape(*rows.shape, -1).sum(-1)                      # [R, B]
-        if callable(values):
-            inputs = values().to(sums.device)
-        else:
-            inputs = values.detach().abs().reshape(sigma.nInput, B, -1).sum(-1)           # [nInput, B]
-        inputs = torch.where(self._admitted().to(inputs.device)[:, None], inputs, 0.)
-        live = (rows >= 0) & (rows < sigma.nOutput)
-        sizes = torch.where(live, sizes, 0.)
-        R = rows.shape[0]
-        M = min(self.wiring.READ_SYMBOLS, sigma.nInput)
-        top, held = inputs.topk(M, dim=0)                                                 # [M, B]
-        weight = sizes[..., None] * top.T[None].to(sizes)
-        concepts = rows.clamp(0, sigma.nOutput - 1)[..., None].expand(R, B, M)
-        self.wiring.observe(concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1))
-
-    def wiring_loss(self):
-        """The wiring space's loss over the reads kept since the last and
-        the stated pairs (:meth:`WiringSpace.loss`)."""
-        stated = getattr(self, '_compiled_stated', None) if torch.compiler.is_compiling() else None
-        return self.wiring.loss(self._stated() if stated is None else stated)
-
-    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
-        self.__dict__.pop('_cpu_buf_cache', None)
-        self.sigma._changed()
 
 
 class SigmaPiLayer(Layer):
@@ -9309,28 +9246,17 @@ class ConceptStore(Layer):
     holds, a ladder's rung and a tied concept included, each made with its
     row (:meth:`_hold_row`) and reading that row; their rows are of every
     order; the bias; and with the unit delay each concept
-    one step back); the floating symbols, ``floatingSymbolsPerColumn`` for
-    each column, each pointing at one column, its owner, whose value it
-    takes (``owners``, ``-1``: none); the one :class:`WiringSpace` that
-    places the floating symbols and the concepts; and the records and the
-    row map of the concepts.
+    one step back); and the records and the row map of the concepts.
 
-    A concept of order ``n`` reads, at the present step, a list of at most
-    ``sigmaInputs`` floating symbols whose owners are of order ``n - 1``
-    (the owner refuses any other): its stated symbols first
-    (:meth:`state`), then the nearest in the wiring space
-    (:class:`WiringSelector`). The pass-through symbols take no part in the
-    wiring. Every ``wiringPeriod`` optimizer steps that move the wiring's
-    positions (:meth:`step_wiring`) each floating symbol that no statement
-    pinned takes the candidate owner active together with its readers
-    (:meth:`WiringSelector.assign`, from the evidence :meth:`_observe`
-    gathers), and then every list is selected again. Each order's Sigma is
-    an LDU over its concepts' lists (:class:`SelectedSigma`), each number
-    at or above zero, begun at the size of the random start (a diagonal at
-    one plus it), again when its symbol changes owner, and only learned.
-    Each column's two lanes are its value, for less against
-    (:meth:`NotLayer.difference`, ``negation``), and each order's Sigma
-    reads it by its value or its not-value (its Not): a weight on the
+    A concept of order ``n`` holds a list of at most ``sigmaInputs`` admitted
+    symbols mapped 1-to-1 to columns of order ``n - 1`` (:meth:`state`).
+    There is no wiring space, no nearest-neighbor selection, and no periodic
+    re-selection. Each order's Sigma is an LDU (or ``SparseSigma4`` with
+    competing candidates) over its concepts' lists (:class:`SelectedSigma`),
+    each number at or above zero, begun at the size of the random start (a
+    diagonal at one plus it). Each column's two lanes are its value, for
+    less against (:meth:`NotLayer.difference`, ``negation``), and each order's
+    Sigma reads it by its value or its not-value (its Not): a weight on the
     not-value reads its column denied.
 
     *Ladders.* A concept present at more than one order is a ladder: a row
@@ -9340,13 +9266,12 @@ class ConceptStore(Layer):
     the row map; a rung's key is ``(LADDER, (first row, order))``. Each
     rung has its own symbol, a pass-through of that rung alone; it names
     no concept, its ladder's concept being the first row's symbol's name
-    (:meth:`concept_of_row` reads the ladder's concept). A
-    statement is raised before it is read (:meth:`state`): a member of an
-    order below ``n - 1`` is raised to ``n - 1`` a rung at a time and read
-    there; a concept that would read something of its own order or above is
-    raised to one order above it, and its rung there reads it. Nothing reads
-    within its own order. The wiring selector reads only the order just
-    below a concept's, so it never raises a ladder itself.
+    (:meth:`concept_of_row` reads the ladder's concept). A statement is
+    raised before it is read (:meth:`state`): a member of an order below
+    ``n - 1`` is raised to ``n - 1`` a rung at a time and read there; a
+    concept that would read something of its own order or above is raised to
+    one order above it, and its rung there reads it. Nothing reads within its
+    own order.
 
     *Tied concepts.* A concept whose list is full of stated symbols is
     extended by a second concept of its order, ``(TIED, (row, k))`` in the
@@ -9361,14 +9286,10 @@ class ConceptStore(Layer):
     read each other are listed by :meth:`tied_pairs`.
 
     The way up reads each order through its own Sigma
-    (:meth:`SelectedSigma.forward`, over :meth:`column_lanes`); each read
-    that keeps a gradient is kept for the wiring's loss
-    (:meth:`wiring_loss`) and the owners' evidence. Other readers see the
-    orders joined as one sparse matrix over the store's rows and columns:
-    ``_rows``, ``_cols``, ``_index`` and ``values`` (W at each place whose
-    symbol has an owner, the owner its column, order by order, each order's
-    places in its table's order). A view may stand its own in its
-    ``__dict__``.
+    (:meth:`SelectedSigma.forward`, over :meth:`column_lanes`). Other readers
+    see the orders joined as one sparse matrix over the store's rows and
+    columns: ``_rows``, ``_cols``, ``_index`` and ``values``. A view may
+    stand its own in its ``__dict__``.
     """
 
     #: The mark of a checkpoint whose store this class reads.
@@ -9409,8 +9330,7 @@ class ConceptStore(Layer):
         if sum(blocks) != self.nOutput:
             raise ValueError('the order blocks do not cover the concept rows')
         self.K = int(TheXMLConfig.get('architecture.sigmaInputs'))
-        self.square_wiring = int(TheXMLConfig.get('architecture.floatingSymbolsPerColumn')) == 1
-        self.nSymbols = int(TheXMLConfig.get('architecture.floatingSymbolsPerColumn')) * self.nInput
+        self.nSymbols = self.nInput
         sigmas, starts, at = [], [], 0
         self._order_of_sigma = []
         self._blocks = blocks
@@ -9419,11 +9339,13 @@ class ConceptStore(Layer):
         self.negation = NotLayer(self.nInput)
         _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
         _naive = bool(TheXMLConfig.get('architecture.naive', default=False))
+        _n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
         for order, width in enumerate(blocks):
             if order and width:
                 if _sp_ver >= 4:
                     from SigmaPi4 import SparseSigma4
-                    sigma = SparseSigma4(self.nInput, width, self.K, symbols=self.nSymbols, naive=_naive)
+                    sigma = SparseSigma4(self.nInput, width, self.K, symbols=self.nSymbols, naive=_naive,
+                                         n_candidates=_n_cand)
                 else:
                     sigma = SelectedSigma(self.nInput, width, self.K, symbols=self.nSymbols)
                 # Saved and restored with the records (:meth:`orders_state`).
@@ -9431,9 +9353,7 @@ class ConceptStore(Layer):
                 sigma.owners = functools.partial(getattr, self, 'owners')
                 # A frozen concept learns nothing.
                 sigma.value.register_hook(owner_hook(_zero_frozen_rows, sigma))
-                sigma.common.register_hook(owner_hook(_zero_frozen_rows, sigma))
                 sigma.contrary.register_hook(owner_hook(_zero_frozen_rows, sigma))
-                sigma._observer = functools.partial(ConceptStore._observe, self, order)
                 sigmas.append(sigma.to(device) if device is not None else sigma)
                 starts.append(at)
                 self._order_of_sigma.append(order)
@@ -9441,31 +9361,14 @@ class ConceptStore(Layer):
         self.orders = nn.ModuleList(sigmas)
         self._starts = tuple(starts)
         self._ends = tuple(s + int(sigma.nOutput) for s, sigma in zip(starts, sigmas))
-        wiring = WiringSpace(self.nSymbols, self.nOutput, int(TheXMLConfig.get('architecture.wiringDim')),
-                             int(TheXMLConfig.get('architecture.wiringNegatives')))
-        wiring._sidecar_owned = True
-        self.wiring = wiring.to(device) if device is not None else wiring
-        self.selector = WiringSelector(str(TheXMLConfig.get('architecture.sigmaSelector')))
-        self.wiring_period = int(TheXMLConfig.get('architecture.wiringPeriod'))
-        self._wiring_steps = 0
         long = dict(dtype=torch.long, device=device)
         for name, value in (
-                # Each concept row's stated floating symbols (``-1``: none),
-                # at most ``sigmaInputs``: standing positives of the wiring,
-                # first in its list.
+                # Each concept row's admitted/stated symbols (``-1``: none).
                 ('stated', torch.full((self.nOutput, self.K), -1, **long)),
-                # Each floating symbol's owner, a column (``-1``: none), and
-                # whether a statement pointed it (no period reassigns it).
-                ('owners', torch.arange(self.nSymbols, **long) if self.square_wiring else
-                           torch.full((self.nSymbols,), -1, **long)),
-                ('pinned', torch.zeros(self.nSymbols, dtype=torch.bool, device=device)),
-                # Each floating symbol's candidate owners for the period, the
-                # columns nearest it, and the evidence gathered for each.
-                ('candidates', torch.full((self.nSymbols, self.K), -1, **long)),
-                ('evidence', torch.zeros(self.nSymbols, self.K, device=device))):
+                # Each symbol's column (identity map ``0..nSymbols-1``).
+                ('owners', torch.arange(self.nSymbols, **long)),):
             self.register_buffer(name, value, persistent=False)
         self._stated_pairs = None
-        self._candidates_ready = False
         for name, value in (
                 ('assigned', torch.zeros(nOutput, dtype=torch.bool)),
                 ('witnessed', torch.zeros(nOutput, dtype=torch.bool)),
@@ -9481,12 +9384,7 @@ class ConceptStore(Layer):
         #: (:meth:`admit_pending`), so no concept gains or loses an input
         #: between a read and its backward pass.
         self.reading = False
-        self._pending_rows, self._pending_period, self._pending_removed = set(), False, []
-        self.register_buffer('_pending_renew', torch.zeros(self.nSymbols, dtype=torch.bool, device=device),
-                             persistent=False)
-        self._has_pending_renew = False
-        if sigmas:
-            _register_wiring(self)
+        self._pending_rows, self._pending_removed = set(), []
 
     def _cpu_buf(self, name):
         buf = getattr(self, name)
@@ -9532,13 +9430,11 @@ class ConceptStore(Layer):
             return self._joined()[at]
         if name == 'values':
             return self._weights()
-        if name == 'common_evidence':
-            return self._weights(common=True)
         if name == 'contrary_adjustments':
             return self._weights(contrary_adjustment=True)
         return super().__getattr__(name)
 
-    def _weights(self, *, contrary_adjustment=False, common=False):
+    def _weights(self, *, contrary_adjustment=False):
         """W at every entry, order by order (``None`` where there is none):
         where a list reads one column by more than one place (its value and
         its not-value, or two symbols of one owner), the first place holds
@@ -9551,8 +9447,6 @@ class ConceptStore(Layer):
                 continue
             w = (sigma.contrary_adjustment()[sigma._host_view()[4]] if contrary_adjustment
                  else sigma.w(occupied_only=True))
-            if common:
-                w = weight_read(sigma.common, 0., 1.)[sigma._host_view()[4]]
             stamp, _, pairs, *_ = sigma._host_view()
             held = sigma.__dict__.get('_first_of_pair')
             if held is None or held[0] != stamp:
@@ -9733,34 +9627,17 @@ class ConceptStore(Layer):
 
     @torch.no_grad()
     def state(self, row, col):
-        """A stated relation: concept ``row`` reads column ``col``, raised
-        first (:meth:`_raised`): where ``col`` is a concept's column of an
-        order below ``row``'s less one, the column's rung at that order is
-        read; where it is of ``row``'s order or above, the rung of ``row``'s
-        ladder one order above it reads it. A floating symbol that points at
-        nothing is pointed at the column and pinned
-        (:meth:`WiringSelector.assign_stated`), recorded among the reader's
-        stated symbols (a standing positive of the wiring's loss, first in
-        its list), and the selector runs for that row so that it reads it at
-        once. A row states at most ``sigmaInputs`` symbols; where its list
-        is full the statement goes to the concept tied to it
-        (:meth:`tied_for`). The statement states the pair and gives neither
-        a weight nor a side: the entry begins as any new entry does
-        (:meth:`SelectedSigma.select`). A column already stated on the
-        concept is kept as it stands. Returns the entry's place among the
-        store's entries, ``-1`` where a sentence's read is open and the list
-        is selected at its end (:meth:`admit_pending`), or ``None`` where
-        the statement is refused: a full list at the top order, which is
-        counted (``statement_drops``)."""
+        """A stated/admitted relation: concept ``row`` reads column ``col``,
+        raised first (:meth:`_raised`). Each symbol maps 1-to-1 to its column.
+        A full row extends onto its tied concept (:meth:`tied_for`); full at the
+        top order increments ``statement_drops`` and returns ``None``."""
         self._checked(row, col)
         row, col = self._raised(int(row), int(col))
         self._reader(row)
         stated_cpu = self._cpu_buf('stated').clone()
-        owners_cpu = self._cpu_buf('owners').clone()
-        pinned_cpu = self._cpu_buf('pinned').clone()
         held = stated_cpu[row].tolist()
-        held_owners = [int(owners_cpu[s]) if s >= 0 else -1 for s in held]
-        if any(s >= 0 and o == col for s, o in zip(held, held_owners)):
+        symbol = int(col)
+        if symbol in held:
             _, sigma, local = self.sigma_of(row)
             if sigma.find(local, col) is None:
                 self.select([row])
@@ -9771,22 +9648,6 @@ class ConceptStore(Layer):
                 self.statement_drops += 1
                 return None
             return self.state(tied, col)
-        if self.square_wiring:
-            symbol = col
-        else:
-            symbol = self.selector.assign_stated(owners_cpu, pinned_cpu, col)
-            if symbol is None:
-                raise ValueError('every floating symbol is pinned by a statement')
-            prev_owner = int(self._cpu_buf('owners')[symbol])
-            self.owners[symbol] = int(col)
-            self.pinned[symbol] = True
-            self._record_cpu_buf('owners', owners_cpu)
-            self._record_cpu_buf('pinned', pinned_cpu)
-            if prev_owner >= 0:
-                # Taken from another owner: what it reads has changed.
-                moved = torch.zeros_like(self.pinned)
-                moved[symbol] = True
-                self._renew(moved, self._optimizer)
         free_slot = held.index(-1)
         stated_cpu[row, free_slot] = symbol
         self.stated[row, free_slot] = symbol
@@ -9794,17 +9655,6 @@ class ConceptStore(Layer):
         self._owners_changed()
         self.select([row])
         return self._index.get((row, col), -1)
-
-    @torch.no_grad()
-    def _renew(self, moved, optimizer):
-        """Each place on a symbol of ``moved`` begins anew, at the
-        sentence's end where a read is open."""
-        if self.reading:
-            self._pending_renew |= moved.to(self._pending_renew.device)
-            self._has_pending_renew = True
-            return
-        for sigma in self.orders:
-            sigma.renew(moved, optimizer)
 
     def _raised(self, row, col):
         """``(reader, column)`` of a statement of ``row`` on ``col`` once both
@@ -10101,62 +9951,9 @@ class ConceptStore(Layer):
         no owner, or one the selector never reads)."""
         return self._symbol_orders_cpu().to(self.owners.device)
 
-    def owner_positions(self):
-        """Each column's position as an owner ``[nInput, D]``: its concept's
-        (:meth:`column_concepts`); ``nan`` where it has none."""
-        rows = self.column_concepts()
-        places = self.wiring.concepts.detach().index_select(0, rows.clamp_min(0).to(self.wiring.concepts.device))
-        return torch.where((rows >= 0)[:, None].to(places.device), places, float('nan'))
-
-    @torch.no_grad()
-    def refresh_candidates(self):
-        """Each floating symbol's candidate owners for the period, the
-        ``sigmaInputs`` columns nearest it as owners, and its evidence begun
-        at nothing."""
-        if self.square_wiring:
-            return
-        self.candidates.copy_(self.selector.candidates(self.wiring.symbols.detach(), self.owner_positions(),
-                                                        self.K).to(self.candidates.device))
-        self.evidence.zero_()
-        self._candidates_ready = True
-
-    @torch.no_grad()
-    def reassign_owners(self, optimizer=None):
-        """The E step of a period: each floating symbol not pinned that
-        gathered evidence takes its best candidate
-        (:meth:`WiringSelector.assign`); each entry whose symbol changed
-        owner begins anew. Returns the
-        symbols that changed owner."""
-        moved = torch.zeros_like(self.pinned)
-        if self._candidates_ready and not self.square_wiring:
-            positions = self.owner_positions()
-            at = self.candidates.clamp_min(0)
-            candidate = positions.index_select(0, at.reshape(-1).to(positions.device)).reshape(*at.shape, -1)
-            distance = torch.nan_to_num((candidate - self.wiring.symbols.detach()[:, None]).square().sum(-1),
-                                        nan=float('inf'))
-            owners_cpu = self._cpu_buf('owners').clone()
-            pinned_cpu = self._cpu_buf('pinned')
-            cand_cpu = self._cpu_buf('candidates')
-            moved_cpu = self.selector.assign(owners_cpu, pinned_cpu, cand_cpu,
-                                             self.evidence.detach().to('cpu'),
-                                             distance.detach().to('cpu'))
-            self.owners.copy_(owners_cpu.to(self.owners.device))
-            self._record_cpu_buf('owners', owners_cpu)
-            moved = moved_cpu.to(self.pinned.device)
-            if bool(moved_cpu.any()):
-                self._renew(moved, optimizer)
-                self._owners_changed()
-        return moved
-
     @torch.no_grad()
     def select(self, rows=None, optimizer=None):
-        """The wiring selector run for the store rows ``rows`` (where not
-        given, every row of an order above zero that holds a concept or
-        states a column and is not frozen): each row's list written to its
-        order's Sigma (:meth:`SelectedSigma.select`), the optimizer's state
-        following each kept symbol. A ladder's rung reads its stated
-        symbols alone. Where a sentence's read is open the rows wait for its
-        end (:meth:`admit_pending`)."""
+        """Write each row's stated/admitted symbols alone (zero unstated neighbors)."""
         optimizer = self._optimizer if optimizer is None else optimizer
         if self.reading:
             self._pending_rows.update(self._row_holds() if rows is None else (int(r) for r in rows))
@@ -10168,200 +9965,43 @@ class ConceptStore(Layer):
         rows = sorted({int(r) for r in rows})
         if not rows:
             return
-        symbol_orders_cpu = self._symbol_orders_cpu()
-        symbols = self.wiring.symbols.detach()
-        concepts = self.wiring.concepts.detach()
         stated_cpu = self._cpu_buf('stated')
         for order, start, end, sigma in zip(self._order_of_sigma, self._starts, self._ends, self.orders):
             mine = [r for r in rows if start <= r < end]
             if not mine:
                 continue
-            at = torch.tensor(mine, dtype=torch.long, device=symbols.device)
             at_cpu = torch.tensor(mine, dtype=torch.long)
             stated_slice_cpu = stated_cpu.index_select(0, at_cpu)
-            table = self.selector.select(concepts.index_select(0, at), symbols,
-                                         torch.full((len(mine),), order, dtype=torch.long, device=symbols.device),
-                                         symbol_orders_cpu, stated_slice_cpu.to(self.stated.device), sigma.K)
-            raised_flags = [isinstance(self._tensor_row_keys.get(r), tuple)
-                            and self._tensor_row_keys[r][0] == self.LADDER for r in mine]
-            if any(raised_flags):
-                raised = torch.tensor(raised_flags, dtype=torch.bool, device=table.device)
-                alone_cpu = stated_slice_cpu.gather(1, (stated_slice_cpu < 0).to(torch.int8).argsort(dim=1, stable=True))
-                table = torch.where(raised[:, None], alone_cpu.to(table.device), table)
+            table = stated_slice_cpu.gather(1, (stated_slice_cpu < 0).to(torch.int8).argsort(dim=1, stable=True))
             local = [r - start for r in mine]
             sigma.release_zeros(local)
-            sigma.select(local, sigma.draw_sides(local, table), optimizer)
-
-    @torch.no_grad()
-    def step_wiring(self, optimizer=None):
-        """One optimizer step that moved the wiring's positions; at every
-        ``wiringPeriod`` of them the owners are reassigned
-        (:meth:`reassign_owners`), every list is selected again, and the
-        next period's candidates are found."""
-        self._wiring_steps += 1
-        if self.wiring_period > 0 and self._wiring_steps % self.wiring_period == 0:
-            if self.reading:
-                self._pending_period = True
-                return
-            self.reassign_owners(optimizer)
-            self.select(optimizer=optimizer)
-            self.refresh_candidates()
+            sigma.select(local, sigma.draw_sides(local, table.to(sigma.table.device)), optimizer)
 
     @torch.no_grad()
     def admit_pending(self, optimizer=None):
-        """The sentence's end: the read is closed, and the renewals, the
-        removals and the selections that waited for it are made (a wiring
-        period's reassignment of owners among them)."""
+        """Close sentence reading and apply deferred removals and selections."""
         optimizer = self._optimizer if optimizer is None else optimizer
         self.reading = False
-        self.wiring.flush_pending_reads()
-        if self._has_pending_renew:
-            self._has_pending_renew = False
-            moved = self._pending_renew.clone()
-            self._pending_renew.zero_()
-            self._renew(moved, optimizer)
         removed, self._pending_removed = self._pending_removed, []
         for sigma, local, col in removed:
             sigma.remove(local, col)
         rows, self._pending_rows = self._pending_rows, set()
-        period, self._pending_period = self._pending_period, False
-        if period:
-            self.reassign_owners(optimizer)
-            self.select(optimizer=optimizer)
-            self.refresh_candidates()
-        elif rows:
+        if rows:
             self.select(rows, optimizer)
-
-    def _in_lists(self):
-        """Whether each floating symbol is in some concept's list
-        ``[nSymbols]``, kept until a list changes."""
-        stamp = tuple(sigma._topology for sigma in self.orders)
-        held = self.__dict__.get('_listed')
-        if held is None or held[0] != stamp:
-            listed = torch.zeros(self.nSymbols + 1, dtype=torch.bool, device=self.owners.device)
-            for sigma in self.orders:
-                ap = sigma._compact_layout()['active_places']
-                if ap.shape[0]:
-                    at = (sigma.table.reshape(-1).index_select(0, ap) % sigma.nSymbols).to(listed.device)
-                    listed[at] = True
-            held = self.__dict__['_listed'] = (stamp, listed[:self.nSymbols])
-        return held[1]
-
-    @torch.no_grad()
-    def _observe(self, order, sigma, values, symbols, rows, sums):
-        """A read of ``order``'s Sigma that keeps a gradient. For the
-        wiring's loss: each stream's concepts read (``rows``, local, ``-1``
-        none) by the size of their sums, paired with the floating symbols of
-        the largest values in that stream, each pair weighed by the product
-        of the two sizes. For the owners' evidence: each floating symbol's
-        readers' activity (the sizes of the sums of the concepts read whose
-        lists hold it; for a symbol in no list, of those read whose nearest
-        symbols it is among), times each candidate owner's activity
-        (``values``, the size of each column's value), summed over the
-        streams into ``evidence``."""
-        if not torch.compiler.is_compiling() and not sigma.nnz:
-            return
-        start = self.order_start(order)
-        rows = torch.as_tensor(rows, dtype=torch.long, device=sums.device)
-        if rows.ndim == 1:
-            rows = rows[:, None]
-            B = 1
-        else:
-            B = rows.shape[1]
-        sizes = sums.detach().abs().reshape(*rows.shape, -1).sum(-1)                      # [R, B]
-        R = rows.shape[0]
-        live = (rows >= 0) & (rows < sigma.nOutput)
-        sizes = torch.where(live, sizes, 0.)
-        if not self.reading and not bool((sizes > 0).any()):
-            return
-        local = rows.clamp(0, sigma.nOutput - 1)
-        if callable(values):
-            columns = values().to(sizes.device)
-        else:
-            columns = values.detach().abs().reshape(self.nInput, B, -1).sum(-1)           # [nInput, B]
-        if self._thing_columns:
-            columns = columns.clone()
-            columns[self.bias_column()] = 0.
-        if symbols is None:
-            owners = self.owners.to(columns.device)
-            floating = columns.index_select(0, owners.clamp(0, self.nInput - 1))
-            floating = torch.where((owners >= 0)[:, None], floating, 0.)
-        else:
-            floating = symbols.detach().abs().reshape(self.nSymbols, B, -1).sum(-1)       # [nSymbols, B]
-            if self._thing_columns:
-                floating = torch.where((self.owners == self.bias_column())[:, None].to(floating.device),
-                                       0., floating)
-        # The wiring's positives.
-        M = min(self.wiring.READ_SYMBOLS, self.nSymbols)
-        top, held = floating.topk(M, dim=0)                                               # [M, B]
-        weight = sizes[..., None] * top.T[None].to(sizes)
-        concepts = (start + local)[..., None].expand(R, B, M)
-        if self.reading:
-            self.wiring.observe_deferred(
-                concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1), sizes)
-        else:
-            self.wiring.observe(concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1))
-        # The owners' evidence: accumulate branchlessly without nonzero/unique stalls.
-        if not self._candidates_ready:
-            self.refresh_candidates()
-        local_flat = local.reshape(-1)
-        sizes_flat = sizes.reshape(-1)
-        N = R * B
-        b_flat = torch.arange(B, device=sizes.device)[None].expand(R, B).reshape(-1)
-        sym_parts, b_parts, w_parts = [], [], []
-        listed = sigma.symbol_list().to(sizes.device).index_select(0, local_flat)         # [N, sigma.K]
-        l_mask = listed >= 0
-        sym_parts.append(torch.where(l_mask, listed, 0).reshape(-1))
-        b_parts.append(b_flat[:, None].expand(N, listed.shape[1]).reshape(-1))
-        w_parts.append(torch.where(l_mask, sizes_flat[:, None], 0.).reshape(-1))
-        K = min(sigma.K, self.nSymbols)
-        if K:
-            c_all = self.wiring.concepts.detach()
-            sym_all = self.wiring.symbols.detach()
-            q = c_all.index_select(0, (start + local_flat).to(c_all.device))
-            q_chunk = max(1, (1 << 21) // max(1, self.nSymbols))
-            near = torch.cat([
-                torch.cdist(q[lo:lo + q_chunk], sym_all).topk(K, dim=1, largest=False).indices
-                for lo in range(0, q.shape[0], q_chunk)
-            ], dim=0).to(sizes.device)
-            unlisted = (~self._in_lists()).to(sizes.device)
-            n_mask = unlisted[near]
-            sym_parts.append(near.reshape(-1))
-            b_parts.append(b_flat[:, None].expand(N, K).reshape(-1))
-            w_parts.append(torch.where(n_mask, sizes_flat[:, None], 0.).reshape(-1))
-        all_syms = torch.cat(sym_parts) if len(sym_parts) > 1 else sym_parts[0]
-        all_b = torch.cat(b_parts) if len(b_parts) > 1 else b_parts[0]
-        all_w = torch.cat(w_parts) if len(w_parts) > 1 else w_parts[0]
-        readers = sizes.new_zeros(self.nSymbols * B)
-        readers.index_add_(0, all_syms * B + all_b, all_w)
-        readers = readers.reshape(self.nSymbols, B)                                       # [nSymbols, B]
-        cand = self.candidates.to(columns.device)                                         # [nSymbols, K]
-        own = columns.index_select(0, cand.clamp_min(0).reshape(-1)).reshape(self.nSymbols, self.K, B)
-        own = torch.where((cand >= 0)[..., None], own, 0.)
-        delta = (own * readers[:, None, :]).sum(-1).to(self.evidence)
-        self.evidence.add_(delta)
-
-    def wiring_loss(self):
-        """The wiring space's loss (:meth:`WiringSpace.loss`) over the reads
-        kept since the last and the stated pairs; ``None`` where the store
-        has no order above zero or there is nothing to learn from."""
-        if not len(self.orders):
-            return None
-        return self.wiring.loss(self._stated())
+        for sigma in self.orders:
+            if hasattr(sigma, 'consolidate_svd'):
+                sigma.consolidate_svd()
+        table = getattr(self, 'symbol_table', None)
+        if table is not None and hasattr(getattr(table, 'pi', None), 'consolidate_svd'):
+            table.pi.consolidate_svd()
 
     @torch.no_grad()
     def remove_edges(self, pairs):
-        """The ``(row, col)`` pairs no longer stated and no longer read: a
-        stated symbol on the column leaves the row's stated symbols and is
-        no longer pinned (it keeps its owner), and its places hold nothing,
-        at the sentence's end where a read is open; returns how many places
-        of the lists no longer read the column now."""
+        """Remove ``(row, col)`` pairs from stated lists and Sigma tables."""
         count = 0
         stated_cpu = self._cpu_buf('stated').clone()
         owners_cpu = self._cpu_buf('owners')
-        pinned_cpu = self._cpu_buf('pinned').clone()
         stated_changed = False
-        pinned_changed = False
         for row, col in pairs:
             found = self.sigma_of(row)
             if found is None:
@@ -10370,13 +10010,9 @@ class ConceptStore(Layer):
             held_cpu = stated_cpu[int(row)]
             mine_cpu = (held_cpu >= 0) & (owners_cpu[held_cpu.clamp_min(0)] == int(col))
             if bool(mine_cpu.any()):
-                rm_syms = held_cpu[mine_cpu]
-                pinned_cpu[rm_syms] = False
                 held_cpu[mine_cpu] = -1
-                self.pinned[rm_syms.to(self.pinned.device)] = False
                 self.stated[int(row)][mine_cpu.to(self.stated.device)] = -1
                 stated_changed = True
-                pinned_changed = True
                 self._stated_pairs = None
             if self.reading:
                 self._pending_removed.append((sigma, local, int(col)))
@@ -10384,8 +10020,6 @@ class ConceptStore(Layer):
             count += sigma.remove(local, int(col))
         if stated_changed:
             self._record_cpu_buf('stated', stated_cpu)
-        if pinned_changed:
-            self._record_cpu_buf('pinned', pinned_cpu)
         return count
 
     def freeze_rows(self, rows):
@@ -10396,45 +10030,55 @@ class ConceptStore(Layer):
             sigma.frozen_rows = frozenset(r - start for r in rows if start <= r < end)
 
     #: The store's own tensors a checkpoint keeps besides each order's.
-    _KEPT = ('stated', 'owners', 'pinned', 'candidates', 'evidence')
+    _KEPT = ('stated',)
 
     def orders_state(self):
-        """Each order's table, numbers and the symbol each slot holds, the
-        stated symbols, the floating symbols' owners, pins, candidates and
-        evidence, the wiring space's positions and the
-        count of its steps, as the checkpoint keeps them. The ladders and
-        the tied concepts are in the row map."""
-        return dict(orders={int(order): dict(table=sigma.table.detach().cpu().clone(),
-                                             value=sigma.value.detach().cpu().clone(),
-                                             common=sigma.common.detach().cpu().clone(),
-                                             contrary=sigma.contrary.detach().cpu().clone(),
-                                             held=sigma.held.detach().cpu().clone())
-                            for order, sigma in zip(self._order_of_sigma, self.orders)},
-                    store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT},
-                    wiring=dict(symbols=self.wiring.symbols.detach().cpu().clone(),
-                                concepts=self.wiring.concepts.detach().cpu().clone()),
-                    steps=int(self._wiring_steps), ready=bool(self._candidates_ready))
+        """Each order's table, numbers, held slots (and candidates if present), and ``stated``."""
+        orders = {}
+        for order, sigma in zip(self._order_of_sigma, self.orders):
+            entry = dict(table=sigma.table.detach().cpu().clone(),
+                         value=sigma.value.detach().cpu().clone(),
+                         contrary=sigma.contrary.detach().cpu().clone(),
+                         held=sigma.held.detach().cpu().clone())
+            if getattr(sigma, 'n_candidates', 0) > 0 and getattr(sigma, 'candidate_weight', None) is not None:
+                entry['candidate_weight'] = sigma.candidate_weight.detach().cpu().clone()
+            orders[int(order)] = entry
+        return dict(orders=orders, store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT})
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
+            raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
 
     @torch.no_grad()
     def load_orders_state(self, saved):
-        if not isinstance(saved, dict) or set(saved) != {'orders', 'store', 'wiring', 'steps', 'ready'}:
+        if not isinstance(saved, dict):
+            raise ValueError(self.REFUSED)
+        if ('wiring' in saved or 'steps' in saved or
+                (isinstance(saved.get('store'), dict) and set(saved['store']) & {'owners', 'pinned', 'candidates', 'evidence'})):
+            raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
+        if set(saved) != {'orders', 'store'}:
             raise ValueError(self.REFUSED)
         targets = [(getattr(self, name), saved['store'][name]) for name in self._KEPT]
-        targets += [(self.wiring.symbols, saved['wiring']['symbols']),
-                    (self.wiring.concepts, saved['wiring']['concepts'])]
         lists = []
+        cand_updates = []
         for order, sigma in zip(self._order_of_sigma, self.orders):
             held = saved['orders'].get(int(order))
             if held is None:
                 sigma.clear()
                 continue
-            if set(held) - {'contrary', 'common'} != {'table', 'value', 'held'}:
+            if set(held) - {'contrary', 'common', 'candidate_weight'} != {'table', 'value', 'held'}:
                 raise ValueError(self.REFUSED)
-            if 'common' in held and (held['common'].shape != sigma.common.shape or
-                                     not bool(((held['common'] >= 0) & (held['common'] <= 1)).all())):
-                raise ValueError(self.REFUSED)
+            if 'common' in held and bool((held['common'] != 0).any()):
+                raise ValueError('this checkpoint contains retired SelectedSigma.common evidence and predates item 1.35')
             if 'contrary' in held and (held['contrary'].shape != sigma.contrary.shape or (held['contrary'] < 0).any()):
                 raise ValueError(self.REFUSED)
+            if 'candidate_weight' in held and getattr(sigma, 'candidate_weight', None) is not None:
+                if held['candidate_weight'].shape != sigma.candidate_weight.shape:
+                    raise ValueError('the concept store was saved at another construction')
+                cand_updates.append((sigma.candidate_weight, held['candidate_weight']))
             targets += [(sigma.table, held['table']), (sigma.value, held['value']), (sigma.held, held['held'])]
             lists.append((sigma, held))
         for target, value in targets:
@@ -10442,15 +10086,12 @@ class ConceptStore(Layer):
                 raise ValueError('the concept store was saved at another construction')
         for target, value in targets[:len(targets) - 3 * len(lists)]:
             target.copy_(value.to(target))
+        for cw_param, cw_val in cand_updates:
+            cw_param.data.copy_(cw_val.to(cw_param))
         self.__dict__.pop('_cpu_buf_cache', None)
-        self._has_pending_renew = False
         for sigma, held in lists:
-            sigma.load_lists(held['table'], held['value'], held['held'], held.get('contrary'), held.get('common'))
+            sigma.load_lists(held['table'], held['value'], held['held'], held.get('contrary'))
         self._owners_changed()
-        self._wiring_steps = int(saved['steps'])
-        self.square_wiring = self.nSymbols == self.nInput and torch.equal(
-            self.owners, torch.arange(self.nInput, device=self.owners.device))
-        self._candidates_ready = bool(saved['ready'])
 
     def definition_matrices(self):
         return (self,)
@@ -11000,7 +10641,6 @@ class ConceptStore(Layer):
         view._dev_cache = (rows_t.device, rows_t, cols_t)
         if self.values is not None:
             object.__setattr__(view, 'values', self.values.index_select(0, selected_t))
-            view.common_evidence = self.common_evidence.index_select(0, selected_t)
             view.contrary_adjustments = self.contrary_adjustments.index_select(0, selected_t)
         view._inventory_edges = selected_t
         view._missing_sources, view._thing_complete = flags.split((count, T))
@@ -11317,9 +10957,7 @@ def sigma_read(matrix, values, start=0, end=None):
 def _reader_weights(matrix):
     positive = matrix.values.detach()
     adjustment = getattr(matrix, 'contrary_adjustments', None)
-    routes = signed_lanes(lane_coefficients(positive, 0. if adjustment is None else adjustment.detach()))
-    common = getattr(matrix, 'common_evidence', None)
-    return routes if common is None else routes + common.detach()[..., None]
+    return signed_lanes(lane_coefficients(positive, 0. if adjustment is None else adjustment.detach()))
 
 
 def _requested_inputs(request, routes):

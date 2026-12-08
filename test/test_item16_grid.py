@@ -151,6 +151,17 @@ def test_g1_built_widths_are_as_before(name):
     stm = model.conceptualSpace.stm
     expected = {k: list(v) for k, v in built["ranges"].items()}
     expected["conceptual"][1] += stm.nodes - stm.capacity
+    # cb2fbcbf52 appends the internal stores after every existing range
+    # (WhereRegistry: concepts, symbols, MTM, LTM), so each range before
+    # them keeps its addresses; their counts are the model's own.
+    owner = model._concept_owner()
+    durable = model.symbolSpace.ltm_store
+    start = max(end for _, end in expected.values())
+    for store, count in (('concepts', owner.nVectors), ('symbols', owner.nVectors),
+                         ('mtm', owner.mtm.capacity),
+                         ('ltm', durable.capacity if durable is not None else 0)):
+        expected[store] = [start, start + count]
+        start += count
     assert {k: list(v) for k, v in model.where_registry.slices.items()} == expected
     model.End()
 

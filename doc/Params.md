@@ -84,15 +84,17 @@ sub-elements `<training>` and `<data>` (see below).
 | `bindingDepth` | nonnegative int | `1` | Number of constructed percept/concept binding layers, with live recurrence between them; model capacity, not an attention work allowance. Exactly one WholeSpace is shared by these stages; its property inventory and where slice do not multiply with this depth. |
 | `conceptLayers` | positive int | `1` | Concept inventory depth including order zero. It does not run repeated symbolic promotion passes. `data/model.xml` declares 1; where no file declares it, two read sites (the concept order limit and the serial word-major path) fall back to 2 and two others to 1. |
 | `composeTemperature` | finite float $\ge 0$ | `0` | Sampling temperature of the hard choices in training. Zero selects the greatest logit, with the structural rule on exact ties. Positive values sample `softmax(logits / temperature)` during training. Evaluation always uses argmax. Straight-through credit always uses the untempered model softmax; this parameter never scales its gradients. |
-| `operatorCost` | finite float $\ge 0$ | `1` | C(O): one logit unit at a compose or generate application's choice, and one path-cost unit for each operator a path takes: each round of its compose loop, whatever the round took (a look, an `enqueue`, a rule) and whether or not it applied, and the `done` that ends it (`WholePaths.operator_count`). The cost of a path that takes no operator but `done`, MAX_N, is the least power of two above MAX_O × C(O), MAX_O read from `attentionBudget`, `occurrenceCapacity` and `generateBudget` (`Language.operator_ceiling`) ([Training](Training.md), "The cost of operators, and of taking none"). |
-| `minimalWFF` | boolean | `false` | Charge C(O). Off, `operatorCost` is paid by no choice and no path: a model learning to get the right answer is not also asked for the shortest way to it. On, each operator pays `operatorCost`, which asks for the least well-formed formula that gets the answer. MAX_N is read from `operatorCost` either way. |
-| `learnedLegality` | boolean | `true` | Expose all available operators and `loop_context` to the compose chooser instead of hard-masking inapplicable operations, so legality is learned from experience; inapplicable choices become safe no-ops and pay `0.25 * operator_cost` (zero when `minimalWFF` is off). |
+| `operatorCost` | finite float $\ge 0$ | `1` | C(O): what a path's answer pays at a full output buffer (`Language.answer_length_cost`, gated by `minimalWFF`), and four times what an illegal operator pays (`Language.illegal_operator_cost`). No choice and no operator pays it for being taken. The cost of a path that takes no operator but `done`, MAX_N, is the least power of two above MAX_O × C(O), MAX_O read from `attentionBudget`, `occurrenceCapacity` and `generateBudget` (`Language.operator_ceiling`), which is above the most a path's operators can be charged ([Training](Training.md), "The cost of operators, and of taking none"). |
+| `minimalWFF` | finite float $\ge 0$ | `0` | k, the gate on C(O) (Alec, 2026-12-07: "Please gate operator cost with minimalWFF. It should probably be an increasing cost, so a dozen words for an answer costs nothing, but longer answers are increasingly penalized. Maybe cost is exponentially increasing from 0..1 according to MinimalWFF parameter over the length of the sentence output buffer."). An answer of n units of its output buffer's N pays `operatorCost` × (e^{kn/N} − 1) / (e^k − 1) (term `operator.answer_length`); 0 charges nothing. With N = 64 and k = 8 a dozen words cost about 0.001 and 48 words about 0.13 of `operatorCost`. n and N: the generate walk's words said of the realised answer's room, or the compose loop's painted columns of all its columns (`WholePaths.answer_length`). A boolean is refused. |
+| `learnedLegality` | boolean | `true` | Expose all available operators and `loop_context` to the compose chooser instead of hard-masking inapplicable operations, so legality is learned from experience; inapplicable choices become safe no-ops and pay `0.25 * operatorCost` whatever `minimalWFF` is. |
 | `reductionCost` | finite float $\ge 0$ | `1.0` | Scale of the cost of working-memory load left during compose (`WholePaths.load_cost`). Each composed program is replayed on its stack depth, and at every recorded step the depth held, as a fraction of the allowance, is charged; the sum is linear in what is left and in the steps it is left for. No learned number multiplies a count: the chooser is instead shown how much of its budget is left as a sinusoidal code among its inputs (`Language.budget_code`), so that it can learn to reduce before the cost falls ("it should be a cost, as long as the network is exposed to a temporal signal that will allow it to learn that cost"). Deadline masking is unchanged: when the rounds left do not exceed the excess depth, only binary operations are eligible. See [Language](Language.md#one-operation-per-round). |
 | `attentionPromotion` | bool | `false` | Enable familiar candidates in MTM. The open sentence field observes them; the kept close promotes them. Explicit clause admission is independent of this switch. |
 | `conceptMintCount` | positive int | `3` | Readings within `mtmHorizon` after which MTM nominates a row of a Pi: a basic percept at order zero, a symbol at every order above. Each nominated row brings one concept, and nothing becomes a row on its first reading. A reading is one sentence of one stream, so a form that stands twice in a sentence is counted once, and every reader of a form adds to the one count MTM keeps under it. A candidate whose horizon reading is both refines and waits. A kept defining clause also promotes its pending subject. |
 | `conceptUseFloor` | decimal | `0.5` | Field activation must exceed this floor to count as an MTM access; an MTM entry is counted as used when the lesser of its two coverages with the field's used rows exceeds it. |
 | `conceptMatchPart` | decimal in (0, 1] | `1.0` | Least share of size by which two same-order collections are the same when their member sets or proportions are not exactly equal: each must hold at least this share of the other, both ways (the lesser of `ConceptualMatch.match`'s two coverages of their centroids). Read by the MTM candidate match (a tie at the greatest identifies neither), by the match of a witnessed concept with equal members, and by the remembered context that raises an order. Located conjunctions retain the complete native literal identity. |
 | `conceptPartFloor` | decimal | `0.001` | Drop support below this magnitude when a candidate is promoted; retained definition edges merge by maximum. |
+| `candidateNodes` | nonnegative int | `8` | Pool of dense competing candidate rows alongside each sparse Sigma and Pi layer (`SparsePositiveSVDLayer`); concentrated positive weights promote into sparse entries at consolidation. |
+| `consolidationRepeats` | positive int | `16` | Maximum replay iterations performed per `Consolidation.run(...)` pass before stopping (power of two; item 1.35). |
 | `routerWireSerial` | string | `"both"` | Per-word router-fire gating on the serial path: `per-word` (fire per word, boundary off), `boundary` (fire only at the sentence boundary), `both` (default — both fire), `off` (neither). The per-word fire populates `symbolSpace.current_rules` for SS dispatch. See [STM.md Section 7](STM.md#7-per-word-router-firing). |
 | `transformChooserHidden` | int | `0` | Hidden width of each grammar MLP; `0` derives `max(8, grammar feature width)`. Positive values override it. Canonical BasicModel currently derives 1024. |
 | `transformChooserDepth` | int | `1` | Number of hidden Linear/GELU blocks in each grammar MLP, followed by one scalar Linear head; must be positive. Not the number of grammatical reductions or thought iterations. |
@@ -194,8 +196,7 @@ Training loop and I/O.
 | `negSamples` | int | `64` | Negative samples per positive for CBOW / SBOW. Memory cost: $O(\text{batch} \cdot \text{negSamples} \cdot \text{dim})$ vs $O(\text{batch} \cdot \text{vocab})$ for full softmax. |
 | `TruthLoss` | float | `0.0` | Additive penalty for opposite-evidence overlap with the TruthSet: affirmed coordinates overlap denials, and denied coordinates overlap affirmations. `0.0` disables. |
 | `maskRate` | float | `0.15` | Within-sentence IR Bernoulli mask rate. BERT default 0.15. |
-| `trainEmbedding` | string | `"SBOW"` | Embedding update mode: `NONE`, `CBOW`, `SBOW`, `BACKPROP`, `BOTH`, `JOINT`. See table below. |
-| `embeddingScale` | float | `0.25` | JOINT-mode embedding loss weight $\lambda$: $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{model}} + \lambda \cdot \mathcal{L}_{\text{emb}}$. Ignored by other modes. |
+| `embeddingScale` | float | `0.25` | Embedding regularization scale (historical). |
 | `autoload` | bool | `true` | Load weights from `weightsPath` at construction. Stale incompatible checkpoints fail fast. |
 | `autosave` | bool | `false` | Save weights after training completes. |
 | `checkpointEveryBatches` | int | `0` | Save mid-training checkpoint every N optimizer steps. `0` disables periodic checkpoints. |
@@ -221,21 +222,6 @@ Training loop and I/O.
 | `actionRateRatio` | float in `(0,1]` | `1` | Ratio $\kappa$ of the action learning rates inside reconstruction's descent: the verb's action (`change`) uses $\kappa$ times the configured rate and the modifier's action $\kappa^2$ times it; codes keep the configured rate. See [GradientFlow](GradientFlow.md). |
 
 Which objective trains which parameters is in [GradientFlow](GradientFlow.md).
-
-#### `<trainEmbedding>` --- Embedding Update Modes
-
-During a training sentence's open pass, each enabled mode moves concept
-directions after priming and before the first forecast. Coactivation within
-a reading pulls same-order concepts together. Random inactive concepts of
-that order move toward the antipode of the active context. The step keeps
-the radius of each vector and excludes frozen rows. The symbol and percept
-forms supply no training context.
-
-| Mode | Open-pass concept embedding | Percept embeddings in the model optimizer |
-|------|-----------------------------|------------------------------------------|
-| `NONE` | Off | No |
-| `CBOW`, `SBOW` | On | No |
-| `BACKPROP`, `BOTH`, `JOINT` | On | Yes |
 
 
 ---
@@ -389,7 +375,7 @@ PartSpace has no `<codebook>` element: the percept prototypes live on the
 
 Order-zero concepts are a Sigma over a reading's basic percept rows, each a
 presence from 0 to 1, one concept for each basic percept, each reading at most
-`architecture.sigmaInputs` rows through the wiring space; above order zero a
+`architecture.sigmaInputs` admitted rows (no wiring space); above order zero a
 Pi makes symbols over concepts and a Sigma makes the concepts. At every order
 the Not between the Pi and the Sigma gives each thing's value and its
 not-value, and the Sigma's weights are held at zero or above, each order with
@@ -554,7 +540,7 @@ Grammar infrastructure (SyntacticLayers, TruthLayer). Lives outside
 | `equalityWitnessCapacity` | positive int | `8192` | Fixed `SymbolSpace` first-equality-witness row reservation in `ConceptAllocator.singleton_values`; independent of relation storage. Snapshots use the actual conceptual width. No live resizing. |
 | `downwardGeneration` | bool | `false` | Emit a codebook head via `SymbolSpace.reconstruct()` and stash on `self._predicted_head`. |
 | `language.interpretation` | float | `0.5` | Soft-interpolation weight between forward and generation directions. |
-| `language.rulesAvailable` | string | `* -done` | The operators that run at the start, by name, separated by spaces: the compose and generate rules, the compose loop's `attend` and `done`, `interpret`, and each thought operator. `*` is every one, empty is none, `-name` leaves one out. In the compose loop the tree's operators `next`, `dequeue` and `act` are not among those `*` names: each runs there where it is named or its age opens it (an untaught chooser offered them takes them in place of the next word). An operator that does not run is never taken. At each round of the compose loop one operator is taken: `attend` (one look) while a word is left, or `done` (the sentence closes); where `done` does not run, `attend` is taken while it can be, then `done`. `LanguageSpace.make_available` raises a flag; the flags are saved with the model. |
+| `language.rulesAvailable` | string | `* -done` | The operators that run at the start, by name, separated by spaces: the compose and generate rules, the compose loop's `attend` and `done`, `interpret`, and each thought operator. `*` is every one, empty is none, `-name` leaves one out. In the compose loop the tree's operators `next`, `dequeue`, `imagine` and `act` are not among those `*` names: each runs there where it is named or its age opens it (an untaught chooser offered them takes them in place of the next word). An operator that does not run is never taken. At each round of the compose loop one operator is taken: `attend` (one look) while a word is left, or `done` (the sentence closes); where `done` does not run, `attend` is taken while it can be, then `done`. `LanguageSpace.make_available` raises a flag; the flags are saved with the model. |
 
 The `<language><grammar>` block contains space-role-scoped rules in
 `<compose>` and `<generate>` sections, each holding `<percepts>` /
@@ -615,7 +601,6 @@ configuration and is set only by a runtime override.
 | `TetralemmaPolicy` block (+ per-space `tetralemmaOverride`) | `util.py` (`tetralemma_policy`) | `allowExcludedMiddle=1`, `allowContradiction=0`, `neitherThreshold=0.1` | Shared catuskoti policy under `<architecture>`; a space sets `<tetralemmaOverride enabled="true">` + its own `<TetralemmaPolicy>` to override. Legacy top-level `<TetralemmaPolicy>` still read as fallback. |
 | `hetTolerance` | `AttentionContext.install`, `SentenceField.arrive` | `1.0` | The fraction of overlapping evidence retained on both lanes of an arrival. Zero removes the shared overlap, and one preserves both lanes. |
 | `device` | `Models.py` (run entry) | unset | Runtime device (`cpu`, `gpu`, `cuda`, `mps`), used only when `BASICMODEL_DEVICE` is unset. |
-| `trainEmbeddings` | `Models.py` (BaseModel init) | unset | Architecture-level boolean read ahead of `<training><trainEmbedding>`: `true` selects `BOTH`, `false` selects `NONE`. |
 
 ### `<architecture><training>` level
 
@@ -737,7 +722,6 @@ Abridged from `data/MM_xor.xml`:
       <numEpochs>400</numEpochs>
       <learningRate>0.005</learningRate>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>JOINT</trainEmbedding>
       <embeddingScale>0.05</embeddingScale>
       <autoload>false</autoload>
     </training>
@@ -818,7 +802,6 @@ only the field operators `intersection`, `union` and `not`.
       <numEpochs>2</numEpochs>
       <batchSize>128</batchSize>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>BACKPROP</trainEmbedding>
       <autosave>true</autosave>
       <checkpointEveryBatches>500</checkpointEveryBatches>
       <sentenceExpectation>true</sentenceExpectation>
@@ -832,7 +815,6 @@ only the field operators `intersection`, `union` and `not`.
 Key points:
 
 - `<data><dataType>embedding</dataType>` activates the embedding-based input pipeline alongside the neural model.
-- `trainEmbedding=BACKPROP` trains model layers with gradients flowing through the codebook.
 - XML config defines the architecture. `weightsPath` stores the neural model checkpoint.
 - `minFrequency` gates vocabulary admission; words below it are buffered until they exceed the threshold.
 
@@ -960,8 +942,8 @@ the next step it is a second input of the order-zero Sigma beside the row
 itself, which is then twice as wide. The same holds one order up: each concept's
 activation one step back is a column of the concept store of its own, on which
 a kind of a higher order may hold an entry. A concept brought by a row is linked to
-the row's delayed input at zero, on its value or its not-value as the wiring
-draws; learned above zero on the not-value it reads "there now and not
+the row's delayed input at zero, on its value or its not-value; learned above zero
+on the not-value it reads "there now and not
 before". For basic percepts one step is one tick of the model's clock at
 which percepts are read: a sentence's opening; a look's read is given what is
 one step back and is not kept, so the basic percepts are compared from opening
@@ -998,11 +980,6 @@ with no examples. A delivered byte enters the universal property before the
 first cut. A subsequent property split learns which child holds that byte.
 The explicit false setting restores the taught character classes used by
 older fixtures.
-
-`architecture.floatingSymbolsPerColumn` defaults to one. Each symbol reads
-one fixed column, and many concepts can select the same symbol. A larger
-configured count preserves the learned floating-owner scheme for models
-trained at that width.
 
 `architecture.ideaTransitions` (false) records the sequence links of item 1.4
 (Alec, 2026-11-27: "the idea store has a graph of transitions which is not

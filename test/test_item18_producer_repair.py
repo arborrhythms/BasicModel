@@ -8,19 +8,31 @@ import torch
 from Layers import ConceptStore, SparseLayer
 
 
-def word_model():
+def word_model(tmp_path=None):
+    """``tmp_path`` given: the model keeps the taught percept inventory
+    (``perceptsFromIgnoto`` false; on by default since 077c6932c0, where a
+    new inventory starts from ignoto with no well-known atoms)."""
     from data import TheData
     from Models import BaseModel
     TheData.processLM({split:dict(text=['.'] if split=='train' else [],label=[])
                       for split in ('train','validation','test')})
-    model=BaseModel.from_config('data/MM_corpus_lessons.xml',data=TheData)[0]
+    config='data/MM_corpus_lessons.xml'
+    if tmp_path is not None:
+        from pathlib import Path
+        src=Path(config).read_text()
+        assert src.count('<architecture>')==1
+        config=tmp_path/'MM_corpus_lessons_taught.xml'
+        config.write_text(src.replace('<architecture>',
+            '<architecture>\n    <perceptsFromIgnoto>false</perceptsFromIgnoto>',1))
+        config=str(config)
+    model=BaseModel.from_config(config,data=TheData)[0]
     model._tensor_peer_while_eager=True
     model.eval()
     return model
 
 
-def test_01_wholes_hold_on_every_byte(eager_reading):
-    model=word_model()
+def test_01_wholes_hold_on_every_byte(tmp_path, eager_reading):
+    model=word_model(tmp_path)
     try:
         ws=model.wholeSpace
         capital=ws.well_known_atoms['capital']

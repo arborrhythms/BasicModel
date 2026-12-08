@@ -1,6 +1,7 @@
 """Compose-loop tree controls and motor output: ``enqueue`` puts the
 attended unit in STM, ``dequeue`` takes the oldest STM entry into the output
-buffer, ``act`` emits that buffer (Alec, 2026-12-07)."""
+buffer, ``act`` emits that buffer, and ``imagine`` lights the attended
+buffer with an STM entry taken down the way back (Alec, 2026-12-07)."""
 import pytest
 import torch
 
@@ -9,6 +10,10 @@ from Memory import STMChunks as C
 
 #: What each path's output was painted from, as its looks ended.
 painted = []
+#: The look's buffer as each round's choice read it.
+buffers = []
+#: Each path's answer as its cost reads it: the columns painted, of how many.
+answers = []
 
 
 def supplied(model, monkeypatch, after):
@@ -22,6 +27,8 @@ def supplied(model, monkeypatch, after):
     choose_look, choose_round = chooser.choose_look, Looks._choose_round
     left, trees = list(after), []
     painted.clear()
+    buffers.clear()
+    answers.clear()
     names = model.languageSpace.TREE_OPERATORS
 
     def round_choice(key, can_attend, **options):
@@ -36,6 +43,7 @@ def supplied(model, monkeypatch, after):
 
     def recorded(self, state, rounds, inputs, held_stack, *args, **kwargs):
         trees.append(held_stack)
+        buffers.append(args[-1])
         return choose_round(self, state, rounds, inputs, held_stack, *args, **kwargs)
     end = Looks.end
 
@@ -43,6 +51,13 @@ def supplied(model, monkeypatch, after):
         result = end(self)
         painted.append(self.output_readings())
         return result
+    operators = Looks.operators
+
+    def counted(self):
+        result = operators(self)
+        answers.append(result.answer)
+        return result
+    monkeypatch.setattr(Looks, 'operators', counted)
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
     monkeypatch.setattr(Looks, '_choose_round', recorded)
     monkeypatch.setattr(Looks, 'end', ended)
@@ -54,7 +69,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine think conceptualize visualize parts wholes cognize'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -95,6 +110,9 @@ def of(tree, slot):
 def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
     read(tmp_path, monkeypatch, [])
     assert filled(painted[-1]) == []
+    # An answer of nothing: its length is zero of the painted columns.
+    length, capacity = answers[-1]
+    assert int(length[0]) == 0 and capacity == painted[-1][0].shape[1] > 0
 
 
 def test_dequeue_takes_the_oldest_entry_off_the_tree(tmp_path, monkeypatch):
@@ -130,6 +148,10 @@ def test_act_emits_what_a_dequeue_generated(tmp_path, monkeypatch):
     (held, made), = record
     assert held == [of(before, leaves(before)[0])]
     assert made and filled(painted[-1]) == made
+    # The answer's length, as the path's cost reads it, is the columns act
+    # painted, of every column the output can be painted in.
+    length, capacity = answers[-1]
+    assert int(length[0]) == len(made) and capacity == painted[-1][0].shape[1]
 
 
 def test_a_dequeued_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp_path, monkeypatch):
@@ -181,9 +203,75 @@ def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
         read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'dequeue'])
 
 
+def attended(buffer):
+    """Row 0's attended buffer: its percept rows and their activity."""
+    return buffer.percepts[0].tolist(), buffer.activity[0]
+
+
+def test_imagine_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['imagine'])
+    # The entry stays where it was: imagining does not consume the thought.
+    assert leaves(trees[-1]) == leaves(trees[-2]) and len(leaves(trees[-1])) == 3
+    for field in (C.PERCEPTS, C.STACK, C.DEPTH):
+        assert torch.equal(trees[-1][field], trees[-2][field])
+    rows, activity = attended(buffers[-1])
+    # The sensory field holds what the way back lit, and no unit to enqueue.
+    assert any(row >= 0 for row in rows) and float(activity.sum()) > 0
+    assert int(buffers[-1].unit[0]) == -1
+    assert filled(painted[-1]) == []
+
+
+def test_imagine_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, monkeypatch):
+    import Salience
+    from SentenceLooks import Looks, strongest
+    reverse, imagine, calls, inside = Salience.reverse, Looks._imagine, [], []
+
+    def recorded(owner, concepts, rows, **kwargs):
+        values = reverse(owner, concepts, rows, **kwargs)
+        if inside and inside[-1] is not None:
+            calls.append((kwargs, concepts, len(rows), values))
+        return values
+
+    def imagining(self, readings):
+        inside.append(filled((readings[0],)))
+        try:
+            return imagine(self, readings)
+        finally:
+            inside.append(None)
+    monkeypatch.setattr(Salience, 'reverse', recorded)
+    monkeypatch.setattr(Looks, '_imagine', imagining)
+    trees = read(tmp_path, monkeypatch, ['imagine'])
+    before = trees[-2]
+    # What is imagined is the root, the oldest entry, with what is under it.
+    assert inside[0] == [of(before, leaves(before)[0])]
+    (kwargs, concepts, count, values), = calls
+    assert kwargs == {'charted': True}
+    assert values.shape[0] == count and bool((concepts > 0).any())
+    # One field: each basic percept at the most any of the entry's leaves
+    # gave it, and the strongest of them attended.
+    ids, strength = strongest(range(count), values[:, 0].amax(-1)[:, None])
+    rows, activity = attended(buffers[-1])
+    assert rows == ids[0].tolist()
+    torch.testing.assert_close(activity, strength[0].to(activity))
+
+
+def test_next_changes_which_entry_is_imagined(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['imagine'])
+    first = attended(buffers[-1])[0]
+    trees = read(tmp_path, monkeypatch, ['next', 'imagine'])
+    assert leaves(trees[-1]) == leaves(trees[-2])
+    assert attended(buffers[-1])[0] != first
+
+
+def test_imagine_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
+    with pytest.raises(AssertionError, match='imagine'):
+        read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'imagine'])
+
+
 def test_the_loop_holds_no_retain_drop_or_push(tmp_path, monkeypatch):
     from Language import LanguageSpace
-    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue')
+    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue', 'imagine',
+                                            'think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson
     for gone in ('retain', 'drop', 'push'):
@@ -260,6 +348,8 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
         with torch.no_grad():
             reading = model.understand(model.inputSpace.prepInput(['alpha']))
             assert leaves(trees[-1]), 'the word reached STM'
+            length, capacity = answers[-1]
+            assert capacity > 0 and not length.any()
             assert not model.languageSpace.runs('act')
             answer = model.reverseOutput(reading, model.resolveAnswer(reading, What.inference(0)))
             assert answer.texts == ('',)
@@ -270,3 +360,99 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
             assert score['cases'][0]['returned'] == '' and score['passed'] == 0
     finally:
         model.End()
+
+@pytest.mark.parametrize('operation', ['think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize'])
+def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
+    trees = read(tmp_path, monkeypatch, ['imagine', operation])
+    before, after = trees[-2:]
+    assert torch.equal(before[C.STACK], after[C.STACK])
+    assert filled(painted[-1]) == []
+    if operation == 'visualize':
+        assert int(buffers[-1].unit[0]) == -1
+    else:
+        torch.testing.assert_close(buffers[-1].activity, buffers[-2].activity)
+
+def test_field_directions_and_one_pump_delay(monkeypatch):
+    from types import SimpleNamespace
+    from SentenceLooks import Looks, LookInputs
+    from symbol_fixtures import only_stated, weigh
+    from test_item14_unit_delay import _two_orders
+
+    owner, store, rows = _two_orders(monkeypatch)
+    x, parent, delayed = (rows[k] for k in ('x', 'gained', 'before'))
+    weigh(owner, owner.add_concept_edge(parent, x), 1.)
+    weigh(owner, owner.link_delayed_concept(delayed, x), 1.)
+    only_stated(store, parent, delayed)
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    selected = torch.tensor([True, False])
+    def project(name, field):
+        inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+        result, _ = Looks._field_step(looks, name, selected, None, inputs, None)
+        torch.testing.assert_close(result.current[1], field[1])
+        return result.current
+
+    seed = torch.zeros(2, owner.nVectors, 2)
+    seed[:, x, 0] = .7
+    upper = project('wholes', seed)
+    assert upper[0, parent, 0] > .4 and upper[0, delayed, 0] == 0
+    pump = project('cognize', seed)
+    assert pump[0, delayed, 0] > .4
+    seed.zero_()
+    seed[:, parent, 0] = .7
+    lower = project('parts', seed)
+    assert lower[0, x, 0] > .4
+
+
+def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(monkeypatch):
+    from types import SimpleNamespace
+    from SentenceLooks import Looks, LookBuffer, LookInputs
+    from basic_fixtures import feature
+    from test_cs_sparse_weights import _cs, _mint_row
+    from test_item14_unit_delay import _keyed
+
+    _keyed(monkeypatch, on=False)
+    owner = _cs(nS=64, order=2)
+    seat = _mint_row(owner, 0, 9001)
+    feature(owner, seat, 'ps', 123, size=1.)
+    sigma = owner.order_zero
+    percept, = [p for p, _ in sigma.entries(seat) if p < len(owner.basic_percepts.index)]
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    current = torch.full((2, owner.nVectors, 2), .25)
+    inputs = LookInputs(None, None, None, current, None, None, None, None, None)
+    selected = torch.tensor([True, False])
+    from BasicPercepts import attended_capacity
+    ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
+    ids[:, 0] = percept
+    activity = (ids >= 0).float().requires_grad_()
+    buf = LookBuffer(torch.tensor([17, 18]), ids, activity, None)
+    result, kept = Looks._field_step(looks, 'conceptualize', selected, None, inputs, buf)
+    assert kept is buf
+    assert result.current[0, seat, 0] > .4
+    assert not result.current[0, sigma.nOutput:].count_nonzero()
+    torch.testing.assert_close(result.current[1], current[1])
+    derivative, = torch.autograd.grad(result.current[0, seat, 0], activity)
+    assert derivative[0, 0] > 0 and not derivative[1].count_nonzero()
+    same, seen = Looks._field_step(looks, 'visualize', selected, None, result, buf)
+    assert same is result
+    assert seen.unit.tolist() == [-1, 18]
+    assert seen.activity[0, seen.percepts[0] == percept].sum() > 0
+    torch.testing.assert_close(seen.percepts[1], ids[1])
+    torch.testing.assert_close(seen.activity[1], activity[1])
+
+def test_think_presents_a_named_root_with_its_two_evidence_lanes():
+    from types import SimpleNamespace
+    from SentenceLooks import Looks, LookInputs
+    from test_cs_sparse_weights import _cs, _mint_row
+    owner = _cs(nS=64, order=2)
+    row = _mint_row(owner, 0, 9101)
+    field = torch.zeros(1, owner.nVectors, 2)
+    opened = LookInputs(None, None, None, field, None, None, None, None, None)
+    gate = torch.tensor([True])
+    value = owner.similarity_codebook.lookup_rows([row])
+    tree, _ = C.deposit(C.empty(1, 2, value.shape[-1]), value, gate, order=0,
+                        row=row, named=True, truth=torch.tensor([.6, .4]))
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    result, _ = Looks._field_step(looks, 'think', gate, tree, opened, None)
+    expected = field.clone()
+    expected[0, row] = torch.tensor([.6, .4])
+    torch.testing.assert_close(result.current, expected)

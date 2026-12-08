@@ -110,11 +110,13 @@ class TestBasicModelGrammarConfiguration(unittest.TestCase):
     # ADAPTED 2026-07-05: the relation family (isEqual, isPart) relocated
     # to <Queries>; the lattice max is named 'union' (dual to intersection);
     # the additive left+right op moved to <PartSpace> as 'chunk'.
+    # 28e060c45e retired 'change' from complete.grammar; a clause is the
+    # pending application of its cue to the subject.
     REQUIRED_OPS = {
         'non', 'not',
         'add', 'multiply',
         'intersection', 'union',
-        'change', 'lower_unary', 'lift',
+        'lower_unary', 'lift',
     }
 
     def setUp(self):

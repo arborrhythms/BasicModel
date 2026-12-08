@@ -31,9 +31,13 @@ def test_sentence_identity_is_recomputable_and_does_not_consume_global_rng():
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_one_presentation_updates_detached_context_at_the_close(eager_reading):
+def test_one_presentation_updates_detached_context_at_the_close(eager_reading, monkeypatch):
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
+    # The loop forces no enqueue (572b84e38b): each sentence's reading is
+    # supplied in source order, so that each sentence reaches its close.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     try:
         texts = ['hello world','hello there','loving world','loving there']
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).

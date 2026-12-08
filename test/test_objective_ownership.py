@@ -123,6 +123,10 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         model.End()
     monkeypatch.setattr(SentenceField, 'reconstruct', read)
     monkeypatch.setattr(Models.BasicModel, '_sentence_numeric_error', score)
+    # The trial's answer reads the words the reading put on the tree, and
+    # the loop forces no enqueue (572b84e38b): the reading is supplied.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     optimizer = model.getOptimizer(lr=.01)
     try:
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)

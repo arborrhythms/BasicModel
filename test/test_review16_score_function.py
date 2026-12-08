@@ -22,8 +22,12 @@ def test_departure_values_are_unique_and_identity_and_exact_stop_are_excluded():
         layer.stand_in.stop.fill_(0)
     _, _, route = layer(torch.tensor([[[2.], [3.]]]), slots=2, stop_exact=torch.tensor([True]))
     assert route['action'].tolist() == [0]
+    # The menu: four binary rules on the pair, the two unary rules at each of
+    # the two slots, then STOP. Rules act at the end of the vine (e346a40367,
+    # item 1.4): a unary rule is offered on the last entry only, so Negate is
+    # eligible there and not at the first slot.
     assert route['departure_eligible'].tolist() == [[False, False, True, False,
-                                                  False, True, False, True, False]]
+                                                  False, False, False, True, False]]
     _, _, readable = layer(torch.tensor([[[2.], [3.]]]), slots=2, stop_exact=torch.tensor([False]))
     assert readable['departure_eligible'][0, -1]
 
