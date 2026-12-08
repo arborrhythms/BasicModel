@@ -1243,19 +1243,44 @@ term is chosen by the kind of the supplied answer, never by a configuration
 flag.
 
 **The cost of operators, and of taking none.** A path's cost is the error
-of its answer and reconstruction, a production cost, and a cost for taking
-no operator, ERR = (T − A)² + numOperators × C(O) + MAX_N × (numOperators < 1),
-with the last term graded. The production cost
-(`WholePaths.operator_count`, term `operator.application`) is C(O),
-`operatorCost` where `minimalWFF` is on and zero where it is off (a model
-is asked for the least formula once it gets the right answer), for each
-operator the path took: each look of the compose
+of its answer and reconstruction, a production cost on the answer's length,
+a charge for each illegal operator, and a cost for taking no operator,
+ERR = (T − A)² + C(O) (e^{kn/N} − 1) / (e^k − 1) + ¼ C(O) × numIllegal +
+MAX_N × (numOperators < 1), with the last term graded. The production cost
+was ruled by Alec on 2026-12-07: "Please gate operator cost with
+minimalWFF. It should probably be an increasing cost, so a dozen words for
+an answer costs nothing, but longer answers are increasingly penalized.
+Maybe cost is exponentially increasing from 0..1 according to MinimalWFF
+parameter over the length of the sentence output buffer." It is term
+`operator.answer_length` (`WholePaths.answer_length_charge`,
+`Language.answer_length_cost`): k is `minimalWFF`, a number ≥ 0, and at
+k = 0 the term is zero; C(O) is `operatorCost`; n is the units the answer
+holds of its output buffer's N (`WholePaths.answer_length`). Where the
+generate walk made the answer, n is the words the walk said and N the
+words the realised answer holds room for (`AnswerConstruction.length`; the
+walk's `generateBudget`, cut to twice `occurrenceCapacity`). Elsewhere,
+where the compose loop ran, n is the columns the one output is read from
+(`SentenceLooks.Looks.output_readings`: what `act` painted, or, in a loop
+where neither `act` nor `dequeue` runs, every reading its tree holds) and N
+every column it can be painted in, min(`stmNodes`, 2 × `stmCapacity`)
+(`LoopOperators.answer`). A path with no answer and no loop pays nothing.
+The term is zero for an empty answer, C(O) for a full buffer, and rising and
+convex between: with N = 64 and k = 8 a dozen words cost about 0.001 C(O)
+and 48 words about 0.13 C(O). No operator pays for being taken and no
+choice is charged: the earlier flat C(O) per operator and per application's
+choice is gone. An illegal operator pays ¼ `operatorCost`
+(`Language.illegal_operator_cost`, term `operator.illegal`) whatever
+`minimalWFF` is. Whether a path took an operator
+(`WholePaths.operator_count`) still decides the last term: each look of the compose
 loop, `attend` or a fragment, a look that found nothing among them (where no
 look reads, each word that arrived), each compose application, each
 generated one, and the `done` that ends the loop, which every sentence
-pays, chosen or forced at its last action. A STOP costs nothing. MAX_N
+takes, chosen or forced at its last action. MAX_N
 (`LanguageSpace.not_trying_cost`) is the least power of two above MAX_O ×
-C(O), where MAX_O (`Language.operator_ceiling`) is the most operators a
+C(O), which is above the most a path's operators can be charged (C(O) for
+a full answer and ¼ C(O) for an illegal operator at each round, C(O) (1 +
+rounds / 4) ≤ MAX_O × C(O)), so a right answer always costs less than a
+wrong one, where MAX_O (`Language.operator_ceiling`) is the most operators a
 sentence's path can count, read from the budgets that bound them: the more
 of `attentionBudget` (a round of the compose loop, a look or a rule) and
 `occurrenceCapacity` (a word arriving where no look reads it), one for

@@ -450,7 +450,7 @@ def test_output_departure_runs_only_the_last_stage(monkeypatch):
         inputSpace=NS(data=NS(has_supervised_outputs=True)),
         # The stub path takes no operator; its cost of not trying is not
         # what is measured here.
-        languageSpace=NS(operator_cost=1., not_trying_cost=2., _generate_binary_ops=(), _generate_unary_ops=()))
+        languageSpace=NS(not_trying_cost=2., _generate_binary_ops=(), _generate_unary_ops=()))
     __import__('clock_fixtures').install(model, 7)
     before = ThoughtTrialState(model)
     registry = Error(row_mask=active)

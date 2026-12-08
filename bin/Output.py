@@ -387,6 +387,9 @@ class AnswerConstruction:
     texts: Tuple[Optional[str], ...] = field(default_factory=tuple)
     byte_amounts: Any = None         # graded writer output [batch, place, byte]
     answer_field: Any = None         # the conceptual field the answer is made from
+    # (words [batch], capacity) where the generate walk made the answer: the
+    # words it said of those the answer holds room for (WholePaths.answer_length).
+    length: Any = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "trace", tuple(self.trace))

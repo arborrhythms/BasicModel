@@ -142,7 +142,7 @@ def test_forward_only_rule_stops_safely_when_inapplicable():
     assert torch.isfinite(routing["probability"]).all()
 
 
-def test_an_illegal_operator_is_charged_with_minimal_wff_on_or_off(tmp_path):
+def test_an_illegal_operator_is_charged_whatever_minimal_wff_is(tmp_path):
     import xml.etree.ElementTree as ET
     import Language
     import util
@@ -163,16 +163,17 @@ def test_an_illegal_operator_is_charged_with_minimal_wff_on_or_off(tmp_path):
         ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
         util.init_config(path=str(path), defaults_path=str(model_xml))
 
-    # The default has minimalWFF off: a legal operator pays nothing, an
-    # illegal one a quarter of the declared cost.
+    # The default has minimalWFF 0: no answer pays for its length, and an
+    # illegal operator pays a quarter of the declared cost.
     util.init_config(path=str(model_xml), defaults_path=str(model_xml))
     try:
         declared = Language.configured_operator_cost()
-        assert declared > 0 and float(Language.charged_operator_cost()) == 0.0
+        assert declared > 0 and Language.configured_minimal_wff() == 0.0
+        assert float(Language.answer_length_cost(torch.tensor([64.]), 64)[0]) == 0.0
         assert Language.illegal_operator_cost() == 0.25 * declared
-        for minimal, charged in (("false", 0.0), ("true", 2.0)):
+        for minimal, full in (("0", 0.0), ("8", 2.0)):
             configured(minimal, "2")
-            assert float(Language.charged_operator_cost()) == charged
+            assert float(Language.answer_length_cost(torch.tensor([64.]), 64)[0]) == full
             assert Language.illegal_operator_cost() == 0.5
     finally:
         util.init_config(path=str(model_xml), defaults_path=str(model_xml))

@@ -183,7 +183,8 @@ def answer_cost(model, construction, thoughts, questions, active, registry, *, s
 
 
 def operator_count(language, observation, output_trace, like):
-    """The operators this path took, never a STOP. Where its compose loop
+    """The operators this path took, never a STOP, as :func:`not_trying`
+    reads them (whether the path took any but ``done``). Where its compose loop
     ran: each round the loop took, whatever the round took and whether or
     not it applied, and the ``done`` that ended it
     (:meth:`SentenceLooks.Looks.operators`). Where no loop ran: each word
@@ -214,19 +215,38 @@ def operator_count(language, observation, output_trace, like):
 
 def answer_part(language, cost):
     """The answer's error as a path's cost holds it beside its operators':
-    times MAX_N (``LanguageSpace.not_trying_cost``, the least power of two
-    above the most a path's operators can cost), so that a path whose
-    answer is right costs less than one whose answer is wrong however many
-    operators the first took (Alec, 2026-12-05: "The the reward for a
-    correct guess has to be greater than the maximal number or words
-    permitted."). The error's own term, and its gradient, are not scaled."""
+    times MAX_N (``LanguageSpace.not_trying_cost``, above the most a path's
+    operators can be charged), so that a path whose answer is right costs
+    less than one whose answer is wrong however long the first answer and
+    however many illegal operators it took (Alec, 2026-12-05: "The the
+    reward for a correct guess has to be greater than the maximal number or
+    words permitted."). The error's own term, and its gradient, are not
+    scaled."""
     return None if cost is None else cost * language.not_trying_cost
 
 
-def application_cost(language, observation, output_trace, like):
-    """The production cost: C(O), ``operatorCost``, for each operator taken
-    (:func:`operator_count`)."""
-    return operator_count(language, observation, output_trace, like) * language.operator_cost
+def answer_length(observation, construction):
+    """``(length [B], capacity)``: the units a path's answer holds of its
+    output buffer's, or ``None`` where it made no answer. Where the generate
+    walk made the answer, the words it said of the words the answer holds
+    room for (``AnswerConstruction.length``). Elsewhere, where the compose
+    loop ran, the columns its one output is read from, of every column it
+    can be painted in (``SentenceLooks.LoopOperators.answer``)."""
+    if construction is not None and construction.length is not None:
+        return construction.length
+    loop = observation.get('operators')
+    return None if loop is None else loop.answer
+
+
+def answer_length_charge(observation, construction, like):
+    """C(O) on a path's answer, ``[B]`` (:func:`Language.answer_length_cost`):
+    nothing where it made none."""
+    from Language import answer_length_cost
+    answer = answer_length(observation, construction)
+    if answer is None:
+        return like.new_zeros(len(like))
+    length, capacity = answer
+    return answer_length_cost(length.to(like), capacity)
 
 
 def not_trying(language, observation, count, like):
@@ -381,12 +401,12 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
             cost, construction, output_trace = None, None, None
         # A reused prefix may already hold this term. Replace its complete
         # count after the changed suffix, rather than charging the prefix twice.
-        registry._terms.pop('operator.application', None)
+        registry._terms.pop('operator.answer_length', None)
         registry._terms.pop('operator.illegal', None)
         registry._terms.pop('compose.not_trying', None)
         like = observation['record'].root.new_zeros(len(active))
         count = operator_count(model.languageSpace, observation, output_trace, like)
-        registry.add('operator.application', count * model.languageSpace.operator_cost,
+        registry.add('operator.answer_length', answer_length_charge(observation, construction, like),
             category='reg', objective='reconstruction', side='R')
         loop = observation.get('operators')
         if (loop is not None and getattr(loop, 'failed', None) is not None

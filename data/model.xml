@@ -20,15 +20,16 @@
     <separateChooser>false</separateChooser>
     <reconstructionJitter>0</reconstructionJitter>
     <explorePaths>1</explorePaths>
-    <!-- C(O): one logit unit per compose or generate application's choice,
-         and one path-cost unit per operator a path takes, each look of the
-         compose loop among them. A path that takes none costs MAX_N, the
-         least power of two above MAX_O × C(O), MAX_O read from the
-         attention, word, STM and generate budgets (Language.operator_ceiling). -->
+    <!-- C(O): what a path's answer pays at a full output buffer
+         (Language.answer_length_cost), and four times what an illegal
+         operator pays. A path that takes no operator but done costs MAX_N,
+         the least power of two above MAX_O × C(O), MAX_O read from the
+         attention, word and generate budgets (Language.operator_ceiling). -->
     <operatorCost>1</operatorCost>
-    <!-- Charge C(O): off while a model is learning to get the right answer,
-         on to ask it for the least well-formed formula that gets it. -->
-    <minimalWFF>false</minimalWFF>
+    <!-- k >= 0: an answer of n units of its output buffer's N pays
+         operatorCost (exp(k n/N) - 1) / (exp(k) - 1); 0 charges nothing.
+         k = 8, N = 64: a dozen words about 0.001, 48 words about 0.13. -->
+    <minimalWFF>0</minimalWFF>
     <!-- Expose available operators and loop context to the chooser so it
          learns legality instead of hard-masking inapplicable operations. -->
     <learnedLegality>true</learnedLegality>

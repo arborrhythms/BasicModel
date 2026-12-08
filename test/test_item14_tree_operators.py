@@ -12,6 +12,8 @@ from Memory import STMChunks as C
 painted = []
 #: The look's buffer as each round's choice read it.
 buffers = []
+#: Each path's answer as its cost reads it: the columns painted, of how many.
+answers = []
 
 
 def supplied(model, monkeypatch, after):
@@ -26,6 +28,7 @@ def supplied(model, monkeypatch, after):
     left, trees = list(after), []
     painted.clear()
     buffers.clear()
+    answers.clear()
     names = model.languageSpace.TREE_OPERATORS
 
     def round_choice(key, can_attend, **options):
@@ -48,6 +51,13 @@ def supplied(model, monkeypatch, after):
         result = end(self)
         painted.append(self.output_readings())
         return result
+    operators = Looks.operators
+
+    def counted(self):
+        result = operators(self)
+        answers.append(result.answer)
+        return result
+    monkeypatch.setattr(Looks, 'operators', counted)
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
     monkeypatch.setattr(Looks, '_choose_round', recorded)
     monkeypatch.setattr(Looks, 'end', ended)
@@ -100,6 +110,9 @@ def of(tree, slot):
 def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
     read(tmp_path, monkeypatch, [])
     assert filled(painted[-1]) == []
+    # An answer of nothing: its length is zero of the painted columns.
+    length, capacity = answers[-1]
+    assert int(length[0]) == 0 and capacity == painted[-1][0].shape[1] > 0
 
 
 def test_dequeue_takes_the_oldest_entry_off_the_tree(tmp_path, monkeypatch):
@@ -135,6 +148,10 @@ def test_act_emits_what_a_dequeue_generated(tmp_path, monkeypatch):
     (held, made), = record
     assert held == [of(before, leaves(before)[0])]
     assert made and filled(painted[-1]) == made
+    # The answer's length, as the path's cost reads it, is the columns act
+    # painted, of every column the output can be painted in.
+    length, capacity = answers[-1]
+    assert int(length[0]) == len(made) and capacity == painted[-1][0].shape[1]
 
 
 def test_a_dequeued_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp_path, monkeypatch):

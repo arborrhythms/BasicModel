@@ -10428,7 +10428,10 @@ class BasicModel(BaseModel):
             construction = AnswerConstruction(actual=actual, derivation=derivation, byte_amounts=amounts,
                 concepts=walked, percepts=percepts, surface=surface,
                 trace=derivation.grammar_trace + ({'operation': 'generate:grammar'},
-                    {'operation': 'generate:occurrences'}, {'operation': 'reverse:order_zero'}), texts=texts)
+                    {'operation': 'generate:occurrences'}, {'operation': 'reverse:order_zero'}), texts=texts,
+                # The words said, of the realised slab's room (a walk that
+                # said more is cut to it).
+                length=(generated.counts.clamp_max(walked.shape[1]), int(walked.shape[1])))
             if field is not None or understanding.sentence_records:
                 # The answer of values reads the field the answer is made
                 # from: the one given for this path, or the field kept at

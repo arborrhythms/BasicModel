@@ -131,7 +131,7 @@ def test_temperature_does_not_enter_credit():
         torch.testing.assert_close(warm['probabilities'], cold['probabilities'])
     # The unary acts on the end of the vine only (the second entry).
     torch.testing.assert_close(cold['probabilities'], torch.tensor(
-        [[-step.operator_cost, -torch.inf, -step.operator_cost, 0.]]).softmax(-1))
+        [[0., -torch.inf, 0., 0.]]).softmax(-1))
 
 
 def test_deadline_masks_unary_and_stop_in_the_credit_distribution():

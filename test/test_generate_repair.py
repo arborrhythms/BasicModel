@@ -17,7 +17,6 @@ def controlled_walk(monkeypatch, mode):
         _generate_unary_ops=(SimpleNamespace(meaning_layout=None),)*unary, _generate_policy_width=2)
     owner.generate_policy_logits = lambda x,features=None: x.new_zeros(len(x), binary+unary+1)
     from Language import LanguageSpace
-    owner.operator_cost = 1.
     owner.parts_of_speech = SimpleNamespace(_space=None)
     owner.choose_generate = MethodType(LanguageSpace.choose_generate, owner)
     def menu(language, parent, live, **options):
@@ -152,7 +151,6 @@ def test_winning_departure_credit_reaches_only_generate_policy_and_its_owner():
     language = SimpleNamespace(generate_policy=policy, _generate_policy_width=2,
         generate_parameters=lambda: tuple(policy.parameters()),
         _tree_layer=lambda arity: SimpleNamespace(exploration_fraction=.5, exploration_temperature=1.))
-    language.operator_cost = 1.
     language._generate_binary_ops = (SimpleNamespace(),)
     language._generate_unary_ops = (SimpleNamespace(),)
     language.generate_policy_logits = policy

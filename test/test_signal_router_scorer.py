@@ -19,11 +19,15 @@ def test_unified_anchor_shapes():
     assert step.stand_in.reduce.shape == (2, 4)
     assert step.stand_in.unary.shape == (1, 4)
 
-@pytest.mark.parametrize("minimal_wff", [False, True])
-def test_scores_and_probabilities_match_explicit_enumeration(minimal_wff):
+@pytest.mark.parametrize("minimal_wff", [0, 8])
+def test_scores_and_probabilities_match_explicit_enumeration(minimal_wff, monkeypatch):
+    # No choice is charged for its operator, whatever ``minimalWFF`` is: C(O)
+    # is a path's charge on its answer's length (test_item18_operator_cost).
     from util import TheXMLConfig
-    TheXMLConfig.set("architecture.minimalWFF", minimal_wff)
-    TheXMLConfig.set("architecture.operatorCost", 0.5)
+    values = {"architecture.minimalWFF": minimal_wff, "architecture.operatorCost": 0.5}
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, "get", lambda key, *a, **k:
+                        values[key] if key in values else get(key, *a, **k))
     step = OperationSelectionLayer(d_model=1, ops=[Add()], unary_ops=[Negate()], temperature=2)
     stand_in(step)
     with torch.no_grad():
@@ -32,7 +36,5 @@ def test_scores_and_probabilities_match_explicit_enumeration(minimal_wff):
     _, _, route = step(x, slots=3)
     # Binary rules consume the final pair and unary rules the final entry.
     expected = torch.tensor([[-torch.inf, 12., -torch.inf, -torch.inf, -12., 7./3]])
-    if minimal_wff:
-        expected[:, :-1] -= 0.5
     torch.testing.assert_close(route['logits'], expected)
     torch.testing.assert_close(route['probabilities'], expected.softmax(-1))

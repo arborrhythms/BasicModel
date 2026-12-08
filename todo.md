@@ -205,6 +205,16 @@ Standing rules:
   emits that buffer ([ModelLoop](doc/ModelLoop.md#system1-operations)). The loop holds no `retain`,
   `drop`, `push` or `pop`, and no motor queue apart from STM. `imagine` is the fourth move: an STM
   entry goes down the way back and lights the attended buffer, and stays on the tree.
+- **C(O) is charged on the answer's length (Alec, 2026-12-07).** "It should probably be an
+  increasing cost, so a dozen words for an answer costs nothing, but longer answers are
+  increasingly penalized"; "a little air time is OK." `minimalWFF` is a number k, zero for no
+  charge; an answer of n units in an output buffer of N pays `operatorCost` × (e^(kn/N) − 1) /
+  (e^k − 1) (`Language.answer_length_cost`). No operator and no choice pays a flat charge. An
+  illegal operator pays a quarter of `operatorCost` whatever k is: "we allow breaking the law,
+  and charge it in proportion to its cost on society". **For Alec:** in a loop where neither
+  `act` nor `dequeue` runs, n counts every reading the tree holds, since the single output is
+  read from them; if only what `act` painted should count, n is zero there. No training run
+  with k above zero has been made.
 - **Access by symbol or percept (Alec, 2026-12-07).** What is outside the conceptual space reaches a
   concept by its symbol or its percept, each of which has a `.where`, never by the concept:
   "conceptual accesses outside of CS happen by corresponding symbol or percept"

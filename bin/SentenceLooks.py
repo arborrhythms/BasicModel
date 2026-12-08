@@ -357,6 +357,11 @@ class LoopOperators(NamedTuple):
     dones: torch.Tensor
     first_done: torch.Tensor
     failed: torch.Tensor | None = None
+    # The row's one output as its cost reads its length
+    # (``WholePaths.answer_length``): ``(length [B], capacity)``, the columns
+    # it is read from (:meth:`Looks.output_readings`) of every column it can
+    # be painted in. ``None`` where the looks kept no STM.
+    answer: tuple | None = None
 
 
 
@@ -1206,18 +1211,23 @@ class Looks:
         the ``done`` that ended each row ``[B]``, one in every row of the
         sentence, chosen or forced at its last action (a row that pays for
         ``done`` only where it chose it would find it cheaper not to; Alec,
-        2026-12-04); and the probability the first round put on ``done`` ``[B]``, with
+        2026-12-04); the probability the first round put on ``done`` ``[B]``, with
         its gradient on the compose chooser's scores; zero where ``done``
-        was not chosen against another operator there. None where the
-        loop took no round."""
+        was not chosen against another operator there; and the length of
+        the row's one output: the columns of :meth:`output_readings` that
+        hold a reading (what ``act`` painted, or in a row of a loop with no
+        motor output everything its tree holds), of all its columns. None
+        where the loop took no round."""
         if self._compose_rounds is None:
             return None
         history = self._compose_rounds.history
         rounds = ((history.action >= 0) & (history.action != 1)).sum(0)
         dones = ((history.action == 1).any(0) & self.present).long()
         first = history.logits[0].softmax(-1)[:, 1]
+        readings = None if self._held is None else self.output_readings()[0]
+        answer = None if readings is None else ((readings >= 0).any(-1).sum(-1), int(readings.shape[1]))
         return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.),
-                             failed=getattr(self, '_failed_ops', None))
+                             failed=getattr(self, '_failed_ops', None), answer=answer)
 
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from
