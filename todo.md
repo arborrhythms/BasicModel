@@ -279,6 +279,10 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       that breaks the earlier description. On that reading the pending application is right
       and the two tests' assertion that the earlier description no longer scores the token
       is what is restated. Confirm before changing them.)
+      He added: "I guess we would store popped also, since it applies to the state of the
+      baloon." (Claude's reading: a state the later sentence gives is added to the concepts
+      that characterize the object, beside red and balloon, and none is taken away, so the
+      object is then found by "popped" as well and still by "red balloon".)
   - **`test_event_storage.py`: three MTM staging failures** (`store.location(event)` is 0
     where None is expected): `test_embedded_event_takes_its_sentences_authority` (2),
     `test_staged_action_outcome_survives_restore_and_expires_with_its_participant`. Cause
