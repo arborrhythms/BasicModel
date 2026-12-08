@@ -115,6 +115,8 @@ class Consolidation:
         dirty_sigma = False
         dirty_pi = False
         check_fn = self.verified if evidence_fn is None else evidence_fn
+        touched_sigmas = set()
+        touched_pi = None
 
         for rel in pending:
             if not bool(check_fn(rel.row_handle)):
@@ -237,6 +239,8 @@ class Consolidation:
         store = alloc.layer(0)
         ltm1 = getattr(alloc, "parts", None)
         check_fn = self.verified if evidence_fn is None else evidence_fn
+        touched_sigmas = set()
+        touched_pi = None
 
         for rel in pending:
             if not bool(check_fn(rel.row_handle)):
@@ -271,6 +275,7 @@ class Consolidation:
                     if entry is None:
                         continue
                 sigma, _local, _col, place = entry
+                touched_sigmas.add(sigma)
                 if bool(sigma.place_negated[place]):
                     sigma.twin(place, optimizer)
                 if not getattr(sigma.value, "requires_grad", False):
@@ -294,7 +299,14 @@ class Consolidation:
                     if table.pi.find(cons_row, member) is None:
                         table.admit(cons_row, rel.antecedent, weight=1.0)
                         stats["admitted"] += 1
+                        touched_pi = table.pi
             else:
                 raise ValueError(f"unknown PendingRelation kind {rel.kind!r}")
+
+        for sigma in touched_sigmas:
+            if hasattr(sigma, "consolidate_svd"):
+                sigma.consolidate_svd()
+        if touched_pi is not None and hasattr(touched_pi, "consolidate_svd"):
+            touched_pi.consolidate_svd()
 
         return stats

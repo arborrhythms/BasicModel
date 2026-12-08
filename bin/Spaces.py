@@ -16084,6 +16084,8 @@ class ConceptualSpace(Space):
         oz = self.__dict__.get('_modules', {}).get('order_zero')
         if oz is not None:
             oz.admit_pending(optimizer)
+            if hasattr(oz, 'consolidate_svd'):
+                oz.consolidate_svd()
         alloc = getattr(self, '_concept_allocator', None)
         store = None if alloc is None else alloc._layers.get(0)
         if store is not None and hasattr(store, 'admit_pending'):

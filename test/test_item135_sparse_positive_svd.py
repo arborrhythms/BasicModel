@@ -227,3 +227,123 @@ def test_sparse_positive_svd_fullgraph_compile():
         assert not breaks, f"graph breaks in {name}: {breaks}"
         assert stats.get("unique_graphs", 0) == 1, f"expected 1 graph in {name}: {stats}"
         torch.testing.assert_close(c_out, e_out, rtol=2.0 ** -16, atol=2.0 ** -16, msg=name)
+
+
+def test_sparse_sigma4_consolidate_svd_cauchy_compile_and_fallback():
+    _init_default_xml()
+    from SigmaPi4 import SparseSigma4
+
+    # Diagonal & lower/upper chain over 4 symbols/concepts: floating=True so both back() and _compact_back() run.
+    sigma = SparseSigma4(4, 4, 4, symbols=4, nonlinear=False)
+    ref = SparseSigma4(4, 4, 4, symbols=4, nonlinear=False, naive=True)
+    owners = torch.arange(4)
+    sigma.owners = ref.owners = (lambda o=owners: o)
+    lists = [[0, 1, -1, -1], [1, 2, -1, -1], [2, 3, -1, -1], [3, -1, -1, -1]]
+    sigma.select([0, 1, 2, 3], lists)
+    with torch.no_grad():
+        for place, val in ((0, 1.0), (1, 0.5), (4, 1.25), (5, 0.25), (8, 1.0), (9, 0.5), (12, 1.5)):
+            sigma.value.data[place] = val
+    ref.load_state_dict(sigma.state_dict())
+
+    assert sigma.consolidate_svd()
+    assert sigma._svd_full is not None and sigma._svd_compact is not None
+
+    a = torch.tensor([[0.5, 0.25], [0.75, -0.5], [-0.25, 0.5], [1.0, 0.125]])
+    with torch.no_grad():
+        torch.testing.assert_close(sigma.back(a), ref.back(a), atol=1e-5, rtol=1e-5)
+        layout = sigma._compact_layout(a.device)
+        torch.testing.assert_close(
+            sigma._compact_back(a, layout),
+            ref._compact_back(a, layout),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+    # Fullgraph compile on SparseSigma4.back
+    torch._dynamo.reset()
+    torch._dynamo.utils.counters.clear()
+    compiled_back = torch.compile(sigma.back, backend="eager", fullgraph=True)
+    torch.testing.assert_close(compiled_back(a), sigma.back(a), atol=1e-5, rtol=1e-5)
+    assert not dict(torch._dynamo.utils.counters.get("graph_break", {}))
+
+    # Weight drift without re-consolidating: Cauchy 1-step maintains gradient flow through sigma.value
+    with torch.no_grad():
+        sigma.value.data[1] = 0.75
+    sigma.zero_grad()
+    loss = sigma.back(a).square().sum()
+    loss.backward()
+    assert sigma.value.grad is not None and torch.isfinite(sigma.value.grad).all()
+    assert float(sigma.value.grad.abs().sum()) > 0.0
+
+    # Topology change invalidates cached SVD -> seamless CGLS fallback matching naive ref
+    sigma.select([3], [[3, 0, -1, -1]])
+    ref.load_state_dict(sigma.state_dict())
+    with torch.no_grad():
+        torch.testing.assert_close(sigma.back(a), ref.back(a), atol=1e-4, rtol=1e-4)
+
+    # max_svd_rank exceeded -> returns False and falls back cleanly
+    assert not sigma.consolidate_svd(max_svd_rank=2)
+    assert sigma._svd_full is None and sigma._svd_compact is None
+    with torch.no_grad():
+        torch.testing.assert_close(sigma.back(a), ref.back(a), atol=1e-4, rtol=1e-4)
+
+
+def test_sparse_pi4_consolidate_svd_cauchy_compile_and_fallback():
+    _init_default_xml()
+    from SigmaPi4 import SparsePi4
+
+    pi = SparsePi4(4, 4, 16)
+    ref = SparsePi4(4, 4, 16, naive=True)
+    for row in range(4):
+        pi.add(row, row, 1.0)
+    pi.add(1, 0, 0.5)
+    pi.add(2, 1, 0.25)
+    pi.add(3, 0, 0.5)
+    with torch.no_grad():
+        ref.load_state_dict(pi.state_dict())
+        ref._index_entries()
+
+    assert pi.consolidate_svd()
+    assert pi._svd_factors is not None
+
+    y = torch.tensor([
+        [[0.25, -0.125], [0.5, 0.25]],
+        [[-0.5, 0.25], [0.125, -0.5]],
+        [[0.75, 0.5], [-0.25, 0.25]],
+        [[0.125, -0.25], [0.5, 0.75]],
+    ])
+    with torch.no_grad():
+        torch.testing.assert_close(pi.back(y), ref.back(y), atol=1e-5, rtol=1e-5)
+
+    # Fullgraph compile on SparsePi4.back via bucketed back_logs_at (exercises occ_slots < bucket_slots)
+    torch._dynamo.reset()
+    torch._dynamo.utils.counters.clear()
+    rows = torch.arange(4, device=y.device)
+    def run_back_logs(y_sub):
+        _, out = pi.back_logs_at(rows, y_sub)
+        return out[:4]
+    compiled_back = torch.compile(run_back_logs, backend="eager", fullgraph=True)
+    torch.testing.assert_close(compiled_back(y), run_back_logs(y), atol=1e-5, rtol=1e-5)
+    assert not dict(torch._dynamo.utils.counters.get("graph_break", {}))
+
+    # Weight drift without re-consolidating -> finite non-zero grad through pi.value
+    with torch.no_grad():
+        pi.value.data[:pi.nnz] += 0.125
+    pi.zero_grad()
+    loss = pi.back(y).square().sum()
+    loss.backward()
+    assert pi.value.grad is not None and torch.isfinite(pi.value.grad).all()
+    assert float(pi.value.grad.abs().sum()) > 0.0
+
+    # Topology change or rank cap -> clean CGLS fallback
+    pi.add(3, 2, 0.25)
+    ref.add(3, 2, 0.25)
+    with torch.no_grad():
+        ref.load_state_dict(pi.state_dict())
+        ref._index_entries()
+        torch.testing.assert_close(pi.back(y), ref.back(y), atol=1e-4, rtol=1e-4)
+
+    assert not pi.consolidate_svd(max_svd_rank=2)
+    assert pi._svd_factors is None
+    with torch.no_grad():
+        torch.testing.assert_close(pi.back(y), ref.back(y), atol=1e-4, rtol=1e-4)

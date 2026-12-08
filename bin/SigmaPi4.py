@@ -49,6 +49,47 @@ from Layers import (
 # Solve-free sparse / iterative primitives
 # ---------------------------------------------------------------------------
 
+@torch.no_grad()
+def _build_svd_cache(n_dim: int, matvec, live_mask_1d: torch.Tensor,
+                     max_svd_rank: int, rcond: float, device, dtype):
+    """Build compact exact SVD factors ``(U, s_inv, Vh)`` for an ``n_dim x n_dim`` operator."""
+    if n_dim <= 0 or n_dim > int(max_svd_rank) or not bool(live_mask_1d.any()):
+        return None
+    eye = torch.eye(n_dim, device=device, dtype=dtype)
+    mat = matvec(eye)
+    U, s, Vh = torch.linalg.svd(mat, full_matrices=False)
+    cutoff = max(float(s[0]) * float(rcond), 2.0 ** -20) if s.numel() else (2.0 ** -20)
+    s_inv = torch.where(s > cutoff, 1.0 / s.clamp_min(2.0 ** -20), torch.zeros_like(s))
+    return (U.detach(), s_inv.detach(), Vh.detach())
+
+
+def _svd_cauchy_solve(U: torch.Tensor, s_inv: torch.Tensor, Vh: torch.Tensor,
+                      rhs: torch.Tensor, live_mask: torch.Tensor,
+                      matvec, rmatvec, occ_rows: int | None = None) -> torch.Tensor:
+    """Solve via cached SVD factors plus one differentiable Cauchy ``A^T`` refinement step."""
+    U_t = U.to(device=rhs.device, dtype=rhs.dtype)
+    s_inv_t = s_inv.to(device=rhs.device, dtype=rhs.dtype)
+    Vh_t = Vh.to(device=rhs.device, dtype=rhs.dtype)
+    n_occ = U_t.shape[0] if occ_rows is None else int(occ_rows)
+    rhs_flat = rhs[:n_occ].reshape(n_occ, -1)
+    x0_flat = Vh_t.mT @ ((U_t.mT @ rhs_flat) * s_inv_t[:, None])
+    x0_occ = x0_flat.reshape(n_occ, *rhs.shape[1:])
+    if n_occ < rhs.shape[0]:
+        pad = rhs.new_zeros(rhs.shape[0] - n_occ, *rhs.shape[1:])
+        x0 = torch.cat((x0_occ, pad), dim=0)
+    else:
+        x0 = x0_occ
+    x0 = torch.where(live_mask, x0, torch.zeros_like(x0))
+    r = rhs - matvec(x0)
+    g = rmatvec(r)
+    Ag = matvec(g)
+    num = (g * g).sum(dim=0, keepdim=True)
+    den = (Ag * Ag).sum(dim=0, keepdim=True)
+    eps = 2.0 ** -24 if rhs.dtype == torch.float32 else 2.0 ** -40
+    alpha = torch.where(den > eps, num / den.clamp_min(eps), torch.zeros_like(num))
+    return torch.where(live_mask, x0 + alpha * g, torch.zeros_like(x0))
+
+
 def unit_apply_t(y: torch.Tensor, source: torch.Tensor,
                  target: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
     """Exact adjoint of :func:`Layers.unit_apply`: ``y @ (I + N)^T`` on dim 0."""
@@ -901,6 +942,7 @@ class SparsePi4(SparsePiLDU):
         self._bucket_n = 256
         self._bucket_slots = 256
         super().__init__(nInput, nOutput, entries)
+        self._svd_factors = None
         self._sync_buckets()
         self.n_candidates = 0
         if int(n_candidates) > 0:
@@ -1138,17 +1180,11 @@ class SparsePi4(SparsePiLDU):
         live_in = slots_in >= 0
         return slots_in, torch.where(live_in.reshape(-1, *([1] * (back.ndim - 1))), back, 0.)
 
-    def back(self, y: torch.Tensor) -> torch.Tensor:
-        """Invert ``[slots, ..., 2]`` in log domain without ``unit_solve``."""
-        if self.naive:
-            return super().back(y)
-        if not torch.compiler.is_compiling() and not self._n:
-            return torch.zeros_like(y)
-        flat = y.movedim(-1, 1).flatten(0, 1)
-        source, target, lower, upper, d = self._factors(flat.dtype, flat.device)
-        shape = (-1,) + (1,) * (flat.ndim - 1)
+    def _ldu_operators(self, dtype, device, ndim: int = 2):
+        source, target, lower, upper, d = self._factors(dtype, device)
+        shape = (-1,) + (1,) * (ndim - 1)
         d_col = d.reshape(shape)
-        live_mask = (d_col != 0).expand_as(flat)
+        live_mask = d_col != 0
         has_lower = torch.compiler.is_compiling() or bool(self.lower_entries)
 
         def matvec(v: torch.Tensor) -> torch.Tensor:
@@ -1161,7 +1197,38 @@ class SparsePi4(SparsePiLDU):
             out = unit_apply_t(z, source, target, lower) if has_lower else z
             return torch.where(live_mask, out, torch.zeros_like(out))
 
-        solved = cgls_solve_free(matvec, rmatvec, flat, steps=self.cgls_steps, sum_dim=0, x_mask=live_mask)
+        return matvec, rmatvec, live_mask
+
+    @torch.no_grad()
+    def consolidate_svd(self, *, max_svd_rank: int = 512, rcond: float = 2.0 ** -12) -> bool:
+        """Compute and cache compact exact SVD factors for occupied slots."""
+        S = int(self._slots)
+        if S == 0 or int(self._n) == 0 or 2 * S > int(max_svd_rank):
+            self._svd_factors = None
+            return False
+        matvec, _, live_mask = self._ldu_operators(self.value.dtype, self.value.device, ndim=2)
+        built = _build_svd_cache(2 * S, matvec, live_mask, max_svd_rank, rcond, self.value.device, self.value.dtype)
+        if built is None:
+            self._svd_factors = None
+            return False
+        self._svd_factors = (self._topology, S, *built)
+        return True
+
+    def back(self, y: torch.Tensor) -> torch.Tensor:
+        """Invert ``[slots, ..., 2]`` via cached SVD + Cauchy step or CGLS fallback."""
+        if self.naive:
+            return super().back(y)
+        if not torch.compiler.is_compiling() and not self._n:
+            return torch.zeros_like(y)
+        flat = y.movedim(-1, 1).flatten(0, 1)
+        matvec, rmatvec, live_mask = self._ldu_operators(flat.dtype, flat.device, ndim=flat.ndim)
+        live_full = live_mask.expand_as(flat)
+        svd = self._svd_factors
+        if svd is not None and svd[0] == self._topology and svd[1] <= y.shape[0]:
+            _, occ_slots, U, s_inv, Vh = svd
+            solved = _svd_cauchy_solve(U, s_inv, Vh, flat, live_full, matvec, rmatvec, occ_rows=2 * occ_slots)
+        else:
+            solved = cgls_solve_free(matvec, rmatvec, flat, steps=self.cgls_steps, sum_dim=0, x_mask=live_full)
         return solved.unflatten(0, (y.shape[0], 2)).movedim(1, -1)
 
 
@@ -1183,6 +1250,8 @@ class SparseSigma4(SelectedSigma):
         self.cgls_steps = int(cgls_steps)
         self.naive = bool(naive)
         self.n_candidates = 0
+        self._svd_full = None
+        self._svd_compact = None
         if int(n_candidates) > 0:
             self.enable_candidates(int(n_candidates))
 
@@ -1291,12 +1360,8 @@ class SparseSigma4(SelectedSigma):
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
-    def back(self, a: torch.Tensor) -> torch.Tensor:
-        """Factor-only solve-free CGLS way back over concepts' slots ``[nOutput, F]``."""
-        if self.naive:
-            return super().back(a)
+    def _full_ldu_operators(self, dtype, device):
         nS = self.nSymbols
-        device = a.device
         source, target = self.place_source.to(device), self.place_target.to(device)
         upper = self.upper_between.to(device)
         u_src = source.index_select(0, upper) - nS
@@ -1304,12 +1369,11 @@ class SparseSigma4(SelectedSigma):
         has_upper = u_src.shape[0] > 0
 
         def factors_at(pos):
-            return self._factors_at(pos, dtype=a.dtype)
+            return self._factors_at(pos, dtype=dtype)
 
         u_val = factors_at(upper) if has_upper else None
         d = self._concept_d(torch.arange(self.nOutput, device=device), factors_at)[:, None]
-        live_mask = (d != 0).expand_as(a)
-
+        live_mask = d != 0
         has_lower = bool(self.depth_lower)
         if has_lower:
             lower = self.lower_places.to(device)
@@ -1333,21 +1397,12 @@ class SparseSigma4(SelectedSigma):
                 h = unit_apply_t(h, l_src, l_tgt, l_val)
             return torch.where(live_mask, h, torch.zeros_like(h))
 
-        return cgls_solve_free(matvec, rmatvec, a, steps=self.cgls_steps, sum_dim=0, x_mask=live_mask)
+        return matvec, rmatvec, live_mask
 
-    def _compact_back(self, a_act: torch.Tensor, layout: dict) -> torch.Tensor:
-        """Compact solve-free CGLS way back over active concept slots."""
-        if self.naive:
-            return super()._compact_back(a_act, layout)
-        v = self._factors_act(layout).to(a_act)
-        n_slots = layout["active_slots"].shape[0]
-        y = a_act.new_zeros(n_slots, a_act.shape[1])
-        if layout["out_slot_idx"].shape[0]:
-            y = y.index_add(0, layout["out_slot_idx"], a_act)
+    def _compact_ldu_operators(self, layout: dict, dtype):
+        v = self._factors_act(layout).to(dtype)
         d = self._compact_slot_d(v, layout)[:, None]
         concept_mask = (layout["active_slots"] >= self.nSymbols)[:, None] & (d != 0)
-        live_mask = concept_mask.expand_as(y)
-
         lower_pos = layout["lower_pos"]
         upper_pos = layout["upper_pos"]
         has_lower = bool(self.depth_lower and lower_pos.shape[0])
@@ -1358,8 +1413,7 @@ class SparseSigma4(SelectedSigma):
             u_src, u_tgt, u_val = layout["upper_src"], layout["upper_tgt"], v.index_select(0, upper_pos)
 
         def matvec(x: torch.Tensor) -> torch.Tensor:
-            # Unheld symbol slots (< nSymbols) remain zero on the way back.
-            h = torch.where(live_mask, x, torch.zeros_like(x))
+            h = torch.where(concept_mask, x, torch.zeros_like(x))
             if has_lower:
                 h = unit_apply(h, l_src, l_tgt, l_val)
             h = h * d
@@ -1374,9 +1428,60 @@ class SparseSigma4(SelectedSigma):
             h = h * d
             if has_lower:
                 h = unit_apply_t(h, l_src, l_tgt, l_val)
-            return torch.where(live_mask, h, torch.zeros_like(h))
+            return torch.where(concept_mask, h, torch.zeros_like(h))
 
-        z = cgls_solve_free(matvec, rmatvec, y, steps=self.cgls_steps, sum_dim=0, x_mask=live_mask)
+        return matvec, rmatvec, concept_mask
+
+    @torch.no_grad()
+    def consolidate_svd(self, *, max_svd_rank: int = 512, rcond: float = 2.0 ** -12) -> bool:
+        """Compute and cache compact exact SVD factors for full and compact LDU paths."""
+        if not bool((self.table >= 0).any()):
+            self._svd_full = None
+            self._svd_compact = None
+            return False
+        device, dtype = self.value.device, self.value.dtype
+        layout = self._compact_layout(device)
+        n_slots = int(layout["active_slots"].shape[0])
+        if 0 < n_slots <= int(max_svd_rank):
+            c_matvec, _, c_live = self._compact_ldu_operators(layout, dtype)
+            c_built = _build_svd_cache(n_slots, c_matvec, c_live, max_svd_rank, rcond, device, dtype)
+            self._svd_compact = (self._topology, n_slots, *c_built) if c_built is not None else None
+        else:
+            self._svd_compact = None
+        if 0 < self.nOutput <= int(max_svd_rank):
+            f_matvec, _, f_live = self._full_ldu_operators(dtype, device)
+            f_built = _build_svd_cache(self.nOutput, f_matvec, f_live, max_svd_rank, rcond, device, dtype)
+            self._svd_full = (self._topology, self.nOutput, *f_built) if f_built is not None else None
+        else:
+            self._svd_full = None
+        return self._svd_compact is not None or self._svd_full is not None
+
+    def back(self, a: torch.Tensor) -> torch.Tensor:
+        """Way back over concepts' slots ``[nOutput, F]`` via cached SVD + Cauchy or CGLS."""
+        if self.naive:
+            return super().back(a)
+        matvec, rmatvec, live_mask = self._full_ldu_operators(a.dtype, a.device)
+        live_full = live_mask.expand_as(a)
+        svd = self._svd_full
+        if svd is not None and svd[0] == self._topology and svd[1] == self.nOutput:
+            return _svd_cauchy_solve(*svd[2:], a, live_full, matvec, rmatvec)
+        return cgls_solve_free(matvec, rmatvec, a, steps=self.cgls_steps, sum_dim=0, x_mask=live_full)
+
+    def _compact_back(self, a_act: torch.Tensor, layout: dict) -> torch.Tensor:
+        """Compact way back over active concept slots via cached SVD + Cauchy or CGLS."""
+        if self.naive:
+            return super()._compact_back(a_act, layout)
+        n_slots = layout["active_slots"].shape[0]
+        y = a_act.new_zeros(n_slots, a_act.shape[1])
+        if layout["out_slot_idx"].shape[0]:
+            y = y.index_add(0, layout["out_slot_idx"], a_act)
+        matvec, rmatvec, concept_mask = self._compact_ldu_operators(layout, a_act.dtype)
+        live_full = concept_mask.expand_as(y)
+        svd = self._svd_compact
+        if svd is not None and svd[0] == self._topology and svd[1] == n_slots:
+            z = _svd_cauchy_solve(*svd[2:], y, live_full, matvec, rmatvec)
+        else:
+            z = cgls_solve_free(matvec, rmatvec, y, steps=self.cgls_steps, sum_dim=0, x_mask=live_full)
         return z.index_select(0, layout["held_sym_slot_idx"])
 
     def back_lanes_4(self, piles: torch.Tensor, inputs: torch.Tensor,

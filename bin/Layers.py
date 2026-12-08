@@ -9948,6 +9948,12 @@ class ConceptStore(Layer):
         rows, self._pending_rows = self._pending_rows, set()
         if rows:
             self.select(rows, optimizer)
+        for sigma in self.orders:
+            if hasattr(sigma, 'consolidate_svd'):
+                sigma.consolidate_svd()
+        table = getattr(self, 'symbol_table', None)
+        if table is not None and hasattr(getattr(table, 'pi', None), 'consolidate_svd'):
+            table.pi.consolidate_svd()
 
     @torch.no_grad()
     def remove_edges(self, pairs):
