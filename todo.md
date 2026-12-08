@@ -252,11 +252,18 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       (`test_orders_learned.py` (2), `test_identity_corpus.py` (1)). Applications also stand
       for modification, which `doc/Language.md` and `doc/Orders.md` say does not lower.
       Options: lower at the outermost application only; lower at every application; or no
-      composition lowers and those tests declare `change`.
+      composition lowers and those tests declare `change`. **Ruled (Alec, 2026-12-07): "We
+      should not need to explicitly change the order of anything because that is the role of
+      the sigma and pi networks (as long as the vector that we apply is applied to the right
+      order to begin with)".** No composition lowers an order explicitly. (Claude's reading:
+      the lowering `denoted_order` still does for an S clause is then residue to remove, and
+      the three tests drop or restate their lowered-order assertion.)
     - *State.* With a cue that grounds nothing, the compound keeps every case, so the
       application's point equals its operand's description and the earlier description still
       scores the token (`test_reference_description.py` (2)). Options: an application
       transforms its operand, or selection stays and the tests build the changed state.
+      Put to Alec on 2026-12-07 as "whether an application changes its subject's state":
+      "This does not make sense to me." Not ruled; the question needs restating.
   - **`test_event_storage.py`: three MTM staging failures** (`store.location(event)` is 0
     where None is expected): `test_embedded_event_takes_its_sentences_authority` (2),
     `test_staged_action_outcome_survives_restore_and_expires_with_its_participant`. Cause
@@ -269,9 +276,23 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     sentence loop (`bin/SentenceLooks.py`, `bin/Language.py`):
     1. *The loop reads the judgment from the attended buffer.* `act` and `dequeue` emit
        percepts; nothing gives a true, false or graded answer from the attended field.
-    2. *The first field is kept while the second is imagined.* Each `imagine` overwrites the
-       attended buffer (`Looks._imagine`), so two terms cannot be compared. Not decided:
-       enqueue the imagined field into STM as an entry, or give the buffer a second field.
+    2. *Comparing two terms.* Each `imagine` overwrites the attended buffer
+       (`Looks._imagine`). Asked where the first field is kept, Alec, 2026-12-07: "No,
+       parthood is defined as: |intersection(a, b)| / |a| So the model can figure out (in
+       principal) if one thing is a part of another by the call to imagine(), which projects
+       concepts by reverse() back to the field that attend() writes when reading from
+       percepts. So it can be imagined (although we might not be able to divide by the norm,
+       we might get a sense of "how much it is a part" by the relation between the two)." No
+       second buffer and no kept field is asked for. (Claude's reading: the intersection is
+       itself a thought and can be imagined like any other; how the loop sets its field
+       beside that of `a` is left to the builder.)
+    Alec's rulings of 2026-12-07 on the rest. On the form of the answer: "Even if #1 does
+    not answer this, we might have codes that are monotone taxonymic parts, in which case
+    they could be compared directly. That might also be 3.5 work." On the recorded taxonomy:
+    "imagine() just exposes the top-down, reverse() path over spaces that are already there,
+    similar to cognize() (which is the bottom-up, forward() path)". (Claude's reading: no
+    operation is added to walk recorded Part edges, so the group A tests of chains, dead
+    ends and cycles go with the retired walk; confirm before deleting them.)
     Done means: a model trained through its own loop answers held-out part questions above
     chance with `imagine` available, and the 23 tests of group A are restated against that
     path or removed with the retired walk over recorded Part edges (entry "No operation of
@@ -304,13 +325,16 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     the merge that brought item 1.35's `d1a55f7ac0` into `main` (the query finds no frames).
     Item 1.35's. `bin/util.py` reads a `personality` element of old model files and
     `data/model.xsd` keeps it "Read-only compatibility with historical model files": a legacy
-    reader, against the standing rule; item 1.3's to remove or defend.
+    reader, against the standing rule. **Ruled (Alec, 2026-12-07): "Remove it".** Not yet
+    removed.
   - **Whole-suite run on merged `main` at `c4286f29c0`** (ArborStudio, CPU, 2026-12-07: 211
     failed, 53 errors, 7645 passed; at `964a2cd017`, before the day's last landings and the
     merge of `item1-3`, 172 failed). Fifteen tests no longer fail; fifty-four newly do, in two
     groups, each placed by running its files on the trees either side. Item 1.3's:
     - *Since `a6802ab33b`* ("Require an act emission for spoken output and retain its
-      percepts for assessment", pushed to `main` on its own): files that pass at `6c65351d2c`
+      percepts for assessment", pushed to `main` on its own; **the rule is final, Alec,
+      2026-12-07: "Yes, if act() is not voluntary chosen, no action happens."** so these
+      tests are to be restated, not the code): files that pass at `6c65351d2c`
       and fail from `50d955d5e4`: `test_output_synthesis.py` (2, and 3 merged),
       `test_output_walk.py` (2), `test_output_path_supervised.py` (2),
       `test_item14_text_and_intensity.py` (2), `test_item18_perceptual_scalar.py` (2),
@@ -469,7 +493,10 @@ Standing rules:
   illegal operator pays a quarter of `operatorCost` whatever k is: "we allow breaking the law,
   and charge it in proportion to its cost on society". **For Alec:** in a loop where neither
   `act` nor `dequeue` runs, n counts every reading the tree holds, since the single output is
-  read from them; if only what `act` painted should count, n is zero there. No training run
+  read from them; if only what `act` painted should count, n is zero there. **Ruled (Alec,
+  2026-12-07): "I think there can be a slight penalty for act(), but it obviously has to be
+  small compared to an output error."** (Claude's reading: the charge belongs to what `act`
+  emits, so a loop that never acts pays nothing; not yet built that way.) No training run
   with k above zero has been made.
 - **Access by symbol or percept (Alec, 2026-12-07).** What is outside the conceptual space reaches a
   concept by its symbol or its percept, each of which has a `.where`, never by the concept:
@@ -902,7 +929,8 @@ Standing rules:
    (`0584c3e56c`, 2026-11-29) is already contained in `item1-4-single-stage`; nothing of item
    1.3 was built or changed in the item 1.4 work of 2026-12-05 and 2026-12-06. Item 1.3 tests
    its own integration.
-   **Owed: every operator of [ModelLoop](doc/ModelLoop.md) built, each with a test (Alec,
+   **Owed, and staying with item 1.3 (Alec, 2026-12-07: "they stay with item 1.3"): every
+   operator of [ModelLoop](doc/ModelLoop.md) built, each with a test (Alec,
    2026-12-07: "Please make sure visualize is built, along with all other operators, and that
    testpoints are added for each. that is 1.3 work.").** Every name the complete grammar
    declares has a row in ModelLoop's contract table that links a test
