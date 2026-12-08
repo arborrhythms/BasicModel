@@ -646,6 +646,8 @@
            or its turns are spent. Nothing reaches the STM tree but by
            enqueue. Name dequeue and act to enable motor output: dequeue
            takes the oldest STM entry into the output buffer, act emits it.
+           Name imagine to let a row light the attended buffer with its
+           oldest STM entry, taken down the way back; the entry stays.
            A fragment not running is still taught which
            is taken. The curriculum raises the flags as it teaches
            (LanguageSpace.make_available); they are saved with the model. -->

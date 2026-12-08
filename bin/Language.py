@@ -1257,7 +1257,7 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done', 'next', 'act', 'enqueue', 'dequeue')
+        unknown = [name for name in names if name not in ('attend', 'done', 'next', 'act', 'enqueue', 'dequeue', 'imagine')
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
@@ -12186,8 +12186,11 @@ class LanguageSpace(nn.Module):
     # row's root at the end of its vine (:meth:`Memory.STMChunks.next`),
     # ``act`` emits the row's output buffer, and ``dequeue`` takes the root,
     # the oldest entry, off the tree into that buffer
-    # (:meth:`Memory.STMChunks.act`, :meth:`Memory.STMChunks.drop`).
-    TREE_OPERATORS = ('next', 'act', 'dequeue')
+    # (:meth:`Memory.STMChunks.act`, :meth:`Memory.STMChunks.dequeue`).
+    # ``imagine`` takes the root down the model's way back to the basic
+    # percepts and lights the attended buffer with it; the root stays
+    # (:meth:`SentenceLooks.Looks._imagine`).
+    TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine')
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12321,8 +12324,8 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators or name == 'next':
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'dequeue'):
-                kinds[i, {'act': NEED_PREPARED, 'dequeue': NEED_END}[name]] = True
+            if name in ('act', 'dequeue', 'imagine'):
+                kinds[i, NEED_PREPARED if name == 'act' else NEED_END] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
             if name == self.ENQUEUE_OPERATOR:
@@ -12349,6 +12352,8 @@ class LanguageSpace(nn.Module):
                 declare(i, TREE_WRITES)
             if name == 'dequeue':
                 declare(i, TREE_WRITES)
+            if name == 'imagine':
+                declare(i, LOOK_WRITES)
             if name == 'act':
                 declare(i, (STORE_ACTIVATION,))
             if name in generate or name in self.generate_operators:

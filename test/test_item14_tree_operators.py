@@ -1,6 +1,7 @@
 """Compose-loop tree controls and motor output: ``enqueue`` puts the
 attended unit in STM, ``dequeue`` takes the oldest STM entry into the output
-buffer, ``act`` emits that buffer (Alec, 2026-12-07)."""
+buffer, ``act`` emits that buffer, and ``imagine`` lights the attended
+buffer with an STM entry taken down the way back (Alec, 2026-12-07)."""
 import pytest
 import torch
 
@@ -9,6 +10,8 @@ from Memory import STMChunks as C
 
 #: What each path's output was painted from, as its looks ended.
 painted = []
+#: The look's buffer as each round's choice read it.
+buffers = []
 
 
 def supplied(model, monkeypatch, after):
@@ -22,6 +25,7 @@ def supplied(model, monkeypatch, after):
     choose_look, choose_round = chooser.choose_look, Looks._choose_round
     left, trees = list(after), []
     painted.clear()
+    buffers.clear()
     names = model.languageSpace.TREE_OPERATORS
 
     def round_choice(key, can_attend, **options):
@@ -36,6 +40,7 @@ def supplied(model, monkeypatch, after):
 
     def recorded(self, state, rounds, inputs, held_stack, *args, **kwargs):
         trees.append(held_stack)
+        buffers.append(args[-1])
         return choose_round(self, state, rounds, inputs, held_stack, *args, **kwargs)
     end = Looks.end
 
@@ -54,7 +59,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -181,9 +186,74 @@ def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
         read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'dequeue'])
 
 
+def attended(buffer):
+    """Row 0's attended buffer: its percept rows and their activity."""
+    return buffer.percepts[0].tolist(), buffer.activity[0]
+
+
+def test_imagine_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['imagine'])
+    # The entry stays where it was: imagining does not consume the thought.
+    assert leaves(trees[-1]) == leaves(trees[-2]) and len(leaves(trees[-1])) == 3
+    for field in (C.PERCEPTS, C.STACK, C.DEPTH):
+        assert torch.equal(trees[-1][field], trees[-2][field])
+    rows, activity = attended(buffers[-1])
+    # The sensory field holds what the way back lit, and no unit to enqueue.
+    assert any(row >= 0 for row in rows) and float(activity.sum()) > 0
+    assert int(buffers[-1].unit[0]) == -1
+    assert filled(painted[-1]) == []
+
+
+def test_imagine_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, monkeypatch):
+    import Salience
+    from SentenceLooks import Looks, strongest
+    reverse, imagine, calls, inside = Salience.reverse, Looks._imagine, [], []
+
+    def recorded(owner, concepts, rows, **kwargs):
+        values = reverse(owner, concepts, rows, **kwargs)
+        if inside and inside[-1] is not None:
+            calls.append((kwargs, concepts, len(rows), values))
+        return values
+
+    def imagining(self, readings):
+        inside.append(filled((readings[0],)))
+        try:
+            return imagine(self, readings)
+        finally:
+            inside.append(None)
+    monkeypatch.setattr(Salience, 'reverse', recorded)
+    monkeypatch.setattr(Looks, '_imagine', imagining)
+    trees = read(tmp_path, monkeypatch, ['imagine'])
+    before = trees[-2]
+    # What is imagined is the root, the oldest entry, with what is under it.
+    assert inside[0] == [of(before, leaves(before)[0])]
+    (kwargs, concepts, count, values), = calls
+    assert kwargs == {'charted': True}
+    assert values.shape[0] == count and bool((concepts > 0).any())
+    # One field: each basic percept at the most any of the entry's leaves
+    # gave it, and the strongest of them attended.
+    ids, strength = strongest(range(count), values[:, 0].amax(-1)[:, None])
+    rows, activity = attended(buffers[-1])
+    assert rows == ids[0].tolist()
+    torch.testing.assert_close(activity, strength[0].to(activity))
+
+
+def test_next_changes_which_entry_is_imagined(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['imagine'])
+    first = attended(buffers[-1])[0]
+    trees = read(tmp_path, monkeypatch, ['next', 'imagine'])
+    assert leaves(trees[-1]) == leaves(trees[-2])
+    assert attended(buffers[-1])[0] != first
+
+
+def test_imagine_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
+    with pytest.raises(AssertionError, match='imagine'):
+        read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'imagine'])
+
+
 def test_the_loop_holds_no_retain_drop_or_push(tmp_path, monkeypatch):
     from Language import LanguageSpace
-    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue')
+    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue', 'imagine')
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson
     for gone in ('retain', 'drop', 'push'):

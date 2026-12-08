@@ -708,11 +708,25 @@ class Looks:
         gave them, at the leaf's ``.where``. A column whose concepts give no
         basic percept a presence is empty. Every weight on the way keeps its
         gradient."""
+        percepts, activity, where = readings
+        B, C, A = percepts.shape
+        rows, values = self._way_back(readings)
+        generated, strength = strongest(rows, values.reshape(len(rows), B * C))
+        filled = (percepts >= 0).any(-1)[..., None]
+        return (torch.where(filled, generated.reshape(B, C, A), -1),
+                strength.reshape(B, C, A).to(activity) * filled, where)
+
+    def _way_back(self, readings):
+        """What an entry holds, taken down to the basic percepts: the rows
+        of every basic percept and the presence the model's way back gives
+        each from each column of ``readings``, ``[R, B, C]``. Each column is
+        read up to its concepts as a look's field is (:func:`slot_readings`)
+        and those concepts go down :func:`Salience.reverse`."""
         from Salience import reverse
         from SentenceField import inventory
         owner = self._walk_state.owner
         percepts, activity, where = readings
-        B, C, A = percepts.shape
+        B, C, _ = percepts.shape
         field = slot_readings(self.model, percepts, activity, where)
         seats = inventory(owner, field)
         evidence = field.evidence[:, :B].clamp(0., 1.)                                    # [S, B, C, 2]
@@ -721,11 +735,21 @@ class Looks:
         index = torch.where(seats >= 0, seats, V)[:, :, None, None].expand_as(evidence)
         concepts = evidence.new_zeros(V + 1, B, C, 2).scatter_reduce(0, index, evidence, 'amax')[:V]
         rows = range(len(owner.basic_percepts.index))
-        values = reverse(owner, concepts, rows, charted=True)                             # [R, B, C]
-        generated, strength = strongest(rows, values.reshape(len(rows), B * C))
-        filled = (percepts >= 0).any(-1)[..., None]
-        return (torch.where(filled, generated.reshape(B, C, A), -1),
-                strength.reshape(B, C, A).to(activity) * filled, where)
+        return rows, reverse(owner, concepts, rows, charted=True)
+
+    def _imagine(self, readings):
+        """Imagine an entry: the top-down half of cognition. What the entry
+        holds (:meth:`Memory.STMChunks.act`) goes down the model's way back
+        (:meth:`_way_back`) and lights the attended buffer, the sensory
+        field a look fills: each basic percept at the most any of the
+        entry's leaves gave it, the strongest of them attended, ``[B, A]``
+        rows and their activity. The magnitude of a thought is then the
+        activity of a field the network reads, and parthood a comparison of
+        two such fields (Alec, 2026-12-07: "it will end up illuminating the
+        sensory cortex (our attended buffer, lets use that name)"). Every
+        weight on the way keeps its gradient."""
+        rows, values = self._way_back(readings)
+        return strongest(rows, values.amax(-1))
 
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
@@ -824,7 +848,7 @@ class Looks:
                 none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
                 buffer = buffer._replace(painted=(*none, torch.zeros_like(tree[STMChunks.DEPTH])))
                 language = self.model.languageSpace
-                if torch.compiler.is_compiling() or bool(language.tree_runs()[1:].any()):
+                if torch.compiler.is_compiling() or bool(language.tree_runs()[1:3].any()):
                     # The output buffer is empty until a dequeue fills it.
                     buffer = buffer._replace(output=none)
             rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer)
@@ -954,6 +978,15 @@ class Looks:
                                        for old, new in zip(buffer.output, taken))
                         stm = STMChunks.dequeue(stm, taking)
                         buffer = buffer._replace(output=output, painted=STMChunks.paint(buffer.painted, emitted))
+                    imagining = (tree == names.index('imagine')) & (STMChunks.root(stm) >= 0)
+                    if torch.compiler.is_compiling() or bool(imagining.any()):
+                        # The root stays on the tree; the attended buffer
+                        # holds what it lit, and no unit to enqueue.
+                        lit, strength = self._imagine(STMChunks.act(stm, imagining))
+                        buffer = buffer._replace(
+                            unit=torch.where(imagining, -1, buffer.unit),
+                            percepts=torch.where(imagining[:, None], lit.to(buffer.percepts), buffer.percepts),
+                            activity=torch.where(imagining[:, None], strength.to(buffer.activity), buffer.activity))
                     stm = STMChunks.next(stm, tree == names.index('next'))
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_word_rule or has_close_rule:
@@ -1086,7 +1119,7 @@ class Looks:
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
         self._painted = buffer.painted
-        self._motor_output = self.model.languageSpace.tree_runs()[1:].any()
+        self._motor_output = self.model.languageSpace.tree_runs()[1:3].any()
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
         # A captured forward exports fixed-width columns. The activity flags
@@ -1439,8 +1472,8 @@ class Looks:
         learned = bool(getattr(language, 'learned_legality', False))
         has_room = STMChunks.room(held_stack) if held_stack is not None else torch.ones_like(open_rows)
         push_open = open_rows & (buffer.unit >= 0) & has_room
-        # Next and dequeue require a root; act requires an output buffer that
-        # holds something.
+        # Next, dequeue and imagine require a root; act requires an output
+        # buffer that holds something.
         tree_open = None
         output_ready = torch.zeros_like(open_rows)
         rooted = (open_rows & (STMChunks.root(held_stack) >= 0)
@@ -1449,7 +1482,7 @@ class Looks:
             runs = language.tree_runs()
             if buffer.output is not None:
                 output_ready = (buffer.output[0] >= 0).flatten(1).any(-1)
-            tree_open = torch.stack((rooted, output_ready, rooted), -1)
+            tree_open = torch.stack((rooted, output_ready, rooted, rooted), -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
         rules = done_open = loop_context = rule_exec = None
         if learned:

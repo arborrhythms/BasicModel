@@ -143,10 +143,11 @@ Standing rules:
   2026-09-21). Exception (Alec, 2026-11-09): Codex builds item 0.5 while Claude builds item 1. Items
   1.4 and 1.5 are code-reviewed before they are combined (Alec, 2026-11-26); item 1.5's work is
   now under items 1.4 and 1.2 (Alec, 2026-11-28).
-- **Three buffers, three moves (Alec, 2026-12-07).** `attend` fills the percept buffer, `enqueue`
+- **Three buffers, three moves (Alec, 2026-12-07).** `attend` fills the attended buffer (Alec's name for it, 2026-12-07; his earlier "percept buffer"), `enqueue`
   puts what it holds in STM, `dequeue` takes the oldest STM entry into the output buffer, and `act`
   emits that buffer ([ModelLoop](doc/ModelLoop.md#system1-operations)). The loop holds no `retain`,
-  `drop`, `push` or `pop`, and no motor queue apart from STM.
+  `drop`, `push` or `pop`, and no motor queue apart from STM. `imagine` is the fourth move: an STM
+  entry goes down the way back and lights the attended buffer, and stays on the tree.
 - **Access by symbol or percept (Alec, 2026-12-07).** What is outside the conceptual space reaches a
   concept by its symbol or its percept, each of which has a `.where`, never by the concept:
   "conceptual accesses outside of CS happen by corresponding symbol or percept"
