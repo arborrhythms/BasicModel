@@ -165,6 +165,25 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       candidates .. ? all words should be learned, not artificailly introduced by logic
       inside the model. Please check the model for instances of "intrusive model logic" that
       interferes with a tabula rasa and Universal Grammar approach."
+  - **The audit Alec asked for** ("Please check the model for instances of "intrusive model
+    logic" that interferes with a tabula rasa and Universal Grammar approach", 2026-12-08):
+    [doc/plans/2026-12-08-intrusive-logic-audit.md](doc/plans/2026-12-08-intrusive-logic-audit.md),
+    read against `3bcf307f35`, nothing changed and no test run; reachability judged from
+    callers, not traced from `forward`. Its strongest findings, all in the default model:
+    words and order-zero concepts are admitted by a count (`conceptMintCount`,
+    `Places.nominate`, `Interpret._install_word`); parts of speech are created by code, a
+    class for each argument slot of each operator before any input (`PartsOfSpeech.py`),
+    and a class must sit one order above its member (`ConceptHierarchy.py`); interpretation
+    is forced, so `symbolize` and `interpret` are never offered to the chooser
+    (`Interpret.py`, `mandatory`); a `not` belief is written when omission passes .5
+    (`ThoughtClosing.py`); text is forced to ASCII and cut by letter class; the grammar's
+    anchors map spellings to operators; an answer is reordered NP2, NP1, VP
+    (`ThoughtAnswer.py`); the retired `change` still classifies stored relations
+    (`Spaces._concept_source_order`). It lists ten to remove first with what each breaks,
+    and what it judged not intrusive. **For Alec, from it:** are classes still raised by a
+    count (`raiseCount`, Orders §10) or learned; is FragmentRead's target, made from the
+    model's own path, supervision from inside; should `done` be closed at birth
+    (`rulesAvailable="* -done"`); should `allowContradiction=0` stay the default.
   - **Found in the motor answer once tests supplied `act`** (none traced). Against "Felix."
     the right answer costs .88, "Fylix." .38 and silence 0 (`answer_charge` scores only the
     wanted text's extent), which is against Alec's "a slight penalty for act() ... small
