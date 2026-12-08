@@ -479,19 +479,28 @@ class ConceptExpectation(ExpectationBase):
             context = context.detach().to(device=keys_b.device, dtype=pred_dtype)
         return self.score_activations(keys_b, context, activation=act, key_orders=ko)
 
+    @staticmethod
+    def _valid_key_mask(keys, batch):
+        has_key = keys.detach().abs().amax(-1) > 0
+        return has_key[None].expand(batch, -1) if has_key.ndim == 1 else has_key
+
     def forecast_concepts(self, keys, activation, *, key_orders=None, context=None):
         probs = self.score_concepts(keys, activation, key_orders=key_orders, context=context).sigmoid()
         if activation.shape[1] == 0:
             return probs
         has_outside = activation.abs().amax((-1, -2)) > 0
-        return torch.where(has_outside[:, None, None], probs, 0.)
+        has_key = self._valid_key_mask(keys, probs.shape[0]).to(device=probs.device)
+        return torch.where(has_outside[:, None, None] & has_key[..., None], probs, 0.)
 
     def loss_concepts(self, keys, activation, target, *, key_orders=None, context=None):
         logits = self.score_concepts(keys, activation, key_orders=key_orders, context=context)
         if logits.shape[1] == 0:
             return activation.new_zeros(activation.shape[0], dtype=logits.dtype) + logits.sum() * 0.
-        return F.binary_cross_entropy_with_logits(
-            logits, target.detach().to(logits).clamp(0., 1.), reduction='none').mean((-1, -2))
+        bce = F.binary_cross_entropy_with_logits(
+            logits, target.detach().to(logits).clamp(0., 1.), reduction='none')
+        has_key = self._valid_key_mask(keys, logits.shape[0]).to(device=bce.device)
+        key_mask = torch.where(has_key.any(-1, keepdim=True), has_key, True).to(dtype=bce.dtype)[..., None]
+        return (bce * key_mask).sum((-1, -2)) / (key_mask.sum((-1, -2)) * bce.shape[-1]).clamp_min(1.)
 
 
 def alternative_probabilities(logits, *, fraction, temperature):

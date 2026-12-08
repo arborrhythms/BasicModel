@@ -1596,13 +1596,22 @@ Standing rules:
        recon parity); `B=8` cleared the `LookForecast.stage_costs` OOM and progressed to
        `SentenceLooks._read_round -> ConceptSpread.structure` (`16.86 / 16.85 GiB`, receipts in
        [Testing](doc/Testing.md)).
-     - **Stage 2B next:** Simplify `STM` (`STMChunks`), `MTM` (Kahneman Object Store timeline), and
-       `LTM` (`M0`/`M1`) onto unified flat GPU-resident tensors (retaining tree shape, with the reduced
-       tree passing `M1` and `M0` to `LTM`), retiring `LTM0` episodic percept side-tables and raw
-       `STM` percept buffers.
-     - **Stage 2C:** Replace `RequestRead`'s row-indexed dense tables (`40.8M` params) and retire
+     - **Stage 2B DONE (`M0`/`M1` flat schemas, `MTM.objects` ObjectStore, `STMChunks.flat_view`, 2026-12-08):**
+       Unified flat GPU-resident tensors across STM, MTM, and LTM (`bin/Memory.py`, `bin/EpisodicMemory.py`,
+       `bin/Spaces.py`, `bin/Models.py`, `data/BasicModel.xml`): added `M0.order` (`int8`) + checkpoint migration,
+       `IDENTITY = 4` referents, zero-copy `intension`/`evidence`/`concept_ids`/`identity_ids` views,
+       content-addressable inner-product `recall_intension`, and retired `episodicConcepts = 0` in
+       `data/BasicModel.xml`; kept `LTM1` operator-free with vectorized `infer_relation_kind`; added
+       `ObjectStore(nn.Module)` on `mtm.objects` for monotonic identity timelines; added Dynamo `fullgraph=True`
+       `STMChunks.flat_view(state)` + `ShortTermMemory.export_m0_m1()`. Hardened `ConceptExpectation` and
+       `LookForecast` key/empty-look masking (`bin/Expectation.py`, `bin/LookForecast.py`). Verified on
+       `ArborStudio.local`: **`179 passed, 0 failed`** across 13 files after final edits (including 53 Item 1.35
+       integration tests and `test_81_expectation_restores_the_omitted_native_word` scoring `0.9976 vs 8.88e-5`
+       and `0.9987 vs 1.96e-4`); `B=4` MPS Inductor steady **`2.418 sent/s`** (`0` steady recompiles, exact primary
+       recon parity, peak `4.91 GiB` alloc / `9.76 GiB` driver; receipts in [Testing](doc/Testing.md)).
+     - **Stage 2C next:** Replace `RequestRead`'s row-indexed dense tables (`40.8M` params) and retire
        `answer_attention.scorer` (`PrimedSymbolReader`) with a flat-STM attention MLP reading
-       the simplified STM tensor directly.
+       `STMChunks.flat_view(state)` directly.
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

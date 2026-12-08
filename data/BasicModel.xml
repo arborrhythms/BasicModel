@@ -271,6 +271,7 @@
   <SymbolSpace>
     <ltmCapacity>262144</ltmCapacity>
     <relationCapacity>131072</relationCapacity>
+    <episodicConcepts>0</episodicConcepts>
     <language>
       <grammar>complete.grammar</grammar>
     </language>

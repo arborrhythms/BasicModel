@@ -240,7 +240,7 @@ def test_41_relations_keep_only_pair_trust_and_activity():
 def test_41_44_52_ideas_keep_flat_entries_and_immutable_signed_trust():
     from Memory import LTM0
     store = LTM0(16, capacity=4, episodic_concepts=2)
-    assert set(store.columns) == {'slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names'}
+    assert set(store.columns) == {'slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names', 'order'}
     assert store.episodic_concepts.shape == (4, 2)
     first = store.append_idea(torch.ones(16), trust=-.6)
     second = store.append_idea(torch.ones(16), trust=-.6)

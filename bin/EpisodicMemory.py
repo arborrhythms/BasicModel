@@ -98,7 +98,24 @@ def query(store, cue, *, stream=0, max_records, work=None, references=(), exclud
                     raise ValueError(f'query address band requires {width} native coordinates')
                 if wanted.any():
                     bands.append((wanted, store.slots[:len(store), start:start + width]))
-    content = bool(forest) and store.episodic_capacity > 0
+    if store.episodic_capacity == 0 and torch.is_tensor(cue) and len(store) and max_records > 0:
+        scores, selected_t = store.recall_intension(
+            cue, where=where, when=when, active_only=False)
+        valid_mask = selected_t >= 0
+        indices_list = [int(i) for i, ok in zip(selected_t.tolist(), valid_mask.tolist()) if ok]
+        excluded_set = {row for row in excluded if 0 <= row < len(store)}
+        indices_list = [i for i in indices_list if i not in excluded_set][:max_records]
+        score_map = {int(i): float(s) for i, s, ok in zip(selected_t.tolist(), scores.tolist(), valid_mask.tolist()) if ok}
+        frames, incomplete = [], []
+        for offset in indices_list:
+            if work is not None and not work.consume('record'):
+                incomplete.append('episode_read_limit')
+                break
+            from MemoryActivity import accessed
+            accessed(store, offset)
+            frames.append(dict(store.row(offset), index=offset, match=score_map[offset]))
+        return dict(value=tuple(frames), records_scanned=len(frames), incomplete=tuple(incomplete))
+    content = (not torch.is_tensor(forest)) and bool(forest) and store.episodic_capacity > 0
     if not len(store) or not (content or bands) or max_records <= 0:
         return dict(value=(),records_scanned=0,incomplete=())
     # The window bounds the sparse product's working set. Every retained

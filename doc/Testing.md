@@ -1016,6 +1016,33 @@ these tests, run on its own source.
       cleared Stage 1's `LookForecast.stage_costs -> ConceptSpread.percept_cost` OOM, and hit `16.86 / 16.85 GiB`
       on Brick 1 inside `SentenceLooks._read_round -> ConceptSpread.structure -> _sigma_edge` (remaining `B=8` memory
       budget deferred to Stage 2B flat `M0`/`M1`/`MTM` tensors and Stage 2C replacing `RequestRead`'s `40.8M` tables).
+- **Item 1.2 Stage 2B (`M0`/`M1` flat schemas, `MTM.objects` ObjectStore, `STMChunks.flat_view`, 2026-12-08):**
+  - Unified flat GPU-resident memory schemas across STM, MTM, and LTM (`bin/Memory.py`, `bin/EpisodicMemory.py`,
+    `bin/Spaces.py`, `bin/Models.py`, `data/BasicModel.xml`):
+    - `M0` (`Memory.Ideas` / `LTM0`): added `'order'` (`int8`, `-1`) with checkpoint migration (`LTM0.prepare_checkpoint`,
+      `STM0._load_from_state_dict`, `StagedIdeas.restored`), `IDENTITY = 4` referent support, zero-copy `intension`,
+      `evidence`, `concept_ids`, and `identity_ids` views, vectorized inner-product `recall_intension`, and retired
+      `episodicConcepts = 0` in `data/BasicModel.xml` (`EpisodicMemory.query` routes tensor cues via `recall_intension`).
+    - `M1` (`Memory.Relations` / `LTM1`): kept operator-free (`refs`, `ref_kinds`, `truth_plus`, `truth_minus`, `activity`)
+      and added vectorized `infer_relation_kind(rows, m0=None)` (`REL_ISA`, `REL_HASA`, `REL_PART`, `REL_IMPLIES`, `REL_TYPE`).
+    - `MTM` (`ObjectStore(nn.Module)` on `mtm.objects` + `mtm.candidate_growth` property): monotonic per-stream timelines
+      for `bind()` across state changes, `resize_streams` / `reset` lifecycle.
+    - `STM` (`STMFlatView` + `STMChunks.flat_view(state)` Dynamo `fullgraph=True` safe + `ShortTermMemory.flat_view()` +
+      `export_m0_m1()` propagating `M0.order`).
+  - Also hardened `ConceptExpectation` (`bin/Expectation.py`) and `LookForecast` (`bin/LookForecast.py`) with
+    non-empty key masking (`forecast_concepts`, `loss_concepts` with cold-inventory fallback) and empty-look masking.
+  - Unit & integration verification on `ArborStudio.local` (after final edits): **`179 passed, 0 failed`** across 13 files:
+    - `test/test_stage2a_expectation.py` + `test/test_stage2b_memory.py` + `test/test_look_forecast.py`: `13 passed` in `7.19s`.
+    - `test/test_item18_reduction.py` + `test/test_data_ownership_contract.py` + `test/test_item18_memory_trust.py` + `test/test_one_attention.py` + `test/test_percept_expectation_final.py` + `test/test_operator_catalogue.py` (`task-20765`): `112 passed` in `254.28s`.
+    - `test/test_item18_expect.py` (`task-20755`): `1 passed` in `123.60s` (`alpha gamma` `0.9976 vs 8.88e-5`,
+      `beta delta` `0.9987 vs 1.96e-4`).
+    - 3 Item 1.35 integration suites (`test_item135_sentence_loop.py`, `test_item135_admission.py`,
+      `test_item135_parthood_loop.py`, `task-20731`): `53 passed` in `168.56s`.
+  - Benchmark on `ArborStudio.local` (`data/BasicModel.xml`, `math_chain`, `B=4` MPS Inductor, `task-20749`, `/tmp/bench_stage2b_b4`):
+    - Warmup Brick 0: `28.145s` (`25.05s` compile, 11 graphs); steady (Bricks 1–2): **`2.418 sent/s`** (Brick 1 `1.747s` / `2.289 sent/s`,
+      Brick 2 `1.561s` / `2.562 sent/s`, Brick 3 `1.966s` / `2.035 sent/s`, Brick 4 `1.579s` / `2.533 sent/s` — **`0` new graphs / `0.00s` compile**
+      across Bricks 1–4); exact primary recon costs (`0.746532`, `0.777718`, `0.755589`, `0.770315`, `0.805877`);
+      `135.75` host reads/sent (`543` total); peak `mps_alloc_bytes = 5,270,635,520` (`4.91 GiB`), `mps_driver_bytes = 10,474,831,872` (`9.76 GiB`).
 
 ## Future work: bounded fixture reuse
 

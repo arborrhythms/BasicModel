@@ -12900,7 +12900,8 @@ class ConceptualSpace(Space):
             from Memory import MediumTermMemory
             self._local_mtm = MediumTermMemory(int(TheXMLConfig.space(
                 section, "mtmCapacity")), horizon=int(TheXMLConfig.space(
-                section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]))
+                section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]),
+                streams=self.nStreams, concept_dim=concept_dim)
             self._local_mtm._owner = weakref.ref(self)
         # CSLang is the ConceptualSpace-owned language transaction lane,
         # exposed as a property over ``self.stm`` (owner handle).
@@ -13173,6 +13174,8 @@ class ConceptualSpace(Space):
         dev = self._priming_seen.device
         self.stm.resize_streams(batch, device=dev)
         self.stm.reserve_sentence_seen_rows(seen_cap, batch=batch, device=dev)
+        if getattr(self, 'mtm', None) is not None and hasattr(self.mtm, 'resize_streams'):
+            self.mtm.resize_streams(batch, device=dev)
         if self.percept_delay or self._delay_state('concept') is not None or self._delay_state('percept') is not None:
             self.prepare_delay(batch, self.similarity_codebook.W.device)
 

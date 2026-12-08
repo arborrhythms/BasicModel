@@ -217,12 +217,15 @@ class LookForecast:
         outside_basic = self._pool(self.observations, visible[:, None])[:, 0]
         outside_alloc = F.pad(outside_basic, (0, 0, 0, len(self.rows) - self.basic_count))
         target_alloc = self._with_withheld_targets(outside_alloc.new_zeros(outside_alloc.shape), omitted)
+        has_outside = outside_alloc.abs().sum((-1, -2)) > 0
+        has_target = target_alloc.abs().sum((-1, -2)) > 0
+        active = has_omitted & has_outside & has_target
         loss = torch.where(
-            has_omitted,
+            active,
             ce.loss_concepts(self.allocated_keys, outside_alloc, target_alloc, key_orders=self.allocated_orders),
             0.,
         )
-        return loss, has_omitted
+        return loss, active
 
     @torch.no_grad()
     def forecast(self, extent, looked=None, *, observations=None):
@@ -252,9 +255,12 @@ class LookForecast:
             evidence = self._located(field)
             target_alloc = self._in_extent(evidence, extent).detach()
             target_alloc = self._with_withheld_targets(target_alloc, extent)
+            has_outside = outside_alloc.abs().sum((-1, -2)) > 0
+            has_target = target_alloc.abs().sum((-1, -2)) > 0
+            train_mask = live & (~has_outside | has_target)
             raw_concepts = ce.loss_concepts(
                 self.allocated_keys, outside_alloc, target_alloc, key_orders=self.allocated_orders)
-            concepts = torch.where(live, raw_concepts, 0.)
+            concepts = torch.where(train_mask, raw_concepts, 0.)
             score = concepts.detach().mean()
             if stages is None:
                 self.owner._expectation_stages = {

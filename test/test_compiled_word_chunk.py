@@ -305,7 +305,8 @@ def _tiny_canonical_model(
         concept_rows=64, dimension=16, concept_meaning_width=0,
         chooser_depth=None, training_overrides=None, architecture_overrides=None,
         conceptual_overrides=None, language_overrides=None,
-        part_rows=256, stm_capacity=None, ltm_capacity=None, form_capacity=None, grammar=None):
+        part_rows=256, stm_capacity=None, ltm_capacity=None, episodic_concepts=None,
+        form_capacity=None, grammar=None):
     """Build the real aligned serial model with 16-coordinate events."""
     tree = ET.parse(_ROOT / "data" / "BasicModel.xml")
     root = tree.getroot()
@@ -352,6 +353,8 @@ def _tiny_canonical_model(
     _set("./architecture/training/batchSize", batch_size)
     if ltm_capacity is not None:
         _set("./SymbolSpace/ltmCapacity", ltm_capacity)
+    if episodic_concepts is not None:
+        _set("./SymbolSpace/episodicConcepts", episodic_concepts)
     if form_capacity is not None:
         # The table of forms' rows (BasicModel.xml takes model.xml's).
         node = root.find("./PartSpace/formCapacity")

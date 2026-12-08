@@ -17658,6 +17658,8 @@ class BasicModel(BaseModel):
             horizon=int(TheXMLConfig.space("ConceptualSpace", "mtmHorizon")),
             n_vectors=_mtm_host.nVectors,
             field_width=int(_mtm_host.outputShape[0]),
+            streams=_mtm_host.nStreams,
+            concept_dim=_mtm_host.concept_dim,
         )
         self.mtm._owner = weakref.ref(_mtm_host)
         self.mtm.match_part, self.mtm.mint_count = (

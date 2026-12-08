@@ -26,7 +26,8 @@ import torch
 from architecture import WHERE_WIRES
 from torch import nn
 
-OCCURRENCE, SYMBOL, RELATION = 1, 2, 3
+OCCURRENCE, SYMBOL, RELATION, IDENTITY = 1, 2, 3, 4
+REL_UNKNOWN, REL_ISA, REL_HASA, REL_PART, REL_IMPLIES, REL_TYPE = 0, 1, 2, 3, 4, 5
 VERSION = 6
 # Reserved outside both address inventories. It never consumes a learnable seat.
 NULL_CONCEPT = torch.iinfo(torch.int64).max
@@ -58,6 +59,24 @@ def _detach_ltm_arg(value):
     if isinstance(value, dict):
         return {k: _detach_ltm_arg(v) for k, v in value.items()}
     return value
+
+
+class STMFlatView(NamedTuple):
+    """Flat, compacted per-stream M0/M1 view of the held STM tree nodes."""
+    intension: torch.Tensor
+    evidence: torch.Tensor
+    order: torch.Tensor
+    concept: torch.Tensor
+    identity: torch.Tensor
+    activity: torch.Tensor
+    where: torch.Tensor
+    when: torch.Tensor
+    valid: torch.Tensor
+    children: torch.Tensor
+    refs: torch.Tensor
+    op: torch.Tensor
+    vine: torch.Tensor
+    depth: torch.Tensor
 
 
 class STMChunks:
@@ -200,6 +219,55 @@ class STMChunks:
         match = stack[:, None, :] == places
         found, index = match.max(-1)
         return torch.where(found, index, -1)
+
+    @staticmethod
+    def flat_view(state):
+        """Compact all held tree nodes ``[B, C]`` into fixed width ``K = 2 * stmCapacity``."""
+        held = STMChunks.held(state)
+        B, C = held.shape
+        K = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        slots = torch.arange(C, device=held.device)[None].expand_as(held)
+        nodes = torch.where(held, slots, C).sort(-1).values[:, :K]
+        valid = nodes < C
+        safe = nodes.clamp_max(C - 1)
+        idx_k = torch.arange(K, device=held.device)[None].expand(B, K)
+        inv = torch.full((B, C + 1), -1, dtype=torch.long, device=held.device).scatter(
+            1, torch.where(valid, safe, C), idx_k)
+        gather = STMChunks.gather
+        intension = gather(state[STMChunks.BUFFER], safe) * valid[..., None]
+        evidence = gather(state[STMChunks.TRUTH], safe) * valid[..., None]
+        order = torch.where(valid, gather(state[STMChunks.ORDERS], safe), -1)
+        concept = torch.where(valid, gather(state[STMChunks.ROWS], safe), -1)
+        identity = torch.where(valid, gather(state[STMChunks.IDENTITY], safe), -1)
+        activity = gather(state[STMChunks.ACTIVATIONS], safe) * valid
+        where = gather(state[STMChunks.WHERE], safe) * valid[..., None]
+        when = gather(state[STMChunks.WHEN], safe) * valid[..., None]
+        raw_children = gather(state[STMChunks.CHILDREN], safe)
+        children = torch.where(
+            valid[..., None] & (raw_children >= 0),
+            inv.gather(1, raw_children.clamp(0, C - 1).flatten(1)).reshape(B, K, 2),
+            -1,
+        )
+        refs = torch.where(valid[..., None, None], gather(state[STMChunks.REFS], safe), 0)
+        op = torch.where(valid, gather(state[STMChunks.OPERATOR], safe), -1)
+        raw_vine = STMChunks.vine(state)
+        vine = torch.where(raw_vine >= 0, inv.gather(1, raw_vine.clamp(0, C - 1)), -1)
+        return STMFlatView(
+            intension=intension,
+            evidence=evidence,
+            order=order,
+            concept=concept,
+            identity=identity,
+            activity=activity,
+            where=where,
+            when=when,
+            valid=valid,
+            children=children,
+            refs=refs,
+            op=op,
+            vine=vine,
+            depth=state[STMChunks.DEPTH],
+        )
 
     @staticmethod
     def named(state):
@@ -1250,7 +1318,7 @@ class Memory(MemoryStore, nn.Module):
 
     class Ideas(ClauseRows, EntryRead, _CountedRows, MemoryStore, Layer):
         """The common idea read; durability and working syntax have separate owners."""
-        columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names')
+        columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names', 'order')
         caches = ('_observation_revision', '_coordinate_counts', '_coordinate_joint')
         auxiliary = {'count': 'occupied seats', 'names_issued': 'row names issued',
             'percept_layout': 'construction geometry', 'truth_schema': 'checkpoint layout',
@@ -1282,6 +1350,7 @@ class Memory(MemoryStore, nn.Module):
             # A row is named by a count of the names issued; its time is the
             # model's present, stamped in its when band.
             self.register_buffer('row_names',torch.full((self.capacity,),-1,dtype=torch.long))
+            self.register_buffer('order', torch.full((self.capacity,), -1, dtype=torch.int8))
             self.register_buffer('names_issued', torch.tensor(0,dtype=torch.long))
             self.register_buffer('percept_layout', torch.tensor(self.percept_width,dtype=torch.long))
             self.register_buffer('truth_schema', torch.tensor(19,dtype=torch.long))
@@ -1476,6 +1545,7 @@ class Memory(MemoryStore, nn.Module):
                 raise ValueError('invalid idea referent checkpoint column')
             kinds, values = refs[:count].unbind(-1)
             valid = ((values == -1) & (kinds == 0)) | ((kinds == SYMBOL) & (values > 0))
+            valid |= (kinds == IDENTITY) & (values >= 0)
             valid |= (kinds == OCCURRENCE) & torch.isin(values, names[:count].to(values))
             if not bool(valid.all()):
                 raise ValueError('idea referent names an unavailable occurrence or concept')
@@ -1495,7 +1565,7 @@ class Memory(MemoryStore, nn.Module):
             return self._decode_referent(*self.referent[idx].tolist())
 
         def _decode_referent(self, tag, value):
-            return ('sym',value) if tag == SYMBOL else ('ltm',self.address_domain,value) if tag == OCCURRENCE else None
+            return ('sym',value) if tag == SYMBOL else ('id',value) if tag == IDENTITY else ('ltm',self.address_domain,value) if tag == OCCURRENCE else None
 
         def order_of_row(self, row, seen=None, *, reference=Ellipsis):
             if reference is Ellipsis:
@@ -1632,6 +1702,8 @@ class Memory(MemoryStore, nn.Module):
                 return 0,-1
             if reference[0] == 'sym' and len(reference) == 2 and int(reference[1]) > 0:
                 return SYMBOL,int(reference[1])
+            if reference[0] == 'id' and len(reference) == 2 and int(reference[1]) >= 0:
+                return IDENTITY,int(reference[1])
             if reference[:2] == ('ltm',self.address_domain) and len(reference) == 3 and int(reference[2]) >= 0:
                 if self.location(reference) is None:
                     raise ValueError('referent names an unavailable idea')
@@ -1641,10 +1713,74 @@ class Memory(MemoryStore, nn.Module):
         def _defer_ltm0_op(self, op, *args, **kwargs):
             return False
 
-        def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None):
+        @property
+        def intension(self):
+            return self.slots
+
+        @property
+        def evidence(self):
+            return torch.stack((self.trust.relu(), (-self.trust).relu()), -1)
+
+        @property
+        def concept_ids(self):
+            return torch.where(self.referent[:, 0] == SYMBOL, self.referent[:, 1], -1)
+
+        @property
+        def identity_ids(self):
+            return torch.where(self.referent[:, 0] == IDENTITY, self.referent[:, 1], -1)
+
+        @torch.no_grad()
+        def recall_intension(self, query, *, top_k=None, min_score=0.0, normalize=True,
+                             where=None, when=None, active_only=True):
+            """Content-addressable inner-product recall over M0 intensions (slots)."""
+            if not torch.is_tensor(query):
+                query = torch.as_tensor(query, device=self.slots.device, dtype=self.slots.dtype)
+            squeezed = query.ndim == 1
+            q = query[None] if squeezed else query
+            if q.ndim != 2 or q.shape[-1] != self.nDim:
+                raise ValueError(f'M0 intension recall requires [D] or [B, D] query of width {self.nDim}')
+            n = len(self)
+            k = n if top_k is None else max(0, min(int(top_k), n))
+            if k == 0:
+                empty_s = self.slots.new_empty(0 if squeezed else (q.shape[0], 0))
+                empty_i = self.row_names.new_empty(0 if squeezed else (q.shape[0], 0))
+                return empty_s, empty_i
+            q = q.to(device=self.slots.device, dtype=self.slots.dtype)
+            bank = self.slots[:n]
+            if normalize:
+                q = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+                bank = bank / bank.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+            scores = torch.matmul(q, bank.T)
+            if self.when_start is not None:
+                for wanted, start, width in ((where, self.when_start - WHERE_WIRES, WHERE_WIRES),
+                                             (when, self.when_start, 4)):
+                    if wanted is None:
+                        continue
+                    w = torch.as_tensor(wanted, device=scores.device, dtype=scores.dtype)
+                    if w.ndim == 1:
+                        w = w[None]
+                    if w.shape[-1] != width or w.shape[0] not in (1, q.shape[0]):
+                        raise ValueError(f'query address band requires {width} native coordinates')
+                    band = self.slots[:n, start:start + width]
+                    active_w = w.ne(0).any(-1, keepdim=True)
+                    dist = (w[:, None, :] - band[None, :, :]).square().sum(-1)
+                    weight = torch.where(active_w, torch.exp(-dist) * band.ne(0).any(-1)[None], 1.)
+                    scores = scores * weight
+            live = self.row_names[:n] >= 0
+            if active_only:
+                live = live & (self.activity[:n] > 0)
+            scores = torch.where(live[None], scores, -torch.inf)
+            scores = torch.where(scores >= float(min_score), scores, -torch.inf)
+            top_scores, top_idx = torch.topk(scores, k, dim=-1)
+            valid = torch.isfinite(top_scores)
+            top_scores = torch.where(valid, top_scores, 0.)
+            top_idx = torch.where(valid, top_idx, -1)
+            return (top_scores[0], top_idx[0]) if squeezed else (top_scores, top_idx)
+
+        def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None,order=-1):
             if self._defer_ltm0_op(
                 'append_meaning', meaning, trust=trust, evidence=evidence,
-                surprise=surprise, referent=referent, entry=entry,
+                surprise=surprise, referent=referent, entry=entry, order=order,
             ):
                 return None
             if not isinstance(meaning,ConceptualMeaning) or meaning.roles.shape[-1] != self.nDim:
@@ -1666,15 +1802,16 @@ class Memory(MemoryStore, nn.Module):
                 from EpisodicMemory import for_meaning
                 entry=for_meaning(self,meaning)
             return self._append_point(meaning.roles[slot_idx], pair, reference, entry,
-                                      surprise, meaning)
+                                      surprise, meaning, order=order)
 
-        def _append_point(self, point, pair, reference, entry, surprise, meaning):
+        def _append_point(self, point, pair, reference, entry, surprise, meaning, *, order=-1):
             if len(pair) != 2 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in pair):
                 raise ValueError('idea trust must be finite and in [-1, 1]')
             values=([pair[0]] if pair[0] else [])+([-pair[1]] if pair[1] else []) or [0.]
             if len(self)+len(values)>self.capacity:
                 raise OverflowError('LTM0 construction capacity exhausted; forgetting is required')
             first=len(self)
+            clamped_order = max(-1, min(127, int(order)))
             for value in values:
                 row=len(self)
                 cache = self._append_cache_state()
@@ -1682,6 +1819,7 @@ class Memory(MemoryStore, nn.Module):
                 self.trust[row]=value
                 self._record_host_scalar('trust', '_trust_host_cache', row, value)
                 self._write_referent(row, reference)
+                self.order[row] = clamped_order
                 self._write_count(row + 1)
                 self._append_cached(row, cache, reference)
                 if entry is not None:
@@ -1742,7 +1880,7 @@ class Memory(MemoryStore, nn.Module):
             for name in self.columns:
                 value = getattr(self, name)
                 retained = value.index_select(0, keep) if keep.numel() else None
-                value.fill_(-1 if name == 'episodic_concepts' else 0)
+                value.fill_(-1 if name in ('episodic_concepts', 'order') else 0)
                 if name == 'referent':
                     value[:, 1] = -1
                 if retained is not None:
@@ -1858,7 +1996,7 @@ class Memory(MemoryStore, nn.Module):
 
     class Relations(_CountedRows, MemoryStore, nn.Module):
         """A tagged ordered pair, its two trust lanes, and its activity."""
-        OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
+        OCCURRENCE, SYMBOL, RELATION, IDENTITY = OCCURRENCE, SYMBOL, RELATION, IDENTITY
         columns = ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity')
         caches = ('_pairs', '_parts', '_wholes', '_references', '_endpoints', '_index_version',
                   'relation_order', '_order_revision', 'effective_plus',
@@ -2072,7 +2210,7 @@ class Memory(MemoryStore, nn.Module):
                     raise ValueError('a relation reference requires its tag and value')
                 kind, value = value
             kind, value = int(kind), int(value)
-            if kind not in (OCCURRENCE, SYMBOL, RELATION) or value == -1 or (kind != OCCURRENCE and value <= 0):
+            if kind not in (OCCURRENCE, SYMBOL, RELATION, IDENTITY) or value == -1 or (kind not in (OCCURRENCE, IDENTITY) and value <= 0):
                 raise ValueError('invalid tagged relation reference')
             return kind, value
 
@@ -2179,6 +2317,64 @@ class Memory(MemoryStore, nn.Module):
         def transition_rows(self):
             """The handles of the transitions recorded by ``add_transition``."""
             return frozenset(self.__dict__.get('_transition_rows', ()))
+
+        def infer_relation_kind(self, rows, m0=None):
+            """Infer binary relation kind (is-a, has-a, part, implies, type) from operands."""
+            scalar = not torch.is_tensor(rows) and not isinstance(rows, (tuple, list))
+            idx = (self.refs.new_tensor([int(rows)] if scalar else rows, dtype=torch.long)
+                   if not torch.is_tensor(rows)
+                   else rows.to(device=self.refs.device, dtype=torch.long))
+            if idx.numel() == 0:
+                return self.ref_kinds.new_empty(0)
+            kinds = self.ref_kinds.index_select(0, idx)
+            refs = self.refs.index_select(0, idx)
+            k0, k1 = kinds[:, 0], kinds[:, 1]
+            out = torch.full((len(idx),), REL_UNKNOWN, dtype=torch.int8, device=kinds.device)
+            ord_mat = torch.full((len(idx), 2), -1, dtype=torch.long, device=kinds.device)
+            distinct_when = torch.zeros(len(idx), dtype=torch.bool, device=kinds.device)
+            if m0 is not None and len(m0) > 0:
+                n = len(m0)
+                names = m0.row_names[:n].to(device=kinds.device)
+                sorted_names, perm = names.sort()
+                pos = torch.searchsorted(sorted_names, refs.clamp_min(0)).clamp_max(n - 1)
+                matched = (kinds == OCCURRENCE) & (refs >= 0) & (sorted_names[pos] == refs)
+                m0_idx = perm[pos]
+                ord_mat = torch.where(matched, m0.order[:n].to(device=kinds.device)[m0_idx].to(torch.long), -1)
+                if getattr(m0, 'when_start', None) is not None:
+                    when_mat = m0.slots[:n, m0.when_start:m0.when_start + 4].to(device=kinds.device)[m0_idx]
+                    has_when = matched & when_mat.ne(0).any(-1)
+                    distinct_when = has_when[:, 0] & has_when[:, 1] & (when_mat[:, 0] != when_mat[:, 1]).any(-1)
+            sym_ord = torch.full((len(idx), 2), -1, dtype=torch.long, device=kinds.device)
+            owner_ref = self.__dict__.get('_concept_owner')
+            owner = None if not callable(owner_ref) else owner_ref()
+            if owner is not None and hasattr(owner, '_concept_row_of') and hasattr(owner, '_row_order'):
+                for side in (0, 1):
+                    sym_mask = (kinds[:, side] == SYMBOL) & (refs[:, side] >= 0)
+                    for pos_i in sym_mask.nonzero(as_tuple=False).flatten().tolist():
+                        row = owner._concept_row_of(int(refs[pos_i, side]))
+                        if row is not None:
+                            sym_ord[pos_i, side] = int(owner._row_order(row))
+            both_sym = (k0 == SYMBOL) & (k1 == SYMBOL)
+            sym_kind = torch.where((sym_ord[:, 0] >= 0) & (sym_ord[:, 1] >= 0) & (sym_ord[:, 0] < sym_ord[:, 1]),
+                                   out.new_tensor(REL_TYPE), out.new_tensor(REL_PART))
+            out = torch.where(both_sym, sym_kind, out)
+            out = torch.where((k0 == SYMBOL) & ((k1 == OCCURRENCE) | (k1 == IDENTITY)),
+                              out.new_tensor(REL_HASA), out)
+            occ_sym = ((k0 == OCCURRENCE) | (k0 == IDENTITY)) & (k1 == SYMBOL)
+            occ_sym_kind = torch.where((k0 == OCCURRENCE) & (ord_mat[:, 0] > 0),
+                                       out.new_tensor(REL_HASA), out.new_tensor(REL_ISA))
+            out = torch.where(occ_sym, occ_sym_kind, out)
+            both_occ = (k0 == OCCURRENCE) & (k1 == OCCURRENCE)
+            occ_kind = torch.where(
+                distinct_when,
+                out.new_tensor(REL_IMPLIES),
+                torch.where((ord_mat[:, 0] >= 0) & (ord_mat[:, 1] >= 0) & (ord_mat[:, 0] < ord_mat[:, 1]),
+                            out.new_tensor(REL_ISA), out.new_tensor(REL_PART)),
+            )
+            out = torch.where(both_occ, occ_kind, out)
+            has_rel = (k0 == RELATION) | (k1 == RELATION)
+            out = torch.where(has_rel & (k0 > 0) & (k1 > 0), out.new_tensor(REL_IMPLIES), out)
+            return out[0] if scalar else out
 
         def leaves(self, head):
             """Follow a typed head left to right, preserving repeated occurrences."""
@@ -3380,6 +3576,10 @@ class ShortTermMemory(Memory, Layer):
         self._clause_state = ClauseScope.reset(self.ensure_clause_state(), gate)
 
     @torch.no_grad()
+    def flat_view(self):
+        return STMChunks.flat_view(self.state)
+
+    @torch.no_grad()
     def export_m0_m1(self, stream=0, *, capacity=None):
         """Materialize stream ``stream``'s held STMChunks tree as canonical (STM0, STM1)."""
         s = int(stream)
@@ -3396,7 +3596,11 @@ class ShortTermMemory(Memory, Layer):
         for node in nodes:
             pair = self._live_chunk_truth[s, node].detach().tolist()
             ev = (min(1.0, max(0.0, float(pair[0]))), min(1.0, max(0.0, float(pair[1]))))
-            row = stm0.append_idea(self._live_buffer[s, node].detach(), evidence=ev)
+            row = stm0.append_idea(
+                self._live_buffer[s, node].detach(),
+                evidence=ev,
+                order=int(self._live_orders[s, node]),
+            )
             node_to_name[node] = stm0.row_name(row)
         for node in nodes:
             left_node, right_node = (int(x) for x in self._live_chunk_children[s, node].tolist())
@@ -4631,6 +4835,204 @@ class _PlacementLedgerView(collections.abc.MutableMapping):
         return len(self) == len(other) and all(k in other and self[k] == other[k] for k in self)
 
 
+class ObjectStore(nn.Module):
+    """Kahneman Object Store: fixed tensor object files with monotonic timelines per stream."""
+
+    def __init__(self, streams=1, capacity=64, width=0, *, timeline_capacity=16,
+                 device=None, dtype=torch.float32):
+        super().__init__()
+        self.streams = max(1, int(streams))
+        self.capacity = max(1, int(capacity))
+        self.width = max(0, int(width))
+        self.timeline_capacity = max(1, int(timeline_capacity))
+        self._alloc_buffers(self.streams, device=device, dtype=dtype)
+
+    def _alloc_buffers(self, batch, *, device=None, dtype=torch.float32):
+        B, N, T, D = batch, self.capacity, self.timeline_capacity, self.width
+        self.register_buffer('valid', torch.zeros(B, N, dtype=torch.bool, device=device), persistent=False)
+        self.register_buffer('object_ids', torch.full((B, N), -1, dtype=torch.long, device=device), persistent=False)
+        self.register_buffer('profile', torch.zeros(B, N, D, dtype=dtype, device=device), persistent=False)
+        self.register_buffer('activity', torch.zeros(B, N, dtype=dtype, device=device), persistent=False)
+        self.register_buffer('timeline_len', torch.zeros(B, N, dtype=torch.long, device=device), persistent=False)
+        self.register_buffer('timeline_time', torch.full((B, N, T), -1, dtype=torch.long, device=device), persistent=False)
+        self.register_buffer('timeline_concept', torch.full((B, N, T), -1, dtype=torch.long, device=device), persistent=False)
+        self.register_buffer('timeline_m0', torch.full((B, N, T), -1, dtype=torch.long, device=device), persistent=False)
+        self.register_buffer('timeline_evidence', torch.zeros(B, N, T, 2, dtype=dtype, device=device), persistent=False)
+        self.register_buffer('next_id', torch.ones(B, dtype=torch.long, device=device), persistent=False)
+
+    @torch.no_grad()
+    def resize_streams(self, batch, device=None):
+        batch = max(1, int(batch))
+        if batch == self.streams and (device is None or torch.device(device) == self.valid.device):
+            return
+        dev = self.valid.device if device is None else torch.device(device)
+        dt = self.profile.dtype
+        self.streams = batch
+        self._alloc_buffers(batch, device=dev, dtype=dt)
+
+    @torch.no_grad()
+    def reset(self, gate=None):
+        if gate is None:
+            mask = torch.ones(self.streams, dtype=torch.bool, device=self.valid.device)
+        else:
+            mask = gate.reshape(self.streams).to(device=self.valid.device, dtype=torch.bool)
+        self.valid.masked_fill_(mask[:, None], False)
+        self.object_ids.masked_fill_(mask[:, None], -1)
+        self.profile.masked_fill_(mask[:, None, None], 0.)
+        self.activity.masked_fill_(mask[:, None], 0.)
+        self.timeline_len.masked_fill_(mask[:, None], 0)
+        self.timeline_time.masked_fill_(mask[:, None, None], -1)
+        self.timeline_concept.masked_fill_(mask[:, None, None], -1)
+        self.timeline_m0.masked_fill_(mask[:, None, None], -1)
+        self.timeline_evidence.masked_fill_(mask[:, None, None, None], 0.)
+        self.next_id = torch.where(mask, torch.ones_like(self.next_id), self.next_id)
+
+    @torch.no_grad()
+    def _append_timeline(self, stream, slot, when, concept_id, m0_ref, evidence):
+        T = self.timeline_capacity
+        pos = int(self.timeline_len[stream, slot])
+        if pos >= T:
+            self.timeline_time[stream, slot, :-1] = self.timeline_time[stream, slot, 1:].clone()
+            self.timeline_concept[stream, slot, :-1] = self.timeline_concept[stream, slot, 1:].clone()
+            self.timeline_m0[stream, slot, :-1] = self.timeline_m0[stream, slot, 1:].clone()
+            self.timeline_evidence[stream, slot, :-1] = self.timeline_evidence[stream, slot, 1:].clone()
+            pos = T - 1
+        else:
+            self.timeline_len[stream, slot] = pos + 1
+        t = int(when)
+        if pos > 0:
+            t = max(t, int(self.timeline_time[stream, slot, pos - 1]))
+        self.timeline_time[stream, slot, pos] = t
+        self.timeline_concept[stream, slot, pos] = int(concept_id)
+        self.timeline_m0[stream, slot, pos] = int(m0_ref)
+        if evidence is not None:
+            ev = torch.as_tensor(evidence, device=self.timeline_evidence.device,
+                                 dtype=self.timeline_evidence.dtype).reshape(2)
+            self.timeline_evidence[stream, slot, pos] = ev
+        else:
+            self.timeline_evidence[stream, slot, pos] = self.timeline_evidence.new_tensor((1., 0.))
+
+    @torch.no_grad()
+    def open_object(self, stream, *, intension=None, concepts=(), m0_ref=-1, when=0,
+                    evidence=None, object_id=None):
+        s = int(stream)
+        free = (~self.valid[s]).nonzero(as_tuple=False).flatten()
+        slot = int(free[0]) if free.numel() else int(self.activity[s].argmin())
+        oid = int(self.next_id[s]) if object_id is None else int(object_id)
+        if oid >= int(self.next_id[s]):
+            self.next_id[s] = oid + 1
+        self.valid[s, slot] = True
+        self.object_ids[s, slot] = oid
+        self.activity[s, slot] = 1.0
+        self.timeline_len[s, slot] = 0
+        self.timeline_time[s, slot].fill_(-1)
+        self.timeline_concept[s, slot].fill_(-1)
+        self.timeline_m0[s, slot].fill_(-1)
+        self.timeline_evidence[s, slot].zero_()
+        if self.width > 0:
+            if intension is not None:
+                vec = torch.as_tensor(intension, device=self.profile.device, dtype=self.profile.dtype).reshape(-1)
+                copy_w = min(self.width, vec.numel())
+                self.profile[s, slot].zero_()
+                self.profile[s, slot, :copy_w] = vec[:copy_w]
+            else:
+                self.profile[s, slot].zero_()
+        cids = tuple(int(c) for c in concepts) if concepts else ((-1,) if int(m0_ref) >= 0 else ())
+        for cid in cids:
+            self._append_timeline(s, slot, when, cid, m0_ref, evidence)
+        return oid, slot
+
+    @torch.no_grad()
+    def update_object(self, stream, object_id, *, concepts=(), m0_ref=-1, when=0,
+                      intension=None, evidence=None):
+        s, oid = int(stream), int(object_id)
+        hits = (self.valid[s] & (self.object_ids[s] == oid)).nonzero(as_tuple=False).flatten()
+        if not hits.numel():
+            raise KeyError(f'object {oid} not tracked in stream {s}')
+        slot = int(hits[0])
+        cids = tuple(int(c) for c in concepts) if concepts else ((-1,) if int(m0_ref) >= 0 else ())
+        for cid in cids:
+            self._append_timeline(s, slot, when, cid, m0_ref, evidence)
+        if self.width > 0 and intension is not None:
+            vec = torch.as_tensor(intension, device=self.profile.device, dtype=self.profile.dtype).reshape(-1)
+            copy_w = min(self.width, vec.numel())
+            old = self.profile[s, slot, :copy_w]
+            if bool(old.ne(0).any()):
+                self.profile[s, slot, :copy_w] = 0.5 * old + 0.5 * vec[:copy_w]
+            else:
+                self.profile[s, slot, :copy_w] = vec[:copy_w]
+        self.activity[s, slot] = 1.0
+        return slot
+
+    @torch.no_grad()
+    def match_object(self, stream, query_intension=None, *, concept_id=-1):
+        s = int(stream)
+        v = self.valid[s]
+        if not bool(v.any()):
+            return 0.0, -1, -1
+        scores = self.profile.new_full((self.capacity,), -torch.inf)
+        base = self.profile.new_zeros(self.capacity)
+        if query_intension is not None and self.width > 0:
+            q = torch.as_tensor(query_intension, device=self.profile.device, dtype=self.profile.dtype).reshape(-1)
+            w = min(self.width, q.numel())
+            if w > 0:
+                qn = q[:w] / q[:w].norm().clamp_min(1e-12)
+                prof = self.profile[s, :, :w]
+                pn = prof / prof.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+                base = base + torch.matmul(pn, qn) * prof.ne(0).any(-1).to(base)
+        cid = int(concept_id)
+        if cid >= 0:
+            base = base + 0.5 * (self.timeline_concept[s] == cid).any(-1).to(base)
+        scores = torch.where(v, base, scores)
+        best_score, best_slot = scores.max(0)
+        slot_i = int(best_slot)
+        score_f = float(best_score)
+        if not math.isfinite(score_f):
+            return 0.0, -1, -1
+        return score_f, slot_i, int(self.object_ids[s, slot_i])
+
+    @torch.no_grad()
+    def bind(self, stream, query_intension=None, *, concept_id=-1, concepts=(),
+             m0_ref=-1, when=0, evidence=None, object_id=None, threshold=0.25):
+        s = int(stream)
+        cids = tuple(int(c) for c in concepts) if concepts else (() if int(concept_id) < 0 else (int(concept_id),))
+        if object_id is not None:
+            oid = int(object_id)
+            hits = (self.valid[s] & (self.object_ids[s] == oid)).nonzero(as_tuple=False).flatten()
+            if hits.numel():
+                slot = self.update_object(s, oid, concepts=cids, m0_ref=m0_ref, when=when,
+                                          intension=query_intension, evidence=evidence)
+                return oid, slot, True
+        best_score, best_slot, best_oid = self.match_object(
+            s, query_intension, concept_id=(cids[0] if cids else -1))
+        if best_slot >= 0 and best_score >= float(threshold):
+            slot = self.update_object(s, best_oid, concepts=cids, m0_ref=m0_ref, when=when,
+                                      intension=query_intension, evidence=evidence)
+            return best_oid, slot, True
+        new_oid, new_slot = self.open_object(
+            s, intension=query_intension, concepts=cids, m0_ref=m0_ref,
+            when=when, evidence=evidence, object_id=object_id)
+        return new_oid, new_slot, False
+
+    def timeline_of(self, stream, object_id):
+        s, oid = int(stream), int(object_id)
+        hits = (self.valid[s] & (self.object_ids[s] == oid)).nonzero(as_tuple=False).flatten()
+        if not hits.numel():
+            return None
+        slot = int(hits[0])
+        length = int(self.timeline_len[s, slot])
+        return dict(
+            object_id=oid,
+            slot=slot,
+            times=self.timeline_time[s, slot, :length].clone(),
+            concepts=self.timeline_concept[s, slot, :length].clone(),
+            m0_refs=self.timeline_m0[s, slot, :length].clone(),
+            evidence=self.timeline_evidence[s, slot, :length].clone(),
+            profile=self.profile[s, slot].clone(),
+            activity=float(self.activity[s, slot]),
+        )
+
+
 class MediumTermMemory(Memory):
     memory_tier = 'mtm'
     """References form a path across kept closes; values are computed on read.
@@ -4640,7 +5042,8 @@ class MediumTermMemory(Memory):
     """
 
     def __init__(self, capacity=64, horizon=16, *, n_vectors=1,
-                 field_width=None, match_part=None, mint_count=3):
+                 field_width=None, match_part=None, mint_count=3,
+                 streams=1, concept_dim=0, timeline_capacity=16):
         if capacity < 1:
             raise ValueError('mtmCapacity must be positive')
         if type(horizon) is not int or horizon < 1:
@@ -4669,6 +5072,9 @@ class MediumTermMemory(Memory):
         object.__setattr__(self, '_cache', _init_mtm0_ledger(
             MTM0(max(1, WHERE_WIRES), self.capacity, percept_width=0,
                  relation_capacity=max(128, 8 * self.capacity), relation_type=MTMLinks)))
+        self.objects = ObjectStore(
+            streams=streams, capacity=self.capacity, width=concept_dim,
+            timeline_capacity=timeline_capacity)
         self._entries_view = _TokenLedgerView(self)
         self._names_view = _NameLedgerView(self)
         self._pending_view = _PendingLedgerView(self)
@@ -4747,6 +5153,15 @@ class MediumTermMemory(Memory):
     @property
     def relations(self):
         return self.__dict__.get('_candidate_relations')
+
+    @torch.no_grad()
+    def resize_streams(self, batch, device=None):
+        if hasattr(self, 'objects'):
+            self.objects.resize_streams(batch, device=device)
+
+    @property
+    def candidate_growth(self):
+        return (self.__dict__.get('_candidate_relations'), self.__dict__.get('_candidate_pairs'))
 
     @property
     def m1_pairs(self):
@@ -5412,6 +5827,28 @@ class MediumTermMemory(Memory):
             pending=entry.pending and kind in (None, NULL_CONCEPT),
             count=entry.count + 1, when=when, where=self._where(where, entry.where))
         self.names[occurrence] = Name(token, reading)
+        if getattr(self, 'objects', None) is not None and self.objects.streams > 0:
+            cid = int(kind) if isinstance(kind, int) and 0 <= kind != NULL_CONCEPT else -1
+            m0_ref = (int(occurrence[2]) if isinstance(occurrence, tuple) and len(occurrence) == 3
+                      and isinstance(occurrence[2], int) else -1)
+            vec = (value if torch.is_tensor(value) and value.ndim == 1
+                   and value.shape[-1] == self.objects.width and self.objects.width > 0 else None)
+            if vec is not None or cid >= 0 or m0_ref >= 0:
+                access = self.accesses.get(token)
+                stream_key = next(reversed(access), None) if access else None
+                stream = 0 if stream_key is None else max(0, min(self.objects.streams - 1, int(stream_key)))
+                when_int = (int(when.reshape(-1)[0]) if torch.is_tensor(when) and when.numel()
+                            else (0 if when is None else int(when)))
+                obj_hint = entry.symbol if entry.symbol is not None else entry.transient
+                seed_concepts = ()
+                if obj_hint is not None:
+                    hits = (self.objects.valid[stream] & (self.objects.object_ids[stream] == int(obj_hint)))
+                    if not bool(hits.any()) and isinstance(entry.kind, int) and 0 <= entry.kind != NULL_CONCEPT:
+                        seed_concepts = (int(entry.kind),) if cid < 0 else (int(entry.kind), cid)
+                concepts_arg = seed_concepts if seed_concepts else (() if cid < 0 else (cid,))
+                self.objects.bind(
+                    stream, vec, concepts=concepts_arg, m0_ref=m0_ref,
+                    when=when_int, object_id=obj_hint)
         return token
 
     def alternative(self, token, *, when, before=None):
@@ -6058,7 +6495,7 @@ class LTM0(Memory, Memory.Ideas):
             raise OverflowError('LTM0 construction capacity exhausted')
         names = torch.cat([names for _, _, names, _ in selections])
         referents = torch.cat([refs for _, _, _, refs in selections])
-        for column in ('slots', 'trust', 'activity', 'episodic_concepts', 'episodic_values'):
+        for column in ('slots', 'trust', 'activity', 'order', 'episodic_concepts', 'episodic_values'):
             values = [getattr(source, column).index_select(0, rows) for source, rows, _, _ in selections]
             getattr(self, column)[first:end].copy_(torch.cat(values))
         self.referent[first:end].copy_(referents)
@@ -6141,6 +6578,8 @@ class LTM0(Memory, Memory.Ideas):
             if key.startswith(prefix) and key[len(prefix):] not in allowed:
                 state.pop(key)
                 warnings.warn('LTM0 checkpoint: dropped retired field or cache '+key[len(prefix):])
+        if prefix + 'order' not in state:
+            state[prefix + 'order'] = torch.full_like(self.order, -1)
         for name in self.columns:
             value,target=state.get(prefix+name),getattr(self,name)
             if value is None or value.shape != target.shape or value.dtype != target.dtype:
@@ -6180,8 +6619,11 @@ class StagedIdeas(LTM0):
         if not isinstance(saved, dict) or not isinstance(saved.get('domain'), str):
             raise ValueError('invalid staged idea checkpoint')
         columns = saved.get('columns')
-        if not isinstance(columns, dict) or set(columns) != set(cls.columns):
+        if not isinstance(columns, dict) or set(columns) not in (set(cls.columns), set(cls.columns) - {'order'}):
             raise ValueError('invalid staged idea checkpoint columns')
+        columns = dict(columns)
+        if 'order' not in columns:
+            columns['order'] = torch.full((len(columns['slots']),), -1, dtype=torch.int8)
         layout = ('width', 'capacity', 'content_width', 'percept_width', 'episodic_concepts', 'issued')
         if any(type(saved.get(key)) is not int or saved[key] < 0 for key in layout):
             raise ValueError('invalid staged idea checkpoint dimensions')
@@ -6945,6 +7387,8 @@ class STM0(IdeaRows):
         if int(state[prefix+'truth_schema']) != int(self.truth_schema):
             raise ValueError('STM0 checkpoint layout of before the one clock is refused')
         self.validate_referents(state, prefix, state[prefix+'row_names'])
+        if prefix + 'order' not in state:
+            state[prefix + 'order'] = torch.full_like(self.order, -1)
         self.__dict__.pop('_next_row_name', None)
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
