@@ -643,7 +643,11 @@ def test_unsupervised_report_uses_the_kept_thought_and_stays_silent(tmp_path, mo
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
             batch_override=(source, torch.empty(1, 0)))
         assert not model._last_closing_thoughts
-        assert len(reports) == 1 and not reports[0].any()
+        # No act was emitted, so the report is silence made with no walk:
+        # spoken output requires an act emission (a6802ab33b; Alec,
+        # 2026-12-07: "if act() is not voluntary chosen, no action happens").
+        assert not reports
+        assert model._last_answer_construction.trace[-1]['operation'] == 'output:single'
         assert model._last_answer_construction.texts == ('',)
     finally:
         model.End()

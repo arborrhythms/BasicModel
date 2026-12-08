@@ -10,15 +10,16 @@ the slots alone. The slow measurement (test 8) is
 import torch
 
 
-def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32, cut=None):
+def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32, cut=None, rules='attend'):
     """The small model of the looks' tests with ``attend`` and ``done``
-    running, each of ``texts`` read as often as nominates its forms;
-    ``cut``, a cut taught by the lesson of words first (``taught_cut``)."""
+    running (``rules``, the operators that run), each of ``texts`` read as
+    often as nominates its forms; ``cut``, a cut taught by the lesson of
+    words first (``taught_cut``)."""
     from test_item14_single_output import running
     from Assessment import begin_echo_lesson
     from test_item17_places import nominate
     from taught_cut import install
-    model = running(tmp_path, monkeypatch, 'attend', words=words, width=width)
+    model = running(tmp_path, monkeypatch, rules, words=words, width=width)
     if cut is not None:
         install(model, cut)
     begin_echo_lesson(model)
@@ -335,9 +336,12 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
 
 
 def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatch, eager_reading):
-    """On a training step with one look, on the last word and pushed, whose request is
-    that word's symbol (taken as a leaf and made small, in the test only),
-    the gradient of the answer's cost reaches the request."""
+    """On a training step whose looks, the last word first, are pushed and
+    whose oldest tree entry is then dequeued and acted on (spoken output
+    requires an act emission, a6802ab33b; Alec, 2026-12-07: "if act() is not
+    voluntary chosen, no action happens"), each look's request that word's
+    symbol (taken as a leaf and made small, in the test only), the gradient
+    of the answer's cost reaches a request."""
     import SentenceLooks
     import WholePaths
     from AttentionLesson import supplied_reading
@@ -345,14 +349,14 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     from test_item17_echo import echo
     text = 'This is Felix'
     from taught_cut import taught_cut
-    model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut())
+    model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut(),
+                       rules='attend enqueue dequeue act done')
     try:
         supervise(model, monkeypatch, [text])
-        # One look, the push of its unit, then done, forced in the test only.
-        from reading_fixtures import push_where_offered
-        push_where_offered(model, monkeypatch)
-        monkeypatch.setattr(SentenceLooks.Looks, '_round_options', lambda self, turn: dict(
-            replay_action=torch.where(turn < 1, 0, torch.where(turn < 2, -1, 1)).expand(len(self.present))))
+        # The looks, the push of each unit, dequeue, act, then done, forced
+        # in the test only.
+        from test_item14_tree_operators import supplied
+        supplied(model, monkeypatch, ['dequeue', 'act'])
         requests, word_request = [], SentenceLooks.word_request
 
         def kept_request(*args, **kwargs):

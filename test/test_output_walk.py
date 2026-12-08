@@ -819,6 +819,35 @@ def _capture_program_probe(m, texts):
     return u
 
 
+def acted(m, derivation):
+    """``derivation`` with an ``act`` thought for each row, emitting the
+    row's answer: spoken output requires an act emission (a6802ab33b; Alec,
+    2026-12-07: "if act() is not voluntary chosen, no action happens"), and
+    a test of the walk that speaks a held answer supplies it. Each act is
+    formed and executed by the grammar's own ``act`` executor, as the
+    thought controller runs it (``test_whole_paths``); only the choice of
+    ``act`` is supplied."""
+    from dataclasses import replace
+    from Meaning import ConceptualMeaning
+    from Models import SelectedThoughtResult
+    from QueryWork import QueryWorkBudget
+    from Thoughts import ThoughtRecord
+    registry = m.grammatical_thoughts
+    thoughts = []
+    for row in range(len(derivation.conceptual_answer)):
+        meanings = derivation.answer_meanings[row] if row < len(derivation.answer_meanings) else ()
+        value = (meanings[0] if meanings else
+                 ConceptualMeaning.from_description(derivation.conceptual_answer[row, 0]))
+        request = registry.form('act', value)
+        work = QueryWorkBudget(32)
+        with m._query_boundary_scope((row,)):
+            context = m._thought_grammar_context(request, row=row, work=work, continuation=None)
+            result = registry.execute(request, context)
+        record = ThoughtRecord(0, 0, 'thought', 0, request, operation='act', result=result)
+        thoughts.append((row, SelectedThoughtResult(value, dict(result.evidence), work, (record,), result)))
+    return replace(derivation, selected_thoughts=tuple(thoughts))
+
+
 @pytest.mark.usefixtures('eager_reading')
 def test_held_answer_idea_ignores_later_staging_and_memory_context():
     from What import What, LTMSlot

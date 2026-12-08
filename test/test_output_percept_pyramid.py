@@ -3,15 +3,22 @@ import torch
 
 from test_item17_echo import echo, echo_model
 from test_item17_places import nominate
+from test_item14_tree_operators import supplied
+
+#: The echo model's operators with the motor output: ``dequeue`` takes the
+#: tree's oldest entry into the output buffer and ``act`` emits it.
+SPOKEN = '* done enqueue dequeue act'
 
 
 def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch, eager_reading):
-    model = echo_model(tmp_path, monkeypatch)
+    model = echo_model(tmp_path, monkeypatch, rules=SPOKEN)
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
-    # and learned legality (item 1.2) lets the untaught chooser close at once,
-    # so the test supplies the reading in source order among legal operators.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
+    # not voluntary chosen, no action happens"), so the test supplies the
+    # reading in source order, each unit's enqueue, then dequeue and act
+    # (once the words are nominated).
+    from reading_fixtures import SourceOrder
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     score = model._output_target_cost
     comparisons = []
     gradients = []
@@ -59,6 +66,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
 
     try:
         nominate(model, ('Felix', '.', 'Felix.'))
+        supplied(model, monkeypatch, ['dequeue', 'act'])
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
         monkeypatch.setattr(model.inputSpace.data, 'text_answers', {'train': ['Felix.'], 'validation': []})
         monkeypatch.setattr(model, '_output_target_cost', scored)
@@ -80,19 +88,24 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
 def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_path, monkeypatch, eager_reading):
     from test_item17_echo import answer_text
     texts = ('This That', 'That This')
-    model = echo_model(tmp_path, monkeypatch)
+    model = echo_model(tmp_path, monkeypatch, rules=SPOKEN)
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
-    # and learned legality (item 1.2) lets the untaught chooser close at once,
-    # so the test supplies the reading in source order among legal operators.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
+    # not voluntary chosen, no action happens"), so the test supplies the
+    # reading in source order, each unit's enqueue, then dequeue and act
+    # (once the words are nominated).
+    from reading_fixtures import SourceOrder
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     try:
         nominate(model, ('This', 'That', *texts))
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
         for index, text in enumerate(texts):
-            batch = echo(model, index, text, train=False, optimizer=None)
+            # Each reading is supplied its own dequeue and act.
+            with monkeypatch.context() as reading:
+                supplied(model, reading, ['dequeue', 'act'])
+                batch = echo(model, index, text, train=False, optimizer=None)
             assert answer_text(batch.outputPred) == text
             answer = model._last_answer_construction
             with torch.no_grad():

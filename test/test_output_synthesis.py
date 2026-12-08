@@ -106,8 +106,11 @@ def _loop_understanding(model):
 
 
 def _loop_answer(model, understanding):
-    return model.reverseOutput(understanding, model.resolveAnswer(understanding,
-        (What.supervised(0), What.supervised(1))))
+    # Spoken output requires an act emission (a6802ab33b); the act of each
+    # row is supplied (``test_output_walk.acted``).
+    from test_output_walk import acted
+    return model.reverseOutput(understanding, acted(model, model.resolveAnswer(understanding,
+        (What.supervised(0), What.supervised(1)))))
 
 def test_gate_off_keeps_the_projected_head_and_state_dict(model_off=None):
     m = _build(_DATA / "MM_xor.xml")
@@ -190,7 +193,12 @@ def test_think_constructs_the_root_answer_through_output(loop_model):
         result = m.think(What.supervised(0), _loop_batch(m)[0], max_iterations=3)
     assert result.answer.available
     assert result.answer.what is m._last_answer_construction.actual
-    assert m._last_answer_construction.trace[-1]['operation'] == 'reverse:order_zero'
+    # No act ran in this reading (its sentence path chooses no thought and
+    # the grammar names no motor ``act``), so the answer constructed is
+    # silence: spoken output requires an act emission (a6802ab33b; Alec,
+    # 2026-12-07: "if act() is not voluntary chosen, no action happens").
+    assert m._last_answer_construction.trace[-1]['operation'] == 'output:single'
+    assert m._last_answer_construction.texts == ('', '')
 
 
 

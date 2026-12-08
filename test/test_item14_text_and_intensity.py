@@ -30,12 +30,22 @@ KEYS = ('inputText', 'inputIntensity', 'outputText', 'outputIntensity')
 LEVELS, ROUNDS = {'one': .25, 'two': .75}, 32
 
 
-def scene_model(tmp_path, monkeypatch, **keys):
-    """The echo test's text model with the scene's box and the keys given."""
+#: The echo model's operators with the motor output: ``dequeue`` takes the
+#: tree's oldest entry into the output buffer and ``act`` emits it. Spoken
+#: output requires an act emission (a6802ab33b; Alec, 2026-12-07: "if act()
+#: is not voluntary chosen, no action happens").
+SPOKEN = '* done enqueue dequeue act'
+
+
+def scene_model(tmp_path, monkeypatch, rules=None, **keys):
+    """The echo test's text model with the scene's box and the keys given;
+    ``rules``, the operators that run (``SPOKEN`` for a model whose answers
+    are spoken)."""
     from test_item17_echo import echo_model
     from test_item16_scene import _declared_shape
     from reading_fixtures import use_eager_reading
-    model = echo_model(tmp_path, monkeypatch, architecture_overrides=dict(sceneShape=_declared_shape(), **keys))
+    model = echo_model(tmp_path, monkeypatch, rules=rules,
+                       architecture_overrides=dict(sceneShape=_declared_shape(), **keys))
     use_eager_reading(monkeypatch)
     return model
 
@@ -49,8 +59,11 @@ def own(tmp_path, key):
 
 def asked(model, monkeypatch, row, answer, *, train=True):
     """``row`` read once with ``answer`` its supervised answer; the answer
-    made (``_last_answer_construction``) and the answer's cost."""
+    made (``_last_answer_construction``) and the answer's cost. Where the
+    model has the motor output, the reading is supplied its looks, the
+    enqueue of each unit, then ``dequeue`` and ``act``."""
     from test_item14_meta_concept import answered
+    from test_item14_tree_operators import supplied
     costs = []
     cost = model._output_target_cost
 
@@ -58,11 +71,11 @@ def asked(model, monkeypatch, row, answer, *, train=True):
         value = cost(construction, values)
         costs.append(value)
         return value
-    monkeypatch.setattr(model, '_output_target_cost', scored)
-    try:
+    with monkeypatch.context() as reading:
+        reading.setattr(model, '_output_target_cost', scored)
+        if bool(model.languageSpace.motor_output_enabled()):
+            supplied(model, reading, ['dequeue', 'act'])
         answered(model, monkeypatch, row, answer, train=train)
-    finally:
-        monkeypatch.setattr(model, '_output_target_cost', cost)
     return model._last_answer_construction, costs
 
 
@@ -148,8 +161,12 @@ def test_output_intensity(tmp_path, monkeypatch):
     zeros, and the error is that of zeros, reaching nothing."""
     got = {}
     for key in (1, 0):
-        model = scene_model(own(tmp_path, key), monkeypatch, outputIntensity=key)
+        model = scene_model(own(tmp_path, key), monkeypatch, SPOKEN, outputIntensity=key)
         try:
+            # The word is known before it is asked: its reading leaves a
+            # leaf on the tree for ``dequeue`` to take and ``act`` to emit.
+            from test_item16_scene_field import known
+            known(model, [word_row()])
             readout = model.outputSpace.field_readout
             before = None if readout is None else [p.detach().clone() for p in readout.parameters()]
             construction, costs = asked(model, monkeypatch, word_row(), torch.tensor([[LEVEL]]))
@@ -197,7 +214,7 @@ def test_a_text_model_answers_an_intensity(tmp_path, monkeypatch):
     and ``outputIntensity`` 1, the other two 0) is taught two words, each
     answered with its own intensity; the answers are values read from the
     field, and their error falls."""
-    model = scene_model(tmp_path, monkeypatch, inputIntensity=0, outputText=0)
+    model = scene_model(tmp_path, monkeypatch, SPOKEN, inputIntensity=0, outputText=0)
     try:
         from test_item16_scene_field import known
         for word in LEVELS:

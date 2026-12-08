@@ -64,8 +64,13 @@ def test_sentence_trials_share_the_open_field_and_common_reverse(tmp_path, monke
         assert not hasattr(model, '_answer_surface_from_percepts')
         assert not hasattr(model.conceptualSpace, 'synthesis_layer')
         assert not hasattr(model.perceptualSpace, 'synthesis_layer')
-        assert [step['operation'] for step in model._last_answer_construction.trace[-3:]] == [
-            'generate:grammar', 'generate:occurrences', 'reverse:order_zero']
+        # The batch's answer: no act ran in its reading (the reading supplies
+        # no act and the grammar names no motor ``act``), so it is silence,
+        # made by the one decoder: spoken output requires an act emission
+        # (a6802ab33b; Alec, 2026-12-07: "if act() is not voluntary chosen,
+        # no action happens").
+        assert model._last_answer_construction.trace[-1]['operation'] == 'output:single'
+        assert model._last_answer_construction.texts == ('',)
     finally:
         model.End(); model.symbolSpace.soft_reset()
 
