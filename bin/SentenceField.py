@@ -483,6 +483,14 @@ def select_fields(fields, winners, *, indices=None):
     # The selected field is of the kind of those it is selected from.
     kind = type(fields[0]) if all(type(field) is type(fields[0]) for field in fields) else ConceptualField
     width = max(fields[index].evidence.shape[2] for index in checked)
+    from Understanding import MotorField
+    retained = {}
+    if kind is MotorField:
+        rows = max(field.motor_activity.shape[0] for field in fields)
+        activities = [F.pad(field.motor_activity.transpose(0, 1)[:, :, :width],
+                            (0, width - min(width, field.motor_activity.shape[2]),
+                             0, rows - field.motor_activity.shape[0])) for field in fields]
+        retained['motor_activity'] = select_streams(activities, winners).transpose(0, 1)
     placed = all(fields[index].wires is not None for index in checked)
     wire_width = next(field.wires.shape[-1] for field in fields if field.wires is not None) if placed else 0
     batch, count = len(winners), max(len(field.concept_ids) for field in fields)
@@ -503,7 +511,7 @@ def select_fields(fields, winners, *, indices=None):
         evidence = select_streams(values, winners).transpose(0, 1)
         return kind(fields[0].concept_ids, evidence, select_streams(where, winners),
                                select_streams(when, winners), None,
-                               select_streams(wires, winners) if placed else None)
+                               select_streams(wires, winners) if placed else None, **retained)
     names, values, where, when, wires = [], [], [], [], []
     for field in fields:
         ids = field.concept_ids
@@ -529,7 +537,7 @@ def select_fields(fields, winners, *, indices=None):
     selected = torch.cat((selected, selected.new_zeros(batch, 1, width, 2)), 1)
     evidence = selected.gather(1, seats[..., None, None].expand(-1, -1, width, 2)).transpose(0, 1)
     return kind(ids, evidence, select_streams(where, winners), select_streams(when, winners), None,
-                select_streams(wires, winners) if placed else None)
+                select_streams(wires, winners) if placed else None, **retained)
 
 
 def native_target(model, field):

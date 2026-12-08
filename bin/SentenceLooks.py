@@ -824,7 +824,7 @@ class Looks:
                 none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
                 buffer = buffer._replace(painted=(*none, torch.zeros_like(tree[STMChunks.DEPTH])))
                 language = self.model.languageSpace
-                if torch.compiler.is_compiling() or bool(language.tree_runs()[1:].any()):
+                if torch.compiler.is_compiling() or bool(language.motor_output_enabled()):
                     # The output buffer is empty until a dequeue fills it.
                     buffer = buffer._replace(output=none)
             rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer)
@@ -1086,7 +1086,7 @@ class Looks:
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
         self._painted = buffer.painted
-        self._motor_output = self.model.languageSpace.tree_runs()[1:].any()
+        self._motor_output = self.model.languageSpace.motor_output_enabled()
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
         # A captured forward exports fixed-width columns. The activity flags
@@ -1700,6 +1700,11 @@ class Looks:
         them as the opening read them."""
         opened = self._opening['field']
         s = self._walk_state
+        if self.model.languageSpace.motor_output_enabled():
+            from Understanding import MotorField
+            if self._painted is None:
+                return MotorField.silent(opened)
+            return slot_readings(self.model, *self._painted[:3], motor=True)
         if s is None or self._held is None or not s.bank.token.shape[1]:
             # No bank, or a bank of no occurrence (an image alone): what
             # stands is what the opening read.
@@ -1874,7 +1879,7 @@ def present_band(model, B, like):
     return encoding.encode(tick).to(like)
 
 
-def slot_readings(model, percepts, activity, wires):
+def slot_readings(model, percepts, activity, wires, *, motor=False):
     """The slots STM holds as readings (plan §9.17.5.10, 4), each slot
     ``e`` one reading, made from the slots alone with no read of the bank:
     the rows of the first Pi it holds, ``percepts`` ``[B, C, A]`` (``-1``
@@ -1905,7 +1910,11 @@ def slot_readings(model, percepts, activity, wires):
                               None, band, None, None, token, torch.arange(C, device=filled.device)[None].expand(B, -1))
     owner._open_read()
     knowing, binding, _, _, _ = bound_content(owner, perception)
-    return HeldField(binding[2], knowing, where, when, None, wires * filled[..., None])
+    args = binding[2], knowing, where, when, None, wires * filled[..., None]
+    if motor:
+        from Understanding import MotorField
+        return MotorField(*args, motor_activity=held)
+    return HeldField(*args)
 
 
 def beside(field, opened, start):

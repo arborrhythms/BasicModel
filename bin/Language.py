@@ -12580,6 +12580,10 @@ class LanguageSpace(nn.Module):
         its flag (no read to the host)."""
         return self.rule_available[self.rule_names.index(name)]
 
+    def motor_output_enabled(self):
+        """Whether the compose loop owns the output buffer for this curriculum."""
+        return self.tree_available[1:].any()
+
     def answers_once(self):
         """Whether a sentence's answer is one output (plan §9.12, §9.15): no
         generate rule and no thought operator runs, so there is no walk of

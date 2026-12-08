@@ -98,18 +98,13 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
 
 
 def single_output(model, derivation, field):
-    """A sentence's answer as one output, made where no generate rule and no
-    thought operator runs (:meth:`Language.LanguageSpace.answers_once`; plan
-    §9.12, §9.15): the conceptual field ``field`` as it stands when ``done``
-    is taken (the opening's wide look where no ``attend`` was taken, else
-    the field the last look returned) reversed once through the percept
-    pyramid to bytes, as the opening's field is reversed for its
-    reconstruction (:func:`SentenceField.reconstruction`). No chooser, no
-    budget and no walk is in it, as none is in the opening's wide look. The
-    field is read as the look left it, attached, so the answer's cost
-    (:meth:`Models.BasicModel._output_target_cost`) reaches the request that
-    narrowed it. Each byte is put back at the place its reading holds in the
-    input."""
+    """Render one output field through the perceptual decoder.
+
+    A MotorField supplies the strengths and locations emitted by act. An
+    ordinary conceptual field first takes the learned inverse down to basic
+    percepts. Both use the same native percept spelling and placement, with
+    gradients on the strengths that produced the answer.
+    """
     with model.languageSpace.generation_scope(), model._synthesis_guard():
         realized = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
     surface = realized.materialize()
@@ -163,6 +158,10 @@ def intensity(model, construction):
         return None
     owner = model._concept_owner()
     values = model.outputSpace.read_field(construction.answer_field, owner)
+    from Understanding import MotorField
+    if isinstance(construction.answer_field, MotorField):
+        spoken = construction.answer_field.motor_activity.any(dim=(0, 2))
+        return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)
     if not getattr(model, 'answers_intensity', False) or not len(values) or values[0].numel() != 1:
         return values
     # An explicitly resolved atomic intensity already owns a learned inverse
