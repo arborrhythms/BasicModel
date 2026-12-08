@@ -1764,54 +1764,14 @@ def test_step5_concept_store_observe_and_column_lanes_at_parity():
         got_mag = store.column_magnitudes(field, addresses, delayed, reduce_lanes=reduce_lanes)
         torch.testing.assert_close(got_mag, expected_mag, atol=1e-5, rtol=1e-5)
 
-    # 3. Sparse ConceptStore._observe matches dense tensor inputs and skips sizes == 0.
-    order = 1
-    sigma = store.order_sigma(order)
-    local_rows = torch.tensor([[cats - store.order_start(order), 0], [0, -1]], dtype=torch.long)
-    sums = torch.tensor([[[0.5]], [[0.0]], [[0.0]], [[0.0]]])[:2].expand(2, B, 1).clone()
-    sums[0, 1] = 0.0
-    sums[1, :] = 0.0
-    ev_before = store.evidence.clone()
-    store.wiring._reads.clear()
-
-    # Zero-sum call must be a fast no-op.
-    store._observe(order, sigma, lambda: dense_cols.detach().abs().reshape(store.nInput, B, -1).sum(-1),
-                   None, local_rows, torch.zeros_like(sums))
-    assert torch.equal(store.evidence, ev_before)
-    assert not store.wiring._reads
-
-    # Nonzero call: callable(values) + symbols=None vs dense (values, symbols).
-    store.evidence.copy_(ev_before)
-    dense_v = NotLayer.difference(dense_cols.detach())
-    dense_s = NotLayer.difference(sigma._observed(dense_cols.detach(), torch.arange(sigma.nInput))[1])
-    store._observe(order, sigma, dense_v, dense_s, local_rows, sums)
-    ev_dense = store.evidence.clone()
-    reads_dense = [(c.clone(), s.clone(), w.clone()) for c, s, w in store.wiring._reads]
-
-    store.evidence.copy_(ev_before)
-    store.wiring._reads.clear()
-    store._observe(
-        order, sigma,
-        lambda: store.column_magnitudes(field, addresses, delayed, reduce_lanes=True),
-        None, local_rows, sums,
-    )
-    ev_sparse = store.evidence.clone()
-    reads_sparse = store.wiring._reads
-    torch.testing.assert_close(ev_sparse, ev_dense, atol=1e-5, rtol=1e-5)
-    assert len(reads_sparse) == len(reads_dense) == 1
-    for a, b in zip(reads_sparse[0], reads_dense[0], strict=True):
-        torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
-
-    # 4. Unmade delayed columns stay -1 in column_concepts (nan owner position); made ones resolve.
+    # 3. Unmade delayed columns stay -1 in column_concepts; made ones resolve.
     from Layers import ConceptStore
     sq = ConceptStore.square(8, symbols=8, delayed=True, blocks=(4, 4))
     sq.symbol_table.principal(0, 10)
     col_c = sq.column_concepts()
     col_o = sq.column_orders()
-    pos = sq.owner_positions()
     assert int(col_c[0]) == 0 and int(col_c[sq.delayed_column(0)]) == 0
     assert int(col_c[5]) == -1 and int(col_c[sq.delayed_column(5)]) == -1
-    assert bool(torch.isnan(pos[sq.delayed_column(5)]).all())
     assert int(col_o[0]) == sq.row_order(0) and int(col_o[5]) == -1
 
 

@@ -116,9 +116,6 @@ def test_point_and_native_read_share_the_collection_boundaries(named_scalar_mode
     sigma = owner.install_order_zero()
     members = [percept for percept, _ in definitions(owner)[concept_row]]
     for percept in members:
-        place = sigma.find(concept_row, percept)
-        with torch.no_grad():
-            sigma.common[place].zero_()
         write_place(sigma, concept_row, percept, 1.)
     for value in (.5, 1., 2., 3., 4.):
         point = code(owner, value)[None, None]

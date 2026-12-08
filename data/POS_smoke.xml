@@ -45,7 +45,6 @@
       <batchSize>16</batchSize>
       <learningRate>0.005</learningRate>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>JOINT</trainEmbedding>
       <embeddingScale>0.05</embeddingScale>
       <autoload>false</autoload>
     </training>

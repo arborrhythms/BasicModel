@@ -903,6 +903,25 @@ these tests, run on its own source.
   box shares no place with another range, that a configuration without one
   has every range where it was, that a wrong scene is refused with its
   reason, and how far the box's wires lie from text's.
+- **Item 1.35 admission, consolidation, and sparse SVD layers (`item1-35`).**
+  `test_item135_sparse_positive_svd_toy.py` and `test_item135_sparse_positive_svd.py`
+  certify `SparsePositiveSVDLayer` (cached consolidation SVD + 1-step Cauchy
+  refinement, positive-only candidate promotion, forgetting, tied extension);
+  `test_sparse_candidates.py` certifies `SparseSigma4` / `SparsePi4` candidate
+  routing and consolidation SVD (`test_sigma4.py`, `test_sigma4_pi4.py`,
+  `test_item17_sparse_ldu.py`); `test_item135_consolidation.py` certifies
+  `Consolidation` replay and `PartClosing` relation queueing;
+  `test_item135_admission.py` certifies retired `OrderZeroWiring` / `common` /
+  `pivotless`, checkpoint refusal, and sub-floor norm finite-gradient guards;
+  `test_item17_order_zero.py` and `test_order_zero_column_index.py` certify
+  feature-complete `SparsePositivePi` replacing `SparsePiLayer3`;
+  `test_item135_sentence_loop.py` (7/7), `test_item14_text_and_intensity.py`
+  (19/19), and `test_item17_looks.py::test_32a` pass (`test_32b` remains
+  `xfail(strict=False)`). On `ROUNDS=64` of `test_item17_echo.py -k read_whole`
+  (`127beef9f7`), both grammar-free cells ran all 64 rounds with zero
+  `NonFiniteGradients` crashes (no-mark cell `170177570071542` peaked at
+  `18/19` and held `13/19` at round 54 and round 64; `.`-mark cell
+  `267058495070757` peaked at `10/19` and fell to `0/19`).
 
 ## Future work: bounded fixture reuse
 

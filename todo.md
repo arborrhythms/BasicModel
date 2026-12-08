@@ -23,20 +23,16 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
 - **`test_item18_trust.py`: 4 failed, 1 error.** The evidence of a read is sometimes exactly
   `(0.0, 0.0)`, cause not traced; `test_51[True]` raises `OverflowError: LTM0 construction
   capacity exhausted`. Not the order-zero start: they fail with a brought concept begun near one too.
-- **Order zero's periodic selection undoes what a lesson taught.** Every `wiringPeriod` (1024)
-  optimizer steps `OrderZeroWiring.select` gives each row its stated inputs and then the inputs
-  nearest it in the wiring space, whatever weights the row has learned. Measured in
-  `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads` taught for 56 rounds:
-  at step 1024, of 348 reads over 45 rows 140 were dropped, the largest learned weights among
-  them (0.17, against a start near 0.02), and 152 began anew; the words echoed fell from 17 of 19
-  to 4. With that step turned off the fall at step 1024 does not happen. Decided (Alec,
-  2026-12-07): the wiring space is removed and members are admitted by a consolidation pass
-  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07));
-  not built, and its open points are listed there. The line leaves when that lands.
+- **Order zero's periodic selection undoes what a lesson taught — RESOLVED (`item1-35`).**
+  `OrderZeroWiring`, `WiringSpace`, `WiringSelector`, floating symbols, and all five wiring
+  config keys were removed (`0cebf05b6d`, `f2c8b10a4b`); both order zero (`order_zero`) and
+  `ConceptStore` now hold only admitted/stated inputs with no periodic re-selection. (Pre-1.35
+  wiring checkpoints raise `ValueError` matching `predates item 1.35`.)
 - **The grammar-free echo cells do not converge.** `test_echo_a_word_read_whole_by_a_model_that_reads`
-  and `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` reach 16 to 18 of 19 and
-  stay there (192 rounds), beside the falls above; a second fall near step 550 (round 29) is not
-  traced, and happens with both periodic wiring steps turned off in turn.
+  and `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` still fail convergence
+  (`ROUNDS=64` on `item1-35` at `127beef9f7` after sub-floor norm guards: zero `NonFiniteGradients`
+  crashes; no-mark cell climbed `13 -> 18/19` and held `13/19` at round 54 / step 1024 through
+  round 64; `.`-mark cell peaked at `10/19` at rounds 4–5 before falling to `0/19`).
 - **The order-zero start and the short lessons.** A brought concept's own percept begins at the
   random start (ignorance: Alec, 2026-12-07). Tests that passed with a start near one and failed
   without, not yet rerun since: `test_reading_curriculum.py::test_curriculum_gate_counts_one_word_only_for_active_rows`,
@@ -118,10 +114,11 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     `test_selected_relation_meaning.py::test_forward_anchor_capture_survives_text_and_grammar_changes`,
     and `test_item17_rules_available.py::test_one_rule_available_is_the_only_rule_on_either_menu`)
     spin on inapplicable ops or unmasked logits under `learnedLegality=true`.
-  - **Scouts and staged Stage 3 helpers are not yet wired into `bin/`.** `forward_scouts`,
-    `check_promote`, `MediumTermMemory.demote_check`, `MTMTrialOverlay` and
-    `STMChunks.parse_table_empty` have no caller in `bin/` yet (deferred to next architectural
-    integration).
+  - **Candidates and staged Stage 3 helpers.** Old `scouts` were renamed and repaired to
+    `candidates` (`candidateNodes=8`, positive-only promotion) on `item1-35` in `bin/SigmaPi4.py`,
+    `bin/Layers.py`, and `bin/OrderZero.py`; online invocation of `forward_candidates` /
+    `promote_candidates` alongside `MediumTermMemory.demote_check`, `MTMTrialOverlay`, and
+    `STMChunks.parse_table_empty` still awaits next architectural integration.
 - **Observed in item 1.2's integration** (CPU on ArborStudio, 2026-12-07; moved here from a
   section of its own):
   - **`test/test_form_subspaces.py::test_native_lesson_certificate`**: Fails at `assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1 for look in looks)` on an untaught reader (reproduces even when bypassing `MereologicalCodes` caching and `LTM0.read_only_sentence()`).
@@ -452,48 +449,62 @@ Standing rules:
        only signed dense transforms. Built first, beginning with a toy that settles how a sparse
        positive matrix with candidate entries is held in orthogonal factors. Item 1.35 owns this matrix (Alec, 2026-12-07:
        "1.35 owns it"); item 1.3's entries on the Sigma and the Pi below are built here.
-     - The wiring space goes from every Sigma and Pi (`WiringSpace`, `OrderZeroWiring`,
-       `wiringDim`, `wiringPeriod`, `wiringNegatives`, `sigmaSelector`), and the floating symbols
-       with it (`floatingSymbolsPerColumn`). Admission is a nonzero entry of the weight matrix;
-       eight members a row (sixteen in the percepts' Pi), ties to extend.
-     - Candidates with full receptive fields, a pool of eight for each Sigma and Pi
-       (`architecture.candidateNodes`, Claude's judgment of the size), which compete. They are
-       item 1.2's scouts, renamed and repaired ("we are calling them candidates, not scouts or
-       drones. it sounds nicer. repair and reuse.").
-     - Forgetting: an entry whose weight has come to zero leaves at the next pass; a full row
-       evicts nothing and ties to extend.
-     - A sentence trains the chooser and stores its relation in LTM; a trust-weighted
-       consolidation pass over LTM after the sentence replays it, over the concept and its
-       pass-through symbol, to the candidate nodes. Replay stops when
-       `||part(a,b)|| / ||a||`, taken as the sum of activity, reaches the relation's trust; no
-       weight carries a bound. Item 1.35 owns the pass; item 1.3's sequence learning runs
-       through it.
-     - MTM nominates nothing. The luminosity check that rejects contradictions is a stub
-       ([FutureWork](doc/FutureWork.md)).
-     - The embedding is not trained by a pass of its own (Alec: "the embedding (the location of
-       concepts) is taxonomically and similarity trained (since sigma and pi, respectively)"), so
-       `trainEmbedding` goes (`data/model.xml`, two files of `bin/`).
-     - It is what the Open issues line "Order zero's periodic selection" waits on.
+     - Built on `item1-35`:
+       - Positive sparse SVD toy (`test/test_item135_sparse_positive_svd_toy.py`, `55306014e4`)
+         and shared `SparsePositiveSVDLayer` in `bin/Layers.py` (`candidateNodes=8`, cached
+         consolidation SVD + 1-step differentiable Cauchy `W^T` reverse, tied row extensions,
+         `forget_zeroed`, optional `compact_svd=True` for large-capacity tables; `affb7b9795`,
+         `test/test_item135_sparse_positive_svd.py`).
+       - `bin/SigmaPi4.py` scouts renamed and repaired to `candidates` (`candidateNodes=8`,
+         positive-only promotion, competitive routing, promoted-row optimizer state reset;
+         `2f9947b617`, `test/test_sparse_candidates.py`).
+       - `bin/Consolidation.py` (`consolidationRepeats=16`, `verified` stub citing `FutureWork`,
+         `||part(a,b)|| / ||a||` replay stopping at relation trust, LTM1 evidence lookup,
+         tied extensions, forgetting) wired into `ConceptualSpace` (`queue_relation`,
+         `pending_relations`, `consolidate_pending`, `admit_pending`, `c8ab5e8255`, `58e4a2e8e8`)
+         and `PartClosing` (`579be67acc`; `test/test_item135_consolidation.py`).
+       - `trainEmbedding` / `trainEmbeddings` retired (`bin/Models.py`, `bin/FamiliarTier.py`,
+         `bin/NumericPercepts.py`, `bin/Spaces.py`, `data/*.xml`, `doc/Params.md`, `d21a691070`).
+       - `OrderZeroWiring`, `WiringSpace`, `WiringSelector`, floating symbols
+         (`floatingSymbolsPerColumn`, `wiringDim`, `wiringPeriod`, `wiringNegatives`,
+         `sigmaSelector`), and `_wiring_loss` removed; pre-1.35 wiring checkpoints refused
+         (`0cebf05b6d`, `f2c8b10a4b`, `test/test_item135_admission.py`).
+       - `SelectedSigma.common`, `SelectedSigma.pivotless`, and `ConceptStore.common_evidence`
+         retired; `enable_stated(hold_pivots=False, draw_negated=False)` keeps `OrderZero`
+         pivot-free and positive-only while retaining `NotLayer` XOR learning (`3e07e43350`).
+       - `SparseSigma4` and `SparsePi4` upgraded with `_build_svd_cache` + `_svd_cauchy_solve`
+         (`consolidate_svd()`, 1-step differentiable Cauchy `A^T` refinement, automatic
+         `cgls_solve_free` fallback, `back_lanes_4`, `naive=True`, bucketed `torch.compile`;
+         `1856d91245`), hooked into `ConceptStore.admit_pending`, `ConceptualSpace.admit_pending`,
+         and `Consolidation.run_on_space`.
+       - `SparsePiLayer3` retired in `bin/OrderZero.py` / `bin/BasicPercepts.py` and replaced by
+         feature-complete `SparsePositivePi(SparsePositiveSVDLayer)` (`candidateNodes=8`,
+         `compact_svd=True`, `max_svd_rank=512`, trainable `raw_values`, `forget_zeroed()`, tied
+         extension via `tied_next`, vectorized `entries(device)`, runtime-only state dict;
+         `e10ce762c3`).
+       - Sub-floor norm/diagonal guards (`2.0 ** -24` / `2.0 ** -12`) in `SelectedSigma`,
+         `SparsePiLDU`, and `Sigma4` backward paths preventing `NonFiniteGradients` at tiny
+         weights (`127beef9f7`).
    - *2. A short word read inside a longer one.* Ruled (Alec, 2026-12-07): "a short word inside a
      longer one, where both are present at the perceptual level and present inside the attention
      that writes to somatosensory cortex, will give rise to two activations. thats good; it is
      the job of concepts to sort out what it wants." Nothing at the look chooses and the where
-     match is not normalised. To do: `test_32a` and `test_32b` of `test/test_item17_looks.py`,
-     now expected failures, are rewritten to expect both activations.
+     match is not normalised. `test_32a` of `test/test_item17_looks.py` asserts both positive
+     activations without `xfail` and passes (`8a0701fabe`); `test_32b` stays `xfail`
+     (`strict=False`) because unsupervised training can push an `OrderZero` weight to its `0.0`
+     floor before consolidation replay.
    - *3. One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
      look; among other words the model learns `done` first; the answer's place varies and is
      scored by the what/where error already built; a look pays C(O), and taking no operator
      pays MAX_N); the compose loop's while loop as the only path; the sixteen `Delimiter`
      operators. Built: the assessment raising the later operators, `name` and several outputs in
-     the generate grammar, the cost of not trying.
-     Still to do: the lesson itself, which does not yet converge (Open issues, "The grammar-free
-     echo cells do not converge"), with the output now made by `dequeue` and `act`
-     ([ModelLoop](doc/ModelLoop.md#system1-operations)); `test_item135_sentence_loop.py` fails 4
-     of 7 on `main` at `7c52450d40`, not traced.
+     the generate grammar, the cost of not trying, and `test/test_item135_sentence_loop.py`
+     passing all 7 tests after excluding pending unary from `READING` and disabling
+     `learned_legality` in `push_where_offered` (`bbb20f0207`). Still open: the grammar-free echo
+     lesson itself (see Open issues, "The grammar-free echo cells do not converge").
    - *4. Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
-     settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
-     percepts; the links between neighbouring levels are its part structure.
-     Status not confirmed: no test of the settings is named here.
+     settings for which are enabled (`inputText`, `inputIntensity`, `outputText`, `outputIntensity`).
+     Confirmed: `test/test_item14_text_and_intensity.py` passes all 19 tests.
    - *Passed to item 1.3.* The rule that states an entry at the moment of a statement remains for item 1.3.
      Item 1.3 removed the second salience weighting in `SentenceLooks.mapped_look`. A focused
      look reads each occurrence at its bounded salience. An explicit location request still

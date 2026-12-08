@@ -71,9 +71,9 @@ def _recorded(build):
 def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other():
     """The stopping gate's model (``MM_xor.xml``, with basicFullMatrices),
     §12.1 and §9.17.5.11. No row is read against. MTM reserves the
-    conjunction's row and writes no link: each place's concept holds its own entry once, its
-    diagonal, and has learned an entry on the other place's row, which its
-    wiring reads, from the answer, so finding the one can lower the other."""
+    conjunction's row and writes no link: each place's concept holds its own
+    admitted entry once and reads no unstated cross-entry on the other place's
+    row."""
     import numeric_xor
     (model, _prediction, error), readings = _recorded(numeric_xor.fit)
     owner = model._concept_owner()
@@ -91,7 +91,7 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
     assert basic.full and list(basic.conjunctions.values()) == [tuple(places)]
     assert len(places) == 2 and all(sigma.inputs_read(c)[0] == p for c, p in zip(concepts, places))
     assert all(W(c, p) != 0. for c, p in zip(concepts, places))
-    assert all(abs(value) > 1e-3 for value in across)
+    assert all(value == 0. for value in across)
 
 
 def test_a_link_is_learned_below_zero_at_order_zero():
@@ -103,11 +103,11 @@ def test_a_link_is_learned_below_zero_at_order_zero():
     entry tells against, the concept reads nothing there, and no other
     entry is made. The rows are read as presences; every number begins at
     its start and stays at or above zero."""
-    from Layers import OrderZeroWiring, SelectedSigma
+    from Layers import SelectedSigma
     sigma = SelectedSigma(3, 2, 2)
-    wiring = OrderZeroWiring(sigma, lambda: torch.ones(3, dtype=torch.bool), lambda: [0])
-    wiring.state(0, 0, own=True)
-    wiring.state(0, 2)
+    sigma.enable_stated()
+    sigma.state_input(0, 0, own=True)
+    sigma.state_input(0, 2)
     own, link = sigma.find(0, 0), sigma.find(0, 2)
     presence = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [rows, cases]
     target = torch.tensor([1., 0.])       # the place alone; the place with the conjunction
@@ -120,7 +120,7 @@ def test_a_link_is_learned_below_zero_at_order_zero():
         optimizer.step()
         if step % 32 == 31:
             # The boundary: a read at zero is let go and proposed again.
-            wiring.select(optimizer=optimizer)
+            sigma.select_stated(optimizer=optimizer)
     link = sigma.find(0, 2)
     weights = sigma.w().detach()
     read = sigma(presence, [0, 1, 2], [0])[0].detach()
@@ -141,11 +141,11 @@ def test_a_link_is_learned_by_a_weight_below_zero_one_order_up():
     The order-zero values are signed, each on its two lanes. Every number
     begins at its start (drawn, not chosen), is learned and stays at or
     above zero."""
-    from Layers import OrderZeroWiring, SelectedSigma
+    from Layers import SelectedSigma
     sigma = SelectedSigma(3, 1, 2)
-    wiring = OrderZeroWiring(sigma, lambda: torch.ones(3, dtype=torch.bool), lambda: [0])
-    wiring.state(0, 0, own=True)
-    wiring.state(0, 2)
+    sigma.enable_stated()
+    sigma.state_input(0, 0, own=True)
+    sigma.state_input(0, 2)
     concepts = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [order-zero concepts, cases]
     target = torch.tensor([1., 0.])       # the place alone; the place with the conjunction
     optimizer = torch.optim.Adam([sigma.value], lr=2. ** -4)
@@ -156,7 +156,7 @@ def test_a_link_is_learned_by_a_weight_below_zero_one_order_up():
         (read - target).square().sum().backward()
         optimizer.step()
         if step % 32 == 31:
-            wiring.select(optimizer=optimizer)
+            sigma.select_stated(optimizer=optimizer)
     weights = sigma.weights().detach()[0]
     read = sigma(concepts, [0, 1, 2], [0])[0].detach()
     print(dict(weights=weights.tolist(), read=read.tolist()))

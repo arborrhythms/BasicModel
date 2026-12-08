@@ -20,7 +20,6 @@
     <training>
       <numEpochs>2</numEpochs>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>BACKPROP</trainEmbedding>
       <autoload>false</autoload>
       <autosave>true</autosave>
 
