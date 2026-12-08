@@ -26,8 +26,9 @@ pretraining builds word vectors from a large corpus. Network training uses
 those vectors as input representation and learns to predict and reconstruct
 sentences.
 
-The two phases can overlap: `<trainEmbedding>` controls whether and how
-embeddings continue to evolve during network training.
+The standalone `<trainEmbedding>` CBOW/SBOW passes are retired (item 1.35);
+embeddings and codebooks evolve through the task objective gradient and
+exposure placement (`MereologicalCodes.place_rows`).
 
 ---
 
@@ -1001,66 +1002,18 @@ away from a few sampled negatives, as index state saved with the checkpoint
 (`MereologicalCodes.place_rows`). A class is placed by its context like any
 concept, and a row above the basic percept carries no perceptual form.
 
-### `<trainEmbedding>`: Embedding Update Mode
+### Perceptual Embeddings and Objective Ownership *(Retired `<trainEmbedding>`)*
 
-Controls whether and how embeddings evolve during network training. When
-enabled (CBOW, SBOW, or BOTH), implements EM-like alternation:
-
-- **E-step (network):** Forward + masked prediction + backward + optimizer.
-- **M-step (CBOW/SBOW):** Run one embedding update on the same sentence.
-
-| Value | Embedding | Model layers | Description |
-|-------|-----------|-------------|-------------|
-| `NONE` | Frozen | Trained | Only model layers train |
-| `CBOW` | CBOW (padded context, own optimizer) | Trained | Model layers train separately |
-| `SBOW` | SBOW (centroid, own optimizer) | Trained | Faster variant |
-| `BACKPROP` | Backprop only | Trained | Codebook trained purely via model loss |
-| `BOTH` | SBOW post-batch | Trained | Two optimizers |
-| `JOINT` | Single backward | Trained | Single optimizer: combined model + SBOW loss |
-
-### Gradient Flow Through Perceptual Embeddings
-
-This section concerns perceptual embeddings, not the concept
-dictionary above. `<trainEmbedding>` determines whether embedding parameters
-appear in the
-**main optimizer** --- that is the whole freezing mechanism. There is no
-mode-conditional `detach()` of the codebook weight anywhere:
-`optimize_embedding = train_embedding not in ("NONE", "CBOW", "SBOW")`, and
-`getOptimizer` filters embedding params out of the main param list when it is
-False. Under NONE/CBOW/SBOW gradients may still flow through the lookup, but
-no main-optimizer step ever moves the rows:
-
-| `trainEmbedding` | In main optimizer | Embedding rows moved by |
-|------------------|-------------------|-------------------------|
-| `NONE` | No | Nothing (frozen) |
-| `CBOW` | No | CBOW pretrainer (own optimizer) |
-| `SBOW` | No | SBOW pretrainer (own optimizer) |
-| `BACKPROP` | Yes | Model loss only |
-| `BOTH` | Yes | Model loss + post-batch SBOW step |
-| `JOINT` | Yes | Single combined loss |
-
-- **`NONE`** is recommended for constrained hardware (Apple MPS <16GB).
-- **`CBOW`/`SBOW`** maintains clean EM separation.
-- **`BACKPROP`** is the simplest trainable mode. Embedding shaped entirely
-  by the task; best for small vocabularies.
-- **`BOTH` risks gradient interference** --- reconstruction pulls embeddings
-  apart (distinguishability); SBOW pulls co-occurring words together. These
-  forces can conflict because they use separate optimizers.
+`<trainEmbedding>` / `<trainEmbeddings>` and standalone CBOW/SBOW embedding
+update passes were removed in item 1.35. Perceptual codebook rows evolve only
+via the main task objective (when included in optimizer parameter groups) and
+detached distributional placement (`MereologicalCodes.place_rows`).
 
 After each optimizer step the training loop calls `normalize()` on the
 `Embedding` basis (`perceptualSpace.subspace.what`). That call is a periodic
 unit-cell wrap into $[-1, 1)$ (`embed._wrap_unit_ball`, torus geometry), not an
 L2 ball projection, and keeps embedding vectors from drifting out of the unit
-cell under `JOINT` and `BACKPROP`.
-
-### `JOINT`: Single Combined Loss
-
-At batch end, JOINT adds embedding error to the registered model objective
-in the same optimizer update:
-
-$$\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{model}} + \lambda \cdot \mathcal{L}_{\text{SBOW}}$$
-
-where $\lambda$ is `<embeddingScale>` (default 0.1).
+cell during optimization.
 
 The sentence's own objectives are combined in one backward and one optimizer
 step per sentence. By default (`separateChooser=false`) the reconstruction
@@ -1097,21 +1050,21 @@ greedy path.
 ### Training Loop
 
 The concepts of order zero are the Sigma of the first layer
-(`SelectedSigma`): for a concept $c$, $y_c = \tanh(\sum_i w_{ci} s_i)$ in
+(`SparseSigma4` / `SelectedSigma` with `enable_stated()`): for a concept $c$,
+$y_c = \tanh(\sum_i w_{ci} s_i)$ in
 -1..1, the sum over its entries, $w_{ci}$ at zero or above and $s_i$ the
 presence of basic percept row $i$, from 0 to 1, or its not-value, as the Not
 gives them; there is no bias, and one concept for
 each basic percept ([Architecture](Architecture.md#sigma-and-pi-layers)). A
-concept reads at most `sigmaInputs` rows, chosen through the wiring space:
-its own row at a weight starting at one, and the others at a small random
-start, as at every order; the network then learns its weights. The gradient
-makes a denial where it raises the weight of a not-value the wiring
-proposed. A concept gains or
-loses inputs only between sentences, with consolidation. The Sigma of order
+concept reads at most `sigmaInputs` admitted rows (with no wiring space):
+its own row at a weight beginning at the random start, and any other admitted
+rows; the network then learns its weights. The gradient
+makes a denial where it raises the weight of an admitted not-value read.
+A concept gains or
+loses inputs only between sentences, with `Consolidation`. The Sigma of order
 zero takes no sparsity penalty. Entries above it are learned under a penalty
 on the entries of the Pi and of the Sigma alike, which thins the values of
-entries that exist and does not make a matrix sparse. A promotion above order zero writes an entry at one
-into capacity allocated beforehand. There is no second optimization step.
+entries that exist and does not make a matrix sparse. A promotion above order zero writes an entry into capacity allocated beforehand (`candidateNodes` / `Consolidation`). There is no second optimization step.
 
 Data flows through `SentenceStreamDataset` wrapped in `DataLoader`. The
 ordered training list is split into `B = batchSize` contiguous slabs of
@@ -1347,14 +1300,9 @@ learner has acquired the whitespace boundary (test/test_meronomy_ladder.py).
 | Signal density | High | High | High |
 | Loss | two `-logsigmoid` negative-sampling terms (wrapped-MSE scores) | two `-logsigmoid(sim(...))` terms | MSE over embeddings |
 | Updates embeddings | Yes (own optimizer) | Yes (own optimizer) | Only for `BACKPROP`/`BOTH`/`JOINT` |
-| Used in (`<trainEmbedding>`) | `CBOW` | `SBOW`, `BOTH`, `JOINT` | `BACKPROP`, `BOTH`, `JOINT` |
-
-Both embedding trainers now make every in-vocab word a target under negative
-sampling; neither uses a full-softmax projection head. The remaining
-difference is geometric: CBOW queries a uniform padded context mean and
-pushes $K = 64$ random negatives away from it, while the streaming SBOW
-builds a Gaussian-weighted leave-one-out pode and pulls random out-group
-vectors toward its torus antipode.
+Historically, CBOW/SBOW pretrainers targeted in-vocab words via negative
+sampling (the `<trainEmbedding>` XML key and separate CBOW/SBOW optimizer
+passes were retired in item 1.35).
 
 ---
 

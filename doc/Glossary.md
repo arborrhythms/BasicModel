@@ -23,8 +23,8 @@ lanes. The first Pi, over percepts, reads presence. A row is a hypercone of the 
 inside the cone is the same thing. A Pi makes what needs all of its members: the *basic
 percepts* at order zero, and the *symbols* above it. Nothing is one to one: a
 row may be read by any number of concepts, and a concept reads up to
-`sigmaInputs` rows, chosen by the wiring. It builds upward, from
-*parts*. In the source: `PiLayer3`, and the first one `SparsePiLayer3`.
+`sigmaInputs` admitted rows (extended by tied concepts when full). It builds upward, from
+*parts*. In the source: `SparsePi4` / `PiLayer3` above order zero, and `SparsePositivePi` (on `SparsePositiveSVDLayer`) for basic percepts.
 
 **Not.** The parameter-free reduction of a selected Sigma's evidence.
 Its two piles sum to F for and A against. With `architecture.notScale` at
