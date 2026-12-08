@@ -16,6 +16,30 @@
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
 `main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
 
+- **Alec's answers to the audit's four questions (2026-12-08).** The audit is
+  `doc/plans/2026-12-08-intrusive-logic-audit.md`. His words are quoted; what follows each
+  quote is Claude's reading and what the code holds today. None of the four is built yet.
+  - *Classes raised by a count (`raiseCount`).* "I dont know what raiseCount is, but we should
+    not be raising order explicitly. that should happen when higher-order concepts pull a lower
+    concept up the ladder." Today: `ConceptualSpace.raiseCount` (3 in `data/model.xml:742`) is
+    read at `bin/Layers.py:11134` and raises by count. To remove, with its setting and tests.
+  - *FragmentRead's target made from the model's own composed path.* "So the teacher looks
+    inside the students head, and then they compose a lesson targeted right at the gradient? I
+    would prefer something more simple, since it seems to imply that the student could not
+    survive without the teacher." Reading: the self-made target goes; the chooser is taught by
+    the outcome only. No replacement is designed.
+  - *`done` closed at birth.* "there are no "rules available" in the recent model. AFAIK, the
+    chooser can choose any rule, and the reward/punishment will teach it that it was not
+    available." Today this is not so in code: `SymbolSpace.language.rulesAvailable` is still
+    read (`bin/Language.py:12202`), `data/model.xml:640` sets `* -done`, and it fills the
+    `rule_available` flags the chooser is masked by. Reading: the setting, the flags and the
+    mask are to be removed, so every rule can be chosen and the outcome teaches.
+  - *`allowContradiction=0` as default.* "I think that is doing a collapse always; models will
+    be smarter if we dont force them to collapse." Today: default 0 at `bin/util.py:2193` and
+    `bin/Models.py:17245`, set 0 in `data/model.xml:220` and `data/MentalModel.xml:40`.
+    Reading: the default becomes "contradiction allowed"; whether the setting stays at all is
+    not ruled.
+
 - **Fix pass on the known failures, `main` at `c70ec69d6e` (2026-12-08).** The 99 files of the
   table below were worked through in four groups, each file run first on the new `main`
   (`0587300e6d`: item 1.3's field operators, item 1.35's post-merge fixes, item 1.2's compile
