@@ -1,7 +1,14 @@
 """Compose-loop tree controls and motor output: ``enqueue`` puts the
-attended unit in STM, ``dequeue`` takes the oldest STM entry into the output
-buffer, ``act`` emits that buffer, and ``imagine`` lights the attended
-buffer with an STM entry taken down the way back (Alec, 2026-12-07)."""
+attended unit in STM, and the oldest STM entry leaves it by one of three
+operators: ``act`` takes it down the way back to the motor field and emits
+it, ``think`` presents it to cognition, ``dequeue`` drops it unused (Alec,
+2026-12-08: "we have think() operation, which is an apply of the last
+element in the queue to cognition, and an act(), which is an apply of that
+same element to the motor cortex. We can also dequeue(), which is a drop().
+But those are the three options for elements leaving stm, and enqueue is the
+one way in from sensory cortex."). ``imagine`` lights the attended buffer
+with an STM entry taken down the way back and leaves it (Alec,
+2026-12-07)."""
 import pytest
 import torch
 
@@ -115,19 +122,24 @@ def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
     assert int(length[0]) == 0 and capacity == painted[-1][0].shape[1] > 0
 
 
-def test_dequeue_takes_the_oldest_entry_off_the_tree(tmp_path, monkeypatch):
+def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkeypatch):
+    record = generated(monkeypatch)
     trees = read(tmp_path, monkeypatch, ['dequeue'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
     assert len(order) == 3
     assert leaves(after) == order[1:]
     assert int(C.root(after)[0]) == order[1]
-    # The entry stands in the output buffer; nothing is emitted without act.
+    # Drop does not use the entry (Alec, 2026-12-08: "Drop will not use
+    # it"): nothing is generated and nothing is emitted.
+    assert record == []
     assert filled(painted[-1]) == []
+    length, _ = answers[-1]
+    assert int(length[0]) == 0
 
 
 def generated(monkeypatch):
-    """Record what each dequeue generated: what the entry held and what the
+    """Record what each act generated: what the entry held and what the
     way back gave, row 0's filled columns."""
     from SentenceLooks import Looks
     original, record = Looks._generate, []
@@ -141,20 +153,28 @@ def generated(monkeypatch):
     return record
 
 
-def test_act_emits_what_a_dequeue_generated(tmp_path, monkeypatch):
+def test_act_speaks_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
     record = generated(monkeypatch)
-    trees = read(tmp_path, monkeypatch, ['dequeue', 'act'])
-    before = trees[-3]
+    trees = read(tmp_path, monkeypatch, ['act'])
+    before, after = trees[-2], trees[-1]
+    order = leaves(before)
     (held, made), = record
-    assert held == [of(before, leaves(before)[0])]
+    # The oldest entry, the root with what is under it, is taken down the
+    # way back to the motor field and emitted (Alec, 2026-12-08: "act() maps
+    # through motor cortex and is routed to text or intensity outputs from
+    # there").
+    assert held == [of(before, order[0])]
     assert made and filled(painted[-1]) == made
+    # ... and it leaves STM (Alec, 2026-12-08: "yes, and both use it").
+    assert leaves(after) == order[1:]
+    assert int(C.root(after)[0]) == order[1]
     # The answer's length, as the path's cost reads it, is the columns act
     # painted, of every column the output can be painted in.
     length, capacity = answers[-1]
     assert int(length[0]) == len(made) and capacity == painted[-1][0].shape[1]
 
 
-def test_a_dequeued_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp_path, monkeypatch):
+def test_an_acted_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp_path, monkeypatch):
     import Salience
     from SentenceLooks import strongest
     reverse, calls = Salience.reverse, []
@@ -166,7 +186,7 @@ def test_a_dequeued_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp
         return values
     monkeypatch.setattr(Salience, 'reverse', recorded)
     record = generated(monkeypatch)
-    read(tmp_path, monkeypatch, ['dequeue'])
+    read(tmp_path, monkeypatch, ['act'])
     (kwargs, concepts, count, values), = calls
     assert kwargs == {'charted': True}
     # Every basic percept is asked, of concepts the entry's percepts lit.
@@ -176,31 +196,66 @@ def test_a_dequeued_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp
     assert record[0][1] == [tuple(ids[0].tolist())]
 
 
+def test_two_acts_speak_two_entries_oldest_first(tmp_path, monkeypatch):
+    record = generated(monkeypatch)
+    trees = read(tmp_path, monkeypatch, ['act', 'act'])
+    before = trees[-3]
+    order = leaves(before)
+    assert [held for held, _ in record] == [[of(before, slot)] for slot in order[:2]]
+    assert filled(painted[-1]) == [column for _, made in record for column in made]
+    assert leaves(trees[-1]) == order[2:]
+
+
 def test_entries_are_emitted_oldest_first(tmp_path, monkeypatch):
     record = generated(monkeypatch)
-    trees = read(tmp_path, monkeypatch, ['dequeue', 'act', 'dequeue', 'act', 'dequeue', 'act'])
-    before = trees[-7]
+    trees = read(tmp_path, monkeypatch, ['act', 'act', 'act'])
+    before = trees[-4]
     assert [held for held, _ in record] == [[of(before, slot)] for slot in leaves(before)]
     assert filled(painted[-1]) == [column for _, made in record for column in made]
     assert leaves(trees[-1]) == []
 
 
-def test_next_changes_which_entry_a_dequeue_takes(tmp_path, monkeypatch):
+def test_next_changes_which_entry_act_takes(tmp_path, monkeypatch):
     record = generated(monkeypatch)
-    trees = read(tmp_path, monkeypatch, ['next', 'dequeue', 'act'])
-    before = trees[-4]
+    trees = read(tmp_path, monkeypatch, ['next', 'act'])
+    before = trees[-3]
     assert record[0][0] == [of(before, leaves(before)[1])]
     assert filled(painted[-1]) == record[0][1]
 
 
-def test_act_is_not_offered_while_the_output_buffer_is_empty(tmp_path, monkeypatch):
+def test_act_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
     with pytest.raises(AssertionError, match='act'):
-        read(tmp_path, monkeypatch, ['act'])
+        read(tmp_path, monkeypatch, ['act', 'act', 'act', 'act'])
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
     with pytest.raises(AssertionError, match='dequeue'):
         read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'dequeue'])
+
+
+def test_think_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
+    from SentenceLooks import Looks
+    step, presented = Looks._field_step, []
+
+    def recorded(self, name, selected, stm, inputs, buffer):
+        if name == 'think' and bool(selected.any()):
+            presented.append(int(C.root(stm)[0]))
+            result = step(self, name, selected, stm, inputs, buffer)
+            presented.append(not torch.equal(result[0].current[0], inputs.current[0]))
+            return result
+        return step(self, name, selected, stm, inputs, buffer)
+    monkeypatch.setattr(Looks, '_field_step', recorded)
+    trees = read(tmp_path, monkeypatch, ['think'])
+    before, after = trees[-2], trees[-1]
+    order = leaves(before)
+    # The root, the oldest entry, is what is presented to cognition (Alec,
+    # 2026-12-08: "an apply of the last element in the queue to
+    # cognition") ...
+    assert presented == [order[0], True]
+    # ... and then it leaves STM ("yes, and both use it"); nothing is
+    # emitted.
+    assert leaves(after) == order[1:]
+    assert filled(painted[-1]) == []
 
 
 def attended(buffer):
@@ -286,11 +341,11 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
     from test_item18_expect import lesson
     from taught_cut import install, taught_cut
 
-    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act dequeue'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act'), taught_cut())
     try:
         assert not model.languageSpace.answers_once()
         nominate(model, ('alpha',))
-        supplied(model, monkeypatch, ['dequeue', 'act'])
+        supplied(model, monkeypatch, ['act'])
         with torch.no_grad():
             heard = model.understand(model.inputSpace.prepInput(['alpha']))
             question = What.inference(0)
@@ -361,7 +416,7 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
     finally:
         model.End()
 
-@pytest.mark.parametrize('operation', ['think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize'])
+@pytest.mark.parametrize('operation', ['conceptualize', 'visualize', 'parts', 'wholes', 'cognize'])
 def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
     trees = read(tmp_path, monkeypatch, ['imagine', operation])
     before, after = trees[-2:]

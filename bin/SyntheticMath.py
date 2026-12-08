@@ -277,9 +277,8 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
                 return history
         begin_echo_lesson(model)
         language = model.languageSpace
-        motor_lesson = (*ECHO_OPERATORS, 'dequeue', 'act')
-        for name in ('dequeue', 'act'):
-            language.make_available(name)
+        motor_lesson = (*ECHO_OPERATORS, 'act')
+        language.make_available('act')
         rules, tree = language.rule_available.clone(), language.tree_available.clone()
         try:
             language.rule_available.zero_()

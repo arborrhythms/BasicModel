@@ -157,11 +157,21 @@ place a new node can join what is there: an entry inside the vine already has
 the entry after it on its right, and joining two inside entries would cross a
 link. Swap exchanges the left and right of one node a binary rule made, the
 one whose value best matches the choice's candidate (`STMChunks.swap_node`).
-The root is the head of the vine (`STMChunks.root`). `dequeue` takes it with
-what is under it off the tree into the output buffer (`STMChunks.dequeue`), `imagine` reads it
-and what is under it without removing them (`STMChunks.act`), and `next` puts it
-at the end of the vine (`STMChunks.next`), so reading the root and taking
-`next` goes through the vine in order and comes round. The tree keeps no
+The root is the head of the vine (`STMChunks.root`), the oldest entry. It
+leaves the tree with what is under it (`STMChunks.dequeue`) by one of three
+operators of the compose loop: `act` reads it (`STMChunks.act`) and takes it
+down the way back to the motor field, which it emits; `think` presents its
+point to cognition; `dequeue` drops it unused. Alec, 2026-12-08: "we have
+think() operation, which is an apply of the last element in the queue to
+cognition, and an act(), which is an apply of that same element to the motor
+cortex. We can also dequeue(), which is a drop(). But those are the three
+options for elements leaving stm, and enqueue is the one way in from sensory
+cortex." Asked whether `think` and `act` remove the element: "yes, and both
+use it. Drop will not use it. that means that act() maps through motor cortex
+and is routed to text or intensity outputs from there." `imagine` reads the
+root and what is under it without removing them (`STMChunks.act`), and `next`
+puts it at the end of the vine (`STMChunks.next`), so reading the root and
+taking `next` goes through the vine in order and comes round. The tree keeps no
 separate place a row reads from.
 
 When both operands are resolved (a concept symbol, a bound identity with a

@@ -30,11 +30,11 @@ KEYS = ('inputText', 'inputIntensity', 'outputText', 'outputIntensity')
 LEVELS, ROUNDS = {'one': .25, 'two': .75}, 32
 
 
-#: The echo model's operators with the motor output: ``dequeue`` takes the
-#: tree's oldest entry into the output buffer and ``act`` emits it. Spoken
+#: The echo model's operators with the motor output: ``act`` takes the
+#: tree's oldest entry to the motor field and emits it. Spoken
 #: output requires an act emission (a6802ab33b; Alec, 2026-12-07: "if act()
 #: is not voluntary chosen, no action happens").
-SPOKEN = '* done enqueue dequeue act'
+SPOKEN = '* done enqueue act'
 
 
 def scene_model(tmp_path, monkeypatch, rules=None, **keys):
@@ -61,7 +61,7 @@ def asked(model, monkeypatch, row, answer, *, train=True):
     """``row`` read once with ``answer`` its supervised answer; the answer
     made (``_last_answer_construction``) and the answer's cost. Where the
     model has the motor output, the reading is supplied its looks, the
-    enqueue of each unit, then ``dequeue`` and ``act``."""
+    enqueue of each unit, then ``act``."""
     from test_item14_meta_concept import answered
     from test_item14_tree_operators import supplied
     costs = []
@@ -74,7 +74,7 @@ def asked(model, monkeypatch, row, answer, *, train=True):
     with monkeypatch.context() as reading:
         reading.setattr(model, '_output_target_cost', scored)
         if bool(model.languageSpace.motor_output_enabled()):
-            supplied(model, reading, ['dequeue', 'act'])
+            supplied(model, reading, ['act'])
         answered(model, monkeypatch, row, answer, train=train)
     return model._last_answer_construction, costs
 
@@ -164,7 +164,7 @@ def test_output_intensity(tmp_path, monkeypatch):
         model = scene_model(own(tmp_path, key), monkeypatch, SPOKEN, outputIntensity=key)
         try:
             # The word is known before it is asked: its reading leaves a
-            # leaf on the tree for ``dequeue`` to take and ``act`` to emit.
+            # leaf on the tree for ``act`` to take and emit.
             from test_item16_scene_field import known
             known(model, [word_row()])
             readout = model.outputSpace.field_readout

@@ -352,10 +352,14 @@ to an occurrence in either direction. `attend` and the field operators
 them acts on an interval of the input. Attention has no act that accepts a
 word. What the walk has done is kept as concepts in the slots of episodic
 memory, which the chooser reads ([STM](STM.md#1-stm-data-model)). Beside the
-looks, two operators act on the root of a row's STM tree, the head of its
-vine (`STMChunks.root`). `dequeue` takes the root, the oldest entry, with
-what is under it off the tree into the output buffer (`STMChunks.dequeue`),
-which `act` emits. `imagine` takes the root down the way back to the basic
+looks, operators act on the root of a row's STM tree, the head of its
+vine (`STMChunks.root`), the oldest entry. Three take it off the tree with
+what is under it (`STMChunks.dequeue`): `act` takes it down the way back to
+the motor field and emits it, `think` presents it to cognition, and
+`dequeue` drops it unused (Alec, 2026-12-08: "those are the three options
+for elements leaving stm, and enqueue is the one way in from sensory
+cortex"; and of `think` and `act`: "yes, and both use it. Drop will not use
+it."). `imagine` takes the root down the way back to the basic
 percepts and lights the attended buffer with it, leaving the root where it is
 (`Looks._imagine`). `next` puts the root at the end of the
 vine (`STMChunks.next`), so that reading the root and taking `next`, again and
@@ -878,8 +882,7 @@ needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `attend` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `query`, two
 for a binary one), a generate rule and `next` a node in
-the tree, `dequeue` and `imagine` an entry on the vine, `act` an output buffer that holds
-something, and `done` nothing; a unary rule is not on it straight after its own
+the tree, `act`, `think`, `dequeue` and `imagine` an entry on the vine, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two
 entries, a unary rule on its last. The compose loop reads `attend`, `done` and
 the fragments from this menu (`choose_look`), and the compose rounds' chooser

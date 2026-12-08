@@ -119,7 +119,7 @@ def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_o
         grammar = {rule.method_name for group in groups for rule in group}
         fragments = {name for name, _ in language._fragment_kinds}
         for name in language.rule_names:
-            # The tree's operators (``next``, ``act``, ``dequeue``) run where a
+            # The tree's operators (``next``, ``act``, ``think``, ``dequeue``, ...) run where a
             # test names them: an untaught chooser offered them takes them
             # in place of the next word.
             if ((name not in grammar or name in ('symbolize', 'interpret')) and name != 'done'

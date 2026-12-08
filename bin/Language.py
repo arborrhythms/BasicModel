@@ -6763,11 +6763,10 @@ def configured_not_trying_cost():
 # fragment); one node on the vine (a unary rule, ``interpret``, a unary
 # thought operator, ``query``); two nodes on the vine (a binary rule, a binary
 # thought operator); a node a binary rule made (swap); a node in the tree
-# (a generate rule, ``act``, ``name``, ``next``); and a unit the row's last
-# look took, not yet in STM, with room for its leaf (``enqueue``); and an
-# output buffer that holds something (``act``).
+# (a generate rule, ``name``, ``next``); and a unit the row's last look
+# took, not yet in STM, with room for its leaf (``enqueue``).
 NEED_KINDS = (NEED_NOTHING, NEED_WORD, NEED_END, NEED_PAIR, NEED_BINARY_NODE, NEED_TREE,
-              NEED_PENDING, NEED_PREPARED) = tuple(range(8))
+              NEED_PENDING) = tuple(range(7))
 NEEDS = len(NEED_KINDS)
 
 
@@ -6783,10 +6782,11 @@ STORE_STM, STORE_ACTIVATION, STORE_CONCEPTS, STORE_LTM, STORE_DISCOURSE, STORE_P
 # What each kind of operator declares. A rule of the grammar rewrites the end
 # of the vine and the activation it reads; a look sets the activation and
 # keeps its place in the tree; ``enqueue`` puts the unit the last look took on
-# the tree as a leaf and lowers it in the activation; ``dequeue`` takes the
-# oldest entry off the tree into the output buffer; ``next`` moves the
+# the tree as a leaf and lowers it in the activation; ``act``, ``think`` and
+# ``dequeue`` take the oldest entry off the tree (``act`` emits it, ``think``
+# presents it to the activation, ``dequeue`` drops it); ``next`` moves the
 # row's place; ``done`` writes
-# nothing; a generate rule, ``act`` and ``name`` walk the tree. A thought
+# nothing; a generate rule and ``name`` walk the tree. A thought
 # operator declares the subsystems it writes (``Queries.THOUGHT_EXECUTORS``,
 # ``write_scope``), each read here as its store.
 RULE_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
@@ -6810,15 +6810,14 @@ def thought_writes(semantic_id):
                      if scope.name in SUBSYSTEM_STORES)
 
 
-def operator_needs(kinds, state, words_left, *, pending=None, excluded=None, prepared=None):
+def operator_needs(kinds, state, words_left, *, pending=None, excluded=None):
     """``[B, R]`` bool: which operators can be taken in each row. ``kinds``
     ``[R, NEEDS]`` marks each operator's needs, any one of which suffices (an
     operator with a compose and a generate face needs what either needs);
     each need is a comparison on the row's STM tree ``state``, the words
     left in its input ``words_left`` ``[B]`` and the unit its last look took
     and no ``enqueue`` has placed, ``pending`` ``[B]`` (``-1`` none; none in any
-    row where not given), and whether its output buffer holds something,
-    ``prepared`` ``[B]`` bool (nothing where not given). ``excluded`` ``[B, R]`` takes
+    row where not given). ``excluded`` ``[B, R]`` takes
     operators off (a unary rule straight after its own inverse)."""
     from Memory import STMChunks
     depth = state[STMChunks.DEPTH]
@@ -6826,9 +6825,8 @@ def operator_needs(kinds, state, words_left, *, pending=None, excluded=None, pre
     binary_node = (held & (state[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
     unit = (torch.zeros_like(binary_node) if pending is None
             else (pending.to(depth.device) >= 0) & STMChunks.room(state))
-    ready = torch.zeros_like(binary_node) if prepared is None else prepared.to(depth.device)
     have = torch.stack((torch.ones_like(binary_node), torch.as_tensor(words_left, device=depth.device) > 0,
-                        depth >= 1, depth >= 2, binary_node, held.any(-1), unit, ready), -1)
+                        depth >= 1, depth >= 2, binary_node, held.any(-1), unit), -1)
     needs = (have[:, None, :] & kinds.to(have.device)[None]).any(-1)
     return needs if excluded is None else needs & ~excluded
 
@@ -6851,7 +6849,7 @@ def _hash_coeffs(width: int, device: torch.device):
 
 
 class OperationSelectionLayer(nn.Module):
-    LOOP_CONTEXT_DIM = 7
+    LOOP_CONTEXT_DIM = 6
     """One global categorical choice over operations at all live locations.
 
     The slab width and round budget are static. Only the occupied depth changes;
@@ -6962,7 +6960,7 @@ class OperationSelectionLayer(nn.Module):
         given the first columns, the layout before a language space names
         its inventory), the menu column of ``enqueue`` (``push_column``;
         a menu with none has no ``enqueue`` on a round's choice), and the menu
-        columns of the tree's operators, ``next``, ``act`` and ``dequeue``
+        columns of the tree's operators (``LanguageSpace.TREE_OPERATORS``)
         (``tree_columns``; a menu with none has none of them on a round's choice)."""
         device = self._look_operator_rows.device
         self.register_buffer('_tree_menu_columns', torch.as_tensor(
@@ -7326,8 +7324,8 @@ class OperationSelectionLayer(nn.Module):
         on the tree (the grammar's arrival). Not given, or on a menu with
         no ``enqueue``, it is not on the round's choice.
 
-        ``tree_open`` ``[B, T]`` bool offers the tree's operators, ``next``,
-        ``act`` and ``dequeue`` (``LanguageSpace.TREE_OPERATORS``), each where the row
+        ``tree_open`` ``[B, T]`` bool offers the tree's operators
+        (``LanguageSpace.TREE_OPERATORS``), each where the row
         has what it needs and the operator runs: the actions after ``enqueue``,
         each scored by its own column of the same menu. A round that takes
         one makes no look. Not given, or on a menu with none, they are not
@@ -12134,10 +12132,14 @@ class LanguageSpace(nn.Module):
     # (the sentence closes). Every model holds both.
     LOOK_OPERATORS = ('attend', 'done')
     # The operators of the STM tree that are not rules: ``next`` puts a
-    # row's root at the end of its vine (:meth:`Memory.STMChunks.next`),
-    # ``act`` emits the row's output buffer, and ``dequeue`` takes the root,
-    # the oldest entry, off the tree into that buffer
-    # (:meth:`Memory.STMChunks.act`, :meth:`Memory.STMChunks.dequeue`).
+    # row's root at the end of its vine (:meth:`Memory.STMChunks.next`).
+    # ``act``, ``think`` and ``dequeue`` take the root, the oldest entry,
+    # off the tree (:meth:`Memory.STMChunks.dequeue`): ``act`` takes it down
+    # the way back to the motor field and emits it
+    # (:meth:`SentenceLooks.Looks._generate`), ``think`` presents it to
+    # cognition, ``dequeue`` drops it (Alec, 2026-12-08: "those are the three
+    # options for elements leaving stm, and enqueue is the one way in from
+    # sensory cortex").
     # ``imagine`` takes the root down the model's way back to the basic
     # percepts and lights the attended buffer with it; the root stays
     # (:meth:`SentenceLooks.Looks._imagine`).
@@ -12280,7 +12282,7 @@ class LanguageSpace(nn.Module):
             if name in generate or name in self.generate_operators or name == 'next':
                 kinds[i, NEED_TREE] = True
             if name in ('act', 'dequeue', 'imagine', 'think'):
-                kinds[i, NEED_PREPARED if name == 'act' else NEED_END] = True
+                kinds[i, NEED_END] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
             if name == self.ENQUEUE_OPERATOR:
@@ -12305,7 +12307,7 @@ class LanguageSpace(nn.Module):
                 declare(i, PUSH_WRITES)
             if name == 'next':
                 declare(i, TREE_WRITES)
-            if name == 'dequeue':
+            if name in ('act', 'think', 'dequeue'):
                 declare(i, TREE_WRITES)
             if name in ('imagine', 'visualize'):
                 declare(i, LOOK_WRITES)
@@ -12377,7 +12379,7 @@ class LanguageSpace(nn.Module):
                                   push_column=names.index(self.ENQUEUE_OPERATOR),
                                   tree_columns=[names.index(name) for name in self.TREE_OPERATORS])
 
-    def needs(self, state, words_left, *, previous_unary=None, pending=None, prepared=None):
+    def needs(self, state, words_left, *, previous_unary=None, pending=None):
         """``[B, R]`` bool: the operators of :attr:`rule_names` on each row's
         menu: those whose flag in :attr:`rule_available` is up and whose need
         (:func:`operator_needs`) the row's STM tree ``state``, its words
@@ -12403,7 +12405,7 @@ class LanguageSpace(nn.Module):
                     columns = F.one_hot(unary_cols, len(self.rule_names)).to(inverse.device)
                     self.__dict__['_unary_menu_onehot_cache'] = (oh_key, unary_cols, columns)
             excluded = (inverse.long() @ columns.long()) > 0
-        needs = operator_needs(self._operator_needs, state, words_left, pending=pending, excluded=excluded, prepared=prepared)
+        needs = operator_needs(self._operator_needs, state, words_left, pending=pending, excluded=excluded)
         avail = self.rule_available
         if compiling:
             avail_dev = avail.to(needs.device)
@@ -12577,10 +12579,10 @@ class LanguageSpace(nn.Module):
         return self.rule_available[self.rule_names.index(name)]
 
     def motor_output_enabled(self):
-        """Whether the compose loop owns the output buffer for this curriculum."""
+        """Whether the compose loop's ``act`` speaks for this curriculum."""
         if torch.compiler.is_compiling():
             return False
-        return self.tree_available[1:3].any()
+        return self.tree_available[self.TREE_OPERATORS.index('act')]
 
     def answers_once(self):
         """Whether a sentence's answer is one output (plan §9.12, §9.15): no

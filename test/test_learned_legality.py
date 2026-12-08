@@ -49,8 +49,8 @@ def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
     tree_open = torch.zeros(B, 4, dtype=torch.bool)
     rules = torch.ones(B, 2, dtype=torch.bool)
     ctx = torch.tensor([
-        [0., 0., 1., 0.125, 0., 1., 0.],
-        [0., 0., 0., 0., 0., 0., 0.],
+        [0., 0., 1., 0.125, 0., 1.],
+        [0., 0., 0., 0., 0., 0.],
     ])
 
     rounds = ComposeRounds.empty(key, 4, 9)
@@ -79,8 +79,8 @@ def test_loop_context_receives_grad_and_reduces_illegal_prob():
 
     key = torch.zeros(2, 16)
     ctx = torch.tensor([
-        [1., 0., 1., 0.0, 0., 0., 0.],   # attend is legal
-        [0., 0., 1., 0.25, 1., 1., 0.],  # attend is illegal; done is right
+        [1., 0., 1., 0.0, 0., 0.],   # attend is legal
+        [0., 0., 1., 0.25, 1., 1.],  # attend is illegal; done is right
     ])
     can_attend = torch.tensor([True, False])
     open_rows = torch.tensor([True, True])

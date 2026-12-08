@@ -5,9 +5,9 @@ from test_item17_echo import echo, echo_model
 from test_item17_places import nominate
 from test_item14_tree_operators import supplied
 
-#: The echo model's operators with the motor output: ``dequeue`` takes the
-#: tree's oldest entry into the output buffer and ``act`` emits it.
-SPOKEN = '* done enqueue dequeue act'
+#: The echo model's operators with the motor output: ``act`` takes the
+#: tree's oldest entry to the motor field and emits it.
+SPOKEN = '* done enqueue act'
 
 
 def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch, eager_reading):
@@ -15,7 +15,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
     # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
     # not voluntary chosen, no action happens"), so the test supplies the
-    # reading in source order, each unit's enqueue, then dequeue and act
+    # reading in source order, each unit's enqueue, then act
     # (once the words are nominated).
     from reading_fixtures import SourceOrder
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
@@ -66,7 +66,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
 
     try:
         nominate(model, ('Felix', '.', 'Felix.'))
-        supplied(model, monkeypatch, ['dequeue', 'act'])
+        supplied(model, monkeypatch, ['act'])
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
         monkeypatch.setattr(model.inputSpace.data, 'text_answers', {'train': ['Felix.'], 'validation': []})
         monkeypatch.setattr(model, '_output_target_cost', scored)
@@ -92,7 +92,7 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
     # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
     # not voluntary chosen, no action happens"), so the test supplies the
-    # reading in source order, each unit's enqueue, then dequeue and act
+    # reading in source order, each unit's enqueue, then act
     # (once the words are nominated).
     from reading_fixtures import SourceOrder
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
@@ -102,9 +102,9 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
         for index, text in enumerate(texts):
-            # Each reading is supplied its own dequeue and act.
+            # Each reading is supplied its own act.
             with monkeypatch.context() as reading:
-                supplied(model, reading, ['dequeue', 'act'])
+                supplied(model, reading, ['act'])
                 batch = echo(model, index, text, train=False, optimizer=None)
             assert answer_text(batch.outputPred) == text
             answer = model._last_answer_construction

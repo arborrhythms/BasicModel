@@ -77,8 +77,8 @@ class STMChunks:
     node's left and right (``-1`` none; a unary node has a left alone). A
     node is held when it is on the vine or a child of a held node
     (:meth:`held`); nothing is held off the tree. The root is the head of
-    the vine (:meth:`root`): ``dequeue`` reads it and removes it and
-    ``next`` puts it at the end (:meth:`next`). ``NAMED``
+    the vine (:meth:`root`): ``act``, ``think`` and ``dequeue`` remove it
+    (:meth:`dequeue`) and ``next`` puts it at the end (:meth:`next`). ``NAMED``
     marks a node that holds its identity's value: the mention a publication
     named (``ChunkJournal.publish``) or an identity given to the tree with
     its value; such nodes are what a refresh and the bind menu read.
@@ -318,7 +318,7 @@ class STMChunks:
     @staticmethod
     def root(state):
         """``[B]``: each row's root, the head of its vine (``-1`` with no
-        node): what ``dequeue`` reads and removes."""
+        node): what ``act``, ``think`` and ``dequeue`` remove."""
         return torch.where(state[STMChunks.DEPTH] > 0, STMChunks.vine(state)[:, 0], -1)
 
     @staticmethod
@@ -337,8 +337,8 @@ class STMChunks:
     @staticmethod
     def act(state, gate):
         """What each gated row's root holds, with what is under it, as
-        readings (:meth:`held_percepts`): what ``dequeue`` puts in the
-        row's output buffer and ``act`` paints. The root is read and stays."""
+        readings (:meth:`held_percepts`): what ``act`` takes down the way
+        back and paints, and ``imagine`` lights. The root is read and stays."""
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
         at = (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None])
@@ -367,9 +367,10 @@ class STMChunks:
 
     @staticmethod
     def dequeue(state, gate):
-        """``dequeue``: each gated row's root, the oldest entry, is removed
-        with what is under it (the caller reads it first, :meth:`act`). The
-        entry after it is the root."""
+        """Each gated row's root, the oldest entry, is removed with what is
+        under it: ``dequeue`` drops it, ``act`` and ``think`` remove it after
+        using it (the caller reads it first, :meth:`act`). The entry after
+        it is the root."""
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
         return STMChunks.clear(state, (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None]))

@@ -337,7 +337,7 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
 
 def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatch, eager_reading):
     """On a training step whose looks, the last word first, are pushed and
-    whose oldest tree entry is then dequeued and acted on (spoken output
+    whose oldest tree entry is then acted on (spoken output
     requires an act emission, a6802ab33b; Alec, 2026-12-07: "if act() is not
     voluntary chosen, no action happens"), each look's request that word's
     symbol (taken as a leaf and made small, in the test only), the gradient
@@ -350,13 +350,13 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     text = 'This is Felix'
     from taught_cut import taught_cut
     model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut(),
-                       rules='attend enqueue dequeue act done')
+                       rules='attend enqueue act done')
     try:
         supervise(model, monkeypatch, [text])
-        # The looks, the push of each unit, dequeue, act, then done, forced
+        # The looks, the push of each unit, act, then done, forced
         # in the test only.
         from test_item14_tree_operators import supplied
-        supplied(model, monkeypatch, ['dequeue', 'act'])
+        supplied(model, monkeypatch, ['act'])
         requests, word_request = [], SentenceLooks.word_request
 
         def kept_request(*args, **kwargs):

@@ -10335,7 +10335,9 @@ class BasicModel(BaseModel):
         preserves the carriers needed by reconstruction.
 
         The motor field, when present, carries the percepts emitted by act.
-        Those percepts are realized directly, including under a full grammar.
+        Those percepts are realized directly, including under a full grammar,
+        unless the loop's act painted none and a thought-level act emitted:
+        then that emission is realized by the generate walk.
         Where no generate rule and no thought operator runs
         (:meth:`LanguageSpace.answers_once`) the answer is one output: the
         conceptual field as it stands at ``done`` reversed once
@@ -10361,11 +10363,19 @@ class BasicModel(BaseModel):
         from Understanding import MotorField
         explicit_motor = isinstance(field, MotorField)
         emitting_rows = None
-        if understanding.sentence_records and not explicit_motor:
+        if understanding.sentence_records:
             from Output import emitted_meanings
             emitting_rows = {row for row, episode in derivation.selected_thoughts
                              if emitted_meanings(episode)}
-            if not emitting_rows:
+            if explicit_motor and emitting_rows and not bool((field.when >= 0).any()):
+                # The loop's ``act`` painted nothing: a thought-level ``act``
+                # that emitted is what speaks, not the silent motor field
+                # (Alec, 2026-12-08, of the motor field overriding it: "This
+                # is not intended").
+                explicit_motor = False
+            if explicit_motor:
+                emitting_rows = None
+            elif not emitting_rows:
                 if field is None:
                     field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
                 field = MotorField.silent(field)
@@ -10532,9 +10542,12 @@ class BasicModel(BaseModel):
             if value is None:
                 costs.append(torch.zeros((), device=actual.device))
             elif isinstance(value,str) and getattr(construction, 'byte_amounts', None) is None:
-                # No bytes were made: the answer put back is nothing.
+                # No bytes were made: the answer put back is nothing. Its
+                # amounts are graded (float) whatever ``actual`` holds: amounts
+                # of an integer kind would floor the content's codes to zero,
+                # so nothing would be wanted and silence would cost nothing.
                 from SentenceField import answer_charge
-                costs.append(answer_charge(self, actual.new_zeros(1, 0, 256), value,
+                costs.append(answer_charge(self, actual.new_zeros(1, 0, 256, dtype=torch.get_default_dtype()), value,
                                            place=getattr(value, 'place', 0)).squeeze(0))
             elif isinstance(value,str) and single:
                 # The single output is the reconstruction's own reversal, so

@@ -139,17 +139,17 @@ def test_a_generate_rule_alone_cannot_produce_a_spoken_answer(tmp_path, monkeypa
 
 
 def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading):
-    """A supplied read, dequeue and act carry answer loss to the attention request."""
+    """A supplied read and act carry answer loss to the attention request."""
     import SentenceLooks
     import WholePaths
     from test_item17_echo import echo
     from test_item17_places import nominate
     from test_item14_tree_operators import supplied
-    model = running(tmp_path, monkeypatch, 'attend enqueue dequeue act done', architecture={'attendedPercepts': 8})
+    model = running(tmp_path, monkeypatch, 'attend enqueue act done', architecture={'attendedPercepts': 8})
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix'])
-        supplied(model, monkeypatch, ['dequeue', 'act'])
+        supplied(model, monkeypatch, ['act'])
         seen = observe(model, monkeypatch)
         requests, attend = [], SentenceLooks.attend
 
