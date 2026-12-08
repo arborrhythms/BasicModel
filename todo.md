@@ -85,8 +85,8 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     But Im not sure we have to enforce that structure that "you cant think when you read/write";
     i think that is something taught: we learn to read and understand the question before
     answering it, which means we learn to call the forward operators before the reverse
-    operators." Today `complete.grammar` has 51 `.forward`, 23 `.thought` and 41 `.reverse`
-    rules; forward rules run in the sentence rounds, thought rules after them, reverse rules
+    operators." Today `complete.grammar` has 34 `.forward`, 17 `.thought` and 23 `.reverse`
+    rules live (51, 23 and 41 counting those commented out); forward rules run in the sentence rounds, thought rules after them, reverse rules
     only in the generate walk (its own chooser and charge, text made without the motor
     cortex); `act` in the rounds reverses the oldest entry whole with no reverse rule.
     On the grammar file: "for simplicity, we might list the operators allowed in
@@ -94,6 +94,12 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     exist as children of the same XML parent." (Today `<compose>` is under `<Symbolic>`,
     `<generate>` is under `<thought>`.) Claude's reading: `<compose>`, `<think>` and
     `<generate>` become three sibling lists under one parent, kept as a way of listing only.
+    The map and staged plan are in `doc/plans/2026-12-08-single-loop-read-think-write.md`.
+    It found the reading below wrong in two places: a forward rule today uses the two
+    *newest* entries (`bin/Memory.py:840`), and `<compose>`, `<thought>` and `<generate>`
+    are already siblings under `<Symbolic>` in six of the seven grammar files. The walk also
+    makes the input-reconstruction cost, so it cannot simply be removed. Seven questions for
+    Alec close the plan; none is answered.
     Claude's reading of what to build: every rule of all three families on the one menu at
     every round, no phase closing any of them; a forward rule uses the two oldest entries and
     leaves one; a reverse rule uses the oldest entry and leaves its two parts in its place,
