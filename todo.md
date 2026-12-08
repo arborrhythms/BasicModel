@@ -119,6 +119,26 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     Item 1.35's. `bin/util.py` reads a `personality` element of old model files and
     `data/model.xsd` keeps it "Read-only compatibility with historical model files": a legacy
     reader, against the standing rule; item 1.3's to remove or defend.
+  - **Whole-suite run on merged `main` at `c4286f29c0`** (ArborStudio, CPU, 2026-12-07: 211
+    failed, 53 errors, 7645 passed; at `964a2cd017`, before the day's last landings and the
+    merge of `item1-3`, 172 failed). Fifteen tests no longer fail; fifty-four newly do, in two
+    groups, each placed by running its files on the trees either side. Item 1.3's:
+    - *Since `a6802ab33b`* ("Require an act emission for spoken output and retain its
+      percepts for assessment", pushed to `main` on its own): files that pass at `6c65351d2c`
+      and fail from `50d955d5e4`: `test_output_synthesis.py` (2, and 3 merged),
+      `test_output_walk.py` (2), `test_output_path_supervised.py` (2),
+      `test_item14_text_and_intensity.py` (2), `test_item18_perceptual_scalar.py` (2),
+      `test_item14_meta_concept.py`, `test_item14_unmuxed_read.py`,
+      `test_item17_request_read.py`, `test_item20_round6_output.py`; and one or two more each
+      in `test_prepared_answer_boundary.py`, `test_item18_finish.py`, `test_item17_echo.py`,
+      `test_output_percept_pyramid.py`, `test_whole_paths.py`. They expect
+      `reverse:order_zero` or a spoken word where the answer is now `output:single` or empty.
+    - *With the `item1-3` branch* (fail on its tip alone, pass on `main` before the merge):
+      `test_item16_grid.py` (6) and `test_item16_scene.py` (6) (the model files `Animus.xml`,
+      `Basho.xml`, `Basic.xml`, `Erasmus.xml`, a `scalar` space, no `conceptual` key),
+      `test_item20_round6_loop.py` (2), `test_item16_values.py`, `test_occurrence_coordinates.py`,
+      `test_item14_full_matrices.py`, `test_item135_symbol_access.py`,
+      `test_unified_lexicon_codebook.py`.
   - **Failing on `main` and not catalogued until the fixture pass of 2026-12-07** (one each
     unless said): `test_identification_evidence.py` (a difference near 1e-8),
     `test_output_percept_pyramid.py::test_emitted_percepts`, `test_sentence_compose.py[False]`,
