@@ -708,7 +708,7 @@ is released with the attended field; only scalar refinement history persists.
 |-------|------|------|-------|
 | **InputSpace** | Lifts raw data into working dimensionality; surface tokenization | LiftingLayer; lexer wiring (text mode) | Reaches PS's lexicon via back-ref; no own lexicon |
 | **PartSpace** | Bottom-up ordered part synthesis | Radix parts, native codes and `<synthesis>` policy | A form's code is the set of its parts, the greatest of their codes in a parts half of 64 coordinates on two lanes. Recurrence forms parts; one lookup a sentence reads the percept bank. |
-| **ConceptualSpace** | STM container + main grammatical CPU + the layers of every order | STM (`ShortTermMemory`, depth ~8); the first Pi of basic percepts (`BasicPercepts`) and the Not and the Sigma of order zero (`order_zero`), wired by `order_zero_wiring`; above them the Pi of symbols, the Not and the Sigma of concepts, as compressed rows; the relation store (`ConceptAllocator` + ordered records) | `forward(subspace, word_subspace=None)`: STM bookkeeping only. The layers read each reading once; grammar ops are dispatched via the signal router. |
+| **ConceptualSpace** | STM container + main grammatical CPU + the layers of every order | STM (`ShortTermMemory`, depth ~8); the first Pi of basic percepts (`BasicPercepts` / `SparsePositivePi`), the Not and the stated Sigma of order zero (`order_zero`); above them the Pi of symbols (`SymbolTable.pi`), the Not and the Sigma of concepts (`ConceptStore`), stored in preallocated capacity; the relation store (`ConceptAllocator` + ordered records + `Consolidation`) | `forward(subspace, word_subspace=None)`: STM bookkeeping only. The layers read each reading once; grammar ops are dispatched via the signal router. |
 | **WholeSpace** | Top-down division by properties | The table of wholes (`PrimitiveProperties`) and `<analysis>` policy | A whole's code is the OR of the codes of the characters that belong to it, or the AND of other wholes; a percept's wholes half is the least of its wholes' codes, from all ones. A whole is read where a run lies. |
 | **OutputSpace** | Final prediction | LinearLayer | nActive, nDim, nVectors |
 
@@ -720,7 +720,7 @@ CS.forward(subspace, word_subspace):
     STM[1..7] = STM[0..6];  STM[0] = folded          # newest at slot 0, shift toward higher indices, oldest (slot 7) drops off; mode-dispatched, the pump stays subsymbolic
 # POST-PUMP cutover (sparse-active, once per forward, in _forward_body):
 #   the bank's basic percepts -> first Pi (one presence a row)
-#   -> Not -> wired Sigma of order zero -> at each order above: Pi of symbols, Not, Sigma of concepts
+#   -> Not -> stated Sigma of order zero -> at each order above: Pi of symbols, Not, Sigma of concepts
 SS:  no atomic forward operator; hosts write-required grammar ops
      (the CS->SS symbol bind leg is SymbolSpace.forward_concept_to_symbol, .forward()-mediated)
 ```
@@ -840,16 +840,14 @@ per-owner update rules are in [GradientFlow](GradientFlow.md)):
 5. Backpropagate the sentence's objective once (A projected against R by
    default)
 6. If ergodic: run `paramUpdate()` (gradient energy sensor updates `bias`/`var`)
-7. Optimizer step (embedding params excluded when `trainEmbedding` is `NONE`,
-   `CBOW`, or `SBOW`)
-8. If `trainEmbedding` is `CBOW`, `SBOW`, or `BOTH`: run embedding update step
+7. Optimizer step
 
 Ergodic exploration is not epoch-annealed. `ErgodicLayer` starts in
 pure-exploit mode (`bias=1`, `var=0`) and updates those buffers from observed
 gradient variance after backward. See [Ergodic.md](Ergodic.md).
 
-See [Params.md](Params.md) for all XML parameters. See
-[Training.md](Training.md) for embedding modes.
+See [Params.md](Params.md) for all XML parameters. See [Training.md](Training.md)
+for the objective curriculum.
 
 ### One attention
 
@@ -2067,16 +2065,20 @@ of entries at zero or above, a member entering when a candidate is accepted
 and leaving by forgetting. What the two share (the matrix, the candidate
 pool, forgetting) is to be one thing on `Layer`, which each uses.
 
-As built this is not so, and each difference goes with the change (checked
-2026-12-07):
+As built on `item1-35`:
 
-- Order zero's Sigma is built without pivots and with `common`
-  (`SelectedSigma(..., pivotless=True)`, `ConceptualSpace.install_order_zero`,
-  since `077c6932c0`); the Sigmas above hold a concept's own thing as a
-  diagonal at one or above.
-- The percepts' Pi is the product of a percept's members with no learned
-  matrix of its own kind (`SparsePiLayer3`); the symbols' Pi is an LDU with
-  its principal at one (`SparsePiLDU`).
+- Order zero's Sigma (`SparseSigma4` / `SelectedSigma` with `enable_stated()`)
+  is positive-only on percepts with no `common` parameter and no pivots; the
+  Sigmas above hold a concept's own thing as a diagonal at one or above, and
+  both use `SparseSigma4` with cached consolidation SVD + 1-step Cauchy `W^T`
+  refinement (CGLS fallback when unconsolidated or above rank cap) and
+  `candidateNodes=8`.
+- The basic percepts' Pi is `SparsePositivePi(SparsePositiveSVDLayer)` with
+  competitive candidate nodes (`candidateNodes=8`), compact consolidation SVD,
+  and forgetting (`forget_zeroed`); the symbols' Pi (`SymbolTable.pi`) is
+  `SparsePi4` with cached consolidation SVD + Cauchy refinement and
+  `candidateNodes=8`. `PartClosing` queues durable assertions for post-sentence
+  `Consolidation` replay (`consolidationRepeats=16`).
 
 **Decided after the list of open points (Alec, 2026-12-07).**
 
@@ -2116,7 +2118,7 @@ As built this is not so, and each difference goes with the change (checked
 #### The first layer: basic percepts and the concepts of order zero
 
 **A basic percept is a row of the first Pi** over its parts and wholes
-(`SparsePiLayer3`, `bin/OrderZero.py`). It becomes a row only when MTM nominates it
+(`SparsePositivePi` on `SparsePositiveSVDLayer`, `bin/OrderZero.py`). It becomes a row only when MTM nominates it
 on recurrence, after `concept_mint_count` readings (a reading being one
 forward of the model for one stream, so a form that stands twice in a
 sentence is read once); nothing becomes a row on its first reading. The tower of parts and wholes below the basic percepts is
@@ -2141,9 +2143,9 @@ and for 1 on `archery`, and the character `7` under the property "capital"
 reads nothing: it is not perceived to be "not a capital". What tells
 `archer` from `archery` is the row of `archery`, found at the same place:
 the held row's concept may read the holder's row (a conjunction over it, a
-stored form nearest to holding its form) among the inputs its wiring gives
-it (`OrderZeroWiring`), begun at the random start; the Sigma learns its
-value, and below zero it is the holder telling against the held. "Both" is therefore a
+stored form holding its form) among its admitted inputs (`SelectedSigma.enable_stated()`
+with `Consolidation`), begun at the random start; the Sigma learns its
+value, and a negated read tells against the held. "Both" is therefore a
 concept's and never a row's: a concept is read both where one of its entries
 above zero and one below zero are found together
 ([Philosophy](Philosophy.md#negation-needs-a-place-alec-2026-11-26)). The
@@ -2167,13 +2169,12 @@ The Not stands between the Pi and the Sigma of every order, order zero
 included: between the first Pi and the Sigma of order zero it gives each
 basic percept's presence and its not-value.
 
-**The concepts of order zero** (`SelectedSigma`,
+**The concepts of order zero** (`SparseSigma4` / `SelectedSigma`,
 `ConceptualSpace.order_zero`) are the Sigma on the rows' values, each from 0
 to 1, and each concept is from -1 to 1. Order zero is n:n on basic percepts:
 each nominated row brings one concept, which reads at most `sigmaInputs`
-rows, chosen through the wiring space (`OrderZeroWiring`,
-`ConceptualSpace.order_zero_wiring`) as at every order: its own row, the
-diagonal, starting at one, and the other wired rows at a small random start.
+admitted rows (stated at nomination / consolidation via `enable_stated()`,
+with no periodic wiring selection): its own row, starting at the random start.
 A denial at order zero is one percept, present at a place, telling against
 the concept at that place; an absent percept contributes nothing, so
 "Nothing is ever told against by its own not being there".

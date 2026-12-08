@@ -93,6 +93,8 @@ sub-elements `<training>` and `<data>` (see below).
 | `conceptUseFloor` | decimal | `0.5` | Field activation must exceed this floor to count as an MTM access; an MTM entry is counted as used when the lesser of its two coverages with the field's used rows exceeds it. |
 | `conceptMatchPart` | decimal in (0, 1] | `1.0` | Least share of size by which two same-order collections are the same when their member sets or proportions are not exactly equal: each must hold at least this share of the other, both ways (the lesser of `ConceptualMatch.match`'s two coverages of their centroids). Read by the MTM candidate match (a tie at the greatest identifies neither), by the match of a witnessed concept with equal members, and by the remembered context that raises an order. Located conjunctions retain the complete native literal identity. |
 | `conceptPartFloor` | decimal | `0.001` | Drop support below this magnitude when a candidate is promoted; retained definition edges merge by maximum. |
+| `candidateNodes` | nonnegative int | `8` | Pool of dense competing candidate rows alongside each sparse Sigma and Pi layer (`SparsePositiveSVDLayer`); concentrated positive weights promote into sparse entries at consolidation. |
+| `consolidationRepeats` | positive int | `16` | Maximum replay iterations performed per `Consolidation.run(...)` pass before stopping (power of two; item 1.35). |
 | `routerWireSerial` | string | `"both"` | Per-word router-fire gating on the serial path: `per-word` (fire per word, boundary off), `boundary` (fire only at the sentence boundary), `both` (default — both fire), `off` (neither). The per-word fire populates `symbolSpace.current_rules` for SS dispatch. See [STM.md Section 7](STM.md#7-per-word-router-firing). |
 | `transformChooserHidden` | int | `0` | Hidden width of each grammar MLP; `0` derives `max(8, grammar feature width)`. Positive values override it. Canonical BasicModel currently derives 1024. |
 | `transformChooserDepth` | int | `1` | Number of hidden Linear/GELU blocks in each grammar MLP, followed by one scalar Linear head; must be positive. Not the number of grammatical reductions or thought iterations. |
@@ -194,8 +196,7 @@ Training loop and I/O.
 | `negSamples` | int | `64` | Negative samples per positive for CBOW / SBOW. Memory cost: $O(\text{batch} \cdot \text{negSamples} \cdot \text{dim})$ vs $O(\text{batch} \cdot \text{vocab})$ for full softmax. |
 | `TruthLoss` | float | `0.0` | Additive penalty for opposite-evidence overlap with the TruthSet: affirmed coordinates overlap denials, and denied coordinates overlap affirmations. `0.0` disables. |
 | `maskRate` | float | `0.15` | Within-sentence IR Bernoulli mask rate. BERT default 0.15. |
-| `trainEmbedding` | string | `"SBOW"` | Embedding update mode: `NONE`, `CBOW`, `SBOW`, `BACKPROP`, `BOTH`, `JOINT`. See table below. |
-| `embeddingScale` | float | `0.25` | JOINT-mode embedding loss weight $\lambda$: $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{model}} + \lambda \cdot \mathcal{L}_{\text{emb}}$. Ignored by other modes. |
+| `embeddingScale` | float | `0.25` | Embedding regularization scale (historical). |
 | `autoload` | bool | `true` | Load weights from `weightsPath` at construction. Stale incompatible checkpoints fail fast. |
 | `autosave` | bool | `false` | Save weights after training completes. |
 | `checkpointEveryBatches` | int | `0` | Save mid-training checkpoint every N optimizer steps. `0` disables periodic checkpoints. |
@@ -221,21 +222,6 @@ Training loop and I/O.
 | `actionRateRatio` | float in `(0,1]` | `1` | Ratio $\kappa$ of the action learning rates inside reconstruction's descent: the verb's action (`change`) uses $\kappa$ times the configured rate and the modifier's action $\kappa^2$ times it; codes keep the configured rate. See [GradientFlow](GradientFlow.md). |
 
 Which objective trains which parameters is in [GradientFlow](GradientFlow.md).
-
-#### `<trainEmbedding>` --- Embedding Update Modes
-
-During a training sentence's open pass, each enabled mode moves concept
-directions after priming and before the first forecast. Coactivation within
-a reading pulls same-order concepts together. Random inactive concepts of
-that order move toward the antipode of the active context. The step keeps
-the radius of each vector and excludes frozen rows. The symbol and percept
-forms supply no training context.
-
-| Mode | Open-pass concept embedding | Percept embeddings in the model optimizer |
-|------|-----------------------------|------------------------------------------|
-| `NONE` | Off | No |
-| `CBOW`, `SBOW` | On | No |
-| `BACKPROP`, `BOTH`, `JOINT` | On | Yes |
 
 
 ---
@@ -389,7 +375,7 @@ PartSpace has no `<codebook>` element: the percept prototypes live on the
 
 Order-zero concepts are a Sigma over a reading's basic percept rows, each a
 presence from 0 to 1, one concept for each basic percept, each reading at most
-`architecture.sigmaInputs` rows through the wiring space; above order zero a
+`architecture.sigmaInputs` admitted rows (no wiring space); above order zero a
 Pi makes symbols over concepts and a Sigma makes the concepts. At every order
 the Not between the Pi and the Sigma gives each thing's value and its
 not-value, and the Sigma's weights are held at zero or above, each order with
@@ -615,7 +601,6 @@ configuration and is set only by a runtime override.
 | `TetralemmaPolicy` block (+ per-space `tetralemmaOverride`) | `util.py` (`tetralemma_policy`) | `allowExcludedMiddle=1`, `allowContradiction=0`, `neitherThreshold=0.1` | Shared catuskoti policy under `<architecture>`; a space sets `<tetralemmaOverride enabled="true">` + its own `<TetralemmaPolicy>` to override. Legacy top-level `<TetralemmaPolicy>` still read as fallback. |
 | `hetTolerance` | `AttentionContext.install`, `SentenceField.arrive` | `1.0` | The fraction of overlapping evidence retained on both lanes of an arrival. Zero removes the shared overlap, and one preserves both lanes. |
 | `device` | `Models.py` (run entry) | unset | Runtime device (`cpu`, `gpu`, `cuda`, `mps`), used only when `BASICMODEL_DEVICE` is unset. |
-| `trainEmbeddings` | `Models.py` (BaseModel init) | unset | Architecture-level boolean read ahead of `<training><trainEmbedding>`: `true` selects `BOTH`, `false` selects `NONE`. |
 
 ### `<architecture><training>` level
 
@@ -737,7 +722,6 @@ Abridged from `data/MM_xor.xml`:
       <numEpochs>400</numEpochs>
       <learningRate>0.005</learningRate>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>JOINT</trainEmbedding>
       <embeddingScale>0.05</embeddingScale>
       <autoload>false</autoload>
     </training>
@@ -818,7 +802,6 @@ only the field operators `intersection`, `union` and `not`.
       <numEpochs>2</numEpochs>
       <batchSize>128</batchSize>
       <reconstructionScale>0.1</reconstructionScale>
-      <trainEmbedding>BACKPROP</trainEmbedding>
       <autosave>true</autosave>
       <checkpointEveryBatches>500</checkpointEveryBatches>
       <sentenceExpectation>true</sentenceExpectation>
@@ -832,7 +815,6 @@ only the field operators `intersection`, `union` and `not`.
 Key points:
 
 - `<data><dataType>embedding</dataType>` activates the embedding-based input pipeline alongside the neural model.
-- `trainEmbedding=BACKPROP` trains model layers with gradients flowing through the codebook.
 - XML config defines the architecture. `weightsPath` stores the neural model checkpoint.
 - `minFrequency` gates vocabulary admission; words below it are buffered until they exceed the threshold.
 
@@ -960,8 +942,8 @@ the next step it is a second input of the order-zero Sigma beside the row
 itself, which is then twice as wide. The same holds one order up: each concept's
 activation one step back is a column of the concept store of its own, on which
 a kind of a higher order may hold an entry. A concept brought by a row is linked to
-the row's delayed input at zero, on its value or its not-value as the wiring
-draws; learned above zero on the not-value it reads "there now and not
+the row's delayed input at zero, on its value or its not-value; learned above zero
+on the not-value it reads "there now and not
 before". For basic percepts one step is one tick of the model's clock at
 which percepts are read: a sentence's opening; a look's read is given what is
 one step back and is not kept, so the basic percepts are compared from opening
@@ -998,11 +980,6 @@ with no examples. A delivered byte enters the universal property before the
 first cut. A subsequent property split learns which child holds that byte.
 The explicit false setting restores the taught character classes used by
 older fixtures.
-
-`architecture.floatingSymbolsPerColumn` defaults to one. Each symbol reads
-one fixed column, and many concepts can select the same symbol. A larger
-configured count preserves the learned floating-owner scheme for models
-trained at that width.
 
 `architecture.ideaTransitions` (false) records the sequence links of item 1.4
 (Alec, 2026-11-27: "the idea store has a graph of transitions which is not

@@ -99,7 +99,6 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
     positions = {int(row): i for i, row in enumerate(rows)}
     values = store.values
     adjustments = store.contrary_adjustments
-    common = store.common_evidence
     definitions = {row: [] for row in positions}
     # The entries on concepts one step back (item 1.4): ``(source, index)``.
     delayed = {row: [] for row in positions}
@@ -116,8 +115,7 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
             active = [True] * len(entries)
         else:
             active = (values.detach().index_select(0, indices).ne(0) |
-                      adjustments.detach().index_select(0, indices).ne(0) |
-                      common.detach().index_select(0, indices).ne(0).any(-1)).tolist()
+                      adjustments.detach().index_select(0, indices).ne(0)).tolist()
         for (row, column, index), enabled in zip(entries, active, strict=True):
             if enabled and behind is not None and behind(column) is not None:
                 if not geometric:
@@ -187,12 +185,9 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
                             edge_active = weight.reshape_as(shift).ne(0) | shift.ne(0)
                     else:
                         w = weight.reshape_as(shift)
-                        overlap = common.index_select(0, indices).to(value).reshape(
-                            len(indices), *([1] * (pairs.ndim - 2)), 2)
-                        total = (counted_lanes(pairs, lane_coefficients(w, shift))
-                                 + (pairs * overlap).sum(-1, keepdim=True)).sum(0)
+                        total = counted_lanes(pairs, lane_coefficients(w, shift)).sum(0)
                         if geometric:
-                            edge_active = w.ne(0) | shift.ne(0) | overlap.ne(0).any(-1)
+                            edge_active = w.ne(0) | shift.ne(0)
                 if bound:
                     indices = torch.tensor([i for i, _ in bound], device=percepts[0].device)
                     presence = percepts[0].index_select(0, indices)[..., 0].to(value)

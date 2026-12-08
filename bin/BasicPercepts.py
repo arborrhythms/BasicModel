@@ -615,7 +615,7 @@ class BasicPercepts(nn.Module):
     INCREMENT = .1
     def __init__(self, native, identity_width, property_width, capacity):
         super().__init__()
-        from OrderZero import SparsePiLayer3
+        from OrderZero import SparsePositivePi
         self.capacity = int(capacity)
         if self.capacity < 1:
             raise ValueError('basicPerceptCapacity must be positive')
@@ -690,12 +690,12 @@ class BasicPercepts(nn.Module):
         self.revision = 0
         # Each basic percept is a row of the first Pi over its parts and
         # wholes; the rows are written in the order the percepts are reserved.
-        self.pi = SparsePiLayer3(self.capacity, self.capacity * self.ENTRIES_PER_ROW)
+        self.pi = SparsePositivePi(self.capacity, self.capacity * self.ENTRIES_PER_ROW)
         # The Pi of the value space, a sparse matrix of its own: row ``r`` is
         # row ``r`` of the table, and a value's row has its entries here, on
         # its part and its whole, a level of the alphabet (:meth:`value_keys`);
         # every other row is empty here, as a value's row is in the first Pi.
-        self.value_pi = SparsePiLayer3(self.capacity, 2 * self.capacity)
+        self.value_pi = SparsePositivePi(self.capacity, 2 * self.capacity)
         # A conjunction of basic percepts is a row whose members are rows.
         self.conjunctions = {}
         # A thing's row: its pixels' rows, each at its place within the

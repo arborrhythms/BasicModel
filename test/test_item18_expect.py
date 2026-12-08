@@ -12,7 +12,7 @@ pytestmark = pytest.mark.assessment_rung(1)
 #: round after round until its turns are spent (Alec, 2026-12-05: "Babies
 #: babble."); nothing but the budget and learning bounds that. A test of
 #: reading on such a model names these.
-READING = '* -done -ask -non -lift -lower_unary -sign -measure'
+READING = '* -done -ask -non -pending -lift -lower_unary -sign -measure'
 #: ``READING`` less what an untaught row of the canonical model was also seen
 #: to take round after round over one word: ``bind`` (one operand off the
 #: stack, the other an identity the situation holds) and ``swap`` (alone, or

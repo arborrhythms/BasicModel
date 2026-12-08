@@ -23,7 +23,8 @@ def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, back
     # then every list, as at the end of a wiring period, so that a concept
     # made before a later percept was admitted may read it.
     owner.admit_pending()
-    owner.order_zero_wiring.select()
+    sigma = owner.install_order_zero()
+    sigma.select_stated()
     # The readout and the order-zero Sigma's entries are fitted together by
     # Adam at a constant step (Alec, 2026-12-01: "Adam, please"), at most
     # ``steps`` steps. Its small steps keep the Sigma's weights small, so W
@@ -48,7 +49,7 @@ def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, back
         optimizer.step()
         evaluations += 1
         if evaluations % period == 0:
-            owner.order_zero_wiring.select(optimizer=optimizer)
+            sigma.select_stated(optimizer=optimizer)
     model.eval()
     owner.clear_delay()
     understood = model.understand(values)

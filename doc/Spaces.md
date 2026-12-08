@@ -219,14 +219,13 @@ the same structure follows: a Pi, whose rows are basic percepts at order
 zero, each a presence from 0 to 1, and symbols above it, each with two
 values, for and against, whose value is for less against; then the Not,
 which gives each thing's value and its not-value; then a Sigma with weights
-at zero or above, each concept reading at most `sigmaInputs` inputs, each a
-value or a not-value, chosen through the wiring space, giving the
-concepts.
+at zero or above, each concept reading at most `sigmaInputs` admitted inputs,
+each a value or a not-value, giving the concepts.
 
 | Space | Owns | Forward |
 |---|---|---|
 | PartSpace | native percept inventory, radix ids, the parts and their codes | find the sentence's forms and parts; a form's parts half = the greatest of its parts' codes |
-| ConceptualSpace | the basic percepts' Pi (`BasicPercepts`, `SparsePiLayer3`), the Not and the Sigma of order zero and its wiring (`order_zero`, `order_zero_wiring`), the Pi, Not and Sigma of each order above, and STM | read the first Pi on the rows the lookup names, read the concepts of order zero from those presences, then each order's symbols and concepts |
+| ConceptualSpace | the basic percepts' Pi (`BasicPercepts`, `SparsePositivePi`), the Not and the stated Sigma of order zero (`order_zero`), the Pi, Not and Sigma of each order above (`SymbolTable.pi`, `ConceptStore`), and STM | read the first Pi on the rows the lookup names, read the concepts of order zero from those presences, then each order's symbols and concepts |
 | WholeSpace | the table of wholes (`PrimitiveProperties`) and analysis spans | read each whole where a form's run of parts lies; a percept's wholes half = the least of its wholes' codes |
 
 The two perceptual `forward(in_sub, cs_out=None)` signatures remain.
@@ -427,7 +426,7 @@ lanes is no evidence. On the percept path:
   SIGNED in `[-1, +1]`: selection is by absolute value, so an anti-aligned
   row, a "known false" exclusion, is reachable rather than clamped away; a
   zero percept yields zero evidence (the dot-product tautology).
-- The Pi of every order (`PiLayer3`, and the first Pi `SparsePiLayer3`) operates
+- The Pi of every order (`SparsePi4` / `PiLayer3`, and the first Pi `SparsePositivePi`) operates
   on memberships in `[0,1]` through `log`/`exp`, flooring the bottom
   element with `EPS_LOG` before `log(0)` (`membership_log`); its derivative
   passes wherever a membership lies above the floor and at most one, one
@@ -817,11 +816,11 @@ the presence of row $i$ or its not-value, the presence times $-\nu$
 (`architecture.notScale`). It has no bias. An absent row's presence and
 not-value are zero, so it contributes nothing, and a concept is below zero
 only where a present row is read by its not-value, a denial, made by the
-gradient where it raises the weight of a not-value the wiring proposed.
+gradient on an admitted not-value read.
 Order zero is n:n on basic percepts: each nominated row brings one concept,
-which reads at most `sigmaInputs` rows, chosen through the wiring space
-(`OrderZeroWiring`, `order_zero_wiring`): its own row, the diagonal,
-held at one or above and starting at one, and the others at a small random start, as at every order.
+which reads at most `sigmaInputs` admitted rows (`order_zero` with
+`SelectedSigma.enable_stated()`, no wiring space): its own row, and any
+further admitted rows at their start.
 A row may be read by any number of concepts. A concept reads no
 percept's code, no place and no time, so it answers only to the rows it is
 given: the concept of `alpha` reads nothing on "beta delta", and where a
@@ -1554,11 +1553,11 @@ unsigned lanes.
 ![A concept: sigma over pi, one signed code, two evidence lanes](diagrams/concept_geometry.svg)
 
 **Owned matrices and carrier.** The conceptual inventory owns the first Pi
-(`BasicPercepts.pi`, a `SparsePiLayer3` stored as compressed rows with an
-index of columns beside them), the Sigma of order zero and its wiring
-(`order_zero`, `order_zero_wiring`), and above order zero a Pi, the Not
-and a Sigma for each order, the Pi and the Sigma stored as compressed rows
-that grow into capacity allocated beforehand. A row of any Pi exists only
+(`BasicPercepts.pi`, a `SparsePositivePi(SparsePositiveSVDLayer)` with a
+column index of member rows beside it), the stated Sigma of order zero
+(`order_zero`), and above order zero a `SparsePi4`, the Not and a
+`SparseSigma4` / `ConceptStore` for each order, stored in preallocated capacity
+and updated between sentences (`admit_pending` / `Consolidation`). A row of any Pi exists only
 when the Pi makes it or MTM nominates it on recurrence, and each row brings
 one concept to start with, so every order's Sigma is square in its rows: as
 many concepts as rows. The
@@ -1870,7 +1869,7 @@ invertible in general.
 ## One basic-percept basis
 
 `BasicPercepts` is perception's fixed-capacity table. Each row is a basic
-percept, a row of the first Pi (`SparsePiLayer3`) over its parts and wholes,
+percept, a row of the first Pi (`SparsePositivePi` on `SparsePositiveSVDLayer`) over its parts and wholes,
 its entries joined by the product; it reads for alone. A row exists only when MTM
 nominates it on recurrence (`concept_mint_count` readings, a reading being
 one sentence of one stream, so a form that stands twice in a sentence is

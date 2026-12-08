@@ -2506,34 +2506,12 @@ class BaseModel(Mereology, nn.Module):
         self.prediction_trial_ratio = float(
             TheXMLConfig.get("architecture.predictionTrialRatio"))
 
-        if "trainEmbedding" in arch and not isinstance(arch["trainEmbedding"], dict):
-            te = arch["trainEmbedding"]
-        elif "trainEmbeddings" in arch and not isinstance(arch["trainEmbeddings"], dict):
-            te = arch["trainEmbeddings"]
-        else:
-            te = _t("trainEmbedding")
-        if te is True:
-            te = "BOTH"
-        elif te is False or te is None:
-            te = "NONE"
-        self.train_embedding = te.upper()
-        self.optimize_embedding = self.train_embedding not in ("NONE", "CBOW", "SBOW")
-        # Stage 7 (doc/plans/2026-05-27-perceptstore-meta-taxonomy-
-        # reentrancy.md): radix mode reroutes ``vocabulary`` to the
-        # PerceptStore, but the orthographic-API Embedding still lives
-        # on ``subspace.what`` (constructed by ``_build_what_basis``).
-        # Resolve the Embedding via ``subspace.what`` so the back-ref
-        # wiring + optimizer hook reach the right object regardless of
-        # chunking mode.
         _emb_legacy = getattr(self.perceptualSpace.subspace, "what", None)
         if not isinstance(_emb_legacy, Embedding):
             _emb_legacy = (self.perceptualSpace.vocabulary
                            if isinstance(self.perceptualSpace.vocabulary,
                                          Embedding)
                            else None)
-        if self.optimize_embedding and _emb_legacy is not None:
-            emb_params = _emb_legacy.embedding_parameters()
-            self.perceptualSpace.params = self.perceptualSpace.params + emb_params
         self.loss.embedding_scale = float(_t("embeddingScale") or 0.1)
         self.loss.conceptual_similarity_scale = float(
             _t("conceptualSimilarityScale", 0.0) or 0.0)
@@ -2549,7 +2527,6 @@ class BaseModel(Mereology, nn.Module):
         set_clamps(str(TheXMLConfig.get('architecture.clampWeights')),
                    str(TheXMLConfig.get('architecture.clampActivations')))
         if _emb_legacy is not None:
-            _emb_legacy.optimize_embedding = self.optimize_embedding
             object.__setattr__(_emb_legacy, "_model", self)
 
         self.checkpoint_every_batches = int(os.environ.get(
@@ -2638,9 +2615,8 @@ class BaseModel(Mereology, nn.Module):
         for cs in getattr(self, 'conceptualSpaces', ()):
             oz = getattr(cs, 'order_zero', None)
             sigma = getattr(oz, 'value', None)
-            sigma_common = getattr(oz, 'common', None) if getattr(oz, 'pivotless', False) else None
             entries = getattr(getattr(cs, 'basic_percepts', None), 'entries', None)
-            for held in (sigma, sigma_common, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
+            for held in (sigma, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
                 if held is not None and id(held) in available:
                     output.add(id(held))
         # Text readout can register the percept vocabulary as a convenience
@@ -2842,9 +2818,6 @@ class BaseModel(Mereology, nn.Module):
         ``getParameters()`` (which excludes alpha-managed params).
         Dedup by tensor ``data_ptr`` so a parameter owned by multiple
         modules is only optimized once.
-
-        When ``trainEmbedding`` is NONE or AR, embedding parameters
-        are excluded from the optimizer.
         """
         if lr is None:
             lr = float(self.cfg["architecture"]["training"]["learningRate"])
@@ -2901,10 +2874,10 @@ class BaseModel(Mereology, nn.Module):
                 embedding_ptrs.add(p.data_ptr())
                 if sparse_grad:
                     sparse_ptrs.add(p.data_ptr())
-        # Exclude embedding params entirely when trainEmbedding is NONE / AR
-        if not getattr(self, 'optimize_embedding', False):
+        # Embeddings are not trained in a standalone pass (item 1.35).
+        if embedding_ptrs:
             params = [p for p in params if p.data_ptr() not in embedding_ptrs]
-            sparse_ptrs.clear()
+            sparse_ptrs -= embedding_ptrs
 
         # The shared aligned ConceptualSpace dictionary has a stronger memory
         # contract than an ordinary sparse embedding. Stock SparseAdam still
@@ -8972,9 +8945,6 @@ class BasicModel(BaseModel):
                 _oz.entry_pairs()
                 _oz._compact_layout(device)
                 _space._oz_keyed_rows(device)
-            wiring = getattr(_space, 'order_zero_wiring', None)
-            if wiring is not None:
-                wiring._compiled_stated = wiring._stated()
             _alloc = getattr(_space, '_concept_allocator', None)
             if _alloc is not None and hasattr(_space, 'nVectors'):
                 from FieldProjection import seated_names
@@ -9149,11 +9119,6 @@ class BasicModel(BaseModel):
                             self.__dict__.pop('_deferred_native_commits', None)
                             self.__dict__.pop('_deferred_growth_commits', None)
                             self.__dict__.pop('_deferred_meter_requires', None)
-                            if _compiling_exec:
-                                for space in self.conceptualSpaces:
-                                    wiring = getattr(space, 'order_zero_wiring', None)
-                                    if wiring is not None:
-                                        wiring.__dict__.pop('_compiled_stated', None)
                             self._compiled_ref_banks = None
                             self._compiled_ref_types_host = None
                             self._forward_host_prepared = False
@@ -10831,32 +10796,6 @@ class BasicModel(BaseModel):
                 if replay is not None:
                     errors.add('expectation.ltm_transitions', replay,
                                weight=self.symbol_field_loss_weight, category='expectation')
-
-    def _wiring_loss(self, errors):
-        """The wiring space's loss of order zero
-        (:meth:`Layers.OrderZeroWiring.wiring_loss`) and of each concept
-        store (:meth:`Layers.ConceptStore.wiring_loss`): skip-gram with negative
-        sampling over the symbols and concepts read together since the last
-        loss and the stated pairs. It moves only the wiring's positions,
-        which the reconstruction's objective owns."""
-        seen = set()
-        for k, cs in enumerate(getattr(self, 'conceptualSpaces', ())):
-            wiring = cs.__dict__.get('_modules', {}).get('order_zero_wiring')
-            if wiring is not None and id(wiring) not in seen:
-                seen.add(id(wiring))
-                loss = wiring.wiring_loss()
-                if loss is not None:
-                    errors.add(f"wiring_order_zero.{k}", loss, weight=1., space="ConceptualSpace",
-                               category="reg", objective="reconstruction")
-            alloc = getattr(cs, '_concept_allocator', None)
-            store = None if alloc is None else alloc._layers.get(0)
-            if store is None or id(store) in seen:
-                continue
-            seen.add(id(store))
-            loss = store.wiring_loss()
-            if loss is not None:
-                errors.add(f"wiring.{k}", loss, weight=1., space="ConceptualSpace",
-                           category="reg", objective="reconstruction")
 
     def _primary_loss(self, loss_out, loss_in=None, sbow=None):
         """Compose the established task and reconstruction objective."""
@@ -14620,6 +14559,8 @@ class BasicModel(BaseModel):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
+            raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         key = prefix + 'when_time'
         if getattr(self, 'when_time', None) is not None:
             self.conceptualSpace.stm.model_state.last_where = None
@@ -15799,7 +15740,6 @@ class BasicModel(BaseModel):
             if train and self.basic_full_l1 and not self._single_sentence_steps:
                 self._first_pi_l1(self.errors)
             if train and not self._single_sentence_steps:
-                self._wiring_loss(self.errors)
                 self._transition_loss(self.errors)
             if lossRev is not None:
                 if gradient_objectives is not None:
@@ -22858,7 +22798,6 @@ class BasicModel(BaseModel):
                     from ObjectiveOwnership import registry_costs
                     if self.basic_full_l1:
                         self._first_pi_l1(close_errors)
-                    self._wiring_loss(close_errors)
                     self._transition_loss(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs

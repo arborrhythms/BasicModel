@@ -149,14 +149,14 @@ def test_the_symbols_pi_is_a_sparse_ldu_with_a_way_back():
     """Step 2 of the eighth pass: the symbols' Pi on the sparse LDU, in the
     log domain under PiLayer2's law. On drawn symbols (each a row's, its
     concept the principal, covering others besides at one) the way up is
-    the product of the members' memberships on each lane, as SparsePiLayer3
+    the product of the members' memberships on each lane, as SparsePositivePi
     reads it; a member absent reads the symbol at nothing; and the way back
     returns each principal, exactly."""
-    from OrderZero import SparsePiLayer3
+    from OrderZero import SparsePositivePi
     from Symbols import SymbolTable
     g = _start()
     C, N = 12, 10
-    table, old = SymbolTable(C), SparsePiLayer3(N, 8 * N)
+    table, old = SymbolTable(C), SparsePositivePi(N, 8 * N)
     for concept in range(C):
         table.principal(concept, concept)
     for symbol in range(N):
