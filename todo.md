@@ -110,6 +110,23 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     lesson model, one word's concept reads up near 1e-4 where the others read near 1e-2 and
     the way back lights no percept; reading the word again does not change it. The parthood
     fixture leaves such a word out. Cause not traced.
+  - **Found at the merge of `item1-3` (2026-12-07).** Failing on the branch's own tip and
+    unchanged by the merge: `test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay`
+    (2) and `test_item18_perceptual_scalar.py` (2, also on the flaky list). Item 1.3's.
+    `test_item20_round7_episodes.py::test_content_query_retains_entries_in_requesting_stm_and_preserves_perception`
+    passes on item 1.3's tip and on `main` up to `c5ee97f51a`, and fails from `63e811aa40`,
+    the merge that brought item 1.35's `d1a55f7ac0` into `main` (the query finds no frames).
+    Item 1.35's. `bin/util.py` reads a `personality` element of old model files and
+    `data/model.xsd` keeps it "Read-only compatibility with historical model files": a legacy
+    reader, against the standing rule; item 1.3's to remove or defend.
+  - **Failing on `main` and not catalogued until the fixture pass of 2026-12-07** (one each
+    unless said): `test_identification_evidence.py` (a difference near 1e-8),
+    `test_output_percept_pyramid.py::test_emitted_percepts`, `test_sentence_compose.py[False]`,
+    `test_item13_pending_utterance.py`, `test_operators_final.py`, `test_operators_final_b.py`.
+    `test_item18_trust.py` shows 8 failures and 1 error and `test_item6_2_thinking.py` 5,
+    more than recorded above. Seen to fail once and pass alone: `test_runtime_split_ingestion.py`,
+    `test_item16_alphabet.py`, `test_relation_closing.py`, `test_retire_mode.py`,
+    `test_item14_unmuxed_read.py`.
   - **No operation of the complete grammar reads the recorded taxonomy.** `isPart` followed
     recorded Part edges over several hops and filled an open role; `part` compares the two
     codes (shared size over the size of the first). Fourteen tests of chains, dead ends,
