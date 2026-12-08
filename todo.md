@@ -86,6 +86,23 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     where None is expected): `test_embedded_event_takes_its_sentences_authority` (2),
     `test_staged_action_outcome_survives_restore_and_expires_with_its_participant`. Cause
     not traced.
+  - **Parthood with and without `imagine`, measured in a reduced harness**
+    (`test/test_item14_parthood_imagine.py`, 2026-12-07; Alec: "Can the network figure that
+    out even without that, if we asked it to output a true or false? Could it figure it out
+    afterward?"). The answer is a small readout the test defines, trained on the true/false
+    loss only, over production `Looks._imagine` fields; the model's weights are frozen and no
+    sentence loop is trained. Forty runs an arm, held-out pairs, chance .5: without `imagine`
+    (a learned code per concept) .79, and .64 on concepts never asked about; the imagined
+    fields alone .96 to .99 on both; given `imagine` after training without it, .79 to .82 in
+    600 steps. In this small model each word's concept goes back to its own one row, so
+    `imagine` adds no information a direct read of the entry's percepts would lack. Missing
+    for the end-to-end version: an answer read from the attended buffer inside the loop; two
+    imagined fields side by side or their intersection lit (`imagine` overwrites the
+    buffer); entries whose way back fans out.
+  - **A nominated word sometimes imagines to nothing.** In about one build in four of the
+    lesson model, one word's concept reads up near 1e-4 where the others read near 1e-2 and
+    the way back lights no percept; reading the word again does not change it. The parthood
+    fixture leaves such a word out. Cause not traced.
   - **No operation of the complete grammar reads the recorded taxonomy.** `isPart` followed
     recorded Part edges over several hops and filled an open role; `part` compares the two
     codes (shared size over the size of the first). Fourteen tests of chains, dead ends,
