@@ -207,7 +207,7 @@ def _identified_pixels(model, field, place, levels):
         live = previous[1].ne(0).any((1, 2)).nonzero().flatten().tolist()
         extra = sorted(set(live).difference(rows))
     inputs_now = [*rows, *extra]
-    projection = prepare_prime(owner, owner.nVectors, B, target.device) if field.primed is not None else None
+    projection = prepare_prime(owner, target.device) if field.primed is not None else None
     for level in levels.unique():
         with torch.no_grad():
             bank = basic.value_bank(level.expand(shape), addresses, registry=model.where_registry,

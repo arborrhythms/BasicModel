@@ -21,6 +21,20 @@ from BasicPercepts import reading_scope
 from RequestRead import at_rows, spread_once
 
 
+def _buffer_concepts(owner, buffer, rows, current, *, include_delay):
+    """Read the held basic percepts through Sigma without publishing another look."""
+    count = len(owner.basic_percepts.index)
+    ids = torch.where(buffer.percepts >= 0, buffer.percepts, count)
+    present = current.new_zeros(len(ids), count + 1).scatter_reduce(
+        1, ids.long(), buffer.activity.to(current), 'amax')[:, :count].T
+    lanes = torch.stack((present, torch.zeros_like(present)), -1).unsqueeze(2)
+    inputs = torch.arange(count, device=rows.device)
+    basic_rows = rows[:owner.order_zero.nOutput]
+    if include_delay:
+        return owner._read_percept_lanes(lanes, inputs, basic_rows, publish=False, keep=False)
+    return owner.order_zero_field(lanes, inputs, basic_rows)
+
+
 def bound_content(owner, percepts, previous=None, field_caps=None):
     """Read the conceptual field from the percepts at this look's inventory rows."""
     rows, active = owner._active_order_zero_rows(percepts)
@@ -785,14 +799,8 @@ class Looks:
             named = located[..., None] * evidence
             field = torch.where(located.any(0)[None, :, None], named, matched).unsqueeze(2)
         elif name == 'conceptualize':
-            count = len(owner.basic_percepts.index)
-            ids = torch.where(buffer.percepts >= 0, buffer.percepts, count)
-            present = current.new_zeros(len(ids), count + 1).scatter_reduce(
-                1, ids.long(), buffer.activity.to(current), 'amax')[:, :count].T
-            lanes = torch.stack((present, torch.zeros_like(present)), -1).unsqueeze(2)
-            width = owner.order_zero.nOutput
-            zero = owner._read_percept_lanes(lanes, torch.arange(count, device=rows.device), rows[:width],
-                                            publish=False, keep=False)
+            zero = _buffer_concepts(owner, buffer, rows, current, include_delay=True)
+            width = zero.shape[0]
             field = torch.cat((zero, torch.zeros_like(field[width:])))
         elif name == 'visualize':
             percepts = range(len(owner.basic_percepts.index))
@@ -803,6 +811,12 @@ class Looks:
                 activity=torch.where(selected[:, None], strength.to(buffer.activity), buffer.activity))
         else:
             previous = current.transpose(0, 1) if name == 'cognize' else None
+            if name == 'cognize' and buffer is not None:
+                # Principal pass-through symbols share their concept row addresses.
+                # Keep their entering values for temporal edges throughout this pump.
+                sensory = _buffer_concepts(owner, buffer, rows, current, include_delay=False)
+                width = sensory.shape[0]
+                field = torch.cat((torch.maximum(field[:width], sensory), field[width:]))
             if name in ('wholes', 'cognize'):
                 for order in range(1, len(owner._order_caps())):
                     start, end = owner.order_slice(order)
@@ -1864,7 +1878,7 @@ class Looks:
     def _opening_primed(self, model, owner, B, held):
         """This sentence's look zero, ``(observed, trace)``, each ``[B, V,
         2]``: the field kept at the opening, and what the opening's cycle
-        leaves from the trace the last sentence left: the open look's cycle,
+        leaves from the current observation alone: the open look's cycle,
         attention fully open (:meth:`_trace`). Every path of the sentence starts from it, so
         a path's looks read nothing another path wrote; it is made once, by
         the first path."""
@@ -1873,9 +1887,8 @@ class Looks:
         else:
             owner._make_delay('concept', held.shape[1], B, held.device)
             observed = owner._concept_delay_opening.transpose(0, 1).clamp(0., 1.).clone()
-            carried = owner._concept_trace.transpose(0, 1).clone()
             # The open look's cycle: attention fully open, nothing masked.
-            self.opening_primed = (observed, Looks._trace(model, owner, observed, carried, None, None, open=True))
+            self.opening_primed = (observed, Looks._trace(model, owner, observed, None, None, None, open=True))
             # What the opening had one step back: the opening before it.
             self.opening_before = owner._concept_delay_previous.transpose(0, 1).clone()
         return self.opening_primed

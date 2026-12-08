@@ -189,6 +189,25 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       candidates .. ? all words should be learned, not artificailly introduced by logic
       inside the model. Please check the model for instances of "intrusive model logic" that
       interferes with a tabula rasa and Universal Grammar approach."
+  - **The audit Alec asked for** ("Please check the model for instances of "intrusive model
+    logic" that interferes with a tabula rasa and Universal Grammar approach", 2026-12-08):
+    [doc/plans/2026-12-08-intrusive-logic-audit.md](doc/plans/2026-12-08-intrusive-logic-audit.md),
+    read against `3bcf307f35`, nothing changed and no test run; reachability judged from
+    callers, not traced from `forward`. Its strongest findings, all in the default model:
+    words and order-zero concepts are admitted by a count (`conceptMintCount`,
+    `Places.nominate`, `Interpret._install_word`); parts of speech are created by code, a
+    class for each argument slot of each operator before any input (`PartsOfSpeech.py`),
+    and a class must sit one order above its member (`ConceptHierarchy.py`); interpretation
+    is forced, so `symbolize` and `interpret` are never offered to the chooser
+    (`Interpret.py`, `mandatory`); a `not` belief is written when omission passes .5
+    (`ThoughtClosing.py`); text is forced to ASCII and cut by letter class; the grammar's
+    anchors map spellings to operators; an answer is reordered NP2, NP1, VP
+    (`ThoughtAnswer.py`); the retired `change` still classifies stored relations
+    (`Spaces._concept_source_order`). It lists ten to remove first with what each breaks,
+    and what it judged not intrusive. **For Alec, from it:** are classes still raised by a
+    count (`raiseCount`, Orders §10) or learned; is FragmentRead's target, made from the
+    model's own path, supervision from inside; should `done` be closed at birth
+    (`rulesAvailable="* -done"`); should `allowContradiction=0` stay the default.
   - **Found in the motor answer once tests supplied `act`** (none traced). Against "Felix."
     the right answer costs .88, "Fylix." .38 and silence 0 (`answer_charge` scores only the
     wanted text's extent), which is against Alec's "a slight penalty for act() ... small
@@ -1087,6 +1106,48 @@ Standing rules:
    (`0584c3e56c`, 2026-11-29) is already contained in `item1-4-single-stage`; nothing of item
    1.3 was built or changed in the item 1.4 work of 2026-12-05 and 2026-12-06. Item 1.3 tests
    its own integration.
+   **Item 1.3 handoff.** The [ModelLoop contract](doc/ModelLoop.md#one-open-attention-round)
+   is the specification for this work. The philosophical motivation is beginner’s mind:
+   an intention can direct a look, and what is found can count against the expectation
+   that prompted it. Holding the request fixed makes that distinction testable.
+   - [x] Opening conceptual priming uses present evidence on both lanes. Flipping either
+     delayed lane at a learned edge leaves the spread identical, including the prepared graph.
+     The opening trace starts from this observation. See [opening tests](test/test_open_look.py).
+   - [x] A focussed `cognize()` pump reads held percepts and activity at the principal
+     pass-through symbol seats. Its temporal edges use the entering state for the whole pump.
+     The [two-pump test](test/test_item14_tree_operators.py) fixes the sensory buffer, varies
+     the symbol activation and checks the delayed response and the unselected stream.
+   - [ ] **Complete the open look.** Remove remaining delay reads from percept encoding,
+     concept selection/composition and perceptual reconstruction on the opening path.
+     Hold weights, input and request fixed, vary the delay and compare selected occurrences,
+     both evidence lanes and reconstructed percepts end to end. Preserve the delay for thought.
+   - [ ] **Reconcile the state carried between rounds.** Audit the remaining concept-coordinate
+     delay buffers against the percept-and-symbol contract. Check reconstruction for both
+     principal pass-throughs and symbols covering multiple concepts; verify sequence recall
+     and checkpoint restoration after any change to storage.
+   - [ ] **Teach verbs online in both directions.** Use the single adjacent observed pair,
+     scoring the forward map against the later operand and its tied inverse against the
+     earlier operand. Test both with held-out transitions. No missing-middle task is required.
+   - [ ] **Integrate semantic rehearsal with item 1.35’s consolidation pass.** During sleep
+     (offline on CPU), train verbs on explicit recorded material. Verify that encoding trust
+     survives the LTM write, repeated replay adds no trust, and an inferred endpoint cannot
+     supply an observed target. Exercise a sleep run spanning several sentence boundaries.
+   - [ ] **Finish STM operator composition.** Test arbitrary nested preorder beyond the
+     covered lamp and field reductions, including a reduced NP without its STM operand
+     address, independently learned transitive syntax, and bindings of a composed point
+     whose extension reaches several concepts.
+   - [ ] **Complete the operator definitions with Alec.** Resolve the cut criteria for
+     `boundary` and `uniform` and the four identity placeholders in ModelLoop. Cognitive
+     requests to PS for finer analysis or larger chunks are a future experiment.
+   - [ ] **Verify ordinary parthood answers.** The [three-way comparison](test/test_item14_parthood_imagine.py)
+     with `imagine` withheld, present from the start, or introduced later uses a trained test
+     readout. Check held-out answers through the ordinary chooser and `act()`.
+   - [ ] **Finish sequence integration.** Exercise long recursive sequences through offline
+     replay; test the shared suffix P→B→A→C versus Q→B→A→D, including suppression of the
+     distinguishing concept if recall succeeds. Verify replay-based admission before retiring
+     statement-time effects. See the [sequence contract](doc/plans/2026-12-01-item1-3-sequence-learning.md).
+   Teacher and Assessment have their separate testing-round checkpoint. The older entries
+   below give the experimental details and ownership of the shared matrices.
    **Owed, and staying with item 1.3 (Alec, 2026-12-07: "they stay with item 1.3"): every
    operator of [ModelLoop](doc/ModelLoop.md) built, each with a test (Alec,
    2026-12-07: "Please make sure visualize is built, along with all other operators, and that

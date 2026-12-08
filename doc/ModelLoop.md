@@ -13,12 +13,11 @@ The model registers what occurred and where and when it occurred. In text, the e
 Percepts activate candidate concepts with independent amounts of evidence for and against each one. At the *cats* occurrence, both *cat* and *cats* can have positive evidence, and either can also have negative evidence.
   - **Symbolic Space**
 Learned signs and their ties to concepts make possible symbolic readings available. A word occurrence can therefore participate in grammar while retaining the location and form by which it was recognized.
-- **Expectation**
-For attention, `reverse()` projects the current concept activations back onto the percepts available to the look (up to `attendedPercepts`, currently 256 by default). The expected percept activity at the requested place and time can be compared with what arrives there.
-- **Priming**
-Activation spreads once through learned conceptual links, including links from the preceding step. A related concept can consequently become more available at one location before the model directs its next look there.
-- **Top-down Reconstruction**
-The model works back from its current reading toward the percepts that would account for it. Where several readings fit, their reconstructions can point attention toward the part of the input that distinguishes them.
+- **Present-evidence reconstruction**
+The opening `attend()` reads the available percepts at the requested `.where` and `.when`. Propagate both evidence lanes through the learned weights using only the current observation (`z⁰`). For reconstruction, `reverse()` projects the concepts supported by this look back onto its percepts. When reconstructing missing content, withhold that content from the forward pass and use it only to score the reconstruction.
+- **Unit-delay constraint**
+The unit-delay state (`z⁻¹`) has zero influence on this pass, including percept selection, gain, and conceptual or symbolic priming. With the current input, request, and weights fixed, changing only the delay must leave the selected percepts, both evidence lanes, and the reconstruction unchanged. Differences between current readings may guide a subsequent focussed look.
+The [opening priming test](../test/test_open_look.py) varies both lanes on a learned delayed edge while holding the present evidence fixed. It checks the conceptual spread in both its direct and prepared forms. The full opening contract also covers the percept read, concept selection, and perceptual inverse.
 
 ## Multiple Focussed Attention Rounds
 
@@ -69,7 +68,7 @@ The [utterance test](../test/test_item13_pending_utterance.py) teaches the gramm
 Use the [glossary’s definitions of concept and symbol](Glossary.md#what-the-layers-make), [paired evidence](Glossary.md#evidence-and-logic), and [STM and unit delay](Glossary.md#memory). A leaf presents an M0 or its CS reference. An M1 supplies ordered links. Visit the operator first and traverse its children in application order. Keep the original grammatical roles when the conditioning child is stored on the right.
 
 * **Apply.** Present one reference in the current operator’s scope. Keep a pending operand and a return point while visiting a child subtree. On return, use the child’s completed value. A same-step reduction consumes both operands before its parent can use the result.
-* **Cognize.** Pump CS and SS once using the held input, STM focus and recurrent state. Commit the selected units or resulting forecast before releasing the cue. PS runs on the opening input and on attention requests.
+* **Cognize.** Percepts and symbols carry activity between rounds. The pump forms the concepts for this round from the held percepts and the entering symbol activity. A principal pass-through uses the same row for its symbol and concept. STM supplies focus through the reference presented by `think()`. Commit the resulting activity before releasing the cue. PS runs on the opening input and on attention requests.
 * **Boundaries.** Compose and generate provide directional faces. A thought effect runs when selected on completed content. Percept reads, reference writes, motor actions and stream termination keep their own effects. Counting children alone cannot determine elapsed mental steps.
 
 For `union(A,B)`, visit union and apply A and B in order within one mental step. For `brighten(union(A,B))`, first complete the in-place operand reduction for admission into STM. On the execution traversal, present brighten, cognize, present the completed operand, cognize. The predictor reads the completed field through the two child references. It carries both evidence lanes at each represented seat. A separate weighted centroid supplies the geometric context for each order. Preserve both child references for reconstruction. Releasing the verb cue leaves the motor queue intact.
@@ -127,7 +126,7 @@ These operations control what the model attends to, keeps in STM, takes from STM
   Alec, 2026-12-07: "1. `attend` makes a look and fills the percept buffer with the unit it took. 2. `enqueue` does percept buffer → STM 3. dequeue does STM → output buffer 4. So I think push, pop, drop, retain might all be unnecessary." The loop holds no `retain`, `drop`, `push` or `pop`, and no motor queue apart from STM. The ruling of 2026-12-08 above replaces the third step: `dequeue` is the drop, and `act` takes the entry from STM to the motor field itself, so there is no output buffer between `dequeue` and `act`.
   - **`done`** — End the focussed rounds for this input. The response consists of what the model has emitted and can be empty.
   - **`query`** — Use the held cue’s `.where` and `.when` to search across subjective space. Every retained episode is eligible regardless of age. The work budget limits the records read back. The result keeps the question that was searched, including when it remains unanswered.
-  - **`cognize`** — Do a round of bottom-up and top-down processing with the current state (vertical, synchronic). One call runs both Π and Σ across the available orders in the current look.
+  - **`cognize`** — Advance CS and SS by one round with the held percepts and recurrent symbol activity, including any STM focus presented by `think()`. A concept’s principal pass-through symbol carries its two lanes at the same row address. Recreate the conceptual field from those seats and the held percepts through Σ, then project up and back down. Temporal inputs read the entering seats throughout the pump. A second pump can use what the first produced. The attended buffer keeps its percepts, activities and unit throughout. [Held-input and unit-delay test](../test/test_item14_tree_operators.py)
 #### Relations on individual Sigmas and Pis
   - **`conceptualize` and `visualize`** — Follow Σ forward from perceptual parts to a conceptual whole, or in reverse from the whole to its perceptual parts.
   - **`symbolize` and `interpret`** — Follow Π forward from a concept to its symbol, or in reverse from a symbol to the concepts it holds.
@@ -174,6 +173,12 @@ These operations work on the meaning and grammatical structure of the material t
   - **`compound`** — A compound corresponds to the fragment of a sentence that occurs at some derivation of the grammar (i.e. it may comprise multiple words).
   - **`surface`** — Attach a surface transformation to a word (tense, aspect) with the rest of the sentence as context.
   - **`marker`** — Apply a learned grammatical marking to one operand. The choice among the marker’s learned effects depends on the operand (it may be punctuation or verbal syntactic sugar).
+
+## Online verb learning and sleep
+
+Once open attention has admitted the current observation, the adjacent observed states at `z⁻¹` and `z⁰` supply one verb lesson in both directions. Apply the verb forward to the earlier operand and score against the later one. Apply its tied inverse to the observed later operand and score against the earlier one.
+
+*Sleep* is the offline phase on CPU and includes memory consolidation. Its scheduling is independent of sentence boundaries and may span many sentences between runs. During sleep, train verbs on explicit material: for example, a recorded transition identifying the verb and both operand states supports the same forward and inverse lessons. An LTM intension supports training only on the semantic content it encodes, up to its recorded trust. If an endpoint is absent, an inferred endpoint cannot serve as an observed training target. Repeated replay adds no evidential trust to the entry.
 
 ### Future Work
   - **Cognitive feedback to PS.** The present PS grammar provides synthesis and analysis faces. The proposed feedback lets cognition request a finer look at the properties of this occurrence (`analyze`) or chunk its parts into a larger percept (`synthesize`). Conflict on both lanes and repeated absence on both lanes are candidate inputs to the learned request. Evaluate on held-out readings at matched accuracy, counting PS work, extra looks and elapsed time.
