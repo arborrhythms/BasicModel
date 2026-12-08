@@ -1176,3 +1176,45 @@ def test_the_denials_are_exactly_the_not_values_read():
     assert found == expected
     assert (1, 1, 4, pytest.approx(.75)) in found and (2, 3, 7, pytest.approx(.5)) in found
     assert all(weight > 0 for *_, weight in found)
+
+
+def test_selected_sigma_back_presence_and_lanes_finite_grad_at_tiny_weight():
+    """Sub-floor squared norms in SelectedSigma.back_presence/back_lanes and Sigma4.back_sums keep finite outputs and grads."""
+    from Sigma4 import Sigma4
+
+    sigma = SelectedSigma(4, 4, 2, nonlinear=True)
+    sigma.enable_stated()
+    sigma.state_input(0, 0, None, own=True)
+    place = int((sigma.table[0] >= 0).nonzero()[0].item())
+
+    # Normal weight parity: exact 1/w pseudoinverse on back_presence and back_lanes.
+    with torch.no_grad():
+        sigma.value[place] = 0.5
+    sums = torch.zeros(4, 1, 2)
+    sums[0, 0, 0] = 0.25
+    torch.testing.assert_close(sigma.back_presence(sums, [0]).reshape(-1), torch.tensor([0.5]))
+    cols, vals = sigma.back_lanes(sums[:1], torch.tensor([0]))
+    assert cols.tolist() == [0]
+    torch.testing.assert_close(vals[0, 0], torch.tensor([0.5, 0.0]))
+
+    # Tiny/zero weights must never produce NaN/Inf gradients during back_presence, back_lanes, or Sigma4.back_sums.
+    for tiny in (1e-10, 1e-12, 1e-20, 0.0):
+        sigma.value.grad = None
+        with torch.no_grad():
+            sigma.value[place] = tiny
+        out_p = sigma.back_presence(sums, [0])
+        out_p.sum().backward()
+        assert torch.isfinite(out_p).all() and torch.isfinite(sigma.value.grad).all()
+
+        sigma.value.grad = None
+        _, out_l = sigma.back_lanes(sums[:1], torch.tensor([0]))
+        out_l.sum().backward()
+        assert torch.isfinite(out_l).all() and torch.isfinite(sigma.value.grad).all()
+
+        sig4 = Sigma4(2, 2)
+        with torch.no_grad():
+            sig4.weight.zero_()
+            sig4.weight[0, 0, 0, 0] = tiny
+        out_4 = sig4.back_sums(torch.ones(1, 2, 2))
+        out_4.sum().backward()
+        assert torch.isfinite(out_4).all() and torch.isfinite(sig4.weight.grad).all()
