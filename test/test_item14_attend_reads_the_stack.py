@@ -216,6 +216,9 @@ def test_c_at_its_start_the_request_is_as_without_the_stack(tmp_path, monkeypatc
     from test_item17_looks import nominated_lesson
     from test_item18_expect import read
     model = nominated_lesson(tmp_path, monkeypatch)
+    # The looks are chosen among the legal operators: with learned legality
+    # (item 1.2, on by default) the untaught chooser takes no look.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         reader = model.request_read
         reads, *_ = recorded(model, monkeypatch)

@@ -135,11 +135,12 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         narrowing=draw['narrowing']
         # One departure across the walks; later departures reuse the
         # already completed reading and its compose prefix. The loop of
-        # looks folded the candidate walk into attention, and a word's
-        # interpretation is a round of the compose walk with its own
-        # record, so it stands where the candidate round stood.
+        # looks folded the candidate walk into attention, and the loop's
+        # choice at a round is a round of the compose walk with its own
+        # record (``close_round``; the look's inner interpret and its
+        # record were removed in 34cc7be4af).
         rounds = torch.stack([draw[name + '_round'] for name in
-            ('attention', 'compose', 'interpret', 'bind', 'thought', 'output')], -1)
+            ('attention', 'compose', 'close', 'bind', 'thought', 'output')], -1)
         assert rounds.ge(0).sum(-1).eq(draw['walk'].ge(0).long()).all()
         composed = draw['compose_round'] >= 0
         changed_compose=(observed[0][1] != observed[1][1]).any(-1)

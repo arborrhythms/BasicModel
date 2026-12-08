@@ -43,9 +43,12 @@ _REQUIRED_OPS = {
     "part", "whole", "ask",
     "not", "non",
     "intersection", "union", "add", "subtract", "multiply", "divide",
-    "change", "verb", "modifier", "lift",
-    "preposition", "surface", "swap", "lower_unary",
+    "lift", "surface", "swap", "lower_unary",
 }
+
+# Retired from complete.grammar (commit 28e060c45e); a reading composes
+# their work as pending applications, so no face of theirs may remain.
+_RETIRED_COMPOSE_OPS = {"change", "verb", "modifier", "preposition"}
 
 
 def _load():
@@ -146,6 +149,7 @@ def test_operator_coverage():
     methods = {r.method_name for r in g.rules if r.method_name}
     missing = _REQUIRED_OPS - methods
     assert not missing, f"{_GRAMMAR_NAME} missing ops: {missing}"
+    assert not (methods & _RETIRED_COMPOSE_OPS), methods & _RETIRED_COMPOSE_OPS
 
 
 def test_forward_reverse_pairing():

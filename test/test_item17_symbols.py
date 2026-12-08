@@ -73,6 +73,13 @@ def _read_lesson_at_start(sentences, cut=None):
         from taught_cut import install
         install(model, cut)
     model._tensor_peer_while_eager = True
+    # The lesson's words go on the tree: the loop forces no enqueue
+    # (572b84e38b), so the reading supplies it, chosen among the legal
+    # operators (learned legality, item 1.2, would let the untaught chooser
+    # close a sentence unread).
+    from reading_fixtures import push_where_offered
+    patch.setattr(model.languageSpace, 'learned_legality', False)
+    push_where_offered(model, patch)
     optimizer = model.getOptimizer(lr=0.)
     curriculum = json.loads(Path('data/corpus-lessons.json').read_text())
     texts, targets = stage_documents(TheData, curriculum['stages'][0])
@@ -333,6 +340,11 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
     from nomination_fixtures import readings_before_nomination
     from PrependedSymbols import word_view
     model = lesson(tmp_path, monkeypatch)
+    # The words go on the tree (the loop forces no enqueue, 572b84e38b), chosen
+    # among the legal operators (learned legality, item 1.2, off here).
+    from reading_fixtures import push_where_offered
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    push_where_offered(model, monkeypatch)
     try:
         examples = ('alpha gamma', 'beta delta')
         concepts = []

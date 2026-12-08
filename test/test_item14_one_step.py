@@ -31,6 +31,9 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
     no look, and its turn takes no word."""
     from test_item18_expect import READING, lesson, read
     model = lesson(tmp_path, monkeypatch, READING)
+    # These rounds choose among the legal operators (the menu this test
+    # reads): learned legality (item 1.2, on by default) is off here.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         assert not bool(model.languageSpace.runs('done'))
         paths = rounds(monkeypatch)
@@ -93,6 +96,9 @@ def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path,
     import SentenceCredit
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
+    # These rounds choose among the legal operators (the menu this test
+    # reads): learned legality (item 1.2, on by default) is off here.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         model.languageSpace.make_available('done')
         assert bool(model.languageSpace.runs('done'))

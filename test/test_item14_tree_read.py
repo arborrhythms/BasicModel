@@ -30,6 +30,31 @@ def built(tmp_path_factory):
     patch.undo()
 
 
+@pytest.fixture(scope='module')
+def clause_built(tmp_path_factory):
+    """The looks' model with a local grammar declaring the clause rules
+    retired from the complete grammar (commit 28e060c45e): ``change``,
+    ``verb`` and ``modifier``, compose and generate faces, verbatim."""
+    import re
+    from pathlib import Path
+    from _pytest.monkeypatch import MonkeyPatch
+    from test_item17_places import model_for
+    text = (Path(__file__).resolve().parents[1] / 'data' / 'complete.grammar').read_text()
+    declared = 0
+    for name in ('change', 'verb', 'modifier'):
+        text, n = re.subn(r'<!-- Retired: (<rule[^>]*>[^<]*\b%s\.(?:forward|reverse)\([^<]*</rule>) -->' % name,
+                          r'\1', text)
+        declared += n
+    assert declared == 6
+    path = tmp_path_factory.mktemp('clause') / 'clause.grammar'
+    path.write_text(text)
+    patch = MonkeyPatch()
+    model = model_for(path.parent, patch, grammar=path)
+    yield model
+    model.End()
+    patch.undo()
+
+
 def grown(language, seed=7, rows=2, rules=True):
     """Three words, and with ``rules`` a binary rule over the last two and a
     unary rule over it."""
@@ -202,8 +227,10 @@ def test_the_loops_round_gives_the_chooser_the_tree(built, monkeypatch):
     assert seen
 
 
-def test_clause_reads_modified_verb_then_object_then_subject(built):
-    language = built.languageSpace
+def test_clause_reads_modified_verb_then_object_then_subject(clause_built):
+    # The conditioning order is the retired clause rules' own behaviour;
+    # this test declares them.
+    language = clause_built.languageSpace
     ops = language.language_layer.operation_layer
     layers = {r.method_name: a.gl for r, a in zip(language._compose_binary_rules, ops.ops)}
     tree = C.empty(1, 8, ops.d_model, nodes=32)

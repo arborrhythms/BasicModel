@@ -399,6 +399,12 @@ def test_43_kept_sentence_field_retains_its_occurrence_reference(tmp_path, monke
     try:
         admit(model, 'alpha')
         force_absolute_reading(model)
+        # The forced scores are a supplied reading: the look in source order
+        # and the legal menu (learned legality, item 1.2, would let the
+        # forced chooser take an illegal operator and never close).
+        from reading_fixtures import SourceOrder
+        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+        monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
         # The model is taught its word before it is tested (16 readings in
         # training); the lesson's episodes are forgotten, its weights kept.
         present(model, ['alpha'] * 16, model.getOptimizer(lr=1e-3))

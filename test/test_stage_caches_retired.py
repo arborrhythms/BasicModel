@@ -111,6 +111,15 @@ class TestReverseRoundtripStillCompletes(unittest.TestCase):
     def test_terminal_stm_snapshot_available_after_forward(self):
         """The close dissolves STM; its completed understanding owns reversal."""
         model = _make_plain_model()
+        # The model's loop forces no enqueue (item 1.4, 572b84e38b): a
+        # record with words on its tree needs the reading supplied, the
+        # enqueue of each unit a look takes.
+        from reading_fixtures import pushing_rounds
+        reducer = model._stm_reducer()
+        reducer.choose_look = pushing_rounds(reducer)
+        # Chosen among the legal operators (learned legality, item 1.2, is off
+        # for this fresh model only).
+        model.languageSpace.learned_legality = False
         with torch.no_grad():
             result = model.forward(_one_input(model))
             held = model._capture_understanding(result)

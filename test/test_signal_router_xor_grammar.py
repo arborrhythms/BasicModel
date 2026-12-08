@@ -93,7 +93,10 @@ def test_xor_router_gradients_reach_all_three_ops(monkeypatch):
     # nonzero. This is an operator-gradient fixture, not a learned routing
     # or convergence assertion; no random initialization decides coverage.
     select = router.operation_layer.select_logits
-    actions = iter((6, 0, 1, 0))  # N=4: six binary then four unary actions.
+    # N=4: six binary actions (AND, OR at each adjacent pair), four unary
+    # (NOT at each place), then STOP. Rules act at the end of the vine
+    # (54e484cfea): NOT at place 3, AND at pair 2, OR at pair 1, AND at pair 0.
+    actions = iter((9, 4, 3, 0))
     def select_each_op(logits, **kwargs):
         action = next(actions, logits.shape[-1] - 1)
         kwargs['replay_action'] = torch.full((logits.shape[0],), action,

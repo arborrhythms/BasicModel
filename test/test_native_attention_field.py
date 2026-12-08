@@ -25,6 +25,9 @@ def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, m
     model = _model(tmp_path, monkeypatch, rules='attend enqueue symbolize interpret surface')
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    # The supplied reading is chosen among the legal operators: with learned
+    # legality (item 1.2) the untaught chooser need not close the sentence.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     registries = []
     path_cost = model._sentence_path_cost
     def observed(*args, **kwargs):
@@ -123,6 +126,9 @@ def test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit(tmp_path, mon
     monkeypatch.setattr(model, '_sentence_path_cost', cost)
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    # The supplied reading is chosen among the legal operators: with learned
+    # legality (item 1.2) the untaught chooser need not close the sentence.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         inputs = model.inputSpace.prepInput(['alpha beta', 'beta alpha'])
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=2,

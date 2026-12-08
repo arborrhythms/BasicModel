@@ -186,6 +186,15 @@ def test_forward_produces_single_S_and_targets():
     """The per-word forward yields the held idea S [B, D_c] and the
     per-position forward word indices the recon is graded against."""
     model = _make_serial_model()
+    # The model's loop forces no enqueue (item 1.4, 572b84e38b): grammar
+    # words on the tree need the reading supplied, the enqueue of each unit
+    # a look takes.
+    from reading_fixtures import pushing_rounds
+    reducer = model._stm_reducer()
+    reducer.choose_look = pushing_rounds(reducer)
+    # Chosen among the legal operators (learned legality, item 1.2, is off
+    # for this fresh model only).
+    model.languageSpace.learned_legality = False
     S, fwd_idx = _run_forward(model)
     assert S is not None and torch.is_tensor(S), \
         "forward must set model._stm_single_S (the held STM idea)."

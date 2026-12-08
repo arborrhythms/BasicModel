@@ -168,6 +168,10 @@ def _live_ws(analysis="meronomy", nS=_NS):
         nWords=nS, nOutput=nS, nWhere=0, nWhen=0,
     )
     Models.TheXMLConfig._data["WholeSpace"]["analysis"] = analysis
+    # These tests are of the taught canonical property rows: since
+    # 077c6932c0 a new inventory starts from ignoto (no examples) unless
+    # ``architecture.perceptsFromIgnoto`` is explicitly false.
+    Models.TheXMLConfig._data["architecture"]["perceptsFromIgnoto"] = False
     return WholeSpace([_NP, _D], [nS, _D], [nS, _D])
 
 

@@ -146,8 +146,12 @@ def test_bind_bank_with_form_only_interpreter_offers_only_dummy():
     state, _ = C.deposit(state, value[:, 0], torch.tensor([True]), identity=7, order=0)
     # Identical forms would pass containment if the reader starts at zero.
     mereology = SimpleNamespace(percept_event_width=width, meaning_pairs=0)
+    # Since a82bb76b4c bind reads what MTM reaches, the bank's recent LTM
+    # among it: here none (an empty ReferenceBank's fields).
     bank = SimpleNamespace(interpreter=SimpleNamespace(owner=SimpleNamespace(
-        similarity_codebook=SimpleNamespace(mereology=mereology))))
+        similarity_codebook=SimpleNamespace(mereology=mereology))),
+        ids=torch.empty(1, 0, dtype=torch.long), values=torch.empty(1, 0, width),
+        valid=torch.empty(1, 0, dtype=torch.bool), orders=None, types=None)
     rule = SimpleNamespace(method_name='bind')
     integers = torch.zeros(1, 2, dtype=torch.long)
     menu = prepare_operands(value.expand(1, 2, width), integers, integers, integers,

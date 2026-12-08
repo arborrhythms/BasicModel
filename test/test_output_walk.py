@@ -257,6 +257,9 @@ def test_answer_materialises_as_its_own_conceptual_idea_and_realises_through_the
         supply_object(m._concept_owner(), word)
     m._staged_in_sub = None  # Subsequent raw forwards own fresh lexical staging.
     force_absolute_reading(m)
+    # The supplied reading is chosen among the legal operators: with learned
+    # legality (item 1.2) the untaught chooser need not close the sentence.
+    monkeypatch.setattr(m.languageSpace, 'learned_legality', False)
     from meaning_fixtures import replay_thought_plan
     replay_thought_plan(m, monkeypatch, lambda root, active, actions, **kw: None)
     with torch.no_grad():
@@ -607,6 +610,9 @@ def test_materialised_idea_follows_the_symbol_rows(eager_reading, monkeypatch):
         supply_object(m._concept_owner(), word)
     m._staged_in_sub = None  # Subsequent raw forwards own fresh lexical staging.
     force_absolute_reading(m)
+    # The supplied reading is chosen among the legal operators: with learned
+    # legality (item 1.2) the untaught chooser need not close the sentence.
+    monkeypatch.setattr(m.languageSpace, 'learned_legality', False)
     from meaning_fixtures import replay_thought_plan
     replay_thought_plan(m, monkeypatch, lambda root, active, actions, **kw: None)
     m._tensor_peer_while_eager = True
@@ -895,6 +901,9 @@ def test_resolved_recall_keeps_its_program_after_memory_advances(tmp_path, monke
     # and a sentence with nothing on its tree leaves nothing to recall).
     from reading_fixtures import push_where_offered
     push_where_offered(m, monkeypatch)
+    # The supplied reading is chosen among the legal operators: with learned
+    # legality (item 1.2) the untaught chooser need not close the sentence.
+    monkeypatch.setattr(m.languageSpace, 'learned_legality', False)
     # MTM nominates the words on their concept_mint_count-th reading
     # (sigma-pi §21, rule 20): the words exist before the first reading.
     from nomination_fixtures import nominated_forms

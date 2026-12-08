@@ -21,6 +21,9 @@ def test_sentence_trials_share_the_open_field_and_common_reverse(tmp_path, monke
     # loop of looks which words are read is the chooser's draw.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    # The supplied reading is chosen among the legal operators: with learned
+    # legality (item 1.2) the untaught chooser need not close the sentence.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     model.inputSpace.data.has_supervised_outputs = False
     fields, records = [], []
     original = model._sentence_path_cost

@@ -361,6 +361,10 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     brought_at_one(model._concept_owner())
     from reading_fixtures import push_where_offered
     push_where_offered(model, monkeypatch)
+    # The rounds choose among the legal operators: with learned legality
+    # (item 1.2, on by default) the untaught chooser is not masked to them
+    # and may take none of the looks.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     run, seen = Looks.run, []
     def observed(self, **kwargs):
         result = run(self, **kwargs)
