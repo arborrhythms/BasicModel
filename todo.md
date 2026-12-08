@@ -134,6 +134,37 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       think). Do we keep the gradient attached to the output buffer in slices?" Not known:
       generation takes the strongest rows by index (`strongest`, a top-k) and carries their
       activity as values; where the answer's cost loses the request was not traced.
+  - **Alec's further rulings of 2026-12-08, in his words** (asked after the answers above).
+    - Do `think` and `act` remove the element from STM? "yes, and both use it. Drop will not
+      use it. that means that act() maps through motor cortex and is routed to text or
+      intensity outputs from there." Is the element the oldest entry, first in first out?
+      "Yes". So: `think` applies the oldest entry to cognition and removes it; `act` takes
+      it through the motor field to the text or intensity output and removes it; `dequeue`
+      removes it unused; there is one `act`.
+    - `part` and `ask`: "I don't see any a priori connection between ask() and part().
+      part() is computing a formula on the extension of two symbols, in cognition, and ask()
+      is a method to transform a sentence into a query about the region in conceptual space
+      specified by that sentence." (Claude's reading: `test_thought_binding.py` should not
+      rest on a `part` goal binding what an `ask` returned.)
+    - How a model learns to choose `act`: "Supervision cannot reach inside the model. We
+      might want to weight the chooser with "instinct" that it could learn its way out of.
+      But even in the absence of an error, with a wrong answer being better than silence,
+      the explore round ought to randomly take an action, and that should get reinforced."
+    - The order lowering: "I don't know why we were doing explicit lowering: an intention
+      should be allowed to remain at a high order. If we were lowering because currently all
+      M0 are zero-order, we can reintroduce that with a note for open issues that M0 should
+      include all orders. In the future the .when will not be muxed until order 1, so it
+      will not be possible for any order 0 event to be anything but "now", forcing
+      instantaneous events." **Open issue: M0 should include all orders.** Until it does,
+      the lowering for an S clause stays in `denoted_order` (`bin/ReferenceContext.py`), as
+      what puts an event at order zero.
+    - One-layer models and parts of speech: "we don't even have symbols at order 0, we are
+      not going to be able to do any langauge. but why are WE creating parts of speech? they
+      should be learned from context, and taught explicitly with reinforcement learning."
+    - Trust evidence of a word not admitted: "You are talking about MTM admission of
+      candidates .. ? all words should be learned, not artificailly introduced by logic
+      inside the model. Please check the model for instances of "intrusive model logic" that
+      interferes with a tabula rasa and Universal Grammar approach."
   - **Found in the motor answer once tests supplied `act`** (none traced). Against "Felix."
     the right answer costs .88, "Fylix." .38 and silence 0 (`answer_charge` scores only the
     wanted text's extent), which is against Alec's "a slight penalty for act() ... small
