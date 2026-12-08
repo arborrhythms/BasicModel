@@ -14,7 +14,7 @@ def verb(action, event, target, errors, *, row=None):
     with torch.enable_grad():
         before, phrase, context = operands(action, event)
         target = target[-before.numel():].to(before).detach()
-        error = distance(action(before, phrase, **context), target, before)
+        error = action.teacher(before, target, phrase, **context)
         baseline = distance(before, target, before)
         errors.error('memory.verb_state', error, baseline, row=row if errors.row_mask is not None else None,
             category='reconstruction', objective='reconstruction', side='R')

@@ -4473,6 +4473,10 @@ class WitnessFieldLayer(GrammarLayer):
     compose = forward
 
 
+class InternalIdentityLayer(WitnessFieldLayer):
+    rule_name = 'internaIdentity'
+
+
 class OverlapLayer(WitnessFieldLayer):
     rule_name = 'overlap'
 
@@ -4839,6 +4843,7 @@ GRAMMAR_LAYER_CLASSES = {
     'whole':        WholeLayer,
     'overlap': OverlapLayer, 'underlap': UnderlapLayer,
     'complement': ComplementLayer, 'connected': ConnectedLayer,
+    'internaIdentity': InternalIdentityLayer,
     'assertPart':   AssertPartLayer,
     'ask':          AskLayer,
     'generic':      GenericLayer,
@@ -7062,13 +7067,37 @@ class OperationSelectionLayer(nn.Module):
         self.argument_inputs = torch.tensor([row+[row[0]]*(2-len(row)) for row in rows], dtype=torch.long, device=self.argument_inputs.device).reshape(-1, 2)
         self.argument_operation_names = tuple(operation_name(rule) for rule in (*binary_rules, *unary_rules))
 
+    def _cached_arange(self, n, device):
+        if torch.compiler.is_compiling():
+            return torch.arange(n, device=device)
+        cache = self.__dict__.setdefault('_arange_cache', {})
+        key = (int(n), device)
+        t = cache.get(key)
+        if t is None:
+            t = cache[key] = torch.arange(n, device=device)
+        return t
+
+    def _cached_done_only(self, n, device):
+        if torch.compiler.is_compiling():
+            return torch.arange(n, device=device) == 1
+        cache = self.__dict__.setdefault('_done_only_cache', {})
+        key = (int(n), device)
+        t = cache.get(key)
+        if t is None:
+            t = cache[key] = (self._cached_arange(n, device) == 1)
+        return t
+
+    @staticmethod
+    def _cached_structural(n):
+        return (True,) * int(n)
+
     def select_logits(self, logits, *, structural, masked_action=None, replay_action=None, sample=False,
                       departure_eligible=None, alternative_logits=None, return_proposal=False):
         """One departure with a positive uniform floor and g=0 policy mix."""
         probabilities=_masked_softmax_lastdim(logits)
         selected=logits
         if masked_action is not None:
-            ids=torch.arange(logits.shape[-1],device=logits.device)[None]
+            ids=self._cached_arange(logits.shape[-1], logits.device)[None]
             other=logits.masked_fill(ids==masked_action[:,None],-torch.inf)
             if departure_eligible is not None:
                 other=other.masked_fill(~departure_eligible,-torch.inf)
@@ -7388,7 +7417,7 @@ class OperationSelectionLayer(nn.Module):
                 rules = rules & row_open[:, None]
             if replay_action is not None:
                 # A rule the path replays was offered on the path it replays.
-                columns = torch.arange(rules.shape[-1], device=legal.device)
+                columns = self._cached_arange(rules.shape[-1], legal.device)
                 rules = rules | (columns[None] == (replay_action - looks)[:, None])
             legal = torch.cat((legal, rules), -1)
         pushes = legal.shape[-1]
@@ -7412,21 +7441,20 @@ class OperationSelectionLayer(nn.Module):
                 tree_legal = tree_open.to(legal.device)
             if replay_action is not None:
                 # A tree operator the path replays was offered on the path it replays.
-                columns = torch.arange(tree_legal.shape[-1], device=legal.device)
+                columns = self._cached_arange(tree_legal.shape[-1], legal.device)
                 tree_legal = tree_legal | (columns[None] == (replay_action - trees)[:, None])
             legal = torch.cat((legal, tree_legal), -1)
-        done_only = torch.arange(legal.shape[-1], device=legal.device) == 1
+        done_only = self._cached_done_only(legal.shape[-1], legal.device)
         if learned_legality:
             legal = torch.where(row_open[:, None], legal, done_only)
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
         eligible = legal.sum(-1) > 1
-        replay = torch.full_like(can_attend, -1, dtype=torch.long) if replay_action is None else replay_action
         departing = None if masked_action is None else torch.where(eligible, masked_action, -1)
         action, probabilities, valid, proposal = self.select_logits(
             logits, structural=(True,) * logits.shape[-1], masked_action=departing,
-            replay_action=replay, departure_eligible=legal, return_proposal=True)
+            replay_action=replay_action, departure_eligible=legal, return_proposal=True)
         action = torch.where(valid, action, legal.long().argmax(-1))
         fragment = torch.where((action >= 2) & (action < looks), action - 2, -1)
         push = (action == pushes) & (trees > pushes)
@@ -12513,7 +12541,17 @@ class LanguageSpace(nn.Module):
 
     def available_fragments(self):
         """``[K]`` bool: which fragment operators run, in their order."""
-        return self.rule_available.index_select(0, self._fragment_availability)
+        ra = self.rule_available
+        if torch.compiler.is_compiling():
+            return ra.index_select(0, self._fragment_availability)
+        base = ra._base if ra._base is not None else ra
+        key = (id(base), getattr(base, '_version', None), ra.shape, ra.storage_offset(), ra.device)
+        cached = self.__dict__.get('_avail_fragments_cache')
+        if cached is not None and cached[0] == key:
+            return cached[2]
+        val = ra.index_select(0, self._fragment_availability)
+        self.__dict__['_avail_fragments_cache'] = (key, base, val)
+        return val
 
     def fragments_run(self):
         """Whether any fragment operator runs: a host read of the flags.

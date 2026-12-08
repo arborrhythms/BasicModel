@@ -1627,6 +1627,11 @@ class BaseModel(Mereology, nn.Module):
             self._local_percept_expectation = value
 
     @property
+    def concept_expectation(self):
+        owner = self._concept_owner()
+        return None if owner is None else getattr(owner, 'concept_expectation', None)
+
+    @property
     def where_registry(self):
         ps = self._modules.get('perceptualSpace')
         if ps is not None and '_where_registry' in ps.__dict__:
@@ -2606,6 +2611,7 @@ class BaseModel(Mereology, nn.Module):
         discourse = getattr(getattr(self, 'symbolSpace', None), 'expectation', None)
         expectation = parameters([
             *(getattr(cs, 'components', None) for cs in getattr(self, 'conceptualSpaces', ())),
+            *(getattr(cs, 'concept_expectation', None) for cs in getattr(self, 'conceptualSpaces', ())),
             getattr(discourse, 'predictor', None), getattr(discourse, '_inter_predictor', None),
             getattr(discourse, 'word_predictor', None), getattr(self, 'percept_expectation', None),
             *(getattr(cs, 'idea_stack', None) for cs in getattr(self, 'conceptualSpaces', ()))])
@@ -4629,10 +4635,27 @@ class BaseModel(Mereology, nn.Module):
             if state[first_key].shape[1] == width + reader.rows:
                 state[first_key] = state[first_key][:, :width].clone()
                 attention_transforms[first_key] = (first_key, 1, tuple(range(width)))
-        for key in retired_attention:
+        if reader is not None:
+            reader_state = reader.state_dict()
+            for key in [k for k in list(state) if k.startswith('request_read.')]:
+                sub = key[len('request_read.'):]
+                target = reader_state.get(sub)
+                if target is None:
+                    state.pop(key)
+                    attention_transforms[key] = None
+                    warnings.warn(f'Dropped legacy RequestRead checkpoint key {key}')
+                elif state[key].shape != target.shape or state[key].dtype != target.dtype:
+                    state[key] = target.detach().clone()
+                    attention_transforms[key] = None
+                    warnings.warn(f'Reset shape-migrated RequestRead checkpoint key {key}')
+        for key in [k for k in list(state) if k.startswith('answer_attention.scorer.')]:
             state.pop(key)
             attention_transforms[key] = None
-            warnings.warn(f'Dropped retired candidate chooser checkpoint key {key}')
+        for key in retired_attention:
+            if key in state:
+                state.pop(key)
+                attention_transforms[key] = None
+                warnings.warn(f'Dropped retired candidate chooser checkpoint key {key}')
         # The linear chooser's anchors and the brackets' space prior are
         # retired: the chooser of acts is the network alone, which reads
         # none of them, and attention asks for concepts, not brackets.
@@ -9073,6 +9096,7 @@ class BasicModel(BaseModel):
                                 _pe.last_arrival = None
                             self.conceptualSpace.stm.model_state.look_history = None
                             self.conceptualSpace.stm.model_state.look_costs = None
+                            self.conceptualSpace.stm.model_state.opening_concept_cost = None
                             for _space in getattr(self, 'conceptualSpaces', ()):
                                 if '_cs_field_caps' not in _space.__dict__ and hasattr(_space, '_order_caps'):
                                     object.__setattr__(_space, '_cs_field_caps', tuple(_space._order_caps()))
@@ -17651,6 +17675,8 @@ class BasicModel(BaseModel):
             horizon=int(TheXMLConfig.space("ConceptualSpace", "mtmHorizon")),
             n_vectors=_mtm_host.nVectors,
             field_width=int(_mtm_host.outputShape[0]),
+            streams=_mtm_host.nStreams,
+            concept_dim=_mtm_host.concept_dim,
         )
         self.mtm._owner = weakref.ref(_mtm_host)
         self.mtm.match_part, self.mtm.mint_count = (

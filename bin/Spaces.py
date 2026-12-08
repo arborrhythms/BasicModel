@@ -12846,6 +12846,11 @@ class ConceptualSpace(Space):
             hidden=int(TheXMLConfig.space(section, 'ideaHidden', 64)),
             pairs=int(TheXMLConfig.space(section, 'ideaLayers', 1)))
             if owns_concepts and comprehends_sentences else None)
+        from Expectation import ConceptExpectation
+        self.concept_expectation = (
+            ConceptExpectation(int(outputShape[1]), hidden=64, orders=len(self._order_caps()))
+            if owns_concepts else None
+        )
         self._sparsity = SparsityRegLayer(
             l1_lambda=float(getattr(self, "l1_lambda", 0.0) or 0.0),
             enabled=bool(getattr(self, "codebook", False)),
@@ -12895,7 +12900,8 @@ class ConceptualSpace(Space):
             from Memory import MediumTermMemory
             self._local_mtm = MediumTermMemory(int(TheXMLConfig.space(
                 section, "mtmCapacity")), horizon=int(TheXMLConfig.space(
-                section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]))
+                section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]),
+                streams=self.nStreams, concept_dim=concept_dim)
             self._local_mtm._owner = weakref.ref(self)
         # CSLang is the ConceptualSpace-owned language transaction lane,
         # exposed as a property over ``self.stm`` (owner handle).
@@ -13168,6 +13174,8 @@ class ConceptualSpace(Space):
         dev = self._priming_seen.device
         self.stm.resize_streams(batch, device=dev)
         self.stm.reserve_sentence_seen_rows(seen_cap, batch=batch, device=dev)
+        if getattr(self, 'mtm', None) is not None and hasattr(self.mtm, 'resize_streams'):
+            self.mtm.resize_streams(batch, device=dev)
         if self.percept_delay or self._delay_state('concept') is not None or self._delay_state('percept') is not None:
             self.prepare_delay(batch, self.similarity_codebook.W.device)
 
@@ -13178,6 +13186,8 @@ class ConceptualSpace(Space):
         retired = (prefix + 'intuit_stack.',)
         if self.intuit_map is None:
             retired += (prefix + 'intuit_map.',)
+        if self.concept_expectation is None:
+            retired += (prefix + 'concept_expectation.',)
         old = [key for key in state_dict if key.startswith(retired)]
         if old:
             import warnings
@@ -13191,6 +13201,10 @@ class ConceptualSpace(Space):
             warnings.warn('Initializing the field-to-idea read absent from this checkpoint', UserWarning)
             for key, value in self.idea_stack.state_dict().items():
                 state_dict[idea_prefix + key] = value
+        ce_prefix = prefix + 'concept_expectation.'
+        if self.concept_expectation is not None and not any(key.startswith(ce_prefix) for key in state_dict):
+            for key, value in self.concept_expectation.state_dict().items():
+                state_dict[ce_prefix + key] = value
         # Pre-readout checkpoints have neither new module. Initialize only
         # entirely absent modules; a partial new checkpoint must still fail
         # strict loading. Existing modules/optimizer state are not rewritten.
@@ -15265,7 +15279,7 @@ class ConceptualSpace(Space):
             raise ValueError('concepts one step back are read only with architecture.perceptDelay')
         return self.add_thing_edge(int(row), ('delayed', int(source)))
 
-    def delayed_percepts(self, values, inputs, *, publish=True, keep=True):
+    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False):
         """The unit delay on basic percepts (Alec, 2026-11-27): ``values``
         ``[P, B, E, 2]`` of the rows ``inputs`` with, after them, each row's
         activation one step back as an input of its own
@@ -15310,6 +15324,8 @@ class ConceptualSpace(Space):
             with torch.no_grad():
                 found = values.detach().amax(2).to(current)
                 current.index_put_((rows,), torch.maximum(current.index_select(0, rows), found))
+        if present_only:
+            return values, inputs
         before = previous.index_select(0, rows).to(values)[:, :, None].expand(P, B, E, 2)
         out_inputs = (torch.cat((rows, capacity + rows)) if torch.is_tensor(inputs)
                       else [*inputs, *(capacity + int(row) for row in inputs)])
@@ -15388,11 +15404,21 @@ class ConceptualSpace(Space):
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         brought[percept] = row
         optimizer = getattr(getattr(self, '_model', None), '_optimizer', None)
-        self.order_zero.state_input(row, percept, optimizer, own=True)
-        if self.percept_delay:
-            # And its own row one step back: "there now and not before" is
-            # read by the concept itself.
-            self.order_zero.state_input(row, self.delayed_input(percept), optimizer)
+        sigma = self.order_zero
+        batch_delay = self.percept_delay and hasattr(sigma, 'admit_pending') and not getattr(sigma, 'reading', False)
+        if batch_delay:
+            if not sigma._stated_enabled:
+                sigma.enable_stated()
+            sigma.reading = True
+        try:
+            sigma.state_input(row, percept, optimizer, own=True)
+            if self.percept_delay:
+                # And its own row one step back: "there now and not before" is
+                # read by the concept itself.
+                sigma.state_input(row, self.delayed_input(percept), optimizer)
+        finally:
+            if batch_delay:
+                sigma.admit_pending(optimizer)
         return True
 
     def concept_fit(self, members, order):
@@ -15854,11 +15880,9 @@ class ConceptualSpace(Space):
         the concepts its symbols hold. Their physical blocks determine the
         field width and seat ordering on each page.
 
-        With the unit delay (item 1.4) what is active now includes what was
-        active one step back: a kind is reached as well through an entry on
-        a concept one step back where that concept was active then, at an
-        ``opening`` the field kept at the last opening and at a look the
-        look before (:meth:`_reached_one_step_back`). The closure reads the
+        An opening seats concepts from this observation. A focussed look
+        can also reach a concept through an entry on a source that was
+        active one step back (:meth:`_reached_one_step_back`). The closure reads the
         entries' structure and not their weights, so an entry at zero
         reaches its kind as any other entry does.
         """
@@ -15883,7 +15907,7 @@ class ConceptualSpace(Space):
                 if held is None:
                     return active.new_zeros((S, B), dtype=torch.bool)
                 standing_t, sources_t, targets_t, rounds, back = held
-            delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening, previous)
+            delayed = None if opening or back is None else self._reached_one_step_back(*back, B, device, opening, previous)
             return reachable_rows(active, rows_t, standing_t, sources_t, targets_t, rounds, S,
                                   delayed=delayed)
 
@@ -15979,8 +16003,13 @@ class ConceptualSpace(Space):
         _md(getattr(bank, 'codes', None), 0)
         _md(getattr(bank, 'scope', None), 1)
         _md(getattr(bank, 'scope', None), 2)
-        for name in ('span', 'token', 'time', 'table', 'activity', 'where', 'when', 'when_band'):
+        for name in ('span', 'token', 'time', 'table', 'activity', 'where', 'when', 'when_band', 'values'):
             _md(getattr(bank, name, None), 1)
+        axes = getattr(bank, 'place_axes', None)
+        if axes is not None:
+            for pair in axes:
+                for t in pair:
+                    _md(t, 1)
         basis = getattr(bank, 'read_basis', None)
         if basis is not None:
             for t in basis:
@@ -16158,20 +16187,20 @@ class ConceptualSpace(Space):
         n0 = self._field_caps()[0] if publish else self._order_caps()[0]
         addresses = (self._field_inventory_rows() if publish else
                      torch.arange(self.nVectors, device=perception.values.device))
-        field = self._read_percept_rows(perception, addresses[:n0], publish=publish, keep=keep)
+        field = self._read_percept_rows(perception, addresses[:n0], publish=publish, keep=keep, present_only=keep)
         if publish:
             object.__setattr__(self, '_cs_order0_raw', field.detach())
         return field
 
-    def _read_percept_rows(self, perception, rows, *, publish, keep):
+    def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
-        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep)
+        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep, present_only=present_only)
 
-    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep):
+    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False):
         """One Sigma step over the given percept rows and their evidence lanes."""
         if self.percept_delay:
-            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep)
+            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep, present_only=present_only)
         if torch.is_grad_enabled() and values.shape[1] > 1:
             # The shared LDU weights accumulate gradients in stream order.
             # A single batched reduction changes optimizer momentum by roundoff.
@@ -16335,6 +16364,7 @@ class ConceptualSpace(Space):
         for parameter in (*self.components.parameters(),
                           *(() if self.intuit_map is None else self.intuit_map.parameters()),
                           *(() if self.idea_stack is None else self.idea_stack.parameters()),
+                          *(() if self.concept_expectation is None else self.concept_expectation.parameters()),
                           *self.intuition.parameters()):
             if id(parameter) not in seen:
                 base.append(parameter)
@@ -16537,7 +16567,9 @@ class ConceptualSpace(Space):
             self._step_concepts_at_opening(int(a_0.shape[1]), a_0.device)
         inventory = self._field_inventory_rows(a_0.device)
         field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory,
-                                                      packed=hasattr(self, '_cs_field_caps'))
+                                                      packed=hasattr(self, '_cs_field_caps'),
+                                                      previous=(a_0.new_zeros(self.nVectors, a_0.shape[1], 2)
+                                                                if publish and self.percept_delay else None))
         self._publish_levels(acts, selected)
         if publish and self.percept_delay:
             self.keep_concept_activations(field, inventory)

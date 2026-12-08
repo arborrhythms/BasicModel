@@ -282,7 +282,9 @@ def replay_transitions(owner, store, batch_size):
         tag, referent = store.referent[rows].unbind(-1)
         ids = torch.cat((torch.where(tag == SYMBOL, referent, -1)[:, None],
                          store.episodic_concepts[rows]), -1).to(bank.device)
-        signed = torch.cat((store.trust[rows, None], store.episodic_values[rows]), -1).to(bank)
+        trust = store.trust[rows, None]
+        extension = store.episodic_values[rows].clamp(min=-trust.abs(), max=trust.abs())
+        signed = torch.cat((trust, extension), -1).to(bank)
         sorted_ids, permutation = owner._bank_ids.sort()
         col = torch.searchsorted(sorted_ids, ids).clamp_max(len(sorted_ids) - 1)
         known = (ids >= 0) & (sorted_ids[col] == ids)

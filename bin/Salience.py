@@ -208,7 +208,7 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     return sigma.back_rows(every, rows, known)
 
 
-def reverse(owner, concepts, rows, *, charted=False, previous=None):
+def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False):
     """The model's way back from the concepts to the basic percepts, the one
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
@@ -219,16 +219,24 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None):
     chart undone; then what the order-zero inputs one step back added on
     the way up (:func:`past`) is taken out before the way back, and they
     are not reconstructed. Every weight it passes keeps its gradient."""
+    if present_only and getattr(owner, 'percept_delay', False):
+        previous = concepts.new_zeros(*concepts.shape[:2], 2)
     concepts = above(owner, concepts, charted=charted, previous=previous)
-    known = past(owner, concepts[..., 0]) if charted else None
+    known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
     return rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known)
 
 
-def past(owner, like):
+def past(owner, like, *, present_only=False):
     """The order-zero inputs one step back as the way up read them, each
     basic percept's presence one step back at ``capacity + row``, ``(values
     [capacity, B, ...], inputs [capacity])`` shaped as ``like`` ``[V, B,
     ...]``; ``None`` with no unit delay or nothing kept."""
+    if present_only and getattr(owner, 'percept_delay', False):
+        # These columns contributed zero on the way up. Exclude their
+        # weights from the inverse normalization as well.
+        capacity = int(owner.basic_percepts.capacity)
+        return (like.new_zeros(()).expand(capacity, *like.shape[1:]),
+                capacity + torch.arange(capacity, device=like.device))
     state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None
     if state is None:
         return None

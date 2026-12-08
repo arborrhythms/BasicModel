@@ -5,53 +5,178 @@ With the unit delay (``architecture.perceptDelay``) the preceding look is
 read from the trace, what the cycle of each look leaves (:func:`prime`;
 plan §9.5). The state of the parse is the whole STM stack, as it stands
 after the last look's shift and reduces (plan §9.6, 1)."""
+import weakref
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 
+class _CodebookNormalizedLinear(torch.autograd.Function):
+    """Normalized codebook projection without pinning a large `W` snapshot in autograd."""
+
+    @staticmethod
+    def forward(ctx, q, codebook, rows, inv_norm):
+        ctx.codebook = codebook
+        ctx.rows = rows
+        ctx.save_for_backward(inv_norm)
+        W = codebook.W[:rows].detach()
+        if W.device != q.device or W.dtype != q.dtype:
+            W = W.to(device=q.device, dtype=q.dtype)
+        return F.linear(q, W) * inv_norm[None, :]
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        if not ctx.needs_input_grad[0]:
+            return None, None, None, None
+        (inv_norm,) = ctx.saved_tensors
+        W = ctx.codebook.W[:ctx.rows].detach()
+        if W.device != grad_out.device or W.dtype != grad_out.dtype:
+            W = W.to(device=grad_out.device, dtype=grad_out.dtype)
+        grad_q = torch.matmul(grad_out * inv_norm[None, :], W)
+        return grad_q, None, None, None
+
+
 class RequestRead(nn.Module):
     """The request's read over two fields, one availability flag, the last
-    look's place and the STM stack. Where the reading ends is not read here:
+    look's place and the STM tree. Where the reading ends is not read here:
     it is the compose loop's choice of ``done`` (:meth:`Language.choose_look`).
 
-    ``stack`` is ``(capacity, width)``, the STM's entries and the width of
-    an entry's value; the stack is read through ``stack_weight``
-    (:meth:`Memory.STMChunks.request_view`), which starts at zero, so that
-    at the start the request is what it is without the stack."""
+    In codebook-geometry mode (``concept_dim > 0``), inputs are normalized
+    codebook centroids and ``ask`` projects into ``concept_dim`` to score
+    all inventory rows via normalized codebook inner products, reading the
+    compacted flat STM view (:meth:`Memory.STMChunks.flat_view`) directly.
+    Standalone tests with ``concept_dim == 0`` keep row-indexed projections."""
 
-    def __init__(self, rows, width, device=None, stack=(0, 0)):
+    def __init__(self, rows, width, device=None, stack=(0, 0), concept_dim=0, codebook=None):
         super().__init__()
         from Memory import STMChunks
-        self.rows = int(rows)
-        self.stack = (int(stack[0]), int(stack[1]))
-        given = 4 * self.rows + 1
-        self.first = nn.Linear(given, int(width), device=device)
-        self.ask = nn.Linear(int(width), self.rows, device=device)
         from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+        self.rows = int(rows)
+        self.width = int(width)
+        self.stack = (int(stack[0]), int(stack[1]))
+        self.concept_dim = int(concept_dim)
+        self._codebook_ref = None if codebook is None else weakref.ref(codebook)
+        self._inv_norm_cache = None
+        self._opened_given_cache = None
+
+        if self.concept_dim > 0:
+            given = 4 * self.concept_dim + 5
+            self.first = nn.Linear(given, self.width, device=device)
+            self.ask = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
+            self.ask_bias = nn.Parameter(self.first.weight.new_zeros(1))
+            stm_nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
+            if stm_nodes > 0:
+                stm_hidden = min(32, max(8, self.width // 2))
+                self.stm_node = nn.Linear(self.stack[1] + 7, stm_hidden, device=device)
+                self.stm_proj = nn.Linear(stm_nodes * stm_hidden + 1, self.width, bias=False, device=device)
+                nn.init.zeros_(self.stm_proj.weight)
+            else:
+                self.stm_node = None
+                self.stm_proj = None
+        else:
+            given = 4 * self.rows + 1
+            self.first = nn.Linear(given, self.width, device=device)
+            self.ask = nn.Linear(self.width, self.rows, device=device)
+            self.ask_bias = None
+            self.stm_node = None
+            self.stm_proj = None
+            self.stack_weight = nn.Parameter(
+                self.first.weight.new_zeros(self.width, STMChunks.request_width(*self.stack)))
+
         # Two native place codes and the present.
-        self.state_weight = nn.Parameter(self.first.weight.new_zeros(int(width), 2 * WHERE_WIRES + WHEN_WIRES))
-        # The whole STM stack: each entry's value and scalars, and the depth.
-        self.stack_weight = nn.Parameter(self.first.weight.new_zeros(int(width), STMChunks.request_width(*self.stack)))
-        self.where = nn.Linear(int(width), WHERE_WIRES, device=device)
-        self.where_end = nn.Linear(int(width), WHERE_WIRES, device=device)
-        self.when = nn.Linear(int(width), WHEN_WIRES, device=device)
+        self.state_weight = nn.Parameter(self.first.weight.new_zeros(self.width, 2 * WHERE_WIRES + WHEN_WIRES))
+        self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
+        self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
+        self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
         for top in (self.ask, self.where, self.where_end, self.when):
             nn.init.zeros_(top.weight)
-            nn.init.zeros_(top.bias)
+            if top.bias is not None:
+                nn.init.zeros_(top.bias)
+
+    def set_ask_start(self, value):
+        val = float(value)
+        if self.concept_dim > 0:
+            self.ask_bias.fill_(val)
+        else:
+            self.ask.bias.fill_(val)
+
+    def _codebook_weights_and_inv_norm(self, device, dtype):
+        cb = self._codebook_ref() if self._codebook_ref is not None else None
+        if cb is None or getattr(cb, 'W', None) is None:
+            raise RuntimeError('RequestRead geometry mode requires an active codebook')
+        W = cb.W[:self.rows].detach()
+        if W.device != device or W.dtype != dtype:
+            W = W.to(device=device, dtype=dtype)
+        if torch.compiler.is_compiling():
+            inv_norm = W.square().sum(-1).sqrt().clamp_min(1e-12).reciprocal()
+            return W, inv_norm
+        key = (W.data_ptr(), getattr(W, '_version', None), W.device, W.dtype)
+        cached = self._inv_norm_cache
+        if cached is not None and cached[0] == key:
+            return cached[1], cached[2]
+        inv_norm = W.square().sum(-1).sqrt().clamp_min(1e-12).reciprocal()
+        # Snapshot small codebooks so in-place writes never bump the saved tensor version;
+        # large codebooks avoid the ~500 MiB duplicate via _CodebookNormalizedLinear.
+        cached_W = W.clone() if W.numel() <= 4_000_000 else W
+        self._inv_norm_cache = (key, cached_W, inv_norm)
+        return cached_W, inv_norm
 
     def given(self, opened, memory, found):
+        if self.concept_dim > 0:
+            W, inv_norm = self._codebook_weights_and_inv_norm(opened.device, opened.dtype)
+            B = opened.shape[0]
+            V = min(opened.shape[1], W.shape[0])
+            w_ver = getattr(W, '_version', None)
+            if not torch.compiler.is_compiling() and not opened.requires_grad:
+                op_ver = getattr(opened, '_version', None)
+                okey = (id(opened), op_ver, W.data_ptr(), w_ver, W.device, W.dtype, B, V)
+                cached = getattr(self, '_opened_given_cache', None)
+                if cached is not None and cached[0] == okey:
+                    opened_centroids, opened_masses = cached[2], cached[3]
+                else:
+                    w_op = opened[:, :V].permute(2, 0, 1)
+                    m_op = w_op.sum(-1)
+                    s_op = (w_op / m_op.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+                    c_op = torch.matmul(s_op.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+                    opened_centroids = c_op.permute(1, 0, 2).flatten(1)
+                    opened_masses = torch.log1p(m_op.clamp_min(0.).T)
+                    self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
+                w_mem = memory[:, :V].permute(2, 0, 1)
+                m_mem = w_mem.sum(-1)
+                s_mem = (w_mem / m_mem.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+                c_mem = torch.matmul(s_mem.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+                mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
+                mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
+                return torch.cat((opened_centroids, mem_centroids, opened_masses, mem_masses,
+                                  found[:, None].to(opened)), dim=-1)
+            w4 = torch.cat((opened[:, :V].permute(2, 0, 1), memory[:, :V].permute(2, 0, 1)), dim=0)
+            mass = w4.sum(-1)
+            scaled = (w4 / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+            centroids = torch.matmul(scaled.reshape(4 * B, V), W[:V]).reshape(4, B, self.concept_dim)
+            centroids = centroids.permute(1, 0, 2).flatten(1)
+            masses = torch.log1p(mass.clamp_min(0.).T)
+            return torch.cat((centroids, masses, found[:, None].to(opened)), dim=-1)
         return torch.cat((opened.flatten(1), memory.flatten(1), found[:, None].to(opened)), -1)
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        # A checkpoint made before the read took the stack has no
-        # ``stack_weight``: it is read at zero, as it starts.
-        state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
-        for name, value in self.when.named_parameters():
-            state_dict.setdefault(prefix + 'when.' + name, torch.zeros_like(value))
         # A saved read's stop weights are ignored: the read has no stop.
         for name in ('stop.weight', 'stop.bias'):
             state_dict.pop(prefix + name, None)
+        if self.concept_dim > 0:
+            state_dict.pop(prefix + 'stack_weight', None)
+            state_dict.pop(prefix + 'ask.bias', None)
+            current = self.state_dict()
+            for name, target in current.items():
+                key = prefix + name
+                value = state_dict.get(key)
+                if value is None or value.shape != target.shape or value.dtype != target.dtype:
+                    state_dict[key] = target.detach().clone()
+        else:
+            # A checkpoint made before the read took the stack has no
+            # ``stack_weight``: it is read at zero, as it starts.
+            state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
+            for name, value in self.when.named_parameters():
+                state_dict.setdefault(prefix + 'when.' + name, torch.zeros_like(value))
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def units(self, x, state=None, stack=None):
@@ -61,15 +186,41 @@ class RequestRead(nn.Module):
         hidden = self.first(x)
         if state is not None:
             hidden = hidden + F.linear(state.to(hidden), self.state_weight)
-        if stack is not None and self.stack_weight.shape[1]:
-            from Memory import STMChunks
-            hidden = hidden + F.linear(STMChunks.request_view(stack).to(hidden), self.stack_weight)
+        if stack is not None:
+            if self.stm_proj is not None:
+                from Memory import STMChunks
+                flat = STMChunks.flat_view(stack)
+                buf = flat.intension.detach().to(hidden)
+                valid = flat.valid.to(buf)[..., None]
+                ev = flat.evidence.detach().to(buf)
+                order_f = ((flat.order + 1).to(buf) * 0.2)[..., None]
+                act_f = flat.activity.detach().to(buf)[..., None]
+                has_op = (flat.op >= 0).to(buf)[..., None]
+                has_child = (flat.children >= 0).any(-1).to(buf)[..., None]
+                node_feats = torch.cat((buf, valid, ev, order_f, act_f, has_op, has_child), dim=-1) * valid
+                node_emb = F.relu(self.stm_node(node_feats)) * valid
+                depth_f = (flat.depth.to(buf) / float(max(1, self.stack[0])))[:, None]
+                stm_flat = torch.cat((node_emb.flatten(1), depth_f), dim=-1)
+                hidden = hidden + self.stm_proj(stm_flat)
+            elif hasattr(self, 'stack_weight') and self.stack_weight.shape[1]:
+                from Memory import STMChunks
+                hidden = hidden + F.linear(STMChunks.request_view(stack).to(hidden), self.stack_weight)
         return F.relu(hidden)
 
     def request(self, h):
         """The request ``[V, B, 2]``: asked for by the logistic of its read,
         asked against by nothing."""
-        asked = torch.sigmoid(self.ask(h)).transpose(0, 1)
+        if self.concept_dim > 0:
+            W, inv_norm = self._codebook_weights_and_inv_norm(h.device, h.dtype)
+            q = self.ask(h)
+            if not torch.compiler.is_compiling() and W.numel() > 4_000_000:
+                cb = self._codebook_ref()
+                logits = _CodebookNormalizedLinear.apply(q, cb, self.rows, inv_norm) + self.ask_bias
+            else:
+                logits = F.linear(q, W) * inv_norm[None, :] + self.ask_bias
+            asked = torch.sigmoid(logits).transpose(0, 1)
+        else:
+            asked = torch.sigmoid(self.ask(h)).transpose(0, 1)
         return torch.stack((asked, torch.zeros_like(asked)), -1)
 
     def forward(self, units):
@@ -95,10 +246,14 @@ def install(model):
     # moves no other draw of the model.
     stm = model.conceptualSpace.stm
     with torch.random.fork_rng(devices=[]):
-        model.request_read = RequestRead(int(owner.nVectors), width, device='cpu',
-                                         stack=(stm.capacity, stm.concept_dim)).to(device)
+        model.request_read = RequestRead(
+            int(owner.nVectors), width, device='cpu',
+            stack=(stm.capacity, stm.concept_dim),
+            concept_dim=int(owner.concept_dim),
+            codebook=owner.similarity_codebook,
+        ).to(device)
     with torch.no_grad():
-        model.request_read.ask.bias.fill_(float(TheXMLConfig.get('architecture.requestReadStart')))
+        model.request_read.set_ask_start(float(TheXMLConfig.get('architecture.requestReadStart')))
 
 
 def place_axes(bank):
@@ -218,9 +373,10 @@ def spread_once(owner, held, graph=None):
     structure, :func:`ConceptSpread.spread`), joined with what it held as
     the product on complements; detached."""
     from ConceptSpread import spread, union
-    observed = held.transpose(0, 1)
-    value, _ = spread(owner, observed, structure_=graph, native=True)
-    return union(observed, value[:len(observed)]).transpose(0, 1).detach()
+    with torch.no_grad():
+        observed = held.transpose(0, 1)
+        value, _ = spread(owner, observed, structure_=graph, native=True)
+        return union(observed, value[:len(observed)]).transpose(0, 1).detach()
 
 
 
@@ -269,12 +425,13 @@ def prime(model, owner, observed, before=None, rows=None, asked=None, *, graph=N
         new = union(source, up)
         head = gain_field(new[:V], delayed, strength=strength, epsilon=epsilon, saturation=saturation)
         return torch.cat((union(delayed, head.content), new[V:]))
-    graph = structure(owner, field.device) if graph is None else graph
-    mask = None
-    if asked is not None:
-        mask = field.new_ones(graph.size, field.shape[1], 1)
-        mask[:V] = asked.detach().clamp(0., 1.).amax(-1, keepdim=True).transpose(0, 1)
     with torch.no_grad():
+        graph = structure(owner, field.device) if graph is None else graph
+        mask = None
+        if asked is not None:
+            N = graph.size if graph.node_capacity is None else graph.node_capacity
+            mask = field.new_ones(N, field.shape[1], 1)
+            mask[:V] = asked.detach().clamp(0., 1.).amax(-1, keepdim=True).transpose(0, 1)
         source, up, down, _, _ = _flow(graph, field, None, 4 * (len(owner._order_caps()) + 1),
                                        native=True, rise=rise, mask=mask)
         trace = union(rise(source, up)[:V], down[:V]).transpose(0, 1).detach()

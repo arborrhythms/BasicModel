@@ -77,8 +77,9 @@ def sync_compiled_places(owner, *, promoted=None):
     if not used:
         return []
     registry = basic._place_cone_rows
-    qrows = basic._place_cone_keys[:used].tolist()
+    qrows = None
     if len(registry) < used:
+        qrows = basic._place_cone_keys[:used].tolist()
         for seat in range(used):
             key = _host_key(qrows[seat])
             registry.setdefault(key, seat)
@@ -87,6 +88,8 @@ def sync_compiled_places(owner, *, promoted=None):
     delta_seats = [seat for seat in range(used) if counts[seat] > synced.get(seat, 0)]
     if not delta_seats:
         return []
+    if qrows is None:
+        qrows = basic._place_cone_keys[:used].tolist()
     from BasicPercepts import WHERE_WIRES
     # A reading is one sentence of one stream: each stream that visited a
     # seat counts once, as on the host path.
@@ -117,10 +120,20 @@ def sync_compiled_places(owner, *, promoted=None):
 def _publish_places(owner, basic, plus, minus, kept, publish):
     """Each nominated cone a place's row with no what, and its concept."""
     made = []
-    for i, key in enumerate(definition_keys(plus, minus, kept)):
-        row = publish(owner, plus[i], minus[i], key=(*key[:3], ()))
-        if row is not None:
-            made.append(row)
+    sigma = getattr(owner, 'order_zero', None)
+    batch_sigma = sigma is not None and hasattr(sigma, 'admit_pending') and not getattr(sigma, 'reading', False)
+    if batch_sigma:
+        if not sigma._stated_enabled:
+            sigma.enable_stated()
+        sigma.reading = True
+    try:
+        for i, key in enumerate(definition_keys(plus, minus, kept)):
+            row = publish(owner, plus[i], minus[i], key=(*key[:3], ()))
+            if row is not None:
+                made.append(row)
+    finally:
+        if batch_sigma:
+            sigma.admit_pending(getattr(getattr(owner, '_model', None), '_optimizer', None))
     return made
 
 
@@ -228,10 +241,24 @@ def meet(owner, bank, *, promoted=None):
     storage = basic.place_cone_storage(len(registry))
     synced = basic.__dict__.setdefault('_place_cone_synced_counts', {})
     if registry:
-        row_ids = list(registry.values())
-        key_rows = torch.tensor([[round(v * 1e6) for v in k] for k in registry], dtype=torch.int64, device=c.device)
-        basic._place_cone_keys.index_copy_(0, key_rows.new_tensor(row_ids), key_rows)
-        basic._place_cone_used.fill_(len(registry))
+        keys_t = basic._place_cone_keys
+        keys_ver = None if torch.compiler.is_compiling() or keys_t.is_inference() else getattr(keys_t, '_version', None)
+        keys_state = basic.__dict__.get('_place_cone_keys_state')
+        cur_base = (id(keys_t), keys_ver, c.device)
+        if keys_state is not None and keys_state[:3] == cur_base and keys_ver is not None:
+            prev_uploaded = keys_state[3]
+        else:
+            prev_uploaded = 0
+        total_reg = len(registry)
+        if total_reg > prev_uploaded:
+            new_items = list(registry.items())[prev_uploaded:]
+            row_ids = [seat for _k, seat in new_items]
+            key_rows = torch.tensor([[round(v * 1e6) for v in k] for k, _s in new_items],
+                                    dtype=torch.int64, device=c.device)
+            keys_t.index_copy_(0, key_rows.new_tensor(row_ids), key_rows)
+            basic._place_cone_used.fill_(total_reg)
+        new_ver = None if torch.compiler.is_compiling() or keys_t.is_inference() else getattr(keys_t, '_version', None)
+        basic.__dict__['_place_cone_keys_state'] = (id(keys_t), new_ver, c.device, total_reg)
     visit_counts = {}
     for _b, key in visits:
         seat = registry[key]

@@ -272,8 +272,8 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
     # certificates exercise the native omission writer and capacity guards.
     turnover_training = dict(expectationOmissionThreshold=1.)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
-        word_buckets='16', ltm_capacity=32, architecture_overrides=settings,
-        training_overrides=turnover_training)
+        word_buckets='16', ltm_capacity=32, episodic_concepts=4,
+        architecture_overrides=settings, training_overrides=turnover_training)
     assert type(model) is BasicModel
     model._tensor_peer_while_eager = True
     model.stateless = False
@@ -376,8 +376,8 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
     fresh = tmp_path/'fresh'
     fresh.mkdir()
     restored = _tiny_canonical_model(fresh, monkeypatch, batch_size=1,
-        word_buckets='16', ltm_capacity=32, architecture_overrides=settings,
-        training_overrides=turnover_training)
+        word_buckets='16', ltm_capacity=32, episodic_concepts=4,
+        architecture_overrides=settings, training_overrides=turnover_training)
     try:
         assert restore(restored, str(checkpoint), require_match=True)
         loaded = restored.symbolSpace.ltm_store

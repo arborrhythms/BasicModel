@@ -23,9 +23,12 @@ def locate_evidence(values, rows, width):
     return F.pad(values, (0, 0, 1, 0)).gather(2, gather)
 
 
-def _look_observe_core(field_evidence, rows_tensor, index_map, inv_width, extent, forecast, looked,
-                       basic_count, address, width, latest, old):
+def _look_observe_core(field_evidence, rows_tensor, index_map, extent, forecast, looked,
+                       address, latest, old):
     """Grade one look's forecast against its observed readings without host state mutation."""
+    inv_width = address.shape[0]
+    width = forecast.shape[1]
+    basic_count = old.shape[2]
     if rows_tensor.ndim == 1:
         rows_tensor = rows_tensor[:, None].expand(-1, len(field_evidence))
     evidence = locate_evidence(field_evidence, index_map[rows_tensor.T], inv_width)
@@ -42,7 +45,7 @@ def _look_observe_core(field_evidence, rows_tensor, index_map, inv_width, extent
         old = F.pad(old, (0, 0, 0, 0, 0, w - old.shape[1]), value=-torch.inf)
     if w < old.shape[1]:
         observed = F.pad(observed, (0, 0, 0, 0, 0, old.shape[1] - w), value=-torch.inf)
-    return pair, new_latest, torch.maximum(old, observed)
+    return pair, new_latest, torch.maximum(old, observed).contiguous()
 
 
 def _occurrence_observe_core(observed, bank_span, bank_activity, surface_width, anticipated, span):
@@ -78,18 +81,33 @@ class LookForecast:
         self.basic_count = sum(row < self.order_zero_width for row in self.rows)
         self.spans = spans
         allocated = spans.new_tensor(self.rows)
+        self.allocated = allocated
         self.higher_rows = allocated[self.basic_count:]
         self.forecast_rows = torch.cat((torch.arange(self.order_zero_width, device=spans.device),
                                         self.higher_rows))
         self.index = spans.new_full((owner.nVectors + 1,), -1)
         self.index[allocated] = torch.arange(len(allocated), device=spans.device)
+        ce = getattr(owner, 'concept_expectation', None)
+        if ce is not None and getattr(owner, 'similarity_codebook', None) is not None:
+            caps = owner._order_caps()
+            ends = spans.new_tensor(caps, dtype=torch.long).cumsum(0)
+            self.allocated_orders = torch.bucketize(allocated, ends, right=True).clamp_max(len(caps) - 1)
+            pred_dtype = ce.expectation_predictor.local.weight.dtype
+            if len(allocated):
+                self.allocated_keys = owner.similarity_codebook.lookup_rows(allocated).detach().to(
+                    device=spans.device, dtype=pred_dtype)
+            else:
+                self.allocated_keys = spans.new_empty(0, ce.width, dtype=pred_dtype)
+        else:
+            self.allocated_orders = None
+            self.allocated_keys = None
         # All order-zero addresses are forecast, including currently silent rows.
         self.address = torch.cat((allocated[:self.basic_count], torch.arange(
             self.order_zero_width, self.order_zero_width + len(allocated) - self.basic_count, device=spans.device)))
         self.width = self.order_zero_width + len(allocated) - self.basic_count
         evidence = self._located(opened)
         readings = evidence.shape[1]
-        self.observations = evidence[:, :, :self.basic_count]
+        self.observations = evidence[:, :, :self.basic_count].contiguous()
         everything = torch.zeros(len(evidence), readings, dtype=torch.bool, device=spans.device)
         width = min(readings, spans.shape[1])
         everything[:, :width] = (spans[..., 1] > spans[..., 0])[:, :width]
@@ -133,9 +151,96 @@ class LookForecast:
         """The inventory's values ``[n, V, 2]`` at this forecast's positions."""
         return torch.cat((value[:, :self.order_zero_width], value[:, self.higher_rows]), 1)
 
+    def _outside_allocated(self, extent, looked=None, *, observations=None):
+        """Pool outside-extent observations onto all allocated inventory rows."""
+        observations = self.observations if observations is None else observations
+        width = observations.shape[1]
+        extent = F.pad(extent, (0, max(0, width - extent.shape[1])))[:, :width]
+        live = extent.any(-1) if looked is None else looked.to(extent.device)
+        outside_basic = self._pool(observations, (~extent)[:, None])[:, 0]
+        outside_alloc = F.pad(outside_basic, (0, 0, 0, len(self.rows) - self.basic_count))
+        return live, outside_alloc
+
+    @staticmethod
+    def _align_mask(mask, width, device):
+        aligned = F.pad(mask.to(device=device, dtype=torch.bool),
+                        (0, max(0, width - mask.shape[1])))
+        return aligned[:, :width]
+
+    def _with_withheld_targets(self, target_alloc, extent):
+        """Restore omitted-word targets into ``target_alloc`` when omission is hiding."""
+        model = getattr(self.owner, '_model', None)
+        targets = None if model is None else getattr(model, '_omission_targets', None)
+        if targets is None or 'bytes' not in targets or not len(self.rows):
+            return target_alloc
+        import CandidateGrowth
+        hidden = (None if 'draw' not in targets
+                  else self._align_mask(targets['draw'].forms.any(-1), extent.shape[1], extent.device))
+        effective = extent if hidden is None else torch.where(extent.any(-1, keepdim=True), extent, hidden)
+        words = CandidateGrowth.withheld_names(self.owner, targets, effective)
+        updated = None
+
+        def set_withheld(batch_idx, concept_id):
+            nonlocal updated
+            row = self.owner._concept_row_of(int(concept_id))
+            if row is not None and 0 <= int(row) < len(self.index):
+                slot = int(self.index[int(row)])
+                if slot >= 0:
+                    if updated is None:
+                        updated = target_alloc.clone()
+                    updated[batch_idx, slot, 0] = 1.
+
+        if words is not None:
+            for b, col in (words >= 0).nonzero(as_tuple=False).tolist():
+                set_withheld(b, words[b, col])
+        else:
+            for b, held in enumerate(CandidateGrowth.withheld_words(model, effective)):
+                for cid in held:
+                    set_withheld(b, cid)
+        return target_alloc if updated is None else updated
+
+    def opening_omission_cost(self, live):
+        """Train concept expectation against omitted sentence occurrences even when no narrow look runs."""
+        ce = getattr(self.owner, 'concept_expectation', None)
+        model = getattr(self.owner, '_model', None)
+        targets = None if model is None else getattr(model, '_omission_targets', None)
+        if ce is None or self.allocated_keys is None or targets is None or 'bytes' not in targets or not len(self.rows):
+            return None
+        draw = targets.get('draw')
+        width = self.observations.shape[1]
+        if draw is None or width == 0:
+            return None
+        hidden_w = self._align_mask(draw.forms.any(-1), width, self.observations.device)
+        live_w = self._align_mask(live, width, self.observations.device)
+        omitted = live_w & hidden_w
+        has_omitted = omitted.any(-1)
+        if not torch.compiler.is_compiling() and not bool(has_omitted.any()):
+            return None
+        visible = live_w & ~hidden_w
+        outside_basic = self._pool(self.observations, visible[:, None])[:, 0]
+        outside_alloc = F.pad(outside_basic, (0, 0, 0, len(self.rows) - self.basic_count))
+        target_alloc = self._with_withheld_targets(outside_alloc.new_zeros(outside_alloc.shape), omitted)
+        has_outside = outside_alloc.abs().sum((-1, -2)) > 0
+        has_target = target_alloc.abs().sum((-1, -2)) > 0
+        active = has_omitted & has_outside & has_target
+        loss = torch.where(
+            active,
+            ce.loss_concepts(self.allocated_keys, outside_alloc, target_alloc, key_orders=self.allocated_orders),
+            0.,
+        )
+        return loss, active
+
     @torch.no_grad()
     def forecast(self, extent, looked=None, *, observations=None):
         """Predict each stream's concepts from the readings outside its look."""
+        ce = getattr(self.owner, 'concept_expectation', None)
+        if ce is not None and self.allocated_keys is not None:
+            live, outside_alloc = self._outside_allocated(extent, looked, observations=observations)
+            pred_alloc = ce.forecast_concepts(self.allocated_keys, outside_alloc, key_orders=self.allocated_orders)
+            prediction = pred_alloc.new_zeros(len(pred_alloc), self.width, 2)
+            if len(self.address):
+                prediction[:, self.address] = pred_alloc
+            return torch.where(live[:, None, None], prediction, 0.)
         live, inputs = self._outside(extent, looked, compact=False, observations=observations)
         prediction = self._compact(ConceptSpread.expected(self.owner, inputs, publish=False))
         return torch.where(live[:, None, None], prediction, 0.)
@@ -146,6 +251,28 @@ class LookForecast:
 
     def stage_costs(self, field, perception, extent, looked=None, *, observations=None, stages=None):
         """Score both teaching stages against the same observations outside this look."""
+        ce = getattr(self.owner, 'concept_expectation', None)
+        if ce is not None and self.allocated_keys is not None:
+            live, outside_alloc = self._outside_allocated(extent, looked, observations=observations)
+            empty = outside_alloc.new_zeros(live.shape[0])
+            evidence = self._located(field)
+            target_alloc = self._in_extent(evidence, extent).detach()
+            target_alloc = self._with_withheld_targets(target_alloc, extent)
+            has_outside = outside_alloc.abs().sum((-1, -2)) > 0
+            has_target = target_alloc.abs().sum((-1, -2)) > 0
+            train_mask = live & (~has_outside | has_target)
+            raw_concepts = ce.loss_concepts(
+                self.allocated_keys, outside_alloc, target_alloc, key_orders=self.allocated_orders)
+            concepts = torch.where(train_mask, raw_concepts, 0.)
+            score = concepts.detach().mean()
+            if stages is None:
+                self.owner._expectation_stages = {
+                    **(getattr(self.owner, '_expectation_stages', None) or {}),
+                    'concepts': score,
+                }
+            else:
+                stages['concepts'] = score
+            return concepts, empty
         observations = self.observations if observations is None else observations
         live, inputs = self._outside(extent, looked, compact=False, observations=observations)
         empty = observations.new_zeros(live.shape[0])
@@ -189,10 +316,26 @@ class LookForecast:
     @torch.no_grad()
     def after_look(self, field, rows, extent, forecast, looked, observations, *, _core_fn=None):
         fn = _core_fn if _core_fn is not None else _look_observe_core
+        ev = field.evidence.detach().permute(1, 2, 0, 3)
+        looked = extent.any(-1) if looked is None else looked
+        observations = observations.contiguous()
+        if _core_fn is not None:
+            for t in (observations, ev, extent):
+                if torch.is_tensor(t) and t.ndim >= 2 and t.shape[1] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 1)
+            if observations.ndim >= 3 and observations.shape[2] >= 2:
+                torch._dynamo.maybe_mark_dynamic(observations, 2)
+            if ev.ndim >= 3 and ev.shape[2] >= 2:
+                torch._dynamo.maybe_mark_dynamic(ev, 2)
+            if rows.ndim >= 1 and rows.shape[0] >= 2:
+                torch._dynamo.maybe_mark_dynamic(rows, 0)
+            if self.address.ndim >= 1 and self.address.shape[0] >= 2:
+                torch._dynamo.maybe_mark_dynamic(self.address, 0)
+            if forecast.ndim >= 2 and forecast.shape[1] >= 2:
+                torch._dynamo.maybe_mark_dynamic(forecast, 1)
         return fn(
-            field.evidence.detach().permute(1, 2, 0, 3), rows, self.index, len(self.rows),
-            extent, forecast, looked, self.basic_count, self.address, self.width,
-            self.latest, observations)
+            ev, rows, self.index, extent, forecast, looked,
+            self.address, self.latest, observations)
 
     def observe(self, field, extent, forecast, looked=None, *, _core_fn=None):
         pair, self.latest, self.observations = self.after_look(
@@ -236,13 +379,26 @@ class OccurrenceCredit:
             # Undo the chart and its unit delay at the actual field. A
             # request is a gain: reducing charted activity before subtracting
             # the entire preceding tick can suppress every percept.
-            actual = reverse(self.owner, field, self.bank.rows, charted=True, previous=previous)
-            focused = field * request[:rows, :, None, :1]
-            # Measure the requested share of each percept's support with the
-            # same projection on the whole and focused fields, without undoing
-            # the delay a second time. An open request has unit gain.
-            paired = torch.cat((field, focused), dim=2)
-            support, selected = reverse(self.owner, paired, self.bank.rows).chunk(2, dim=2)
+            # ``OccurrenceCredit`` optimizes only ``attention`` (``request``),
+            # so ``actual`` and ``support`` need no autograd graph.
+            field_d = field.detach()
+            prev_d = None if previous is None else previous.detach()
+            with torch.no_grad():
+                actual = reverse(self.owner, field_d, self.bank.rows, charted=True, previous=prev_d)
+                support = reverse(self.owner, field_d, self.bank.rows)
+            focused = field_d * request[:rows, :, None, :1]
+            ckpt_flag = getattr(self.owner, '_checkpoint_occurrence_credit', None)
+            use_ckpt = True if ckpt_flag is None else bool(ckpt_flag)
+            if (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
+                    and not torch.compiler.is_compiling()):
+                from torch.utils.checkpoint import checkpoint
+                selected = checkpoint(
+                    lambda f: reverse(self.owner, f, self.bank.rows),
+                    focused,
+                    use_reentrant=False,
+                )
+            else:
+                selected = reverse(self.owner, focused, self.bank.rows)
             positive = support > 0
             gain = torch.where(positive, selected / torch.where(positive, support, 1.), 0.)
             what = (actual.clamp(0., 1.) * gain.clamp(0., 1.)).amax(-1).T
@@ -257,6 +413,13 @@ class OccurrenceCredit:
         if not self.bank.surface_width or not anticipated.shape[-1]:
             return None
         fn = _occurrence_observe_core if _core_fn is None else _core_fn
+        if _core_fn is not None:
+            for t in (self.observed, anticipated, self.bank.span, self.bank.activity):
+                if torch.is_tensor(t) and t.ndim >= 2 and t.shape[1] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 1)
+            for t in (self.observed, anticipated):
+                if t.ndim >= 3 and t.shape[2] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 2)
         width = 1 << max(0, (int(self.bank.surface_width) - 1).bit_length())
         return fn(self.observed, self.bank.span, self.bank.activity, width, anticipated, span)
 

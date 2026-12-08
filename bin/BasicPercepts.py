@@ -43,11 +43,16 @@ def fixation_aperture(bank, look, fixation):
 
 def scoped_max(values, scope):
     """Pool located values [R,B,O,2] over each aperture without an R×B×K×O allocation."""
-    if not scope.shape[1]:
+    if scope.shape[1] == 0:
         return values[:, :, :0]
     # Keep the row-by-occurrence Pi table independent of the reading axis.
     # The extra zero is the initial value of the original scatter reduction,
     # including its share of the gradient when its lane ties at zero.
+    if (torch.compiler.is_compiling()
+            or values.shape[0] * values.shape[1] * scope.shape[1] * values.shape[2] <= 4_000_000):
+        padded = F.pad(values, (0, 0, 0, 1))
+        mask = F.pad(scope, (0, 1), value=True)
+        return padded[:, :, None].masked_fill(~mask[None, ..., None], -torch.inf).amax(3)
     maxima = []
     for mask in scope.unbind(1):
         visible = values.masked_fill(~mask[None, ..., None], -torch.inf)
@@ -1353,8 +1358,8 @@ class BasicPercepts(nn.Module):
     def _entries(self, rows, like):
         """Each row's where and when entries, each ``[R, wires, 2]``, read at
         zero or above; nothing on a row that is not a place's."""
-        index = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
-                                dtype=torch.long, device=self.where_entries.device)
+        index = (rows.to(device=self.where_entries.device, dtype=torch.long) if torch.is_tensor(rows)
+                 else torch.as_tensor(list(rows), dtype=torch.long, device=self.where_entries.device))
         lanes = lambda e, n: self._held_entries(e, index).to(like).reshape(-1, 2, n).transpose(1, 2)
         return lanes(self.where_entries, WHERE_WIRES), lanes(self.when_entries, WHEN_WIRES)
 
@@ -2348,7 +2353,8 @@ class BasicPercepts(nn.Module):
             place_idx = [n for n, row in enumerate(bank.rows) if row in places]
             place_t = (torch.tensor(place_idx, dtype=torch.long, device=bank.table.device)
                        if place_idx else None)
-            place_rows = tuple(bank.rows[n] for n in place_idx)
+            place_rows = (torch.tensor([bank.rows[n] for n in place_idx], dtype=torch.long, device=bank.table.device)
+                          if place_idx else None)
             object.__setattr__(bank, 'rows_read_meta', (keep_mask, place_t, place_rows, through))
         return bank
 

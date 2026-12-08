@@ -150,3 +150,28 @@ def test_copular_join_is_kept_and_fires_the_previous_verb_teacher(monkeypatch):
     assert remembered.verb_meaning is not None
     error = action.teacher(remembered.before, f.cs.mtm.value_of(token), remembered.verb_meaning)
     assert reports[0]['error'] == float(error.detach())
+
+
+def test_observed_pair_teaches_the_tied_inverse_on_a_held_out_operand():
+    teacher = MeaningAction(4)
+    student = MeaningAction(4)
+    with torch.no_grad():
+        teacher.readout[:, 0] = torch.tensor([.7, -.45])
+    verb = torch.tensor([1., 0., 0., 0.])
+    before = torch.tensor([.21, .32, .46, .57])
+    after = teacher(before, verb).detach()
+    held = torch.tensor([.34, .65, .23, .78])
+    endpoint = teacher(held, verb).detach()
+    from MemoryState import distance
+    optimizer = torch.optim.Adam(student.parameters(), lr=.035)
+    for _ in range(140):
+        loss = student.teacher(before, after, verb)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+    for prediction, target in ((student(held, verb), endpoint),
+                               (student(endpoint, verb, inverse=True), held)):
+        torch.testing.assert_close(prediction, target, atol=.002, rtol=0)
+    expected = (distance(student(held, verb), endpoint, held) +
+                distance(student(endpoint, verb, inverse=True), held, endpoint)) * .5
+    torch.testing.assert_close(student.teacher(held, endpoint, verb), expected)

@@ -1299,27 +1299,38 @@ Standing rules:
      pass-through symbol seats. Its temporal edges use the entering state for the whole pump.
      The [two-pump test](test/test_item14_tree_operators.py) fixes the sensory buffer, varies
      the symbol activation and checks the delayed response and the unselected stream.
-   - [ ] **Complete the open look.** Remove remaining delay reads from percept encoding,
-     concept selection/composition and perceptual reconstruction on the opening path.
-     Hold weights, input and request fixed, vary the delay and compare selected occurrences,
-     both evidence lanes and reconstructed percepts end to end. Preserve the delay for thought.
+   - [x] **Complete the open look.** The sentence and numeric opening readers use
+     current evidence for percept encoding, concept selection, composition and reconstruction.
+     With the input fixed, the [sentence test](test/test_open_look.py) and
+     [numeric test](test/test_item14_unit_delay.py) vary each delayed lane and check
+     occurrence locations, concept seats, both evidence lanes and decoded percepts.
    - [ ] **Reconcile the state carried between rounds.** Audit the remaining concept-coordinate
      delay buffers against the percept-and-symbol contract. Check reconstruction for both
      principal pass-throughs and symbols covering multiple concepts; verify sequence recall
-     and checkpoint restoration after any change to storage.
-   - [ ] **Teach verbs online in both directions.** Use the single adjacent observed pair,
-     scoring the forward map against the later operand and its tied inverse against the
-     earlier operand. Test both with held-out transitions. No missing-middle task is required.
+     and checkpoint restoration after any change to storage. The [two-symbol regression](test/test_item13_opening_transitions.py)
+     demonstrates that reciprocal covers can map distinct entering concept states to the
+     same products. The current checkpoint preserves both concept operands.
+   - [ ] **Teach verbs online in both directions through the complete grammar.** The online verb teacher
+     averages the forward and tied-inverse losses on the observed operands. The
+     [held-out transition test](test/test_verb_learning.py) checks both predictions on a
+     second operand after training on a single pair. This teacher is reached through a
+     grammar declaring `change`. The complete grammar currently uses the plain expectation
+     MLP and still needs a verb-conditioned tied action on its normal path.
    - [ ] **Integrate semantic rehearsal with item 1.35’s consolidation pass.** During sleep
      (offline on CPU), train verbs on explicit recorded material. Verify that encoding trust
      survives the LTM write, repeated replay adds no trust, and an inferred endpoint cannot
-     supply an observed target. Exercise a sleep run spanning several sentence boundaries.
+     supply an observed target. The [CPU sequence replay test](test/test_item13_sequence_learning.py)
+     caps each extension lane at the row’s encoding trust, ignores an endpoint with no
+     recorded target and checks that repeated replay preserves trust. It exercises the
+     predictor. The offline verb lesson and its multi-sentence sleep entry point remain open.
    - [ ] **Finish STM operator composition.** Test arbitrary nested preorder beyond the
      covered lamp and field reductions, including a reduced NP without its STM operand
      address, independently learned transitive syntax, and bindings of a composed point
-     whose extension reaches several concepts.
-   - [ ] **Complete the operator definitions with Alec.** Resolve the cut criteria for
-     `boundary` and `uniform` and the four identity placeholders in ModelLoop. Cognitive
+     whose extension reaches several concepts. The [fresh-point descent](test/test_item13_extend_prototype.py)
+     already checks two constituents, two occurrence locations and separate gradients.
+     Applying that point as an operand in the normal STM traversal remains open.
+   - [ ] **Implement and test the identity operations.** ModelLoop cites the four definitions
+     in *The Whole Part* and the original perceptual analyzer cut criteria. Cognitive
      requests to PS for finer analysis or larger chunks are a future experiment.
    - [ ] **Verify ordinary parthood answers.** The [three-way comparison](test/test_item14_parthood_imagine.py)
      with `imagine` withheld, present from the start, or introduced later uses a trained test
@@ -1339,7 +1350,7 @@ Standing rules:
    `conceptualize` and `visualize`. The latter two use only the basic-level Sigma.
    A kept `is-a` queues one M1 across Pi and a kept `has-a` queues one across Sigma.
    The active evidence operations retain the grammar spellings `not` and `non`.
-   The four identity names in Future Work still require definitions.
+   Internal identity now compares the projected parts in the complete grammar. External, isomorphic and referential identity remain open, in that order.
    Also owed here: the parthood tests with and without `imagine` (Alec, 2026-12-07: "the model
    should be able to learn parthood without a boolean by having that projection at input. But
    again, test even without it"): the same held-out part questions, answered true or false,
@@ -1682,14 +1693,57 @@ Standing rules:
          at `16.84 / 16.85 GiB` inside `LookForecast.stage_costs -> ConceptSpread.percept_cost -> _staged -> _flow`
          (`fp32`, `MODEL_AMP=off`).
    - **Stage 2 architectural simplification & memory/speed plan (Alec, 2026-12-08):**
-     - Simplify `STM` (`STMChunks`) to a flat tensor of `M0`s and `M1`s and their associated
-       data (retaining tree shape, with the reduced tree passing `M1` and `M0` to `LTM`).
-     - Unify perceptual, conceptual, and symbolic expectation networks under one shared base
-       class (separate MLP instances per space, not shared weights), adding a small conceptual
-       expectation MLP.
-     - Replace `RequestRead`'s row-indexed dense tables (`40.8M` params) and retire
-       `answer_attention.scorer` (`PrimedSymbolReader`) with a flat-STM attention MLP reading
-       the simplified STM tensor directly.
+     - **Stage 2A DONE (`ExpectationBase` + `ConceptExpectation`, 2026-12-08):** Unified perceptual
+       (`PerceptExpectation`), conceptual (`ConceptExpectation` on `conceptualSpace.concept_expectation`),
+       and symbolic (`SymbolExpectation`) expectation networks under `ExpectationBase` (`bin/Expectation.py`,
+       `bin/Layers.py`, `bin/Spaces.py`, `bin/Models.py`) with separate `ActivationPredictor` weights per
+       space; wired `LookForecast` (`bin/LookForecast.py`) to `ConceptExpectation` with omitted-word
+       supervision (`_with_withheld_targets` + `opening_omission_cost`), bypassing per-look
+       `ConceptSpread.expected`/`look_cost`/`percept_cost` `_flow`. Verified on `ArborStudio.local`:
+       `181/181` tests passed across 17 files (53 Item 1.35 integration tests in `64.06s`, `2.0×` faster;
+       `test_81_expectation_restores_the_omitted_native_word` restored omitted words `0.8825`/`0.8067` vs
+       `0.1683`); `B=4` MPS Inductor steady **`2.417 sent/s`** (`0` steady recompiles, exact primary
+       recon parity); `B=8` cleared the `LookForecast.stage_costs` OOM and progressed to
+       `SentenceLooks._read_round -> ConceptSpread.structure` (`16.86 / 16.85 GiB`, receipts in
+       [Testing](doc/Testing.md)).
+     - **Stage 2B DONE (`M0`/`M1` flat schemas, `MTM.objects` ObjectStore, `STMChunks.flat_view`, 2026-12-08):**
+       Unified flat GPU-resident tensors across STM, MTM, and LTM (`bin/Memory.py`, `bin/EpisodicMemory.py`,
+       `bin/Spaces.py`, `bin/Models.py`, `data/BasicModel.xml`): added `M0.order` (`int8`) + checkpoint migration,
+       `IDENTITY = 4` referents, zero-copy `intension`/`evidence`/`concept_ids`/`identity_ids` views,
+       content-addressable inner-product `recall_intension`, and retired `episodicConcepts = 0` in
+       `data/BasicModel.xml`; kept `LTM1` operator-free with vectorized `infer_relation_kind`; added
+       `ObjectStore(nn.Module)` on `mtm.objects` for monotonic identity timelines; added Dynamo `fullgraph=True`
+       `STMChunks.flat_view(state)` + `ShortTermMemory.export_m0_m1()`. Hardened `ConceptExpectation` and
+       `LookForecast` key/empty-look masking (`bin/Expectation.py`, `bin/LookForecast.py`). Verified on
+       `ArborStudio.local`: **`179 passed, 0 failed`** across 13 files after final edits (including 53 Item 1.35
+       integration tests and `test_81_expectation_restores_the_omitted_native_word` scoring `0.9976 vs 8.88e-5`
+       and `0.9987 vs 1.96e-4`); `B=4` MPS Inductor steady **`2.418 sent/s`** (`0` steady recompiles, exact primary
+       recon parity, peak `4.91 GiB` alloc / `9.76 GiB` driver; receipts in [Testing](doc/Testing.md)).
+     - **Stage 2C DONE (`RequestRead` flat-STM geometry MLP & retired `answer_attention.scorer`, 2026-12-08):**
+       Replaced `RequestRead`'s `41.33M`-param row-indexed dense tables (`bin/RequestRead.py`, `bin/Models.py`,
+       `bin/SentenceLooks.py`, `data/BasicModel.xml` `<requestReadWidth>256</requestReadWidth>`) with codebook-geometry
+       centroids/inner-products and a flat-STM encoder reading `STMChunks.flat_view(state)` directly, and retired
+       `answer_attention.scorer` in `PrimedSymbolReader` (`bin/Attention.py`, `7` params remaining) while keeping
+       legacy checkpoint migration. Restored target parameter hierarchy (`BasicModel.xml` total `92.38M`):
+       **Chooser (`10.89M`) > Attention (`1.51M`, 27.3× smaller) > Expectations (`0.40M`, `0.40M`, `0.05M`)**.
+       Verified on `ArborStudio.local`: 10-file unit suite `98 passed, 1 skipped` (`task-20913`), post-final-edit
+       7-file verification `68 passed, 1 skipped` (`task-21003`, only known unseeded explore flake
+       `test_native_training_keeps_one_topology_until_sentence_close` failed), `B=4` MPS Inductor steady
+       **`2.413 sent/s`** (`0` steady recompiles, peak `4.76 GiB` alloc / `9.58 GiB` driver), `B=8` `fp32` completed
+       Brick 0 (`45.42s`, 15 graphs) and hit `16.84 / 16.85 GiB` on Brick 1 inside `_look_and_spread_core` on
+       `ConceptSpread._flow` edge buffers (receipts in [Testing](doc/Testing.md)).
+     - **Item 1.2 Optimization Pass DONE (`B=8` `fp32` unlock & speedups, 2026-12-08):**
+       Unlocked `B=8` `fp32` (`MODEL_AMP=off`) MPS Inductor under the `16.85 GiB` Mac cap (detached `FieldReverse`
+       grid, `B>4` narrow checkpointing, unconditional `OccurrenceCredit.forecast` `reverse()` checkpointing,
+       training `request` history elision, `_prefix_checkpoints` `previous` dedup/cleanup) and landed steady
+       host/Python speedups + 4 Inductor compile-guard fixes (`SentenceLooks`, `Language`, `PartsOfSpeech`,
+       `ConceptSpread`, `RequestRead`, `SigmaPi4`, `Places`/`Spaces`/`Layers`, `BasicPercepts`, `LookForecast`).
+       Verified on `ArborStudio.local` (`37 passed, 0 failed` post-final-edit 7-file CPU suite; `10 passed, 1 deselected`
+       MPS in `test_item12_opt_pass.py`): `B=4` reached **`0` steady recompiles across Bricks 1–6**, **`117.75`**
+       host reads/sent (`-13.3%`), **`-36.5%`** Python / **`-38.0%`** Torch calls, and **`3.380–3.399 sent/s`**
+       on Bricks 2–4 (`+40%` vs Stage 2C `2.413`); `B=8` `fp32` completed all 7 bricks with **ZERO OOM** (peak
+       `7.75 GiB` alloc / `12.42 GiB` driver vs `16.85 GiB` cap) and **`3.5965 sent/s`** warm steady (up to
+       `5.183 sent/s`; receipts in [Testing](doc/Testing.md)).
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

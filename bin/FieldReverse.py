@@ -485,6 +485,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     cs.install_order_zero()
     from SentenceField import field_concepts
     from Salience import reverse
+    from Understanding import HeldField
+    is_held = getattr(field, 'is_held', None)
+    if is_held is None:
+        is_held = isinstance(field, HeldField)
     from Understanding import MotorField
     is_motor = getattr(field, 'is_motor', None)
     if is_motor is None:
@@ -505,7 +509,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     else:
         if concepts is None:
             concepts = field_concepts(cs, field)
-        held = reverse(cs, concepts, rows, charted=True)
+        held = reverse(cs, concepts, rows, charted=True, present_only=not is_held)
         value = concepts
     kept = kept.to(held)
     has_rows = bool(len(rows))
@@ -533,7 +537,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         choice = torch.zeros(B, E, dtype=torch.long, device=value.device)
     # The .where wires against the grid; a reading with no wires has no place.
     t0, t1 = registry._ranges['text']
-    grid = registry.grid.to(value.device).float()
+    grid = registry.grid.detach().to(value.device).float()
     wires = field.wires.to(value.device).float()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')))
     # A reading is put back as text only where its place is a place of text:
@@ -548,10 +552,6 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     amounts = value.new_zeros(B, width, 256)
     when_code = ps.subspace.whenEncoding.encode(field.when[..., 0].long()).to(value) if ps.subspace.nWhen else None
     when = None if when_code is None else value.new_zeros(B, width, when_code.shape[-1])
-    from Understanding import HeldField
-    is_held = getattr(field, 'is_held', None)
-    if is_held is None:
-        is_held = isinstance(field, HeldField)
     if is_held:
         # The readings overlap (a word, its letters, the whole input): each
         # leaf's percept is pasted at its greatest place, by its match

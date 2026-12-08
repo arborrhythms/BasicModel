@@ -45,8 +45,9 @@ def test_attention_modules_retire_after_the_answer_reader_takes_their_contract()
     torch.testing.assert_close(reader.consume(base,result['content']),base)
     reader.consume_gate.data.fill_(.5)
     reader.consume(base,result['content']).square().sum().backward()
+    assert not hasattr(reader, 'scorer')
     assert keys.grad is None
-    assert any(p.grad is not None for p in reader.scorer.parameters())
+    assert reader.consume_gate.grad is not None and reader.space_bias.grad is not None
 
 
 def test_word_expectation_is_a_trained_distribution_with_one_gain():
@@ -323,13 +324,14 @@ def test_glance_forecast_reads_only_live_word_extents(tmp_path, monkeypatch):
         opened = model._sentence_look_fields[0][0][0]['field']
         owner = model._concept_owner()
         from unittest.mock import patch
-        import ConceptSpread
         calls = []
-        expected = ConceptSpread.expected
-        def measure(current, knowing, **kwargs):
-            calls.append(len(knowing))
-            return expected(current, knowing, **kwargs)
-        with patch.object(ConceptSpread, 'expected', measure):
+        original = owner.concept_expectation.forecast_concepts
+
+        def measure(keys, activation, **kwargs):
+            calls.append(len(activation))
+            return original(keys, activation, **kwargs)
+
+        with patch.object(owner.concept_expectation, 'forecast_concepts', measure):
             short = LookForecast(owner, opened, opened.where)
             padded = torch.nn.functional.pad(opened.where, (0, 0, 0, 7))
             long = LookForecast(owner, opened, padded)

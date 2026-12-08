@@ -361,3 +361,48 @@ def test_the_open_pass_primes_and_reconstructs_with_nothing_of_system_two(tmp_pa
             assert torch.equal(field.evidence[seated], field.primed[rows[seated], streams[seated]])
     finally:
         model.End()
+
+
+def test_sentence_opening_and_inverse_are_invariant_to_both_delay_lanes(tmp_path, monkeypatch):
+    import SentenceField
+    import SentenceLooks
+    from test_item14_unit_delay import _lesson
+    from test_item18_expect import read
+
+    model = _lesson(tmp_path, monkeypatch)
+    owner = model._concept_owner()
+    open_look = SentenceLooks.open_look
+    compared = []
+
+    def compare(model, sid):
+        bank = model.perceptualSpace.sentence_bank(sid)
+        reference = None
+        for lanes in ([0., 0.], [1., 0.], [0., 1.], [1., 1.]):
+            for kind in ('concept', 'percept'):
+                for buf in owner._delay_state(kind):
+                    buf.copy_(buf.new_tensor(lanes))
+            owner._concept_delay_opening.copy_(owner._concept_delay_previous)
+            # The inverse draws among tied spellings and places.
+            with torch.random.fork_rng(devices=[]):
+                basic = owner.cs_read_bank(bank)
+                evidence = owner.cs_forward_content(basic, publish=True)
+                field = SentenceField.open_field(model, sid, evidence)
+                result = open_look(model, sid)
+            native = result._radix_activity
+            reading = (owner._percept_field.events, field.where, field.concept_ids,
+                       field.primed, native.rows, native.strength, native.percepts)
+            if reference is None:
+                reference = tuple(t.detach().clone() for t in reading)
+                assert field.primed.any()
+            else:
+                for actual, expected in zip(reading, reference, strict=True):
+                    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+        compared.append(sid)
+        return result
+
+    monkeypatch.setattr(SentenceLooks, 'open_look', compare)
+    try:
+        read(model, 'delta gamma beta alpha')
+        assert compared
+    finally:
+        model.End()

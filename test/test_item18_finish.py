@@ -17,6 +17,7 @@ def make_named_scalar_model(tmp_path, monkeypatch, *, rules=None):
     from test_output_walk import _stop
     from taught_cut import present
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
+        episodic_concepts=4,
         language_overrides=None if rules is None else {"rulesAvailable": rules})
     model._tensor_peer_while_eager = True
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
