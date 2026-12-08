@@ -536,13 +536,13 @@ def _answer(model, case, index, answers, inputs, state, *, timing=None):
         return bytes(returned.detach().reshape(-1).tolist()).rstrip(b'\0').decode('latin1')
 
 
-def _xor_result(model):
+def _xor_result(model, pairs=None):
     """Use the standing gate's four inputs and its MSE bar on these weights."""
     from AgeChart import xor_mse_bar
     with preserved(model):
-        pairs = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]])
+        pairs = torch.tensor(pairs if pairs else [(0, 0), (0, 1), (1, 0), (1, 1)], dtype=torch.float32)
         source = model.inputSpace.prepInput(list(pairs))
-        target = model.outputSpace.prepOutput([torch.tensor([v]) for v in (0., 1., 1., 0.)])
+        target = model.outputSpace.prepOutput([torch.tensor([v]) for v in (pairs[:, 0] != pairs[:, 1]).float().tolist()])
         batch, _ = model.runBatch(train=False, optimizer=None, batchSize=4, split='train',
                                   batch_override=(source, target))
         if batch is None or batch.outputPred is None:
@@ -667,7 +667,7 @@ def _attained_age(rows):
 # The chart presents its own batch sizes on a model whose training bricks
 # may already have a fixed compiled width.
 @torch.compiler.set_stance('force_eager')
-def assess_age(model, *, all_rows=True):
+def assess_age(model, *, all_rows=True, synthetic_seed=None):
     """Assess this instance without training. Only this function awards an age.
 
     The full report measures higher abilities even after a lower row fails.
@@ -675,16 +675,18 @@ def assess_age(model, *, all_rows=True):
     age awarded is identical for the same observations of that prefix.
     """
     from itertools import groupby
-    from AgeChart import chart
+    from AgeChart import chart, synthetic_chart
     text_model = model.inputSpace.model_type == 'embedding'
     xor_model = (not text_model and tuple(model.inputSpace.inputShape) == (2, 1)
                  and tuple(model.outputSpace.outputShape) == (1, 1))
     rows = []
-    for years, group in groupby(chart(), key=lambda row: row[0]):
+    presentations = chart() if synthetic_seed is None else synthetic_chart(synthetic_seed)
+    for years, group in groupby(presentations, key=lambda row: row[0]):
         first = len(rows)
         for _, name, cases in group:
-            if name == 'exclusive or' and xor_model:
-                result = _xor_result(model)
+            if name == 'exclusive or':
+                result = (_xor_result(model, cases) if xor_model else
+                          dict(status='unavailable', reason='requires the two-input XOR presentation'))
             elif cases and text_model:
                 result = _text_row(model, cases)
             else:
@@ -756,23 +758,90 @@ def main(argv=None):
     parser.add_argument('--speed-only', action='store_true', default=False,
                         help='Run speed probe only, skipping age-chart assessment.')
     parser.add_argument('--age', action='store_true', help='Also run full age-chart assessment.')
+    parser.add_argument('--synthetic-seed', type=int, help='Generate and assess every age-chart row with this seed.')
+    parser.add_argument('--math', action='store_true', help='Assess arithmetic, hypothesis questions and number modalities.')
+    parser.add_argument('--examples', type=int, default=4, help='Maximum math cases per grade.')
+    parser.add_argument('--abilities', action='store_true',
+                        help='Score bare echo, both directions of grounding and spoken instructions independently.')
+    parser.add_argument('--teacher-exam', action='store_true',
+                        help='Give the held-out generated math course exam without training.')
     args = parser.parse_args(argv)
+    if args.examples < 1:
+        parser.error('--examples must be positive')
+    if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None):
+        parser.error('--speed-only conflicts with synthetic or math assessment')
     cfg_path = str(args.model.resolve())
     util.init_config(path=cfg_path, defaults_path=str((root / 'data/model.xml').resolve()))
     model, _ = BaseModel.from_config(cfg_path, data=Data())
     try:
-        if args.checkpoint is not None:
-            model.load_weights(str(args.checkpoint), require_match=True)
+        if args.checkpoint is not None and not model.load_weights(str(args.checkpoint), require_match=True):
+            raise ValueError(f'could not load assessment checkpoint {args.checkpoint}')
         probes = SPEED_PROBE_SENTENCES if args.sentences is None else [
             SPEED_PROBE_SENTENCES[i % len(SPEED_PROBE_SENTENCES)] for i in range(max(0, int(args.sentences)))
         ]
-        speed = measure_speed(model, sentences=probes, warmup=args.warmup)
-        print('speed:', format_speed(speed))
-        if args.age and not args.speed_only:
+        if model.inputSpace.model_type == 'embedding':
+            speed = measure_speed(model, sentences=probes, warmup=args.warmup)
+            print('speed:', format_speed(speed))
+        if args.synthetic_seed is not None:
+            with preserved(model):
+                report = assess_age(model, synthetic_seed=args.synthetic_seed)
+            print(json.dumps(report))
+        if args.abilities:
+            from AssessmentMath import early_abilities
+            print(json.dumps(early_abilities(model, args.synthetic_seed or 0, args.examples)))
+        if args.teacher_exam:
+            from SyntheticMath import STAGES, examples
+            exam = {stage: assess_math_examples(model, examples(
+                stage, 'test', args.synthetic_seed or 0, args.examples, model.inputSpace.scene_shape))
+                for stage in STAGES}
+            exam['single-word echo'] = assess_word_echo(model)
+            print(json.dumps(exam))
+        if args.math:
+            from AssessmentMath import assess_math
+            print(json.dumps(assess_math(model, args.synthetic_seed or 0, args.examples)))
+        if args.age and args.synthetic_seed is None and not args.speed_only:
             report = assess_age(model, all_rows=False)
             print('age:', report['age'], 'chart_speed:', format_speed(report.get('speed')))
     finally:
         model.End()
+
+
+
+def assess_word_echo(model):
+    """Measure the established age-one row without awarding age or opening operators."""
+    from AgeChart import chart
+    name, cases = next((name, cases) for age, name, cases in chart() if name == 'test_echo_a_word_with_its_own_look')
+    return dict(measure=name, **_text_row(model, cases))
+
+
+def assess_math_examples(model, cases):
+    """Score word, tally or felt answers after an independent, target-free read."""
+    from Output import intensity
+    from What import What
+    from Spaces import SentenceTooLong
+    state = _State(model)
+    records = []
+    for case in cases:
+        record = dict(task=case.task, input=case.text, context=case.context, prompt=case.prompt,
+                      expected=case.answer, correct=False)
+        with preserved(model, state):
+            try:
+                model.dispatch_per_row_reset([True])
+                present_context(model, case.context)
+                reading = model.understand(model.inputSpace.prepInput([case.text]))
+                question = What.inference(0, prompt=case.prompt)
+                answer = model.reverseOutput(reading, model.resolveAnswer(reading, question))
+                if isinstance(case.answer, float):
+                    field = intensity(model, answer)
+                    value = float(field.item()) if field is not None and field.numel() == 1 else None
+                    record.update(returned=value, correct=value is not None and abs(value-case.answer) <= .5/255.)
+                else:
+                    value = answer.texts[0] if answer.texts else None
+                    record.update(returned=value, correct=value == case.answer)
+            except SentenceTooLong as error:
+                record['unavailable'] = str(error)
+        records.append(record)
+    return records
 
 
 if __name__ == '__main__':

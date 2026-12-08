@@ -185,17 +185,15 @@
       <xs:element name="sigmaStartScale" type="xs:double" minOccurs="0"/>
       <!-- Global reduction of concept evidence: 1 reduces the two piles, 0 carries both. -->
       <xs:element name="perceptsFromIgnoto" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="personality" minOccurs="0" default="Basic">
+      <!-- Read-only compatibility with historical model files. -->
+      <xs:element name="personality" type="xs:string" minOccurs="0"/>
+      <xs:element name="prematureMeasuring" type="xs:integer" minOccurs="0"/>
+      <xs:element name="collapseEveryOrder" minOccurs="0" default="yes">
         <xs:simpleType><xs:restriction base="xs:string">
-          <xs:enumeration value="Basic"/><xs:enumeration value="Erasmus"/>
-          <xs:enumeration value="Animus"/><xs:enumeration value="Basho"/>
+          <xs:enumeration value="yes"/><xs:enumeration value="no"/><xs:enumeration value="optional"/>
         </xs:restriction></xs:simpleType>
       </xs:element>
-      <xs:element name="prematureMeasuring" minOccurs="0" default="1">
-        <xs:simpleType><xs:restriction base="xs:integer">
-          <xs:enumeration value="0"/><xs:enumeration value="1"/>
-        </xs:restriction></xs:simpleType>
-      </xs:element>
+      <xs:element name="eventLevelSpeech" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="piNeighbours" type="xs:positiveInteger" minOccurs="0"/>
       <!-- How a bounded weight is kept: clamped where read, or projected after each step. -->
       <xs:element name="clampWeights" type="clampWeightsEnum" minOccurs="0"/>

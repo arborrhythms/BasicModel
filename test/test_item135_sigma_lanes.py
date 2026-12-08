@@ -39,7 +39,7 @@ def test_order_zero_keeps_both_piles_and_the_next_order_can_read_the_contrary(mo
     from test_cs_sparse_weights import _cs, _mint_row
     from symbol_fixtures import wire_percepts, write_place
     get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: 0 if key == 'architecture.prematureMeasuring' else get(key, *args, **kwargs))
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: 'no' if key == 'architecture.collapseEveryOrder' else get(key, *args, **kwargs))
     cs = _cs(nS=64, order=2)
     row = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts

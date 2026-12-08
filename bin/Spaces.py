@@ -12691,17 +12691,6 @@ class ConceptualSpace(Space):
         from MemoryLink import link
         return link(self, occurrence, candidates, value=value, where=where, when=when, stream=stream)
 
-    @property
-    def where(self):
-        """Sinusoidal indices of the live eight-space, independent of its ideas.
-
-        The shared registry gives these slots their own range beside the
-        codebooks. Slot coordinates are derived from the model's one ladder,
-        so content changes, batch changes and reset cannot relabel them.
-        """
-        slots = torch.arange(self.stm.nodes, device=self.stm._buffer.device)
-        return self.where_registry.encode('conceptual', slots)
-
     def __init__(self, inputShape, spaceShape, outputShape,
                  stage_idx=None, is_last=False,
                  shared_similarity_codebook=None,
@@ -12739,7 +12728,7 @@ class ConceptualSpace(Space):
         self._order_limit = (max(1, int(TheXMLConfig.get(
             'architecture.conceptLayers'))-1)
             if order_limit is None else int(order_limit))
-        self._zero_order_only = TheXMLConfig.personality() == 'animus'
+        self._zero_order_only = int(TheXMLConfig.get('architecture.conceptLayers')) == 1
         if self._zero_order_only:
             self._order_limit = 0
             order_reservations = (sum(order_reservations),)
@@ -16092,6 +16081,11 @@ class ConceptualSpace(Space):
             store.admit_pending()
         if self.__dict__.get('_pending_relations'):
             self.consolidate_pending(optimizer)
+        pending = self.__dict__.pop('_pending_scalar_views', ())
+        if pending:
+            from PerceptCollections import observe
+            for word, percept, occurrence, stream in pending:
+                observe(self, word, percept, occurrence, stream=stream)
 
     def cs_read_percept_field(self, perception, *, publish=True, keep=True, live_caps=None):
         """The order-zero concepts of the current open-attention percept field.

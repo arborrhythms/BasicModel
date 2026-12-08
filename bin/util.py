@@ -1897,11 +1897,32 @@ class XMLConfig:
         Retired architecture knobs are rejected at ingestion.
         """
         architecture = data.get("architecture", {}) or {}
-        if "notScale" in architecture:
-            previous = architecture.pop("notScale")
-            if "prematureMeasuring" in architecture and architecture["prematureMeasuring"] != previous:
-                raise ValueError(f"{source_path}: conflicting notScale and prematureMeasuring")
-            architecture["prematureMeasuring"] = previous
+        legacy = architecture.pop('personality', None)
+        policy = None
+        for key in ('notScale', 'prematureMeasuring'):
+            if key in architecture:
+                value = architecture.pop(key)
+                if value not in (0, 1):
+                    raise ValueError(f'{source_path}: {key} must be 0 or 1')
+                migrated = 'yes' if value else 'no'
+                if policy is not None and policy != migrated:
+                    raise ValueError(f'{source_path}: conflicting evidence settings')
+                policy = migrated
+        if legacy is not None:
+            profile = str(legacy).casefold()
+            if profile not in ('basic', 'erasmus', 'animus', 'basho'):
+                raise ValueError(f'{source_path}: unknown legacy personality {legacy}')
+            if profile in ('erasmus', 'animus'):
+                policy = 'no'
+            if profile == 'animus':
+                architecture['conceptLayers'] = 1
+            if profile == 'basho':
+                architecture['eventLevelSpeech'] = True
+        if policy is not None:
+            if architecture.setdefault('collapseEveryOrder', policy) != policy:
+                raise ValueError(f'{source_path}: conflicting evidence settings')
+        if architecture.get('collapseEveryOrder', 'yes') not in ('yes', 'no', 'optional'):
+            raise ValueError(f'{source_path}: collapseEveryOrder must be yes, no or optional')
         for retired in ('subsymbolicNoop', 'conceptualWidth', 'subsymbolicOrder', 'symbolicOrder', 'subsymbolicLoop', 'serial', 'modeSchedule', 'readingAttention', 'globalAttention', 'globalAttentionConsume', 'selectedThoughtBudget', 'thinkingBudget'):
             if retired in architecture:
                 raise ValueError(f'{source_path}: <{retired}> is retired; '
@@ -1917,12 +1938,6 @@ class XMLConfig:
         for retired in ('interLossWeight','armaScale','interContrastiveWeight','selectedThoughtPolicyWeight'):
             if retired in training:
                 raise ValueError(f'{source_path}: <{retired}> is retired; use per-level expectation and the ordinary paired grammar credit')
-
-    def personality(self):
-        name = str(self.get('architecture.personality', default='Basic')).casefold()
-        if name not in ('basic', 'erasmus', 'animus', 'basho'):
-            raise ValueError(f'unknown architecture.personality {name!r}')
-        return name
 
     def reload(self):
         """Re-parse all previously loaded sources in order.

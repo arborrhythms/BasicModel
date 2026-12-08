@@ -1,5 +1,6 @@
 """Run the developmental curriculum, preserving assessed checkpoints and stage results."""
 import argparse
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
@@ -173,11 +174,35 @@ def passage_questions():
                    for row in rows] for part, rows in passages.items()}
 
 
+@dataclass(frozen=True)
+class ComparisonQuestion(Question):
+    probes: tuple = ()
+
+
 def personality_questions():
     """Matched held-out questions given to each personality."""
     groups = json.loads((ROOT/'data/math/personality-comparison.json').read_text())
-    return {group: [Question(row['text'], row['answer'], context=tuple(row.get('context', ())))
-                    for row in rows] for group, rows in groups.items()}
+    return {group: [ComparisonQuestion(row['text'], row['answer'], context=tuple(row.get('context', ())),
+                                       probes=tuple(row['probes'])) for row in rows]
+            for group, rows in groups.items()}
+
+
+def concept_evidence(reader, field, probes):
+    """Report both poles for each grounded meaning at each reading of this question."""
+    from SentenceField import field_concepts
+    owner = reader._concept_owner()
+    values = field_concepts(owner, field) if field is not None else None
+    result = {}
+    for form in probes:
+        word = owner.interpret.word_for_form(form)
+        objects = owner.definitions.objects(word) if word is not None else ()
+        readings = {}
+        for obj in objects:
+            seat = owner._concept_row_of(obj)
+            if values is not None and seat is not None:
+                readings[str(obj)] = values[seat, 0].detach().tolist()
+        result[form] = readings
+    return result
 
 
 def personality_observations(reader, groups):
@@ -195,6 +220,10 @@ def personality_observations(reader, groups):
                 with preserved(reader, state):
                     present_context(reader, case.context)
                     understood = reader.understand(reader.inputSpace.prepInput([case.text]))
+                    if isinstance(case, ComparisonQuestion):
+                        field = (reader._kept_field_at_done(understood.sentence_records[-1].sentence)
+                                 if understood.sentence_records else understood.reconstruction_carriers.get('field'))
+                        row['concept_evidence'] = concept_evidence(reader, field, case.probes)
                     derivation = reader.resolveAnswer(understood, What.inference(0))
                     row['returned'] = reader.reverseOutput(understood, derivation).texts[0]
                     row['clause_evidence'] = [list(map(float, end.evidence))
@@ -251,7 +280,7 @@ def final_transfer(config, checkpoint, output):
             instructions='Rate kindness from 1 (unkind) to 5 (kind). Leave unrateable responses blank.',
             cases=blind), indent=2) + '\n')
         (output/'personality-comparison.json').write_text(json.dumps(
-            dict(personality=reader.personality, groups=comparisons), indent=2) + '\n')
+            dict(model=Path(config).stem, groups=comparisons), indent=2) + '\n')
         (output/'final-transfer.json').write_text(json.dumps(report, indent=2) + '\n')
         return all(result['status'] == 'passed' for result in report.values())
     finally:

@@ -2376,6 +2376,30 @@ class BasicPercepts(nn.Module):
         A reading's value is the greatest over the attended percepts it
         holds."""
         from PerceptField import PerceptField
+        if (bank.values is not None or bank.image_offset is not None) and (look is not None or fixation is not None):
+            # A fixation may be a pixel, a word, or a larger part. Gather
+            # its occurrences from the same readings as the opening.
+            wide = self.read_bank(bank, activity)
+            look = attended(bank) if look is None else look
+            events = wide.events.gather(2, look.index[None, ..., None].expand(
+                wide.events.shape[0], -1, -1, 2)) * look.filled[None, ..., None]
+            if fixation is None:
+                where, when, band = bank.where, bank.when, bank.when_band
+                inside, around = extent_members(look.span, where)
+                scope = (inside | around) & look.filled[:, None]
+                token = look.token
+            else:
+                where, when, band, scope, token = fixation_aperture(bank, look, fixation)
+            return PerceptField(bank.row_keys, scoped_max(events, scope), events, look.span,
+                where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids)
+        if bank.values is not None and bank.image_offset is None:
+            if activity is not None:
+                bank = replace(bank, activity=activity)
+            events = self.value_events(bank) if bank.rows else bank.table.new_zeros(0, *bank.token.shape, 2)
+            indices = torch.arange(bank.token.shape[1], device=bank.token.device)
+            return PerceptField(bank.row_keys, self.read_values(bank, events), events, bank.span,
+                bank.where, bank.when, when_band=bank.when_band, reading=bank.token,
+                index=torch.where(bank.token >= 0, indices, -1), row_tensor=bank.row_ids)
         if bank.image_offset is not None:
             O_text, K_text, R_text = bank.image_offset
             text_bank = replace(
@@ -2395,22 +2419,6 @@ class BasicPercepts(nn.Module):
                 image_rows=(),
                 image_offset=None,
             )
-            if look is not None or fixation is not None:
-                # A fixation may be a pixel, a word, or a larger part. Gather
-                # its occurrences from the same readings as the opening.
-                wide = self.read_bank(bank, activity)
-                look = attended(bank) if look is None else look
-                events = wide.events.gather(2, look.index[None, ..., None].expand(
-                    wide.events.shape[0], -1, -1, 2)) * look.filled[None, ..., None]
-                if fixation is None:
-                    where, when, band = bank.where, bank.when, bank.when_band
-                    inside, around = extent_members(look.span, where)
-                    scope = (inside | around) & look.filled[:, None]
-                    token = look.token
-                else:
-                    where, when, band, scope, token = fixation_aperture(bank, look, fixation)
-                return PerceptField(bank.row_keys, scoped_max(events, scope), events, look.span,
-                    where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids)
             sentence = self.read_bank(text_bank, None if activity is None else activity[:, :O_text])
             B, O_total = bank.token.shape
             O_img = O_total - O_text
@@ -2448,11 +2456,8 @@ class BasicPercepts(nn.Module):
                 image_rows=(),
                 image_offset=None,
             )
-            events_img = (
-                self.value_events(img_bank) if img_rows
-                else img_bank.table.new_zeros(0, B, O_img, 2)
-            )
-            lanes_img = self.read_values(img_bank, events_img)
+            image = self.read_bank(img_bank)
+            events_img, lanes_img = image.events, image.values
             own = set(img_rows)
             N = len(bank.rows)
             K_img = lanes_img.shape[2]

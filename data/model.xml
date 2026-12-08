@@ -324,8 +324,8 @@
     <!-- With Not on, the selected Sigma returns its signed value split into
          two lanes. At zero its for and against sums are charted separately. -->
     <perceptsFromIgnoto>true</perceptsFromIgnoto>
-    <personality>Basic</personality>
-    <prematureMeasuring>1</prematureMeasuring>
+    <collapseEveryOrder>yes</collapseEveryOrder>
+    <eventLevelSpeech>false</eventLevelSpeech>
     <piNeighbours>32</piNeighbours>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its

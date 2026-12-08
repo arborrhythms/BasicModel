@@ -13,11 +13,11 @@ def test_where_ranges_are_fixed_and_owned_by_the_model(tmp_path):
     layout = first.where_registry
     inputs, parts, wholes = [layout.slices[key] for key in ('text', 'parts', 'wholes')]
     assert layout.boxes['symbols'][0][:2] == (0, 0)
-    assert layout.slices['symbols'][0] >= layout.slices['conceptual'][1]
+    assert layout.slices['symbols'][0] >= wholes[1]
     assert inputs[0] == 0 and inputs[1] == layout.slices['numeric'][0]
     assert layout.slices['numeric'][1] == layout.slices['scalar'][0]
     assert layout.slices['scalar'][1] == parts[0]
-    assert parts[1] == wholes[0] and wholes[1] == layout.slices['conceptual'][0]
+    assert parts[1] == wholes[0]
     assert first.perceptualSpace.subspace.what.where_offset == parts[0]
     assert first.wholeSpace.subspace.what.where_offset == wholes[0]
     first.perceptualSpace.percept_store.ensure_atomic_bytes([b'x', b'y'])
@@ -35,49 +35,25 @@ def test_where_ranges_are_fixed_and_owned_by_the_model(tmp_path):
     second.symbolSpace.soft_reset()
 
 
-def test_input_occurrences_and_conceptual_slots_use_their_own_ranges():
-    from WhereRegistry import WhereRegistry
-    registry = WhereRegistry([('text', 256), ('parts', 64), ('wholes', 8),
-                              ('conceptual', 128)])
-    rows = torch.tensor([[12, 12, -1]])
-    positions = torch.tensor([[0, 1, 2]])
-    where = registry.intervals('text', torch.where(rows >= 0, positions, -1))
-    assert where[0, 0, 1] <= where[0, 1, 0]
-    assert where.dtype == torch.int64
-    assert where[0, 0, 0] == registry.slices['text'][0]
-    assert where[0, 2].tolist() == [-1., -1.]
-    thought = registry.intervals('conceptual', rows)
-    assert thought[0, 0, 0] == registry.slices['conceptual'][0] + 12
-    torch.testing.assert_close(thought[0, 0], thought[0, 1])
-    assert registry.slices['conceptual'][1] - registry.slices['conceptual'][0] == 128
-
-
-def test_live_conceptual_eight_space_has_fixed_sinusoidal_slot_addresses(tmp_path):
+def test_internal_memory_has_no_separate_location(tmp_path):
+    from copy import deepcopy
     from test_grounded_xor import grounded_model
     model, _ = grounded_model(tmp_path)
-    cs = model.conceptualSpace
-    registry = model.where_registry
-    start, end = registry.slices['conceptual']
-    # One address for each place of a row's tree: the pool (stmNodes).
-    assert cs.stm.capacity == 8
-    places = cs.stm.nodes
-    assert end - start == places == 512
-    bands = cs.where.clone()
-    from architecture import WHERE_WIRES
-    assert bands.shape == (places, WHERE_WIRES)
-    addresses = registry.decode(bands)
-    torch.testing.assert_close(addresses, torch.arange(start, end))
-    assert torch.unique(bands, dim=0).shape[0] == places
-    for name, (other_start, other_end) in registry.slices.items():
-        if name != 'conceptual':
-            assert end <= other_start or start >= other_end
-    # Locations index the tree's places, independently of identity and batch.
-    cs.stm.begin_forward(2)
-    cs.stm.push(0, torch.ones(cs.stm.concept_dim), concept_row=3)
-    cs.stm.push(0, torch.ones(cs.stm.concept_dim), concept_row=3)
-    torch.testing.assert_close(cs.where, bands, rtol=0, atol=0)
-    cs.stm.clear()
-    torch.testing.assert_close(cs.where, bands, rtol=0, atol=0)
+    try:
+        registry = model.where_registry
+        assert {'conceptual', 'concepts', 'mtm', 'ltm'}.isdisjoint(registry.slices)
+        assert deepcopy(registry).slices == registry.slices
+        # Identical tokens at different input occurrences keep their own locations.
+        intervals = registry.intervals('text', torch.tensor([0, 1, -1]))
+        assert intervals.tolist() == [[0, 1], [1, 2], [-1, -1]]
+        assert registry.place(intervals[:2, 0]).tolist() == [[1, 0, 0], [2, 0, 0]]
+        # Encoding periods in older checkpoints included the former MTM/LTM tail.
+        assert registry.encoding.capacity == (registry.capacity + model._concept_owner().mtm.capacity
+                                              + model.symbolSpace.ltm_store.capacity)
+        unused = registry.slices['wholes'][1]
+        assert registry.place([unused]).tolist() == [[-1, -1, -1]]
+    finally:
+        model.End()
 
 
 def test_large_where_ranges_keep_symbol_row_addresses_exact():

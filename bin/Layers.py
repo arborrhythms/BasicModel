@@ -5638,11 +5638,10 @@ class NotLayer(Layer):
     def __init__(self, things, scale=None):
         super().__init__(int(things), 2 * int(things))
         self.things = int(things)
+        policy = TheXMLConfig.get('architecture.collapseEveryOrder', default='yes')
+        self.optional_collapse = scale is None and policy == 'optional'
         if scale is None:
-            scale = (0 if TheXMLConfig.personality() in ('erasmus', 'animus') else
-                     TheXMLConfig.get('architecture.prematureMeasuring'))
-            if float(scale) not in (0., 1.):
-                raise ValueError('architecture.prematureMeasuring must be 0 or 1')
+            scale = int(policy == 'yes')
         self.scale = float(scale)
         if not 0. <= self.scale <= 1.:
             raise ValueError('the Not\'s scale is from 0 to 1')

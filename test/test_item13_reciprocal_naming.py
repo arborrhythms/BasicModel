@@ -2,7 +2,6 @@
 import pytest
 import torch
 
-from ModelAttention import stage_symbol_bank
 from Output import intensity
 from SymbolField import replay_transitions
 from reading_fixtures import use_eager_reading
@@ -52,8 +51,7 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
         assert store.referent_of(a) != ('sym', witness)
         assert int(store.episodic_concepts[a, 0]) == witness
         predictor = model.symbolSpace.expectation
-        stage_symbol_bank(model, predictor)
-        initial = replay_transitions(predictor, store, len(store.parts))
+        initial = model.sequence_replay_loss(batch_size=len(store.parts))
         assert initial is not None and float(initial.detach()) > 0.
         optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
         for _ in range(16):
@@ -62,6 +60,9 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
             loss.backward()
             optimizer.step()
         assert float(replay_transitions(predictor, store, len(store.parts)).detach()) < float(initial.detach())
+        from AssessmentMath import number_modalities
+        records = number_modalities(model, (2, 5))
+        assert [(r['source'], r['status']) for r in records] == [('word', 'passed'), ('pixel', 'passed')] * 2, records
         optimizer = model.getOptimizer()
         for i, name in enumerate(names):
             assert owner.interpret.referent(ids[i]) == objects[i]

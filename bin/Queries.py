@@ -1485,8 +1485,11 @@ class ThoughtLTMCapability:
         # The key is the top of STM's stack, whatever the pattern (rule 60):
         # a question when one is there, or any other idea.
         located = where is not None or when is not None
-        address = dict(where=where, when=when) if located else stm_address(stm, stream)
-        matched = query(store, stm_key(store, stm, stream, work=work), stream=stream,
+        cue = stm_key(store, stm, stream, work=work)
+        # A thought's insertion time can refine a content query. Only a
+        # requested location or time can initiate an address-only search.
+        address = dict(where=where, when=when) if located else (stm_address(stm, stream) if cue else {})
+        matched = query(store, cue, stream=stream,
                         max_records=min(1, max_records), work=work, references=references,
                         excluded=held, **address)
         if located or isinstance(pattern, ConceptualField):
