@@ -217,7 +217,8 @@ def test_event_without_factored_refs_uses_the_captured_verb_reading(monkeypatch)
     from test_identity_threading import recorded_identity_reading
     from ClauseJournal import finish_clause
     f = SentenceFixture(monkeypatch)
-    entry, _, _ = recorded_identity_reading(f, ('change', ('bind', 'subject'), 'action'))
+    from reading_fixtures import application
+    entry, _, _ = recorded_identity_reading(f, application('action', ('bind', 'subject')))
     clause = finish_clause(f.language, entry, registry=f.registry)
     verb = native(f.cs, torch.ones(16)*.25)
     from Spaces import _concept_alloc_of
@@ -323,9 +324,10 @@ def test_capacity_eviction_during_close_drops_only_the_evicted_tokens_history(mo
     for name in ('subject','alias','place','target'):
         f.noun(name, order=1)
         higher_word(f, name)
+    from reading_fixtures import application
     tree = ('add',
-        ('change', ('lower_unary', 'subject'), ('verb', 'move', ('lower_unary', ('surface', 'd', 'place')))),
-        ('change', ('lower_unary', 'alias'), ('verb', 'affect', ('lower_unary', ('surface', 'd', 'target')))))
+        application(application('move', ('lower_unary', ('surface', 'd', 'place'))), ('lower_unary', 'subject')),
+        application(application('affect', ('lower_unary', ('surface', 'd', 'target'))), ('lower_unary', 'alias')))
     entry, _, _ = recorded_identity_reading(f, tree, dummy_binds=(0,1,2,3))
     resolver = f.cs.components.reference_close
     clause = finish_clause(f.language, entry, registry=f.registry)

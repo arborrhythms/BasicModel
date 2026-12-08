@@ -73,6 +73,44 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     `data/complete.grammar`.
   - The eight retired operators stay inactive in `complete.grammar`. Other grammars
     retain their declared implementations. The upper field projection is named `wholes`.
+- **Found in the whole-suite run on `main` at `6f2c89ee06`** (ArborStudio, CPU, 2026-12-07: 496
+  failed, 64 errors, 7273 passed; 52 of those are artefacts of an export with no git history).
+  Repaired since: the fixtures that looked up a retired rule, the public query that formed
+  `isPart`, `isEqual` and `isTrue`, the test stores nothing owned, and the consolidation
+  fixture's reading. Still open:
+  - **The pending application does not do all that `change` and `verb` did.** A nested
+    application's operand appears twice in the plan, once under the pending VP and once hoisted
+    (`finish_clause`, `bin/ClauseJournal.py`; `test_identity_threading.py` (2),
+    `test_item25_completion.py` (1), `test_memory_consolidation.py` (1)). A `compound` clause
+    takes the greater of its operands' orders where the S clause lowered it
+    (`test_orders_learned.py` (2), `test_identity_corpus.py` (1)). The clause's identity
+    follows the operand, not the relation's event (`test_event_storage.py` (1)). The clause
+    does not change its subject's state (`test_reference_description.py` (2)).
+    `closing_question` recurses into a pending VP that has no written row
+    (`bin/ThoughtClosing.py:33`; `test_sentence_expectation.py` (1)).
+  - **No operation of the complete grammar reads the recorded taxonomy.** `isPart` followed
+    recorded Part edges over several hops and filled an open role; `part` compares the two
+    codes (shared size over the size of the first). Fourteen tests of chains, dead ends,
+    cycles and open fills have no counterpart: `test_replacement_kernel_contracts.py` (5),
+    `test_negative_expectation.py` (3), `test_unified_thought_controller.py` (2),
+    `test_item6_2_thinking.py` (2), `test_thought_review.py` (2), and one each in
+    `test_taxonomy_policy.py`, `test_thought_intuition.py`, `test_math_chain_section14.py`,
+    `test_math_chain_repair.py`. A concluded `part` writes its own score on the Part edge.
+    A public part request with raw vectors now runs where the taxonomy face refused it
+    (`test_taxonomy_entry.py` (1), `test_reasoning_cde_model.py` (1)). **For Alec.**
+  - **`model_for` (`test/test_thought_model_fixture.py:44`) passes the whole codebook through a
+    sigmoid**, so a one-hot test code reads .731 and .5 and any two such concepts are .97 part
+    of each other. Production codes have no such floor (a fresh `data/model.xml` model: -.34 to
+    .71, pairwise `part` .23 to .83).
+  - **An illegal operator costs nothing with `minimalWFF` off** (`bin/Language.py`,
+    `illegal_operator_cost = 0.25 * self.operator_cost`, from `154d817a9e`, pinned by
+    `test_illegal_operator_cost_respects_minimal_wff_and_xml_default`). With learned legality
+    on, the lesson of `test_item18_trust.py` then never learns to close; each silent reading
+    writes a row and LTM overflows (`test_item18_trust.py` (10), `test_item18_round_a.py` (2)).
+    Charging the declared cost removed 11 of the 12 in a scratch tree. **For Alec:** is the
+    charge for an illegal operator part of C(O), or the signal that teaches legality?
+  - **`MM_ltm_consolidation_serial_fixture.xml` reads with `perceptsFromIgnoto` on** since
+    `077c6932c0`; its tests now supply their reading and pass either way.
 - **Tests that pass on one run and fail on the next** (CPU, same tree, 2026-12-07; no cause
   traced): `test_item18_perceptual_scalar.py` (0 to 2 of 10, a different test each time),
   `test_item14_tree_evaluation.py::test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it`

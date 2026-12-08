@@ -153,7 +153,7 @@ def test_answer_rendering_does_not_reopen_a_completed_closing():
     from Understanding import SentenceEndState
     from meaning_fixtures import unsupported as question
     model, registry, _, part, whole = _catalog_world()
-    source = question(registry.form('isPart', part, whole), (('evidence', -1),))
+    source = question(registry.form('part', part, whole), (('evidence', -1),))
     field = SentenceEndState(source, query=source, thought_completed=True)
     assert model._run_selected_sentence_thoughts((field,)) == ()
     assert field.detached().thought_completed

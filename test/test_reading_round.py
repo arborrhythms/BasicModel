@@ -210,7 +210,8 @@ def test_order_zero_bind_keeps_its_introduction_and_event(monkeypatch, durable_m
     from Meaning import ConceptualMeaning
     from test_clause_acceptance import SentenceFixture
     f = SentenceFixture(monkeypatch)
-    entry, _, handle = record(f, ('change', ('bind', 'subject'), 'predicate'),
+    from reading_fixtures import application
+    entry, _, handle = record(f, application('predicate', ('bind', 'subject')),
                              leaf_orders=[0, 0])
     clause = finish_clause(f.language, entry, registry=f.registry)
     resolver = f.cs.components.reference_close

@@ -316,12 +316,13 @@ def test_kept_clause_and_durable_row_read_the_predication_order(monkeypatch, sub
     from test_clause_acceptance import SentenceFixture
     from reading_fixtures import finish_reading
     f = SentenceFixture(monkeypatch)
-    entry = f.program(('change', 'subject', 'predicate'))
+    from reading_fixtures import application
+    entry = f.program(application('predicate', 'subject'))
     concept_ids = entry.concept_ids.clone()
-    concept_ids[0] = f.cs.new_concept(order=subject_order)
-    entry = replace(entry, concept_ids=concept_ids, leaf_orders=torch.tensor([subject_order,0]))
+    concept_ids[1] = f.cs.new_concept(order=subject_order)
+    entry = replace(entry, concept_ids=concept_ids, leaf_orders=torch.tensor([0,subject_order]))
     clause = finish_reading(f.language, entry, registry=f.registry)
     assert clause.order == closed_order
     row = f.store.write_clause(clause)
-    assert dict(f.store.raw_meaning_of(row).bindings)['_identity'] == ('sym', int(entry.concept_ids[0]))
+    assert dict(f.store.raw_meaning_of(row).bindings)['_identity'] == ('sym', int(entry.concept_ids[1]))
     assert f.store.order_of_row(row) == subject_order

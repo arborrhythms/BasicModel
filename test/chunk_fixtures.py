@@ -154,6 +154,31 @@ class Walk:
         return stm,scope,records,values
 
 
+RETIRED_COMPOSE = {
+    'change': {'_': 'change_argout1 = change.forward(change_argin1, change_argin2)', 'clause': 'S'},
+    'verb': {'_': 'verb_argout1 = verb.forward(verb_argin1, verb_argin2)', 'clause': 'VP'},
+    'modifier': 'modifier_argout1 = modifier.forward(modifier_argin1, modifier_argin2)',
+    'preposition': 'preposition_argout1 = preposition.forward(preposition_argin1, preposition_argin2)',
+}
+
+
+def declare_compose(f, *names):
+    """Declare compose rules retired from the complete grammar for a test of
+    their own behaviour. They are appended, so the complete rules keep their
+    local indices; the declarations are the retired grammar lines verbatim."""
+    import Language
+    from PartsOfSpeech import PartsOfSpeech, formal_arguments
+    grammar = Language.Grammar()
+    grammar.configure({'compose': {'rule': [RETIRED_COMPOSE[name] for name in names]}})
+    grammar._reassign_space_roles_from_layer_classes()
+    rules = tuple(rule for rule in grammar.rules_upward if rule.method_name in names)
+    assert {rule.method_name for rule in rules} == set(names)
+    f.binary = (*f.binary, *rules)
+    f.language._compose_binary_rules = f.binary
+    f.language.parts_of_speech = PartsOfSpeech(formal_arguments((*f.binary, *f.unary)))
+    return rules
+
+
 def choice(value, *, kind=1, local=0, identity=0, chunk=-1, bind=False, order=1, head=1):
     ids = torch.zeros(len(value),dtype=torch.long,device=value.device)
     active = torch.ones(len(value),dtype=torch.bool,device=value.device)

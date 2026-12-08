@@ -19,7 +19,8 @@ def field_cost(weight):
     field.anticipate((torch.zeros_like(values), torch.tensor([0]), *state[2:]))
     field.arrive(state, torch.tensor([True]))
     root = values[:, 0]
-    observation = dict(record=NS(root=root), reference_plans=[], entries=[])
+    observation = dict(record=NS(root=root), reference_plans=[], entries=[],
+                       arrival_count=torch.ones(1, dtype=torch.long))
     host = NS(reconstruct_in_loop=False, symbol_field_loss_weight=weight,
         symbolSpace=NS(expectation=None),
         _tensor_pushed_ideas=values, _publish_sentence_scratch=lambda *_: None,

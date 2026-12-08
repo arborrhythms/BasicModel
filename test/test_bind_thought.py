@@ -21,7 +21,7 @@ from ThoughtReferences import bindings, evidence_pair, open_slots, with_slots
 from constituent_corpus import KINDS, corpus
 from test_clause_acceptance import SentenceFixture
 from test_item6_2_thinking import world, run
-from reading_fixtures import record_reading
+from reading_fixtures import application, record_reading
 from nomination_fixtures import recurrent_word
 
 
@@ -153,8 +153,8 @@ def test_g1_runtime_bind_generator_referent_with_distractor(monkeypatch, kind, o
         obj = f.noun(word, order=order)
         with torch.no_grad():
             f.cs.similarity_codebook.W[f.cs._concept_row_of(obj)].copy_(point)
-    program, _, _ = record(f, ('change', ('bind', KINDS[kind]), VERBS[0]),
-                           dummy_binds=(0,), leaf_orders=(1, 0))
+    program, _, _ = record(f, application(VERBS[0], ('bind', KINDS[kind])),
+                           dummy_binds=(0,), leaf_orders=(0, 1))
     clause = finish_clause(f.language, program, registry=f.registry)
     from ReferenceClose import constituents
     node = constituents(clause)[0]
@@ -167,7 +167,7 @@ def test_g1_runtime_bind_generator_referent_with_distractor(monkeypatch, kind, o
     assert evidence_pair(result.value) == pytest.approx((result.support_true, result.support_false))
     assert result.support_true + result.support_false == pytest.approx(1.)
     torch.testing.assert_close(f.registry.reverse(result, program.leaves),
-                               program.leaves[:1], rtol=0, atol=0)
+                               program.leaves[1:], rtol=0, atol=0)
     receipt('G1', f'{kind}-{other}', text=f'a {KINDS[kind]} ; a {KINDS[other]} ; the {KINDS[kind]}',
             expected=expected, chosen=actual[1], pair=[result.support_true, result.support_false])
 
@@ -196,15 +196,15 @@ def test_g2_generated_leaf_without_object_uses_same_resolver(monkeypatch, kind, 
     with torch.no_grad():
         f.cs.similarity_codebook.W[f.cs._concept_row_of(word)].sigmoid_()
     f.words[marker] = word, word
-    program = f.program(('change', marker, VERBS[0]))
-    program = replace(program, leaves=torch.stack((f.atoms[7], f.atoms[4])),
-                      leaf_orders=torch.tensor([f.cs._concept_source_order(word), 0]),
+    program = f.program(application(VERBS[0], marker))
+    program = replace(program, leaves=torch.stack((f.atoms[4], f.atoms[7])),
+                      leaf_orders=torch.tensor([0, f.cs._concept_source_order(word)]),
                       close_references=True)
     program = record_reading(f.language, program)
     assert f.cs._concept_source_order(word) == 0
     requests = reference_requests(f.language, program.actions,
         leaf_orders=program.leaf_orders)
-    assert 0 not in requests
+    assert 1 not in requests
     clause = finish_clause(f.language, program, registry=f.registry)
     from ReferenceClose import constituents
     nodes = constituents(clause)
@@ -227,7 +227,7 @@ def test_g2_generated_leaf_without_object_uses_same_resolver(monkeypatch, kind, 
     result = execute(f, query)
     assert result.value.role_refs[0] == expected
     emitted = f.registry.reverse(result, program.leaves)
-    torch.testing.assert_close(emitted, program.leaves[:1], rtol=0, atol=0)
+    torch.testing.assert_close(emitted, program.leaves[1:], rtol=0, atol=0)
     receipt('G2', f'{kind}-{other}', text=f'a {KINDS[kind]} ; a {KINDS[other]} ; {marker} {VERBS[0]}',
             expected=expected, chosen=result.value.role_refs[0][1],
             pair=[result.support_true, result.support_false], emitted=len(emitted))
@@ -242,8 +242,8 @@ def test_g3_four_role_witnesses_open_elision_then_bind_or_remain_open(monkeypatc
                               mode='mint' if witness == 0 else 'bind', training=True)
     assert 2 in f.resolver.expected_roles(f.atoms[4])
     expected = f.identities[target] if accessible else None
-    program = f.program(('change', KINDS[(kind+1) % len(KINDS)], VERBS[0]))
-    program = replace(program, leaves=torch.stack((f.atoms[(kind+1) % 4], f.atoms[4])),
+    program = f.program(application(VERBS[0], KINDS[(kind+1) % len(KINDS)]))
+    program = replace(program, leaves=torch.stack((f.atoms[4], f.atoms[(kind+1) % 4])),
                       leaf_orders=torch.zeros(2, dtype=torch.long))
     program = record_reading(f.language, program)
     clause = finish_clause(f.language, program, registry=f.registry)
@@ -382,20 +382,20 @@ def test_selected_open_formation_keeps_one_site_and_its_objectless_cue(monkeypat
     with torch.no_grad():
         f.cs.similarity_codebook.W[f.cs._concept_row_of(word)].sigmoid_()
     f.words['m'] = word, word
-    program = f.program(('change', 'm', VERBS[0]))
+    program = f.program(application(VERBS[0], 'm'))
     program = replace(program, binding_choices=True,
-        leaf_orders=torch.tensor([f.cs._concept_source_order(word), 0]))
+        leaf_orders=torch.tensor([0, f.cs._concept_source_order(word)]))
     program = record_reading(f.language, program)
     refs = program.operation_refs.clone()
-    refs[-1, 0] = 0
+    refs[-1, 1] = 0
     program = replace(program, operation_refs=refs)
     clause = finish_clause(f.language, program, registry=f.registry)
     assert ('referent', 0) in open_slots(clause.meaning)
     assert not constituents(clause), 'an explicit open role is not a second NP request'
     metadata = dict(dict(bindings(clause.meaning)['_reference_sites'])[0])
-    assert metadata['leaves'] == (0,)
-    assert tuple(metadata['content']) == tuple(program.leaves[0].tolist())
-    assert tuple(metadata['cue']) == tuple(program.leaves[0].tolist())
+    assert metadata['leaves'] == (1,)
+    assert tuple(metadata['content']) == tuple(program.leaves[1].tolist())
+    assert tuple(metadata['cue']) == tuple(program.leaves[1].tolist())
 
 
 def test_pending_subject_keeps_its_composed_predicate_when_stored(monkeypatch):
@@ -405,12 +405,12 @@ def test_pending_subject_keeps_its_composed_predicate_when_stored(monkeypatch):
     with torch.no_grad():
         f.cs.similarity_codebook.W[f.cs._concept_row_of(word)].sigmoid_()
     f.words['m'] = word, word
-    program = f.program(('change', 'm', ('verb', VERBS[0], KINDS[0])))
+    program = f.program(application(application(VERBS[0], KINDS[0]), 'm'))
     program = replace(program, binding_choices=True,
         leaf_orders=torch.zeros(3, dtype=torch.long))
     program = record_reading(f.language, program)
     refs = program.operation_refs.clone()
-    refs[-1, 0] = 0
+    refs[-1, 1] = 0
     program = replace(program, operation_refs=refs)
     clause = finish_clause(f.language, program, registry=f.registry)
     assert clause.meaning.roles[1].any()
@@ -428,14 +428,14 @@ def test_pending_subject_keeps_its_composed_predicate_when_stored(monkeypatch):
 def test_pending_name_stays_the_word_after_an_object_is_admitted(monkeypatch):
     from ClauseJournal import finish_clause
     f = native(monkeypatch)
-    program = f.program(('change', KINDS[0], VERBS[0]))
+    program = f.program(application(VERBS[0], KINDS[0]))
     word, obj = f.words[KINDS[0]]
     assert word != obj
     program = replace(program, binding_choices=True,
         leaf_orders=torch.zeros(2, dtype=torch.long))
     program = record_reading(f.language, program)
     refs = program.operation_refs.clone()
-    refs[-1, 0] = 0
+    refs[-1, 1] = 0
     clause = finish_clause(f.language, replace(program, operation_refs=refs),
                            registry=f.registry)
     assert bindings(clause.meaning)['_forward_references'] == ((0, word),)

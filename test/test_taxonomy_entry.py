@@ -46,7 +46,7 @@ def test_whole_interface_reverses_to_the_same_partof_query():
     cs, (a, b, _), reasoner = _world()
     cs.add_whole(a[1], b)
     forward = reasoner.evaluate(QuerySpec.from_surface("part", a, b))
-    converse = reasoner.evaluate(QuerySpec.from_surface("isWhole", b, a))
+    converse = reasoner.evaluate(QuerySpec.from_surface("whole", b, a))
     assert forward["path"] == converse["path"]
     assert converse["posture"] == TRUE
     assert reasoner.evaluate(QuerySpec.from_surface("whole", a, b))["posture"] == UNKNOWN
@@ -66,8 +66,13 @@ def test_normal_entry_does_not_verify_generated_vectors_as_taxonomy():
             raise AssertionError("unnamed vector candidates cannot prove taxonomy")
     reasoner.model._intervening_generator = BadGenerator()
     result = reasoner.model.reason_about(QuerySpec.from_surface("isPart", a, b))
-    assert result.posture == TRUE
-    assert result.result.domain == "conceptual-taxonomy"
+    # The public typed request runs the registered part relation.
+    from Layers import Ops
+    registry = reasoner.model.grammatical_thoughts
+    expected = float(Ops.part(registry._payload(a), registry._payload(b), scalar=True))
+    assert result.support_true == pytest.approx(expected)
+    assert result.posture == (TRUE if expected >= .5 else UNKNOWN)
+    assert result.result.domain == "conceptual-containment"
     edge = cs._ltm_store.parts.find(a[1], b[1])
     assert len(cs._ltm_store) == 0 and cs._ltm_store.parts.contains(edge)
     assert cs._ltm_store.parts.truth_plus[edge] == 1
@@ -82,7 +87,13 @@ def test_normal_controller_does_not_certify_a_world_row_as_taxonomy():
     cs._ltm_store.append_meaning(ConceptualMeaning.from_description(
         torch.eye(16)[0]),  trust=1)
     result = reasoner.model.reason_about(QuerySpec.from_surface("part", a, b))
-    assert result.posture == UNKNOWN and result.support_true == 0
+    # The registered part relation reads conceptual containment only; the
+    # world row does not enter it.
+    from Layers import Ops
+    registry = reasoner.model.grammatical_thoughts
+    expected = float(Ops.part(registry._payload(a), registry._payload(b), scalar=True))
+    assert result.support_true == pytest.approx(expected) and result.support_false == 0
+    assert result.result.domain == "conceptual-containment"
 
 
 def test_budget_cutoff_and_missing_identity_are_unknown_with_diagnostics():

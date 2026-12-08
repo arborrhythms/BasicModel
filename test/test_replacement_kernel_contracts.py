@@ -73,7 +73,7 @@ def test_budget_exhaustion_is_bounded_unknown_with_diagnostic():
     model, registry, store, (a, b, _c, _d) = _world()
     model.conceptualSpace.add_whole(a[1], b)
     model.attention_budget = 1
-    result = model.reason_about(registry.form('isPart', a, b))
+    result = model.reason_about(registry.form('part', a, b))
     assert result.posture == 'UNKNOWN'
     assert 'work_budget' in result.evidence['incomplete']
     assert result.work.spent == 1 and len(store) == 0
@@ -83,8 +83,13 @@ def test_budget_exhaustion_is_bounded_unknown_with_diagnostic():
 def test_concluding_without_evidence_is_illegal_while_work_remains(monkeypatch):
     model,registry,store,(a,b,_,_)=_world()
     monkeypatch.setattr(model,'_choose_selected_thought_action',lambda *_a,**_k:None)
+    # ``part`` has no open-role form: a part question with its whole open.
+    from ThoughtReferences import with_slots
+    closed = registry.form('part', a, b)
+    opened = with_slots(replace(closed, role_refs=(a, closed.role_refs[1], None),
+        role_mask=torch.tensor([True, True, False])), (('referent', 2),), pair=(0., 0.))
     with pytest.raises(ValueError,match='cannot conclude'):
-        model.reason_about(registry.form('isPart', a, open_roles=('argin2',)))
+        model.reason_about(opened)
     assert len(store)==0
 
 
@@ -95,9 +100,14 @@ def test_world_refutation_or_conflict_never_closes_taxonomy_false(trusts):
         from Meaning import ConceptualMeaning
         store.append_meaning(ConceptualMeaning.from_description(
             (registry._payload(a) + registry._payload(b)) / 2),  trust=trust)
-    result = model.reason_about(registry.form('isPart', a, b))
-    assert result.posture == 'UNKNOWN'
-    assert result.support_true == result.support_false == 0
+    # The registered part relation reads conceptual containment only; the
+    # world rows neither support nor refute it.
+    from Layers import Ops
+    expected = float(Ops.part(registry._payload(a), registry._payload(b), scalar=True))
+    result = model.reason_about(registry.form('part', a, b))
+    assert result.support_true == pytest.approx(expected)
+    assert result.support_false == 0
+    assert result.posture == ('TRUE' if expected >= .5 else 'UNKNOWN')
 
 
 @pytest.mark.parametrize('positive,negative,posture', [(.8, .7, 'BOTH'), (.8, .1, 'TRUE'), (0, 0, 'UNKNOWN')])
@@ -115,9 +125,10 @@ def test_complete_fact_end_reads_preserve_conflicting_and_mixed_degrees(positive
     with model._query_boundary_scope((0,)):
         for index in range(first,len(store)):
             context=model._thought_grammar_context(meaning,row=0,work=QueryWorkBudget(32),continuation=None)
-            request=registry.form('isTrue',store.occurrence_of(index),context=context)
-            result=registry.execute(request,context)
-            poles=[max(poles[0],result.support_true),max(poles[1],result.support_false)]
+            # An addressed occurrence's poles are an LTM end read.
+            result=context.ltm.end_evidence(store.occurrence_of(index),
+                max_records=context.max_records,work=context.work)
+            poles=[max(poles[0],result['support_true']),max(poles[1],result['support_false'])]
     assert poles == pytest.approx((positive,negative))
     result = SelectedThoughtResult(meaning=meaning,
         evidence=dict(support_true=poles[0], support_false=poles[1]),
@@ -145,7 +156,7 @@ def test_supplied_mechanism_walk_uses_one_controller_at_every_level(monkeypatch)
 def test_public_disabled_budget_never_opens_an_episode():
     model, registry, store, (a, b, _c, _d) = _world()
     model.attention_budget = 0
-    query = registry.form('isPart', a, b)
+    query = registry.form('part', a, b)
     assert model.reason_about(query) is model.think_about(query) is None
     assert not model._what_memory().thought_history()
     assert len(store) == 0

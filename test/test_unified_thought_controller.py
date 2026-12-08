@@ -7,11 +7,17 @@ from Models import SelectedThoughtResult
 from test_normal_thought_controller import _catalog_world
 
 
+def _part_support(registry, x, y):
+    """The registered part relation's conceptual-containment support."""
+    from Layers import Ops
+    return float(Ops.part(registry._payload(x), registry._payload(y), scalar=True))
+
+
 @pytest.mark.parametrize("entry", ["reason_about", "think_about"])
 def test_public_reasoning_uses_one_completed_boundary_and_episode(entry, monkeypatch):
     model, registry, memory, part, whole = _catalog_world()
     model.reasoning_iterations = model.attention_budget = 64
-    question = registry.form("isPart", part, whole)
+    question = registry.form("part", part, whole)
     calls = []
     run = model.run_selected_thought
 
@@ -25,7 +31,7 @@ def test_public_reasoning_uses_one_completed_boundary_and_episode(entry, monkeyp
 
     assert isinstance(result, SelectedThoughtResult)
     assert calls == [question]
-    assert result.evidence["support_true"] == 1.0
+    assert result.evidence["support_true"] == pytest.approx(_part_support(registry, part, whole))
     assert result.work.spent == memory.thought_state().work_spent
     assert memory.thought_state().finished
     assert not memory.in_episode(0)
@@ -36,13 +42,13 @@ def test_public_reasoning_uses_one_completed_boundary_and_episode(entry, monkeyp
 def test_public_answer_accepts_the_completed_meaning_without_surface_dispatch(monkeypatch):
     model, registry, memory, part, whole = _catalog_world()
     model.reasoning_iterations = 64
-    question = registry.form("isPart", part, whole)
+    question = registry.form("part", part, whole)
     monkeypatch.setattr(model, "_detect_query", lambda *_args: pytest.fail(
         "a surface dispatcher selected the thought"), raising=False)
 
     payload = model.answer_query(question)
 
-    assert payload["support_true"] == 1.0
+    assert payload["support_true"] == pytest.approx(_part_support(registry, part, whole))
     assert isinstance(model._last_selected_thought, SelectedThoughtResult)
     assert memory.thought_state().finished and not memory.in_episode(0)
     assert "kernel" not in payload
@@ -50,7 +56,7 @@ def test_public_answer_accepts_the_completed_meaning_without_surface_dispatch(mo
 
 def test_candidate_payloads_are_detached_from_the_hard_choice():
     model, registry, _memory, part, whole = _catalog_world()
-    root = registry.form("isPart", part, whole)
+    root = registry.form("part", part, whole)
     from dataclasses import replace
     values = root.roles.detach().clone().requires_grad_()
     candidate = replace(root, roles=values)
@@ -227,7 +233,7 @@ def test_nested_cutoff_drains_the_actual_depth_without_fresh_work(budget, with_e
     store = model.symbolSpace.ltm_store
     attach_clause_index(model, store, model.conceptualSpace)
     source = store.append_relation(part[1], whole[1], truth_plus=1.)
-    question = registry.form('isPart', part, whole)
+    question = registry.form('part', part, whole)
     question = replace(question, bindings=dict(bindings(question),
         _query_occurrence=store.occurrence_of(source)))
     if with_expectation:
@@ -265,7 +271,7 @@ def test_policy_masks_other_rows_and_drops_failed_episode_graphs(monkeypatch):
     before = list(memory.thought_history())
     monkeypatch.setattr(registry, 'execute', lambda *_a: (_ for _ in ()).throw(ValueError('reader error')))
     with pytest.raises(ValueError, match='reader error'), model._query_boundary_scope((0,)):
-        model.run_selected_thought(registry.form('isPart', part, whole), work_budget=64)
+        model.run_selected_thought(registry.form('part', part, whole), work_budget=64)
     assert memory.thought_history() == before
     assert getattr(model, '_thought_walk', None) is None
     assert not getattr(model, '_pending_thought_credit', {})

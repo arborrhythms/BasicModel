@@ -7,7 +7,7 @@ import torch
 from ClauseJournal import finish_clause
 from ReferenceContext import SituationFrame
 from chunk_fixtures import context as chunk_context
-from reading_fixtures import record_reading
+from reading_fixtures import application, record_reading
 from test_clause_acceptance import SentenceFixture
 from test_reference_close import fixture, close
 from test_reference_review10 import observed_individual
@@ -16,7 +16,7 @@ from test_reference_review10 import observed_individual
 def phrase(fixture, determiner, description, *, lexical=True):
     """A forced grammar reading, executed and closed by the native journal."""
     from chunk_fixtures import record, higher_word
-    tree = ('change', ('lower_unary', description), 'rolls')
+    tree = application('rolls', ('lower_unary', description))
     def declare(node):
         if isinstance(node, str):
             if node not in fixture.words:

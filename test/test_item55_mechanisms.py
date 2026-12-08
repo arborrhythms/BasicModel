@@ -276,8 +276,13 @@ def test_preposition_idempotence(monkeypatch):
         leaf, back = op.reverse(once,marker=marker.expand_as(phrase))
         assert torch.equal(leaf,marker.expand_as(phrase)) and torch.equal(back,phrase)
     from test_clause_acceptance import SentenceFixture
+    from chunk_fixtures import declare_compose
+    from reading_fixtures import application
     fixture=SentenceFixture(monkeypatch)
-    for phrase in (('surface','a','cat'),('verb','chased',('surface','a','cat'))):
+    # Idempotence is the retired preposition rule's own behaviour; this
+    # test declares that rule.
+    declare_compose(fixture, 'preposition')
+    for phrase in (('surface','a','cat'),application('chased',('surface','a','cat'))):
         once=('preposition','in',phrase)
         first=fixture.clause(once)
         second=fixture.clause(('preposition','in',once))

@@ -3,13 +3,13 @@ from dataclasses import replace
 import pytest
 import torch
 
-from reading_fixtures import finish_reading
+from reading_fixtures import application, finish_reading
 from test_clause_acceptance import SentenceFixture
 
 
 def test_unindexed_predicate_over_a_relation_closes_as_an_idea(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    entry = f.program(('change', 'he', ('verb', ('part', 'cat', 'animal'), 'said')))
+    entry = f.program(application(application(('part', 'cat', 'animal'), 'said'), 'he'))
     entry = replace(entry, concept_ids=torch.full_like(entry.concept_ids, -1),
                     word_ids=torch.full_like(entry.word_ids, -1))
     clause = finish_reading(f.language, entry, registry=f.registry)
@@ -27,10 +27,10 @@ def test_unindexed_predicate_over_a_relation_closes_as_an_idea(monkeypatch):
 
 def test_nested_relation_forest_closes_as_an_idea_without_asserting_children(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    entry = f.program(('change', 'he', ('verb', ('part', 'cat', 'animal'), 'said')))
+    entry = f.program(application(application(('part', 'cat', 'animal'), 'said'), 'he'))
     refs = entry.concept_ids.clone()
-    refs[3] = -1
-    words = entry.word_ids.clone(); words[3] = -1
+    refs[2] = -1  # said
+    words = entry.word_ids.clone(); words[2] = -1
     entry = replace(entry, concept_ids=refs, word_ids=words)
     clause = finish_reading(f.language, entry, registry=f.registry)
     before = set(f.store.parts.indices().tolist())

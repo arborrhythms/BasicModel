@@ -299,18 +299,21 @@ def test_kept_journal_commits_two_verbs_one_identity_and_immutable_occurrences(m
     from test_clause_acceptance import SentenceFixture
     from test_medium_term_memory import snapshot, unchanged
     f = SentenceFixture(monkeypatch)
-    first = ('change', ('lower_unary', 'subject'), ('verb', 'move', ('surface', 'd', 'place')))
+    from reading_fixtures import application
+    # Each pending application takes two journal places. Intransitive
+    # clauses keep the two-clause reading within the stmCapacity tree.
+    first = application('move', ('lower_unary', 'subject'))
     from chunk_fixtures import higher_word
     f.noun('subject', order=1)
     higher_word(f, 'subject')
     supply_meaning(f, 'alias', f.program(first).end_state[0].detach() * .5)
     tree = ('add', first,
-        ('change', ('bind', 'alias'), ('verb', 'affect', ('surface', 'd', 'target'))))
+        application('affect', ('bind', 'alias')))
     entry, inputs, handle = recorded_identity_reading(f, tree)
-    lifts = [record for record in inputs if record[0] == 'change']
+    lifts = [record for record in inputs if record[0] == 'compound']
     # The alias is a description mention and joins before the next VP reads it.
     alias = entry.leaves[entry.word_ids.tolist().index(f.words['alias'][0])]
-    torch.testing.assert_close(lifts[1][1][:, 0], torch.maximum(lifts[0][2], alias))
+    torch.testing.assert_close(lifts[1][1][:, 1], torch.maximum(lifts[0][2], alias))
     clause = finish_clause(f.language, entry, registry=f.registry)
     resolver = f.cs.components.reference_close
     plan = resolver.preview(clause, chunk_context(resolver, ()))
@@ -530,8 +533,9 @@ def test_transparent_wrapper_retains_one_completed_event(monkeypatch):
     from ClauseJournal import finish_clause
     from test_clause_acceptance import SentenceFixture
     f = SentenceFixture(monkeypatch)
+    from reading_fixtures import application
     entry, _, _ = recorded_identity_reading(f, ('not',
-        ('change', ('bind', 'subject'), ('verb', 'move', ('surface', 'd', 'target')))))
+        application(application('move', ('surface', 'd', 'target')), ('bind', 'subject'))))
     clause = finish_clause(f.language, entry, registry=f.registry)
     resolver = f.cs.components.reference_close
     plan = resolver.preview(clause, chunk_context(resolver, ()))

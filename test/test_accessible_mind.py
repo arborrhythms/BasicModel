@@ -320,5 +320,6 @@ def test_unnamed_vectors_cannot_offer_open_taxonomy_candidates():
     assert any(candidate.semantic_id == 'part' for candidate in candidates)
     assert not any(candidate.semantic_id == 'part' and candidate.open_roles
                    for candidate in candidates)
-    with pytest.raises((TypeError, ValueError), match='reference'):
-        registry.form('isPart', torch.ones(16), open_roles=('argin2',))
+    # ``part`` has no open-role form at all, so no vector can open one.
+    with pytest.raises(ValueError, match='open-role'):
+        registry.form('part', torch.ones(16), open_roles=('argin2',))

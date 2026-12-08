@@ -4,14 +4,14 @@ import pytest
 import torch
 from ClauseJournal import finish_clause
 from Extension import ConceptSet, Node
-from reading_fixtures import record_reading
+from reading_fixtures import application, record_reading
 from test_clause_acceptance import SentenceFixture
 
 
 @pytest.mark.parametrize('relation', ('part',))
 def test_event_uses_its_kept_result_after_a_verb_projects_the_relation(monkeypatch, relation):
     f = SentenceFixture(monkeypatch)
-    reading = record_reading(f.language, f.program(('verb', (relation, 'member', 'kind'), 'action')))
+    reading = record_reading(f.language, f.program(application((relation, 'member', 'kind'), 'action')))
     events = torch.zeros(len(reading.actions), 6, dtype=torch.long)
     events[2] = events.new_tensor((0, 1, 0, -1, 0, 1))
     reading = replace(reading, identity_actions=events,

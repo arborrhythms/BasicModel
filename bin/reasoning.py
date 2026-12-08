@@ -23,11 +23,13 @@ KIND_IS_EQUAL = "isEqual"   # sugar: equal(A, B)
 # Map every query surface form to one of the three reduction kinds. ``exist`` is
 # the absolute-truth wrapper (ExistLayer); ``queryPart`` / ``queryEqual`` are the
 # interrogative dispatch targets of isPart / isEqual; ``part`` / ``equal`` are
-# the bare grammar query ops.
+# the bare grammar query ops. ``isTrue`` / ``isPart`` / ``isEqual`` remain the
+# thought operations of default, ladder and shamatha grammars; ``isWhole`` is
+# declared by no grammar and is not a surface.
 _SURFACE_TO_KIND = {
     "exist": KIND_IS_TRUE, "isTrue": KIND_IS_TRUE, "true": KIND_IS_TRUE,
     "isPart": KIND_IS_PART, "queryPart": KIND_IS_PART, "part": KIND_IS_PART,
-    "isWhole": KIND_IS_PART, "whole": KIND_IS_PART, "PartOf": KIND_IS_PART,
+    "whole": KIND_IS_PART, "PartOf": KIND_IS_PART,
     "isEqual": KIND_IS_EQUAL, "queryEqual": KIND_IS_EQUAL, "equal": KIND_IS_EQUAL,
 }
 
@@ -64,7 +66,7 @@ class QuerySpec:
             raise ValueError(
                 f"QuerySpec.from_surface: unknown query surface '{name}' "
                 f"(known: {sorted(set(_SURFACE_TO_KIND))})")
-        if name in ("isWhole", "whole"):
+        if name == "whole":
             left, right = right, left
         if kind == KIND_IS_PART:
             domain = "conceptual-taxonomy" if domain is None else domain
@@ -339,7 +341,7 @@ class TruthGroundedReasoner:
 
     def is_part(self, part, whole, *, max_steps=8, beam=8, materialize=False):
         """Bounded taxonomy candidates. The legacy write flag grants no world fact."""
-        return self.evaluate(QuerySpec.from_surface("isPart", part, whole),
+        return self.evaluate(QuerySpec.from_surface("part", part, whole),
                              max_steps=max_steps, beam=beam)["candidates"]
 
     def wholes(self, reference):

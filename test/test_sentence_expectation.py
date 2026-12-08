@@ -23,14 +23,25 @@ def layer(batch=1, consolidated=False):
     result.set_symbol_bank(torch.eye(result.concept_dim))
     result.set_symbol_bank(torch.eye(4))
     if consolidated:
-        result._ltm_store = STM0(4, capacity=32, relation_capacity=8192)
+        own_store(result, STM0(4, capacity=32, relation_capacity=8192))
     return result
+
+
+import weakref
+_OWNED = weakref.WeakKeyDictionary()
+
+
+def own_store(model, store):
+    """The test owns the store it attaches; the layer holds only a weak reference."""
+    _OWNED[model] = store
+    model._ltm_store = store
+    return store
 
 
 def admit(model, value, *, document="a", b=0, symbols=(), activations=()):
     """Supply a retained idea to the native recent-situation writer."""
     if model._ltm_store is None:
-        model._ltm_store = STM0(model.concept_dim, capacity=model.ltm_capacity)
+        own_store(model, STM0(model.concept_dim, capacity=model.ltm_capacity))
     model.begin_document(b, document)
     point = value.reshape(-1, model.concept_dim)[0]
     index = model._ltm_store.append_idea(point, trust=1.)
@@ -52,7 +63,8 @@ def test_streaming_and_packed_boundary_use_same_full_roles(monkeypatch):
     from reading_fixtures import commit_reading, finish_reading
     from test_clause_acceptance import SentenceFixture
     f = SentenceFixture(monkeypatch)
-    entries = [f.program(('change', 'cat', ('verb', verb, obj)))
+    from reading_fixtures import application
+    entries = [f.program(application(application(verb, obj), 'cat'))
                for verb, obj in (('chases', 'mouse'), ('catches', 'bird'))]
     meanings = [finish_reading(f.language, entry, registry=f.registry).meaning for entry in entries]
     torch.testing.assert_close(meanings[0].roles[0], meanings[1].roles[0])

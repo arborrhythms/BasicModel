@@ -104,6 +104,13 @@ def _build_model(config, *, identified_input, controlled):
             return (x.new_full((*x.shape[:2], 1), 1e6),
                     x.new_full(candidates.shape[:-1], -1e6))
         chooser.score_binary, chooser.score_unary = binary, unary
+        # The fixture supplies the reading: the look in source order and the
+        # enqueue after each look. No untaught chooser decides them.
+        from reading_fixtures import SourceOrder, pushing_rounds
+        m.languageSpace.learned_legality = False
+        m._attention_supplied_reading = SourceOrder()
+        reducer = m._stm_reducer()
+        reducer.choose_look = pushing_rounds(reducer)
         # Provisioning mechanism: independently identified input. This fixture
         # forces reading evidence as well as grammar, never authority.
         from dataclasses import replace

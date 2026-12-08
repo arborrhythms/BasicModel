@@ -7,12 +7,20 @@ import torch
 from Language import Grammar
 
 
-def scope():
+def scope(*retired):
     from ClauseScope import ClauseScope
     grammar = Grammar()
     grammar.load_from_grammar_file('complete.grammar')
     binary = [r for r in grammar.rules_upward if r.arity == 2 and r.space_role == 'CS']
     unary = [r for r in grammar.rules_upward if r.arity == 1]
+    if retired:
+        # S and VP clause forms are the retired clause and verb-phrase
+        # rules' own scope behaviour; these tests declare those rules.
+        from chunk_fixtures import RETIRED_COMPOSE
+        declared = Grammar()
+        declared.configure({'compose': {'rule': [RETIRED_COMPOSE[name] for name in retired]}})
+        declared._reassign_space_roles_from_layer_classes()
+        binary += [r for r in declared.rules_upward if r.method_name in retired]
     return ClauseScope(binary, unary), binary, unary
 
 
@@ -23,7 +31,7 @@ def choice(rules, name, *, unary=False, position=0):
 
 
 def test_13_relative_clause_pushes_a_scoped_reference_and_taints_its_enclosing_s():
-    policy, binary, _ = scope()
+    policy, binary, _ = scope('change', 'verb')
     state = policy.empty(torch.zeros(1, 8, 8))
     for ref in (10, 11, 12, 13):  # he said cats animals
         state = policy.push(state, torch.tensor([True]), torch.tensor([ref]))
@@ -39,7 +47,7 @@ def test_13_relative_clause_pushes_a_scoped_reference_and_taints_its_enclosing_s
 
 
 def test_absolute_embedding_pushes_its_point_without_a_reference():
-    policy, binary, _ = scope()
+    policy, binary, _ = scope('change', 'verb')
     state = policy.empty(torch.zeros(1, 8, 8))
     for ref in (10, 11, 12, 13):
         state = policy.push(state, torch.tensor([True]), torch.tensor([ref]))

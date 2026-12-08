@@ -190,7 +190,11 @@ def recording(f, tree, frames=()):
 def fixture(monkeypatch):
     from types import SimpleNamespace
     from test_clause_acceptance import SentenceFixture
+    from chunk_fixtures import declare_compose
     f = SentenceFixture(monkeypatch)
+    # Modal timelines are the retired modifier rule's own behaviour, over
+    # the retired clause and verb-phrase rules; this fixture declares them.
+    declare_compose(f, 'change', 'verb', 'modifier')
     # The actions act on the fixture's concept, cs.nDim wide (_D).
     width = f.cs.nDim
     verb, modifier = action_with_basis(width,capacity=2), action_with_basis(width,modifier=True)

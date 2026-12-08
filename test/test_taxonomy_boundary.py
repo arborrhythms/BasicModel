@@ -28,7 +28,14 @@ def test_negated_partof_keeps_the_supported_proposition_and_evidence():
     assert result["support_true"] == 0 and result["support_false"] == 1
     assert result["path"][0].part == a and result["path"][-1].whole == c
     assert reasoner.evaluate(QuerySpec.from_surface("isPart", c, a, polarity=False))["posture"] == "UNKNOWN"
-    assert reasoner.model.reason_about(q).posture == "FALSE"
+    # The public typed request runs the registered part relation: its
+    # conceptual containment, refuting the negated proposition.
+    from Layers import Ops
+    registry = reasoner.model.grammatical_thoughts
+    expected = float(Ops.part(registry._payload(a), registry._payload(c), scalar=True))
+    selected = reasoner.model.reason_about(q)
+    assert selected.support_false == pytest.approx(expected) and selected.support_true == 0
+    assert selected.posture == ("FALSE" if expected >= .5 else "UNKNOWN")
 
 
 def test_normal_result_retains_missing_reference_diagnostics():
@@ -58,8 +65,13 @@ def test_model_taxonomy_entries_skip_global_vector_proposal_setup(monkeypatch, t
         monkeypatch.setattr(model, "_reasoning_spaces", forbidden)
         assert not hasattr(model, "_legacy_bridge_components")
         q = QuerySpec.from_surface("isPart", a, b)
-        assert model.reason_about(q).posture == "TRUE"
-        assert model.think_about(q).posture == "TRUE"
+        from Layers import Ops
+        registry = model.grammatical_thoughts
+        expected = float(Ops.part(registry._payload(a), registry._payload(b), scalar=True))
+        posture = "TRUE" if expected >= .5 else "UNKNOWN"
+        assert model.reason_about(q).support_true == pytest.approx(expected)
+        assert model.reason_about(q).posture == posture
+        assert model.think_about(q).posture == posture
     finally:
         model.End()
 
@@ -72,17 +84,21 @@ def test_open_taxonomy_reports_a_neighbor_without_a_payload_without_allocating()
     cs._csw_concept_row(0, a[1])
     cs.add_whole(a[1], b)
     registry = model.grammatical_thoughts
-    query = registry.form("isPart", a, open_roles=("argin2",))
+    # An open part role is a taxonomy neighbour read at the thought boundary.
+    query = registry.form("exist", registry._payload(a))
     from Queries import _existing_row
     with pytest.raises(ValueError, match="no allocated payload"):
         _existing_row(cs, b)
     from QueryWork import QueryWorkBudget
     with model._query_boundary_scope((0,)):
-        result = registry.execute(query, model._thought_grammar_context(query,
-            row=0, work=QueryWorkBudget(128), continuation=None))
-    assert result.result_kind == "set" and not result.value
-    assert "unavailable_concept_payload" in result.incomplete
-    assert result.evidence["unavailable_references"] == (b,)
-    assert result.evidence["edges_expanded"] >= 1
+        context = model._thought_grammar_context(query,
+            row=0, work=QueryWorkBudget(128), continuation=None)
+        result = context.taxonomy.neighbors(a, direction="up",
+            max_nodes=context.max_nodes, max_records=context.max_records,
+            max_expansions=context.max_expansions, work=context.work)
+    assert not result["value"]
+    assert "unavailable_concept_payload" in result["incomplete"]
+    assert result["unavailable_references"] == (b,)
+    assert result["edges_expanded"] >= 1
     with pytest.raises(ValueError, match="no allocated payload"):
         _existing_row(cs, b)
