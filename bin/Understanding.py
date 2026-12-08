@@ -420,6 +420,27 @@ class HeldField(ConceptualField):
 
 
 @dataclass(frozen=True)
+class MotorField(HeldField):
+    """Emitted basic-percept strengths [percept, stream, reading] and their locations."""
+    motor_activity: Any = None
+
+    def scaled_at_locations(self, weights):
+        scaled = super().scaled_at_locations(weights)
+        object.__setattr__(scaled, 'motor_activity', self.motor_activity * weights[None])
+        return scaled
+
+    @classmethod
+    def silent(cls, opened):
+        """An empty motor field on the current batch and output geometry."""
+        if opened is None:
+            return None
+        return cls(opened.concept_ids, torch.zeros_like(opened.evidence),
+                   torch.full_like(opened.where, -1), torch.full_like(opened.when, -1),
+                   None, None if opened.wires is None else torch.zeros_like(opened.wires),
+                   motor_activity=opened.evidence.new_zeros(0, *opened.where.shape[:2]))
+
+
+@dataclass(frozen=True)
 class Understanding:
     """Immutable logical products of one ``forward()`` call."""
 
@@ -438,6 +459,8 @@ class Understanding:
         default_factory=lambda: MappingProxyType({}), repr=False, compare=False)
     input_reconstruction: InputReconstruction | None = field(
         default=None, repr=False, compare=False)
+
+    motor_field: MotorField | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "sentence_states", tuple(self.sentence_states))

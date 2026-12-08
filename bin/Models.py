@@ -8820,6 +8820,9 @@ class BasicModel(BaseModel):
             from dataclasses import replace
             field = scalar_fields[0]
             carriers['image_field'] = replace(field, evidence=field.evidence.clone())
+        records = tuple(getattr(self, '_sentence_understandings', {}).values())
+        motor_field = (self._kept_field_at_done(records[-1].sentence)
+                       if records and self.languageSpace.motor_output_enabled() else None)
         return Understanding(
             perceptual_context=perceptual,
             conceptual_state=conceptual,
@@ -8829,7 +8832,8 @@ class BasicModel(BaseModel):
                        if isinstance(execution, (tuple, list)) else execution),
             answer_seed=answer_seed,
             sentence_states=sentence_states,
-            sentence_records=tuple(getattr(self, '_sentence_understandings', {}).values()),
+            sentence_records=records,
+            motor_field=motor_field,
             sentence_fields=sentence_fields,
             input_reconstruction=input_reconstruction,
         )
@@ -10319,6 +10323,8 @@ class BasicModel(BaseModel):
         without row programs. Desired answers enter scoring later; synthesis
         preserves the carriers needed by reconstruction.
 
+        The motor field, when present, carries the percepts emitted by act.
+        Those percepts are realized directly, including under a full grammar.
         Where no generate rule and no thought operator runs
         (:meth:`LanguageSpace.answers_once`) the answer is one output: the
         conceptual field as it stands at ``done`` reversed once
@@ -10338,6 +10344,21 @@ class BasicModel(BaseModel):
             return construction
         self._last_output_comparison=None
         self._last_output_walk_trace=None
+        motor = understanding.motor_field
+        if motor is not None and field is None:
+            field = motor
+        from Understanding import MotorField
+        explicit_motor = isinstance(field, MotorField)
+        emitting_rows = None
+        if understanding.sentence_records and not explicit_motor:
+            from Output import emitted_meanings
+            emitting_rows = {row for row, episode in derivation.selected_thoughts
+                             if emitted_meanings(episode)}
+            if not emitting_rows:
+                if field is None:
+                    field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
+                field = MotorField.silent(field)
+                explicit_motor = field is not None
         if not self.answers_text:
             # No bytes are made: the answer is its values alone, read from
             # the field at ``done`` (:func:`Output.values_only`).
@@ -10349,11 +10370,12 @@ class BasicModel(BaseModel):
             self._last_answer_construction = construction
             return construction
         grounded_speech = getattr(self, 'personality', 'basic') == 'basho'
-        if derivation.sentence_states and (grounded_speech or self.languageSpace.answers_once()):
+        if explicit_motor or (emitting_rows is None and derivation.sentence_states
+                              and (grounded_speech or self.languageSpace.answers_once())):
             from Output import single_output, with_field
             if field is None:
                 field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
-            if grounded_speech:
+            if grounded_speech and not explicit_motor:
                 from SentenceField import descended
                 field = descended(self, field)
             construction = with_field(self, single_output(self, derivation, field), field)
@@ -10393,6 +10415,8 @@ class BasicModel(BaseModel):
             object.__setattr__(self, "_output_idea_resolved", idea_resolved)
             if torch.is_tensor(idea):
                 occupied = self._answer_occupancy(derivation, idea)
+                if emitting_rows is not None:
+                    occupied &= occupied.new_tensor([row in emitting_rows for row in range(len(occupied))])[:, None]
                 structure = understanding.sentence_records[-1] if understanding.sentence_records else None
                 # What was read between the answer's words is said between
                 # them (plan §9.17.5.13); with nothing read, none is.
@@ -10446,8 +10470,15 @@ class BasicModel(BaseModel):
         """Whether an answer reads the field at ``done``
         (:meth:`SentenceLooks.Looks.field_at_done`): where answers are
         supervised and the answer is one output or carries its values."""
-        return bool(self.inputSpace.data.has_supervised_outputs) and (
-            self.answers_intensity or self.languageSpace.answers_once())
+        return bool(self.languageSpace.motor_output_enabled()) or (
+            self.inputSpace.data.has_supervised_outputs and (self.answers_intensity or self.languageSpace.answers_once()))
+
+    def _unread_output_field(self, sid):
+        opened = self._sentence_open_fields.get(sid)
+        if self.languageSpace.motor_output_enabled():
+            from Understanding import MotorField
+            return MotorField.silent(opened)
+        return opened
 
     def _kept_field_at_done(self, sentence):
         """The conceptual field each stream kept when ``done`` was taken in
@@ -10459,7 +10490,7 @@ class BasicModel(BaseModel):
         sid = int(sentence)
         streams = getattr(self, '_sentence_done_fields', {}).get(sid)
         if not streams:
-            return self._sentence_open_fields.get(sid)
+            return self._unread_output_field(sid)
         from SentenceField import select_fields
         if all(field is streams[0] for field in streams):
             return streams[0]
@@ -22394,7 +22425,7 @@ class BasicModel(BaseModel):
                 # an answer is read.
                 done_field = (looks.field_at_done() if looks is not None and self._reads_done_field()
                               else None)
-                self._sentence_done_field = (self._sentence_open_fields.get(sid)
+                self._sentence_done_field = (self._unread_output_field(sid)
                                              if done_field is None else done_field)
                 # This path's compose loop as its cost reads it.
                 self._sentence_operators = None if looks is None else looks.operators()

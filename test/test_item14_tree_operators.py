@@ -276,3 +276,86 @@ def test_the_loop_holds_no_retain_drop_or_push(tmp_path, monkeypatch):
     for gone in ('retain', 'drop', 'push'):
         with pytest.raises(ValueError, match='rulesAvailable'):
             lesson(tmp_path, monkeypatch, f'attend done {gone}').End()
+
+
+def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, monkeypatch, eager_reading):
+    from Output import single_output
+    from What import What
+    from test_item17_places import nominate
+    from test_item18_expect import lesson
+    from taught_cut import install, taught_cut
+
+    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act dequeue'), taught_cut())
+    try:
+        assert not model.languageSpace.answers_once()
+        nominate(model, ('alpha',))
+        supplied(model, monkeypatch, ['dequeue', 'act'])
+        with torch.no_grad():
+            heard = model.understand(model.inputSpace.prepInput(['alpha']))
+            question = What.inference(0)
+            answer = model.resolveAnswer(heard, question)
+            assert filled(painted[-1])
+            expected = single_output(model, answer, heard.motor_field)
+            assert expected.texts[0]
+            model.End()
+            # The supplied actions are exhausted. This row never acts.
+            quiet = model.understand(model.inputSpace.prepInput(['alpha']))
+            silent = model.reverseOutput(quiet, model.resolveAnswer(quiet, question))
+            assert silent.texts == ('',)
+            import Salience
+            def second_inverse(*args, **kwargs):
+                pytest.fail("act already supplied basic percepts")
+            monkeypatch.setattr(Salience, 'reverse', second_inverse)
+            actual = model.reverseOutput(heard, answer)
+            assert actual.texts == expected.texts
+            torch.testing.assert_close(actual.actual, expected.actual)
+    finally:
+        model.End()
+
+
+def test_motor_fields_retain_each_streams_emitted_percepts_and_gradients():
+    from SentenceField import select_fields
+    from Understanding import MotorField
+    def field(activity):
+        rows, batch, width = activity.shape
+        where = torch.zeros(batch, width, 2, dtype=torch.long)
+        return MotorField(torch.arange(1), torch.zeros(1, batch, width, 2),
+                          where, where, None, motor_activity=activity)
+
+    first = torch.rand(2, 2, 1, requires_grad=True)
+    second = torch.rand(3, 2, 2, requires_grad=True)
+    selected = select_fields([field(first), field(second)], torch.tensor([1, 0]))
+    torch.testing.assert_close(selected.motor_activity[:, 0], second[:, 0])
+    torch.testing.assert_close(selected.motor_activity[:2, 1, :1], first[:, 1])
+    assert not selected.motor_activity[:, 1, 1].count_nonzero()
+    selected.motor_activity.sum().backward()
+    assert first.grad[:, 1].all() and second.grad[:, 0].all()
+    assert not first.grad[:, 0].any() and not second.grad[:, 1].any()
+
+
+@pytest.mark.parametrize("rules", ["attend enqueue done", "* -act done enqueue"])
+def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, eager_reading, rules):
+    from What import What
+    from test_item17_places import nominate
+    from test_item18_expect import lesson
+    from taught_cut import install, taught_cut
+
+    model = install(lesson(tmp_path, monkeypatch, rules), taught_cut())
+    try:
+        nominate(model, ('alpha',))
+        trees = supplied(model, monkeypatch, [])
+        with torch.no_grad():
+            reading = model.understand(model.inputSpace.prepInput(['alpha']))
+            assert leaves(trees[-1]), 'the word reached STM'
+            length, capacity = answers[-1]
+            assert capacity > 0 and not length.any()
+            assert not model.languageSpace.runs('act')
+            answer = model.reverseOutput(reading, model.resolveAnswer(reading, What.inference(0)))
+            assert answer.texts == ('',)
+            assert not answer.actual.count_nonzero()
+            from Assessment import _text_row
+            from AgeChart import Question
+            score = _text_row(model, [Question('alpha', 'alpha')])
+            assert score['cases'][0]['returned'] == '' and score['passed'] == 0
+    finally:
+        model.End()

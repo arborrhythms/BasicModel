@@ -482,25 +482,27 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     cs.install_order_zero()
     from SentenceField import field_concepts
     from Salience import reverse
-    if concepts is None:
-        concepts = field_concepts(cs, field)
-    value = concepts
-    # The model's way back (Salience.reverse, the one attention's request
-    # takes) from every active concept: each order above zero undone by its
-    # own inverse, then the order-zero Sigma's way back, then the first
-    # Pi's: the recreated .what.
+    from Understanding import MotorField
     if prepared_basic is None:
         rows = list(range(len(basic.index)))
-        held = reverse(cs, concepts, rows, charted=True)                       # [R, B, E]
-        kept = basic.kept_percept(rows)[0].to(held)                            # [R, width]
-        whats = torch.tensor([row not in basic.place_rows for row in rows], dtype=torch.bool, device=held.device)
+        kept = basic.kept_percept(rows)[0]
+        whats = torch.tensor([row not in basic.place_rows for row in rows], dtype=torch.bool, device=field.evidence.device)
         spelled, table = codebook(basic)
-        has_rows = bool(len(rows))
     else:
-        rows_t, kept_what, whats, spelled, table = prepared_basic
-        held = reverse(cs, concepts, rows_t, charted=True)                     # [R, B, E]
-        kept = kept_what.to(held)                                              # [R, width]
-        has_rows = bool(rows_t.shape[0])
+        rows, kept, whats, spelled, table = prepared_basic
+    if isinstance(field, MotorField):
+        # Dequeue already performed the conceptual inverse. Act supplies the
+        # basic percepts directly to the shared spelling and placement decoder.
+        activity = field.motor_activity
+        held = F.pad(activity, (0, 0, 0, 0, 0, len(rows) - activity.shape[0]))
+        value = field.evidence
+    else:
+        if concepts is None:
+            concepts = field_concepts(cs, field)
+        held = reverse(cs, concepts, rows, charted=True)
+        value = concepts
+    kept = kept.to(held)
+    has_rows = bool(len(rows))
     # Each row's presence, signed: a row below zero is not the greatest
     # where any row is above zero, and in the what's mixture it weighs
     # against its own code.
@@ -644,7 +646,8 @@ def reverse(model, sub, field, *, _core_fn=None):
     cs, registry = model._concept_owner(), model.where_registry
     cs.install_order_zero()
     from SentenceField import field_concepts
-    concepts = field_concepts(cs, field)
+    from Understanding import MotorField
+    concepts = field.evidence if isinstance(field, MotorField) else field_concepts(cs, field)
     basic = cs.basic_percepts
     B, E = field.where.shape[:2]
     dev = concepts.device
