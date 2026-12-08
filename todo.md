@@ -67,16 +67,25 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   Repaired since: the fixtures that looked up a retired rule, the public query that formed
   `isPart`, `isEqual` and `isTrue`, the test stores nothing owned, and the consolidation
   fixture's reading. Still open:
-  - **The pending application does not do all that `change` and `verb` did.** A nested
-    application's operand appears twice in the plan, once under the pending VP and once hoisted
-    (`finish_clause`, `bin/ClauseJournal.py`; `test_identity_threading.py` (2),
-    `test_item25_completion.py` (1), `test_memory_consolidation.py` (1)). A `compound` clause
-    takes the greater of its operands' orders where the S clause lowered it
-    (`test_orders_learned.py` (2), `test_identity_corpus.py` (1)). The clause's identity
-    follows the operand, not the relation's event (`test_event_storage.py` (1)). The clause
-    does not change its subject's state (`test_reference_description.py` (2)).
-    `closing_question` recurses into a pending VP that has no written row
-    (`bin/ThoughtClosing.py:33`; `test_sentence_expectation.py` (1)).
+  - **What the pending application does not do that `change` did: two cases, for Alec**
+    ("carefully examine these and potentially remove them, or add generic forms of them. They
+    dont really belong in a universal grammar", 2026-12-07). The duplicated operand and the
+    closing question's recursion were one defect of any application and are fixed
+    (`bin/ClauseJournal.py`); the event test declares `verb` for itself. Open:
+    - *Order.* `denoted_order` (`bin/ReferenceContext.py`) lowers the order only for an S
+      clause or `change`; a `compound` takes the greater of its operands' orders
+      (`test_orders_learned.py` (2), `test_identity_corpus.py` (1)). Applications also stand
+      for modification, which `doc/Language.md` and `doc/Orders.md` say does not lower.
+      Options: lower at the outermost application only; lower at every application; or no
+      composition lowers and those tests declare `change`.
+    - *State.* With a cue that grounds nothing, the compound keeps every case, so the
+      application's point equals its operand's description and the earlier description still
+      scores the token (`test_reference_description.py` (2)). Options: an application
+      transforms its operand, or selection stays and the tests build the changed state.
+  - **`test_event_storage.py`: three MTM staging failures** (`store.location(event)` is 0
+    where None is expected): `test_embedded_event_takes_its_sentences_authority` (2),
+    `test_staged_action_outcome_survives_restore_and_expires_with_its_participant`. Cause
+    not traced.
   - **No operation of the complete grammar reads the recorded taxonomy.** `isPart` followed
     recorded Part edges over several hops and filled an open role; `part` compares the two
     codes (shared size over the size of the first). Fourteen tests of chains, dead ends,

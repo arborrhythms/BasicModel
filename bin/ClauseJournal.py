@@ -892,7 +892,10 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 predicate = predicate_ref.point
             if predicate is None:
                 vp = head(operands[1], clause=True)
-                inner_cue = application_cue(vp)
+                # Only this clause's own cue is its predicate seat. An
+                # application that is merely another operation's operand is
+                # a completed clause; its operand is not this clause's role.
+                inner_cue = None if cue is None else application_cue(vp)
                 if inner_cue is not None or (len(vp['children']) == 2 and getattr(vp['rule'], 'clause_form', None) == 'VP'):
                     verb = head(inner_cue if inner_cue is not None else vp['children'][0])
                     predicate, predicate_ref = value(verb), concept(verb)
@@ -977,14 +980,19 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             described = replace(described, roles=described.roles[[2, 1, 0]],
                                 role_mask=described.role_mask[[2, 1, 0]])
 
-        if cue is not None:
-            owned.add(id(cue))
+        # An application's pending seat (the marker and its cue) is this
+        # clause's predicate, not a completed clause of its own. The walk
+        # passes through it to completed clauses beneath that no role owns.
+        seat = set() if cue is None else {id(node['children'][0]), id(cue)}
 
         def retain_completed(part):
             pending = [part]
             while pending:
                 part = pending.pop()
                 if id(part) in owned:
+                    continue
+                if id(part) in seat:
+                    pending.extend(reversed(part['children']))
                     continue
                 selected = head(part)
                 while len(selected['children']) == 1:
