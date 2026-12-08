@@ -922,6 +922,24 @@ these tests, run on its own source.
   `NonFiniteGradients` crashes (no-mark cell `170177570071542` peaked at
   `18/19` and held `13/19` at round 54 and round 64; `.`-mark cell
   `267058495070757` peaked at `10/19` and fell to `0/19`).
+- **Item 1.35 parthood measurement, post-merge fixes, and `item1-3` (`5827cf4965`) integration on `main`.**
+  Commit `bffb8a6cea` repaired the dark-word `imagine` sub-floor (`2.0**-44`/`2.0**-22` in
+  `bin/Layers.py` and `bin/Sigma4.py`), removed legacy `<personality>` loading (`bin/util.py`,
+  `data/model.xsd`), added `motor_output_enabled()` `torch.compiler.is_compiling()` guard
+  (`bin/Language.py`), updated `ScalarPercepts.py` / `test_item18_perceptual_scalar.py` to
+  `order_zero`, fixed `test_item135_mixed_pi.py` and `test_item20_round7_episodes.py`, and
+  certified solve-free live `Sigma4`/`Pi4` in `test_step4_solve_free.py`. Merge `bbe8d6bca9`
+  integrated `5827cf4965` (`origin/item1-3`) cleanly with zero custom parthood machinery added
+  to `bin/`. Verified on `ArborStudio.local` (CPU, `task-19326`): `123 passed, 1 skipped` (`@pytest.mark.slow`
+  `test_whole_sentence_forward_fullgraph_over_several_looks`) across
+  `test_item135_parthood_loop.py` (3/3), `test_item14_tree_operators.py` (27/27),
+  `test_item14_parthood_imagine.py` (7/7), `test_item135_sentence_loop.py` (7/7),
+  `test_sentence_fullgraph_regions.py` (`1 passed, 1 skipped`), `test_operator_catalogue.py`, and
+  `test_item135_admission.py`. In `test_item135_parthood_loop.py` (`task-19318` / `task-19326`),
+  unscripted chooser evaluation across 4 epochs of `pretrain_to_age.teach` selected `tree:think`
+  on all 512 non-terminal rounds across 8 questions and closed at `done` (never choosing `attend`,
+  `enqueue`, `intersection`, `union`, `part`, `imagine`, `conceptualize`, `cognize`, or `act()`),
+  so `Output.intensity` returned `0.0` throughout (`thresh_acc = 0.5`).
 
 ## Future work: bounded fixture reuse
 

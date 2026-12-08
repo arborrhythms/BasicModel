@@ -28,8 +28,7 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   Causes D, E and F were placed by running the files on the trees either side; A, B, C and H
   by the message and the analyses in the entries after this one, which give the detail.
 
-  *A. The retired `isPart`: its replacement, `imagine` then a read of the attended buffer, is
-  unfinished (Gemini's to build; see "The `isPart` replacement" below)* (23 tests)
+  *A. The retired `isPart`: its replacement without a boolean op remains open — see empirical chooser measurement below (`test/test_item135_parthood_loop.py`)* (23 tests)
 
   | File | Failing | Message |
   |---|---|---|
@@ -101,19 +100,6 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   | `test_occurrence_coordinates.py` | 2 | `assert 1 == 3 + where 1 = len(tensor([13])) + where tensor([13]) = Reading(rows=tensor([13]), wo` |
   | `test_unified_lexicon_codebook.py` | 1 | `AssertionError: (<class 'ValueError'>, <class 'AssertionError'>, <class 'KeyError'>) not raised` |
 
-  *F. Since item 1.35 reached `main` (`d1a55f7ac0`), placed by running each commit* (1 tests)
-
-  | File | Failing | Message |
-  |---|---|---|
-  | `test_item20_round7_episodes.py` | 1 | `assert (())` |
-
-  *F?. Probably item 1.35 (by the message only, not run on either side)* (2 tests)
-
-  | File | Failing | Message |
-  |---|---|---|
-  | `test_item135_mixed_pi.py` | 1 | `ModuleNotFoundError: No module named 'test_item14_wiring'` |
-  | `test_step4_solve_free.py` | 1 | `AssertionError: Unguarded live torch.linalg solves remain: Layers.py:1078: torch.linalg.svd Sigm` |
-
   *G. Artefacts of the run: the `pin_cut` plugin, and an export with no git history* (9 tests)
 
   | File | Failing | Message |
@@ -174,7 +160,6 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   | `test_percept_field_compaction.py` | 1 | `assert not True + where True = any(<generator object test_captured_b28_w256_read_has_no_axis_of_` |
   | `test_reading_pretraining.py` | 2 | `AssertionError: {'sampled': {'correct': 0, 'total': 122, 'failures': ['hello hello', 'hello worl` |
   | `test_review13_subspaces.py` | 1 | `assert tensor(False) + where tensor(False) = <built-in method any of Tensor object at 0x…>() + w` |
-  | `test_sentence_fullgraph_regions.py` | 1 | `torch._dynamo.exc.UserError: Consider annotating your code using torch._check*(). Could not guar` |
   | `test_stage_caches_retired.py` | 1 | `AssertionError: tensor([[[0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000` |
   | `test_testpoint.py` | 1 | `AssertionError: assert [('a', True, ...0.784, 0.216)] == [('a', True, ...0.597, 0.403)] At index` |
   | `test_tetralemma_leaf.py` | 1 | `KeyError: 'IdeaRows.append_meaning'` |
@@ -292,38 +277,15 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     where None is expected): `test_embedded_event_takes_its_sentences_authority` (2),
     `test_staged_action_outcome_survives_restore_and_expires_with_its_participant`. Cause
     not traced.
-  - **The `isPart` replacement is unfinished: Gemini's to build (Alec, 2026-12-07: "I would
-    like gemeni to do it").** The intended sequence is to call `imagine`, then judge parthood
-    from the sensory activity it lights in the attended buffer, with no truth value handed
-    to the network. A reader defined in a test has shown the judgment can be learned from
-    those fields on held-out pairs (next entry). Two pieces are not built, both in the
-    sentence loop (`bin/SentenceLooks.py`, `bin/Language.py`):
-    1. *The loop reads the judgment from the attended buffer.* `act` and `dequeue` emit
-       percepts; nothing gives a true, false or graded answer from the attended field.
-    2. *Comparing two terms.* Each `imagine` overwrites the attended buffer
-       (`Looks._imagine`). Asked where the first field is kept, Alec, 2026-12-07: "No,
-       parthood is defined as: |intersection(a, b)| / |a| So the model can figure out (in
-       principal) if one thing is a part of another by the call to imagine(), which projects
-       concepts by reverse() back to the field that attend() writes when reading from
-       percepts. So it can be imagined (although we might not be able to divide by the norm,
-       we might get a sense of "how much it is a part" by the relation between the two)." No
-       second buffer and no kept field is asked for. (Claude's reading: the intersection is
-       itself a thought and can be imagined like any other; how the loop sets its field
-       beside that of `a` is left to the builder.)
-    Alec's rulings of 2026-12-07 on the rest. On the form of the answer: "Even if #1 does
-    not answer this, we might have codes that are monotone taxonymic parts, in which case
-    they could be compared directly. That might also be 3.5 work." On the recorded taxonomy:
-    "imagine() just exposes the top-down, reverse() path over spaces that are already there,
-    similar to cognize() (which is the bottom-up, forward() path)". (Claude's reading: no
-    operation is added to walk recorded Part edges, so the group A tests of chains, dead
-    ends and cycles go with the retired walk; confirm before deleting them.)
-    Done means: a model trained through its own loop answers held-out part questions above
-    chance with `imagine` available, and the 23 tests of group A are restated against that
-    path or removed with the retired walk over recorded Part edges (entry "No operation of
-    the complete grammar reads the recorded taxonomy" below). Known before starting: in the
-    small lesson model each word's concept goes back to its own one row, so `imagine` is the
-    identity there and a model whose way back fans out is needed to show more; and a
-    nominated word sometimes imagines to nothing (entry below).
+  - **The `isPart` replacement: pure projection infrastructure and unscripted chooser measurement (Alec, 2026-12-08).**
+    Per Alec's ruling (2026-12-08: *"Imagine should not need to know, it should only project"* and *"what we need is to enable the infrastructure to answer parthood questions. Imagination, intersection, and union, should produce a field that will enable the model to read those answers as presences on input"*), no custom `attended_pair` / `AttendedJudgmentReadout` or operator-inspecting `imagine` machinery is kept on `bin/` (`bin/` stands cleanly at `bbe8d6bca9` = `bffb8a6cea` + `5827cf4965`).
+    Measured in `test/test_item135_parthood_loop.py` (3/3 passing on `bbe8d6bca9`):
+    1. *Projections work (`test_imagine_conceptualize_cognize_and_think_project_without_operator_knowledge`):* `imagine` projects STM entries down to the attended buffer, `conceptualize` + `cognize` lift presences through `order_zero` and order-1 `wholes`/`parts`, and `think` projects composed `Ops.union` `BUFFER` vectors onto occupied concept seats without inspecting `OPERATOR`.
+    2. *Unscripted chooser cannot find the answer yet (`test_unscripted_chooser_attempts_parthood_questions`):* With no `replay_action`, trained 4 epochs on balanced parthood pairs via `pretrain_to_age.teach` and evaluated via `Assessment.assess_math_examples` / `Output.intensity`, the chooser spent all `512` non-terminal rounds across the 8 evaluation questions on `tree:think` before closing with `done` (`8`), never choosing `attend`, `enqueue`, `intersection`, `union`, `part`, `imagine`, `conceptualize`, `cognize`, or `act()`, so `Output.intensity` returned `0.0` on every case (`thresh_acc = 0.5`, `exact_acc = 0.5`). Whether to guide the chooser / keep working on operator discovery or re-introduce `isPart()` (and remove/restate the 23 Group A tests) is open for Alec's decision.
+    3. *Dark-word fix holds:* `test_dark_word_imagine_lights_all_words_across_fresh_builds` passes 3/3 fresh builds with zero dark words under the `2.0**-44` / `2.0**-22` norm sub-floors from `bffb8a6cea`.
+    Previous reduced-harness context preserved below:
+    - Alec's rulings (2026-12-07): parthood is defined over the sensory projections lit by
+      `imagine()` without a boolean handed to the network, and no operation walks recorded `Part` edges.
   - **Parthood with and without `imagine`, measured in a reduced harness**
     (`test/test_item14_parthood_imagine.py`, 2026-12-07; Alec: "Can the network figure that
     out even without that, if we asked it to output a true or false? Could it figure it out
@@ -332,25 +294,20 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     sentence loop is trained. Forty runs an arm, held-out pairs, chance .5: without `imagine`
     (a learned code per concept) .79, and .64 on concepts never asked about; the imagined
     fields alone .96 to .99 on both; given `imagine` after training without it, .79 to .82 in
-    600 steps. In this small model each word's concept goes back to its own one row, so
-    `imagine` adds no information a direct read of the entry's percepts would lack. Missing
-    for the end-to-end version: an answer read from the attended buffer inside the loop; two
-    imagined fields side by side or their intersection lit (`imagine` overwrites the
-    buffer); entries whose way back fans out.
-  - **A nominated word sometimes imagines to nothing.** In about one build in four of the
-    lesson model, one word's concept reads up near 1e-4 where the others read near 1e-2 and
-    the way back lights no percept; reading the word again does not change it. The parthood
-    fixture leaves such a word out. Cause not traced.
-  - **Found at the merge of `item1-3` (2026-12-07).** Failing on the branch's own tip and
-    unchanged by the merge: `test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay`
-    (2) and `test_item18_perceptual_scalar.py` (2, also on the flaky list). Item 1.3's.
-    `test_item20_round7_episodes.py::test_content_query_retains_entries_in_requesting_stm_and_preserves_perception`
-    passes on item 1.3's tip and on `main` up to `c5ee97f51a`, and fails from `63e811aa40`,
-    the merge that brought item 1.35's `d1a55f7ac0` into `main` (the query finds no frames).
-    Item 1.35's. `bin/util.py` reads a `personality` element of old model files and
-    `data/model.xsd` keeps it "Read-only compatibility with historical model files": a legacy
-    reader, against the standing rule. **Ruled (Alec, 2026-12-07): "Remove it".** Not yet
-    removed.
+    600 steps. End-to-end unscripted chooser measurement is in `test/test_item135_parthood_loop.py`.
+  - **Found at the merge of `item1-3` (2026-12-07).** Resolved at `bffb8a6cea`: dark-word
+    `imagine` sub-floor guards lowered to `2.0**-44` / `2.0**-22` (`bin/Layers.py`,
+    `bin/Sigma4.py`; verified across fresh builds in `test/test_item135_parthood_loop.py` and
+    `test/test_item135_admission.py`), `test_item20_round7_episodes.py` fixed by seeding an
+    initial LTM episode, legacy `<personality>` XML/XSD reader removed (`bin/util.py`,
+    `data/model.xsd`), `motor_output_enabled()` fullgraph compile guard added
+    (`bin/Language.py`, fixing `test_sentence_fullgraph_regions.py`), `ScalarPercepts.py` /
+    `test_item18_perceptual_scalar.py` updated to `order_zero`, `test_item135_mixed_pi.py`
+    given local helpers, and `test_step4_solve_free.py` updated for `@torch.no_grad()`
+    consolidators + live `Sigma4`/`Pi4` solve-free check. Still failing on `item1-3`'s tip:
+    `test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay` (2) and
+    remaining Group D/flaky `test_item18_perceptual_scalar.py`. Also merged `5827cf4965`
+    (`origin/item1-3`: field operators, `is-a`/`has-a`, Teacher/Assessment checkpoint).
   - **Whole-suite run on merged `main` at `c4286f29c0`** (ArborStudio, CPU, 2026-12-07: 211
     failed, 53 errors, 7645 passed; at `964a2cd017`, before the day's last landings and the
     merge of `item1-3`, 172 failed). Fifteen tests no longer fail; fifty-four newly do, in two
