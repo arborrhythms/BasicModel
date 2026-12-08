@@ -471,7 +471,7 @@ def _looks_recorded(monkeypatch, model):
         return None if held is None else held.transpose(0, 1).clone()
 
     def recorded_run(self, **kwargs):
-        paths.append(dict(path=self, opening=kept('_concept_delay_opening'), carried=kept('_concept_trace'),
+        paths.append(dict(path=self, opening=kept('_concept_delay_opening'),
                           previous=[], given=[], observed=[], made=[], asked=[], looked=[]))
         return run(self, **kwargs)
 
@@ -492,10 +492,10 @@ def _looks_recorded(monkeypatch, model):
             path = paths[-1]
             asked = None
             if not path['given']:
-                observed, before = path['opening'].clamp(0., 1.), path['carried']
+                observed, before = path['opening'].clamp(0., 1.), None
             elif not any(path['looked']):
                 # No look yet: the opening's trace stands.
-                observed, before = path['opening'].clamp(0., 1.), path['carried']
+                observed, before = path['opening'].clamp(0., 1.), None
             else:
                 # The last round that made a look: a round that pushes or
                 # takes a rule makes none, and the trace stands over it.
@@ -544,8 +544,7 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
     has one step back as look k reads is the field observed at look k-1,
     and at the first look the field kept at the opening (look zero). What
     the request is given in place of ``memory`` is the trace one look back:
-    at the first look what the opening's cycle left from the trace the
-    sentence before left, and at look k what the cycle of look k-1 left:
+    at the first look what the opening's cycle left from present evidence, and at look k what the cycle of look k-1 left:
     the trace before it decayed, the field observed at look k-1 risen
     through the structure and met by expectation, and descended masked by
     what ``attend`` asked at look k-1 (:func:`RequestRead.prime`); so it
@@ -576,7 +575,7 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
         assert _same(path['previous'][at[0]], opening)
         for before, k in zip(at, at[1:]):
             assert _same(path['previous'][k], path['observed'][before]), k
-        # The trace the sentence before left carries on into this opening.
+        # Later looks carry the trace forward from this opening.
         for k in at:
             assert _same(path['given'][k], path['made'][k]), k
         for before, k in zip(at, at[1:]):
@@ -744,6 +743,19 @@ def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back
     owner = model._concept_owner()
     kept, keep = [], SentenceLooks.Looks.keep
 
+    starts = {}
+    resume = SentenceLooks.Looks._prefix_resume_round
+
+    def record_start(path, budget):
+        start = resume(path, budget)
+        if start:
+            head = path.prior._prefix_checkpoints[start][1]
+            inputs = SentenceLooks.LookInputs(*head, history=None)
+            starts[path] = (inputs.observed, inputs.memory)
+        return start
+
+    monkeypatch.setattr(SentenceLooks.Looks, '_prefix_resume_round', record_start)
+
     def recorded_keep(paths, winners):
         kept.append(winners.clone())
         return keep(paths, winners)
@@ -759,9 +771,15 @@ def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back
         print(measured)
         assert len(paths) >= 2 and kept
         for path in paths:
+            opening, trace = path['path'].opening_primed
+            assert _same(opening, path['opening'].clamp(0., 1.))
+            assert _same(trace, paths[0]['path'].opening_primed[1])
             if path['previous']:
-                assert _same(path['previous'][0], path['opening'].clamp(0., 1.))
-                assert _same(path['given'][0], paths[0]['given'][0])
+                # An exploration can reuse the shared prefix. Its first executed
+                # round then sees the checkpoint at its departure.
+                observed, memory = starts.get(path['path'], (opening, trace))
+                assert _same(path['previous'][0], observed)
+                assert _same(path['given'][0], memory)
         winner = paths[int(kept[-1][0])]['path']
         held = owner._concept_trace.transpose(0, 1)
         assert winner.final is not None and _same(held, winner.final[2])

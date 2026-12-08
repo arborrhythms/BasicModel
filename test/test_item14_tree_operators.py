@@ -439,6 +439,46 @@ def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(mo
     torch.testing.assert_close(seen.percepts[1], ids[1])
     torch.testing.assert_close(seen.activity[1], activity[1])
 
+def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(monkeypatch):
+    from types import SimpleNamespace
+    from SentenceLooks import Looks, LookBuffer, LookInputs
+    from basic_fixtures import feature
+    from symbol_fixtures import only_stated, weigh
+    from test_item14_unit_delay import _two_orders
+
+    owner, store, rows = _two_orders(monkeypatch)
+    x, delayed = rows['x'], rows['before']
+    feature(owner, x, 'ps', 123, size=1.)
+    percept, = [p for p, _ in owner.order_zero.entries(x) if p < len(owner.basic_percepts.index)]
+    weigh(owner, owner.link_delayed_concept(delayed, x), 1.)
+    only_stated(store, delayed)
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    chosen = torch.tensor([True, False])
+    unit = torch.tensor([7, 8])
+    ids = torch.full((2, 1), percept)
+    activity = torch.ones(2, 1)
+    buf = LookBuffer(unit.clone(), ids.clone(), activity.clone(), None)
+    initial = torch.zeros(2, owner.nVectors, 2)
+    inputs = LookInputs(None, None, None, initial, None, None, None, None, None)
+
+    def pump(state):
+        result, kept = Looks._field_step(looks, 'cognize', chosen, None, state, buf)
+        assert kept is buf
+        for actual, expected in zip(kept[:3], (unit, ids, activity)):
+            assert torch.equal(actual, expected)
+        assert torch.equal(result.current[1], state.current[1])
+        return result
+
+    first = pump(inputs)
+    assert first.current[0, x, 0] > 0
+    assert first.current[0, delayed, 0] == 0
+    assert pump(first).current[0, delayed, 0] > 0
+    # Same observation and weights, different activation at x's pass-through seat.
+    primed = initial.clone()
+    primed[0, x, 0] = .8
+    assert pump(inputs._replace(current=primed)).current[0, delayed, 0] > 0
+
+
 def test_think_presents_a_named_root_with_its_two_evidence_lanes():
     from types import SimpleNamespace
     from SentenceLooks import Looks, LookInputs

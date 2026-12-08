@@ -158,6 +158,25 @@ def test_a_concept_primed_by_spreading_changes_the_reconstruction_of_the_rows_it
     assert not torch.equal(after, before)
 
 
+def test_open_priming_with_a_learned_delayed_edge_uses_only_current_evidence(monkeypatch):
+    from ConceptSpread import prepare_prime, prime
+    from test_item14_unit_delay import _two_orders
+
+    cs, _, rows = _two_orders(monkeypatch)
+    source, target = rows['x'], rows['before']
+    weigh(cs, cs.link_delayed_concept(target, source), 1.)
+    present = torch.zeros(cs.nVectors, 1, 1, 2)
+    present[rows['y'], 0, 0] = torch.tensor([.25, .75])
+    cs.prepare_delay(1, present.device)
+
+    reference = prime(cs, present)
+    assert torch.all(reference[rows['y']] >= present[rows['y']])
+    for lanes in ([1., 0.], [0., 1.], [1., 1.]):
+        cs._concept_delay_previous[source, 0] = torch.tensor(lanes)
+        for graph in (None, prepare_prime(cs, present.device)):
+            torch.testing.assert_close(prime(cs, present, prepared=graph), reference, rtol=0, atol=0)
+
+
 def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
     """A request for ``A`` goes down its Sigma's way back: through its
     slot's diagonal, its first symbol, ``x``'s, at .5 (1 / .5 = 2); ``y``'s
@@ -234,7 +253,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
         assert all(start >= 0 and end > start for path in after for start, end in path['observed'])
         # Look zero's cycle has nothing masked.
         observed, before, rows_, asked, trace = primed[0]
-        assert asked is None and rows_ is None
+        assert before is None and asked is None and rows_ is None
         # A look keeps nothing in STM, the open look among them: what is
         # kept there is kept by a push, in the chunk of the unit pushed.
         assert all(bool((slot[gate] >= 0).all()) for gate, slot in holds)
