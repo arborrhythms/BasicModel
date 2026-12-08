@@ -43,11 +43,16 @@ def fixation_aperture(bank, look, fixation):
 
 def scoped_max(values, scope):
     """Pool located values [R,B,O,2] over each aperture without an R×B×K×O allocation."""
-    if not scope.shape[1]:
+    if scope.shape[1] == 0:
         return values[:, :, :0]
     # Keep the row-by-occurrence Pi table independent of the reading axis.
     # The extra zero is the initial value of the original scatter reduction,
     # including its share of the gradient when its lane ties at zero.
+    if (torch.compiler.is_compiling()
+            or values.shape[0] * values.shape[1] * scope.shape[1] * values.shape[2] <= 4_000_000):
+        padded = F.pad(values, (0, 0, 0, 1))
+        mask = F.pad(scope, (0, 1), value=True)
+        return padded[:, :, None].masked_fill(~mask[None, ..., None], -torch.inf).amax(3)
     maxima = []
     for mask in scope.unbind(1):
         visible = values.masked_fill(~mask[None, ..., None], -torch.inf)
