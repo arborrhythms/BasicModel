@@ -147,6 +147,9 @@ def test_reversed_candidate_reads_keep_native_field_order_without_teacher(tmp_pa
             return [row[::-1] for row in super().positions(forms, spans)]
     # The words are read last first (a supplied reading).
     monkeypatch.setattr(model, '_attention_supplied_reading', LastFirst(), raising=False)
+    # A supplied push turns learned legality off, as the reading fixtures do
+    # (reading_fixtures.push_where_offered).
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser.trial_choices = []
     def read(key, can_attend, **options):
         # This reading deliberately declines the first push it is offered

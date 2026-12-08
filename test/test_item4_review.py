@@ -100,7 +100,8 @@ def test_native_s_gain_uses_raw_arrival_and_p_preserves_the_full_payload(tmp_pat
             model._attention_native_poles[:, :reading.descended.shape[1]])
         raw = raw.detach()
         w=index.clamp(0,raw.shape[1]-1)
-        current['raw']=raw.gather(1,w.reshape(1,1,1).expand(len(raw),1,2)).squeeze(1).clone()
+        # The index is one per row since c036148ae0 (vectorized [B] dispatch).
+        current['raw']=raw.gather(1,w.reshape(-1,1,1).expand(len(raw),1,2)).squeeze(1).clone()
         result = payload(value, index, reading=reading)
         current['content']=result[11].clone()
         return result

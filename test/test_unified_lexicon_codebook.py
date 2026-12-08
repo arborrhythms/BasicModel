@@ -869,17 +869,6 @@ class TestFlatSlabInvariant(unittest.TestCase):
             Models.ModelFactory.validate_config(cfg)
         self.assertIn("sigma/codebook", str(ctx.exception).lower())
 
-    def test_aligned_parallel_does_not_receive_sparse_boundary_relaxation(self):
-        cfg = self._build_config_dict(
-            is_out=8, is_dim=504,
-            ps_out=8, ps_dim=128,
-            cs_out=8, cs_dim=1024,
-            aligned_word_brackets=True)
-        cfg["architecture"]["conceptLayers"] = 1
-        with self.assertRaises((ValueError, AssertionError, KeyError)) as ctx:
-            Models.ModelFactory.validate_config(cfg)
-        self.assertIn("flat-slab", str(ctx.exception).lower())
-
 
 class TestExistingConfigsSatisfyFlatSlab(unittest.TestCase):
     """The configs in scope (MM_xor, MM_xor_loopback, MM_grammar, MM_20M)

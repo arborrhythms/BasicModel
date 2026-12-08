@@ -58,23 +58,29 @@ def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collect
             assert not matches(model, result['meaning'], 'alpha')
             assert float(cost(model, result['meaning'], 'alpha')) > 0.
             from What import What
-            entry=replace(understood.sentence_states[0],meaning=result['meaning'],query=None)
+            # The bare word is read with no reading supplied and closes no
+            # field (item 1.4: the loop forces no enqueue); the bound member
+            # is the sentence's field here.
+            from Understanding import SentenceEndState
+            entry=SentenceEndState(result['meaning'])
             understood=replace(understood,sentence_states=(entry,))
             answer=model.resolveAnswer(understood,What.inference(0))
             # In the complete grammar the answer is the operands of the
-            # executed output(meaning) calls and a closing with no emission
-            # is silent (778e41ce78); a concluded meaning is no longer said
-            # of itself. None was executed here.
-            assert 'output' in model.grammatical_thoughts.executable_operation_ids
+            # executed act(meaning) calls (``output`` is named ``act`` since
+            # d45277f9f7) and a closing with no emission is silent
+            # (778e41ce78); a concluded meaning is no longer said of itself.
+            # None was executed here.
+            assert 'act' in model.grammatical_thoughts.executable_operation_ids
             assert model.reverseOutput(understood,answer).texts==('',)
-            # Given to the writer as an emission gives it, the bound member
-            # is said by its name: a witnessed object reference is named
-            # before it is output: the model is taught naming first.
+            # Given to the writer as an emission gives it, but with no act
+            # chosen, the bound member is not said even by a model taught
+            # naming: speech requires act (a6802ab33b; Alec, 2026-12-07:
+            # "if act() is not voluntary chosen, no action happens").
             from test_item18_finish import teach_naming
             teach_naming(model)
             meaning=result['meaning']
             emitted=replace(answer,conceptual_answer=meaning.roles[None],answer_meanings=((meaning,),))
-            assert model.reverseOutput(understood,emitted).texts==('gamma',)
+            assert model.reverseOutput(understood,emitted).texts==('',)
 
 
 def test_binding_a_lowered_collection_keeps_its_order_when_the_word_also_names_a_kind(named_scalar_model):

@@ -80,7 +80,11 @@ def test_captured_b28_w256_read_has_no_axis_of_events_beside_readings():
     at = {tuple(span): a for a, span in enumerate(field.spans[0].tolist())}
     assert field.events[7, :, at[0, 1], 0].eq(1).all() and field.events[8, :, at[1, 2], 0].eq(1).all()
     assert field.events[7, :, at[0, 2], 0].eq(1).all()
-    assert not any(len(shape) == 5 and shape[:2] == (K, B) for shape in observer.shapes)
+    # Since 3d5581dc90 a place is read axis by axis: ``field_factor`` holds
+    # [K, B, readings, AXIS_WIRES, 2], five axes with no events among them.
+    # The captured allocation was the events axis beside the readings.
+    assert not any(len(shape) == 5 and shape[:2] == (K, B) and max(shape[2:]) >= P - 1
+                   for shape in observer.shapes)
     assert not any(len(shape) >= 4 and shape[-2:] == (W, W) for shape in observer.shapes)
 
 

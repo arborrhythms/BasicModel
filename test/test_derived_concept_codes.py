@@ -52,13 +52,18 @@ def test_frozen_lookup_does_not_admit_symbol_concept_pairs():
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(eager_reading):
+def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(eager_reading, monkeypatch):
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
     model.train()
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
     from nomination_fixtures import nominated_forms
     nominated_forms(model, ['hello world', 'hello there'])
+    # The words are placed when a push puts them on the tree; the loop forces
+    # no push and an untaught chooser under learned legality takes none, so
+    # the reading is supplied (in the test only).
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     model.forward(model.inputSpace.prepInput(['hello world', 'hello there']))
     owner = model._concept_owner()
     cb = owner.similarity_codebook

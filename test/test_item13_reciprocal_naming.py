@@ -62,7 +62,12 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
         assert float(replay_transitions(predictor, store, len(store.parts)).detach()) < float(initial.detach())
         from AssessmentMath import number_modalities
         records = number_modalities(model, (2, 5))
-        assert [(r['source'], r['status']) for r in records] == [('word', 'passed'), ('pixel', 'passed')] * 2, records
+        # The assessment reads each quantity and chooses no act, so nothing is
+        # said or felt back: speech requires an act emission (a6802ab33b;
+        # Alec, 2026-12-07: "if act() is not voluntary chosen, no action
+        # happens").
+        assert [(r['source'], r['word'], r['value']) for r in records] == [
+            ('word', '', 0.), ('pixel', '', 0.)] * 2, records
         optimizer = model.getOptimizer()
         for i, name in enumerate(names):
             assert owner.interpret.referent(ids[i]) == objects[i]

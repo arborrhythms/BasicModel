@@ -179,7 +179,10 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
         # The generated field as the realization reads it: its evidence, and
         # wires of its own, so that no place is looked up for it.
         generated = SimpleNamespace(evidence=idea, wires=idea.new_zeros(*idea.shape[:-1], 1))
-        return SimpleNamespace(words=idea, truncated=torch.zeros(len(idea), dtype=torch.bool),
+        # ``Generated.counts`` (f08eb04354 charges the answer's length): the
+        # stub's walk says every word of its slab.
+        return SimpleNamespace(words=idea, counts=torch.full((len(idea),), idea.shape[1]),
+            truncated=torch.zeros(len(idea), dtype=torch.bool),
             field=generated, realization_field=None, reconstruction_field=None,
             texts=lambda surface: ())
     model.generate = generate

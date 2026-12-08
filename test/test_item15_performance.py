@@ -851,8 +851,9 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
         _expected_knowing=torch.zeros(1, 3, 2, device=device),
         order_zero=SimpleNamespace(full=False, nnz=4, nInput=2, entry_row=rows, entry_input=inputs, value=sigma_value,
                                   w=lambda: sigma_value, entries_read=lambda: (rows, inputs, sigma_value)),
-        basic_percepts=SimpleNamespace(pi=SimpleNamespace(n_rows=2, nnz=5, keys=('a', 'b'),
-            crow=torch.tensor([0, 3, 5], device=device), col=col, value=pi_value)))
+        # ``SparsePositivePi.entries`` (e10ce762c3): each seat's row, key and weight.
+        basic_percepts=SimpleNamespace(pi=SimpleNamespace(n_rows=2, keys=('a', 'b'),
+            entries=lambda device=None: (pi_rows, col, pi_value))))
     observed = torch.tensor([[[.8, .1], [.1, .4]], [[.2, .4], [.9, .1]], [[.7, .3], [.4, .6]]], device=device)
     percepts = torch.tensor([[[.4, .3], [.6, .2]], [[.9, .1], [.2, .5]]], device=device)
 
@@ -915,6 +916,9 @@ def test_salience_way_down_fullgraph_preserves_request_gradient(device):
     solved = torch.linalg.solve(W[held_rows][:, held_inputs], signed[held_rows])
     expected = torch.zeros(4, signed.shape[1], device=device, dtype=signed.dtype).index_put(
         (torch.tensor(held_inputs, device=device),), solved)
+    # The compact layout is found on the host before a compiled forward reads
+    # it, as ``BasicModel._refresh_compiled_host_stage`` does (36fe9fcdde).
+    sigma._compact_layout(device)
     compiled = torch.compile(Salience.rows_asked, backend='eager', fullgraph=True)
     actual = compiled(sigma, rows, request)
     torch.testing.assert_close(actual, expected, rtol=0, atol=1e-7)

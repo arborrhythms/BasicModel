@@ -105,7 +105,9 @@ def test_a_link_is_learned_below_zero_at_order_zero():
     its start and stays at or above zero."""
     from Layers import SelectedSigma
     sigma = SelectedSigma(3, 2, 2)
-    sigma.enable_stated()
+    # The list's sides are drawn and its pivots held, as for the XOR lesson
+    # (3e07e43350 made both an option of the stated list).
+    sigma.enable_stated(hold_pivots=True, draw_negated=True)
     sigma.state_input(0, 0, own=True)
     sigma.state_input(0, 2)
     own, link = sigma.find(0, 0), sigma.find(0, 2)
@@ -143,7 +145,9 @@ def test_a_link_is_learned_by_a_weight_below_zero_one_order_up():
     above zero."""
     from Layers import SelectedSigma
     sigma = SelectedSigma(3, 1, 2)
-    sigma.enable_stated()
+    # The list's sides are drawn and its pivots held, as for the XOR lesson
+    # (3e07e43350 made both an option of the stated list).
+    sigma.enable_stated(hold_pivots=True, draw_negated=True)
     sigma.state_input(0, 0, own=True)
     sigma.state_input(0, 2)
     concepts = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [order-zero concepts, cases]
@@ -170,11 +174,11 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     2026-11-26: "Value levels need to be linked as linear SOM, 0..1"): a
     level's neighbours are the levels beside it. With basicFullMatrices
     (``MM_xor.xml``) no link is written: each level's concept holds its
-    entry on every level's row, the row that brought it among them, in the
-    full matrix, the row that brought it its slot's diagonal (begun at one
-    plus the random start) and every other at the random start, so a level
-    found at a place can come to tell against its neighbours there by the
-    gradient alone."""
+    admitted entry alone, on the row that brought it (its slot's diagonal,
+    begun at the random start: a brought concept's own percept begins in
+    ignorance, Alec, 2026-12-07), and reads no unstated cross-entry on
+    another level's row (order zero holds only admitted inputs,
+    0cebf05b6d)."""
     from test_item16_values import _xor
     model = _xor()
     owner = model._concept_owner()
@@ -192,7 +196,7 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     concept = {i: owner.concept_of_basic_percept(r) for i, r in row.items()}
     held = {(i, j): float(sigma.entry([concept[i]], [row[j]])[0]) for i in row for j in row}
     print(held)
-    assert all(abs(value - 1.) < .5 if i == j else abs(value) < 1. for (i, j), value in held.items())
+    assert all(value != 0. if i == j else value == 0. for (i, j), value in held.items())
     model.End()
 
 

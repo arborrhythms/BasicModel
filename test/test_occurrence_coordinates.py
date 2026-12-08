@@ -121,7 +121,9 @@ def reading_model(tmp_path):
 def test_subjective_store_rows_have_disjoint_z_addresses(model):
     registry = model.where_registry
     last = 0
-    for name in ('conceptual', 'concepts', 'symbols', 'mtm', 'ltm'):
+    # c7eea0514e removed the conceptual, concept-row, MTM and LTM ranges;
+    # the model's own on z are the part rows, the whole rows and the symbols.
+    for name in ('parts', 'wholes', 'symbols'):
         lo, hi = registry.slices[name]
         assert hi > lo
         indices = torch.tensor([0, hi - lo - 1])

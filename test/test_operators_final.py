@@ -39,8 +39,12 @@ def test_meaning_width_zero_disables_bootstrap_without_changing_form(monkeypatch
     from test_mm_xor import _fresh_model
     from util import TheXMLConfig
     from nomination_fixtures import readings_before_nomination
+    from reading_fixtures import read_in_source_order
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
     try:
+        # A placement is witnessed at a kept close of a read sentence; an
+        # untaught chooser need not read one, so the reading is supplied.
+        read_in_source_order(model, monkeypatch)
         # The forms are words from the reading in which MTM nominates them.
         read = lambda: model.forward(model.inputSpace.prepInput(['hello world', 'loving there']))
         readings_before_nomination(model, read)

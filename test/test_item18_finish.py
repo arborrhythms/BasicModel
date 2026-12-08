@@ -50,7 +50,11 @@ def scalar_answer(model, point, reference):
         meaning = replace(ConceptualMeaning.from_description(point),
                           role_refs=(reference, None, None))
         held = replace(held, conceptual_answer=meaning.roles[None], answer_meanings=((meaning,),))
-        return model.reverseOutput(understood, held)
+        # Spoken output requires an act emission (a6802ab33b; Alec,
+        # 2026-12-07: "if act() is not voluntary chosen, no action
+        # happens"): the act of the held answer is supplied.
+        from test_output_walk import acted
+        return model.reverseOutput(understood, acted(model, held))
 
 
 def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):

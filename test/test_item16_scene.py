@@ -24,12 +24,14 @@ _DATA = os.path.join(_PROJECT, "data")
 _SCENE = os.path.join("scene", "BasicModel_scene.xml")
 # The configuration the scene's was copied from.
 _SOURCE = "BasicModel.xml"
-# The configuration added after item 1.6 besides the scene's: the education
-# curriculum's (671f3c4895).
-_ADDED = ("MM_education.xml",)
+# The configurations added after item 1.6 besides the scene's: the education
+# curriculum's (671f3c4895) and the four personality models (ee3cee7bc9).
+_PERSONALITIES = ("Animus.xml", "Basho.xml", "Basic.xml", "Erasmus.xml")
+_ADDED = ("MM_education.xml", *_PERSONALITIES)
 # The configurations that declare the box an image is laid in: the scene's,
-# and the curriculum's two (464c9e95ff, 671f3c4895).
-_DECLARING = ("MM_corpus_lessons.xml", "MM_education.xml", _SCENE)
+# the curriculum's two (464c9e95ff, 671f3c4895) and the personality models
+# (ee3cee7bc9).
+_DECLARING = ("MM_corpus_lessons.xml", "MM_education.xml", _SCENE, *_PERSONALITIES)
 # Every configuration's ranges on the source before the scene's box, each
 # with its addresses, its box and a digest of its wires
 # (tmp/item1-6/scene_ranges.py, run on the frozen copy).
@@ -60,8 +62,11 @@ for name, (lo, hi) in reg.slices.items():
                         origin=[int(v) for v in reg.boxes[name][0]],
                         shape=[int(v) for v in reg.boxes[name][1]],
                         wires=hashlib.sha256(rows.tobytes()).hexdigest())
+owner, durable = model._concept_owner(), model.symbolSpace.ltm_store
 print("@@" + json.dumps(dict(ranges=ranges, capacity=int(reg.capacity),
-                             period=int(reg.encoding.maxVal))))
+                             period=int(reg.encoding.maxVal), encoded=int(reg.encoding.capacity),
+                             mtm=int(owner.mtm.capacity),
+                             ltm=int(durable.capacity) if durable is not None else 0)))
 '''
 
 
@@ -189,27 +194,27 @@ def test_s1_every_range_is_where_it_was(name):
     grown = pool - (addresses["conceptual"][1] - addresses["conceptual"][0])
     assert addresses["conceptual"][1] == max(hi for _, hi in addresses.values())
     addresses["conceptual"][1] += grown
-    # The internal stores (cb2fbcbf52: the concepts, the symbols, MTM and
-    # LTM, physical rows on the subjective axis) are appended after every
-    # range there was, in that order and without a gap; the capacity ends
-    # with the last of them.
-    stores = ("concepts", "symbols", "mtm", "ltm")
+    # c7eea0514e leaves the conceptual interval and the concept rows
+    # unassigned and keeps the symbols where cb2fbcbf52 appended them,
+    # after the concept rows (as many as the symbols); the symbols are the
+    # last range, so the capacity ends with them. MTM and LTM hold no
+    # addresses, but the encoding's periods still count them.
+    conceptual = addresses.pop("conceptual")
     ranges = {k: list(v["addresses"]) for k, v in now["ranges"].items()}
-    assert list(ranges)[-len(stores):] == list(stores), name
-    end = addresses["conceptual"][1]
-    for store in stores:
-        lo, hi = ranges.pop(store)
-        assert lo == end and hi >= lo, (name, store)
-        end = hi
-    # The period is the encoding's for the capacity (a configuration whose
-    # stores carry it past its former period takes the next one).
+    assert list(ranges)[-1] == "symbols", name
+    lo, hi = ranges.pop("symbols")
+    assert lo - conceptual[1] == hi - lo >= 0, name
+    # The period is the encoding's for the capacity it is set to (a
+    # configuration whose stores carry it past its former period takes the
+    # next one).
     from Spaces import _ladder_periods
     assert then["period"] == _ladder_periods(then["capacity"])[0], name
-    assert now["capacity"] == end and now["period"] == _ladder_periods(end)[0], name
+    assert now["capacity"] == hi and now["encoded"] == hi + now["mtm"] + now["ltm"], name
+    assert now["period"] == _ladder_periods(now["encoded"])[0], name
     assert ranges == addresses, name
     boxes = now["ranges"]
     assert boxes["text"]["origin"] == [1, 0, 0]
-    for own in ("parts", "wholes", "conceptual"):
+    for own in ("parts", "wholes", "symbols"):
         assert boxes[own]["origin"][:2] == [0, 0] and boxes[own]["origin"][2] >= 1, own
     for felt in ("numeric", "scalar"):
         assert min(boxes[felt]["origin"]) >= 1, felt
@@ -229,13 +234,15 @@ def test_s1_the_scene_has_its_box(models):
     lo, hi = scene.slices["scene"]
     origin, shape = scene.boxes["scene"]
     assert hi - lo == 512 and shape == (8, 8, 8)
-    # The internal stores (cb2fbcbf52) are appended after the scene, so the
-    # scene keeps its addresses after the body's ranges; each store keeps its
-    # box and its size, and its addresses move on by the scene's 512.
-    stores = ("concepts", "symbols", "mtm", "ltm")
+    # The symbols (cb2fbcbf52) are appended after the scene, so the scene
+    # keeps its addresses after the body's ranges and the conceptual
+    # interval c7eea0514e leaves unassigned; the symbols keep their box and
+    # their size, and their addresses move on by the scene's 512.
+    stores = ("symbols",)
     body = [name for name in plain.slices if name not in stores]
     assert list(plain.slices) == [*body, *stores]
-    assert lo == max(plain.slices[name][1] for name in body)
+    nodes = max(int(space.stm.nodes) for space in models["plain"].conceptualSpaces)
+    assert lo == max(plain.slices[name][1] for name in body) + nodes
     assert scene.capacity == plain.capacity + 512
     assert scene.encoding.maxVal == plain.encoding.maxVal
     assert list(scene.slices) == [*body, "scene", *stores]

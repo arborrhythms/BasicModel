@@ -35,9 +35,13 @@ def test_completed_native_forest_has_exact_leaves_and_live_source_pullback(monke
                 a,b=pair,leaves[2:3]
                 counts=(2,1)
                 if postposed:
-                    a,b=transpose.compose(a,b);counts=tuple(reversed(counts));actions.append([3,-1,-1])
+                    a,b=transpose.compose(a,b);counts=tuple(reversed(counts))
                 parent=surface.compose_blocks(surface.compose,a,b,counts=counts)
                 fold=len(actions);actions.append([1,0,-1])
+                if postposed:
+                    # A swap names the node a binary rule made (2b6cd1f939):
+                    # the fold's two sides are exchanged after it is made.
+                    actions.append([3,0,fold])
                 unary=len(actions);actions.append([2,0,-1])
                 root=absorb.compose(parent)
                 frames=[leaves.new_zeros(3,D) for _ in actions]

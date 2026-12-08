@@ -210,8 +210,11 @@ def test_v3_the_pi_over_values():
     # Read as a form is read, and the numeric stem reads its bank by it.
     assert 'held_at' in _names_in(_source('BasicPercepts.py'), 'value_events')
     assert 'value_events' in _names_in(_source('BasicPercepts.py'), 'read_values')
+    # c7eea0514e unified numeric fixation: the numeric stem reads its bank
+    # as every bank is read, and read_bank reads a value bank by read_values.
+    assert 'read_values' in _names_in(_source('BasicPercepts.py'), 'read_bank')
     used = _names_in(_source('NumericPercepts.py'), 'read')
-    assert 'read_values' in used and 'read_bank' not in used
+    assert 'read_bank' in used and 'read_values' not in used
     print(dict(numeric_read_uses=sorted(used & {'read_values', 'read_bank', 'value_bank'})))
 
 

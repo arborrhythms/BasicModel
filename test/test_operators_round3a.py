@@ -78,7 +78,10 @@ def test_fixed_atoms_survive_optimizer_and_composition_uses_the_native_cube():
     torch.testing.assert_close(bank.store._basis.lookup_rows(torch.tensor(ids)).amax(0), before, rtol=0, atol=0)
     other = identity_bank()
     assert not hasattr(bank, 'projection') and not hasattr(other, 'projection')
-    assert not list(bank.parameters())
+    # The bank learns no projection. Its only parameters are those of its
+    # basic percepts' two Pi layers, SparsePositivePi since e10ce762c3.
+    assert {name for name, _ in bank.named_parameters()} == {
+        f'basic.{pi}.{weight}' for pi in ('pi', 'value_pi') for weight in ('raw_values', 'candidate_weight')}
     assert bool(((before >= 0) & (before <= 1)).all())
     assert before[:64].norm() > 0 and before[64:].count_nonzero() == 0
     assert bank.spelling(ids) == b'hello'

@@ -310,7 +310,10 @@ def test_determiner_opens_a_chunk_identity_only_at_member_order_one(order):
     assert (int(state[2][0,0,REFERENCE_WITNESS-1]) == 3) == (order == 1)
 
 
-@pytest.mark.parametrize('subject_order,closed_order', [(0,0),(1,0),(2,1)])
+# No composition lowers an order explicitly (Alec, 2026-12-07: "We should
+# not need to explicitly change the order of anything because that is the
+# role of the sigma and pi networks"): the application keeps its subject's.
+@pytest.mark.parametrize('subject_order,closed_order', [(0,0),(1,1),(2,2)])
 def test_kept_clause_and_durable_row_read_the_predication_order(monkeypatch, subject_order, closed_order):
     from dataclasses import replace
     from test_clause_acceptance import SentenceFixture

@@ -182,7 +182,9 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
         root=fixture.store.write_clause(clause,written_rows=written,stream=0)
         child=written[id(clause.children[0])]
         assert root != child
-        assert clause.order == 0 and clause.children[0].order == 1
+        # No composition lowers an order explicitly (Alec, 2026-12-07): the
+        # application keeps the order of its lowered operand.
+        assert clause.order == 1 and clause.children[0].order == 1
         from Occurrence import operand_name
         assert token['reference']==operand_name(fixture.store.row_name(child))
         assert token['reference']!=operand_name(fixture.store.row_name(root))
