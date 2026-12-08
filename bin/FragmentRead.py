@@ -49,7 +49,8 @@ def kinds(rules):
     for rule in rules:
         name = operation_name(rule)
         outputs = tuple(part.strip() for part in str(rule.lhs).split(',') if part.strip())
-        if not name or name in LEAF_READINGS or outputs != (f'{name}_argout1',):
+        if (not name or name in LEAF_READINGS or outputs != (f'{name}_argout1',)
+                or getattr(rule, 'stm_field', False)):
             continue
         found.setdefault(name, outputs[0])
     return tuple((name + SUFFIX, seat) for name, seat in found.items())

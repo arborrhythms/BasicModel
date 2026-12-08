@@ -204,7 +204,9 @@ def test_51d_the_gradient_brings_in_the_not_value():
     for and read against are each other's opposite, so it settles between,
     the two readings each other's opposite."""
     sigma = SelectedSigma(2, 1, 2)
-    sigma.enable_stated()
+    # The list's sides are drawn and its pivots held, as for the XOR lesson
+    # (3e07e43350 made both an option of the stated list).
+    sigma.enable_stated(hold_pivots=True, draw_negated=True)
     sigma.state_input(0, 1, own=True)
     sigma.state_input(0, 0)
     lanes = torch.tensor([[[1., 0.], [0., 1.]], [[0., 0.], [0., 0.]]])  # 0 read for, read against

@@ -154,8 +154,13 @@ def test_radix_multibyte_percept_stamps_sigma():
     assert int(cb.fold_sequence(chunk)[0]) == Codebook.FOLD_SIGMA
 
 
-def test_forward_keeps_the_property_basis_without_a_word_analysis_dictionary():
+def test_forward_keeps_the_property_basis_without_a_word_analysis_dictionary(monkeypatch):
     m = _model()
+    # The words reach WholeSpace's analysis when a push puts them on the tree;
+    # the loop forces no push and an untaught chooser under learned legality
+    # takes none, so the reading is supplied (in the test only).
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(m, monkeypatch)
     ws = m.wholeSpace
     basis = ws.subspace.what
     assert isinstance(basis, Codebook) and basis.ramsification is not None

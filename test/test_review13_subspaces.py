@@ -134,7 +134,7 @@ def test_support_reports_exact_zeros_and_minimum_absolute_coordinate():
     assert report['minimum_nonzero_absolute_value'] == float(ps.W[4,1])
 
 
-def test_actual_serial_code_uses_two_form_subspaces_and_a_separate_bipolar_context(eager_reading):
+def test_actual_serial_code_uses_two_form_subspaces_and_a_separate_bipolar_context(eager_reading, monkeypatch):
     from test_mm_xor import _fresh_model
     from nomination_fixtures import readings_before_nomination
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
@@ -142,6 +142,11 @@ def test_actual_serial_code_uses_two_form_subspaces_and_a_separate_bipolar_conte
     read = lambda: model.forward(model.inputSpace.prepInput(['hello world', 'hello there']))
     readings_before_nomination(model, read)
     cb = model._concept_owner().similarity_codebook
+    # The words are placed when a push puts them on the tree; the loop forces
+    # no push and an untaught chooser under learned legality takes none, so
+    # the reading is supplied (in the test only).
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     read()
     assert cb.mereology.identity_width == 64
     assert cb.mereology.property_width == 64
