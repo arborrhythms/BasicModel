@@ -187,6 +187,9 @@ def test_one_native_sentence_owns_only_its_end_state_after_the_boundary(tmp_path
     # loop of looks that is the chooser's draw, so they are read in order.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round: no look is made.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     publish = model._publish_sentence_scratch
     observed_layouts = []
     def scratch(state):
@@ -194,13 +197,15 @@ def test_one_native_sentence_owns_only_its_end_state_after_the_boundary(tmp_path
         case = any(getattr(getattr(op,'gl',op),'case_head_role',0)
             and getattr(getattr(op,'gl',op),'meaning_layout',None) is not None
             for op in model.languageSpace._tree_layer(2).ops)
-        # The chunks carry every field of STMChunks.FIELDS.
+        # The chunks carry every field of STMChunks.FIELDS, at one place for
+        # each of the pool's (``stmNodes``, 5d433aaa70).
         from Memory import STMChunks
-        assert len(stm) == len(STMChunks.FIELDS) and stm[0].shape[1] == 8
+        assert len(stm) == len(STMChunks.FIELDS) and stm[0].shape[1] == model.conceptualSpace.stm.nodes
         # Item 1.5 carries the parse beside the journal: its pairs, roots and
         # order, each word's arrival and each application's depth (39261b0651,
-        # 42ce85fcf3). The case flow follows them.
-        assert len(lang) == 31+(6 if case else 0)
+        # 42ce85fcf3), and the MTM identity cursor (86f1de1b4e). The case
+        # flow follows them.
+        assert len(lang) == 32+(6 if case else 0)
         observed_layouts.append((len(stm),len(lang)))
         return publish(state)
     monkeypatch.setattr(model,'_publish_sentence_scratch',scratch)

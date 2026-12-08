@@ -177,6 +177,9 @@ def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monk
     # untrained exclusion operator deliberately removes positive support.
     from reading_fixtures import force_absolute_reading, read_in_source_order
     read_in_source_order(model, monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round: no look is made.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     force_absolute_reading(model)
     commit = SymbolSpace.commit_word_reference_slab
     calls = []

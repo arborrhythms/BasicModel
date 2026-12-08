@@ -29,8 +29,12 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
             # Keep an absolute composition for this lexical read-back.
             from reading_fixtures import force_absolute_reading
             force_absolute_reading(model)
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # Every real word is read: the looks are supplied in source order,
+    # attend while a word is left (an untaught chooser need not read on), the
+    # enqueue after each look (the loop forces none, item 1.4), then done.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_no_rule(model, monkeypatch)
     model.eval()
     texts = ['hello world', 'hello there', 'loving world', 'loving there']
     # MTM nominates the words on their concept_mint_count-th reading

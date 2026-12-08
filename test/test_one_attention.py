@@ -5,9 +5,16 @@ from chooser_steering import stand_in
 
 
 def _field_model():
+    import xml.etree.ElementTree as ET
     from reading_fixtures import field_text_config
     from test_mm_xor import _fresh_model
     with field_text_config() as config:
+        # The native identification evidence is read against the taught
+        # percept inventory; since 077c6932c0 a new inventory starts from
+        # ignoto unless ``perceptsFromIgnoto`` is false.
+        tree = ET.parse(config)
+        ET.SubElement(tree.getroot().find('architecture'), 'perceptsFromIgnoto').text = 'false'
+        tree.write(config)
         return _fresh_model(config)
 
 
@@ -96,6 +103,9 @@ def test_explicit_word_read_after_composition(tmp_path, monkeypatch, eager_readi
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=4)
     model._tensor_peer_while_eager=True
     read_in_source_order(model,monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round: no look is made.
+    monkeypatch.setattr(model.languageSpace,'learned_legality',False)
     model.train()
     value=model.inputSpace.prepInput(['hello world','hello there','loving world','loving there'])
     from WordExpectation import WordArrivals
@@ -158,8 +168,12 @@ def test_native_attention_keeps_every_complete_letter_run(tmp_path,monkeypatch,e
     model=_tiny_canonical_model(tmp_path,monkeypatch,word_buckets='8,16')
     model._tensor_peer_while_eager=True
     model._chart_compose_per_word=lambda:None
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model,monkeypatch)
+    # The subject is the looks and their words: the reading is supplied in
+    # source order, attend while a word is left (an untaught chooser need
+    # not read on), the enqueue after each look, then done.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
+    take_no_rule(model,monkeypatch)
     raw=model.inputSpace.prepInput(['wheels belong to bicycles','bicycles are equal to wheels'])
     with torch.no_grad():
         model.understand(raw)

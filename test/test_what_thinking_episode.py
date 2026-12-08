@@ -57,7 +57,12 @@ def _problem(m, row):
     return m.inputSpace.data.math_problems["train"][row]
 
 
-def test_neutral_chooser_is_single_step_and_iterations_one_builds_no_chooser(model, tmp_path):
+def test_neutral_chooser_is_single_step_and_iterations_one_builds_no_chooser(model, tmp_path, monkeypatch):
+    # A slot is stored only for a row whose compose completed, and the 1.4
+    # loop forces no enqueue (bdbb1d3453): the test supplies the reading.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     x, _ = _batch(model, rows=2)
     with torch.no_grad():
         result = model.think((What.supervised(0), What.supervised(1)), x)

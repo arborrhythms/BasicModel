@@ -191,7 +191,9 @@ def _checkpoint_space():
     from Memory import MediumTermMemory
     from types import SimpleNamespace
     cs = _space()
-    cs.mtm = MediumTermMemory()
+    # A conceptual space with no model owns its MTM as ``_local_mtm``;
+    # ``cs.mtm`` alone holds a weak reference (6abb14078b).
+    cs._local_mtm = MediumTermMemory()
     from Spaces import Codebook
     from types import MethodType
     book = SimpleNamespace(W=cs.order_zero.value)

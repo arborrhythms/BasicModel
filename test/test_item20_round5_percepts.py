@@ -253,8 +253,11 @@ def test_native_typed_slots_and_composed_whole_keep_the_basic_member_pullback(tm
     from FormCentroids import stage, BasicSpanWholes
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    # The pullback reaches the taught primitive properties: since
+    # 077c6932c0 a new inventory starts from ignoto unless
+    # ``perceptsFromIgnoto`` is false.
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
-        concept_rows=256, part_rows=128)
+        concept_rows=256, part_rows=128, architecture_overrides={'perceptsFromIgnoto': False})
     model._tensor_peer_while_eager = True
     model.reconstruction_placement = 'eager'
     model._chart_compose_per_word = lambda: None

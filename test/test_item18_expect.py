@@ -26,18 +26,20 @@ CANONICAL_READING = READING + ' -bind -swap'
 LADDER_READING = '* -done -non -null -bind'
 
 
-def lesson(tmp_path, monkeypatch, rules=None):
+def lesson(tmp_path, monkeypatch, rules=None, architecture_overrides=None):
     """The small canonical model of the lessons. Its 128 concept rows give
     order one the rows of its reserved concepts and the concepts that give
     a full list room, and order two the columns raised for mutual
     parthood. ``rules``: the operators that run (``rulesAvailable``), the
-    default where not given."""
+    default where not given; ``architecture_overrides``: settings of the
+    configuration's ``architecture``."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=128, training_overrides={'reconstructionPlacement': 'eager'},
-        language_overrides=None if rules is None else {'rulesAvailable': rules})
+        language_overrides=None if rules is None else {'rulesAvailable': rules},
+        architecture_overrides=architecture_overrides)
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     return model

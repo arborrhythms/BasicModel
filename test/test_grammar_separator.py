@@ -27,6 +27,9 @@ def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, un
     # pushes below are checked in source order, so that order is supplied.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round: no look is made.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     # This separator fixture supplies the same binary form operation to
     # composition and its fixed inverse below. An arbitrary fresh unary
     # can erase a word before the separator boundary is exercised.

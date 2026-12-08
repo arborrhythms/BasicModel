@@ -139,14 +139,25 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
     import xml.etree.ElementTree as ET
     with order_allocation('MM_grammar.xml', (8, 8, 0)) as path:
         tree = ET.parse(path)
+        # The declared shares count the free rows; the configured rows are
+        # those and the seats of order zero, one for each thought operation
+        # of the grammar (PartsOfSpeech.order_reservations; ``measure``
+        # joined them in 45bb79e3aa).
+        import Language
+        from PartsOfSpeech import order_reservations
+        grammar = Language.Grammar()
+        grammar.load_from_grammar_file(tree.find('SymbolSpace/language/grammar').text)
         size = tree.find('ConceptualSpace/nVectors')
-        size.text = str(int(size.text) + 8)
+        size.text = str(order_reservations(grammar)[0] + 8 + 8)
         tree.write(path, encoding='unicode')
         model, _, _ = _fresh_model(path)
     # The evaluation's objects are compared with the words in source order,
-    # so the words are read in source order.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # so the words are read in source order; the loop's rounds are supplied
+    # (item 1.4: the menu's scores are not ``score_binary``'s): the enqueue
+    # after each look, then ``part`` wherever a round offers it, then done.
+    from reading_fixtures import SourceOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_binary_rules(model, monkeypatch, 'part')
     constructed_vectors = model._concept_owner().nVectors
     chooser = model.languageSpace._tree_layer(2).chooser
     part = next(i for i, rule in enumerate(model.languageSpace._compose_binary_rules)

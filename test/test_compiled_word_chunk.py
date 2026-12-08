@@ -45,7 +45,9 @@ _STM_ATTRS = (
 def _concept_space(batch, capacity, dim):
     cs = ConceptualSpace.__new__(ConceptualSpace)
     nn.Module.__init__(cs)
-    cs.stm = ShortTermMemory(
+    # A conceptual space with no model owns its STM as ``_local_stm``;
+    # ``cs.stm`` alone holds a weak reference (6abb14078b).
+    cs._local_stm = ShortTermMemory(
         batch=batch, capacity=capacity, concept_dim=dim)
     cs.symbolSpace = None
     cs.subspace = types.SimpleNamespace(name="test-cs")
@@ -569,7 +571,11 @@ def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owne
 def test_tensor_peer_ws_stages_distinct_word_local_property_views(
         tmp_path, monkeypatch):
     """WS stages each word's primitive observations for its learned read."""
-    model = _tiny_canonical_model(tmp_path, monkeypatch)
+    # The canonical property rows are the taught inventory's; since
+    # 077c6932c0 a new inventory starts from ignoto unless
+    # ``perceptsFromIgnoto`` is false.
+    model = _tiny_canonical_model(tmp_path, monkeypatch,
+        architecture_overrides={'perceptsFromIgnoto': False})
     # A word's reference bank is staged from the reading in which MTM
     # nominates it.
     for _ in range(model._concept_owner().concept_mint_count):
