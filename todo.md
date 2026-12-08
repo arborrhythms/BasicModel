@@ -16,6 +16,173 @@
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
 `main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
 
+- **State of `main` at `274ac5b915` for review (2026-12-07, after everything pushed for items
+  1.2, 1.3 and 1.35 was merged; nothing here has been repaired).** Whole suite on ArborStudio,
+  CPU, six workers (`c4286f29c0`, the same code): 211 failed, 53 errors, 7645 passed, 355
+  skipped, in 31 minutes. The 112 files with a failure were then run a second time: 196
+  tests in 99 files failed both times and are tabled below by cause; 16 failed only the
+  first time. A further 52 (`test_attention_host_work.py`, `test_item17_layers.py`,
+  `test_doc_links.py`) need git history the exported tree does not have and are left out.
+  To run a file: `OMP_NUM_THREADS=2 BASICMODEL_DEVICE=cpu PYTHONPATH=bin:test:.. python -m
+  pytest -q --tb=short test/<file>.py`. The message is each file's most common one, cut short.
+  Causes D, E and F were placed by running the files on the trees either side; A, B, C and H
+  by the message and the analyses in the entries after this one, which give the detail.
+
+  *A. The retired `isPart`: no operation reads the recorded taxonomy (for Alec)* (23 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item6_2_thinking.py` | 4 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+  | `test_math_chain_repair.py` | 1 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+  | `test_math_chain_section14.py` | 2 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+  | `test_negative_expectation.py` | 3 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+  | `test_reasoning_cde_model.py` | 1 | `AssertionError: TypeError not raised` |
+  | `test_replacement_kernel_contracts.py` | 5 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+  | `test_taxonomy_entry.py` | 1 | `Failed: DID NOT RAISE any of (ValueError, TypeError)` |
+  | `test_taxonomy_policy.py` | 1 | `AssertionError: assert 0.4940730035305023 == 1 + where 0.4940730035305023 = SelectedThoughtResul` |
+  | `test_thought_intuition.py` | 1 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+  | `test_thought_review.py` | 2 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+  | `test_unified_thought_controller.py` | 2 | `ValueError: thought operation 'isPart' is not registered by this grammar` |
+
+  *B. What the pending application does not do that `change` did (for Alec)* (5 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_identity_corpus.py` | 1 | `AssertionError: assert (1 == 0) + where 1 = Clause(meaning=ConceptualMeaning(polarity=True, role` |
+  | `test_orders_learned.py` | 2 | `AssertionError: assert 1 == 0 + where 1 = Clause(meaning=ConceptualMeaning(polarity=True, role_r` |
+  | `test_reference_description.py` | 2 | `AssertionError: assert ('ltm', 'stm-v1', 0) not in (('ltm', 'stm-v1', 0),)` |
+
+  *C. STM size: an eight-entry vine and a sixteen-place tree against older shapes* (20 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item20_round1.py` | 3 | `OverflowError: thought focus cannot exceed the constructed STM capacity` |
+  | `test_peer_pipeline.py` | 2 | `ValueError: STM chunk shape exceeds its construction` |
+  | `test_prior_stm_symbol_peer.py` | 5 | `RuntimeError: canonical prior-tick SS requires the full STM slab to map one-to-one onto CS locat` |
+  | `test_stm_push_compile.py` | 4 | `ValueError: STM buffer cannot resize after construction` |
+  | `test_thought_infer.py` | 4 | `OverflowError: thought focus cannot exceed the constructed STM capacity` |
+  | `test_truth_ideas_routing.py` | 2 | `ValueError: STM buffer cannot resize after construction` |
+
+  *D. Since `a6802ab33b`, speech requires an `act` emission (item 1.3): pass at `6c65351d2c`, fail from `50d955d5e4`* (14 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item14_meta_concept.py` | 1 | `AssertionError: assert '' == 'two' - two` |
+  | `test_item14_text_and_intensity.py` | 2 | `assert 0.625 < 0.625` |
+  | `test_item14_unmuxed_read.py` | 1 | `assert ([[0.0], [0.0]] and False) + where False = any(<generator object test_7_the_answers_charg` |
+  | `test_item18_perceptual_scalar.py` | 2 | `AttributeError: 'ConceptualSpace' object has no attribute 'order_zero_wiring'. Did you mean: 'or` |
+  | `test_item20_round6_output.py` | 1 | `IndexError: list index out of range` |
+  | `test_output_path_supervised.py` | 2 | `assert (2 == 2 and 1 == 264)` |
+  | `test_output_synthesis.py` | 3 | `assert (tensor(3.5527e-15) is not None and 3.552713678800501e-15 == 0.0) + where 3.5527136788005` |
+  | `test_output_walk.py` | 2 | `AttributeError: 'NoneType' object has no attribute 'end_state'` |
+
+  *D+. Failing before `a6802ab33b` and with more failures since* (18 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item17_echo.py` | 7 | `KeyError: 'walk emitted'` |
+  | `test_item18_finish.py` | 3 | `AssertionError: assert ('',) == ('alpha',) At index 0 diff: '' != 'alpha' Use -v to get more dif` |
+  | `test_output_percept_pyramid.py` | 2 | `AssertionError: assert b'' == b'Felix.' Use -v to get more diff` |
+  | `test_prepared_answer_boundary.py` | 4 | `AssertionError: the default shares the answer trunk assert None is not None` |
+  | `test_whole_paths.py` | 2 | `RuntimeError: one of the variables needed for gradient computation has been modified by an inpla` |
+
+  *E. Came with the `item1-3` branch: fail on its tip `1e5db3300b` alone, pass on `main` before the merge* (22 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item135_symbol_access.py` | 1 | `AssertionError: {'educate.py': (0, 1)} assert {'Assessment....y.py': 5, ...} == {'Assessment....` |
+  | `test_item13_reciprocal_naming.py` | 2 | `AssertionError: [{'number': 2, 'source': 'word', 'expected_word': 'two', 'expected_value': 0.196` |
+  | `test_item14_full_matrices.py` | 1 | `Spaces.ConceptRowCapacityError: concept order 1 has no constructed block` |
+  | `test_item16_grid.py` | 6 | `AssertionError: assert {'text': [0, ...1, 4889], ...} == {'conceptual'...0, 4881], ...} Omitting` |
+  | `test_item16_scene.py` | 6 | `AssertionError: MM_image.xml assert ['scalar', 'p...s', 'symbols'] == ['concepts', ... 'mtm', 'l` |
+  | `test_item16_values.py` | 1 | `AssertionError: assert ('read_values' in {'A', 'B', 'ConceptualField', 'ValueError', '_concept_o` |
+  | `test_item20_round6_loop.py` | 2 | `AssertionError: assert ['resolve:tho...utput:single'] == ['generate:gr...e:order_zero'] At index` |
+  | `test_occurrence_coordinates.py` | 2 | `assert 1 == 3 + where 1 = len(tensor([13])) + where tensor([13]) = Reading(rows=tensor([13]), wo` |
+  | `test_unified_lexicon_codebook.py` | 1 | `AssertionError: (<class 'ValueError'>, <class 'AssertionError'>, <class 'KeyError'>) not raised` |
+
+  *F. Since item 1.35 reached `main` (`d1a55f7ac0`), placed by running each commit* (1 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item20_round7_episodes.py` | 1 | `assert (())` |
+
+  *F?. Probably item 1.35 (by the message only, not run on either side)* (2 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item135_mixed_pi.py` | 1 | `ModuleNotFoundError: No module named 'test_item14_wiring'` |
+  | `test_step4_solve_free.py` | 1 | `AssertionError: Unguarded live torch.linalg solves remain: Layers.py:1078: torch.linalg.svd Sigm` |
+
+  *G. Artefacts of the run: the `pin_cut` plugin, and an export with no git history* (9 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_item55_mechanisms.py` | 2 | `subprocess.CalledProcessError: Command '['git', 'ls-files', 'data/*.grammar', 'test/*.grammar']'` |
+  | `test_taught_cut_cache.py` | 7 | `AssertionError: assert 'efc37562e7f5243b4a0f03e07162a46cff29bdfabf58d0dd72e08fd416044ab7' != 'ef` |
+
+  *H. A config names a retired rule* (1 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_math_chain.py` | 1 | `ValueError: rulesAvailable names operators the model does not have: ['verb']` |
+
+  *Z. Not placed. Some have an entry further down; the rest are untraced* (81 tests)
+
+  | File | Failing | Message |
+  |---|---|---|
+  | `test_abstraction_order_canonical.py` | 1 | `AttributeError: 'WholeSpace' object has no attribute '_stage0_indices'` |
+  | `test_compiled_word_chunk.py` | 2 | `AssertionError: Torch not compiled with CUDA enabled` |
+  | `test_concept_output.py` | 4 | `assert 0.25 < 1e-06` |
+  | `test_derived_concept_codes.py` | 1 | `assert tensor(False) + where tensor(False) = <built-in method all of Tensor object at 0x…>() + w` |
+  | `test_episodic_concepts.py` | 1 | `assert (())` |
+  | `test_event_storage.py` | 3 | `AssertionError: assert (StagedIdeas() is not STM0() and 0 is None) + where STM0() = <test_clause` |
+  | `test_final_generation.py` | 1 | `assert False + where False = any(<generator object test_training_output_keeps_lexical_text_and_o` |
+  | `test_forgetting.py` | 1 | `assert None is not None + where None = BasicModel(\n (omission): Omission()\n (loss): ModelLoss(` |
+  | `test_game_corpus.py` | 1 | `AssertionError: assert {'bind', 'int...', 'not', ...} <= {'ask', 'bind...e_unary', ...} Extra it` |
+  | `test_identification_evidence.py` | 1 | `assert (0.38461539149284363, 0.0) == (0.3846153810884826, 0.0) At index 0 diff: 0.38461539149284` |
+  | `test_item135_image_degrees.py` | 1 | `AssertionError: Tensor-likes are not close! Mismatched elements: 2 / 4 (50.0%) Greatest absolute` |
+  | `test_item135_look_history.py` | 1 | `torch._dynamo.exc.UncapturedHigherOrderOpError: This higher order operator doesn't work unless i` |
+  | `test_item13_pending_utterance.py` | 1 | `AssertionError: Tensor-likes are not close! Mismatched elements: 2 / 4 (50.0%) Greatest absolute` |
+  | `test_item14_loop_takes_rules.py` | 1 | `assert (1 == 1 and 0 >= 2) + where 0 = <built-in method count of list object at 0x…>(0) + where ` |
+  | `test_item14_positive_evidence.py` | 3 | `assert (2 == 2 and 0.05903537571430206 < 0.0) + where 2 = SelectedSigma(\n (negation): NotLayer(` |
+  | `test_item15_performance.py` | 2 | `torch._dynamo.exc.Unsupported: Observed exception Explanation: Dynamo found no exception handler` |
+  | `test_item16_scene_field.py` | 1 | `assert ([(0.0, None), (0.0, None), (0.0012014610692858696, 0.0), (0.0012014610692858696, 0.0), (` |
+  | `test_item16_things.py` | 1 | `assert False [+2 more lines; full report in element text]` |
+  | `test_item17_corpus_parthood.py` | 1 | `AssertionError: (0, 0, 0) assert (0 > 45)` |
+  | `test_item17_fragments.py` | 1 | `AssertionError: assert ('intersection' + 'Fragment') not in {'partFragment': 'part_argout1', 'wh` |
+  | `test_item17_looks.py` | 2 | `assert 0.0 > 0.0` |
+  | `test_item17_places.py` | 1 | `assert False + where False = any(dict_values([[], [], [], [], [], [], [], [], [], [], [], [], []` |
+  | `test_item17_reading_memory.py` | 1 | `AssertionError: assert ['.\x00\x00\x...Felix Felix.'] == ['What is thi...Felix Felix.'] At index` |
+  | `test_item17_symbols.py` | 2 | `assert (0.0 < 0)` |
+  | `test_item17_word_said_back.py` | 1 | `AssertionError: assert ['', '', '', ''] == ['Felix', '', '', 'Ciao'] At index 0 diff: '' != 'Fel` |
+  | `test_item18_expect.py` | 1 | `AssertionError: no look of the hidden word assert []` |
+  | `test_item18_tree_first.py` | 1 | `KeyError: 'allocator.layer'` |
+  | `test_item18_trust.py` | 9 | `assert False + where False = all(<generator object test_50_source_weights_the_parsed_evidence_in` |
+  | `test_item4_review.py` | 2 | `RuntimeError: shape '[1, 1, 1]' is invalid for input of size 2` |
+  | `test_meronomy_ladder.py` | 1 | `AssertionError: assert ['hi,', ' ', 'a'] == ['hi', ',', ' ', 'a'] At index 0 diff: 'hi,' != 'hi'` |
+  | `test_native_attention_field.py` | 1 | `IndexError: list index out of range` |
+  | `test_native_percept_inverse_final.py` | 1 | `ValueError: transposition requires a node a binary rule made` |
+  | `test_no_graph_at_sentence_end.py` | 1 | `AssertionError: graph-carrying tensors grew: [33, 33, 40] assert 40 == 33` |
+  | `test_objective_ownership.py` | 1 | `assert False + where False = any(<generator object test_linear_field_reader_and_definitions_have` |
+  | `test_operators_final.py` | 1 | `assert [] + where [] = context_audit() + where context_audit = MereologicalCodes().context_audit` |
+  | `test_operators_final_b.py` | 1 | `assert [2, 4] == [2, 2] At index 1 diff: 4 != 2 Use -v to get more diff` |
+  | `test_operators_round3a.py` | 2 | `assert not [Parameter containing:\ntensor([[0., 0., 0., ..., 0., 0., 0.],\n [0., 0., 0., ..., 0.` |
+  | `test_operators_round4a0.py` | 1 | `AssertionError: assert {('bin/BasicP...erated'), ...} == {('bin/BasicP...erated'), ...} Extra it` |
+  | `test_part_store.py` | 1 | `assert 1 in {4} + where {4} = Relations()._sentence_handles` |
+  | `test_percept_collection_binding.py` | 1 | `TypeError: replace() should be called on dataclass instances` |
+  | `test_percept_field_compaction.py` | 1 | `assert not True + where True = any(<generator object test_captured_b28_w256_read_has_no_axis_of_` |
+  | `test_reading_pretraining.py` | 2 | `AssertionError: {'sampled': {'correct': 0, 'total': 122, 'failures': ['hello hello', 'hello worl` |
+  | `test_review13_subspaces.py` | 1 | `assert tensor(False) + where tensor(False) = <built-in method any of Tensor object at 0x…>() + w` |
+  | `test_sentence_fullgraph_regions.py` | 1 | `torch._dynamo.exc.UserError: Consider annotating your code using torch._check*(). Could not guar` |
+  | `test_stage_caches_retired.py` | 1 | `AssertionError: tensor([[[0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000` |
+  | `test_testpoint.py` | 1 | `AssertionError: assert [('a', True, ...0.784, 0.216)] == [('a', True, ...0.597, 0.403)] At index` |
+  | `test_tetralemma_leaf.py` | 1 | `KeyError: 'IdeaRows.append_meaning'` |
+  | `test_thought_answer_adapters.py` | 3 | `AttributeError: 'types.SimpleNamespace' object has no attribute 'counts'` |
+  | `test_thought_binding.py` | 6 | `AssertionError: assert ((None, ('sym'..., ('sym', 75)) == (('sym', 77),..., ('sym', 75)) At inde` |
+  | `test_trial_policy_ownership.py` | 2 | `AssertionError: the default shares the answer trunk assert None is not None` |
+  | `test_word_store.py` | 1 | `assert (True and not True) + where True = bool(tensor(True)) + where tensor(True) = <built-in me` |
+
+  *Failed in the first run and passed in the second* (one test each unless said): `test_explore_prefix_skip.py`, `test_free_reconstruction.py`, `test_item135_sentence_loop.py`, `test_item14_unit_delay.py`, `test_item17_code.py`, `test_item17_places.py`, `test_item17_reading_memory.py`, `test_item17_request_read.py`, `test_item18_places.py`, `test_learning_readiness.py`, `test_recon_bench.py` (2), `test_runtime_split_ingestion.py`, `test_sentence_compose.py`, `test_sigmapi.py`, `test_word_admission.py`.
 - **Item 1.7 symbol certificates on main at `6f2c89ee0`.** In `test_item17_symbols.py`,
   `test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step_back`
   also matches two scratch allocations in `Layers.py`. The operator class in
