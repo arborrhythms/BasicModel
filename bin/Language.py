@@ -540,7 +540,7 @@ class Grammar:
 
         def __post_init__(self):
             if (not isinstance(self.structural_id, str)
-                    or re.fullmatch(r'[A-Za-z_]\w*', self.structural_id,
+                    or re.fullmatch(r'[A-Za-z_]\w*(?:-\w+)*', self.structural_id,
                                     re.ASCII) is None):
                 raise ValueError('thought operation form requires a valid structural id')
             roles = tuple(self.operand_roles)
@@ -581,7 +581,7 @@ class Grammar:
 
         def __post_init__(self):
             if (not isinstance(self.semantic_id, str)
-                    or re.fullmatch(r'[A-Za-z_]\w*', self.semantic_id,
+                    or re.fullmatch(r'[A-Za-z_]\w*(?:-\w+)*', self.semantic_id,
                                     re.ASCII) is None):
                 raise ValueError('thought operation requires a valid semantic id')
             roles = tuple(self.operand_roles)
@@ -1257,7 +1257,7 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done', 'next', 'act', 'enqueue', 'dequeue', 'imagine')
+        unknown = [name for name in names if name not in ('attend', 'done', 'enqueue', *LanguageSpace.TREE_OPERATORS)
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
@@ -1335,7 +1335,7 @@ class Grammar:
                         f"<rule> requires 'head = body' syntax, got: {text!r}")
                 lhs_raw, body = text.split('=', 1)
                 is_thought_face = bool(re.match(
-                    r'^\s*[A-Za-z_]\w*\.thought\s*\(', body, re.ASCII))
+                    r'^\s*[A-Za-z_]\w*(?:-\w+)*\.thought\s*\(', body, re.ASCII))
                 if face == 'thought' and not is_thought_face:
                     raise ValueError(
                         '<thought> rules require op.thought(op_argin1, ...) syntax')
@@ -1536,7 +1536,7 @@ class Grammar:
             raise ValueError(
                 'thought family and permutation attributes must be declared together')
         family = str(family_raw).strip()
-        if re.fullmatch(r'[A-Za-z_]\w*', family, re.ASCII) is None:
+        if re.fullmatch(r'[A-Za-z_]\w*(?:-\w+)*', family, re.ASCII) is None:
             raise ValueError('thought family attribute requires a valid canonical id')
         if isinstance(permutation_raw, (list, tuple)):
             values = tuple(str(value).strip() for value in permutation_raw)
@@ -1579,7 +1579,7 @@ class Grammar:
         s = str(token).strip()
         if not s:
             raise ValueError(f"Cannot parse category: {token!r}")
-        if re.fullmatch(r'(?:[A-Za-z_]\w*_)?arg(?:in|out)[1-9]\d*', s):
+        if re.fullmatch(r'(?:[A-Za-z_]\w*(?:-\w+)*_)?arg(?:in|out)[1-9]\d*', s):
             # The trailing number is an operand position, never its order.
             return Grammar.ParsedCategory(
                 name=s, order=Grammar.OrderExpr(kind='variable', delta=0))
@@ -6439,8 +6439,11 @@ class MLPTransformChooser(nn.Module):
                           ('seat_match', self.seat_match), ('flag_weight', self.flag_weight),
                           ('prefix_projection', self.prefix_projection)):
             saved = state_dict.get(prefix + name)
-            if name == 'menu_embedding' and torch.is_tensor(saved) and saved.shape == (own.shape[0] - 2, *own.shape[1:]):
-                state_dict[prefix + name] = torch.cat((saved, own.detach()[-2:].to(saved)))
+            added = getattr(self, 'field_menu_rows', 0)
+            if (name == 'menu_embedding' and torch.is_tensor(saved) and saved.ndim == 2
+                    and saved.shape[1:] == own.shape[1:] and 0 < saved.shape[0] < own.shape[0]
+                    and own.shape[0] - saved.shape[0] in (2, added, added + 2)):
+                state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
             elif saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
         if hasattr(self, 'reference_choice') and prefix + 'reference_choice.weight' not in state_dict:
@@ -12216,7 +12219,9 @@ class LanguageSpace(nn.Module):
     # ``imagine`` takes the root down the model's way back to the basic
     # percepts and lights the attended buffer with it; the root stays
     # (:meth:`SentenceLooks.Looks._imagine`).
-    TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine')
+    DIRECTED_RELATIONS = ('is-a', 'has-a')
+    FIELD_OPERATORS = ('think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
+    TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine', *FIELD_OPERATORS)
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12264,8 +12269,9 @@ class LanguageSpace(nn.Module):
         names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *delimiters,
                                      *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
-        self._pre_delimiter_rules = tuple(dict.fromkeys((*base, *kinds)))
-        self._post_delimiter_rules = tuple(dict.fromkeys((*base, *kinds, *delimiters, *self.generate_operators)))
+        historical_base = tuple(name for name in base if name not in self.DIRECTED_RELATIONS)
+        self._pre_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds)))
+        self._post_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds, *delimiters, *self.generate_operators)))
         self.rule_names = names
         self.register_buffer('_delimiter_indices', torch.tensor([names.index(name) for name in delimiters],
                              dtype=torch.long), persistent=False)
@@ -12350,7 +12356,7 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators or name == 'next':
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'dequeue', 'imagine'):
+            if name in ('act', 'dequeue', 'imagine', 'think'):
                 kinds[i, NEED_PREPARED if name == 'act' else NEED_END] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
@@ -12378,8 +12384,10 @@ class LanguageSpace(nn.Module):
                 declare(i, TREE_WRITES)
             if name == 'dequeue':
                 declare(i, TREE_WRITES)
-            if name == 'imagine':
+            if name in ('imagine', 'visualize'):
                 declare(i, LOOK_WRITES)
+            elif name in self.FIELD_OPERATORS:
+                declare(i, (STORE_ACTIVATION,))
             if name == 'act':
                 declare(i, (STORE_ACTIVATION,))
             if name in generate or name in self.generate_operators:
@@ -12415,6 +12423,10 @@ class LanguageSpace(nn.Module):
         own = [name for name in names
                if name not in binary and name not in unary and name not in generate
                and name not in ('attend', 'done') and name not in kinds_of_fragments]
+        # Old menu embeddings are positional. Append the new controls after every old row.
+        added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS)]
+        own = [name for name in own if name not in added] + added
+        chooser.field_menu_rows = len(added)
         choices = self._generate_choices
         chooser.extend(len(own), choices)
         first = {}
@@ -12551,6 +12563,11 @@ class LanguageSpace(nn.Module):
         saved = state_dict.get(key)
         if saved is None:
             state_dict[key] = self.tree_available.clone()
+        elif saved.ndim == 1 and saved.numel() < self.tree_available.numel():
+            # Tree controls are appended; the old prefix retains its learned flags.
+            flags = self.tree_available.clone()
+            flags[:saved.numel()] = saved
+            state_dict[key] = flags
         if hasattr(self, 'delimiter_binding'):
             for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
                                 ('delimiter_effect', self.delimiter_effect)):

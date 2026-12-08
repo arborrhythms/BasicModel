@@ -103,6 +103,12 @@
       <operator>enqueue</operator>
       <operator>dequeue</operator>
       <operator>imagine</operator>
+      <operator>think</operator>
+      <operator>conceptualize</operator>
+      <operator>visualize</operator>
+      <operator>parts</operator>
+      <operator>wholes</operator>
+      <operator>cognize</operator>
       <operator>next</operator>
       <operator>act</operator>
       <operator>done</operator>
@@ -231,8 +237,11 @@
       <rule>bind_argout1 = bind.thought(bind_argin1)</rule>
       <!-- Retired: <rule>isTrue_argout1 = isTrue.thought(isTrue_argin1)</rule> -->
       <rule>exist_argout1 = exist.thought(exist_argin1)</rule>
+      <!-- For a parthood judgment, imagine the entry and read the attended sensory field with conceptualize. -->
       <!-- Retired: <rule>isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)</rule> -->
       <!-- Retired: <rule family="isPart" permutation="argin2,argin1">isWhole_argout1 = isWhole.thought(isWhole_argin1, isWhole_argin2)</rule> -->
+      <rule predicate="operation:is-a">is-a_argout1 = is-a.thought(is-a_argin1, is-a_argin2)</rule>
+      <rule predicate="operation:has-a">has-a_argout1 = has-a.thought(has-a_argin1, has-a_argin2)</rule>
       <rule predicate="operation:define">define_argout1 = define.thought(define_argin1, define_argin2)</rule>
       <!-- Retired: <rule>isEqual_argout1 = isEqual.thought(isEqual_argin1, isEqual_argin2)</rule> -->
       <rule>infer_argout1 = infer.thought(infer_argin1, infer_argin2)</rule>

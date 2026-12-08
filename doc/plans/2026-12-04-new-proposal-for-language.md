@@ -210,7 +210,7 @@ The following are the intended readings of the result for the operator families 
 | `add`, `subtract`, `multiply`, `divide` | Compute in conceptual space. For *two plus three*, the result to extend is the concept of five. Inferring five objects at a particular location would also require a grounded collection there. |
 | `surface`, `swap` | Surface attachment keeps the content of the head and the marker needed for generation. `swap` exchanges the two constituent positions. A later role-sensitive operation must read the new order, even if the same concepts remain active. |
 
-A thought operation can use the resulting field. For example, `query` searches LTM with the composed description. `exist`, `isTrue`, `isPart`, `isWhole` and `isEqual` assess evidence. `infer`, `inferBackward` and `intuit` supply content for a further step. Applying `define` in thought writes two directed relations in STM. Extending an idea about a definition is a separate act from executing it. Likewise, the PartSpace rules (`stop`, `boundary`, `uniform`, `synthesize`), `attend` and the delimiter operators determine what is available to interpret. The trial’s `next` selects where to read in STM, `output` emits a result, and `done` ends the loop. Their effects can be checked at the place each operation acts. [Tools of thought](../Reasoning.md#the-tools-of-thought) · [One-stage grammar](2026-12-03-item1-4-single-stage-grammar.md#31-one-loop-one-menu)
+A thought operation can use the resulting field. For example, `query` searches LTM with the composed description. `exist` assesses evidence. For a parthood judgment, `imagine` projects an STM entry to the attended sensory buffer and `conceptualize` reads that field through the basic-level Sigma. Learning to answer the comparison in the sentence loop remains an experiment. `infer`, `inferBackward` and `intuit` supply content for a further step. Applying `define` in thought writes two directed relations in STM. Extending an idea about a definition is a separate act from executing it. Likewise, the PartSpace rules (`stop`, `boundary`, `uniform`, `synthesize`), `attend` and the delimiter operators determine what is available to interpret. The trial’s `next` selects where to read in STM, `act` emits a prepared result, and `done` ends the loop. Their effects can be checked at the place each operation acts. [Tools of thought](../Reasoning.md#the-tools-of-thought) · [One-stage grammar](2026-12-03-item1-4-single-stage-grammar.md#31-one-loop-one-menu)
 
 ## What an M0 must preserve
 
@@ -375,10 +375,12 @@ emitted tally marks in brackets. Each occupied input location counts as
 one object. Positions and brightness vary between presentations.
 
 The teacher first gives the established 19-word echo assessment. A student
-who misses it practices generated short words, first alone and then at
-each of three positions among distractors. The teacher repeats the forms
-for concept formation and scores both the practiced forms and the chart
-words with the student's ordinary grammar before advancing.
+who misses it first learns to separate generated word pairs at spaces,
+periods and question marks. The reader learns from recurring words in
+changing pairs and must recover the boundaries of unseen pairs. The
+teacher then repeats generated words for concept formation and practices
+bare echo with the lesson grammar and the student's ordinary grammar.
+The practiced words and the 19 chart words receive separate scores.
 
 Use `Assessment.py --abilities` to compare bare number-word echo,
 feeling-to-word naming, word-to-feeling production and following a spoken
@@ -389,7 +391,8 @@ single-word echo. The other three skills have no calibrated target ages.
 The course checks its earlier stages before advancing, and teaches the
 first stage that failed. `--facts` controls the sampled facts per stage
 and `--rounds` bounds teaching attempts per stage. A final exam uses a
-separate split. Addition holds out unordered operand pairs in all its
+separate split. Completing the full course also requires passing the
+independent arithmetic grades in Assessment. Addition holds out unordered operand pairs in all its
 presentations and also excludes them from training chains. The test
 sample includes two plus three. `Assessment.py --teacher-exam --model
 data/Basic.xml --checkpoint student.ckpt` runs the generated exam on a

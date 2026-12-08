@@ -958,23 +958,11 @@ Standing rules:
    2026-12-07: "Please make sure visualize is built, along with all other operators, and that
    testpoints are added for each. that is 1.3 work.").** Every name the complete grammar
    declares has a row in ModelLoop's contract table that links a test
-   (`test_operator_catalogue.py`). These are described there and declared by no grammar, at
-   `63e811aa40`:
-   - `visualize` and `conceptualize`: one step of Sigma, back from a whole to its perceptual
-     parts and forward from the parts to the whole. `imagine` (item 1.4, built) is the whole
-     way back, the top-down half of `cognize`, and lights the attended buffer;
-     `visualize` is its single Sigma step.
-   - `cognize`: one round of bottom-up and top-down processing. `think`: the presentation of an
-     STM reference through `apply()`. Both are names of the proposed schedule; neither is an
-     operator a row can take.
-   - `parts` and `wholes`: built as functions (`FieldProjection.parts`, `.wholes`, `.extend`),
-     not operators of the loop.
-   - `is-a` and `has-a`: a definition across Pi and a membership across Sigma, described as
-     binary operations; `define` writes the two directed relations today.
-   - `negate` and `ignore`: the specification's names for the grammar's `not` and `non`; one
-     name each is owed, not a second operator.
-   - Future Work names with no description: `internaIdentity`, `externalIdentity`,
-     `isomorphicIdentity`, `referentialIdentity`.
+   (`test_operator_catalogue.py`). The compose chooser now offers `think`, `cognize`, `parts`, `wholes`,
+   `conceptualize` and `visualize`. The latter two use only the basic-level Sigma.
+   A kept `is-a` queues one M1 across Pi and a kept `has-a` queues one across Sigma.
+   The active evidence operations retain the grammar spellings `not` and `non`.
+   The four identity names in Future Work still require definitions.
    Also owed here: the parthood tests with and without `imagine` (Alec, 2026-12-07: "the model
    should be able to learn parthood without a boolean by having that projection at input. But
    again, test even without it"): the same held-out part questions, answered true or false,
@@ -1330,6 +1318,21 @@ Standing rules:
    Claude builds; [spec](doc/plans/2026-11-09-item0-5-test-development.md)). On the day item 0
    starts, every measurement it reads has a harness that has run once on a small model, and the
    training corpus is frozen under one manifest.
+   - **Procedural Teacher and Assessment, 2026-12-07.** The Teacher generates lessons from
+     number names through quadratic equations. Assessment scores bare echo, feeling-to-word,
+     word-to-feeling and spoken instructions separately. Completing the course requires both
+     held-out transfer and the independent arithmetic grades. [Course and assessment](doc/plans/2026-12-04-new-proposal-for-language.md#procedural-math-teacher)
+     - On a fresh `data/Basic.xml` at `84401bf7d`, one CPU teaching round raised recognition
+       of held-out word boundaries from 0/57 to 57/57. Single-word echo scored 0/19 both
+       before and after practice. All 19 answers were empty, as were the answers for the
+       three practiced forms. The Teacher returned `learning` at `single-word echo`.
+       Number naming and the later grades remain unmeasured on this student.
+     - Reproduce from the BasicModel root with
+       `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none OMP_NUM_THREADS=1 python bin/SyntheticMath.py --model data/Basic.xml --seed 0 --facts 1 --rounds 1 --through 'number names'`.
+       On this Mac the default MPS run stopped in `Layers._place` during model construction.
+     - Resume at echo. Trace whether the student selects `dequeue` and `act` on the three
+       practiced forms, and what each emission decodes to. Recheck transfer on the 19 chart
+       words before advancing to number naming.
    - Scope (spec §5 to §10): the test and harness work from items 2, 1 and 0; transformation games;
      the math corpus as frozen graded rows; the staged training corpus; lessons and registered
      artifacts; the harnesses item 0 reads. What is built is recorded in spec §20.

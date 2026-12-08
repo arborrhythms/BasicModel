@@ -68,3 +68,22 @@ def test_each_delimiter_can_supply_its_own_context():
                                               torch.tensor([True, False]))
         torch.testing.assert_close(result[0], state.delimiter_effect[index])
         torch.testing.assert_close(result[1], previous[1])
+
+def test_old_tree_flags_and_chooser_embeddings_keep_their_places(tmp_path, monkeypatch):
+    model = running(tmp_path, monkeypatch, 'attend imagine think')
+    try:
+        language = model.languageSpace
+        chooser = language.language_layer.operation_layer.chooser
+        state = language.state_dict()
+        state['tree_available'] = torch.tensor([False, True, False, True])
+        expected = language.tree_available.clone()
+        expected[:4] = state['tree_available']
+        language.load_state_dict(state)
+        # The shared chooser is owned outside LanguageSpace.
+        weights = chooser.state_dict()
+        weights['menu_embedding'] = torch.full_like(chooser.menu_embedding[:-chooser.field_menu_rows], .375)
+        chooser.load_state_dict(weights)
+        torch.testing.assert_close(language.tree_available, expected)
+        assert (chooser.menu_embedding[:-chooser.field_menu_rows] == .375).all()
+    finally:
+        model.End()

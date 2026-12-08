@@ -299,7 +299,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
-    accepted_thought = set(("ask query part whole not non bind exist define infer "
+    accepted_thought = set(("ask query part whole not non bind exist define is-a has-a infer "
                             "inferBackward intuit implies act measure").split())
     assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}

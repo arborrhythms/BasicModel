@@ -16112,9 +16112,12 @@ class ConceptualSpace(Space):
         return field
 
     def _read_percept_rows(self, perception, rows, *, publish, keep):
-        values = perception.values
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
+        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep)
+
+    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep):
+        """One Sigma step over the given percept rows and their evidence lanes."""
         if self.percept_delay:
             values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep)
         if torch.is_grad_enabled() and values.shape[1] > 1:
