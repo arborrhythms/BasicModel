@@ -194,14 +194,17 @@ def align(model, state, old):
 
     retire_markers()
 
+    for key in [key for key in result if '.rule_predictor.' in key]:
+        result.pop(key)
+        drift[key] = dict(action='dropped retired rule_predictor')
+        transforms[key] = None
+
     for key,value in tuple(result.items()):
         if key not in live or not torch.is_tensor(value):
             continue
         axis, indices = None, None
         if key.endswith('routing_proj.weight'):
             axis,indices=1,rules
-        elif '.rule_predictor.2.' in key:
-            axis,indices=0,rules
         elif key.endswith('.category_embedding.weight'):
             axis,indices=0,categories
             indices += tuple(range(len(indices),live[key].shape[0]))

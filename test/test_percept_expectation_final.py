@@ -63,11 +63,8 @@ def test_arrival_state_updates_forecast_and_accumulated_loss_teaches_once(monkey
     assert observed.grad is not None and all(p.grad is None for p in parameters)
     observed.grad=None
     loss=torch.stack(local).sum()
-    # The participant parameters (8b7e45079c) read only an STM participant's
-    # addressed seats; with none here they are not in the graph.
-    participant={owner.predictor.participant_update,owner.predictor.participant_offset}
     expected=torch.autograd.grad(loss,parameters,retain_graph=True,allow_unused=True)
-    assert [g is None for g in expected]==[p in participant for p in parameters]
+    assert all(g is not None for g in expected)
     optimizer=torch.optim.Adam(parameters,lr=.01)
     loss.backward()
     for p,g in zip(parameters,expected):torch.testing.assert_close(p.grad,g)

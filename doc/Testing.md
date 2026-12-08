@@ -965,6 +965,26 @@ these tests, run on its own source.
       in `task-19746`; `_concept_row_of(` diff gate vs `ac748d94c4` clean (`{}`). Earlier in the round
       (`task-19674`), `test_item14_tree_operators.py`, `test_item14_parthood_imagine.py`, `test_operator_catalogue.py`,
       and `test_step4_solve_free.py` also passed cleanly.
+- **Item 1.2 Stage 1 optimization & cleanup round on `main` (2026-12-08):**
+  - Removed dead `rule_predictor`, retired `SymbolField.focus_process` / `illuminate` / `refine_process` /
+    `participant_update` / `participant_offset` / `reduced_operand` so `ActivationPredictor` runs as a plain MLP,
+    factored `MLPTransformChooser._score` (`chooser.mlp[0]`) over broadcast axes, eliminated the Brick 2
+    `_reconstruct_core` recompile, chunked `ConceptSpread._carry_lanes`, and removed the stray
+    `OperationSelectionLayer._load_from_state_dict` `sync_enabled_tree_ops()` call.
+  - Unit & integration verification on `ArborStudio.local` (CPU):
+    - `pytest -q test/test_stage1_optimizations.py test/test_percept_expectation_final.py test/test_item13_modal_vp.py test/test_item13_stm_prediction.py test/test_item13_pending_utterance.py test/test_partition_reconstruction_stack.py test/test_sentence_fullgraph_regions.py test/test_look_forecast.py test/test_operator_catalogue.py test/test_step4_solve_free.py` (`task-20022`): **`76 passed, 1 skipped`**.
+    - `pytest -q test/test_item135_admission.py test/test_item135_parthood_loop.py test/test_item135_sentence_loop.py` (`task-20026`): **`53 passed`** in `127.59s` (`test_captured_compose_graph_contains_the_complete_reading` **`827.54s → 19.71s`**, **42× faster**).
+  - Benchmarks on `ArborStudio.local` (`data/BasicModel.xml`, `math_chain`, MPS):
+    - `B=4` Inductor (`task-20030`, `/tmp/bench_stage1_b4`): warmup Brick 0 `28.66s` (`25.55s` compile, 11 graphs),
+      steady throughput (Bricks 1–2) **`2.403 sent/s`** (**2.0×** over prior `1.197 sent/s`, **31×** over `0.077 sent/s`
+      baseline; Brick 1 `1.752s` / `2.283 sent/s`, Brick 2 `1.577s` / `2.536 sent/s`, Brick 3 `1.943s` /
+      `2.059 sent/s`, Brick 4 `1.509s` / `2.651 sent/s` — **`0` new graphs / `0.00s` compile** across all of
+      Bricks 1–4), primary costs `0.746532`, `0.777718`, `0.755589`, `0.770315`, `0.805877`.
+    - `B=4` op counts: Python calls `240,189.25/sent` (`-26%`), Torch calls `83,055.5/sent` (`-39%`), host reads
+      `135.75/sent` (`543` total); Brick 1 eager `TorchDispatchMode` probe (`task-20041`): ATen ops
+      `44,818.8/sent` (`-44%`), GEMM FLOPs `14.830 GFLOPs/sent` (`-80%`, `5.1×` reduction).
+    - `B=8` Inductor (`task-20036`): completed Brick 0 warmup (`45.467s`, `40.60s` compile, 15 graphs, cost
+      `0.758010`) and OOMed on Brick 1 at `16.84 / 16.85 GiB` inside `LookForecast.stage_costs -> ConceptSpread.percept_cost -> _staged -> _flow`.
 
 ## Future work: bounded fixture reuse
 

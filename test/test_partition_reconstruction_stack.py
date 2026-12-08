@@ -5,8 +5,7 @@ Task 5.1 (TDD harness) -- failing tests written BEFORE Task 5.2 implementation.
 SymbolSpace cannot be constructed in isolation -- it requires real
 PartSpace, ConceptualSpace, and WholeSpace objects.  We build the
 minimal chain using _populate_test_config + direct Space constructors, the
-same pattern used by test_partition_pos_codebook.py and
-test_partition_rule_predictor.py.
+same pattern used by test_partition_pos_codebook.py.
 """
 import os
 import sys

@@ -754,7 +754,7 @@ def _reconstruct_core(recon_percepts, field_where, cost, raw, decoded,
     B, W, D = word_values.shape
     positions = torch.arange(recon_percepts.shape[1], device=recon_percepts.device)
     where_words = field_where[:, :W]
-    if recon_percepts.numel() * where_words.shape[1] <= (1 << 22):
+    if torch.compiler.is_compiling() or recon_percepts.numel() * where_words.shape[1] <= (1 << 22):
         begin, end = where_words.unbind(-1)
         mask = (positions >= begin[..., None]) & (positions < end[..., None])
         ideas = torch.where(mask[..., None], recon_percepts[:, None], 0.).amax(2)

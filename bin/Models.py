@@ -5211,8 +5211,8 @@ class BaseModel(Mereology, nn.Module):
         fatal_unexpected = unexpected if (strict or require_match) else []
         # Under ``require_match`` (autoload path), tolerate missing-only
         # mismatches: the current architecture may have grown new
-        # parameters since the checkpoint was saved (e.g., the S → S
-        # identity rule or the rule_predictor head's added rule slot).
+        # parameters since the checkpoint was saved (e.g., an added rule
+        # or tool embedding row).
         # Those new parameters initialize from their fresh-build random
         # values, which is the right outcome for the autoload migration
         # path. Shape mismatches and unexpected keys remain fatal — those
@@ -22182,10 +22182,6 @@ class BasicModel(BaseModel):
                         **({} if occupation is None else dict(word_occupation=occupation)),
                         **({} if fork is None else dict(fork_context=fork)),
                         **({} if round_log is None else dict(round_log=round_log)), **rounds)
-                    # Commit the resulting clause's VP for the next cognitive round.
-                    # A legality probe returns above and cannot advance this state.
-                    symbol_field.process_state = symbol_field.focus_process(current_stm, self.languageSpace,
-                        previous=symbol_field.process_state, written=payload[7].reshape(B).bool()) or ()
                     if field is not None:
                         # An arrival with no round still places its word; the
                         # close with none has nothing left to follow.
@@ -22231,7 +22227,7 @@ class BasicModel(BaseModel):
                         round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
                             epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
                     round_symbols.opening = symbol_field.opening
-                    round_symbols.source_lanes, round_symbols.process_state = symbol_state
+                    round_symbols.source_lanes = symbol_state
                     return use_scratch, round_compounds, round_symbols
 
                 def null_payload(rows):
@@ -22290,7 +22286,7 @@ class BasicModel(BaseModel):
                                 taken=(only_rule, column, turns_left))
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(sub[3:9] if native_support else ()),
-                            (round_compounds.codes, round_compounds.valid), (round_symbols.source_lanes, round_symbols.process_state))
+                            (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
                     if fork_state is not None:
                         saved = ((current_fork.joined, current_fork.taken) if current_fork.explore else
                                  (current_fork.count, tuple(current_fork.reservoir)))
@@ -22342,7 +22338,7 @@ class BasicModel(BaseModel):
                                                   round_log=(round_log_ref if use_scratch else None))
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(native),
-                            (round_compounds.codes, round_compounds.valid), (round_symbols.source_lanes, round_symbols.process_state))
+                            (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
                     if fork_state is not None:
                         saved = ((current_fork.joined, current_fork.taken) if current_fork.explore else
                                  (current_fork.count, tuple(current_fork.reservoir)))
@@ -22365,8 +22361,7 @@ class BasicModel(BaseModel):
                                      if fork is None and not torch.compiler.is_compiling()
                                      else compound_field.snapshot())
                     initial_sub = sub if shared_sources is None else (*sub, shared_sources)
-                    focus = symbol_field.focus_process(path[0], self.languageSpace) or ()
-                    return initial_sub, sym, path, latches, percept, field_state, compound_snap, (lanes, focus)
+                    return initial_sub, sym, path, latches, percept, field_state, compound_snap, lanes
 
                 def open_compose_loop():
                     from ModelAttention import percept_bank_rows
@@ -22387,7 +22382,7 @@ class BasicModel(BaseModel):
                         fork.use_loop_state(advanced[-1])
                         advanced = advanced[:-1]
                     sub, sym, path, latches, percept, field_state, compounds, symbol_state = advanced
-                    symbol_field.source_lanes, symbol_field.process_state = symbol_state
+                    symbol_field.source_lanes = symbol_state
                     if shared_sources is not None:
                         shared_sources = sub[-1]
                         sub = sub[:-1]

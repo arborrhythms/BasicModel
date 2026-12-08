@@ -1235,6 +1235,41 @@ Standing rules:
          eliminating 448 `OrderZero.row_members:__bool__` and 28 `Layers.tied_chain:__int__` reads).
        - `B=8` Inductor still hits the `16.85 GiB` MPS allocator limit (`16.80 GiB` allocated) on Brick 2 inside
          `ConceptSpread._carry_lanes`; `B=8` memory footprint reduction and full-loop graph-capture speedup remain open.
+   - **Stage 1 optimization & cleanup round on `main` (2026-12-08):**
+     - Removed dead `rule_predictor` (`bin/Language.py`, `bin/GrammarCheckpoint.py`,
+       `test/test_partition_rule_predictor.py`), removed `SymbolField.focus_process` /
+       `illuminate` / `refine_process` / `participant_update` / `participant_offset` /
+       `reduced_operand` so `ActivationPredictor` runs as a plain MLP (`bin/Expectation.py`,
+       `bin/SymbolField.py`, `bin/Layers.py`, `bin/Models.py`, `doc/ModelLoop.md`), factored
+       `MLPTransformChooser._score` (`chooser.mlp[0]`) over broadcast axes (`bin/Language.py`),
+       eliminated the Brick 2 `_reconstruct_core` recompile (`bin/SentenceField.py`), chunked
+       `ConceptSpread._carry_lanes` (`bin/ConceptSpread.py`), and fixed stray
+       `OperationSelectionLayer._load_from_state_dict` `sync_enabled_tree_ops()` (`bin/Language.py`).
+     - Measured on `ArborStudio.local` (`data/BasicModel.xml`, `math_chain`, MPS Inductor, `B=4`):
+       - Steady throughput (Bricks 1–2): **`1.197 → 2.403 sent/s`** (**2.0×** over prior round,
+         **31×** over `0.077 sent/s` baseline); Brick 1 `1.752s` (`2.283 sent/s`), Brick 2
+         `1.577s` (`2.536 sent/s`), Brick 3 `1.943s` (`2.059 sent/s`), Brick 4 `1.509s`
+         (`2.651 sent/s`) — **`0` new graphs / `0.00s` compile** across all of Bricks 1–4;
+         warmup Brick 0 `31.43s → 28.66s`.
+       - Exact primary reconstruction cost parity (`0.746532`, `0.777718`, `0.755589`,
+         `0.770315`, `0.805877`).
+       - Operations per sentence (`B=4`): Python calls `325,990 → 240,189` (`-26%`), Torch
+         calls `136,545 → 83,056` (`-39%`), ATen ops `80,443 → 44,819` (`-44%`), measured
+         GEMM FLOPs `75.12 → 14.83 GFLOPs/sent` (`-80%`, `5.1×`), host reads `137.0 → 135.75/sent`.
+       - Full-loop `torch.while_loop` capture (`test_captured_compose_graph_contains_the_complete_reading`):
+         **`827.54s → 19.71s`** (**42× faster**).
+       - `B=8` MPS Inductor passed Brick 0 warmup (`45.47s`, 15 graphs) and OOMed on Brick 1
+         at `16.84 / 16.85 GiB` inside `LookForecast.stage_costs -> ConceptSpread.percept_cost -> _staged -> _flow`
+         (`fp32`, `MODEL_AMP=off`).
+   - **Stage 2 architectural simplification & memory/speed plan (Alec, 2026-12-08):**
+     - Simplify `STM` (`STMChunks`) to a flat tensor of `M0`s and `M1`s and their associated
+       data (retaining tree shape, with the reduced tree passing `M1` and `M0` to `LTM`).
+     - Unify perceptual, conceptual, and symbolic expectation networks under one shared base
+       class (separate MLP instances per space, not shared weights), adding a small conceptual
+       expectation MLP.
+     - Replace `RequestRead`'s row-indexed dense tables (`40.8M` params) and retire
+       `answer_attention.scorer` (`PrimedSymbolReader`) with a flat-STM attention MLP reading
+       the simplified STM tensor directly.
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

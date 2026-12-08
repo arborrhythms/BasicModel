@@ -252,32 +252,16 @@ class ActivationPredictor(nn.Module):
         self.context = nn.Sequential(nn.Linear(self.now_start + 4, hidden), nn.Tanh(),
                                      nn.Linear(hidden, 2 * self.width))
         self.local = nn.Linear(4, 2)
-        # One two-lane map for every addressed participant. Its four
-        # coefficients are read from the process units selected by the cue.
-        self.participant_update = nn.Parameter(torch.zeros(hidden, 4))
-        # A selected participant can have neither evidence pole active.
-        self.participant_offset = nn.Parameter(torch.zeros(hidden, 2))
 
-    def illuminate(self, operator):
-        """The process units selected by one operator-only round."""
-        padding = self.context[0].in_features - self.width
-        drive = self.context[0](torch.nn.functional.pad(operator, (0, padding)))
-        soft = drive.sigmoid()
-        return (drive > 0).to(drive) + (soft - soft.detach())
-
-    def refine_process(self, cue, eligible):
-        """A modifier's retained process field conditions the next operator cue."""
-        # Project the change from full illumination through the predictor's
-        # existing readout. A fully open field leaves the lexical cue intact.
-        cut = eligible - 1.
-        feedback = torch.nn.functional.linear(cut, self.context[2].weight[:self.width])
-        # A wide cut can project many inactive units into one lexical point.
-        # Keep that feedback on the scale of a single normalized cue.
-        feedback = feedback / cut.norm(dim=-1, keepdim=True).clamp_min(1.)
-        return eligible * self.illuminate(cue + feedback)
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        state_dict.pop(prefix + 'participant_update', None)
+        state_dict.pop(prefix + 'participant_offset', None)
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
 
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
-                key_age=None, age_start=None, *, bound=None, illumination=None, addressed=None, participant_seats=None):
+                key_age=None, age_start=None):
         """``keys`` are the bank as it is held, made once a sentence. Where
         ``key_age`` is given, it stands for the four coordinates of each key
         from ``age_start`` (their stamps in the bank), so that only those are
@@ -329,33 +313,7 @@ class ActivationPredictor(nn.Module):
             now = now[:, None].expand(-1, count, -1)
         if now.shape != (keys.shape[0], count, 4):
             raise ValueError('activation predictor age requires four coordinates per stream and order')
-        update = None
-        if bound is None:
-            query = self.context(torch.cat((context, field.flatten(-2), now), -1))
-        else:
-            # Root of an application: the VP arrives first, with all
-            # hidden units eligible. Retain its selection through the NP
-            # round. The VP has no second route through the operand seats.
-            participant = context[:, 0, self.width:]
-            if illumination is None:
-                illumination = self.illuminate(context[:, 0, :self.width])
-            operand = torch.cat((torch.zeros_like(participant), participant), -1)
-            zero = torch.where(bound[:, None], operand, context[:, 0])
-            context = torch.cat((zero[:, None], context[:, 1:]), 1)
-            units = self.context[1](self.context[0](torch.cat((context, field.flatten(-2), now), -1)))
-            dense = bound
-            if addressed is not None:
-                # Where the operand resolves in the basic symbol field, carry
-                # the noun-only forecast and apply the verb at those seats.
-                # Unresolved points still use the dense geometric forecast.
-                if participant_seats is None:
-                    participant_seats = (key_orders == 0)[None] & activation.ne(0).any(-1)
-                resolved = addressed & bound & participant_seats.any(-1)
-                update = (illumination @ self.participant_update).reshape(-1, 2, 2) * resolved[:, None, None]
-                offset = (illumination @ self.participant_offset) * resolved[:, None]
-                dense = bound & ~resolved
-            first = torch.where(dense[:, None], units[:, 0] * illumination, units[:, 0])
-            query = self.context[2](torch.cat((first[:, None], units[:, 1:]), 1))
+        query = self.context(torch.cat((context, field.flatten(-2), now), -1))
         query = query.reshape(keys.shape[0], count, 2, self.width)
         if keys.shape[1] <= 1024:
             if keys.shape[1] == 0:
@@ -365,11 +323,7 @@ class ActivationPredictor(nn.Module):
             every = every / norm[:, :, None, None]
             similarity = every[:, torch.arange(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
-            local = self.local(torch.cat((activation, similarity), -1))
-            if update is not None:
-                delta = activation @ update + offset[:, None]
-                local = local + delta * participant_seats[:, :, None]
-            return local
+            return self.local(torch.cat((activation, similarity), -1))
         scores = []
         for start in range(0, keys.shape[1], 1024):
             key = keys[:, start:start + 1024]
@@ -383,11 +337,7 @@ class ActivationPredictor(nn.Module):
             every = every / norm[:, start:start + 1024, None, None]
             similarity = every[:, torch.arange(len(orders), device=orders.device), orders.clamp(0, count-1)]
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
-            local = self.local(torch.cat((activation[:, start:start + 1024], similarity), -1))
-            if update is not None:
-                delta = activation[:, start:start + 1024] @ update + offset[:, None]
-                local = local + delta * participant_seats[:, start:start + 1024, None]
-            scores.append(local)
+            scores.append(self.local(torch.cat((activation[:, start:start + 1024], similarity), -1)))
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
 
     @staticmethod

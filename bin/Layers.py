@@ -14699,15 +14699,13 @@ class SymbolExpectation(Layer):
 
     def migrate_expectation_checkpoint(self, state_dict, prefix=''):
         head = prefix + '_inter_predictor.'
+        state_dict.pop(head + 'participant_update', None)
+        state_dict.pop(head + 'participant_offset', None)
         old = [key for key in state_dict if key.startswith(prefix + 'predictor.')
                or key.startswith(prefix + 'word_predictor.')
                or key.startswith(prefix + 'cast.')
-               or (key.startswith(head) and not key.startswith((head+'context.', head+'local.', head+'participant_update', head+'participant_offset')))]
+               or (key.startswith(head) and not key.startswith((head+'context.', head+'local.')))]
         if not old:
-            if head+'local.weight' in state_dict:
-                state_dict.setdefault(head+'participant_offset', torch.zeros_like(self._inter_predictor.participant_offset))
-                state_dict.setdefault(head+'participant_update',
-                                      torch.zeros_like(self._inter_predictor.participant_update))
             return False
         for key in old:
             del state_dict[key]

@@ -259,10 +259,22 @@ def _carry_lanes(values, source, target, share, start=0, end=None):
     them, which is not returned."""
     flat = values.transpose(1, 2).flatten(0, 1)
     first, last = 2 * start, flat.shape[0] if end is None else 2 * end
-    carried = flat.index_select(0, source) * share[:, None]
-    at = torch.where((target >= first) & (target < last), target - first, last - first)
-    rest = flat.new_ones(last - first + 1, flat.shape[1]).scatter_reduce(
-        0, at[:, None].expand_as(carried), 1. - carried, 'prod')
+    rows = last - first + 1
+    cols = flat.shape[1]
+    rest = flat.new_ones(rows, cols)
+    if not torch.compiler.is_compiling() and source.numel() * cols > (1 << 22):
+        chunk = max(1, (1 << 22) // max(1, cols))
+        for s_i, t_i, w_i in zip(source.split(chunk), target.split(chunk), share.split(chunk)):
+            carried = flat.index_select(0, s_i) * w_i[:, None]
+            at = torch.where((t_i >= first) & (t_i < last), t_i - first, last - first)
+            if rest.requires_grad or carried.requires_grad:
+                rest = rest.scatter_reduce(0, at[:, None].expand_as(carried), 1. - carried, 'prod')
+            else:
+                rest.scatter_reduce_(0, at[:, None].expand_as(carried), 1. - carried, 'prod')
+    else:
+        carried = flat.index_select(0, source) * share[:, None]
+        at = torch.where((target >= first) & (target < last), target - first, last - first)
+        rest = rest.scatter_reduce(0, at[:, None].expand_as(carried), 1. - carried, 'prod')
     return (1. - rest[:-1]).unflatten(0, (-1, 2)).transpose(1, 2)
 
 

@@ -6501,14 +6501,16 @@ class MLPTransformChooser(nn.Module):
         R = int(tool_rows.shape[0])
         if R == 0 or Npos == 0:
             return slot.new_zeros(B, Npos, R)
-        slot_e = slot.unsqueeze(2).expand(B, Npos, R, self.d_model)
-        cand_e = (cand if cand.dim() == 4
-                  else cand.unsqueeze(2).expand(B, Npos, R, self.d_model))
-        tool_e = tool_rows.view(1, 1, R, self.embed_dim).expand(
-            B, Npos, R, self.embed_dim)
-        pos_e = pos.view(1, Npos, 1, self.pos_dim).expand(
-            B, Npos, R, self.pos_dim)
-        hidden = self.mlp[0](torch.cat([slot_e, cand_e, tool_e, pos_e], dim=-1))
+        linear0 = self.mlp[0]
+        w_slot, w_cand, w_tool, w_pos = linear0.weight.split(
+            (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
+        h_base = F.linear(slot, w_slot) + F.linear(pos, w_pos, linear0.bias).unsqueeze(0)
+        h_tool = F.linear(tool_rows, w_tool).view(1, 1, R, -1)
+        h_cand = F.linear(cand, w_cand)
+        if cand.dim() == 4:
+            hidden = h_cand + h_base.unsqueeze(2) + h_tool
+        else:
+            hidden = (h_base + h_cand).unsqueeze(2) + h_tool
         # Cast to the slot dtype so the computed path and the degenerate
         # zero fallbacks agree even under autocast (the MLP may emit
         # bf16/fp16; the fallbacks keep the input dtype).
@@ -6949,7 +6951,6 @@ class OperationSelectionLayer(nn.Module):
             state_dict[key] = self.loop_context_proj.weight.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
-        self.sync_enabled_tree_ops()
 
     def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
                        tree_columns=None):
@@ -9655,43 +9656,6 @@ class SymbolSubSpace(SubSpace):
         self.reconstruction_stack = ReconstructionStack(
             max_depth=max(64, 4 * trace_words))
 
-        # 6d. Rule predictor -- nonlinear head over the flattened PoS stack.
-        # Task 4.2: emits softmax logits over TheGrammar.rule_table, the
-        # authoritative rule-id space (includes START/S/P productions);
-        # len(symbolic()) would be only the SS-space_role subset and would under-size
-        # the output.
-        #
-        # Option A (per task notes): torch.nn stdlib Sequential with a Tanh
-        # nonlinearity -- no new layer type added to Layers.py. Stash
-        # in_features on the SymbolSpace because Sequential has no such attr.
-        n_rules = len(TheGrammar.rule_table)
-        self.n_rules = n_rules
-        max_depth = int(nPercepts)
-        # pos_dim already bound above (category_embedding / category_stack dim).
-        rule_in_features = max_depth * pos_dim
-        # When nPercepts=0 (minimal test configs with no PartSpace),
-        # rule_in_features is 0; nn.Linear(0, 0) would emit a "zero-element
-        # tensor init is a no-op" UserWarning. Widen to 1 feature so init
-        # is well-defined. predict_rule pads the flattened stack to the
-        # same target_len, so the head stays consistent with the stack.
-        self._rule_predictor_in_features = max(1, rule_in_features)
-        # Hidden dim is bottlenecked: the legacy square form
-        # ``Linear(in, in)`` ballooned to ~17M params at in=4096
-        # (~80% of the model).  A 256-wide bottleneck keeps the
-        # capacity-vs-rule-count ratio healthy at the rule-counts
-        # currently in use (a few dozen) while shrinking the layer
-        # ~16x.  Caps at the input width so tiny test configs (where
-        # in_features < 256) don't gain spurious capacity.
-        rule_hidden = min(self._rule_predictor_in_features, 256)
-        self.rule_predictor = nn.Sequential(
-            nn.Linear(self._rule_predictor_in_features, rule_hidden),
-            nn.Tanh(),
-            nn.Linear(rule_hidden, max(1, n_rules)),
-        )
-        for p in self.rule_predictor.parameters():
-            if all(p is not q for q in self.params):
-                self.params.append(p)
-
         # Historical checkpoints may contain reverse_chooser keys; loading
         # drops them. The tied inverse has no independent student parameters.
         self.detached_reverse = False
@@ -10253,55 +10217,12 @@ class SymbolSubSpace(SubSpace):
         idx = (w_norm @ query_norm).argmax()
         return w[idx]
 
-    # -- rule predictor ------------------------------------------------
-    def predict_rule(self, b=0):
-        """Emit softmax logits over the rule table from row ``b``'s category stack.
-
-        Reads ``self.category_stack.flatten(b)`` as a 1-D tensor of
-        length ``depth * pos_dim``. Zero-pads up to
-        ``self._rule_predictor_in_features`` when the stack is shallower
-        than ``max_depth``; truncates (keeping the most recent frames)
-        when the stack has overflowed, so the head always sees a fixed-
-        width window of the top ``max_depth`` category embeddings.
-        Returns a tensor of shape ``(n_rules,)`` suitable for
-        ``torch.softmax`` / CE loss.
-        """
-        assert self.rule_predictor[-1].out_features == len(TheGrammar.rule_table), (
-            "Grammar reconfigured after SymbolSpace construction; rule_predictor stale"
-        )
-        flat = self.category_stack.flatten(b)
-        target_len = self._rule_predictor_in_features
-        numel = flat.numel()
-        # Pick a device/dtype anchor that follows the rule_predictor, so
-        # padding lives on the same device whether or not the stack was
-        # previously populated.
-        first_param = next(self.rule_predictor.parameters())
-        if numel < target_len:
-            pad = torch.zeros(
-                target_len - numel,
-                device=flat.device if numel > 0 else first_param.device,
-                dtype=flat.dtype if numel > 0 else first_param.dtype,
-            )
-            if numel == 0:
-                flat = pad
-            else:
-                flat = torch.cat([flat, pad])
-        elif numel > target_len:
-            # Stack deeper than the configured max_depth window: keep the
-            # most recent frames (tail slice) so the predictor always sees
-            # the top of the stack.
-            flat = flat[numel - target_len:]
-        return self.rule_predictor(flat.unsqueeze(0)).squeeze(0)
-
-    def predict_rule_hard(self, b=0):
-        """Return argmax rule_id for inference.
-
-        Detached from autograd (wraps predict_rule in no_grad). If gradients
-        through the argmax path are ever needed (e.g., REINFORCE baseline,
-        Gumbel-argmax), call predict_rule(b).argmax() directly instead.
-        """
-        with torch.no_grad():
-            return int(self.predict_rule(b).argmax().item())
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        for key in [k for k in state_dict if k.startswith(prefix + 'rule_predictor.')]:
+            state_dict.pop(key, None)
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
 
     # -- reconstruction stack -----------------------------------------
     def record_derivation(self, rule_id, word_id, b=0):
