@@ -375,10 +375,12 @@ emitted tally marks in brackets. Each occupied input location counts as
 one object. Positions and brightness vary between presentations.
 
 The teacher first gives the established 19-word echo assessment. A student
-who misses it practices generated short words, first alone and then at
-each of three positions among distractors. The teacher repeats the forms
-for concept formation and scores both the practiced forms and the chart
-words with the student's ordinary grammar before advancing.
+who misses it first learns to separate generated word pairs at spaces,
+periods and question marks. The reader learns from recurring words in
+changing pairs and must recover the boundaries of unseen pairs. The
+teacher then repeats generated words for concept formation and practices
+bare echo with the lesson grammar and the student's ordinary grammar.
+The practiced words and the 19 chart words receive separate scores.
 
 Use `Assessment.py --abilities` to compare bare number-word echo,
 feeling-to-word naming, word-to-feeling production and following a spoken
@@ -389,7 +391,8 @@ single-word echo. The other three skills have no calibrated target ages.
 The course checks its earlier stages before advancing, and teaches the
 first stage that failed. `--facts` controls the sampled facts per stage
 and `--rounds` bounds teaching attempts per stage. A final exam uses a
-separate split. Addition holds out unordered operand pairs in all its
+separate split. Completing the full course also requires passing the
+independent arithmetic grades in Assessment. Addition holds out unordered operand pairs in all its
 presentations and also excludes them from training chains. The test
 sample includes two plus three. `Assessment.py --teacher-exam --model
 data/Basic.xml --checkpoint student.ckpt` runs the generated exam on a

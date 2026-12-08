@@ -105,12 +105,17 @@ def early_abilities(model, seed, count):
     return reports
 
 
-def assess_math(model, seed, count):
+def assess_math_grades(model, seed, count):
     from Assessment import _text_row
-    from educate import personality_observations, personality_questions
     text = model.inputSpace.model_type == 'embedding' and model.inputSpace.reads_text
-    grades = {grade: _text_row(model, cases) if text else dict(status='unavailable', reason='requires words')
+    return {grade: _text_row(model, cases) if text else dict(status='unavailable', reason='requires words')
               for grade, cases in math_cases(seed, count)}
+
+
+def assess_math(model, seed, count):
+    from educate import personality_observations, personality_questions
+    grades = assess_math_grades(model, seed, count)
+    text = model.inputSpace.model_type == 'embedding' and model.inputSpace.reads_text
     numbers = random.Random(seed).sample(range(11), min(count, 11))
     return dict(seed=seed, grades=grades, abilities=early_abilities(model, seed, count), modalities=number_modalities(model, numbers),
                 hypotheses=personality_observations(model, personality_questions()) if text else {})

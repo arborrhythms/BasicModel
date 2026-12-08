@@ -224,12 +224,39 @@ def echo_practice(seed, count):
     return words, practice
 
 
+def prepare_word_boundaries(model, seed, rounds):
+    """Teach and probe the reader's segmentation on different generated word pairs."""
+    from cut_lesson import measure, present_cut
+    forms, _ = echo_practice(seed, 16)
+    words = forms + list(NUMBER_WORDS[:11])
+    marks = (' ', '.', '?')
+    probes = [(left, mark, right) for left, right in zip(words, words[8:])
+              for mark in marks]
+
+    def score():
+        return sum(measure(parts, model.inputSpace._unit_span_fn)['passed'] for parts in probes)
+
+    before = passed = score()
+    for _ in range(rounds):
+        if passed == len(probes):
+            break
+        for _ in range(model.perceptualSpace.chunk_promotion_threshold):
+            present_cut(model, words)
+        for mark in marks:
+            for start in range(0, len(words), 6):
+                group = words[start:start + 6]
+                pairs = [left + mark + right for left in group for right in group if right != left]
+                present_cut(model, pairs)
+        passed = score()
+    return dict(before=before, passed=passed, total=len(probes))
+
+
 def prepare_echo(model, optimizer, *, seed, count, rounds):
     """Measure single-word echo on the student, teaching only while it is missing."""
     from AgeChart import Question
     from Assessment import ECHO_OPERATORS, _text_row, assess_word_echo, begin_echo_lesson, present_context
     from pretrain_to_age import teach
-    words, placed = echo_practice(seed, count)
+    words, _ = echo_practice(seed, count)
     familiar = [Question(word, word) for word in words]
     history = []
     for attempt in range(rounds + 1):
@@ -242,23 +269,33 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
             return history
         # Use the early lesson's reading and output operations for practice.
         # Restore the student's grammar before measuring transfer.
+        if attempt == 0:
+            boundaries = prepare_word_boundaries(model, seed, rounds)
+            history[-1]['word_boundaries'] = boundaries
+            if boundaries['passed'] != boundaries['total']:
+                history.append(dict(stage='word boundaries', status='learning', **boundaries))
+                return history
         begin_echo_lesson(model)
         language = model.languageSpace
+        motor_lesson = (*ECHO_OPERATORS, 'dequeue', 'act')
+        for name in ('dequeue', 'act'):
+            language.make_available(name)
         rules, tree = language.rule_available.clone(), language.tree_available.clone()
         try:
             language.rule_available.zero_()
             language.tree_available.zero_()
-            for name in ECHO_OPERATORS:
+            for name in motor_lesson:
                 language.make_available(name)
             model.train()
             for word in words:
                 present_context(model, (word,) * model._concept_owner().concept_mint_count)
                 model.dispatch_per_row_reset([True])
             teach(model, familiar, optimizer)
-            teach(model, placed, optimizer)
         finally:
             language.rule_available.copy_(rules)
             language.tree_available.copy_(tree)
+        # Practice the same response through the operator inventory used at assessment.
+        teach(model, familiar, optimizer)
 
 
 def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-1]):
@@ -275,7 +312,7 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
     optimizer = model.getOptimizer()
     history = prepare_echo(model, optimizer, seed=seed, count=facts_per_round, rounds=rounds)
     if history[-1]['status'] != 'passed':
-        return dict(status='learning', first_unmet='single-word echo', history=history)
+        return dict(status='learning', first_unmet=history[-1]['stage'], history=history)
     stages = STAGES[:STAGES.index(through)+1]
     for index, stage in enumerate(stages):
         for attempt in range(rounds + 1):
@@ -296,7 +333,14 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
     exam = {stage: assess_math_examples(model, examples(stage, 'test', seed, facts_per_round, shape))
             for stage in stages}
     passed = all(row['correct'] for checks in exam.values() for row in checks)
-    return dict(status='passed' if passed else 'transfer failed', history=history, exam=exam)
+    report = dict(history=history, exam=exam)
+    if through == STAGES[-1]:
+        from AssessmentMath import assess_math_grades
+        grades = assess_math_grades(model, seed, facts_per_round)
+        report['assessment_grades'] = grades
+        passed = passed and all(row['status'] == 'passed' for row in grades.values())
+    report['status'] = 'passed' if passed else 'transfer failed'
+    return report
 
 
 def main(argv=None):

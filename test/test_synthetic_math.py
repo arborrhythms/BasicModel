@@ -38,6 +38,21 @@ def test_teacher_updates_a_fresh_student_before_reporting_its_first_unmet_task(t
         model.End()
 
 
+def test_generated_word_pairs_teach_a_fresh_basic_reader_held_out_boundaries():
+    from pathlib import Path
+    from Models import BaseModel
+    from data import Data
+    from SyntheticMath import prepare_word_boundaries
+    config = Path(__file__).resolve().parents[1] / 'data/Basic.xml'
+    model, _ = BaseModel.from_config(str(config), data=Data())
+    try:
+        score = prepare_word_boundaries(model, seed=0, rounds=2)
+        assert score['before'] == 0
+        assert score['passed'] == score['total'] == 57
+    finally:
+        model.End()
+
+
 def test_mixed_lesson_trains_native_text_and_intensity_answers(tmp_path, monkeypatch, eager_reading):
     from dataclasses import replace
     from Assessment import assess_math_examples
@@ -135,3 +150,19 @@ def test_assessment_scores_the_four_abilities_independently(monkeypatch):
         assert bare.text == bare.answer == name.answer == feel.text == command.answer
         assert name.text == dict(text='', scalar=feel.answer)
         assert command.text.split()[-1] == bare.text
+
+def test_full_teacher_course_requires_the_independent_math_assessment(monkeypatch):
+    import Assessment
+    import AssessmentMath
+    import SyntheticMath
+    from types import SimpleNamespace
+    model = SimpleNamespace(inputSpace=SimpleNamespace(scene_shape=(4, 4, 1),
+        reads_text=True, reads_intensity=True), answers_text=True, answers_intensity=True,
+        getOptimizer=lambda: object())
+    monkeypatch.setattr(SyntheticMath, 'prepare_echo', lambda *args, **kw: [dict(status='passed')])
+    monkeypatch.setattr(Assessment, 'assess_math_examples', lambda model, cases: [dict(correct=True)])
+    grades = {'identity': dict(status='passed'), 'depth_three': dict(status='failed')}
+    monkeypatch.setattr(AssessmentMath, 'assess_math_grades', lambda model, seed, count: grades)
+    report = SyntheticMath.teach_course(model, facts_per_round=1, rounds=1)
+    assert report['assessment_grades'] == grades
+    assert report['status'] == 'transfer failed'

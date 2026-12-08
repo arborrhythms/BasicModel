@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 from AgeChart import Question, early_lessons
 from Assessment import assess_age, begin_echo_lesson, present_context, _text_row
-from cut_lesson import teach_cut
+from cut_lesson import present_cut, teach_cut
 from graded_lessons import ROOT, LEVELS
 from pretrain_to_age import run as train_early, save_checkpoint, teach
 from training_corpus import assembly_manifest_sha256, sha256_file
@@ -326,25 +326,7 @@ def train_cut(model, output, epochs):
     manifest = json.loads((ROOT/'data/math/manifest.json').read_text())
     entry = next(f for f in manifest['graded_lessons'] if f['file']=='cut.jsonl')
     rows = list(checked_rows(ROOT/'data/math', entry))
-    def present(texts):
-        # The reader accumulates candidate tilings in stage_analysis_spans
-        # and applies its update at a hard boundary. The pre-A1 lesson
-        # trains that perception stage before running any sentence grammar.
-        with torch.no_grad():
-            for start in range(0, len(texts), 16):
-                batch = texts[start:start + 16]
-                try:
-                    _, raw = model.inputSpace.forward(model.inputSpace.prepInput(batch))
-                    # Preserve the same two padding positions as the model's stem.
-                    extent = max(len(text.encode()) for text in batch)
-                    width = 1 << (extent + 1).bit_length()
-                    window = raw[..., :width]
-                    model.wholeSpace.stage_analysis_spans(window, padded=model.word_brackets)
-                    model.wholeSpace.observe_boundaries(window)
-                    model.wholeSpace.Reset()
-                finally:
-                    model.End()
-    return teach_cut(rows, present=present, spans=model.inputSpace._unit_span_fn,
+    return teach_cut(rows, present=lambda texts: present_cut(model, texts), spans=model.inputSpace._unit_span_fn,
               repetitions=model.perceptualSpace.chunk_promotion_threshold,
               blocks=epochs, report_path=output/'cut.json')
 

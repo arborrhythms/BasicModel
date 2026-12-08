@@ -2,6 +2,8 @@
 from collections import defaultdict
 import json
 
+import torch
+
 from graded_lessons import cut_probes
 
 
@@ -13,6 +15,26 @@ STAGE_PROBES = {
     'A3-numeric': ('Add', ' ', '1', '/', '8', ' ', 'and', ' ', '1', '/', '4',
                    '.', ' ', 'Simplify', '.'),
 }
+
+
+def present_cut(model, texts):
+    # The reader accumulates candidate tilings in stage_analysis_spans
+    # and applies its update at a hard boundary. The pre-A1 lesson
+    # trains that perception stage before running any sentence grammar.
+    with torch.no_grad():
+        for start in range(0, len(texts), 16):
+            batch = texts[start:start + 16]
+            try:
+                _, raw = model.inputSpace.forward(model.inputSpace.prepInput(batch))
+                # Preserve the same two padding positions as the model's stem.
+                extent = max(len(text.encode()) for text in batch)
+                width = 1 << (extent + 1).bit_length()
+                window = raw[..., :width]
+                model.wholeSpace.stage_analysis_spans(window, padded=model.word_brackets)
+                model.wholeSpace.observe_boundaries(window)
+                model.wholeSpace.Reset()
+            finally:
+                model.End()
 
 
 def measure(parts, spans):
