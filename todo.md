@@ -73,6 +73,29 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     one grammatical `act`, every use of which writes the motor cortex; one final output
     step, not an operator and not chosen, that expresses the motor cortex; the walk's own
     rule choosing, the generate terminal and `answer_pyramid_cost` removed. Not built.
+  - *One loop for reading, thinking and writing (Alec, 2026-12-08).* On the grammar: "When
+    we cut over to the single run loop, we should have unified the following so that we had a
+    compose loop and a generate loop, so that we can understand and express differently",
+    naming `part.forward` (Symbolic/compose), `part.thought` (thought) and `part.reverse`
+    (thought/generate); "it seems that the option that we have lost, by letting action operate
+    on that idea, is the generation of a surface sentence from that idea." Then: "I was hoping
+    for a single loop meaning that reading, thinking, and writing could happen as the model
+    determined. read a word, think about it, then write a word. Or if it wanted to, parse a
+    whole sentence and then understand it, think about it, and write a sentence in response.
+    But Im not sure we have to enforce that structure that "you cant think when you read/write";
+    i think that is something taught: we learn to read and understand the question before
+    answering it, which means we learn to call the forward operators before the reverse
+    operators." Today `complete.grammar` has 51 `.forward`, 23 `.thought` and 41 `.reverse`
+    rules; forward rules run in the sentence rounds, thought rules after them, reverse rules
+    only in the generate walk (its own chooser and charge, text made without the motor
+    cortex); `act` in the rounds reverses the oldest entry whole with no reverse rule.
+    Claude's reading of what to build: every rule of all three families on the one menu at
+    every round, no phase closing any of them; a forward rule uses the two oldest entries and
+    leaves one; a reverse rule uses the oldest entry and leaves its two parts in its place,
+    first part oldest; `act` writes the oldest entry to the motor cortex; the final output
+    step expresses the motor cortex. The walk's chooser, its terminal `act` and
+    `answer_pyramid_cost` go; the reverse rules stay. Claude's call, not ruled: where an
+    operator has both a `.forward` and a `.thought` rule they become one rule.
   - *Naming.* Alec: "please stop saying "look", use "attend". attend() reads sensory cortex
     from input, imagine() writes sensory cortex from concepts." Code and docs still carry
     `Looks`, `LookBuffer`, `SentenceLooks.py`, `LOOK_OPERATORS`, `test_open_look.py`; a rename
