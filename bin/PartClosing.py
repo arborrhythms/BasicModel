@@ -9,7 +9,7 @@ from Spaces import _concept_alloc_of
 
 
 class PartClosing:
-    _assertions = frozenset(('part', 'assertPart', 'whole', 'implies', 'equal', 'define'))
+    _assertions = frozenset(('part', 'assertPart', 'whole', 'implies', 'equal', 'define', 'is-a', 'has-a'))
 
     def __init__(self, owner, store, *, working=None):
         self.owner, self.store = owner, store
@@ -607,7 +607,7 @@ class PartClosing:
                     and hasattr(self.owner, 'queue_relation')):
                 self.owner.queue_relation(
                     int(left[1]), int(right[1]),
-                    row_handle=int(row), kind='has-a', trust=float(pair[0]),
+                    row_handle=int(row), kind='is-a' if term.operation == 'is-a' else 'has-a', trust=float(pair[0]),
                 )
                 if term.operation == 'define':
                     self.owner.queue_relation(

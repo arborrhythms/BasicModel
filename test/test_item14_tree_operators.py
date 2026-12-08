@@ -69,7 +69,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine think conceptualize visualize parts wholes cognize'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -270,7 +270,8 @@ def test_imagine_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
 
 def test_the_loop_holds_no_retain_drop_or_push(tmp_path, monkeypatch):
     from Language import LanguageSpace
-    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue', 'imagine')
+    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue', 'imagine',
+                                            'think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson
     for gone in ('retain', 'drop', 'push'):
@@ -359,3 +360,99 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
             assert score['cases'][0]['returned'] == '' and score['passed'] == 0
     finally:
         model.End()
+
+@pytest.mark.parametrize('operation', ['think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize'])
+def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
+    trees = read(tmp_path, monkeypatch, ['imagine', operation])
+    before, after = trees[-2:]
+    assert torch.equal(before[C.STACK], after[C.STACK])
+    assert filled(painted[-1]) == []
+    if operation == 'visualize':
+        assert int(buffers[-1].unit[0]) == -1
+    else:
+        torch.testing.assert_close(buffers[-1].activity, buffers[-2].activity)
+
+def test_field_directions_and_one_pump_delay(monkeypatch):
+    from types import SimpleNamespace
+    from SentenceLooks import Looks, LookInputs
+    from symbol_fixtures import only_stated, weigh
+    from test_item14_unit_delay import _two_orders
+
+    owner, store, rows = _two_orders(monkeypatch)
+    x, parent, delayed = (rows[k] for k in ('x', 'gained', 'before'))
+    weigh(owner, owner.add_concept_edge(parent, x), 1.)
+    weigh(owner, owner.link_delayed_concept(delayed, x), 1.)
+    only_stated(store, parent, delayed)
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    selected = torch.tensor([True, False])
+    def project(name, field):
+        inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+        result, _ = Looks._field_step(looks, name, selected, None, inputs, None)
+        torch.testing.assert_close(result.current[1], field[1])
+        return result.current
+
+    seed = torch.zeros(2, owner.nVectors, 2)
+    seed[:, x, 0] = .7
+    upper = project('wholes', seed)
+    assert upper[0, parent, 0] > .4 and upper[0, delayed, 0] == 0
+    pump = project('cognize', seed)
+    assert pump[0, delayed, 0] > .4
+    seed.zero_()
+    seed[:, parent, 0] = .7
+    lower = project('parts', seed)
+    assert lower[0, x, 0] > .4
+
+
+def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(monkeypatch):
+    from types import SimpleNamespace
+    from SentenceLooks import Looks, LookBuffer, LookInputs
+    from basic_fixtures import feature
+    from test_cs_sparse_weights import _cs, _mint_row
+    from test_item14_unit_delay import _keyed
+
+    _keyed(monkeypatch, on=False)
+    owner = _cs(nS=64, order=2)
+    seat = _mint_row(owner, 0, 9001)
+    feature(owner, seat, 'ps', 123, size=1.)
+    sigma = owner.order_zero
+    percept, = [p for p, _ in sigma.entries(seat) if p < len(owner.basic_percepts.index)]
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    current = torch.full((2, owner.nVectors, 2), .25)
+    inputs = LookInputs(None, None, None, current, None, None, None, None, None)
+    selected = torch.tensor([True, False])
+    from BasicPercepts import attended_capacity
+    ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
+    ids[:, 0] = percept
+    activity = (ids >= 0).float().requires_grad_()
+    buf = LookBuffer(torch.tensor([17, 18]), ids, activity, None)
+    result, kept = Looks._field_step(looks, 'conceptualize', selected, None, inputs, buf)
+    assert kept is buf
+    assert result.current[0, seat, 0] > .4
+    assert not result.current[0, sigma.nOutput:].count_nonzero()
+    torch.testing.assert_close(result.current[1], current[1])
+    derivative, = torch.autograd.grad(result.current[0, seat, 0], activity)
+    assert derivative[0, 0] > 0 and not derivative[1].count_nonzero()
+    same, seen = Looks._field_step(looks, 'visualize', selected, None, result, buf)
+    assert same is result
+    assert seen.unit.tolist() == [-1, 18]
+    assert seen.activity[0, seen.percepts[0] == percept].sum() > 0
+    torch.testing.assert_close(seen.percepts[1], ids[1])
+    torch.testing.assert_close(seen.activity[1], activity[1])
+
+def test_think_presents_a_named_root_with_its_two_evidence_lanes():
+    from types import SimpleNamespace
+    from SentenceLooks import Looks, LookInputs
+    from test_cs_sparse_weights import _cs, _mint_row
+    owner = _cs(nS=64, order=2)
+    row = _mint_row(owner, 0, 9101)
+    field = torch.zeros(1, owner.nVectors, 2)
+    opened = LookInputs(None, None, None, field, None, None, None, None, None)
+    gate = torch.tensor([True])
+    value = owner.similarity_codebook.lookup_rows([row])
+    tree, _ = C.deposit(C.empty(1, 2, value.shape[-1]), value, gate, order=0,
+                        row=row, named=True, truth=torch.tensor([.6, .4]))
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    result, _ = Looks._field_step(looks, 'think', gate, tree, opened, None)
+    expected = field.clone()
+    expected[0, row] = torch.tensor([.6, .4])
+    torch.testing.assert_close(result.current, expected)

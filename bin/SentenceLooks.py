@@ -756,6 +756,65 @@ class Looks:
         rows, values = self._way_back(readings)
         return strongest(rows, values.amax(-1))
 
+    def _field_step(self, name, selected, stm, inputs, buffer):
+        """One selected projection on the physical concept seats, shared by subsequent rounds."""
+        from Salience import above, past, rows_asked
+        owner = self._walk_state.owner
+        current = inputs.current
+        field = current.transpose(0, 1).unsqueeze(2)
+        rows = torch.arange(field.shape[0], device=field.device)
+        if name == 'think':
+            from ConceptualMatch import match
+            root = STMChunks.root(stm).clamp_min(0)
+            batch = torch.arange(len(root), device=root.device)
+            point = stm[STMChunks.BUFFER][batch, root]
+            order = stm[STMChunks.ORDERS][batch, root]
+            codes = owner.similarity_codebook.lookup_rows(rows).to(point)
+            poles = [match(point[None], codes[:, None], codebook=owner.similarity_codebook,
+                           lane=lane)[0] for lane in (0, 1)]
+            orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)
+            from FieldProjection import seated_names
+            names, live = seated_names(owner._concept_allocator, len(rows), current)
+            occupied = (names[:-1] >= 0) & live
+            matched = torch.stack(poles, -1) * ((orders[:, None] == order) & occupied[:, None])[..., None]
+            address = stm[STMChunks.ROWS][batch, root]
+            identified = (stm[STMChunks.NAMED][batch, root] > 0) | (stm[STMChunks.CHILDREN][batch, root, 0] < 0)
+            located = (rows[:, None] == address) & occupied[:, None] & identified
+            activation = stm[STMChunks.ACTIVATIONS][batch, root]
+            truth = stm[STMChunks.TRUTH][batch, root].to(current)
+            presence = torch.stack((activation, torch.zeros_like(activation)), -1)
+            evidence = torch.where(truth.ne(0).any(-1, keepdim=True), truth, presence)
+            named = located[..., None] * evidence
+            field = torch.where(located.any(0)[None, :, None], named, matched).unsqueeze(2)
+        elif name == 'conceptualize':
+            count = len(owner.basic_percepts.index)
+            ids = torch.where(buffer.percepts >= 0, buffer.percepts, count)
+            present = current.new_zeros(len(ids), count + 1).scatter_reduce(
+                1, ids.long(), buffer.activity.to(current), 'amax')[:, :count].T
+            lanes = torch.stack((present, torch.zeros_like(present)), -1).unsqueeze(2)
+            width = owner.order_zero.nOutput
+            zero = owner._read_percept_lanes(lanes, torch.arange(count, device=rows.device), rows[:width],
+                                            publish=False, keep=False)
+            field = torch.cat((zero, torch.zeros_like(field[width:])))
+        elif name == 'visualize':
+            percepts = range(len(owner.basic_percepts.index))
+            values = rows_asked(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
+            lit, strength = strongest(percepts, values.squeeze(2))
+            return inputs, buffer._replace(unit=torch.where(selected, -1, buffer.unit),
+                percepts=torch.where(selected[:, None], lit.to(buffer.percepts), buffer.percepts),
+                activity=torch.where(selected[:, None], strength.to(buffer.activity), buffer.activity))
+        else:
+            previous = current.transpose(0, 1) if name == 'cognize' else None
+            if name in ('wholes', 'cognize'):
+                for order in range(1, len(owner._order_caps())):
+                    start, end = owner.order_slice(order)
+                    risen = owner._concept_rung_presence(field, start, end, inventory_rows=rows, target_order=order, previous=previous)
+                    field = torch.cat((field[:start], torch.maximum(field[start:end], risen), field[end:]))
+            if name in ('parts', 'cognize'):
+                field = above(owner, field, charted=True, previous=previous)
+        result = field.squeeze(2).transpose(0, 1)
+        return inputs._replace(current=torch.where(selected[:, None, None], result.to(current), current)), buffer
+
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
         from contextlib import nullcontext
@@ -992,6 +1051,10 @@ class Looks:
                             unit=torch.where(imagining, -1, buffer.unit),
                             percepts=torch.where(imagining[:, None], lit.to(buffer.percepts), buffer.percepts),
                             activity=torch.where(imagining[:, None], strength.to(buffer.activity), buffer.activity))
+                    for name in self.model.languageSpace.FIELD_OPERATORS:
+                        selected = tree == names.index(name)
+                        if capturing or bool(selected.any()):
+                            inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
                     stm = STMChunks.next(stm, tree == names.index('next'))
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_word_rule or has_close_rule:
@@ -1492,7 +1555,9 @@ class Looks:
             runs = language.tree_runs()
             if buffer.output is not None:
                 output_ready = (buffer.output[0] >= 0).flatten(1).any(-1)
-            tree_open = torch.stack((rooted, output_ready, rooted, rooted), -1)
+            ready = dict(next=rooted, dequeue=rooted, imagine=rooted, think=rooted,
+                         act=output_ready, conceptualize=(buffer.percepts >= 0).any(-1))
+            tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
         rules = done_open = loop_context = rule_exec = None
         if learned:

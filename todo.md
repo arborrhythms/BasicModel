@@ -958,23 +958,11 @@ Standing rules:
    2026-12-07: "Please make sure visualize is built, along with all other operators, and that
    testpoints are added for each. that is 1.3 work.").** Every name the complete grammar
    declares has a row in ModelLoop's contract table that links a test
-   (`test_operator_catalogue.py`). These are described there and declared by no grammar, at
-   `63e811aa40`:
-   - `visualize` and `conceptualize`: one step of Sigma, back from a whole to its perceptual
-     parts and forward from the parts to the whole. `imagine` (item 1.4, built) is the whole
-     way back, the top-down half of `cognize`, and lights the attended buffer;
-     `visualize` is its single Sigma step.
-   - `cognize`: one round of bottom-up and top-down processing. `think`: the presentation of an
-     STM reference through `apply()`. Both are names of the proposed schedule; neither is an
-     operator a row can take.
-   - `parts` and `wholes`: built as functions (`FieldProjection.parts`, `.wholes`, `.extend`),
-     not operators of the loop.
-   - `is-a` and `has-a`: a definition across Pi and a membership across Sigma, described as
-     binary operations; `define` writes the two directed relations today.
-   - `negate` and `ignore`: the specification's names for the grammar's `not` and `non`; one
-     name each is owed, not a second operator.
-   - Future Work names with no description: `internaIdentity`, `externalIdentity`,
-     `isomorphicIdentity`, `referentialIdentity`.
+   (`test_operator_catalogue.py`). The compose chooser now offers `think`, `cognize`, `parts`, `wholes`,
+   `conceptualize` and `visualize`. The latter two use only the basic-level Sigma.
+   A kept `is-a` queues one M1 across Pi and a kept `has-a` queues one across Sigma.
+   The active evidence operations retain the grammar spellings `not` and `non`.
+   The four identity names in Future Work still require definitions.
    Also owed here: the parthood tests with and without `imagine` (Alec, 2026-12-07: "the model
    should be able to learn parthood without a boolean by having that projection at input. But
    again, test even without it"): the same held-out part questions, answered true or false,

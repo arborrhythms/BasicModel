@@ -390,7 +390,7 @@ def write(model, meaning, *, row, _active=None, _bound=None):
     read_binding = read_result and any(
         kind == 'referent' for kind, _role in data.get('_bound_roles', ()))
     if (int(meaning.role_mask.sum()) > 1 and (has_open_slots(meaning) or not read_binding)
-            and operation(meaning) in ('part', 'equal', 'define', 'implies')):
+            and operation(meaning) in ('part', 'equal', 'define', 'is-a', 'has-a', 'implies')):
         from ClauseRow import Clause, Composition, predicate_identity
         active, clauses = set(), {}
         def clause(value):
@@ -404,7 +404,7 @@ def write(model, meaning, *, row, _active=None, _bound=None):
             store._validate_local_references(value)
             children = [clause(child) for child in value.constituents]
             name = operation(value)
-            if name in ('part', 'equal', 'define', 'implies'):
+            if name in ('part', 'equal', 'define', 'is-a', 'has-a', 'implies'):
                 refs = []
                 for role in (0, 2):
                     reference = value.role_refs[role]
