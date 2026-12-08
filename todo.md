@@ -872,6 +872,35 @@ Standing rules:
    2026-11-27 (`bd766c1596`), merged with item 1.5 and its compiler work (`4664cd0563`).
    Submitted complete on 2026-12-02 (Alec: "please complete and submit 1.4"); what is left of
    it is item 1.35's.
+   - **In progress, 2026-12-08: one loop of reading, thinking and writing** (Claude, with Opus
+     implementers; [plan](doc/plans/2026-12-08-single-loop-read-think-write.md); Alec's
+     rulings are quoted under Open issues, "`act`, `think`, `dequeue` rebuilt as ruled").
+     Nothing below is on `main` until its tests pass there.
+     - *On `main`:* `act` and `think` use and remove the oldest STM entry and `dequeue` drops
+       it (`f105a61690`); a silent answer costs the maximum on an integer byte surface.
+     - *Being built now, uncommitted in the item 1.4 checkout, two writers on separate files:*
+       1. Grammar files: rules written without `.forward`/`.thought`/`.reverse` (the section
+          says which face runs) and with `I1, I2, ...`/`O1, O2, ...` formals the compiler
+          renames per operator; `<compose>`, `<thought>`, `<generate>` as sibling lists under
+          one parent in every file; `parts` and `boundary` moved to `<thought>`; `stop` and
+          `uniform` removed if nothing in a default model computes with them; a new
+          `data/grammar.xsd` enforced on load. Files: `data/*.grammar`,
+          `test/fixtures/*.grammar`, the grammar parser in `bin/Language.py`.
+       2. STM: a split of the oldest entry into its two parts by the learned inverse (the
+          sigma/pi inverses of item 1.3's apply and curry work), parts left in its place,
+          first part oldest; `act` able to speak an entry that has a value and no kept
+          percepts, a leaf as its nearest known word. Files: `STMChunks` in `bin/Memory.py`
+          (nothing else in that file), `bin/SentenceLooks.py`.
+     - *Next, in order:* reverse rules on the round menu, every rule offered at every round;
+       the separate answer walk, its terminal `act`, `act.thought`'s emission path and
+       `answer_pyramid_cost` removed; the phase gates removed (`answers_once`,
+       `motor_output_enabled`, the dead `outputInLoop`); the STM tree kept until `done`, the
+       end of the turn; thought rules on STM entries, which waits for the memories and MTM
+       refactor; the rename of "look" to "attend" in code and docs as its own commit.
+     - *For other items:* `think` removes its entry (item 1.3);
+       `data/lessons/age-chart.json:13` opens `dequeue` without `act`, now a pure drop;
+       `LOOP_CONTEXT_DIM` is 6, so older checkpoints of the loop-context projection do not
+       load; the grammar file syntax will change for every grammar file when writer 1 lands.
    - **Built.**
      - Evidence at order zero is positive: the first Pi reads "for" only, there is no Not at order
        zero, and what tells against a concept is an entry below zero on another row at the same
