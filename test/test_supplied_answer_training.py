@@ -91,6 +91,12 @@ def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeyp
         versions.append(tuple(p._version for p in params))
         return value
     monkeypatch.setattr(WholePaths, 'output', observed)
+    # Each sentence is read in source order and composed by a binary rule
+    # where one is offered: the loop forces no enqueue and its rounds
+    # choose the rules unmasked by legality (572b84e38b).
+    from reading_fixtures import SourceOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_binary_rules(model, monkeypatch)
     try:
         batch = next(iter(data.data_loader(split='train', num_streams=4)))
         # Disjoint concepts may have an empty intersection. For this reader

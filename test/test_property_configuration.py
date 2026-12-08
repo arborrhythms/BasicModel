@@ -19,6 +19,14 @@ def test_configuration_without_property_element_binds_at_first_sentence(tmp_path
         model._install_unit_span_fn()
         model.reconstruct_in_loop = False
         model.loss.reconstruction_scale = 0.
+        # A sentence's field holds the words its reading enqueued, and the
+        # loop forces no enqueue (572b84e38b): the reading is supplied.
+        from reading_fixtures import read_in_source_order
+        read_in_source_order(model, monkeypatch)
+        # Learned legality (item 1.2) leaves the untaught chooser free to take an
+        # operator that cannot run, round after round, and never look: the
+        # supplied reading names only the look and the enqueue after it.
+        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
         # The property basis binds at the first sentence; the word exists
         # from the reading in which MTM nominates it, its
         # concept_mint_count-th (sigma-pi §21, rule 20).

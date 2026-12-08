@@ -115,11 +115,16 @@ def test_modifier_reverse_always_raises():
         layer.reverse(edited, basis=None)
 
 
-def test_default_and_complete_have_verb_modifier_not_shamatha():
-    for fname in ("default.grammar", "complete.grammar"):
-        up, down = _methods(fname)
-        assert {"verb", "modifier"} <= up, fname
-        assert {"verb", "modifier"} <= down, fname
+def test_default_has_verb_modifier_complete_and_shamatha_do_not():
+    up, down = _methods("default.grammar")
+    assert {"verb", "modifier"} <= up
+    assert {"verb", "modifier"} <= down
+
+    # complete.grammar retired verb and modifier (28e060c45e): an
+    # application of the pending cue composes what they composed.
+    up, down = _methods("complete.grammar")
+    assert not {"verb", "modifier", "change"} & up
+    assert not {"verb", "modifier", "change"} & down
 
     up, down = _methods("shamatha.grammar")
     assert "verb" not in up and "modifier" not in up
@@ -134,7 +139,9 @@ def test_default_grammar_replaces_lift_with_verb():
 
 def test_complete_contains_absorbed_role_only_methods():
     complete_up, complete_down = _methods("complete.grammar")
-    absorbed = {"preposition", "surface", "swap", "lower_unary"}
+    absorbed = {"surface", "swap", "lower_unary"}
     assert 'bind' in complete_up and 'bind' not in complete_down
     assert absorbed <= complete_up, absorbed - complete_up
     assert absorbed <= complete_down, absorbed - complete_down
+    # preposition was retired from complete.grammar (28e060c45e).
+    assert 'preposition' not in complete_up | complete_down

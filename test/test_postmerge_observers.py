@@ -25,6 +25,14 @@ def test_stepped_trace_and_provenance_preserve_read_and_state(tmp_path,monkeypat
     from test_compiled_word_chunk import _tiny_canonical_model
     model=_tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
     model._tensor_peer_while_eager=True
+    # A word is deposited only at a round that enqueues it, and the loop
+    # forces no enqueue (572b84e38b, f33463d869): the reading is supplied.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model,monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round, and never look: the
+    # supplied reading names only the look and the enqueue after it.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         # The forms are words, nominated by MTM before these readings.
         from nomination_fixtures import nominated_forms

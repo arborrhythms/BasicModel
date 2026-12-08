@@ -72,6 +72,14 @@ def command_trial(model, pairs, rounds, *, probes=None):
 
 def test_the_answer_depends_on_the_spoken_request(tmp_path, monkeypatch, eager_reading):
     model = model_for(tmp_path, monkeypatch)
+    # The request's words reach the tree only at a round that enqueues
+    # them, and the loop forces none (572b84e38b): the reading is supplied.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round, and never look: the
+    # supplied reading names only the look and the enqueue after it.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         nominate(model, ('say', 'Felix', 'Ciao') + tuple(text for text, _ in PAIRS))
         assert command_trial(model, PAIRS, 6) == [target for _, target in PAIRS]
@@ -87,6 +95,14 @@ def test_production_operands_are_available_before_the_answer_is_scored(tmp_path,
     # The untaught places grammar can repeat bind before both operands arrive.
     from test_item18_expect import CANONICAL_READING
     model = model_for(tmp_path, monkeypatch, rules=CANONICAL_READING)
+    # The operands are the words the reading enqueued, and the loop forces
+    # no enqueue (572b84e38b): the reading is supplied.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round, and never look: the
+    # supplied reading names only the look and the enqueue after it.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         nominate(model, ('say', 'Felix', 'say Felix'))
         owner = model._concept_owner()

@@ -91,6 +91,10 @@ def test_checked_executor_is_masked_throughout_each_sentence_path(monkeypatch, p
         from clock_fixtures import install
         install(model)
         model.answer_synthesis = True
+        # A model that answers in text (architecture.outputText): a kind whose
+        # key is off is absent from the answer (48cae7215c), and the bare
+        # model here has read no configuration.
+        model.answers_text = True
         # Every built model has a language space; this one, as with every
         # operator running, answers by the walk, not by one output.
         object.__setattr__(model, "languageSpace", SimpleNamespace(answers_once=lambda: False))

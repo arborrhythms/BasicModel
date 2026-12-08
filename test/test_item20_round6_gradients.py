@@ -8,8 +8,18 @@ from nomination_fixtures import recurrent_word
 
 @pytest.mark.usefixtures('taught_models')
 def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, monkeypatch):
-    from test_native_attention_field import _model
-    model = _model(tmp_path, monkeypatch)
+    import util
+    from test_compiled_word_chunk import _tiny_canonical_model
+    # The small model of the looks' tests (test_native_attention_field), with
+    # the explicitly taught character classes whose primitive properties the
+    # reconstruction must reach: perceptsFromIgnoto is on by default since
+    # 077c6932c0, and then the wholes have no taught classes on the path.
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
+        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
+        architecture_overrides={'perceptsFromIgnoto': False})
+    model._tensor_peer_while_eager = True
+    model.inputSpace.data.has_supervised_outputs = False
     captured = []
     owner = model._concept_owner()
     opened = []

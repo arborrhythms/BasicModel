@@ -52,6 +52,10 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
                                   language_overrides={'rulesAvailable': CANONICAL_READING + ' -marker'})
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round, and never look: the
+    # supplied reading names only the look and the enqueue after it.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = True
     model.inputSpace.data.train_input = ['a red cat', 'the blue dog']
@@ -234,8 +238,16 @@ def test_one_word_can_belong_to_several_argument_concepts(chooser):
 def test_word_flow_follows_the_catalogue_and_ends_at_a_clause():
     from Language import Grammar
     from PartsOfSpeech import operation_name
+    from chunk_fixtures import RETIRED_COMPOSE
     grammar=Grammar();grammar.load_from_grammar_file('complete.grammar')
     rules={operation_name(r):r for r in grammar.rules_upward if operation_name(r)}
+    # complete.grammar retired change, verb, modifier and preposition
+    # (28e060c45e); their flow is still catalogued, so the test declares
+    # them from their retired grammar lines.
+    retired=Grammar();retired.configure({'compose': {'rule': list(RETIRED_COMPOSE.values())}})
+    retired._reassign_space_roles_from_layer_classes()
+    assert not set(RETIRED_COMPOSE) & set(rules)
+    rules.update({operation_name(r):r for r in retired.rules_upward if operation_name(r)})
     expected=dict(intersection=3,union=3,add=3,subtract=3,multiply=3,divide=3,
         **{'not':1,'non':1},modifier=1,preposition=2,surface=2,compound=2,
         lower=1,lift=1,verb=1,change=0,part=0,whole=0,implies=0,ask=0,bind=1)

@@ -147,7 +147,11 @@ def _run_forward_spying_fold(model):
     counts = {"compose": 0, "sweep": 0, "reduce": 0}
     orig_compose = ss.compose
     orig_sweep = model._commit_sentence
-    orig_reduce = model.languageSpace.choose_operation
+    # The loop's rounds are the shared operation layer's choices: the
+    # per-word rounds outside the loop (choose_operation) were removed
+    # (325ed0c971), so each round of the loop's chooser is counted.
+    reducer = model._stm_reducer()
+    orig_reduce = reducer.choose_look
 
     def _compose_spy(*a, **k):
         counts["compose"] += 1
@@ -163,7 +167,7 @@ def _run_forward_spying_fold(model):
 
     ss.compose = _compose_spy
     model._commit_sentence = _sweep_spy
-    model.languageSpace.choose_operation = _reduce_spy
+    reducer.choose_look = _reduce_spy
     try:
         # Sixteen words traverse an eight-slot workspace. This tests online
         # operation rounds as well as the fixed closing budget.
@@ -175,7 +179,7 @@ def _run_forward_spying_fold(model):
     finally:
         ss.compose = orig_compose
         model._commit_sentence = orig_sweep
-        model.languageSpace.choose_operation = orig_reduce
+        reducer.choose_look = orig_reduce
 
     post_depth = stm._depth
     single_S = getattr(model, "_stm_single_S", None)

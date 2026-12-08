@@ -181,6 +181,14 @@ def test_one_precomposition_prediction_and_one_placement_per_active_stream(monke
     monkeypatch.setattr(model,'_prime_sentence_symbols',sentence)
     monkeypatch.setattr(ConceptSpread,'open_prediction',opened)
     monkeypatch.setattr(derived,'observe_close',placement)
+    # The loop forces no enqueue (572b84e38b): each sentence's reading is
+    # supplied in source order, so that each stream reaches its close.
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model,monkeypatch)
+    # Learned legality (item 1.2) leaves the untaught chooser free to take an
+    # operator that cannot run, round after round, and never look: the
+    # supplied reading names only the look and the enqueue after it.
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         with torch.no_grad():model.forward(model.inputSpace.prepInput(['hello world','loving there']))
         assert [event[0] for event in events]==['sentence','prediction','placement','placement']

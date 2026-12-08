@@ -177,6 +177,10 @@ def test_probe_restores_memory_clocks_parameters_and_random_streams(tmp_path, mo
         equal(snapshot(model), before)
         from reading_fixtures import read_in_source_order
         read_in_source_order(model, monkeypatch)
+        # Learned legality (item 1.2) leaves the untaught chooser free to take an
+        # operator that cannot run, round after round, and never look: the
+        # supplied reading names only the look and the enqueue after it.
+        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
         contextual = read_sentence(model, 'alpha novel', context=('alpha beta',), trace=True)
         assert contextual['context_meanings']
         equal(snapshot(model), before)

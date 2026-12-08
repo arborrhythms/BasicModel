@@ -189,8 +189,24 @@ def test_s1_every_range_is_where_it_was(name):
     grown = pool - (addresses["conceptual"][1] - addresses["conceptual"][0])
     assert addresses["conceptual"][1] == max(hi for _, hi in addresses.values())
     addresses["conceptual"][1] += grown
-    assert now["capacity"] == then["capacity"] + grown and now["period"] == then["period"], name
-    assert {k: list(v["addresses"]) for k, v in now["ranges"].items()} == addresses, name
+    # The internal stores (cb2fbcbf52: the concepts, the symbols, MTM and
+    # LTM, physical rows on the subjective axis) are appended after every
+    # range there was, in that order and without a gap; the capacity ends
+    # with the last of them.
+    stores = ("concepts", "symbols", "mtm", "ltm")
+    ranges = {k: list(v["addresses"]) for k, v in now["ranges"].items()}
+    assert list(ranges)[-len(stores):] == list(stores), name
+    end = addresses["conceptual"][1]
+    for store in stores:
+        lo, hi = ranges.pop(store)
+        assert lo == end and hi >= lo, (name, store)
+        end = hi
+    # The period is the encoding's for the capacity (a configuration whose
+    # stores carry it past its former period takes the next one).
+    from Spaces import _ladder_periods
+    assert then["period"] == _ladder_periods(then["capacity"])[0], name
+    assert now["capacity"] == end and now["period"] == _ladder_periods(end)[0], name
+    assert ranges == addresses, name
     boxes = now["ranges"]
     assert boxes["text"]["origin"] == [1, 0, 0]
     for own in ("parts", "wholes", "conceptual"):
@@ -213,14 +229,22 @@ def test_s1_the_scene_has_its_box(models):
     lo, hi = scene.slices["scene"]
     origin, shape = scene.boxes["scene"]
     assert hi - lo == 512 and shape == (8, 8, 8)
-    assert lo == plain.capacity and scene.capacity == plain.capacity + 512
+    # The internal stores (cb2fbcbf52) are appended after the scene, so the
+    # scene keeps its addresses after the body's ranges; each store keeps its
+    # box and its size, and its addresses move on by the scene's 512.
+    stores = ("concepts", "symbols", "mtm", "ltm")
+    body = [name for name in plain.slices if name not in stores]
+    assert list(plain.slices) == [*body, *stores]
+    assert lo == max(plain.slices[name][1] for name in body)
+    assert scene.capacity == plain.capacity + 512
     assert scene.encoding.maxVal == plain.encoding.maxVal
-    assert list(scene.slices) == [*plain.slices, "scene"]
+    assert list(scene.slices) == [*body, "scene", *stores]
     grid, before = scene.grid.detach().cpu(), plain.grid.detach().cpu()
     for name in plain.slices:
-        assert scene.slices[name] == plain.slices[name] and scene.boxes[name] == plain.boxes[name], name
+        shift = 512 if name in stores else 0
         a, b = plain.slices[name]
-        assert torch.equal(grid[a:b], before[a:b]), name
+        assert scene.slices[name] == (a + shift, b + shift) and scene.boxes[name] == plain.boxes[name], name
+        assert torch.equal(grid[a + shift:b + shift], before[a:b]), name
     # The registry refuses two boxes that share a place; this one is made
     # again from its own boxes.
     WhereRegistry(tuple((n, scene.boxes[n][1], scene.boxes[n][0]) for n in scene.slices))
