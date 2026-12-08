@@ -495,6 +495,8 @@ def push_where_offered(model, monkeypatch):
     an untaught chooser may look at a word again and again and never push
     it, and the model's loop forces no push. Every other round's choice is
     the chooser's."""
+    if getattr(model, 'languageSpace', None) is not None:
+        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     monkeypatch.setattr(chooser, 'choose_look', pushing_rounds(chooser))
 
