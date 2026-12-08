@@ -234,3 +234,28 @@ def test_value_collection_restores_through_the_integrated_checkpoint(
     finally:
         restored.End()
         restored.symbolSpace.soft_reset()
+
+
+def test_repeated_scalar_observations_admit_collection_after_the_open_read(named_scalar_model, monkeypatch):
+    from ScalarPercepts import commit, perceive
+    from PerceptCollections import definitions, objects
+    model, _ = named_scalar_model
+    owner = model._concept_owner()
+    form = 'delta'
+    native = model.perceptualSpace.percept_store
+    word, *_ = recurrent_interpretation(owner, native.spell_out(form.encode()),
+        model.wholeSpace.property_rows_for_bytes(form), key=form)
+    percept = perceive(owner, 7.)
+    model.train()
+    monkeypatch.setattr(model, '_attention_forms', ([[form]],), raising=False)
+    monkeypatch.setattr(model, '_scalar_present', {0: dict(percept=percept, occurrence=('bp', percept))}, raising=False)
+    owner._open_read()
+    assert owner.order_zero_wiring.reading
+    for _ in range(owner.concept_mint_count):
+        commit(model, 0, torch.tensor([True]))
+    assert not objects(owner, word)
+    owner.admit_pending()
+    obj, = objects(owner, word)
+    row = owner._concept_row_of(obj)
+    assert percept in [p for p, _ in definitions(owner)[row]]
+    assert not getattr(owner, '_pending_scalar_views', ())

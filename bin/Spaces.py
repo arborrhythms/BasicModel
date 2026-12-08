@@ -16037,6 +16037,11 @@ class ConceptualSpace(Space):
         store = None if alloc is None else alloc._layers.get(0)
         if store is not None and hasattr(store, 'admit_pending'):
             store.admit_pending()
+        pending = self.__dict__.pop('_pending_scalar_views', ())
+        if pending:
+            from PerceptCollections import observe
+            for word, percept, occurrence, stream in pending:
+                observe(self, word, percept, occurrence, stream=stream)
 
     def cs_read_percept_field(self, perception, *, publish=True, keep=True, live_caps=None):
         """The order-zero concepts of the current open-attention percept field.

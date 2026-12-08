@@ -68,7 +68,13 @@ def commit(model, sid, active):
         for form in dict.fromkeys(model._attention_forms[0][batch]):
             word = owner.interpret.word_for_form(form)
             if word is not None and form:
-                collect(owner, word, reading['percept'], reading['occurrence'], stream=batch)
+                args = (word, reading['percept'], reading['occurrence'])
+                if getattr(getattr(owner, 'order_zero_wiring', None), 'reading', False):
+                    # A newly minted collection reads its member immediately.
+                    # Its Sigma cannot admit that member until backward ends.
+                    owner.__dict__.setdefault('_pending_scalar_views', []).append((*args, batch))
+                else:
+                    collect(owner, *args, stream=batch)
 
 
 def reading(owner, points):
