@@ -263,7 +263,22 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       scores the token (`test_reference_description.py` (2)). Options: an application
       transforms its operand, or selection stays and the tests build the changed state.
       Put to Alec on 2026-12-07 as "whether an application changes its subject's state":
-      "This does not make sense to me." Not ruled; the question needs restating.
+      "This does not make sense to me." Restated (after a sentence says something about a
+      thing, does an earlier description of it stop matching?), **he answered by example:**
+      "1 There once was a boy with a red balloon. 2 The balloon popped. 3 He threw it in the
+      trash. The reference to the balloon occurs three times. The first time it was full. The
+      next popped. The third popped. So this is exactly why MTM is necessary; it is tracking
+      an apparently dissimilar object through state changes, and maintaining its identity. It
+      does not have the capacity to reference inside the syntactic structure of the three
+      sentences when stored as M0s, but it will define the identity by referencing all three
+      sentences/intensions 1-3 as well as the concepts that characterize the object (red,
+      balloon). Thus it is called the "Object Store" by kahneman." (Claude's reading: the
+      object keeps one identity in MTM, held by the sentences that mention it and the
+      concepts that characterize it, so a description by those concepts keeps finding it
+      after its state changes; the change lives in the later sentences, not in a moved value
+      that breaks the earlier description. On that reading the pending application is right
+      and the two tests' assertion that the earlier description no longer scores the token
+      is what is restated. Confirm before changing them.)
   - **`test_event_storage.py`: three MTM staging failures** (`store.location(event)` is 0
     where None is expected): `test_embedded_event_takes_its_sentences_authority` (2),
     `test_staged_action_outcome_survives_restore_and_expires_with_its_participant`. Cause
