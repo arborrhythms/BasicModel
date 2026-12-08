@@ -58,6 +58,25 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     "Im worried by "output" and "generate" being separate ... The grammars are in a single
     loop at this point." Claude's reading: retire `act.thought`, the generate terminal and the
     walk's charge, so the loop's `act` is the only speaker. Not built.
+  - *Alec's ruling on the three (2026-12-08).* Of `act`: "it should be a grammatical operator.
+    I dont know what a loop operator would be apart from that. Neither do I know what a
+    generate-walk terminal would be, if not a grammatical operation." Of the walk: "The
+    generate walk (lets call this output) may be necessary if all the act()s write only to
+    the motor cortex as an intermediary, and the final output (not an operator) is always
+    called to express what lies in the motor cortex." Of the motor cortex: "I wonder if it
+    served value at the perceptual level, as opposed to writing all the way to output?"
+    Today: the motor cortex exists at the perceptual level (`Understanding.MotorField`,
+    emitted basic-percept strengths with their locations); the `act` chosen in the sentence
+    rounds writes it, and `Models.reverseOutput` expresses it as bytes or intensity. The
+    thought-level `act` and the generate terminal do not write it: the walk makes its own
+    text from the thought tree by its own rule choices. Claude's reading of what to build:
+    one grammatical `act`, every use of which writes the motor cortex; one final output
+    step, not an operator and not chosen, that expresses the motor cortex; the walk's own
+    rule choosing, the generate terminal and `answer_pyramid_cost` removed. Not built.
+  - *Naming.* Alec: "please stop saying "look", use "attend". attend() reads sensory cortex
+    from input, imagine() writes sensory cortex from concepts." Code and docs still carry
+    `Looks`, `LookBuffer`, `SentenceLooks.py`, `LOOK_OPERATORS`, `test_open_look.py`; a rename
+    is not done.
   - *Speaking when silence is wanted* costs 0 on the motor output and nearly 1 on the generate
     walk. Asked of Alec, not answered: slight `act` penalty only, or the full output error.
   - *Correct against misspelt at byte grades near 0.05 to 0.25*: correct can cost about 0.0003
