@@ -65,9 +65,6 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     model._attention_supplied_reading = SourceOrder()
     # The push of each word is supplied in the test only: the loop forces none.
     from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         for _ in range(passes):
             for text in DETERMINED:
@@ -238,9 +235,6 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
         # A fragment is taken where its look is pushed; the push is supplied
         # in the test only (the loop forces none). The look is the chooser's.
         from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
-        # Learned legality (item 1.2) leaves the untaught chooser free to take an
-        # operator that cannot run, round after round: no look is made.
-        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
         for _ in range(2):
             for text in DETERMINED:
                 read(model, text, training=True)

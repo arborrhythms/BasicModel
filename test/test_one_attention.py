@@ -103,9 +103,6 @@ def test_explicit_word_read_after_composition(tmp_path, monkeypatch, eager_readi
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=4)
     model._tensor_peer_while_eager=True
     read_in_source_order(model,monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(model.languageSpace,'learned_legality',False)
     model.train()
     value=model.inputSpace.prepInput(['hello world','hello there','loving world','loving there'])
     from WordExpectation import WordArrivals

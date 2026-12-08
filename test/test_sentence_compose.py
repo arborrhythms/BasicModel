@@ -27,9 +27,6 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     # read in source order here so the count of perceptions is fixed.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     model.inputSpace.data.has_supervised_outputs = False
     optimizer = model.getOptimizer(lr=1e-4)
     import util
@@ -99,9 +96,6 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     # The push of each word is supplied in the test only: the loop forces none.
     from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     original = model._sentence_train_step
     def step(loss):
         events.append(('step', float(loss.detach())))

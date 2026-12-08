@@ -619,10 +619,6 @@ def test_unsupervised_report_uses_the_kept_thought_and_stays_silent(tmp_path, mo
     monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round, and never look: the
-    # supplied reading names only the look and the enqueue after it.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     import ThoughtClosing
     # Supply no concluded episode; arbitrary native chooser draws may
     # otherwise conclude an answer, which is a different reporting case.

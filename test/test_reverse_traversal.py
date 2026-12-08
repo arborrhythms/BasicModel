@@ -51,9 +51,6 @@ def test_free_walk_reports_missing_leaves_without_underflow(tmp_path, monkeypatc
     # the coverage report needs the multiword inputs read, so they are supplied.
     from reading_fixtures import read_in_source_order
     read_in_source_order(m, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(m.languageSpace, 'learned_legality', False)
     try:
         # Staged inside the sentence, as runBatch stages it: a read with no
         # sentence admits no word (1.8 §68.89).

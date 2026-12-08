@@ -283,10 +283,6 @@ def test_forward_anchor_capture_survives_text_and_grammar_changes(
     try:
         from reading_fixtures import capture_readings, read_in_source_order
         read_in_source_order(model, monkeypatch)
-        # Learned legality (item 1.2) leaves the untaught chooser free to take an
-        # operator that cannot run, round after round, and never look: the
-        # supplied reading names only the look and the enqueue after it.
-        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
         model._install_unit_span_fn()
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms

@@ -58,9 +58,6 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
     # looks that is the chooser's draw, so they are read in source order.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # The supplied reading is chosen among the legal operators: with learned
-    # legality (item 1.2) the untaught chooser need not close the sentence.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     try:
         # MTM nominates the forms on their concept_mint_count-th reading

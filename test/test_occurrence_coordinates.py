@@ -32,9 +32,6 @@ def test_native_program_captures_the_symbol_band_and_one_field_time(tmp_path, mo
     raw = model.inputSpace.prepInput(['the cat sat'])
     from reading_fixtures import capture_readings, read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # The supplied reading is chosen among the legal operators: with learned
-    # legality (item 1.2) the untaught chooser need not close the sentence.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     with capture_readings(model) as readings, torch.no_grad():
         model.runBatch(train=False, split='validation', batchSize=1,
             batch_override=(raw, torch.empty(1, 0)),
@@ -164,9 +161,6 @@ def test_input_symbols_keep_their_word_starts_even_when_the_word_repeats(reading
     nominated_forms(model, [text])
     from reading_fixtures import capture_readings, read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # The supplied reading is chosen among the legal operators: with learned
-    # legality (item 1.2) the untaught chooser need not close the sentence.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     with capture_readings(model) as readings, torch.no_grad():
         model.runBatch(train=False, split='validation', batchSize=1,
             batch_override=(model.inputSpace.prepInput([text]), torch.empty(1, 0)),

@@ -90,7 +90,6 @@ def _model():
         # the enqueue after each look (the loop forces none, item 1.4); no
         # untaught chooser under learned legality (item 1.2) decides them.
         from reading_fixtures import SourceOrder, pushing_rounds
-        m.languageSpace.learned_legality = False
         m._attention_supplied_reading = SourceOrder()
         reducer = m._stm_reducer()
         reducer.choose_look = pushing_rounds(reducer)

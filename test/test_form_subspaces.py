@@ -397,7 +397,6 @@ def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
     # that cannot run, round after round.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         owner = model._concept_owner()
         identity = model.perceptualSpace.percept_store.identity

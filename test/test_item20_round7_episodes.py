@@ -121,9 +121,6 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
     # The one-word fixture repeated non for 31 rounds before the query.
     model = native(tmp_path, monkeypatch, rules='attend enqueue symbolize interpret')
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     committed = {}
     written_times = {}

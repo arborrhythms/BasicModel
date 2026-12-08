@@ -16,9 +16,6 @@ def test_every_entry_writes_once_with_one_trial_and_no_optimizer(tmp_path, monke
     model._tensor_peer_while_eager = True
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # The supplied reading is chosen among the legal operators: with learned
-    # legality (item 1.2) the untaught chooser need not close the sentence.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     model.inputSpace.data.has_supervised_outputs = False  # Input/storage probe has no answer target.
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()

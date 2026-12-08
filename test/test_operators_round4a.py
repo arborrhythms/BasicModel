@@ -38,10 +38,6 @@ def test_one_presentation_updates_detached_context_at_the_close(eager_reading, m
     # supplied in source order, so that each sentence reaches its close.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round, and never look: the
-    # supplied reading names only the look and the enqueue after it.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         texts = ['hello world','hello there','loving world','loving there']
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).

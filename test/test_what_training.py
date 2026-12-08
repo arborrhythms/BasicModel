@@ -322,7 +322,6 @@ def test_past_and_future_text_answers_are_scored_in_input_space(synth_discourse_
     # that cannot run, round after round.
     from reading_fixtures import read_in_source_order
     read_in_source_order(m, monkeypatch)
-    monkeypatch.setattr(m.languageSpace, 'learned_legality', False)
     data = m.inputSpace.data
     for address in data.source_addresses["train"]:      # TheData is shared
         address["document"] = 0

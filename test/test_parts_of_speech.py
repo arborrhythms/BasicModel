@@ -52,10 +52,6 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
                                   language_overrides={'rulesAvailable': CANONICAL_READING + ' -marker'})
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round, and never look: the
-    # supplied reading names only the look and the enqueue after it.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = True
     model.inputSpace.data.train_input = ['a red cat', 'the blue dog']

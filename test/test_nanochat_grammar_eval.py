@@ -161,7 +161,6 @@ def test_word_gate_says_nothing_without_a_sentence_and_builds_no_answer(monkeypa
     # operators (learned legality, item 1.2, off here).
     from reading_fixtures import push_where_offered
     push_where_offered(model, monkeypatch)
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     item = dict(prefix='hello ', shuffled_prefix='hello ',
                 candidates=['world', 'there'])
     texts = [item['prefix'] + candidate for candidate in item['candidates']]

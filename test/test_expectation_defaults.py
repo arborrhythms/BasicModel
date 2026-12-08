@@ -63,9 +63,6 @@ def test_native_runtime_reports_pairs_without_accumulating_or_updating(tmp_path,
     model._install_unit_span_fn()
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # The supplied reading is chosen among the legal operators: with learned
-    # legality (item 1.2) the untaught chooser need not close the sentence.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     model.train()  # the runtime call must apply its own declared training gate
     discourse = model.symbolSpace.expectation
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).

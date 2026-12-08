@@ -72,10 +72,6 @@ def test_with_no_rule_open_reconstruction_still_puts_back_the_words(tmp_path, mo
     # enqueue (572b84e38b) and an untaught chooser need not take the word.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round, and never look: the
-    # supplied reading names only the look and the enqueue after it.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         language = model.languageSpace
         groups = (language._compose_binary_rules, language._compose_unary_rules,

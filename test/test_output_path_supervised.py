@@ -197,9 +197,6 @@ def test_native_answer_uses_owned_ideas_without_dense_symbol_state(tmp_path, out
     nominated_forms(m, ["1 plus 2", "3 plus 4"])
     from reading_fixtures import read_in_source_order
     read_in_source_order(m, monkeypatch)
-    # The supplied reading is chosen among the legal operators: with learned
-    # legality (item 1.2) the untaught chooser need not close the sentence.
-    monkeypatch.setattr(m.languageSpace, 'learned_legality', False)
     m.eval()
     if output_loop:
         _stop(m)

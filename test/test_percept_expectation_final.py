@@ -257,7 +257,6 @@ def test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_wor
         # Learned legality (item 1.2) would let the untaught chooser take
         # no look at all; the supplied reading is chosen among legal operators.
         from reading_fixtures import read_in_source_order
-        monkeypatch.setattr(model.languageSpace,'learned_legality',False)
         read_in_source_order(model,monkeypatch)
         present(model,split='train',optimizer=optimizer,batch_size=1)
         assert graphs and checks and costs

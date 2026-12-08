@@ -193,14 +193,17 @@ def force_absolute_reading(model):
     Both binary absolute operators remain eligible for the explore deviation;
     a unary negation permits a deviation from a one-slot stop. Each unit a
     look takes is pushed (:func:`pushing_rounds`). This is an
-    explicit supplied reading, never a claim about learned parsing.
+    explicit supplied reading, never a claim about learned parsing: the
+    forced scores are chosen among the legal operators, so learned legality
+    (item 1.2) is off for this model, as the other patches here are.
     """
+    model.languageSpace.learned_legality = False
     layer = model.languageSpace._tree_layer(2)
     binary = layer.chooser.score_binary
     unary = layer.chooser.score_unary
     binary_names = [rule.method_name for rule in model.languageSpace._compose_binary_rules]
     unary_names = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
-    allowed = ('change', 'conjunction', 'disjunction', 'sum')
+    allowed = ('conjunction', 'disjunction', 'sum')
     def binary_scores(*args, **kwargs):
         stop, scores = binary(*args, **kwargs)
         mask = torch.tensor([name in allowed for name in binary_names], device=scores.device, dtype=torch.bool)
@@ -605,6 +608,7 @@ def take_no_rule(model, monkeypatch):
     and their words alone: ``attend`` while a word is left, the ``enqueue`` of
     each unit a look takes at the round after it, then ``done``; no compose
     rule is taken, at any round a replayed path leaves free either."""
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
 

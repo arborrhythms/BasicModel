@@ -11,7 +11,6 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     # and learned legality (item 1.2) lets the untaught chooser close at once,
     # so the test supplies the reading in source order among legal operators.
     from reading_fixtures import read_in_source_order
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     read_in_source_order(model, monkeypatch)
     score = model._output_target_cost
     comparisons = []
@@ -86,7 +85,6 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
     # and learned legality (item 1.2) lets the untaught chooser close at once,
     # so the test supplies the reading in source order among legal operators.
     from reading_fixtures import read_in_source_order
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     read_in_source_order(model, monkeypatch)
     try:
         nominate(model, ('This', 'That', *texts))

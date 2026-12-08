@@ -187,9 +187,6 @@ def test_one_native_sentence_owns_only_its_end_state_after_the_boundary(tmp_path
     # loop of looks that is the chooser's draw, so they are read in order.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     publish = model._publish_sentence_scratch
     observed_layouts = []
     def scratch(state):

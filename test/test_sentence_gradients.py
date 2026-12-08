@@ -12,9 +12,6 @@ def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monke
     model._tensor_peer_while_eager = True
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round: no look is made.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     model._chart_compose_per_word = lambda: None
     # This checks the word brick's input contract. The existing compiled
     # forward/interleave cases cover compilation and tied reconstruction.

@@ -403,7 +403,6 @@ def test_43_kept_sentence_field_retains_its_occurrence_reference(tmp_path, monke
         # and the legal menu (learned legality, item 1.2, would let the
         # forced chooser take an illegal operator and never close).
         from reading_fixtures import SourceOrder
-        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
         # The model is taught its word before it is tested (16 readings in
         # training); the lesson's episodes are forgotten, its weights kept.

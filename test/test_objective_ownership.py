@@ -127,10 +127,6 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
     # the loop forces no enqueue (572b84e38b): the reading is supplied.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
-    # Learned legality (item 1.2) leaves the untaught chooser free to take an
-    # operator that cannot run, round after round, and never look: the
-    # supplied reading names only the look and the enqueue after it.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     optimizer = model.getOptimizer(lr=.01)
     try:
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)
