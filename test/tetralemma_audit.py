@@ -38,7 +38,8 @@ SITES = {
     'bin/Comprehension.py': {'Evaluation.leaf': ['evidence']},
     'bin/ClauseRow.py': {'ClauseRows.write_clause': ['evidence']},
     'bin/Understanding.py': {'Reading.__post_init__': []},
-    'bin/Memory.py': {'IdeaRows.append_meaning': ['evidence']},
+    # ``IdeaRows`` is an alias of ``Memory.Ideas`` since 6abb14078b.
+    'bin/Memory.py': {'Memory.Ideas.append_meaning': ['evidence']},
     'bin/PartsOfSpeech.py': {'PartsOfSpeech._occupied_field': ['evidence', 'pair']},
     'bin/MeaningCodes.py': {'exchange': [], 'compose': []},
 }

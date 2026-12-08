@@ -230,8 +230,8 @@ def answer_length(observation, construction):
     output buffer's, or ``None`` where it made no answer. Where the generate
     walk made the answer, the words it said of the words the answer holds
     room for (``AnswerConstruction.length``). Elsewhere, where the compose
-    loop ran, the columns its one output is read from, of every column it
-    can be painted in (``SentenceLooks.LoopOperators.answer``)."""
+    loop ran, the readings its ``act`` painted, of every column it can paint
+    (``SentenceLooks.LoopOperators.answer``): zero in a row that never acted."""
     if construction is not None and construction.length is not None:
         return construction.length
     loop = observation.get('operators')

@@ -1287,10 +1287,9 @@ class Looks:
         2026-12-04); the probability the first round put on ``done`` ``[B]``, with
         its gradient on the compose chooser's scores; zero where ``done``
         was not chosen against another operator there; and the length of
-        the row's one output: the columns of :meth:`output_readings` that
-        hold a reading (what ``act`` painted, or in a row of a loop with no
-        motor output everything its tree holds), of all its columns. None
-        where the loop took no round."""
+        the row's one output: the readings ``act`` painted, of all the
+        columns it can paint. A row that never acted has a length of zero,
+        whatever its tree holds. None where the loop took no round."""
         if self._compose_rounds is None:
             return None
         history = self._compose_rounds.history

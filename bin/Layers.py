@@ -8403,7 +8403,9 @@ class SelectedSigma(Layer):
         lengths = (len(direct), len(lower), len(upper), len(diagonal))
         packed_cpu = torch.tensor(direct + lower + upper + diagonal, dtype=torch.long)
         packed_dev = packed_cpu.to(device)
-        direct_t, lower_t, upper_t, diagonal_t = packed_dev.split(lengths)
+        # One host transfer; each table its own storage, since a captured
+        # loop (torch.while_loop) refuses inputs that alias one another.
+        direct_t, lower_t, upper_t, diagonal_t = (t.clone() for t in packed_dev.split(lengths))
         self._pile_indices = (
             direct_t, lower_t, upper_t, diagonal_t,
             unique.to(device), group.to(device), start.to(device), order.to(device), most,
