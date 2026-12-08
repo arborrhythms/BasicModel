@@ -185,3 +185,33 @@ def test_consolidated_order_zero_context_changes_the_exit_at_a_shared_symbol():
         at_a[:, 4:, :] = 0
         masked = predictor.predict_sequence(at_a, 1, previous=prior)
         torch.testing.assert_close(masked[0], masked[1], atol=0, rtol=0)
+
+
+def test_replay_targets_respect_stored_trust_across_sentences():
+    width = WHERE_WIRES + WHEN_WIRES + 4
+    keys = torch.eye(width)[:4]
+    store, symbols = native_store(width, 8, points=keys, percept_width=width, episodic_concepts=1)
+    predictor = SymbolExpectation(4, 4, width, hidden_dim=12)
+    predictor.set_symbol_bank(keys, identities=torch.tensor(symbols))
+    # Three linked sentence endpoints on CPU. The second records a strong
+    # extension under weak trust. The third has a point but no observed target.
+    for i, trust in enumerate((1., .25, 0.)):
+        before = store.row_names[:len(store)].clone()
+        store.append_idea(keys[i], trust=trust,
+                          referent=('sym', symbols[i]) if i < 2 else None,
+                          entry=(torch.tensor([symbols[3]]), torch.tensor([-.9])) if i == 1 else None)
+        store.keep_transitions(0, before)
+    store.end_transitions(0)
+    stored = store.trust.clone()
+    target = keys.new_zeros(1, len(keys), 2)
+    target[0, 1, 0] = .25
+    target[0, 3, 1] = .25
+    source = torch.zeros_like(target)
+    source[0, 0, 0] = 1.
+    for _ in range(3):
+        expected = predictor.predict_sequence(source, 1, stamp=store.time[:1],
+                                              previous=torch.zeros_like(source))[:, 0]
+        loss = replay_transitions(predictor, store, 2)
+        torch.testing.assert_close(loss, (expected - target).square().mean())
+        loss.backward()
+        torch.testing.assert_close(store.trust, stored, atol=0, rtol=0)

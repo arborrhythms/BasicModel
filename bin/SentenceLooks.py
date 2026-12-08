@@ -38,21 +38,23 @@ def _buffer_concepts(owner, buffer, rows, current, *, include_delay):
     return owner.order_zero_field(lanes, inputs, basic_rows)
 
 
-def bound_content(owner, percepts, previous=None, field_caps=None):
+def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False):
     """Read the conceptual field from the percepts at this look's inventory rows."""
     rows, active = owner._active_order_zero_rows(percepts)
-    binding = owner._bind_attended_concepts(active, rows, opening=False, previous=previous, live_caps=field_caps)
+    binding = owner._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
     caps, inventory, _ = binding
-    zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False)
+    zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False, present_only=opening)
+    if opening and owner.percept_delay:
+        previous = zero.new_zeros(owner.nVectors, zero.shape[1], 2)
     knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous)
     return knowing, binding, zero.detach(), acts, selected
 
 
-def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None):
+def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None, *, opening=False):
     """Read the percepts and concepts of this fixation at its own inventory seats."""
     from Understanding import ConceptualField
     percepts = owner.basic_percepts.read_bank(bank, activity, fixation=fixation)
-    knowing, binding, zero, acts, selected = bound_content(owner, percepts, previous, field_caps)
+    knowing, binding, zero, acts, selected = bound_content(owner, percepts, previous, field_caps, opening=opening)
     names = binding[2]
     wires = owner._reading_wires(bank, fixation)
     field = ConceptualField(names, knowing, percepts.where, percepts.when, None, wires)
@@ -107,7 +109,7 @@ def mapped_look(model, bank, request, own, field=None, *, open=False, previous=N
     from Salience import salience
     owner = model._concept_owner()
     if open:
-        reading = read_look(owner, own, bank)
+        reading = read_look(owner, own, bank, opening=True)
         return reading[0], own, lit_rows(reading[1]), reading
     share = salience(owner, bank, request, field=field, previous=previous).events
     activity = bounded(share, own)

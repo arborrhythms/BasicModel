@@ -150,45 +150,27 @@ def _keyed(monkeypatch, on=True):
     monkeypatch.setattr(Spaces.ConceptualSpace, 'percept_delay', property(lambda self: on))
 
 
-def test_the_numeric_stem_gives_the_order_zero_sigma_each_row_one_step_back(monkeypatch):
-    """The numeric stem reads its rows through the order-zero Sigma itself.
-    With the key on it gives it each row one step back as an input as well:
-    at each of three steps, the inputs after the rows are the rows' delayed
-    inputs, and what they carry is what the step before held, and nothing
-    older."""
-    _keyed(monkeypatch)
+def test_numeric_opening_and_reconstruction_use_only_the_present_observation(monkeypatch):
     from test_item16_values import _xor, _recur
-    model = _xor()
-    owner, basic = _recur(model, torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1))
-    model.eval()
-    calls, original = [], owner.order_zero_field
 
-    def counted(lanes, inputs, rows):
-        calls.append((lanes.detach().clone(), list(inputs)))
-        return original(lanes, inputs, rows)
-    owner.order_zero_field = counted
-    try:
-        for image in ([[1.], [0.]], [[0.], [1.]], [[0.], [1.]]):
-            model.numeric_percepts.read(torch.tensor([image]))
-            owner.step_percept_delay()
-    finally:
-        del owner.order_zero_field
-    capacity = int(basic.capacity)
-    measured = []
-    for lanes, inputs in calls:
-        P = len(inputs) // 2
-        measured.append(dict(rows=inputs[:P], delayed=inputs[P:],
-                             now=lanes[:P].amax((1, 2))[:, 0].tolist(),
-                             before=lanes[P:].amax((1, 2))[:, 0].tolist()))
-    print(dict(capacity=capacity, steps=measured))
-    assert len(measured) == 3 and all(step['rows'] for step in measured)
-    for step in measured:
-        assert step['delayed'] == [capacity + row for row in step['rows']]
-    assert measured[0]['before'] == [0.] * len(measured[0]['rows'])
-    for previous, step in zip(measured, measured[1:]):
-        held = dict(zip(previous['rows'], previous['now']))
-        assert step['before'] == pytest.approx([held.get(row, 0.) for row in step['rows']])
-    assert measured[1]['before'] != measured[2]['before']
+    _keyed(monkeypatch)
+    model = _xor()
+    owner, _ = _recur(model, torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1))
+    model.eval()
+    scene = torch.tensor([[[0.], [1.]]])
+    owner.prepare_delay(1, scene.device)
+    readings = []
+    for lanes in ([0., 0.], [1., 0.], [0., 1.], [1., 1.]):
+        for kind in ('concept', 'percept'):
+            for buf in owner._delay_state(kind):
+                buf.copy_(buf.new_tensor(lanes))
+        field = model.numeric_percepts.read(scene)
+        readings.append((field.percepts, field.where, field.concept_ids, field.evidence,
+                         model.numeric_percepts.reverse(field)))
+    assert readings[0][3].any() and readings[0][4].any()
+    for actual in readings[1:]:
+        for value, reference in zip(actual, readings[0], strict=True):
+            torch.testing.assert_close(value, reference, atol=0, rtol=0)
 
 
 def test_the_concept_store_has_a_column_for_each_concept_one_step_back(monkeypatch):
@@ -235,7 +217,7 @@ class _Clock:
         return self.tick
 
 
-def test_a_kind_reads_a_concept_one_step_back_and_the_step_is_the_percepts(monkeypatch):
+def test_opening_uses_present_concepts_and_close_can_read_one_step_back(monkeypatch):
     """``gained`` reads ``x`` now and ``x`` one step back by a weight of -1
     (written by hand); ``before`` reads ``x`` one step back. Four steps: ``x``, ``x``,
     nothing, ``x``. Each step is a tick of the clock at which percepts are
@@ -277,8 +259,8 @@ def test_a_kind_reads_a_concept_one_step_back_and_the_step_is_the_percepts(monke
         closed.append(round(float(evidence[2, 0, 0, 0]), 4))
     print(dict(read=read, close_before=closed, delayed_entries=[t.tolist() for t in store.delayed_entries('cpu')]))
     now = round(math.tanh(.9), 4)
-    assert read == [dict(gained=now, before=0.), dict(gained=0., before=now),
-                    dict(gained=0., before=now), dict(gained=now, before=0.)]
+    assert read == [dict(gained=now, before=0.), dict(gained=now, before=0.),
+                    dict(gained=0., before=0.), dict(gained=now, before=0.)]
     assert closed == [0., now, now, 0.]
 
 
@@ -331,17 +313,10 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
     assert (store._rows[own], store._cols[own]) not in denied
 
 
-def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(monkeypatch):
-    """Alec, 2026-11-27: "What is active now includes the delayed symbolic
-    activation if it is based on symbols." ``lost`` has an entry on ``x``
-    one step back and one on ``x`` now by a weight of -1. Two openings, each read the
-    way a sentence's opening is (the order-zero concepts of the percepts
-    found, the closure that seats the field, then the forward that
-    publishes): ``x`` then ``y``, and ``y`` then ``y``. With ``x`` now,
-    ``lost`` is seated through its entry on ``x`` and reads nothing. At the
-    opening after ``x``, nothing active now reaches it: it is seated from
-    what was active at the opening before and reads above nothing, as
-    ``x`` one step back. With ``x`` at neither opening it reads nothing."""
+def test_prior_activity_cannot_seat_a_kind_at_the_next_opening(monkeypatch):
+    """Read the same y after x and after y. The opening's closure and
+    evidence depend only on y, although the previous x remains available
+    for a later temporal read."""
     import Spaces
     from basic_fixtures import feature, with_own_codes
     from order_fixtures import force_order
@@ -382,8 +357,8 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
     print(dict(rows=rows, measured=measured))
     first, second = measured['x then y']
     assert first['seated'] and first['lost'] <= 0.
-    assert second['seated'] and second['x_back'] > 0 and second['lost'] > 0
-    assert second['lost'] == pytest.approx(math.tanh(second['x_back']), abs=1e-3)
+    assert second['x_back'] > 0
+    assert (second['seated'], second['lost']) == (measured['y then y'][1]['seated'], measured['y then y'][1]['lost'])
     # With one symbol for each column ``lost``'s list also selects the
     # symbols nearest it (``y``'s among them), written at nothing above: it
     # may be seated through one, and reads nothing.

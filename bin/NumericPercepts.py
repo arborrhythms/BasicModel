@@ -48,8 +48,7 @@ class NumericPercepts:
         reading of its own (:meth:`BasicPercepts.BasicPercepts.with_things`);
         the promoted rows are read by the Pi over values, no value's row over
         more places than the aperture holds, and the order-zero Sigma reads
-        them through the one Not; with ``architecture.perceptDelay``, each
-        row one step back as well. The definitions above order zero are
+        them through the one Not on the current observation. The definitions above order zero are
         closed, and with the delay each concept's activation is kept for the
         step."""
         from FieldProjection import inventory, close
@@ -91,8 +90,8 @@ class NumericPercepts:
         rows = inventory(owner)
         lanes, inputs = presence, nominated
         if owner.percept_delay:
-            # The unit delay: each row one step back is an input as well.
-            lanes, inputs = owner.delayed_percepts(presence, nominated)
+            # Keep the observation for subsequent thought.
+            lanes, inputs = owner.delayed_percepts(presence, nominated, present_only=True)
         evidence = owner.order_zero_field(lanes, inputs, rows)
         # Each concept's sum before the chart, for the way back.
         sigma = owner.install_order_zero()
@@ -101,7 +100,7 @@ class NumericPercepts:
         else:
             presence_lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
             sums = sigma.sums(presence_lanes, inputs, rows, piles=True)
-        evidence = close(owner, rows, evidence, (presence, nominated))
+        evidence = close(owner, rows, evidence, (presence, nominated), present_only=True)
         if owner.percept_delay:
             owner.keep_concept_activations(evidence, torch.as_tensor(rows, dtype=torch.long, device=evidence.device))
         ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], device=values.device)
@@ -162,11 +161,10 @@ class NumericPercepts:
             felt = [p for p in read if basic.is_value(p)]
             things = [p for p in read if p in basic.things]
             if felt or things:
-                # The inputs one step back are given, not reconstructed.
                 from Salience import past
                 descend = sigma.back_rows if sigma.negation.scale else sigma.back_presence
-                degree = clamp_activation(descend(a.to(sigma.value), felt + things,
-                                                          past(owner, y.to(sigma.value))), 0., 1.)
+                known = past(owner, y, present_only=True)
+                degree = clamp_activation(descend(a.to(sigma.value), felt + things, known), 0., 1.)
                 by_pixels = torch.zeros_like(values, dtype=torch.bool)
                 if felt:
                     by_pixels = (degree[:len(felt), :, :A] > 0).any(0)

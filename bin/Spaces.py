@@ -15279,7 +15279,7 @@ class ConceptualSpace(Space):
             raise ValueError('concepts one step back are read only with architecture.perceptDelay')
         return self.add_thing_edge(int(row), ('delayed', int(source)))
 
-    def delayed_percepts(self, values, inputs, *, publish=True, keep=True):
+    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False):
         """The unit delay on basic percepts (Alec, 2026-11-27): ``values``
         ``[P, B, E, 2]`` of the rows ``inputs`` with, after them, each row's
         activation one step back as an input of its own
@@ -15324,6 +15324,8 @@ class ConceptualSpace(Space):
             with torch.no_grad():
                 found = values.detach().amax(2).to(current)
                 current.index_put_((rows,), torch.maximum(current.index_select(0, rows), found))
+        if present_only:
+            return values, inputs
         before = previous.index_select(0, rows).to(values)[:, :, None].expand(P, B, E, 2)
         out_inputs = (torch.cat((rows, capacity + rows)) if torch.is_tensor(inputs)
                       else [*inputs, *(capacity + int(row) for row in inputs)])
@@ -15878,11 +15880,9 @@ class ConceptualSpace(Space):
         the concepts its symbols hold. Their physical blocks determine the
         field width and seat ordering on each page.
 
-        With the unit delay (item 1.4) what is active now includes what was
-        active one step back: a kind is reached as well through an entry on
-        a concept one step back where that concept was active then, at an
-        ``opening`` the field kept at the last opening and at a look the
-        look before (:meth:`_reached_one_step_back`). The closure reads the
+        An opening seats concepts from this observation. A focussed look
+        can also reach a concept through an entry on a source that was
+        active one step back (:meth:`_reached_one_step_back`). The closure reads the
         entries' structure and not their weights, so an entry at zero
         reaches its kind as any other entry does.
         """
@@ -15907,7 +15907,7 @@ class ConceptualSpace(Space):
                 if held is None:
                     return active.new_zeros((S, B), dtype=torch.bool)
                 standing_t, sources_t, targets_t, rounds, back = held
-            delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening, previous)
+            delayed = None if opening or back is None else self._reached_one_step_back(*back, B, device, opening, previous)
             return reachable_rows(active, rows_t, standing_t, sources_t, targets_t, rounds, S,
                                   delayed=delayed)
 
@@ -16182,20 +16182,20 @@ class ConceptualSpace(Space):
         n0 = self._field_caps()[0] if publish else self._order_caps()[0]
         addresses = (self._field_inventory_rows() if publish else
                      torch.arange(self.nVectors, device=perception.values.device))
-        field = self._read_percept_rows(perception, addresses[:n0], publish=publish, keep=keep)
+        field = self._read_percept_rows(perception, addresses[:n0], publish=publish, keep=keep, present_only=keep)
         if publish:
             object.__setattr__(self, '_cs_order0_raw', field.detach())
         return field
 
-    def _read_percept_rows(self, perception, rows, *, publish, keep):
+    def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
-        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep)
+        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep, present_only=present_only)
 
-    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep):
+    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False):
         """One Sigma step over the given percept rows and their evidence lanes."""
         if self.percept_delay:
-            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep)
+            values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep, present_only=present_only)
         if torch.is_grad_enabled() and values.shape[1] > 1:
             # The shared LDU weights accumulate gradients in stream order.
             # A single batched reduction changes optimizer momentum by roundoff.
@@ -16562,7 +16562,9 @@ class ConceptualSpace(Space):
             self._step_concepts_at_opening(int(a_0.shape[1]), a_0.device)
         inventory = self._field_inventory_rows(a_0.device)
         field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory,
-                                                      packed=hasattr(self, '_cs_field_caps'))
+                                                      packed=hasattr(self, '_cs_field_caps'),
+                                                      previous=(a_0.new_zeros(self.nVectors, a_0.shape[1], 2)
+                                                                if publish and self.percept_delay else None))
         self._publish_levels(acts, selected)
         if publish and self.percept_delay:
             self.keep_concept_activations(field, inventory)

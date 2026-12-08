@@ -69,13 +69,13 @@ def combine(operands, operation):
     return ConceptSet(ids, reduce(values, operation=operation, dim=1))
 
 
-DERIVED_RELATIONS = ('overlap', 'underlap', 'complement', 'connected')
+DERIVED_RELATIONS = ('overlap', 'underlap', 'complement', 'connected', 'internaIdentity')
 MEREOLOGICAL = frozenset(('part', 'whole', *DERIVED_RELATIONS))
 
 
 def project_reference(owner, reference, rows, *, downward):
     """Read one input's constituent or containing witnesses on the shared inventory."""
-    from FieldProjection import close, seated_names
+    from FieldProjection import close, project_parts, seated_names
     addresses = reference.ids.new_tensor(rows)
     seats, _ = seated_names(owner._concept_allocator, owner.similarity_codebook.W.shape[0], addresses)
     names = seats[addresses]
@@ -83,11 +83,7 @@ def project_reference(owner, reference, rows, *, downward):
     native = owner._concept_allocator.layer(0).concept_rows(names)
     seed = reference.aligned(names) * (native == addresses)[:, None]
     if downward:
-        # Every case is eligible in an existential witness search. An
-        # unconditioned imagination would pick just one strongest case.
-        request = seed[:, None, None]
-        projected = owner.cs_reverse_presence(request, observed=torch.ones_like(request),
-                                              inventory_rows=addresses)
+        projected = project_parts(owner, seed[:, None, None], addresses)
     else:
         projected = close(owner, rows, seed[:, None, None], geometric=True)
     ids, inverse = names.unique(sorted=True, return_inverse=True)
@@ -164,6 +160,24 @@ def restrict(owner, candidate, reference, operation):
         values = torch.stack((candidate.values, rhs.aligned(candidate.ids)), 1)
         return ConceptSet(candidate.ids, reduce(values, operation='intersection', dim=1))
     lhs = project_reference(owner, candidate, rows, downward=downward)
+    if operation == 'internaIdentity':
+        # A downward projection also contains its starting whole. Compare
+        # constituent seats, retaining the atom itself at the basic level.
+        native = owner._concept_allocator.layer(0).concept_rows(lhs.ids)
+        higher = native >= owner._order_caps()[0]
+        def constituents(projected, operand):
+            root = higher & operand.aligned(projected.ids).ne(0).any(-1)
+            return projected.values.masked_fill(root[:, None], 0.)
+        left = constituents(lhs, candidate)
+        right = constituents(rhs, reference)
+        # A differing represented part is a counterexample. Two unread
+        # profiles supply no evidence about identity in either direction.
+        opposition = (left - right).abs().amax()
+        known = left.ne(0).any() & right.ne(0).any()
+        poles = torch.stack((1. - opposition, opposition)) * known
+        ids = torch.cat((candidate.ids, reference.ids)).unique(sorted=True)
+        strength = torch.maximum(candidate.aligned(ids), reference.aligned(ids)).amax(-1, keepdim=True)
+        return ConceptSet(ids, strength * poles)
     if operation == 'complement':
         # A relative difference is read on the basic constituents. Keeping
         # the enclosing whole itself would reintroduce every removed part.

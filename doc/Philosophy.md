@@ -1380,6 +1380,19 @@ downstream.
 
 ### Beginner's mind
 
+The objection to predictive processing here concerns what can count as
+evidence. Experience may suggest a question and an intention may direct the
+look. If the expectation also decides what is admitted, or how much weight
+contrary evidence receives, the observation can partly confirm the very
+assumption it was meant to examine. The opening pass therefore keeps both
+evidence lanes answerable to what is present, even when the model has
+already formed a confident expectation. A clear look can overturn it.
+
+This opening rule holds at every gain setting. The gain discussion below
+concerns how later, focussed processing can use expectation. The lamp
+example gives the Buddhist motivation for keeping the act of looking
+distinct from the evidence it yields. [Architecture](Architecture.md#why-open-attention-excludes-predictive-processing) · [Intention and the opening look](Buddhism.md#intention-and-the-opening-look)
+
 At a gain of zero nothing is dimmed. Every arrival is conceived in full, as if
 for the first time. That is a formal reading of **beginner's mind**
 (*shoshin*). The world-model goes on learning: the predictor still forecasts
