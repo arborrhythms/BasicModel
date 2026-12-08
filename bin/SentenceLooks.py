@@ -21,8 +21,6 @@ from torch.nn import functional as F
 from BasicPercepts import reading_scope
 from RequestRead import at_rows, spread_once
 
-_SAME_PREV_SENTINEL = object()
-
 
 def _buffer_concepts(owner, buffer, rows, current, *, include_delay):
     """Read the held basic percepts through Sigma without publishing another look."""
@@ -894,13 +892,6 @@ class Looks:
             (ckpt_rounds, ckpt_inputs_head, ckpt_errors, ckpt_active, ckpt_occurrences,
              ckpt_reading, ckpt_grammar, ckpt_prediction, ckpt_slots, ckpt_buffer,
              ckpt_round_log, ckpt_obs_grads, ckpt_rec_grads) = ckpt
-            ckpt_head7, ckpt_prev_tag = ckpt_inputs_head
-            if ckpt_prev_tag is _SAME_PREV_SENTINEL:
-                ckpt_prev = (self.prior.opening_before if start_round <= 1
-                             else self.prior._prefix_checkpoints[start_round - 1][1][0][2])
-            else:
-                ckpt_prev = ckpt_prev_tag
-            ckpt_inputs_head = (*ckpt_head7, ckpt_prev)
             grammar_open, _ = open_state()
             grammar = ckpt_grammar
             if len(grammar) == 9:
@@ -1180,12 +1171,9 @@ class Looks:
                     lambda col: col[:ckpt_turn] if torch.is_tensor(col) and col.requires_grad else None,
                     receipts,
                 )
-                prev_obs = (self.opening_before if ckpt_turn <= 1
-                            else prefix_checkpoints[ckpt_turn - 1][1][0][2])
-                ckpt_prev = _SAME_PREV_SENTINEL if inputs.previous is prev_obs else inputs.previous
                 prefix_checkpoints.append((
                     rounds,
-                    (inputs[:-2], ckpt_prev),
+                    inputs[:-1],
                     inputs.history.errors.clone(),
                     inputs.history.active.clone(),
                     inputs.history.occurrences,
