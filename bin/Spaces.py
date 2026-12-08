@@ -16003,8 +16003,13 @@ class ConceptualSpace(Space):
         _md(getattr(bank, 'codes', None), 0)
         _md(getattr(bank, 'scope', None), 1)
         _md(getattr(bank, 'scope', None), 2)
-        for name in ('span', 'token', 'time', 'table', 'activity', 'where', 'when', 'when_band'):
+        for name in ('span', 'token', 'time', 'table', 'activity', 'where', 'when', 'when_band', 'values'):
             _md(getattr(bank, name, None), 1)
+        axes = getattr(bank, 'place_axes', None)
+        if axes is not None:
+            for pair in axes:
+                for t in pair:
+                    _md(t, 1)
         basis = getattr(bank, 'read_basis', None)
         if basis is not None:
             for t in basis:

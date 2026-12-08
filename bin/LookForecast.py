@@ -320,6 +320,9 @@ class LookForecast:
         looked = extent.any(-1) if looked is None else looked
         observations = observations.contiguous()
         if _core_fn is not None:
+            for t in (observations, ev, extent):
+                if torch.is_tensor(t) and t.ndim >= 2 and t.shape[1] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 1)
             if observations.ndim >= 3 and observations.shape[2] >= 2:
                 torch._dynamo.maybe_mark_dynamic(observations, 2)
             if ev.ndim >= 3 and ev.shape[2] >= 2:
@@ -411,6 +414,9 @@ class OccurrenceCredit:
             return None
         fn = _occurrence_observe_core if _core_fn is None else _core_fn
         if _core_fn is not None:
+            for t in (self.observed, anticipated, self.bank.span, self.bank.activity):
+                if torch.is_tensor(t) and t.ndim >= 2 and t.shape[1] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 1)
             for t in (self.observed, anticipated):
                 if t.ndim >= 3 and t.shape[2] >= 2:
                     torch._dynamo.maybe_mark_dynamic(t, 2)

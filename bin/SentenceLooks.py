@@ -1748,8 +1748,9 @@ class Looks:
             owner._oz_keyed_rows(own.device)
             owner._mark_bank_dynamic(bank)
             owner._mark_owner_sparse_dynamic(own.device)
-            if own.ndim >= 2 and own.shape[1] >= 2:
-                torch._dynamo.maybe_mark_dynamic(own, 1)
+            for _t in (own, concepts, state.known):
+                if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(_t, 1)
         target = None
         if self.supplied is not None:
             target = self._supplied(state)
@@ -1762,6 +1763,8 @@ class Looks:
         anticipated = (None if self.look_credit is None else
                        self.look_credit.forecast(request, current, previous, attended=attended))
         unread = live & ~state.accepted & rows[:, None]
+        if regions and unread.ndim >= 2 and unread.shape[1] >= 2:
+            torch._dynamo.maybe_mark_dynamic(unread, 1)
         narrow_field = s.narrow_fn
         ckpt_narrow = getattr(model, '_checkpoint_narrow', None)
         use_ckpt_narrow = len(rows) > 4 if ckpt_narrow is None else bool(ckpt_narrow)
@@ -1875,6 +1878,14 @@ class Looks:
                         for t in (spread_graph.routes.parent, spread_graph.routes.child, spread_graph.routes.weight):
                             if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
                                 torch._dynamo.maybe_mark_dynamic(t, 0)
+                    for _t in (state.keys, state.delimiters, state.known, state.accepted,
+                               state.descended, state.values, state.spans, extent, words, word_slots):
+                        if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
+                            torch._dynamo.maybe_mark_dynamic(_t, 1)
+                    if torch.is_tensor(look_field.evidence) and look_field.evidence.ndim >= 3 and look_field.evidence.shape[2] >= 2:
+                        torch._dynamo.maybe_mark_dynamic(look_field.evidence, 2)
+                    if torch.is_tensor(inventory_rows) and inventory_rows.ndim >= 1 and inventory_rows.shape[0] >= 2:
+                        torch._dynamo.maybe_mark_dynamic(inventory_rows, 0)
                 unit, own, memory, primed, fragment_leaf = s.look_fn(
                     model, owner, bank, state, where,
                     look_field, inventory_rows, extent, words, rows, index, found,
