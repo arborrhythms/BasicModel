@@ -268,3 +268,62 @@ def test_space_consolidation_empty_pending_is_noop():
     stats = cs.consolidate_pending()
     assert stats == {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
     assert torch.equal(sigma.value.detach(), snap)
+
+
+def test_space_admit_pending_works_inside_no_grad():
+    from test_cs_sparse_weights import _mint_row
+    cs, store, a_id, b_id, a_row, b_row = _seed_store_rows()
+    anchor_id = cs.new_concept()
+    anchor_row = _mint_row(cs, 0, anchor_id)
+    store.symbol_table.principal(anchor_row, anchor_id)
+    assert store.state(b_row, store.column_of_row(anchor_row)) is not None
+
+    cs.queue_relation(a_id, b_id, row_handle=0, kind="has-a", trust=0.5)
+    with torch.no_grad():
+        cs.admit_pending()
+    assert cs.pending_relations() == []
+    _, sigma, local = store.sigma_of(b_row)
+    place = sigma.find(local, store.column_of_row(a_row))
+    assert place is not None
+    assert float(sigma.w()[place].detach()) >= 0.5
+
+
+def test_part_closing_queues_relation_for_admit_pending():
+    from ClauseRow import Clause, Composition
+    from Meaning import ConceptualMeaning
+    from Memory import LTM0, RELATION, SYMBOL
+    from PartClosing import PartClosing
+
+    cs, store, a_id, b_id, a_row, b_row = _seed_store_rows()
+    alloc = cs._concept_allocator
+    ltm = LTM0(int(cs.nDim), capacity=16)
+    closing = PartClosing(cs, ltm)
+    v = torch.zeros(int(cs.nDim))
+    left = Composition(v, reference=a_id, order=0)
+    right = Composition(v, reference=b_id, order=1)
+    root = Composition(v, children=(left, right), operation="part", head_role=1, order=1)
+    clause = Clause(
+        ConceptualMeaning.from_description(v),
+        composition=root,
+        point=v,
+        refs=(a_id, b_id, -1),
+        evidence=(0.5, 0.0),
+    )
+    closing.prepare(clause)
+    ref_kind, row = closing.close(clause, pair=(0.5, 0.0), sentence=True)
+    assert ref_kind == RELATION
+    pending = cs.pending_relations()
+    assert len(pending) == 1
+    rel = pending[0]
+    assert (rel.antecedent, rel.consequent, rel.row_handle, rel.kind, rel.trust) == (
+        a_id, b_id, int(row), "has-a", 0.5
+    )
+    assert alloc.parts.contains(row)
+    assert alloc.parts.references(row) == ((SYMBOL, a_id), (SYMBOL, b_id))
+
+    cs.admit_pending()
+    assert cs.pending_relations() == []
+    _, sigma, local = store.sigma_of(b_row)
+    place = sigma.find(local, store.column_of_row(a_row))
+    assert place is not None
+    assert float(sigma.w()[place].detach()) >= 0.5

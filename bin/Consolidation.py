@@ -226,13 +226,14 @@ class Consolidation:
         """Drain and replay ``cs.pending_relations()`` against LTM1 evidence and concept stores."""
         pending = cs.clear_pending_relations()
         stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
-        if not pending:
+        if not pending or getattr(cs, "_online_learning_frozen", False):
             return stats
 
         limit = self.repeats if max_repeats is None else max(1, int(max_repeats))
         alloc = getattr(cs, "_concept_allocator", None)
         if alloc is None:
             return stats
+        from Spaces import ConceptRowCapacityError
         store = alloc.layer(0)
         ltm1 = getattr(alloc, "parts", None)
         check_fn = self.verified if evidence_fn is None else evidence_fn
@@ -258,7 +259,11 @@ class Consolidation:
             if rel.kind == "has-a":
                 entry = self._find_store_entry(store, ant_row, cons_row)
                 if entry is None:
-                    if not cs.implies(rel.antecedent, rel.consequent):
+                    try:
+                        admitted = cs.implies(rel.antecedent, rel.consequent)
+                    except ConceptRowCapacityError:
+                        admitted = False
+                    if not admitted:
                         stats["rejected"] += 1
                         continue
                     stats["admitted"] += 1
@@ -268,17 +273,20 @@ class Consolidation:
                 sigma, _local, _col, place = entry
                 if bool(sigma.place_negated[place]):
                     sigma.twin(place, optimizer)
+                if not getattr(sigma.value, "requires_grad", False):
+                    continue
                 floor = 1.0 if int(sigma.place_kind[place]) == sigma.DIAGONAL else 0.0
-                for _ in range(limit):
-                    ratio = sigma.w()[place]
-                    if float(ratio.detach()) >= trust:
-                        break
-                    stats["replayed"] += 1
-                    loss = F.relu(trust - ratio)
-                    (grad_val,) = torch.autograd.grad(loss, [sigma.value])
-                    with torch.no_grad():
-                        sigma.value.data[place].sub_(self._SIGMA_LR * grad_val[place])
-                        sigma.value.data[place].clamp_(min=floor)
+                with torch.enable_grad():
+                    for _ in range(limit):
+                        ratio = sigma.w()[place]
+                        if float(ratio.detach()) >= trust:
+                            break
+                        stats["replayed"] += 1
+                        loss = F.relu(trust - ratio)
+                        (grad_val,) = torch.autograd.grad(loss, [sigma.value])
+                        with torch.no_grad():
+                            sigma.value.data[place].sub_(self._SIGMA_LR * grad_val[place])
+                            sigma.value.data[place].clamp_(min=floor)
             elif rel.kind == "is-a":
                 table = store.symbol_table
                 member = table.symbol_of.get(int(rel.antecedent))
