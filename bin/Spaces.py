@@ -12846,6 +12846,11 @@ class ConceptualSpace(Space):
             hidden=int(TheXMLConfig.space(section, 'ideaHidden', 64)),
             pairs=int(TheXMLConfig.space(section, 'ideaLayers', 1)))
             if owns_concepts and comprehends_sentences else None)
+        from Expectation import ConceptExpectation
+        self.concept_expectation = (
+            ConceptExpectation(int(outputShape[1]), hidden=64, orders=len(self._order_caps()))
+            if owns_concepts else None
+        )
         self._sparsity = SparsityRegLayer(
             l1_lambda=float(getattr(self, "l1_lambda", 0.0) or 0.0),
             enabled=bool(getattr(self, "codebook", False)),
@@ -13178,6 +13183,8 @@ class ConceptualSpace(Space):
         retired = (prefix + 'intuit_stack.',)
         if self.intuit_map is None:
             retired += (prefix + 'intuit_map.',)
+        if self.concept_expectation is None:
+            retired += (prefix + 'concept_expectation.',)
         old = [key for key in state_dict if key.startswith(retired)]
         if old:
             import warnings
@@ -13191,6 +13198,10 @@ class ConceptualSpace(Space):
             warnings.warn('Initializing the field-to-idea read absent from this checkpoint', UserWarning)
             for key, value in self.idea_stack.state_dict().items():
                 state_dict[idea_prefix + key] = value
+        ce_prefix = prefix + 'concept_expectation.'
+        if self.concept_expectation is not None and not any(key.startswith(ce_prefix) for key in state_dict):
+            for key, value in self.concept_expectation.state_dict().items():
+                state_dict[ce_prefix + key] = value
         # Pre-readout checkpoints have neither new module. Initialize only
         # entirely absent modules; a partial new checkpoint must still fail
         # strict loading. Existing modules/optimizer state are not rewritten.
@@ -16335,6 +16346,7 @@ class ConceptualSpace(Space):
         for parameter in (*self.components.parameters(),
                           *(() if self.intuit_map is None else self.intuit_map.parameters()),
                           *(() if self.idea_stack is None else self.idea_stack.parameters()),
+                          *(() if self.concept_expectation is None else self.concept_expectation.parameters()),
                           *self.intuition.parameters()):
             if id(parameter) not in seen:
                 base.append(parameter)

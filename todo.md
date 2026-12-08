@@ -1583,12 +1583,24 @@ Standing rules:
          at `16.84 / 16.85 GiB` inside `LookForecast.stage_costs -> ConceptSpread.percept_cost -> _staged -> _flow`
          (`fp32`, `MODEL_AMP=off`).
    - **Stage 2 architectural simplification & memory/speed plan (Alec, 2026-12-08):**
-     - Simplify `STM` (`STMChunks`) to a flat tensor of `M0`s and `M1`s and their associated
-       data (retaining tree shape, with the reduced tree passing `M1` and `M0` to `LTM`).
-     - Unify perceptual, conceptual, and symbolic expectation networks under one shared base
-       class (separate MLP instances per space, not shared weights), adding a small conceptual
-       expectation MLP.
-     - Replace `RequestRead`'s row-indexed dense tables (`40.8M` params) and retire
+     - **Stage 2A DONE (`ExpectationBase` + `ConceptExpectation`, 2026-12-08):** Unified perceptual
+       (`PerceptExpectation`), conceptual (`ConceptExpectation` on `conceptualSpace.concept_expectation`),
+       and symbolic (`SymbolExpectation`) expectation networks under `ExpectationBase` (`bin/Expectation.py`,
+       `bin/Layers.py`, `bin/Spaces.py`, `bin/Models.py`) with separate `ActivationPredictor` weights per
+       space; wired `LookForecast` (`bin/LookForecast.py`) to `ConceptExpectation` with omitted-word
+       supervision (`_with_withheld_targets` + `opening_omission_cost`), bypassing per-look
+       `ConceptSpread.expected`/`look_cost`/`percept_cost` `_flow`. Verified on `ArborStudio.local`:
+       `181/181` tests passed across 17 files (53 Item 1.35 integration tests in `64.06s`, `2.0×` faster;
+       `test_81_expectation_restores_the_omitted_native_word` restored omitted words `0.8825`/`0.8067` vs
+       `0.1683`); `B=4` MPS Inductor steady **`2.417 sent/s`** (`0` steady recompiles, exact primary
+       recon parity); `B=8` cleared the `LookForecast.stage_costs` OOM and progressed to
+       `SentenceLooks._read_round -> ConceptSpread.structure` (`16.86 / 16.85 GiB`, receipts in
+       [Testing](doc/Testing.md)).
+     - **Stage 2B next:** Simplify `STM` (`STMChunks`), `MTM` (Kahneman Object Store timeline), and
+       `LTM` (`M0`/`M1`) onto unified flat GPU-resident tensors (retaining tree shape, with the reduced
+       tree passing `M1` and `M0` to `LTM`), retiring `LTM0` episodic percept side-tables and raw
+       `STM` percept buffers.
+     - **Stage 2C:** Replace `RequestRead`'s row-indexed dense tables (`40.8M` params) and retire
        `answer_attention.scorer` (`PrimedSymbolReader`) with a flat-STM attention MLP reading
        the simplified STM tensor directly.
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;

@@ -1627,6 +1627,11 @@ class BaseModel(Mereology, nn.Module):
             self._local_percept_expectation = value
 
     @property
+    def concept_expectation(self):
+        owner = self._concept_owner()
+        return None if owner is None else getattr(owner, 'concept_expectation', None)
+
+    @property
     def where_registry(self):
         ps = self._modules.get('perceptualSpace')
         if ps is not None and '_where_registry' in ps.__dict__:
@@ -2606,6 +2611,7 @@ class BaseModel(Mereology, nn.Module):
         discourse = getattr(getattr(self, 'symbolSpace', None), 'expectation', None)
         expectation = parameters([
             *(getattr(cs, 'components', None) for cs in getattr(self, 'conceptualSpaces', ())),
+            *(getattr(cs, 'concept_expectation', None) for cs in getattr(self, 'conceptualSpaces', ())),
             getattr(discourse, 'predictor', None), getattr(discourse, '_inter_predictor', None),
             getattr(discourse, 'word_predictor', None), getattr(self, 'percept_expectation', None),
             *(getattr(cs, 'idea_stack', None) for cs in getattr(self, 'conceptualSpaces', ()))])
@@ -9073,6 +9079,7 @@ class BasicModel(BaseModel):
                                 _pe.last_arrival = None
                             self.conceptualSpace.stm.model_state.look_history = None
                             self.conceptualSpace.stm.model_state.look_costs = None
+                            self.conceptualSpace.stm.model_state.opening_concept_cost = None
                             for _space in getattr(self, 'conceptualSpaces', ()):
                                 if '_cs_field_caps' not in _space.__dict__ and hasattr(_space, '_order_caps'):
                                     object.__setattr__(_space, '_cs_field_caps', tuple(_space._order_caps()))

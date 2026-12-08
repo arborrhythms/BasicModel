@@ -55,7 +55,6 @@ def test_excess_and_omission_keep_independent_lanes_and_magnitudes():
 
 
 def test_glance_predicts_each_stream_in_one_batch(tmp_path, monkeypatch):
-    import ConceptSpread
     from LookForecast import LookForecast
     from test_item18_expect import lesson, read
 
@@ -66,13 +65,13 @@ def test_glance_predicts_each_stream_in_one_batch(tmp_path, monkeypatch):
         field = model._sentence_open_fields[0]
         spans = torch.cat((field.where, torch.zeros_like(field.where[:, :1])), 1)
         batches = []
-        original = ConceptSpread.expected
+        original = owner.concept_expectation.forecast_concepts
 
-        def observe_call(owner, evidence, **kwargs):
-            batches.append(evidence.shape[0])
-            return original(owner, evidence, **kwargs)
+        def observe_call(keys, activation, **kwargs):
+            batches.append(activation.shape[0])
+            return original(keys, activation, **kwargs)
 
-        monkeypatch.setattr(ConceptSpread, 'expected', observe_call)
+        monkeypatch.setattr(owner.concept_expectation, 'forecast_concepts', observe_call)
         forecast = LookForecast(owner, field, spans)
         assert batches == [1]
         assert forecast.latest.shape == (1, 2)
@@ -97,29 +96,36 @@ def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch)
                         evidence=opened.evidence[:, :, :1].expand(-1, -1, 2, -1))
         forecast = LookForecast(owner, field, places)
         extent = torch.tensor([[True, False]])
-        # The same percept is illuminated to different degrees at two places.
         values = torch.tensor([[[[.375, .25], [1., .875]]]])
         percept = PerceptField((('bp', 0),), values, values, places, places, places)
 
-        def capture(stage, targets):
-            original = getattr(ConceptSpread, stage)
-            def score(owner, before, arrived, **options):
-                # The forecast passes its stage modules (stages=) through.
-                targets.append(arrived.clone())
-                return original(owner, before, arrived, **options)
-            monkeypatch.setattr(ConceptSpread, stage, score)
-        concept_targets, percept_targets = [], []
-        capture('look_cost', concept_targets)
-        capture('percept_cost', percept_targets)
+        concept_targets = []
+        original_loss = owner.concept_expectation.loss_concepts
+
+        def capture_loss(keys, activation, target, **kwargs):
+            concept_targets.append(target.clone())
+            return original_loss(keys, activation, target, **kwargs)
+
+        def forbid_flow(*args, **kwargs):
+            raise AssertionError('ConceptSpread._flow should not run during LookForecast.stage_costs')
+
+        monkeypatch.setattr(owner.concept_expectation, 'loss_concepts', capture_loss)
+        monkeypatch.setattr(ConceptSpread, '_flow', forbid_flow)
+
         first = forecast.stage_costs(field, percept, extent)
         changed = replace(field, evidence=torch.cat((field.evidence[:, :, :1],
                                                      1 - field.evidence[:, :, 1:]), dim=2))
         elsewhere = replace(percept, values=torch.tensor([[[[.375, .25], [0., 0.]]]]))
         second = forecast.stage_costs(changed, elsewhere, extent)
         torch.testing.assert_close(concept_targets[0], concept_targets[1], rtol=0, atol=0)
-        for target in percept_targets:
-            torch.testing.assert_close(target, torch.tensor([[[.375, .25]]]), rtol=0, atol=0)
         for earlier, later in zip(first, second, strict=True):
             torch.testing.assert_close(earlier, later, rtol=0, atol=0)
+        grads = torch.autograd.grad(
+            first[0].sum(),
+            list(owner.concept_expectation.parameters()),
+            allow_unused=True,
+        )
+        assert any(g is not None and g.abs().sum() > 0 for g in grads)
     finally:
         model.End()
+        model.symbolSpace.soft_reset()

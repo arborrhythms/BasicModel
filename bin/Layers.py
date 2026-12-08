@@ -31,6 +31,7 @@ from dataclasses import dataclass, replace
 from contextlib import contextmanager
 from Meaning import ConceptualMeaning, canonical_role_payload
 from Thoughts import LevelledThoughtHistory, ThoughtProgress, ThoughtRecord
+from Expectation import ExpectationBase
 
 epsilon = 1e-7  # to avoid log(0)
 
@@ -14520,7 +14521,7 @@ class MeaningExpectation:
         return expected if withheld is None else expected * (1.-withheld[:, None])
 
 
-class SymbolExpectation(Layer):
+class SymbolExpectation(Layer, ExpectationBase):
     """The shared word/field predictor and the bounded recent situation.
 
     Word and during-read field learning share one activation predictor.
@@ -14528,15 +14529,16 @@ class SymbolExpectation(Layer):
     and activations. No sentence is estimated or taken as a target.
     """
     name = 'Discourse'
+    _predictor_attr = '_inter_predictor'
 
     def __init__(self, n_symbols, max_depth, n_dim, *, concept_dim=None, batch=1,
                  ltm_capacity=1024, hidden_dim=None):
-        from Expectation import ActivationPredictor
         self.concept_dim = int(concept_dim or n_dim)
         super().__init__(self.concept_dim, self.concept_dim)
         self.n_symbols, self.max_depth, self.n_dim = int(n_symbols), int(max_depth), int(n_dim)
         self.sentence_dim = self.word_dim = self.concept_dim
-        self._inter_predictor = ActivationPredictor(self.concept_dim, 64 if hidden_dim is None else hidden_dim)
+        self._init_expectation_predictor(
+            self.concept_dim, 64 if hidden_dim is None else hidden_dim, isolate_rng=False)
         self.layers = []  # nn.Module registration owns the shared predictor.
         self.ltm_capacity = int(ltm_capacity)
         self._inter_chain_window = max(1, min(self.ltm_capacity, 8))

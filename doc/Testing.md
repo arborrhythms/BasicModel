@@ -985,6 +985,37 @@ these tests, run on its own source.
       `44,818.8/sent` (`-44%`), GEMM FLOPs `14.830 GFLOPs/sent` (`-80%`, `5.1×` reduction).
     - `B=8` Inductor (`task-20036`): completed Brick 0 warmup (`45.467s`, `40.60s` compile, 15 graphs, cost
       `0.758010`) and OOMed on Brick 1 at `16.84 / 16.85 GiB` inside `LookForecast.stage_costs -> ConceptSpread.percept_cost -> _staged -> _flow`.
+- **Item 1.2 Stage 2A (`ExpectationBase` + neural `ConceptExpectation`, 2026-12-08):**
+  - Added shared `ExpectationBase` (`bin/Expectation.py`) inherited by `PerceptExpectation`, new
+    `ConceptExpectation` (`conceptualSpace.concept_expectation` on the concept owner, registered under
+    `expectation` in `objective_parameter_groups`), and `SymbolExpectation` (`bin/Layers.py`) — separate
+    `ActivationPredictor` MLP instances per space, zero shared weights.
+  - Wired `LookForecast` (`bin/LookForecast.py`) to `ConceptExpectation` (pre-cached active inventory keys/orders,
+    omitted-word supervision via `_with_withheld_targets` + `LookForecast.opening_omission_cost` wired into
+    `SentenceLooks._open` / `ModelState.opening_concept_cost` / `ConceptSpread.complete`), bypassing the per-look
+    full-graph `ConceptSpread.expected` / `look_cost` / `percept_cost` `_flow`.
+  - Unit & integration verification on `ArborStudio.local`: **`181 passed, 0 failed`** across 17 files:
+    - `test/test_stage2a_expectation.py` + `test/test_item18_expect.py` (`task-20310`): `5 passed`
+      (`test_81_expectation_restores_the_omitted_native_word` restored omitted words `alpha gamma`
+      `0.8825 vs 0.1683` distractors and `beta delta` `0.8067 vs 0.1683` distractors purely via `ConceptExpectation`).
+    - 12 unit files (`test_look_forecast.py`, `test_one_attention.py`, `test_item17_spread.py`,
+      `test_item18_shared_expectation.py`, `test_item18_word_trust.py`, `test_percept_expectation_final.py`,
+      `test_data_ownership_contract.py`, `test_stage1_optimizations.py`, `test_operator_catalogue.py`,
+      `test_item13_stm_prediction.py`, `test_item13_modal_vp.py`, `test_item13_pending_utterance.py`,
+      `task-20319`): `123 passed`.
+    - 3 Item 1.35 integration suites (`test_item135_sentence_loop.py`, `test_item135_admission.py`,
+      `test_item135_parthood_loop.py`, `task-20324`): `53 passed` in `64.06s` (**2.0× faster** than Stage 1's `127.59s`).
+  - Benchmarks on `ArborStudio.local` (`data/BasicModel.xml`, `math_chain`, MPS Inductor):
+    - `B=4` (`task-20348`, `/tmp/bench_stage2a_b4`): Brick 0 warmup `28.164s` (`25.05s` compile, 11 graphs),
+      steady (Bricks 1–2) **`2.417 sent/s`** (Brick 1 `1.744s` / `2.294 sent/s`, Brick 2 `1.566s` / `2.555 sent/s`,
+      Brick 3 `1.968s` / `2.032 sent/s`, Brick 4 `1.570s` / `2.548 sent/s` — **`0` new graphs / `0.00s` compile**
+      across all of Bricks 1–4); primary recon costs exact (`0.746532`, `0.777718`, `0.755589`, `0.770315`,
+      `0.805877`); `240,449` Python calls/sent, `83,152.5` Torch calls/sent, `135.75` host reads/sent (`543` total),
+      peak `mps_alloc_bytes = 5.28 GiB`, `mps_driver_bytes = 10.47 GiB`.
+    - `B=8` (`task-20353`): completed Brick 0 warmup (`45.047s`, `40.39s` compile, 15 graphs, cost `0.758010`),
+      cleared Stage 1's `LookForecast.stage_costs -> ConceptSpread.percept_cost` OOM, and hit `16.86 / 16.85 GiB`
+      on Brick 1 inside `SentenceLooks._read_round -> ConceptSpread.structure -> _sigma_edge` (remaining `B=8` memory
+      budget deferred to Stage 2B flat `M0`/`M1`/`MTM` tensors and Stage 2C replacing `RequestRead`'s `40.8M` tables).
 
 ## Future work: bounded fixture reuse
 

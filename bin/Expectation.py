@@ -377,6 +377,123 @@ class ActivationPredictor(nn.Module):
         return torch.cat((mean, recent), -1)
 
 
+class ExpectationBase(nn.Module):
+    """Shared base for space-local activation-expectation MLPs.
+
+    Perceptual, conceptual, and symbolic expectation each wrap their own
+    ``ActivationPredictor`` instance (separate weights per space).
+    """
+
+    _predictor_attr = 'predictor'
+
+    def _init_expectation_predictor(self, width, hidden=64, *, isolate_rng=True):
+        self.expectation_width = int(width)
+        self.expectation_hidden = int(hidden)
+        if isolate_rng:
+            with torch.random.fork_rng(devices=[]):
+                predictor = ActivationPredictor(self.expectation_width, self.expectation_hidden)
+        else:
+            predictor = ActivationPredictor(self.expectation_width, self.expectation_hidden)
+        setattr(self, self._predictor_attr, predictor)
+        return predictor
+
+    @property
+    def expectation_predictor(self):
+        return getattr(self, self._predictor_attr)
+
+    def score_activations(self, keys, context, activation=None, now=None,
+                          key_orders=None, key_age=None, age_start=None):
+        return self.expectation_predictor(
+            keys, context, activation=activation, now=now,
+            key_orders=key_orders, key_age=key_age, age_start=age_start)
+
+    def predict_activations(self, keys, context, activation=None, now=None,
+                            key_orders=None, key_age=None, age_start=None):
+        return self.score_activations(
+            keys, context, activation=activation, now=now,
+            key_orders=key_orders, key_age=key_age, age_start=age_start).sigmoid()
+
+
+class ConceptExpectation(ExpectationBase):
+    """Neural expectation over active concept inventory rows, separate per order."""
+
+    def __init__(self, width, *, hidden=64, orders=5):
+        super().__init__()
+        self.width = int(width)
+        self.orders = max(1, int(orders))
+        self._init_expectation_predictor(self.width, hidden=hidden, isolate_rng=True)
+
+    @staticmethod
+    def _context_from_activations(keys, activation, key_orders, count):
+        keys = keys.detach()
+        activation = activation.detach().to(device=keys.device, dtype=keys.dtype)
+        B, M, D = keys.shape
+        strength = activation.amax(-1)
+        if key_orders is None:
+            mean = torch.einsum('bm,bmd->bd', strength, keys) / strength.sum(-1, keepdim=True).clamp_min(1.)
+            if M > 0:
+                top_val, top_idx = strength.max(dim=1)
+                recent = torch.where(
+                    top_val[:, None] > 0,
+                    keys.gather(1, top_idx[:, None, None].expand(-1, 1, D))[:, 0],
+                    0.,
+                )
+            else:
+                recent = keys.new_zeros(B, D)
+            return torch.cat((mean, recent), -1)
+        ko = key_orders.to(device=keys.device, dtype=torch.long).clamp(0, count - 1)
+        same = (torch.arange(count, device=keys.device)[:, None] == ko[None]).to(keys)
+        w = strength[:, None, :] * same[None, :, :]
+        mean = torch.einsum('bom,bmd->bod', w, keys) / w.sum(-1, keepdim=True).clamp_min(1.)
+        if M > 0:
+            top_val, top_idx = w.max(dim=-1)
+            recent = torch.where(
+                top_val[..., None] > 0,
+                keys.gather(1, top_idx[..., None].expand(-1, -1, D)),
+                0.,
+            )
+        else:
+            recent = keys.new_zeros(B, count, D)
+        return torch.cat((mean, recent), -1)
+
+    def score_concepts(self, keys, activation, *, key_orders=None, context=None):
+        B, M, _ = activation.shape
+        pred_dtype = self.predictor.local.weight.dtype
+        if keys.ndim == 2:
+            keys_b = keys.detach()[None].expand(B, -1, -1).to(dtype=pred_dtype)
+        elif keys.ndim == 3:
+            keys_b = keys.detach().to(dtype=pred_dtype)
+        else:
+            raise ValueError('concept expectation requires [M, D] or [B, M, D] keys')
+        if keys_b.shape[:2] != (B, M) or keys_b.shape[-1] != self.width:
+            raise ValueError('concept expectation keys must match activation shape and concept width')
+        if M == 0:
+            return activation.new_zeros(B, 0, 2, dtype=pred_dtype) + sum(
+                p.sum() * 0. for p in self.predictor.parameters())
+        act = activation.detach().to(device=keys_b.device, dtype=pred_dtype)
+        count = self.orders if key_orders is not None else 1
+        ko = None if key_orders is None else key_orders.to(device=keys_b.device, dtype=torch.long).clamp(0, count - 1)
+        if context is None:
+            context = self._context_from_activations(keys_b, act, ko, count)
+        else:
+            context = context.detach().to(device=keys_b.device, dtype=pred_dtype)
+        return self.score_activations(keys_b, context, activation=act, key_orders=ko)
+
+    def forecast_concepts(self, keys, activation, *, key_orders=None, context=None):
+        probs = self.score_concepts(keys, activation, key_orders=key_orders, context=context).sigmoid()
+        if activation.shape[1] == 0:
+            return probs
+        has_outside = activation.abs().amax((-1, -2)) > 0
+        return torch.where(has_outside[:, None, None], probs, 0.)
+
+    def loss_concepts(self, keys, activation, target, *, key_orders=None, context=None):
+        logits = self.score_concepts(keys, activation, key_orders=key_orders, context=context)
+        if logits.shape[1] == 0:
+            return activation.new_zeros(activation.shape[0], dtype=logits.dtype) + logits.sum() * 0.
+        return F.binary_cross_entropy_with_logits(
+            logits, target.detach().to(logits).clamp(0., 1.), reduction='none').mean((-1, -2))
+
+
 def alternative_probabilities(logits, *, fraction, temperature):
     """A positive uniform floor over precisely the eligible alternatives."""
     fraction = unit(fraction, 'exploration uniform fraction')
@@ -653,7 +770,7 @@ class PerceptHistory(NamedTuple):
         return PerceptHistory(*(value.detach().clone() for value in self))
 
 
-class PerceptExpectation(nn.Module):
+class PerceptExpectation(ExpectationBase):
     """Causal native-form expectation with arrival state and sentence training.
 
     Context updates at each arrival. Predictor parameters join the
@@ -663,8 +780,7 @@ class PerceptExpectation(nn.Module):
                  epsilon=1e-6, saturation='clip'):
         super().__init__()
         self.width = int(width)
-        with torch.random.fork_rng(devices=[]):
-            self.predictor = ActivationPredictor(self.width)
+        self._init_expectation_predictor(self.width, isolate_rng=True)
         self.moments = PerceptMoments(moment_width or width, rate=rate,
                                      epsilon=epsilon, saturation=saturation)
         self.register_buffer('context_mean', torch.zeros(streams, self.width))

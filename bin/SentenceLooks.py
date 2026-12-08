@@ -1358,6 +1358,8 @@ class Looks:
         own = bank.activity.clone() if bank is not None else None
         observation = model.conceptualSpace.stm.model_state
         observation.begin_looks(state.spans, self.present, state.history)
+        observation.opening_concept_cost = (
+            forecasts.opening_omission_cost(live) if (model.training and forecasts is not None) else None)
         field, rows = opened, self.present
         extent = live
         surprise = forecasts.latest if forecasts is not None else None

@@ -555,8 +555,17 @@ def loss(model):
 def complete(model, present, registry):
     """Charge the kept path's two forecast totals to their respective stages."""
     stm = model.conceptualSpace.stm.model_state
+    open_cost = getattr(stm, 'opening_concept_cost', None)
+    if hasattr(stm, 'opening_concept_cost'):
+        stm.opening_concept_cost = None
     if stm.look_costs is not None:
         totals, active = stm.look_costs
+        if open_cost is not None:
+            totals = (totals[0] + open_cost[0], *totals[1:])
+            active = active | open_cost[1]
         for name, total in zip(('expectation.concepts', 'expectation.percepts'), totals):
             registry.error(name, total, 1., mask=active & present, category='expectation')
+    elif open_cost is not None:
+        registry.error('expectation.concepts', open_cost[0], 1., mask=open_cost[1] & present,
+                       category='expectation')
     stm.look_costs = None
