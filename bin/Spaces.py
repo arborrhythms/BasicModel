@@ -15402,11 +15402,21 @@ class ConceptualSpace(Space):
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         brought[percept] = row
         optimizer = getattr(getattr(self, '_model', None), '_optimizer', None)
-        self.order_zero.state_input(row, percept, optimizer, own=True)
-        if self.percept_delay:
-            # And its own row one step back: "there now and not before" is
-            # read by the concept itself.
-            self.order_zero.state_input(row, self.delayed_input(percept), optimizer)
+        sigma = self.order_zero
+        batch_delay = self.percept_delay and hasattr(sigma, 'admit_pending') and not getattr(sigma, 'reading', False)
+        if batch_delay:
+            if not sigma._stated_enabled:
+                sigma.enable_stated()
+            sigma.reading = True
+        try:
+            sigma.state_input(row, percept, optimizer, own=True)
+            if self.percept_delay:
+                # And its own row one step back: "there now and not before" is
+                # read by the concept itself.
+                sigma.state_input(row, self.delayed_input(percept), optimizer)
+        finally:
+            if batch_delay:
+                sigma.admit_pending(optimizer)
         return True
 
     def concept_fit(self, members, order):

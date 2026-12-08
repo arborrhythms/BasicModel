@@ -181,10 +181,47 @@ class PartsOfSpeech(nn.Module):
         return torch.stack([fit(self.owner, int(word), self.concepts[name]) for name in self.arguments])
 
     def argument_scores(self, words, like):
-        values = [self.similarities(word).to(like) for word in words.detach().cpu().flatten().tolist()]
-        if not values:
+        if not self.arguments or not words.numel():
             return like.new_zeros(*words.shape, len(self.arguments))
-        return torch.stack(values).reshape(*words.shape, len(self.arguments))
+        from ConceptHierarchy import extension
+        from IdentityRows import meet_ratios
+        owner = self.owner
+        bank = owner.similarity_codebook
+        derived = getattr(bank, 'mereology', None)
+        positions = bank.W if derived is None else derived.placement
+        parts = getattr(owner._concept_allocator, 'parts', None)
+        if torch.compiler.is_compiling():
+            arg_values = torch.stack([
+                extension(owner, self.concepts[name]) * bank.trust.lengths[owner._concept_row_of(self.concepts[name]), 0]
+                for name in self.arguments
+            ]).to(device=like.device, dtype=like.dtype)
+        else:
+            lengths = bank.trust.lengths
+            key = (
+                self.revision,
+                None if parts is None else parts.symbol_revision,
+                id(lengths), getattr(lengths, '_version', None),
+                id(positions), getattr(positions, '_version', None),
+                like.device, like.dtype,
+            )
+            cached = self.__dict__.get('_argument_fit_dev_cache')
+            if cached is not None and cached[0] == key:
+                arg_values = cached[3]
+            else:
+                arg_values = torch.stack([
+                    extension(owner, self.concepts[name]) * lengths[owner._concept_row_of(self.concepts[name]), 0]
+                    for name in self.arguments
+                ]).to(device=like.device, dtype=like.dtype)
+                self.__dict__['_argument_fit_dev_cache'] = (key, lengths, positions, arg_values)
+        flat = words.reshape(-1)
+        ids_dev = flat.to(device=positions.device, dtype=torch.long)
+        rows = owner._concept_allocator.layer(0).concept_rows(ids_dev.clamp_min(0))
+        valid = (ids_dev >= 0) & (rows >= 0)
+        vecs = positions.index_select(0, rows.clamp_min(0)).detach().to(device=like.device, dtype=like.dtype)
+        dirs = torch.nn.functional.normalize(vecs, dim=-1)
+        scores = meet_ratios(dirs[:, None, :], arg_values[None, :, :])[0]
+        scores = torch.where(valid.to(like.device)[:, None], scores, 0.)
+        return scores.reshape(*words.shape, len(self.arguments))
 
     def expected_arguments(self, read, like):
         """Positive presence of each argument in this place's causal forecast."""

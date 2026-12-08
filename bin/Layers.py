@@ -6991,7 +6991,7 @@ class SelectedSigma(Layer):
         if not self._stated_enabled:
             self.enable_stated()
         row, inp = int(row), int(inp)
-        stated_cpu = self._cpu_buf('stated').clone()
+        stated_cpu = self._cpu_buf('stated')
         held = stated_cpu[row].tolist()
         if inp in held:
             return True
@@ -7002,8 +7002,9 @@ class SelectedSigma(Layer):
         live = [s for s in held if s >= 0]
         order = [inp, *live] if own else [*live, inp]
         held = order + [-1] * (self.K - len(order))
-        new_row = torch.tensor(held, dtype=torch.long)
-        stated_cpu[row] = new_row
+        new_row = torch.tensor(held, dtype=torch.long, device='cpu')
+        if stated_cpu.data_ptr() != self.stated.data_ptr():
+            stated_cpu[row] = new_row
         self.stated[row] = new_row.to(self.stated.device)
         self._record_cpu_buf('stated', stated_cpu)
         self.select_stated([row], optimizer)
@@ -7042,7 +7043,7 @@ class SelectedSigma(Layer):
             return
         for lo in range(0, len(rows), self.CHUNK):
             mine = rows[lo:lo + self.CHUNK]
-            table = stated_cpu.index_select(0, torch.tensor(mine, dtype=torch.long))
+            table = stated_cpu.index_select(0, torch.tensor(mine, dtype=torch.long, device='cpu'))
             self.release_zeros(mine)
             self.select(mine, self.draw_sides(mine, table), optimizer)
 
@@ -7121,10 +7122,10 @@ class SelectedSigma(Layer):
 
     def _owners_cpu(self):
         if not self.floating:
-            return torch.arange(self.nSymbols, dtype=torch.long)
+            return torch.arange(self.nSymbols, dtype=torch.long, device='cpu')
         owners_fn = getattr(self, 'owners', None)
         if owners_fn is None:
-            return torch.full((self.nSymbols,), -1, dtype=torch.long)
+            return torch.full((self.nSymbols,), -1, dtype=torch.long, device='cpu')
         args = getattr(owners_fn, 'args', ())
         if (getattr(owners_fn, 'func', None) is getattr and len(args) == 2
                 and args[1] == 'owners' and hasattr(args[0], '_cpu_buf')
@@ -7134,7 +7135,7 @@ class SelectedSigma(Layer):
             o = owners_fn()
             return o.detach() if o.device.type == 'cpu' else o.detach().to('cpu')
         except AttributeError:
-            return torch.full((self.nSymbols,), -1, dtype=torch.long)
+            return torch.full((self.nSymbols,), -1, dtype=torch.long, device='cpu')
 
     @torch.no_grad()
     def _place(self):
@@ -7149,16 +7150,16 @@ class SelectedSigma(Layer):
         nS, nO, K = self.nSymbols, self.nOutput, self.K
         held = self._cpu_buf('held')
         table = self._cpu_buf('table')
-        rows = torch.arange(nO)
+        rows = torch.arange(nO, device='cpu')
         mine = held >= 0
-        holder = torch.full((nS,), -1, dtype=torch.long)
+        holder = torch.full((nS,), -1, dtype=torch.long, device='cpu')
         holder[held[mine]] = rows[mine]
-        symbol_slot = torch.where(holder >= 0, nS + holder, torch.arange(nS))
+        symbol_slot = torch.where(holder >= 0, nS + holder, torch.arange(nS, device='cpu'))
         live = table >= 0
         place_negated = (table >= nS).reshape(-1)
         source = symbol_slot.index_select(0, (table.clamp_min(0) % nS).reshape(-1)).reshape(nO, K)
         target = (nS + rows)[:, None].expand(nO, K)
-        first = torch.zeros(nO, K, dtype=torch.bool)
+        first = torch.zeros(nO, K, dtype=torch.bool, device='cpu')
         first[:, 0] = True
         diagonal = live & first & (held[:, None] == table) & mine[:, None]
         # A read of the not-value of the symbol its own slot holds (TWIN)
@@ -7200,7 +7201,7 @@ class SelectedSigma(Layer):
         self.upper_between = upper_between.to(device)
         self.live_places = live_places.to(device)
         self.slot_diagonal = slot_diagonal.to(device)
-        self._record_cpu_buf('entry_row', torch.arange(nO).repeat_interleave(K))
+        self._record_cpu_buf('entry_row', torch.arange(nO, device='cpu').repeat_interleave(K))
         for buf_name in ('holder', 'symbol_slot', 'place_negated', 'place_kind', 'place_source',
                          'place_target', 'upper_places', 'lower_places', 'upper_between',
                          'live_places', 'slot_diagonal'):
@@ -7232,7 +7233,7 @@ class SelectedSigma(Layer):
         if not len(at):
             return 0
         source, target = place_source[at], place_target[at]
-        level = torch.zeros(self.nSlots, dtype=torch.long)
+        level = torch.zeros(self.nSlots, dtype=torch.long, device='cpu')
         for _ in range(self.nSlots):
             raised = level.scatter_reduce(0, target, level.index_select(0, source) + 1, 'amax', include_self=True)
             if torch.equal(raised, level):
@@ -7594,11 +7595,11 @@ class SelectedSigma(Layer):
             return 0
         K, value = self.K, self.value.data
         vdev = value.device
-        positions = torch.arange(K)
+        positions = torch.arange(K, device='cpu')
         table_buf_cpu = self._cpu_buf('table').clone()
         before_cpu = self._cpu_buf('held').clone()
         new = 0
-        fresh_cpu = torch.zeros(self.capacity, dtype=torch.bool)
+        fresh_cpu = torch.zeros(self.capacity, dtype=torch.bool, device='cpu')
         for lo in range(0, len(rows_cpu), self.CHUNK):
             r = rows_cpu[lo:lo + self.CHUNK]
             given = table_cpu[lo:lo + self.CHUNK]
@@ -7695,7 +7696,7 @@ class SelectedSigma(Layer):
 
     def _diagonal_places_cpu(self):
         """Whether each place is its slot's diagonal, flat, on CPU."""
-        at = torch.zeros(self.capacity, dtype=torch.bool)
+        at = torch.zeros(self.capacity, dtype=torch.bool, device='cpu')
         slot_diag = self._cpu_buf('slot_diagonal')
         mine = slot_diag >= 0
         at[slot_diag[mine]] = True
@@ -8395,14 +8396,14 @@ class SelectedSigma(Layer):
                         diagonal.append(tgt)
                         pairs.append((sym, j // self.K))
         device = self.value.device
-        indices = torch.tensor(pairs, dtype=torch.long).reshape(-1, 2)
+        indices = torch.tensor(pairs, dtype=torch.long, device='cpu').reshape(-1, 2)
         unique, group = indices.unique(dim=0, return_inverse=True) if pairs else (indices, indices[:, 0])
         order = torch.argsort(unique[:, 1], stable=True)
         counts = torch.bincount(unique[:, 1], minlength=self.nOutput)
         start = torch.cat((counts.new_zeros(1), counts.cumsum(0)))
         most = _pow2_bound(int(counts.max()), self.nOutput * self.K, floor=8) if len(unique) else 0
         lengths = (len(direct), len(lower), len(upper), len(diagonal))
-        packed_cpu = torch.tensor(direct + lower + upper + diagonal, dtype=torch.long)
+        packed_cpu = torch.tensor(direct + lower + upper + diagonal, dtype=torch.long, device='cpu')
         packed_dev = packed_cpu.to(device)
         # One host transfer; each table its own storage, since a captured
         # loop (torch.while_loop) refuses inputs that alias one another.
@@ -8442,7 +8443,7 @@ class SelectedSigma(Layer):
             empty_b = torch.zeros(0, dtype=torch.bool, device=device)
             packed = (empty_b, empty, empty, empty, empty, 0)
         else:
-            owners_cpu = self._owners_cpu() if self.floating else torch.arange(self.nSymbols, dtype=torch.long)
+            owners_cpu = self._owners_cpu() if self.floating else torch.arange(self.nSymbols, dtype=torch.long, device='cpu')
             pair_owners = owners_cpu[pairs_cpu[:, 0]]
             valid_cpu = pair_owners >= 0
             edges_cpu, edge_cpu = torch.stack((pair_owners.clamp_min(0), pairs_cpu[:, 1]), -1).unique(

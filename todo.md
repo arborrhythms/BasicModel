@@ -1622,6 +1622,18 @@ Standing rules:
        **`2.413 sent/s`** (`0` steady recompiles, peak `4.76 GiB` alloc / `9.58 GiB` driver), `B=8` `fp32` completed
        Brick 0 (`45.42s`, 15 graphs) and hit `16.84 / 16.85 GiB` on Brick 1 inside `_look_and_spread_core` on
        `ConceptSpread._flow` edge buffers (receipts in [Testing](doc/Testing.md)).
+     - **Item 1.2 Optimization Pass DONE (`B=8` `fp32` unlock & speedups, 2026-12-08):**
+       Unlocked `B=8` `fp32` (`MODEL_AMP=off`) MPS Inductor under the `16.85 GiB` Mac cap (detached `FieldReverse`
+       grid, `B>4` narrow checkpointing, unconditional `OccurrenceCredit.forecast` `reverse()` checkpointing,
+       training `request` history elision, `_prefix_checkpoints` `previous` dedup/cleanup) and landed steady
+       host/Python speedups + 4 Inductor compile-guard fixes (`SentenceLooks`, `Language`, `PartsOfSpeech`,
+       `ConceptSpread`, `RequestRead`, `SigmaPi4`, `Places`/`Spaces`/`Layers`, `BasicPercepts`, `LookForecast`).
+       Verified on `ArborStudio.local` (`37 passed, 0 failed` post-final-edit 7-file CPU suite; `10 passed, 1 deselected`
+       MPS in `test_item12_opt_pass.py`): `B=4` reached **`0` steady recompiles across Bricks 1–6**, **`117.75`**
+       host reads/sent (`-13.3%`), **`-36.5%`** Python / **`-38.0%`** Torch calls, and **`3.380–3.399 sent/s`**
+       on Bricks 2–4 (`+40%` vs Stage 2C `2.413`); `B=8` `fp32` completed all 7 bricks with **ZERO OOM** (peak
+       `7.75 GiB` alloc / `12.42 GiB` driver vs `16.85 GiB` cap) and **`3.5965 sent/s`** warm steady (up to
+       `5.183 sent/s`; receipts in [Testing](doc/Testing.md)).
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

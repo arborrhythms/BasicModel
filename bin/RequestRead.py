@@ -11,6 +11,31 @@ from torch import nn
 from torch.nn import functional as F
 
 
+class _CodebookNormalizedLinear(torch.autograd.Function):
+    """Normalized codebook projection without pinning a large `W` snapshot in autograd."""
+
+    @staticmethod
+    def forward(ctx, q, codebook, rows, inv_norm):
+        ctx.codebook = codebook
+        ctx.rows = rows
+        ctx.save_for_backward(inv_norm)
+        W = codebook.W[:rows].detach()
+        if W.device != q.device or W.dtype != q.dtype:
+            W = W.to(device=q.device, dtype=q.dtype)
+        return F.linear(q, W) * inv_norm[None, :]
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        if not ctx.needs_input_grad[0]:
+            return None, None, None, None
+        (inv_norm,) = ctx.saved_tensors
+        W = ctx.codebook.W[:ctx.rows].detach()
+        if W.device != grad_out.device or W.dtype != grad_out.dtype:
+            W = W.to(device=grad_out.device, dtype=grad_out.dtype)
+        grad_q = torch.matmul(grad_out * inv_norm[None, :], W)
+        return grad_q, None, None, None
+
+
 class RequestRead(nn.Module):
     """The request's read over two fields, one availability flag, the last
     look's place and the STM tree. Where the reading ends is not read here:
@@ -32,6 +57,7 @@ class RequestRead(nn.Module):
         self.concept_dim = int(concept_dim)
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
         self._inv_norm_cache = None
+        self._opened_given_cache = None
 
         if self.concept_dim > 0:
             given = 4 * self.concept_dim + 5
@@ -89,14 +115,40 @@ class RequestRead(nn.Module):
         if cached is not None and cached[0] == key:
             return cached[1], cached[2]
         inv_norm = W.square().sum(-1).sqrt().clamp_min(1e-12).reciprocal()
-        self._inv_norm_cache = (key, W, inv_norm)
-        return W, inv_norm
+        # Snapshot small codebooks so in-place writes never bump the saved tensor version;
+        # large codebooks avoid the ~500 MiB duplicate via _CodebookNormalizedLinear.
+        cached_W = W.clone() if W.numel() <= 4_000_000 else W
+        self._inv_norm_cache = (key, cached_W, inv_norm)
+        return cached_W, inv_norm
 
     def given(self, opened, memory, found):
         if self.concept_dim > 0:
             W, inv_norm = self._codebook_weights_and_inv_norm(opened.device, opened.dtype)
             B = opened.shape[0]
             V = min(opened.shape[1], W.shape[0])
+            w_ver = getattr(W, '_version', None)
+            if not torch.compiler.is_compiling() and not opened.requires_grad:
+                op_ver = getattr(opened, '_version', None)
+                okey = (id(opened), op_ver, W.data_ptr(), w_ver, W.device, W.dtype, B, V)
+                cached = getattr(self, '_opened_given_cache', None)
+                if cached is not None and cached[0] == okey:
+                    opened_centroids, opened_masses = cached[2], cached[3]
+                else:
+                    w_op = opened[:, :V].permute(2, 0, 1)
+                    m_op = w_op.sum(-1)
+                    s_op = (w_op / m_op.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+                    c_op = torch.matmul(s_op.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+                    opened_centroids = c_op.permute(1, 0, 2).flatten(1)
+                    opened_masses = torch.log1p(m_op.clamp_min(0.).T)
+                    self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
+                w_mem = memory[:, :V].permute(2, 0, 1)
+                m_mem = w_mem.sum(-1)
+                s_mem = (w_mem / m_mem.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+                c_mem = torch.matmul(s_mem.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+                mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
+                mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
+                return torch.cat((opened_centroids, mem_centroids, opened_masses, mem_masses,
+                                  found[:, None].to(opened)), dim=-1)
             w4 = torch.cat((opened[:, :V].permute(2, 0, 1), memory[:, :V].permute(2, 0, 1)), dim=0)
             mass = w4.sum(-1)
             scaled = (w4 / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
@@ -161,7 +213,11 @@ class RequestRead(nn.Module):
         if self.concept_dim > 0:
             W, inv_norm = self._codebook_weights_and_inv_norm(h.device, h.dtype)
             q = self.ask(h)
-            logits = F.linear(q, W) * inv_norm[None, :] + self.ask_bias
+            if not torch.compiler.is_compiling() and W.numel() > 4_000_000:
+                cb = self._codebook_ref()
+                logits = _CodebookNormalizedLinear.apply(q, cb, self.rows, inv_norm) + self.ask_bias
+            else:
+                logits = F.linear(q, W) * inv_norm[None, :] + self.ask_bias
             asked = torch.sigmoid(logits).transpose(0, 1)
         else:
             asked = torch.sigmoid(self.ask(h)).transpose(0, 1)
@@ -373,7 +429,8 @@ def prime(model, owner, observed, before=None, rows=None, asked=None, *, graph=N
         graph = structure(owner, field.device) if graph is None else graph
         mask = None
         if asked is not None:
-            mask = field.new_ones(graph.size, field.shape[1], 1)
+            N = graph.size if graph.node_capacity is None else graph.node_capacity
+            mask = field.new_ones(N, field.shape[1], 1)
             mask[:V] = asked.detach().clamp(0., 1.).amax(-1, keepdim=True).transpose(0, 1)
         source, up, down, _, _ = _flow(graph, field, None, 4 * (len(owner._order_caps()) + 1),
                                        native=True, rise=rise, mask=mask)

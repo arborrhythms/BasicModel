@@ -533,7 +533,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         choice = torch.zeros(B, E, dtype=torch.long, device=value.device)
     # The .where wires against the grid; a reading with no wires has no place.
     t0, t1 = registry._ranges['text']
-    grid = registry.grid.to(value.device).float()
+    grid = registry.grid.detach().to(value.device).float()
     wires = field.wires.to(value.device).float()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')))
     # A reading is put back as text only where its place is a place of text:

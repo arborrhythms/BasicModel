@@ -23,9 +23,12 @@ def locate_evidence(values, rows, width):
     return F.pad(values, (0, 0, 1, 0)).gather(2, gather)
 
 
-def _look_observe_core(field_evidence, rows_tensor, index_map, inv_width, extent, forecast, looked,
-                       basic_count, address, width, latest, old):
+def _look_observe_core(field_evidence, rows_tensor, index_map, extent, forecast, looked,
+                       address, latest, old):
     """Grade one look's forecast against its observed readings without host state mutation."""
+    inv_width = address.shape[0]
+    width = forecast.shape[1]
+    basic_count = old.shape[2]
     if rows_tensor.ndim == 1:
         rows_tensor = rows_tensor[:, None].expand(-1, len(field_evidence))
     evidence = locate_evidence(field_evidence, index_map[rows_tensor.T], inv_width)
@@ -42,7 +45,7 @@ def _look_observe_core(field_evidence, rows_tensor, index_map, inv_width, extent
         old = F.pad(old, (0, 0, 0, 0, 0, w - old.shape[1]), value=-torch.inf)
     if w < old.shape[1]:
         observed = F.pad(observed, (0, 0, 0, 0, 0, old.shape[1] - w), value=-torch.inf)
-    return pair, new_latest, torch.maximum(old, observed)
+    return pair, new_latest, torch.maximum(old, observed).contiguous()
 
 
 def _occurrence_observe_core(observed, bank_span, bank_activity, surface_width, anticipated, span):
@@ -104,7 +107,7 @@ class LookForecast:
         self.width = self.order_zero_width + len(allocated) - self.basic_count
         evidence = self._located(opened)
         readings = evidence.shape[1]
-        self.observations = evidence[:, :, :self.basic_count]
+        self.observations = evidence[:, :, :self.basic_count].contiguous()
         everything = torch.zeros(len(evidence), readings, dtype=torch.bool, device=spans.device)
         width = min(readings, spans.shape[1])
         everything[:, :width] = (spans[..., 1] > spans[..., 0])[:, :width]
@@ -313,10 +316,23 @@ class LookForecast:
     @torch.no_grad()
     def after_look(self, field, rows, extent, forecast, looked, observations, *, _core_fn=None):
         fn = _core_fn if _core_fn is not None else _look_observe_core
+        ev = field.evidence.detach().permute(1, 2, 0, 3)
+        looked = extent.any(-1) if looked is None else looked
+        observations = observations.contiguous()
+        if _core_fn is not None:
+            if observations.ndim >= 3 and observations.shape[2] >= 2:
+                torch._dynamo.maybe_mark_dynamic(observations, 2)
+            if ev.ndim >= 3 and ev.shape[2] >= 2:
+                torch._dynamo.maybe_mark_dynamic(ev, 2)
+            if rows.ndim >= 1 and rows.shape[0] >= 2:
+                torch._dynamo.maybe_mark_dynamic(rows, 0)
+            if self.address.ndim >= 1 and self.address.shape[0] >= 2:
+                torch._dynamo.maybe_mark_dynamic(self.address, 0)
+            if forecast.ndim >= 2 and forecast.shape[1] >= 2:
+                torch._dynamo.maybe_mark_dynamic(forecast, 1)
         return fn(
-            field.evidence.detach().permute(1, 2, 0, 3), rows, self.index, len(self.rows),
-            extent, forecast, looked, self.basic_count, self.address, self.width,
-            self.latest, observations)
+            ev, rows, self.index, extent, forecast, looked,
+            self.address, self.latest, observations)
 
     def observe(self, field, extent, forecast, looked=None, *, _core_fn=None):
         pair, self.latest, self.observations = self.after_look(
@@ -360,13 +376,26 @@ class OccurrenceCredit:
             # Undo the chart and its unit delay at the actual field. A
             # request is a gain: reducing charted activity before subtracting
             # the entire preceding tick can suppress every percept.
-            actual = reverse(self.owner, field, self.bank.rows, charted=True, previous=previous)
-            focused = field * request[:rows, :, None, :1]
-            # Measure the requested share of each percept's support with the
-            # same projection on the whole and focused fields, without undoing
-            # the delay a second time. An open request has unit gain.
-            paired = torch.cat((field, focused), dim=2)
-            support, selected = reverse(self.owner, paired, self.bank.rows).chunk(2, dim=2)
+            # ``OccurrenceCredit`` optimizes only ``attention`` (``request``),
+            # so ``actual`` and ``support`` need no autograd graph.
+            field_d = field.detach()
+            prev_d = None if previous is None else previous.detach()
+            with torch.no_grad():
+                actual = reverse(self.owner, field_d, self.bank.rows, charted=True, previous=prev_d)
+                support = reverse(self.owner, field_d, self.bank.rows)
+            focused = field_d * request[:rows, :, None, :1]
+            ckpt_flag = getattr(self.owner, '_checkpoint_occurrence_credit', None)
+            use_ckpt = True if ckpt_flag is None else bool(ckpt_flag)
+            if (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
+                    and not torch.compiler.is_compiling()):
+                from torch.utils.checkpoint import checkpoint
+                selected = checkpoint(
+                    lambda f: reverse(self.owner, f, self.bank.rows),
+                    focused,
+                    use_reentrant=False,
+                )
+            else:
+                selected = reverse(self.owner, focused, self.bank.rows)
             positive = support > 0
             gain = torch.where(positive, selected / torch.where(positive, support, 1.), 0.)
             what = (actual.clamp(0., 1.) * gain.clamp(0., 1.)).amax(-1).T
@@ -381,6 +410,10 @@ class OccurrenceCredit:
         if not self.bank.surface_width or not anticipated.shape[-1]:
             return None
         fn = _occurrence_observe_core if _core_fn is None else _core_fn
+        if _core_fn is not None:
+            for t in (self.observed, anticipated):
+                if t.ndim >= 3 and t.shape[2] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 2)
         width = 1 << max(0, (int(self.bank.surface_width) - 1).bit_length())
         return fn(self.observed, self.bank.span, self.bank.activity, width, anticipated, span)
 

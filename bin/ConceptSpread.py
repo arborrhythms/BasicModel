@@ -203,9 +203,56 @@ def structure(owner, device=None):
     V = int(owner.nVectors)
     sigma = getattr(owner, 'order_zero', None)
     device = owner._expected_knowing.device if device is None else device
+    compiling = torch.compiler.is_compiling()
+    use_cache = not compiling and not torch.is_grad_enabled()
+    if use_cache:
+        from Spaces import _concept_alloc_of
+        from CandidateGrowth import visible_pairs
+        alloc = getattr(owner, '_concept_allocator', None)
+        store = None if alloc is None else _concept_alloc_of(owner).layer(0)
+        st_vals = None if store is None else getattr(store, 'values', None)
+        st_adj = None if store is None else getattr(store, 'contrary_adjustments', None)
+        sym_tbl = None if store is None else getattr(store, 'symbol_table', None)
+        sym_pi_val = None if sym_tbl is None else getattr(sym_tbl.pi, 'value', None)
+        pairs = visible_pairs(owner)
+        oz_val = None if sigma is None else getattr(sigma, 'value', None)
+        oz_tbl = None if sigma is None else getattr(sigma, 'table', None)
+        oz_con = None if sigma is None else getattr(sigma, 'contrary', None)
+        basic = getattr(owner, 'basic_percepts', None)
+        pi = None if basic is None else getattr(basic, 'pi', None)
+        pi_raw = None if pi is None else getattr(pi, 'raw_values', None)
+        pi_idx = None if pi is None else getattr(pi, 'indices', None)
+        pi_msk = None if pi is None else getattr(pi, 'mask', None)
+        key = (
+            V,
+            torch.device(device),
+            None if store is None else (
+                id(store), bool(getattr(store, '_thing_columns', False)),
+                store.nnz, len(store._rows), getattr(store, '_record_revision', 0),
+                id(st_vals), None if st_vals is None else getattr(st_vals, '_version', None),
+                id(st_adj), None if st_adj is None else getattr(st_adj, '_version', None),
+                None if sym_tbl is None else sym_tbl.revision,
+                id(sym_pi_val), None if sym_pi_val is None else getattr(sym_pi_val, '_version', None),
+            ),
+            None if pairs is None else (pairs.data_ptr(), len(pairs), getattr(pairs, '_version', None)),
+            None if sigma is None else (
+                id(sigma), sigma.nInput, sigma.nnz, getattr(sigma, '_topology', None),
+                id(oz_val), None if oz_val is None else getattr(oz_val, '_version', None),
+                id(oz_tbl), None if oz_tbl is None else getattr(oz_tbl, '_version', None),
+                id(oz_con), None if oz_con is None else getattr(oz_con, '_version', None),
+            ),
+            None if pi is None else (
+                id(pi), pi.n_rows, pi.nnz, len(pi.keys), pi.active_out,
+                id(pi_raw), None if pi_raw is None else getattr(pi_raw, '_version', None),
+                id(pi_idx), None if pi_idx is None else getattr(pi_idx, '_version', None),
+                id(pi_msk), None if pi_msk is None else getattr(pi_msk, '_version', None),
+            ),
+        )
+        cached = owner.__dict__.get('_structure_cache')
+        if cached is not None and cached[0] == key:
+            return cached[2]
     T, edges, height = _store_edges(owner, V, device)
     R, P, keys = 0, 0, ()
-    compiling = torch.compiler.is_compiling()
     if sigma is not None and (sigma.value.numel() if compiling else sigma.nnz):
         R = int(sigma.nInput)
         basic = getattr(owner, 'basic_percepts', None)
@@ -240,7 +287,11 @@ def structure(owner, device=None):
         weight = torch.zeros(0, device=device)
         swap = torch.zeros(0, device=device)
         routes = LaneEdges(parent, child, weight)
-    return Structure(parent, child, weight, swap, V, T, R, P, keys, height, routes)
+    built = Structure(parent, child, weight, swap, V, T, R, P, keys, height, routes)
+    if use_cache:
+        refs = (st_vals, st_adj, sym_pi_val, pairs, oz_val, oz_tbl, oz_con, pi_raw, pi_idx, pi_msk)
+        owner.__dict__['_structure_cache'] = (key, refs, built)
+    return built
 
 
 def union(*values):
@@ -306,13 +357,27 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     up, down = torch.zeros_like(source), torch.zeros_like(source)
     if not len(graph.parent):
         return source, up, down, None, None
-    parent, child, weights = graph.lane_edges()
-    weight = weights.detach().to(observed)
-    tiny = torch.finfo(weight.dtype).tiny
-    fan = weight.new_zeros(2 * N).index_add(0, child, weight).clamp_min(tiny)
-    row = weight.new_zeros(2 * N).index_add(0, parent, weight).clamp_min(tiny)
-    up_share = weight / fan.index_select(0, child)
-    down_share = weight / row.index_select(0, parent)
+    share_cached = None
+    if not torch.compiler.is_compiling():
+        share_cached = getattr(graph, '_flow_share_cache', None)
+        share_key = (N, observed.dtype, observed.device, id(graph.weight), getattr(graph.weight, '_version', None))
+        if share_cached is not None and share_cached[0] == share_key:
+            parent, child, up_share, down_share, fan, row = share_cached[2]
+        else:
+            share_cached = None
+    if share_cached is None:
+        parent, child, weights = graph.lane_edges()
+        weight = weights.detach().to(observed)
+        tiny = torch.finfo(weight.dtype).tiny
+        fan = weight.new_zeros(2 * N).index_add(0, child, weight).clamp_min(tiny)
+        row = weight.new_zeros(2 * N).index_add(0, parent, weight).clamp_min(tiny)
+        up_share = weight / fan.index_select(0, child)
+        down_share = weight / row.index_select(0, parent)
+        if not torch.compiler.is_compiling():
+            object.__setattr__(
+                graph, '_flow_share_cache',
+                (share_key, graph.weight, (parent, child, up_share, down_share, fan, row)),
+            )
     # After the longest path, each node already sees its final inputs.
     # Concept-only sources need no upward passes through parts or percepts.
     # An unbounded or externally supplied graph retains the full depth.

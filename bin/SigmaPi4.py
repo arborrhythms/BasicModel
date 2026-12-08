@@ -57,6 +57,12 @@ def _build_svd_cache(n_dim: int, matvec, live_mask_1d: torch.Tensor,
         return None
     eye = torch.eye(n_dim, device=device, dtype=dtype)
     mat = matvec(eye)
+    dev = torch.device(device)
+    if dev.type == 'mps' and mat.numel() * mat.element_size() > 32768:
+        U_cpu, s_cpu, Vh_cpu = torch.linalg.svd(mat.detach().to('cpu'), full_matrices=False)
+        cutoff = max(float(s_cpu[0]) * float(rcond), 2.0 ** -20) if s_cpu.numel() else (2.0 ** -20)
+        s_inv_cpu = torch.where(s_cpu > cutoff, 1.0 / s_cpu.clamp_min(2.0 ** -20), torch.zeros_like(s_cpu))
+        return (U_cpu.to(dev).detach(), s_inv_cpu.to(dev).detach(), Vh_cpu.to(dev).detach())
     U, s, Vh = torch.linalg.svd(mat, full_matrices=False)
     cutoff = max(float(s[0]) * float(rcond), 2.0 ** -20) if s.numel() else (2.0 ** -20)
     s_inv = torch.where(s > cutoff, 1.0 / s.clamp_min(2.0 ** -20), torch.zeros_like(s))
@@ -1203,15 +1209,23 @@ class SparsePi4(SparsePiLDU):
     def consolidate_svd(self, *, max_svd_rank: int = 512, rcond: float = 2.0 ** -12) -> bool:
         """Compute and cache compact exact SVD factors for occupied slots."""
         S = int(self._slots)
-        if S == 0 or int(self._n) == 0 or 2 * S > int(max_svd_rank):
+        n = int(self._n)
+        stamp = (self._topology, S, n, int(max_svd_rank), float(rcond),
+                 self.value.device, self.value.dtype, getattr(self.value, '_version', None))
+        if self.__dict__.get('_svd_consolidate_stamp') == stamp:
+            return self._svd_factors is not None
+        if S == 0 or n == 0 or 2 * S > int(max_svd_rank):
             self._svd_factors = None
+            self._svd_consolidate_stamp = stamp
             return False
         matvec, _, live_mask = self._ldu_operators(self.value.dtype, self.value.device, ndim=2)
         built = _build_svd_cache(2 * S, matvec, live_mask, max_svd_rank, rcond, self.value.device, self.value.dtype)
         if built is None:
             self._svd_factors = None
+            self._svd_consolidate_stamp = stamp
             return False
         self._svd_factors = (self._topology, S, *built)
+        self._svd_consolidate_stamp = stamp
         return True
 
     def back(self, y: torch.Tensor) -> torch.Tensor:
@@ -1435,11 +1449,19 @@ class SparseSigma4(SelectedSigma):
     @torch.no_grad()
     def consolidate_svd(self, *, max_svd_rank: int = 512, rcond: float = 2.0 ** -12) -> bool:
         """Compute and cache compact exact SVD factors for full and compact LDU paths."""
-        if not bool((self.table >= 0).any()):
+        nnz = self.nnz
+        device, dtype = self.value.device, self.value.dtype
+        neg_scale = getattr(self.negation, 'scale', None)
+        neg_ver = (getattr(neg_scale, '_version', None) if torch.is_tensor(neg_scale) else neg_scale)
+        stamp = (self._topology, nnz, int(max_svd_rank), float(rcond), device, dtype,
+                 getattr(self.value, '_version', None), neg_ver)
+        if self.__dict__.get('_svd_consolidate_stamp') == stamp:
+            return self._svd_compact is not None or self._svd_full is not None
+        if not nnz:
             self._svd_full = None
             self._svd_compact = None
+            self._svd_consolidate_stamp = stamp
             return False
-        device, dtype = self.value.device, self.value.dtype
         layout = self._compact_layout(device)
         n_slots = int(layout["active_slots"].shape[0])
         if 0 < n_slots <= int(max_svd_rank):
@@ -1454,6 +1476,7 @@ class SparseSigma4(SelectedSigma):
             self._svd_full = (self._topology, self.nOutput, *f_built) if f_built is not None else None
         else:
             self._svd_full = None
+        self._svd_consolidate_stamp = stamp
         return self._svd_compact is not None or self._svd_full is not None
 
     def back(self, a: torch.Tensor) -> torch.Tensor:
