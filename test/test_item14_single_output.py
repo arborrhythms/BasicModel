@@ -1,15 +1,10 @@
 """Item 1.4: the single output, and the echo lesson (plan §9.12, §9.15).
 
-Where no generate rule and no thought operator runs
-(``LanguageSpace.answers_once``), a sentence's answer is one output: the
-conceptual field as it stands at ``done`` reversed once through the percept
-pyramid (``Output.single_output``), with no generate walk and no ``output``
-thought. Where a generate rule runs, the answer is made by the walk. The
-answer's cost reaches the request of ``attend`` by gradient through the
-field the look returned. The echo lesson (``AgeChart.echo_lesson``) is run
-for a short while on a model whose running operators are ``attend`` and
-``done`` (``Assessment.begin_echo_lesson``), and its numbers are printed: a
-measurement, not a gate."""
+These cases distinguish a completed reading from a motor emission. A generate
+rule alone cannot authorize speech. A separate test follows answer loss
+through an explicit emission back to the attention request. The short echo
+lesson measures the outputs the student actually returns.
+"""
 import os
 import time
 
@@ -123,7 +118,7 @@ def test_a_with_only_attend_running_the_answer_is_one_output(tmp_path, monkeypat
         model.End()
 
 
-def test_b_with_a_generate_rule_running_the_answer_is_made_by_the_walk(tmp_path, monkeypatch, eager_reading):
+def test_a_generate_rule_alone_cannot_produce_a_spoken_answer(tmp_path, monkeypatch, eager_reading):
     from test_item17_echo import echo, echo_model, answer_text
     from test_item17_places import nominate
     model = echo_model(tmp_path, monkeypatch)
@@ -137,41 +132,24 @@ def test_b_with_a_generate_rule_running_the_answer_is_made_by_the_walk(tmp_path,
         with torch.no_grad():
             batch = echo(model, 0, 'Felix', train=False, optimizer=None)
         print('generate', seen['generate'], '| walks', seen['walks'], '| returned', repr(answer_text(batch.outputPred)))
-        assert not seen['single']
-        assert seen['generate'] >= 1
-        (construction,) = seen['constructions']
-        assert construction.trace[-1]['operation'] == 'reverse:order_zero'
-        # The answer's length is the words the walk said, of the words its
-        # answer holds room for.
-        (counts, words), = seen['generated']
-        length, capacity = construction.length
-        assert capacity == words > 0
-        assert torch.equal(length, counts.clamp_max(words))
+        assert seen['generate'] == 0 and seen['walks'] == 0
+        assert answer_text(batch.outputPred) == ''
     finally:
         model.End()
 
 
 def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading):
-    """On a training step of a sentence whose bank holds more occurrences
-    than a look returns (``attendedPercepts`` 8) and where looks are taken
-    and their units pushed (the pushes supplied,
-    ``reading_fixtures.push_where_offered``), the answer's cost has a
-    gradient on the weights of ``RequestRead`` that is not zero: the chunk
-    of each unit pushed holds the activity its look read, the request
-    carried down, and the single output reverses every slot STM holds
-    (``Looks.field_at_done``). Printed beside it: the gradient on
-    each weight, and on the two parts of the request itself (the concepts
-    asked, and the place asked)."""
+    """A supplied read, dequeue and act carry answer loss to the attention request."""
     import SentenceLooks
     import WholePaths
     from test_item17_echo import echo
     from test_item17_places import nominate
-    from reading_fixtures import push_where_offered
-    model = running(tmp_path, monkeypatch, 'attend enqueue', architecture={'attendedPercepts': 8})
+    from test_item14_tree_operators import supplied
+    model = running(tmp_path, monkeypatch, 'attend enqueue dequeue act done', architecture={'attendedPercepts': 8})
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix'])
-        push_where_offered(model, monkeypatch)
+        supplied(model, monkeypatch, ['dequeue', 'act'])
         seen = observe(model, monkeypatch)
         requests, attend = [], SentenceLooks.attend
 
