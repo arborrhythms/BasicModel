@@ -1261,6 +1261,8 @@ the thought test of identity is `isEqual`.
 
 ### Short-Term Memory on ConceptualSpace
 
+**STM is the current concept.** Its intension is a point in the same conceptual space as the concepts in the CS codebook. Its definition is dynamic. The operands currently held in STM and the operations already applied to them determine the idea in focus. As the expression develops, that point can move before the model has a name or a codebook entry for it. The STM entries and their links retain the constituents of this working definition.
+
 `ConceptualSpace.stm` (an instance of `ShortTermMemory`) is a per-batch
 stack of unquantized CS "ideas" — the working set the signal router
 dispatches grammar ops over. Capacity defaults to 8 (within Miller's 7±2 band);
@@ -3413,6 +3415,12 @@ field-only R + A close (`Examination.run`): the kept field writes one `LTM0`
 row, its key, with concepts of the field in the row's slots.
 
 ### Extend and the field of understanding
+
+**`extension(idea)`** reads the idea at its conceptual order and returns its parts and wholes as fields of node activations. Both projections start from the same reading and retain evidence for and against each node. This applies to the current concept in STM as well as to a point read from the codebook. The point-based implementation is `FieldProjection.extend(..., with_wholes=True)`.
+
+**`intension(extension)`** is the proposed reverse read. Given the parts and wholes fields and the conceptual order at which to read them, it returns a representative point in CS. A criterion for recovery is whether extending that point reproduces the supplied fields. Several points can meet this criterion. Recovering the particular point that gave rise to the fields is a separate question.
+
+There are different ways to choose the representative. The existing `FieldProjection.key` averages the codes of active nodes in one field at the requested order, weighting each by the stronger of its two evidence lanes. A midpoint between two originating STM ideas would instead follow from averaging those ideas with equal weight. Their relative frequency is extra information unless the field or a learned readout encodes it. The proposed triangulation would extend the field’s active nodes and read the code of the node most strongly supported by their combined activity. Whether this preserves the original extension remains an empirical question. [Field projection and centroid](../bin/FieldProjection.py)
 
 The idea of a sentence is the intension of its concept, the composed vector
 (`slots[row]`), and its field is the extension, the known concepts the idea

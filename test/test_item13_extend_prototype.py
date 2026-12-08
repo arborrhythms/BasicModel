@@ -361,6 +361,32 @@ def test_fresh_points_descend_the_real_hierarchy_with_separate_bindings(monkeypa
     assert points.grad[0, 0, 0] > 0 and not points.grad[0, 1].any()
 
 
+def test_parts_of_an_idea_include_both_sigma_members(monkeypatch):
+    from FieldProjection import extend, parts
+    from symbol_fixtures import only_stated, readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+
+    space = _cs(nS=64, order=2)
+    first, second, also_held, unrelated = [_mint_row(space, 0, cid) for cid in (9101, 9102, 9103, 9104)]
+    kind = _mint_row(space, 1, 9201)
+    readable(space, first, second, also_held, unrelated, kind)
+    for member, weight in ((first, 1.), (second, .5)):
+        weigh(space, space.add_concept_edge(kind, member), weight)
+    store = space._concept_allocator.layer(0)
+    store.symbol_table.admit(second, 9103, 1.)
+    only_stated(store, kind)
+
+    codes = torch.zeros(space.nVectors, 2)
+    codes[kind, 0] = 1.
+    monkeypatch.setattr(space.similarity_codebook, 'lookup_rows', lambda rows: codes[rows])
+    point = torch.tensor([1., 0.])
+    below, _ = extend(space, point, order=1, with_wholes=True)
+    for field in (below, parts(space, 9201)):
+        lit = field.concept_ids[field.evidence[:, 0, 0, 0] > 0]
+        assert set(lit.tolist()) == {9201, 9101, 9102, 9103}
+        assert not field.evidence[..., 1].any()
+
+
 def test_point_orders_in_a_batch_match_individual_extension(monkeypatch):
     from FieldProjection import extend
     from test_cs_sparse_weights import _cs, _mint_row

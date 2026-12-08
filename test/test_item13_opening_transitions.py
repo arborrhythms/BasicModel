@@ -67,3 +67,19 @@ def test_opening_read_uses_covered_symbol_and_preserves_concept_delay():
     torch.testing.assert_close(reading[cats], torch.tensor([[.16, .05], [.42, 0.]]))
     torch.testing.assert_close(reading[dogs], opening[dogs])
     torch.testing.assert_close(opening, original)
+
+
+def test_covered_symbols_can_hide_distinct_preceding_concept_states():
+    from test_item17_symbols import _small_space
+
+    space, store, ids, seats = _small_space()
+    _, cats, dogs, _, _ = seats
+    store.symbol_table.admit(cats, ids[2], 1.)
+    store.symbol_table.admit(dogs, ids[1], 1.)
+    first = torch.zeros(space.nVectors, 1, 2)
+    first[cats, 0], first[dogs, 0] = torch.tensor([.25, .75]), torch.tensor([.5, .5])
+    second = first.clone()
+    second[cats], second[dogs] = first[dogs], first[cats]
+    assert not torch.equal(first, second)
+    torch.testing.assert_close(opening_symbol_reading(space, first),
+                               opening_symbol_reading(space, second), rtol=0, atol=0)

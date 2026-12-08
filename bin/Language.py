@@ -4473,6 +4473,10 @@ class WitnessFieldLayer(GrammarLayer):
     compose = forward
 
 
+class InternalIdentityLayer(WitnessFieldLayer):
+    rule_name = 'internaIdentity'
+
+
 class OverlapLayer(WitnessFieldLayer):
     rule_name = 'overlap'
 
@@ -4839,6 +4843,7 @@ GRAMMAR_LAYER_CLASSES = {
     'whole':        WholeLayer,
     'overlap': OverlapLayer, 'underlap': UnderlapLayer,
     'complement': ComplementLayer, 'connected': ConnectedLayer,
+    'internaIdentity': InternalIdentityLayer,
     'assertPart':   AssertPartLayer,
     'ask':          AskLayer,
     'generic':      GenericLayer,

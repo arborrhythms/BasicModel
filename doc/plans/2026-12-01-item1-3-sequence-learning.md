@@ -38,14 +38,17 @@ transition. An existing recurrent row could learn this distinction. Counting
 newly promoted rows alone would miss it.
 
 Test P–B–A–C and Q–B–A–D with the same percepts for B and A on both paths.
-Measure the order-one field at B after P and after Q. If those fields differ,
+Measure the order-one field after a focussed cognitive round at B following P and following Q. The opening read of B itself is fixed by its percepts. If those fields differ,
 exchange their delayed order-one activations on entry to A, keeping A and the
 remaining inputs fixed. A corresponding exchange of the predicted exits would
 show that the learned state carries the relevant history. This experiment leaves
 the network free to learn a distributed unit. The
 [order-one exchange test](../../test/test_item13_sequence_exchange.py) checks both
 the intact exit preferences and their reversal. It is a strict expected failure
-for that behavioral criterion.
+for that behavioral criterion. It currently exchanges the opening buffer. Once opening
+attention is independent of delay, identical B observations can give identical opening
+buffers even when recurrent thought distinguishes the histories. The experiment must
+capture and exchange the post-cognition field to test that distinction.
 
 Cross-sentence reference poses a separate requirement. After “A lamp fell,”
 the model must retain enough context to resolve “It broke” to that particular

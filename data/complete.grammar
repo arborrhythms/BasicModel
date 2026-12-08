@@ -221,6 +221,7 @@
       <rule stm="field">underlap_argout1 = underlap.forward(underlap_argin1, underlap_argin2)</rule>
       <rule stm="field">complement_argout1 = complement.forward(complement_argin1, complement_argin2)</rule>
       <rule stm="field">connected_argout1 = connected.forward(connected_argin1, connected_argin2)</rule>
+      <rule stm="field">internaIdentity_argout1 = internaIdentity.forward(internaIdentity_argin1, internaIdentity_argin2)</rule>
     </compose>
 
     <!-- Explicit boundary allow-list. Structural declarations alone never

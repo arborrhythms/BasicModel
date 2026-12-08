@@ -90,7 +90,7 @@ def inventory(owner):
                   if owner.concept_id_at_row(row) is not None)
 
 
-def close(owner, rows, evidence, percepts=None, *, geometric=False):
+def close(owner, rows, evidence, percepts=None, *, geometric=False, present_only=False):
     """Read each definition once in dependency order. A signed entry
     routes its source lanes onto the concept's for and against piles.
     A basic percept contributes presence on its for lane alone."""
@@ -118,7 +118,7 @@ def close(owner, rows, evidence, percepts=None, *, geometric=False):
                       adjustments.detach().index_select(0, indices).ne(0)).tolist()
         for (row, column, index), enabled in zip(entries, active, strict=True):
             if enabled and behind is not None and behind(column) is not None:
-                if not geometric:
+                if not geometric and not present_only:
                     delayed[row].append((behind(column), index))
             elif enabled:
                 sources = None if store.thing_of_column(column) is None else store.column_rows(column)
@@ -239,6 +239,11 @@ def at_order(owner, point, *, order):
     return _project(owner, point, order, None, None, lower=False, upper=False)
 
 
+def project_parts(owner, field, addresses):
+    """Follow all eligible Σ entries and their Π members from the seeded nodes."""
+    return owner.cs_reverse_presence(field, observed=torch.ones_like(field), inventory_rows=addresses)
+
+
 def parts(owner, point, *, order=0, where=None, when=None):
     """Illuminate constituents through the native reverse hierarchy."""
     return _project(owner, point, order, where, when, lower=True, upper=False)
@@ -308,7 +313,7 @@ def _project(owner, point, order, where, when, *, lower, upper):
         below = direct
         if rows and bool((requested > 0).any()):
             addresses = requested.new_tensor(rows)
-            descended = owner.cs_reverse_presence(direct, inventory_rows=addresses)
+            descended = project_parts(owner, direct, addresses)
             below = torch.where((requested > 0)[None, ..., None], descended, direct)
     if upper:
         above = close(owner, rows, direct)

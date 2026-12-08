@@ -1043,27 +1043,38 @@ Standing rules:
      pass-through symbol seats. Its temporal edges use the entering state for the whole pump.
      The [two-pump test](test/test_item14_tree_operators.py) fixes the sensory buffer, varies
      the symbol activation and checks the delayed response and the unselected stream.
-   - [ ] **Complete the open look.** Remove remaining delay reads from percept encoding,
-     concept selection/composition and perceptual reconstruction on the opening path.
-     Hold weights, input and request fixed, vary the delay and compare selected occurrences,
-     both evidence lanes and reconstructed percepts end to end. Preserve the delay for thought.
+   - [x] **Complete the open look.** The sentence and numeric opening readers use
+     current evidence for percept encoding, concept selection, composition and reconstruction.
+     With the input fixed, the [sentence test](test/test_open_look.py) and
+     [numeric test](test/test_item14_unit_delay.py) vary each delayed lane and check
+     occurrence locations, concept seats, both evidence lanes and decoded percepts.
    - [ ] **Reconcile the state carried between rounds.** Audit the remaining concept-coordinate
      delay buffers against the percept-and-symbol contract. Check reconstruction for both
      principal pass-throughs and symbols covering multiple concepts; verify sequence recall
-     and checkpoint restoration after any change to storage.
-   - [ ] **Teach verbs online in both directions.** Use the single adjacent observed pair,
-     scoring the forward map against the later operand and its tied inverse against the
-     earlier operand. Test both with held-out transitions. No missing-middle task is required.
+     and checkpoint restoration after any change to storage. The [two-symbol regression](test/test_item13_opening_transitions.py)
+     demonstrates that reciprocal covers can map distinct entering concept states to the
+     same products. The current checkpoint preserves both concept operands.
+   - [ ] **Teach verbs online in both directions through the complete grammar.** The online verb teacher
+     averages the forward and tied-inverse losses on the observed operands. The
+     [held-out transition test](test/test_verb_learning.py) checks both predictions on a
+     second operand after training on a single pair. This teacher is reached through a
+     grammar declaring `change`. The complete grammar currently uses the plain expectation
+     MLP and still needs a verb-conditioned tied action on its normal path.
    - [ ] **Integrate semantic rehearsal with item 1.35’s consolidation pass.** During sleep
      (offline on CPU), train verbs on explicit recorded material. Verify that encoding trust
      survives the LTM write, repeated replay adds no trust, and an inferred endpoint cannot
-     supply an observed target. Exercise a sleep run spanning several sentence boundaries.
+     supply an observed target. The [CPU sequence replay test](test/test_item13_sequence_learning.py)
+     caps each extension lane at the row’s encoding trust, ignores an endpoint with no
+     recorded target and checks that repeated replay preserves trust. It exercises the
+     predictor. The offline verb lesson and its multi-sentence sleep entry point remain open.
    - [ ] **Finish STM operator composition.** Test arbitrary nested preorder beyond the
      covered lamp and field reductions, including a reduced NP without its STM operand
      address, independently learned transitive syntax, and bindings of a composed point
-     whose extension reaches several concepts.
-   - [ ] **Complete the operator definitions with Alec.** Resolve the cut criteria for
-     `boundary` and `uniform` and the four identity placeholders in ModelLoop. Cognitive
+     whose extension reaches several concepts. The [fresh-point descent](test/test_item13_extend_prototype.py)
+     already checks two constituents, two occurrence locations and separate gradients.
+     Applying that point as an operand in the normal STM traversal remains open.
+   - [ ] **Implement and test the identity operations.** ModelLoop cites the four definitions
+     in *The Whole Part* and the original perceptual analyzer cut criteria. Cognitive
      requests to PS for finer analysis or larger chunks are a future experiment.
    - [ ] **Verify ordinary parthood answers.** The [three-way comparison](test/test_item14_parthood_imagine.py)
      with `imagine` withheld, present from the start, or introduced later uses a trained test
@@ -1083,7 +1094,7 @@ Standing rules:
    `conceptualize` and `visualize`. The latter two use only the basic-level Sigma.
    A kept `is-a` queues one M1 across Pi and a kept `has-a` queues one across Sigma.
    The active evidence operations retain the grammar spellings `not` and `non`.
-   The four identity names in Future Work still require definitions.
+   Internal identity now compares the projected parts in the complete grammar. External, isomorphic and referential identity remain open, in that order.
    Also owed here: the parthood tests with and without `imagine` (Alec, 2026-12-07: "the model
    should be able to learn parthood without a boolean by having that projection at input. But
    again, test even without it"): the same held-out part questions, answered true or false,

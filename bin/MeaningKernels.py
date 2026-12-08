@@ -372,12 +372,12 @@ class MeaningAction(nn.Module):
         return exact_initial(value, result, (w == 0).all(-1, keepdim=True))
 
     def teacher(self, before, observed, verb, **basis):
-        from Layers import cube_chart
+        """Score both directions of one observed transition with the same verb weights."""
+        from MemoryState import distance
         before, observed, verb = before.detach(), observed.detach(), verb.detach()
-        predicted = self(before, verb, **basis)
-        defined = before.ne(0) & observed.ne(0)
-        error = torch.where(defined, (cube_chart(predicted)-cube_chart(observed)).square(), 0.)
-        return error.sum(-1) / defined.sum(-1).clamp_min(1)
+        forward = distance(self(before, verb, **basis), observed, before)
+        backward = distance(self(observed, verb, inverse=True, **basis), before, observed)
+        return (forward + backward) * .5
 
 
 class HouseholderTemporalVerb(nn.Module):

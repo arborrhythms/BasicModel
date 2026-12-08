@@ -166,7 +166,7 @@ def _identified_pixels(model, field, place, levels):
     The transpose gives graded support for possibly overlapping percepts.
     An intensity is a codebook value: its magnitude is independent of the
     strength of its recognition. Compare hypotheses through the same pixel
-    and order-zero readers, including the preceding tick.
+    and order-zero readers used for the current observation.
     """
     from ConceptSpread import prepare_prime
     from SentenceField import inventory, primed
@@ -198,15 +198,7 @@ def _identified_pixels(model, field, place, levels):
     reference = torch.zeros_like(target)
     recognized_level = target.new_zeros(B, E)
     unique = torch.zeros_like(best, dtype=torch.bool)
-    # The primed opening includes the preceding text as well as the scene.
-    # Carry its delayed percepts into each hypothesis, even though the
-    # current pixel contributes nothing to a text row.
-    previous = owner._delay_state('percept') if owner.percept_delay else None
-    extra = []
-    if previous is not None and previous[1].shape[1] == B:
-        live = previous[1].ne(0).any((1, 2)).nonzero().flatten().tolist()
-        extra = sorted(set(live).difference(rows))
-    inputs_now = [*rows, *extra]
+    previous = target.new_zeros(owner.nVectors, B, 2) if owner.percept_delay else None
     projection = prepare_prime(owner, target.device) if field.primed is not None else None
     for level in levels.unique():
         with torch.no_grad():
@@ -215,17 +207,12 @@ def _identified_pixels(model, field, place, levels):
                                     observed=torch.ones(shape, device=place.device, dtype=torch.bool))
             bank = replace(bank, rows=tuple(rows), codes=codes)
             values = basic.read_values(bank)[:, :, 0].reshape(len(rows), B, E, 2)
-            if extra:
-                values = F.pad(values, (0, 0, 0, 0, 0, 0, 0, len(extra)))
-            inputs = inputs_now
-            if owner.percept_delay:
-                values, inputs = owner.delayed_percepts(values, inputs, publish=False, keep=False)
-            expected = owner.order_zero_field(values, inputs, seats)
+            expected = owner.order_zero_field(values, rows, seats)
             expected = expected * valid[..., None, None]
             if projection is not None:
                 caps = owner._field_caps()
                 if sum(caps) == expected.shape[0]:
-                    expected, _, _ = owner._compose_at_rows(expected[:caps[0]], caps, inventory_rows, packed=True)
+                    expected, _, _ = owner._compose_at_rows(expected[:caps[0]], caps, inventory_rows, packed=True, previous=previous)
                 hypothesis = replace(field, evidence=expected, where=where, primed=None)
                 expected = primed(owner, hypothesis, prepared_prime=projection).evidence
             distance = ((expected - target.detach()).square() * valid[..., None, None]).sum((0, 3))
@@ -267,9 +254,8 @@ def _given_back(model, field):
     rows = [row for row in range(len(basic.index)) if basic.occurrences[row] is not None and basic.is_value(row)]
     things = list(basic.things)
     concepts = seated_concepts(owner, field)
-    degree = clamp_activation(reverse(owner, concepts, rows + things, charted=True), 0., 1.)
-    # A reading with no concept evidence gives back no percept, including
-    # where a delayed input contributed to the preceding forward pass.
+    degree = clamp_activation(reverse(owner, concepts, rows + things, charted=True, present_only=True), 0., 1.)
+    # A reading with no concept evidence gives back no percept.
     degree = degree * found.ne(0).any(dim=(0, 3))
     if things:
         # A thing concept also responds weakly at isolated pixel readings.

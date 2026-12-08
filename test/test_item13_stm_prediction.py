@@ -192,3 +192,41 @@ def test_noun_opening_after_clearing_stm_distinguishes_potential_from_evidence()
     torch.testing.assert_close(read.observed[0, 0], lanes[0])
     field.everything()
     torch.testing.assert_close(field.read().gains(keys[None]), torch.ones(1, 4))
+
+
+def test_internal_identity_compares_all_represented_parts_in_both_directions():
+    from Extension import ConceptSet, Context
+    from Language import GRAMMAR_LAYER_CLASSES
+    from symbol_fixtures import readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+
+    owner = _cs(nS=64, order=2)
+    atoms = [_mint_row(owner, 0, cid) for cid in (101, 102)]
+    kinds = [_mint_row(owner, 1, cid) for cid in (201, 202, 203)]
+    readable(owner, *atoms, *kinds)
+    for kind, weights in zip(kinds, ((1., 1.), (1., 1.), (1., 0.)), strict=True):
+        for atom, weight in zip(atoms, weights, strict=True):
+            weigh(owner, owner.add_concept_edge(kind, atom), weight)
+
+    op = GRAMMAR_LAYER_CLASSES['internaIdentity']()
+    context = Context(owner=owner)
+    def leaf(cid, lanes=(1., 0.)):
+        return ConceptSet(torch.tensor([cid]), torch.tensor([lanes]))
+    def compare(left, right):
+        return op.compose_extend(left, right, context=context)
+
+    left, twin, subset = map(leaf, (201, 202, 203))
+    identical = compare(left, twin)
+    torch.testing.assert_close(identical.ids, torch.tensor([201, 202]))
+    torch.testing.assert_close(identical.values, torch.tensor([[1., 0.], [1., 0.]]))
+    partial = compare(left, subset)
+    assert (partial.values[:, 1] > 0).all() and (partial.values[:, 0] < 1).all()
+    torch.testing.assert_close(partial.values, compare(subset, left).values)
+    torch.testing.assert_close(compare(leaf(101), leaf(102)).values,
+                               torch.tensor([[0., 1.], [0., 1.]]))
+    torch.testing.assert_close(compare(leaf(101), leaf(101, (1., 1.))).values,
+                               torch.tensor([[0., 1.]]))
+    assert not compare(left, twin.withheld()).values.any()
+    assert op.compose_extend(left, twin).missing
+    first, second = op.generate_extend(identical, left, twin, context=context)
+    assert first is left and second is twin
