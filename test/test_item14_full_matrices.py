@@ -17,16 +17,22 @@ _PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VALUES = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1)
 
 
-def xor_model(tmp_path, full):
+def xor_model(tmp_path, full, layers=None):
     """MM_xor with the setting as given, its inputs presented as often as
-    nominates their rows, with no step of learning."""
+    nominates their rows, with no step of learning. ``layers``, where
+    given, is its ``conceptLayers``: since ee3cee7bc9 one layer constructs
+    order zero alone, so a concept of order one needs two."""
     from recon_bench import _build_model
     with open(os.path.join(_PROJECT, 'data', 'MM_xor.xml'), encoding='utf-8') as handle:
         text = handle.read()
     assert '<basicFullMatrices>true</basicFullMatrices>' in text
-    path = tmp_path / f'xor_{int(full)}.xml'
-    path.write_text(text.replace('<basicFullMatrices>true</basicFullMatrices>',
-                                 f'<basicFullMatrices>{str(bool(full)).lower()}</basicFullMatrices>'))
+    text = text.replace('<basicFullMatrices>true</basicFullMatrices>',
+                        f'<basicFullMatrices>{str(bool(full)).lower()}</basicFullMatrices>')
+    if layers is not None:
+        assert '<conceptLayers>1</conceptLayers>' in text
+        text = text.replace('<conceptLayers>1</conceptLayers>', f'<conceptLayers>{int(layers)}</conceptLayers>')
+    path = tmp_path / f'xor_{int(full)}_{layers}.xml'
+    path.write_text(text)
     model, *_ = _build_model(str(path))
     owner = model._concept_owner()
     model.train()
@@ -140,7 +146,7 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
     hand. A concept of order zero is never both: it is one signed value."""
     from Salience import both_of
     from symbol_fixtures import centre_only, only_stated, write_entry
-    model = xor_model(tmp_path, True)
+    model = xor_model(tmp_path, True, layers=2)
     owner = model._concept_owner()
     with torch.no_grad():
         row, members = _xor_concept(model, VALUES)

@@ -106,9 +106,10 @@ def test_g1_the_width():
                 assert "whereAxes" not in fh.read(), path
     before = _before()
     configs = sorted(os.path.basename(p) for p in glob.glob(os.path.join(_DATA, "*.xml")))
-    # The education curriculum's configuration came after item 1.6
-    # (671f3c4895); every other was there before, and is compared with it.
-    added = ("MM_education.xml",)
+    # The education curriculum's configuration (671f3c4895) and the four
+    # personality models (ee3cee7bc9) came after item 1.6; every other was
+    # there before, and is compared with it.
+    added = ("MM_education.xml", "Animus.xml", "Basho.xml", "Basic.xml", "Erasmus.xml")
     assert set(added) <= set(configs)
     assert sorted(before["declared"]) == sorted(set(configs) - set(added))
     grown = 0
@@ -150,19 +151,22 @@ def test_g1_built_widths_are_as_before(name):
     # range, so every other is where it was.
     stm = model.conceptualSpace.stm
     expected = {k: list(v) for k, v in built["ranges"].items()}
-    expected["conceptual"][1] += stm.nodes - stm.capacity
-    # cb2fbcbf52 appends the internal stores after every existing range
-    # (WhereRegistry: concepts, symbols, MTM, LTM), so each range before
-    # them keeps its addresses; their counts are the model's own.
+    conceptual = expected.pop("conceptual")
+    conceptual[1] += stm.nodes - stm.capacity
+    # c7eea0514e leaves the former conceptual interval and the concept rows
+    # unassigned (their addresses have no place) and keeps the symbols where
+    # cb2fbcbf52 put them, after the concept rows; MTM and LTM hold no
+    # addresses, but the encoding's periods still count them.
     owner = model._concept_owner()
     durable = model.symbolSpace.ltm_store
-    start = max(end for _, end in expected.values())
-    for store, count in (('concepts', owner.nVectors), ('symbols', owner.nVectors),
-                         ('mtm', owner.mtm.capacity),
-                         ('ltm', durable.capacity if durable is not None else 0)):
-        expected[store] = [start, start + count]
-        start += count
-    assert {k: list(v) for k, v in model.where_registry.slices.items()} == expected
+    start = conceptual[1] + owner.nVectors
+    expected["symbols"] = [start, start + owner.nVectors]
+    registry = model.where_registry
+    assert {k: list(v) for k, v in registry.slices.items()} == expected
+    gap = torch.arange(conceptual[0], start)
+    assert bool((registry.place(gap) == -1).all())
+    assert registry.encoding.capacity == registry.capacity + owner.mtm.capacity + (
+        durable.capacity if durable is not None else 0)
     model.End()
 
 
@@ -175,8 +179,13 @@ def test_g2_each_address_has_the_code_of_its_place(xor_model):
     registry = xor_model.where_registry
     addresses = torch.arange(registry.capacity)
     grid = registry.grid.detach().cpu()
-    torch.testing.assert_close(grid, registry.encoding.encode_place(registry.place(addresses)).float().cpu(),
+    # An address in an interval c7eea0514e left unassigned has no place,
+    # and its row is zero.
+    place = registry.place(addresses)
+    placed = (place >= 0).all(-1)
+    torch.testing.assert_close(grid[placed], registry.encoding.encode_place(place[placed]).float().cpu(),
                                rtol=0, atol=0)
+    assert bool((grid[~placed] == 0).all())
     lo, hi = registry.slices["text"]
     old = _one_axis(registry.capacity)
     zero = registry.encoding.encode(torch.tensor(0)).float().cpu()
@@ -201,9 +210,12 @@ def _round_trip(registry, addresses):
 def test_g3_there_and_back(xor_model):
     from WhereRegistry import WhereRegistry
     registry = xor_model.where_registry
-    _round_trip(registry, torch.arange(registry.capacity))
-    assert (registry.decode(registry.grid.detach()) == torch.arange(registry.capacity,
-                                                                     device=registry.grid.device)).all()
+    # Every assigned address; the intervals c7eea0514e left unassigned
+    # have no place to go to.
+    addresses = torch.cat([torch.arange(lo, hi) for lo, hi in registry.slices.values()])
+    _round_trip(registry, addresses)
+    assert (registry.decode(registry.grid.detach()[addresses.to(registry.grid.device)])
+            == addresses.to(registry.grid.device)).all()
     image = WhereRegistry((("text", 4096), ("numeric", (28, 28)), ("scalar", 1),
                            ("parts", 8), ("wholes", 64), ("conceptual", 8)))
     _round_trip(image, torch.arange(image.capacity))
@@ -278,7 +290,8 @@ def test_g6_the_body_text_subjectivity_and_intensities(xor_model):
     place = registry.place(torch.arange(lo, hi))
     assert (place[:, 0] == torch.arange(lo, hi, device=place.device) - lo + TEXT_ORIGIN[0]).all()
     assert (place[:, 1:] == 0).all() and int(place[:, 0].min()) >= 1
-    for name in ("parts", "wholes", "conceptual"):
+    # c7eea0514e removed the conceptual range; the symbols are the model's own.
+    for name in ("parts", "wholes", "symbols"):
         a, b = registry.slices[name]
         own = registry.place(torch.arange(a, b))
         assert (own[:, :2] == 0).all() and bool((own[:, 2] >= 1).all()), name
