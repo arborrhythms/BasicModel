@@ -2350,15 +2350,14 @@ with no symbols never runs it over the orders. It also runs at the end of the
 read, before comprehension takes its leaves' objects, so that an object a
 sentence's words primed is preferred.
 
-**The look cycle.** With the unit delay the conceptual field has one update
-at each look, and the opening is look zero (`RequestRead.prime`). In order:
+**The look cycle.** Look zero forms its trace from present evidence alone.
+The following delayed cycle applies to subsequent focussed looks (`RequestRead.prime`). In order:
 the trace kept at the look before is reduced by `primingDecay`; the look's
 observed field rises through the structure (the fan up), and each concept's
 new activation is met by expectation (`Expectation.gain_field`, with the
 delayed set as what was expected), so what was expected is damped and what
 is new keeps its weight; the result descends (the share down) masked by
-`attend`'s own prediction for the look, with no mask at the opening, where
-attention is fully open; and what is left is kept as the trace for the next
+the request for that focussed look. What is left is kept as the trace for the next
 look. Priming is this trace, and its spread is the rise and descent of the
 cycle, not a step of its own. Beside the trace the field as it was observed
 is kept unchanged; it is what the layers' delayed inputs read, so that a
@@ -2627,6 +2626,27 @@ activation). The declaration is checked when the grammar loads
 so meaning cannot be written through a percept-only effect.
 
 ## Expectation and surprise through the architecture
+
+### Why open attention excludes predictive processing
+
+A forecast can influence which question the model asks. Once the opening
+request is fixed, the answer must come from the present observation. The
+opening `attend()` selects percepts by the request’s `.where` and `.when`.
+Only current evidence (`z⁰`) propagates through the learned weights on the
+for and against lanes. `reverse()` reconstructs percepts from the concepts
+supported by that look. For a missing-content lesson, withhold the target
+before propagation and use it only to score the reconstruction.
+
+This is a constraint on the whole opening path. Hold weights, request and
+input fixed and vary only the unit-delay state (`z⁻¹`). The selected
+occurrences, gain, both evidence lanes and reconstructed percepts must stay
+identical. Setting the gain to zero alone would still allow delayed activity
+to change which concepts enter the reconstruction. [Opening contract and tests](ModelLoop.md#one-open-attention-round)
+
+After the opening, the model can use the delay in a focussed thought and
+learn a verb in both directions from adjacent observed states. Sleep
+rehearses explicitly recorded content up to its encoding trust. Neither a
+forecast nor repeated rehearsal supplies a new observation. [Online learning and sleep](ModelLoop.md#online-verb-learning-and-sleep) · [Philosophical rationale](Philosophy.md#beginners-mind)
 
 The loss paths are in [GradientFlow](GradientFlow.md).
 
