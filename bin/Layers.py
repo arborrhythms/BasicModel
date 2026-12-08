@@ -7160,7 +7160,8 @@ class SelectedSigma(Layer):
                                                    torch.where(twin, self.TWIN, self.NONE))))
         kind = torch.where(live, kind, self.NONE)
         place_kind = kind.reshape(-1)
-        # Whether any place is a TWIN, kept on the host for the reads.
+        # Whether any place is a TWIN or held slot, kept on the host for fullgraph reads/reverse.
+        self._any_held = bool(mine.any())
         self._twins = bool((kind == self.TWIN).any())
         place_source = torch.where(kind == self.NONE, 0, source).reshape(-1)
         place_target = torch.where(kind == self.NONE, 0, target).reshape(-1)
@@ -8823,7 +8824,7 @@ class SelectedSigma(Layer):
         [Q])``: inputs whose values are given, each once (order zero's
         inputs one step back): what they add on the way up is taken out of
         each sum before the solves, and they are not reconstructed."""
-        if not self.floating and not bool((self.held >= 0).any()):
+        if not self.floating and not self._any_held:
             return self.back_presence(a[..., None], inputs, known, measured=True)
         device = a.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
