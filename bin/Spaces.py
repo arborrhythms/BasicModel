@@ -12732,7 +12732,7 @@ class ConceptualSpace(Space):
         self._order_limit = (max(1, int(TheXMLConfig.get(
             'architecture.conceptLayers'))-1)
             if order_limit is None else int(order_limit))
-        self._zero_order_only = TheXMLConfig.personality() == 'animus'
+        self._zero_order_only = int(TheXMLConfig.get('architecture.conceptLayers')) == 1
         if self._zero_order_only:
             self._order_limit = 0
             order_reservations = (sum(order_reservations),)

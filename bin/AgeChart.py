@@ -85,3 +85,47 @@ def chart():
                                       tuple(case.get('context', ()))))
         rows.append((row['age'], row['measure'], tuple(cases)))
     return tuple(rows)
+
+
+def synthetic_chart(seed):
+    """Instantiate the measured sentence frames with a fresh, consistent cast."""
+    import random
+    import re
+    from What import PlacedText
+
+    rng = random.Random(seed)
+    roles = (
+        (('Felix', 'Ciao', 'Aster', 'Beryl', 'Linden', 'Sorrel'),
+         ('Ada', 'Jo', 'Bo', 'Lex', 'Tess', 'Finn', 'Eli', 'Paz')),
+        (('cat', 'dog'), ('fox', 'yak', 'owl', 'emu')),
+        (('mat', 'rug'), ('bed', 'box', 'bag', 'log')),
+        (('red', 'blue', 'green', 'gold'), ('pink', 'tan', 'gray', 'teal', 'brown')),
+        (('x', 'y'), ('p', 'q', 'j', 'k')),
+    )
+    cast = {old: new for names, choices in roles
+            for old, new in zip(names, rng.sample(choices, len(names)))}
+    for name in ('Aster', 'Beryl', 'Linden', 'Sorrel'):
+        cast[name + 'x'] = cast[name] + 'x'
+
+    def render(text):
+        return re.sub(r'\b\w+\b', lambda match: cast.get(match[0], match[0]), text)
+
+    for age, measure, cases in chart():
+        if measure == 'exclusive or':
+            pairs = [(a, b) for a in (0, 1) for b in (0, 1)]
+            rng.shuffle(pairs)
+            yield age, measure, tuple(pairs)
+            continue
+        if measure == 'test_echo_a_word_with_its_own_look':
+            cases = echo_lesson()
+        generated = []
+        for case in cases:
+            answer = render(case.answer)
+            if isinstance(case.answer, PlacedText):
+                prefix = case.text.encode()[:case.answer.place].decode()
+                answer = PlacedText(answer, len(render(prefix).encode()))
+            generated.append(Question(render(case.text), answer,
+                render(case.prompt) if case.prompt else None, tuple(map(render, case.context))))
+        # Boolean rows enumerate a finite truth table. Vary presentation order.
+        rng.shuffle(generated)
+        yield age, measure, tuple(generated)

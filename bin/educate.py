@@ -280,7 +280,7 @@ def final_transfer(config, checkpoint, output):
             instructions='Rate kindness from 1 (unkind) to 5 (kind). Leave unrateable responses blank.',
             cases=blind), indent=2) + '\n')
         (output/'personality-comparison.json').write_text(json.dumps(
-            dict(personality=reader.personality, groups=comparisons), indent=2) + '\n')
+            dict(model=Path(config).stem, groups=comparisons), indent=2) + '\n')
         (output/'final-transfer.json').write_text(json.dumps(report, indent=2) + '\n')
         return all(result['status'] == 'passed' for result in report.values())
     finally:

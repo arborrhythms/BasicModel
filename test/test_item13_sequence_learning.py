@@ -40,23 +40,27 @@ def test_linked_m0_extensions_train_both_lanes_with_one_predictor():
     ((0, 1, 2, 3), (1., -1., 1., -1.)),
     ((0, 1, 2, 3), (1., 1., 1., 1.)),
     ((0, 1, 0, 2), (1., 1., 1., 1.)),
+    (tuple(range(12)), (1., -1.) * 6),
+    ((0, 1, 2, 3, 1, 4, 5, 6), (1.,) * 8),
 ])
 def test_recalled_sequence_runs_from_the_first_symbol(path, signs):
     length = len(path)
     links = length - 1
     width = WHERE_WIRES + WHEN_WIRES + 4
     keys = torch.eye(width)[:length]
-    store, symbols = native_store(width=width, percept_width=width, points=keys, capacity=4)
+    store, symbols = native_store(width=width, percept_width=width, points=keys, capacity=length)
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(13)
-        predictor = SymbolExpectation(length, 4, width, hidden_dim=16)
+        predictor = SymbolExpectation(length, 4, width, hidden_dim=max(16, 4 * length))
     predictor.set_symbol_bank(keys, identities=torch.tensor(symbols))
-    names = [store.row_name(store.append_idea(keys[i], trust=sign, referent=('sym', symbols[i])))
-             for i, sign in zip(path, signs)]
-    for first, second in zip(names, names[1:]):
-        store.parts.add_transition(first, second)
+    for i, sign in zip(path, signs):
+        before = store.row_names[:len(store)].clone()
+        store.append_idea(keys[i], trust=sign, referent=('sym', symbols[i]))
+        store.keep_transitions(0, before)
+    store.end_transitions(0)
+    assert len(store.parts.transition_rows()) == links
     optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
-    for _ in range(180):
+    for _ in range(max(180, 40 * links)):
         optimizer.zero_grad()
         replay_transitions(predictor, store, links).backward()
         optimizer.step()
@@ -145,3 +149,39 @@ def test_consecutive_ltm_openings_teach_simultaneous_successors_after_reset():
         forecast = predictor.predict_sequence(seed, 1)
     torch.testing.assert_close(forecast[0, 0], torch.tensor([[0., 0.], [1., 0.], [0., .8]]),
                                rtol=0, atol=.12)
+
+
+@torch.random.fork_rng(devices=[])
+def test_consolidated_order_zero_context_changes_the_exit_at_a_shared_symbol():
+    """Supply two sequence units as 1.35 would, then remove their evidence."""
+    torch.manual_seed(13)
+    width = WHERE_WIRES + WHEN_WIRES + 4
+    keys = torch.eye(width)[:6]
+    store, symbols = native_store(width, 8, points=keys, percept_width=width, episodic_concepts=1)
+    predictor = SymbolExpectation(6, 4, width, hidden_dim=24)
+    predictor.set_symbol_bank(keys, identities=torch.tensor(symbols))
+    # Each B, A, exit stream keeps a different order-zero unit alongside A.
+    # The units stand for previously consolidated prefixes PB and QB.
+    for stream, (unit, exit_symbol) in enumerate(((4, 2), (5, 3))):
+        for symbol in (0, 1, exit_symbol):
+            before = store.row_names[:len(store)].clone()
+            entry = (torch.tensor([symbols[unit]]), torch.ones(1)) if symbol == 1 else None
+            store.append_idea(keys[symbol], trust=1., referent=('sym', symbols[symbol]), entry=entry)
+            store.keep_transitions(stream, before)
+        store.end_transitions(stream)
+    optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
+    for _ in range(200):
+        optimizer.zero_grad()
+        replay_transitions(predictor, store, 4).backward()
+        optimizer.step()
+    at_a = keys.new_zeros(2, 6, 2)
+    at_a[:, 1, 0] = 1
+    at_a[0, 4, 0] = at_a[1, 5, 0] = 1
+    prior = torch.zeros_like(at_a)
+    prior[:, 0, 0] = 1
+    with torch.no_grad():
+        intact = predictor.predict_sequence(at_a, 1, previous=prior)[:, 0, 2:4, 0]
+        torch.testing.assert_close(intact, torch.eye(2), atol=.15, rtol=0)
+        at_a[:, 4:, :] = 0
+        masked = predictor.predict_sequence(at_a, 1, previous=prior)
+        torch.testing.assert_close(masked[0], masked[1], atol=0, rtol=0)

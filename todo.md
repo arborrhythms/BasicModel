@@ -751,7 +751,7 @@ Standing rules:
      keep moving after a division (built in `MemberCut`).
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
-     to each hypothesis"). Implemented through `architecture.personality`. Each is a setting of the Not, of the orders, or of
+     to each hypothesis"). Selected through the named education model XML files. Each is a setting of the Not, of the orders, or of
      the grammar, which this item's operators work on. Erasmus uses For and Against exchanged on a contrary read and the two sums
      retained independently at every order, alongside Basic with For minus Against; Animus as order zero alone;
      Basho as a grammar whose sentences reduce to order zero; one way to select a personality, in

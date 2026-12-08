@@ -6,9 +6,14 @@ from test_item17_places import model_for
 
 @pytest.mark.parametrize('name', ['Basic', 'Erasmus', 'Animus', 'Basho'])
 def test_personality_configures_the_constructed_model(name, tmp_path, monkeypatch):
-    model = model_for(tmp_path, monkeypatch, architecture_overrides={'personality': name})
+    from pathlib import Path
+    from util import XMLConfig
+    profile = XMLConfig(path=Path(__file__).resolve().parents[1] / 'data' / f'{name}.xml')
+    model = model_for(tmp_path, monkeypatch, architecture_overrides={
+        key: profile.data['architecture'][key] for key in ('collapseEveryOrder', 'eventLevelSpeech', 'conceptLayers')
+        if key in profile.data['architecture']})
     try:
-        assert model.personality == name.lower()
+        assert model.event_level_speech == (name == 'Basho')
         owner = model._concept_owner()
         registry = model.where_registry
         index = torch.tensor([0, owner.nVectors - 1])
@@ -80,7 +85,7 @@ def test_matched_math_hypotheses_keep_probes_and_expected_answers_separate():
 def test_basho_returns_an_order_zero_field_from_public_answer(tmp_path, monkeypatch, eager_reading):
     from SentenceField import inventory
     from What import What
-    model = model_for(tmp_path, monkeypatch, architecture_overrides={'personality': 'Basho'})
+    model = model_for(tmp_path, monkeypatch, architecture_overrides={'eventLevelSpeech': True})
     try:
         model._tensor_peer_while_eager = True
         understood = model.understand(model.inputSpace.prepInput(['Hi']))
@@ -96,3 +101,31 @@ def test_basho_returns_an_order_zero_field_from_public_answer(tmp_path, monkeypa
         assert not field.evidence[higher].any()
     finally:
         model.End()
+
+
+def test_optional_collapse_changes_both_piles_at_the_next_read(tmp_path, monkeypatch):
+    model = model_for(tmp_path, monkeypatch, architecture_overrides={'collapseEveryOrder': 'optional'})
+    try:
+        owner = model._concept_owner()
+        owner.install_order_zero()
+        chart = owner.order_zero.negation
+        sums = torch.ones(1, 2)
+        for enabled in (False, True, False):
+            model.set_optional_collapse(enabled)
+            expected = torch.zeros_like(sums) if enabled else sums.tanh()
+            torch.testing.assert_close(chart.from_sums(sums), expected)
+    finally:
+        model.End()
+
+
+def test_named_education_models_differ_only_in_the_declared_constraints():
+    from pathlib import Path
+    from util import XMLConfig
+    directory = Path(__file__).resolve().parents[1] / 'data'
+    def common(name):
+        config = XMLConfig(directory / f'{name}.xml', directory / 'model.xml').data
+        for key in ('collapseEveryOrder', 'conceptLayers', 'eventLevelSpeech'):
+            config['architecture'].pop(key)
+        return config
+    for name in ('Basic', 'Erasmus', 'Animus', 'Basho'):
+        assert common(name) == common('MM_education')

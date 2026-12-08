@@ -1,6 +1,6 @@
 # Personalities
 
-*Four settings of one architecture, selected by name: Basic, Animus, Erasmus and Basho. Select one at construction with `architecture.personality`. The final transfer assessment
+*Four settings of one architecture, selected by name: Basic, Animus, Erasmus and Basho. Select a named model file from `data/`. The final transfer assessment
 uses the same held-out questions for each model. The comparisons are part of item 1.3 of
 [todo](../todo.md). The ethical reading is in
 [Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30), and
@@ -33,7 +33,7 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
 
 - **Basic** is the basic model as it is, with symbols and the higher-order
   logic they allow. Basic uses the model-wide Not reduction
-  (`architecture.prematureMeasuring` equal to 1). After reads have contributed to the
+  (`architecture.collapseEveryOrder` set to `yes`). After reads have contributed to the
   two sums, it subtracts Against from For, charts the difference, and carries
   its magnitude on the corresponding lane.
 - **Animus** is the model after the grammatical change that makes it
@@ -70,7 +70,7 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   using its higher-order logic (and possibly continues learning)". It differs
   from Animus in retaining the higher-order symbols it has learned.
   Erasmus uses the model-wide independent-lane setting
-  (`architecture.prematureMeasuring` equal to 0) at every order. On a contrary
+  (`architecture.collapseEveryOrder` set to `no`) at every order. On a contrary
   reading, For contributes to Against and Against to For. Each resulting
   sum is charted independently, so simultaneous evidence on both lanes
   survives. The swap describes the action of Not on a pair. Individual
@@ -161,7 +161,7 @@ they are built.
 | --- | --- | --- | --- |
 | **Basic** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
 | **Animus** | order zero alone: basic concepts from -1 to 1, below zero only where something present tells against them; no symbol | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies no idea, and cannot deceive |
-| **Erasmus** | every order, with lane exchange on a contrary read and independent sums (`prematureMeasuring` 0) | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
+| **Erasmus** | every order, with lane exchange on a contrary read and independent sums (`collapseEveryOrder=no`) | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
 | **Basho** | every order, with denial | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 
 Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
@@ -183,7 +183,15 @@ their ethical reading is in
 The names are also personalities a user selects: "Personalities for the user
 to select will help demonstration of the architecture."
 
-Select a profile with `architecture.personality`. The held-out questions in
+The four education models share the same grammar, dimensions, data and training settings.
+`Basic.xml` collapses every order. `Erasmus.xml` keeps both lanes. `Animus.xml`
+also keeps both lanes and sets `conceptLayers=1`, leaving only order zero.
+`Basho.xml` uses Basic's evidence policy and sets `eventLevelSpeech=true`.
+A generic sentence can use abstractions during thought. Its final conceptual
+field descends through the learned reverse connections before the event-level
+field is read for speech. A configuration with `collapseEveryOrder=optional`
+starts open. Calling `model.set_optional_collapse(True)` selects reduction
+for subsequent reads, and passing `False` restores the open read. The held-out questions in
 `data/math/personality-comparison.json` are scored during final transfer.
 The report records the generated answer, clause evidence, the two evidence lanes of each grounded probe meaning at each reading, and the available
 idea and byte reconstruction costs from the same read. An empty probe mapping means no grounded reading was available. Final transfer also

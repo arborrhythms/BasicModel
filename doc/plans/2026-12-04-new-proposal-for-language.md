@@ -331,3 +331,34 @@ observed partner field. This measures recall of those particular fields.
 The [ordinary six-round naming lesson](../../test/test_item14_meta_concept.py)
 also requires the intensity to elicit the word and interpretation of the
 word to return the intensity. That criterion remains unmet.
+
+### Order-zero sequence replay and consolidation
+
+A consolidation caller can request `model.sequence_replay_loss(batch_size=n)`
+after clearing working memory. It stages the current symbol identities and
+orders, follows durable occurrence-to-occurrence M1 links, and returns the
+predictor loss for the caller's optimizer. End the stream between episodes.
+An unlinked physical neighbor supplies no target. Ordinary training still
+uses the same replay loss at its existing schedule. When 1.35 owns the
+schedule, move that call to consolidation so each replay is charged once.
+
+The sequence experiment includes twelve consecutive order-zero occurrences
+with alternating evidence poles and eight occurrences with a repeated
+symbol. Recall starts from one cue. Each step receives the previous
+predicted field. These are tests of temporal prediction. Forming a new
+order-zero unit for a subsequence during consolidation has a stronger
+criterion: the retained unit must preserve the different prefixes of
+P–B–A–C and Q–B–A–D across their shared B–A, and suppressing that unit
+must remove the exit preference. That is still an integration experiment.
+
+### Assessment
+
+Run `python bin/Assessment.py --model data/Erasmus.xml --checkpoint PATH
+--synthetic-seed 19 --math --examples 4` on one line. The seed selects a
+consistent cast for all measured sentence frames, echo locations and the
+order of the finite truth tables. The numeric XOR row requires its
+two-input numeric stem. The math report samples questions from the nine
+arithmetic grades and presents the same personality comparison questions
+to each model. Its separate number probe uses the naming lesson scale of
+25 intensity levels per unit. The model receives either a word or one
+pixel and both the word and intensity outputs are scored from that reading.

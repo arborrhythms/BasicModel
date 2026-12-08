@@ -330,8 +330,8 @@
     <!-- With Not on, the selected Sigma returns its signed value split into
          two lanes. At zero its for and against sums are charted separately. -->
     <perceptsFromIgnoto>true</perceptsFromIgnoto>
-    <personality>Basic</personality>
-    <prematureMeasuring>1</prematureMeasuring>
+    <collapseEveryOrder>yes</collapseEveryOrder>
+    <eventLevelSpeech>false</eventLevelSpeech>
     <floatingSymbolsPerColumn>1</floatingSymbolsPerColumn>
     <wiringDim>4</wiringDim>
     <wiringPeriod>1024</wiringPeriod>

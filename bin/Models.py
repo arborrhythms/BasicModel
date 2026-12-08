@@ -1755,7 +1755,7 @@ class BaseModel(Mereology, nn.Module):
         allocation = str(TheXMLConfig.space('ConceptualSpace', 'orderAllocation')).strip()
         if allocation != 'geometric':
             return int(configured) + sum(reservations[1:])
-        if self.personality == 'animus':
+        if self.concept_order_limit == 0:
             return int(configured) + sum(reservations)
         from Spaces import ConceptualSpace
         return ConceptualSpace.inventory_rows(configured, self.concept_order_limit, reservations)
@@ -1853,6 +1853,13 @@ class BaseModel(Mereology, nn.Module):
         model = BasicModel()
         cfg = model.create_from_config(resolved_path, model_type=model_type, data=data, target_device=target_device)
         return model, cfg
+
+    def set_optional_collapse(self, enabled):
+        """Set the evidence read for subsequent orders of this model."""
+        from Layers import NotLayer
+        for module in self.modules():
+            if isinstance(module, NotLayer) and module.optional_collapse:
+                module.scale = float(bool(enabled))
 
     def _resolve_artifact_path(self, relpath):
         """Resolve a relative artifact path against the XML config directory."""
@@ -10383,7 +10390,7 @@ class BasicModel(BaseModel):
                                        None if understanding.execution is None else understanding.execution[2])
             self._last_answer_construction = construction
             return construction
-        grounded_speech = getattr(self, 'personality', 'basic') == 'basho'
+        grounded_speech = getattr(self, 'event_level_speech', False)
         if derivation.sentence_states and (grounded_speech or self.languageSpace.answers_once()):
             from Output import single_output, with_field
             if field is None:
@@ -10820,6 +10827,21 @@ class BasicModel(BaseModel):
             if owner is not None:
                 errors.add(f"first_pi_l1.{name}", entries.distance((name,)), weight=self.basic_full_l1,
                            space="PartSpace", category="reg", objective=owner)
+
+    def sequence_replay_loss(self, *, batch_size=None):
+        """Read durable M1 links using the current symbol inventory after consolidation.
+
+        The caller owns the optimizer step. No live STM, new observation or
+        sentence close is required to prepare the predictor bank.
+        """
+        from ModelAttention import stage_symbol_bank
+        from SymbolField import replay_transitions
+        predictor = getattr(self.symbolSpace, 'expectation', None)
+        if predictor is None or not predictor.expectation_enabled:
+            return None
+        stage_symbol_bank(self, predictor)
+        size = predictor._batch if batch_size is None else batch_size
+        return replay_transitions(predictor, self.symbolSpace.ltm_store, size)
 
     def _transition_loss(self, errors):
         if self.symbol_field_loss_weight > 0 and (self.idea_transitions or
@@ -17188,9 +17210,8 @@ class BasicModel(BaseModel):
         self.bindingDepth = bindingDepth
         self.attention_budget = int(TheXMLConfig.get('architecture.attentionBudget',default=64))
         if self.attention_budget < 0:raise ValueError('attentionBudget must be nonnegative')
-        self.personality = TheXMLConfig.personality()
-        self.concept_order_limit = (0 if self.personality == 'animus' else
-                                    max(0, int(TheXMLConfig.get('architecture.conceptLayers')) - 1))
+        self.event_level_speech = bool(TheXMLConfig.get('architecture.eventLevelSpeech', default=False))
+        self.concept_order_limit = max(0, int(TheXMLConfig.get('architecture.conceptLayers')) - 1)
 
         # Monotonic SigmaLayer weights (W >= 0). Mirrors PiLayer's monotonic
         # flag; when True, invertible SigmaLayers use NonNegativeInvertibleLinearLayer.
@@ -26738,9 +26759,8 @@ class ModelFactory:
             return str(raw or "").strip().lower() in (
                 "true", "1", "yes", "on")
 
-        _serial_word_major = (
-            (int(arch.get('conceptLayers', 2)) > 1 or _config_true(arch.get('ltmConsolidation', False)))
-            and _config_true(arch.get("serialObjectMeta", False)))
+        # The percept-to-concept boundary also serves an order-zero-only CS.
+        _serial_word_major = _config_true(arch.get("serialObjectMeta", False))
         _aligned_serial_word = (
             _serial_word_major
             and str(arch.get("conceptBinding", "mixing")).strip().lower()

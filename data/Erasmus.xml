@@ -1,0 +1,55 @@
+<?xml version="1.0" ?>
+<model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:noNamespaceSchemaLocation="model.xsd">
+  <!-- Continuous education model. The largest bucket fits every frozen course
+       sentence even when the reader uses one unit per byte. -->
+  <architecture>
+    <collapseEveryOrder>no</collapseEveryOrder>
+    <inputIntensity>1</inputIntensity><sceneShape>8 8 8</sceneShape>
+    <bindingDepth>3</bindingDepth><conceptLayers>3</conceptLayers>
+    <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
+    <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>
+    <sentenceProtocol>false</sentenceProtocol>
+    <ideaTransitions>true</ideaTransitions>
+    <occurrenceCapacity>128</occurrenceCapacity>
+    <serialResidualPartCapacity>64</serialResidualPartCapacity>
+    <!-- Long lessons may present many previously learned things in one look.
+         Allow up to the course's conceptual vector count. -->
+    <candidateThings>4096</candidateThings>
+    <sigmaPi>butterfly</sigmaPi>
+    <answerSynthesis>true</answerSynthesis><attentionBudget>32</attentionBudget>
+    <data><dataType>embedding</dataType><dataset>text</dataset></data>
+    <training>
+      <batchSize>1</batchSize><numWorkers>0</numWorkers>
+      <learningRate>0.001</learningRate><autoload>false</autoload><autosave>false</autosave>
+      <reconstructionScale>0.1</reconstructionScale><equalityLossWeight>1</equalityLossWeight>
+      <sentenceExpectation>true</sentenceExpectation><symbolFieldLossWeight>0.1</symbolFieldLossWeight>
+      <outputInLoop>true</outputInLoop>
+    </training>
+  </architecture>
+  <InputSpace><nOutput>256</nOutput><nVectors>256</nVectors><nDim>112</nDim></InputSpace>
+  <PartSpace>
+    <nInput>256</nInput><nInputDim>112</nInputDim><nVectors>4096</nVectors>
+    <basicPerceptCapacity>4096</basicPerceptCapacity><nDim>112</nDim>
+    <nOutput>8</nOutput><nOutputDim>112</nOutputDim><synthesis>meronomy</synthesis><invertible>true</invertible>
+  </PartSpace>
+  <ConceptualSpace>
+    <attentionPromotion>true</attentionPromotion>
+    <nInput>8</nInput><nInputDim>144</nInputDim><nVectors>4096</nVectors><stmCapacity>8</stmCapacity>
+    <nDim>144</nDim><nOutput>8</nOutput><nOutputDim>144</nOutputDim>
+    <meaningWidth>32</meaningWidth><invertible>true</invertible>
+  </ConceptualSpace>
+  <WholeSpace>
+    <analysis>meronomy</analysis><butterfly>true</butterfly>
+    <boundaryTypes>none</boundaryTypes><boundaryLearningRate>32</boundaryLearningRate>
+    <nInput>8</nInput><nInputDim>144</nInputDim><nVectors>9</nVectors><nDim>112</nDim>
+    <nOutput>8</nOutput><nOutputDim>112</nOutputDim><invertible>true</invertible>
+  </WholeSpace>
+  <OutputSpace>
+    <nInput>8</nInput><nInputDim>144</nInputDim><nVectors>1</nVectors><nDim>1</nDim>
+    <nOutput>1</nOutput><nOutputDim>1</nOutputDim>
+  </OutputSpace>
+  <SymbolSpace><ltmCapacity>16384</ltmCapacity>
+    <language><grammar>complete.grammar</grammar></language>
+  </SymbolSpace>
+</model>

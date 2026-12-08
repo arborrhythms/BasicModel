@@ -175,8 +175,12 @@ def test_probe_restores_memory_clocks_parameters_and_random_streams(tmp_path, mo
             word['native_field'] = None
         assert unobserved == compared
         equal(snapshot(model), before)
-        from reading_fixtures import read_in_source_order
-        read_in_source_order(model, monkeypatch)
+        from reading_fixtures import SourceOrder, take_binary_rules
+        from test_reverse_traversal import _select_completed_binary_path
+        monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        take_binary_rules(model, monkeypatch)
+        _select_completed_binary_path(model)
+        before = snapshot(model)
         contextual = read_sentence(model, 'alpha novel', context=('alpha beta',), trace=True)
         assert contextual['context_meanings']
         equal(snapshot(model), before)
@@ -291,6 +295,8 @@ def test_speed_only_cli_flag_defaults_false_and_suppresses_age(monkeypatch):
     speed_calls = []
 
     class _DummyModel:
+        inputSpace = SimpleNamespace(model_type='embedding')
+
         def End(self):
             pass
 
@@ -309,3 +315,23 @@ def test_speed_only_cli_flag_defaults_false_and_suppresses_age(monkeypatch):
 
     Assessment.main(['--age', '--speed-only'])
     assert len(speed_calls) == 2 and len(age_calls) == 1
+
+
+def test_synthetic_presentations_cover_the_age_chart_and_graded_arithmetic():
+    from AgeChart import chart, synthetic_chart
+    from AssessmentMath import math_cases
+    from math_chain_corpus import GRADES
+    rows = list(synthetic_chart(19))
+    assert rows == list(synthetic_chart(19))
+    assert rows != list(synthetic_chart(23))
+    assert [(a, name) for a, name, _ in rows] == [(a, name) for a, name, _ in chart()]
+    assert all(cases for _, _, cases in rows)
+    assert set(rows[-1][2]) == {(0, 0), (0, 1), (1, 0), (1, 1)}
+    for _, name, cases in rows:
+        if name == 'test_echo_a_word_with_its_own_look':
+            assert all(q.text.encode()[q.answer.place:].split()[0].decode() == q.answer for q in cases)
+    grades = dict(math_cases(19, 3))
+    assert list(grades) == [name for name, _ in GRADES]
+    assert all(1 <= len(group) <= 3 for group in grades.values())
+    assert all(all('the answer is' not in text for text in q.context)
+               for cases in grades.values() for q in cases)
