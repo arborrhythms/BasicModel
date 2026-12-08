@@ -17,7 +17,7 @@ import torch
 
 from Layers import EPS_LOG, PiLayer3, SelectedSigma
 from symbol_fixtures import write_place
-from OrderZero import SparsePiLayer3, read_word
+from OrderZero import SparsePositivePi, read_word
 
 
 def _drawn(count):
@@ -29,7 +29,7 @@ def _drawn(count):
 def test_the_first_pi_is_pi_layer3_on_its_rows():
     """A row over two members gives the product of their memberships on its
     own lane, as a PiLayer3 row with weight one on the two members."""
-    pi = SparsePiLayer3(4, 16)
+    pi = SparsePositivePi(4, 16)
     pi.append([('ps', (1,)), ('ws', 7)])
     pi.append([('ps', (2,))])
     m = torch.tensor([[.9, .2], [.8, .5], [.3, 0.]])  # three keys, two lanes
@@ -50,28 +50,29 @@ def test_the_first_pi_is_pi_layer3_on_its_rows():
     assert pi.row_members(0) == [('ps', (1,)), ('ws', 7)]
 
 
-def test_the_first_pi_is_stored_as_compressed_rows_in_capacity_allocated_beforehand():
-    pi = SparsePiLayer3(2, 3)
-    before = (pi.crow.data_ptr(), pi.col.data_ptr(), pi.value.data_ptr())
+def test_the_first_pi_is_stored_in_capacity_allocated_beforehand():
+    pi = SparsePositivePi(2, 3)
+    before = (pi.indices.data_ptr(), pi.mask.data_ptr(), pi.raw_values.data_ptr())
     pi.append([('ps', (1,)), ('ws', 3)])
-    assert (pi.crow.data_ptr(), pi.col.data_ptr(), pi.value.data_ptr()) == before
-    assert pi.crow[:2].tolist() == [0, 2] and pi.col[:2].tolist() == [0, 1]
+    assert (pi.indices.data_ptr(), pi.mask.data_ptr(), pi.raw_values.data_ptr()) == before
+    assert pi.row_members(0) == [('ps', (1,)), ('ws', 3)]
     with pytest.raises(OverflowError):
         pi.append([('ps', (2,)), ('ws', 4)])
 
 
 def test_refreshed_pi_preserves_weights_until_a_row_changes():
-    pi = SparsePiLayer3(3, 6)
+    pi = SparsePositivePi(3, 6)
     pi.append(['a', 'b', 'c'], weight=.25)
     pi.refresh_members([['a', 'b', 'c']])
-    assert pi.value[:3].tolist() == [.25] * 3
+    row0_weights = [float(pi.weights()[r, s]) for r in pi.tied_chain(0) for s in range(pi.max_k) if pi.mask[r, s]]
+    assert row0_weights == [.25] * 3
     rows = [['a', 'a', 'c', 'd'], [], ['b']]
     pi.refresh_members(rows)
-    expected = SparsePiLayer3(3, 6)
+    expected = SparsePositivePi(3, 6)
     for keys in rows:
         expected.append(keys)
     assert pi.keys == expected.keys
-    for name in ('crow', 'col', 'value'):
+    for name in ('indices', 'mask', 'raw_values'):
         assert torch.equal(getattr(pi, name), getattr(expected, name))
     assert pi.rows_reading('d') == expected.rows_reading('d')
     with pytest.raises(OverflowError):
@@ -80,11 +81,56 @@ def test_refreshed_pi_preserves_weights_until_a_row_changes():
 
 
 def test_a_row_with_no_member_present_or_none_at_all_reads_nothing():
-    pi = SparsePiLayer3(4, 8)
+    pi = SparsePositivePi(4, 8)
     pi.append([('ps', (1,)), ('ws', 2)])
     pi.append([])
     got = pi(torch.tensor([[1., 0.]]), (0, 1), [('ps', (1,))])
     assert torch.equal(got, torch.zeros(2, 2))
+
+
+def test_sparse_positive_pi_keeps_candidates_compact_svd_forgetting_and_grad():
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    pi = SparsePositivePi(4, 16)
+    keys = [('k', 0), ('k', 1), ('k', 2)]
+    pi.append([keys[0], keys[1]], weight=0.5)
+    pi.append([keys[2]], weight=1.0)
+
+    # Candidate pool + competitive routing + grad
+    assert pi.n_candidates == 8 and pi.candidate_weight is not None
+    probe = torch.zeros(1, pi.nInput)
+    probe[0, 0] = 1.0
+    cand_out = pi.forward_candidates(probe, competitive=True)
+    cand_out.sum().backward()
+    assert pi.candidate_weight.grad is not None and torch.isfinite(pi.candidate_weight.grad).all()
+    assert float(pi.candidate_weight.grad.abs().sum()) > 0.0
+
+    # Compact SVD (zero dense svd_u bloat) + forward_pi / reverse_pi round-trip
+    pi.consolidate()
+    assert pi._svd_active and pi.svd_u.numel() == 0
+    m = torch.ones(1, pi.nInput)
+    m[0, 0], m[0, 1], m[0, 2] = 0.5, 0.25, 0.75
+    with torch.no_grad():
+        y_pi = pi.forward_pi(m)
+        rec = pi.reverse_pi(y_pi)
+        assert float(rec[0, 2]) == pytest.approx(0.75, rel=2.0 ** -8, abs=2.0 ** -8)
+        torch.testing.assert_close(pi.forward_pi(rec.clamp(0.0, 1.0))[:, :2], y_pi[:, :2], rtol=2.0 ** -8, atol=2.0 ** -8)
+
+    # Raw weights remain trainable with finite non-zero gradients
+    assert pi.raw_values.requires_grad
+    pi.zero_grad()
+    memberships = torch.tensor([[0.5, 0.25], [0.5, 0.5], [0.75, 0.25]])
+    pi(memberships, (0, 1), keys).sum().backward()
+    assert pi.raw_values.grad is not None and torch.isfinite(pi.raw_values.grad).all()
+    assert float(pi.raw_values.grad.abs().sum()) > 0.0
+
+    # Forgetting zeroed entries updates nnz, row_members, and rows_reading
+    with torch.no_grad():
+        pi.raw_values.data[0, 1] = 0.0
+    assert pi.forget_zeroed() == 1
+    assert pi.nnz == 2
+    assert pi.row_members(0) == [keys[0]]
+    assert pi.rows_reading(keys[1]) == []
 
 
 # Certificate 5: order zero, on rows (rule 62).
@@ -361,7 +407,7 @@ def test_square_every_nominated_row_brings_a_concept(lesson):
 def _presences(rows):
     """Each row's presence for a case: the base rows given present at one,
     a conjunction row read by the first Pi from its members."""
-    pi = SparsePiLayer3(len(rows), 4 * len(rows))
+    pi = SparsePositivePi(len(rows), 4 * len(rows))
     keys = [('bp', r) for r in range(len(rows))]
     for members in rows:
         pi.append([('bp', m) for m in members] if members else [])
@@ -396,7 +442,8 @@ def _taught(cases, *, rows, steps=2000, seed, scale=1.):
     sigma.negation.scale = float(scale)
     with torch.no_grad():
         sigma.value.copy_(sigma.floor())
-    inputs = torch.stack([presence(present) for present in cases], 1)  # [rows, case, 2]
+    with torch.no_grad():
+        inputs = torch.stack([presence(present) for present in cases], 1)  # [rows, case, 2]
     target = torch.tensor(list(cases.values()))
     optimizer = torch.optim.Adam(sigma.parameters(), lr=.05)
     every = list(range(len(rows)))

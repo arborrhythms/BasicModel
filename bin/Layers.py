@@ -941,7 +941,7 @@ class SparsePositiveSVDLayer(Layer):
 
     def __init__(self, nInput, nOutput, *, max_k=8, n_candidates=None,
                  max_svd_rank=512, rcond=2.0 ** -12, damp=2.0 ** -20,
-                 cgls_steps=16, refine_step=True, tied_headroom=None):
+                 cgls_steps=16, refine_step=True, tied_headroom=None, compact_svd=False):
         super().__init__(int(nInput), int(nOutput))
         if n_candidates is None:
             n_candidates = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
@@ -952,6 +952,8 @@ class SparsePositiveSVDLayer(Layer):
         self.damp = float(damp)
         self.cgls_steps = int(cgls_steps)
         self.refine_step = bool(refine_step)
+        self.compact_svd = bool(compact_svd)
+        self._compact_svd_factors = None
         headroom = int(nOutput) if tied_headroom is None else int(tied_headroom)
         self.max_out = int(nOutput) + max(0, headroom)
         self.active_out = int(nOutput)
@@ -961,9 +963,14 @@ class SparsePositiveSVDLayer(Layer):
         self.register_buffer("mask", torch.zeros((self.max_out, self.max_k), dtype=torch.bool))
         self.register_buffer("tied_next", torch.full((self.max_out,), -1, dtype=torch.long))
         self.register_buffer("_active_out_buf", torch.tensor(self.active_out, dtype=torch.long))
-        self.register_buffer("svd_u", torch.zeros((self.max_out, self.svd_cap), dtype=torch.float32))
-        self.register_buffer("svd_s_inv", torch.zeros((self.svd_cap,), dtype=torch.float32))
-        self.register_buffer("svd_vh", torch.zeros((self.svd_cap, self.nInput), dtype=torch.float32))
+        if self.compact_svd:
+            self.register_buffer("svd_u", torch.zeros((0, 0), dtype=torch.float32))
+            self.register_buffer("svd_s_inv", torch.zeros((0,), dtype=torch.float32))
+            self.register_buffer("svd_vh", torch.zeros((0, 0), dtype=torch.float32))
+        else:
+            self.register_buffer("svd_u", torch.zeros((self.max_out, self.svd_cap), dtype=torch.float32))
+            self.register_buffer("svd_s_inv", torch.zeros((self.svd_cap,), dtype=torch.float32))
+            self.register_buffer("svd_vh", torch.zeros((self.svd_cap, self.nInput), dtype=torch.float32))
         self.register_buffer("_svd_active_buf", torch.tensor(False, dtype=torch.bool))
         self._svd_active = False
 
@@ -1041,18 +1048,21 @@ class SparsePositiveSVDLayer(Layer):
     @torch.no_grad()
     def consolidate(self):
         """Refresh static SVD buffers from the compact occupied submatrix."""
-        self.svd_u.zero_()
-        self.svd_s_inv.zero_()
-        self.svd_vh.zero_()
+        if not self.compact_svd:
+            self.svd_u.zero_()
+            self.svd_s_inv.zero_()
+            self.svd_vh.zero_()
         occ_rows = self.mask.any(dim=-1).nonzero(as_tuple=False).flatten()
         occ_cols = self.indices[self.mask].unique(sorted=True)
         occ_cols = occ_cols[(occ_cols >= 0) & (occ_cols < self.nInput)]
         if len(occ_rows) == 0 or len(occ_cols) == 0:
+            self._compact_svd_factors = None
             self._svd_active_buf.fill_(True)
             self._svd_active = True
             return
         sub_rank = min(len(occ_rows), len(occ_cols))
         if sub_rank > self.svd_cap:
+            self._compact_svd_factors = None
             self._svd_active_buf.fill_(False)
             self._svd_active = False
             return
@@ -1068,15 +1078,26 @@ class SparsePositiveSVDLayer(Layer):
         u, s, vh = torch.linalg.svd(sub_w, full_matrices=False)
         cutoff = self.rcond * s[:1].clamp_min(1.0)
         s_inv = torch.where(s > cutoff, s / (s * s + self.damp * self.damp), 0.0)
-        self.svd_u[occ_rows, :sub_rank] = u[:, :sub_rank].to(self.svd_u)
-        self.svd_s_inv[:sub_rank] = s_inv[:sub_rank].to(self.svd_s_inv)
-        self.svd_vh[:sub_rank, occ_cols] = vh[:sub_rank, :].to(self.svd_vh)
+        if self.compact_svd:
+            self._compact_svd_factors = (
+                occ_rows.detach(),
+                occ_cols.detach(),
+                u[:, :sub_rank].detach(),
+                s_inv[:sub_rank].detach(),
+                vh[:sub_rank, :].detach(),
+            )
+        else:
+            self.svd_u[occ_rows, :sub_rank] = u[:, :sub_rank].to(self.svd_u)
+            self.svd_s_inv[:sub_rank] = s_inv[:sub_rank].to(self.svd_s_inv)
+            self.svd_vh[:sub_rank, occ_cols] = vh[:sub_rank, :].to(self.svd_vh)
         self._svd_active_buf.fill_(True)
         self._svd_active = True
 
     def reverse_linear(self, y, *, refine=None):
         """Single transposed SVD pass with optional 1-step Cauchy ``W^T`` refinement, or CGLS fallback."""
         use_refine = self.refine_step if refine is None else bool(refine)
+        if y.shape[-1] < self.max_out:
+            y = torch.cat((y, y.new_zeros(*y.shape[:-1], self.max_out - y.shape[-1])), dim=-1)
         if not self._svd_active:
             from SigmaPi4 import cgls_solve_free
             return cgls_solve_free(
@@ -1087,7 +1108,18 @@ class SparsePositiveSVDLayer(Layer):
                 damping=self.damp,
                 sum_dim=-1,
             )
-        x0 = ((y @ self.svd_u.to(y)) * self.svd_s_inv.to(y)) @ self.svd_vh.to(y)
+        if self.compact_svd:
+            if self._compact_svd_factors is None:
+                x0 = y.new_zeros(*y.shape[:-1], self.nInput)
+            else:
+                occ_rows, occ_cols, u, s_inv, vh = self._compact_svd_factors
+                y_occ = y.index_select(-1, occ_rows.to(y.device))
+                x0_occ = ((y_occ @ u.to(y)) * s_inv.to(y)) @ vh.to(y)
+                x0 = y.new_zeros(*y.shape[:-1], self.nInput)
+                idx = occ_cols.to(y.device).reshape(*([1] * (x0_occ.ndim - 1)), -1).expand_as(x0_occ)
+                x0 = x0.scatter_add(-1, idx, x0_occ)
+        else:
+            x0 = ((y @ self.svd_u.to(y)) * self.svd_s_inv.to(y)) @ self.svd_vh.to(y)
         if not use_refine:
             return x0
         res = y - self.forward_linear(x0)
