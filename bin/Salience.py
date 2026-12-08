@@ -219,7 +219,7 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     chart undone; then what the order-zero inputs one step back added on
     the way up (:func:`past`) is taken out before the way back, and they
     are not reconstructed. Every weight it passes keeps its gradient."""
-    if present_only and owner.percept_delay:
+    if present_only and getattr(owner, 'percept_delay', False):
         previous = concepts.new_zeros(*concepts.shape[:2], 2)
     concepts = above(owner, concepts, charted=charted, previous=previous)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None

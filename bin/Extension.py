@@ -172,7 +172,7 @@ def restrict(owner, candidate, reference, operation):
         right = constituents(rhs, reference)
         # A differing represented part is a counterexample. Two unread
         # profiles supply no evidence about identity in either direction.
-        opposition = (left - right).abs().amax()
+        opposition = (left - right).abs().amax().clamp(0., 1.)
         known = left.ne(0).any() & right.ne(0).any()
         poles = torch.stack((1. - opposition, opposition)) * known
         ids = torch.cat((candidate.ids, reference.ids)).unique(sorted=True)
