@@ -6677,6 +6677,14 @@ def configured_operator_cost():
     return cost
 
 
+def illegal_operator_cost():
+    """What an illegal operator pays: a quarter of the declared ``operatorCost``,
+    with ``minimalWFF`` on or off. The loop allows an illegal operator and
+    charges it; that charge is what teaches legality, so it is not the
+    least-formula charge that ``minimalWFF`` withholds (Alec, 2026-12-07)."""
+    return 0.25 * configured_operator_cost()
+
+
 def charged_operator_cost():
     """C(O) as a path and a choice pay it: ``operatorCost`` with
     ``minimalWFF`` on, nothing with it off. A model is asked for the least
@@ -11951,7 +11959,7 @@ class LanguageSpace(nn.Module):
         super().__init__()
         self.operator_cost = charged_operator_cost()
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
-        self.illegal_operator_cost = 0.25 * self.operator_cost
+        self.illegal_operator_cost = illegal_operator_cost()
         self.not_trying_cost = configured_not_trying_cost()
         self.reduction_cost = configured_reduction_cost()
         object.__setattr__(self, "_symbol_space", symbol_space)

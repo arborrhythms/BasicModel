@@ -142,7 +142,7 @@ def test_forward_only_rule_stops_safely_when_inapplicable():
     assert torch.isfinite(routing["probability"]).all()
 
 
-def test_illegal_operator_cost_respects_minimal_wff_and_xml_default(tmp_path):
+def test_an_illegal_operator_is_charged_with_minimal_wff_on_or_off(tmp_path):
     import xml.etree.ElementTree as ET
     import Language
     import util
@@ -154,22 +154,25 @@ def test_illegal_operator_cost_respects_minimal_wff_and_xml_default(tmp_path):
     assert "<learnedLegality>true</learnedLegality>" in xml_text
     assert 'name="learnedLegality"' in xsd_text
 
-    # Default model.xml has minimalWFF=false -> charged_operator_cost() is 0 -> illegal cost is 0.
-    util.init_config(path=str(model_xml), defaults_path=str(model_xml))
-    try:
-        assert float(Language.charged_operator_cost()) == 0.0
-        assert 0.25 * Language.charged_operator_cost() == 0.0
-
-        # With minimalWFF=true and operatorCost=2, charged_operator_cost() is 2 -> illegal cost is 0.5.
+    def configured(minimal, cost):
         root = ET.fromstring(xml_text)
         arch = root.find("architecture")
-        assert arch is not None and arch.find("learnedLegality") is not None
-        arch.find("minimalWFF").text = "true"
-        arch.find("operatorCost").text = "2"
-        tmp_xml = tmp_path / "model.xml"
-        ET.ElementTree(root).write(tmp_xml, encoding="utf-8", xml_declaration=True)
-        util.init_config(path=str(tmp_xml), defaults_path=str(model_xml))
-        assert float(Language.charged_operator_cost()) == 2.0
-        assert 0.25 * Language.charged_operator_cost() == 0.5
+        arch.find("minimalWFF").text = minimal
+        arch.find("operatorCost").text = cost
+        path = tmp_path / f"model-{minimal}-{cost}.xml"
+        ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+        util.init_config(path=str(path), defaults_path=str(model_xml))
+
+    # The default has minimalWFF off: a legal operator pays nothing, an
+    # illegal one a quarter of the declared cost.
+    util.init_config(path=str(model_xml), defaults_path=str(model_xml))
+    try:
+        declared = Language.configured_operator_cost()
+        assert declared > 0 and float(Language.charged_operator_cost()) == 0.0
+        assert Language.illegal_operator_cost() == 0.25 * declared
+        for minimal, charged in (("false", 0.0), ("true", 2.0)):
+            configured(minimal, "2")
+            assert float(Language.charged_operator_cost()) == charged
+            assert Language.illegal_operator_cost() == 0.5
     finally:
         util.init_config(path=str(model_xml), defaults_path=str(model_xml))

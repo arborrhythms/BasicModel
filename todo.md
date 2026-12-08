@@ -95,13 +95,11 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     sigmoid**, so a one-hot test code reads .731 and .5 and any two such concepts are .97 part
     of each other. Production codes have no such floor (a fresh `data/model.xml` model: -.34 to
     .71, pairwise `part` .23 to .83).
-  - **An illegal operator costs nothing with `minimalWFF` off** (`bin/Language.py`,
-    `illegal_operator_cost = 0.25 * self.operator_cost`, from `154d817a9e`, pinned by
-    `test_illegal_operator_cost_respects_minimal_wff_and_xml_default`). With learned legality
-    on, the lesson of `test_item18_trust.py` then never learns to close; each silent reading
-    writes a row and LTM overflows (`test_item18_trust.py` (10), `test_item18_round_a.py` (2)).
-    Charging the declared cost removed 11 of the 12 in a scratch tree. **For Alec:** is the
-    charge for an illegal operator part of C(O), or the signal that teaches legality?
+  - **`test_item18_trust.py`: 3 failures and 1 error remain** after an illegal operator was
+    made to pay with `minimalWFF` off (Alec, 2026-12-07: "Illegal operator cost has to be turned
+    on, becuase we allow illegal operators"; `Language.illegal_operator_cost`). The LTM
+    overflows are gone (`test_item18_round_a.py` passes); what is left is `test_50[store_truths-1.0]`,
+    `test_51` (both) and `test_52`, which a log from before the merges already showed.
   - **`MM_ltm_consolidation_serial_fixture.xml` reads with `perceptsFromIgnoto` on** since
     `077c6932c0`; its tests now supply their reading and pass either way.
 - **Tests that pass on one run and fail on the next** (CPU, same tree, 2026-12-07; no cause
