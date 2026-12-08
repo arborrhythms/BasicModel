@@ -98,8 +98,68 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     `test_51` (both) and `test_52`, which a log from before the merges already showed.
   - **`MM_ltm_consolidation_serial_fixture.xml` reads with `perceptsFromIgnoto` on** since
     `077c6932c0`; its tests now supply their reading and pass either way.
+  - **Found by the sort of the remaining files** (three passes over 140 files, 2026-12-07; 88
+    repaired as fixture drift, each against a named commit; what follows needed more than that):
+    - *Since `077c6932c0` (square wiring, `owners=arange`):* a new row reads every owned symbol
+      (`test_familiar_tier.py` (3), `test_attention_promotion.py` (2),
+      `test_candidate_trial_growth.py` (1), `test_sentence_priming.py` (2)); one added
+      membership makes Sigma entries for every word (`test_item18_placement.py` (1)); the
+      gradient from percepts to the idea is zero (`test_final_generation.py` (1)); the stem
+      units of `test_meronomy_ladder.py` (1, probable, not confirmed). Item 1.35's matrix.
+    - *STM size:* `ConceptualSpace._stm_shift_and_push` (`bin/Spaces.py`) writes `[B, cap, D]`
+      where the tree has `2 * cap` places (`test_stm_push_compile.py` (4),
+      `test_truth_ideas_routing.py` (2)); `decode_prior_stm_peer` asks that the STM's size equal
+      the concept locations, which no construction gives (`test_prior_stm_symbol_peer.py` (5));
+      `STMChunks.deposit` returns the vine unchanged and `while_loop` reads it as aliased
+      (`test_peer_pipeline.py` (1), `test_item135_look_history.py` (1, inferred)).
+    - *An untaught chooser under learned legality* takes no look or never closes
+      (`test_item14_loop_takes_rules.py` (1), `test_item14_one_step.py` (1)). Tests that force a
+      reading now also mask the menu, test by test; `reading_fixtures`' `read_in_source_order`,
+      `push_where_offered` and `force_absolute_reading` should do it once, and the last still
+      names the retired `change`.
+    - *Certificates that no longer learn:* `test_item17_echo.py` (6: 0 of 19 echoed),
+      `test_reading_pretraining.py` (2), `test_item17_word_said_back.py` (2),
+      `test_item17_reading_memory.py` (2), `test_item17_corpus_parthood.py` (1),
+      `test_item17_rules_available.py` (1), `test_item18_finish.py`,
+      `test_percept_collection_binding.py`, `test_concept_output.py` (1),
+      `test_item17_word_from_concept.py` (1). Not traced.
+    - *After merge `a06bba92a9`:* the trial policy's answer path has no gradient
+      (`test_trial_policy_ownership.py` (2)); `test_percept_field_compaction.py` (1). After
+      merge `92f8f4a42a`: `test_item17_query.py::52d`.
+    - *Other production sites:* an in-place autograd error at `bin/GradientProjection.py:109`
+      once the loop is given its reading (`test_whole_paths.py` (1)); `Models.py:8312` moves Pi
+      to cuda on a CPU build and chunked and legacy differ by 3.8e-4 under `no_grad`
+      (`test_compiled_word_chunk.py` (2)); retention removes sentence handles
+      (`bin/Memory.py`, `_unindex_row`; `test_part_store.py` (1)); `WholeSpace.forward` is not
+      reached from `model.forward` on `MM_xor` (`test_abstraction_order_canonical.py` (1));
+      `bin/PartsOfSpeech.flow_mask` names the retired `change`, `isEqual` and `isPart`.
+    - *Stale shared data and fixtures:* `data/games/inventory.json` lacks `measure`
+      (`test_game_corpus.py`); the when-reader inventory lacks nine readers
+      (`test_operators_round4a0.py`); `test/tetralemma_audit.py:41` names `IdeaRows`
+      (`test_tetralemma_leaf.py`); `test/comprehension_replay.py` lacks the `allocator.layer`
+      call (`test_item18_tree_first.py` (1)); `take_binary_rules` does not fill the free rounds
+      of a replayed path (`test_item135_sentence_loop.py` (1)).
+    - *Premises changed by design:* `test_item20_round1.py` (3: a swap names a binary node,
+      `put` overflows at the vine's bound), `test_stage_caches_retired.py` (1: the kept close
+      leaves the idea on the vine), `test_native_percept_inverse_final.py` (the retired swap of
+      the top pair), `test_item17_symbols.py::cert_a` (a source guard meets the scatter
+      sentinels of `43840fad59`).
+    - *Not traced:* `test_item14_unit_delay.py` (1), `test_item14_positive_evidence.py` (1),
+      `test_item16_scene_field.py` (1), `test_item4_review.py` (2), `test_forgetting.py` (1),
+      `test_derived_concept_codes.py`, `test_operators_round3a.py` (1),
+      `test_objective_ownership.py` (1), `test_word_store.py`, `test_prepared_answer_boundary.py`
+      (2), `test_item18_expect.py::test_81`, `test_learning_readiness.py` (1),
+      `test_episodic_concepts.py` (1), `test_expectation_defaults.py` (1).
+    - *Not failures of the code:* `test_taught_cut_cache.py` fails only under the `pin_cut`
+      plugin these runs use; `test_attention_host_work.py`, `test_item17_layers.py` and
+      `test_doc_links.py` need git history, which an exported tree lacks; `todo.md` and
+      `doc/plans/2026-12-03-item1-2-sentence-speed.md` link a benchmark under `doc/benchmarks/`,
+      which `.gitignore` leaves out.
 - **Tests that pass on one run and fail on the next** (CPU, same tree, 2026-12-07; no cause
-  traced): `test_item18_perceptual_scalar.py` (0 to 2 of 10, a different test each time),
+  traced): `test_item16_values.py` (a different set each run), `test_item17_code.py::test_48`,
+  `test_output_path_supervised.py[True]`, `test_occurrence_coordinates.py` (1),
+  `test_native_attention_field.py::trial_leaf_mask`, `test_item17_places.py` (1),
+  `test_item17_looks.py::test_15`, `test_epoch_history.py`, `test_item18_perceptual_scalar.py` (0 to 2 of 10, a different test each time),
   `test_item14_tree_evaluation.py::test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it`
   ("the lesson took no rule"), `test_item17_looks.py::test_30_33a_35_36_42`, and one of
   `test_item17_fragments.py`.
@@ -576,6 +636,31 @@ Standing rules:
    (`0584c3e56c`, 2026-11-29) is already contained in `item1-4-single-stage`; nothing of item
    1.3 was built or changed in the item 1.4 work of 2026-12-05 and 2026-12-06. Item 1.3 tests
    its own integration.
+   **Owed: every operator of [ModelLoop](doc/ModelLoop.md) built, each with a test (Alec,
+   2026-12-07: "Please make sure visualize is built, along with all other operators, and that
+   testpoints are added for each. that is 1.3 work.").** Every name the complete grammar
+   declares has a row in ModelLoop's contract table that links a test
+   (`test_operator_catalogue.py`). These are described there and declared by no grammar, at
+   `63e811aa40`:
+   - `visualize` and `conceptualize`: one step of Sigma, back from a whole to its perceptual
+     parts and forward from the parts to the whole. `imagine` (item 1.4, built) is the whole
+     way back, the top-down half of `cognize`, and lights the attended buffer;
+     `visualize` is its single Sigma step.
+   - `cognize`: one round of bottom-up and top-down processing. `think`: the presentation of an
+     STM reference through `apply()`. Both are names of the proposed schedule; neither is an
+     operator a row can take.
+   - `parts` and `wholes`: built as functions (`FieldProjection.parts`, `.wholes`, `.extend`),
+     not operators of the loop.
+   - `is-a` and `has-a`: a definition across Pi and a membership across Sigma, described as
+     binary operations; `define` writes the two directed relations today.
+   - `negate` and `ignore`: the specification's names for the grammar's `not` and `non`; one
+     name each is owed, not a second operator.
+   - Future Work names with no description: `internaIdentity`, `externalIdentity`,
+     `isomorphicIdentity`, `referentialIdentity`.
+   Also owed here: the parthood tests with and without `imagine` (Alec, 2026-12-07: "the model
+   should be able to learn parthood without a boolean by having that projection at input. But
+   again, test even without it"): the same held-out part questions, answered true or false,
+   with `imagine` not offered, offered from the start, and offered after training without it.
    Every grammatical operator has its forward and inverse action on points, and the conceptual
    hierarchy has one shared operation, `extend(point)`, which lights the lower orders down to the
    basic phenomena from a point that need have no stored concept row: *the unicorn ran* is
