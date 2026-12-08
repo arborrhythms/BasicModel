@@ -630,8 +630,8 @@
            neither the compose chooser's menu nor the walk's. Where done
            does not run, a row's rounds end when no operator can be taken
            or its turns are spent. Nothing reaches the STM tree but by
-           enqueue. Name dequeue and act to enable motor output: dequeue
-           takes the oldest STM entry into the output buffer, act emits it.
+           enqueue. Name act to enable motor output: act speaks the
+           oldest STM entry and removes it; dequeue drops it unused.
            Name imagine to let a row light the attended buffer with its
            oldest STM entry, taken down the way back; the entry stays.
            A fragment not running is still taught which

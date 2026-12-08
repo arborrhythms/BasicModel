@@ -16,6 +16,70 @@
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
 `main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
 
+- **Whole-suite run of `1c9f4dffc9` (2026-12-08, ArborStudio, CPU): 171 failed, 53 errors,
+  7687 passed.** This is `main` with item 1.3 merged, before the two changes below. The run
+  before it (`c4286f29c0`) had 211 failed, 53 errors. 52 failures and all but one error are
+  export artefacts (`test_attention_host_work`, `test_item17_layers`, `test_doc_links`), and
+  `test_taught_cut_cache` (7) fails only under the run's pinned cut. Files with failures,
+  count in brackets: candidate_wholes_blocks(16), chooser_architecture(2),
+  compiled_word_chunk(2), concept_output(4), episodic_concepts(1), event_storage(3),
+  expectation_defaults(1), final_generation(1), forgetting(1), free_reconstruction(1),
+  game_corpus(1), identification_evidence(1), item135_look_history(1),
+  item135_sentence_loop(1), item135_symbol_access(1), item13_extend_prototype(1),
+  item13_reciprocal_naming(2), item14_loop_takes_rules(1), item14_meta_concept(1),
+  item16_scene_field(1), item16_things(1), item17_corpus_parthood(1), item17_echo(7),
+  item17_looks(3), item17_places(1), item17_reading_memory(1), item17_symbols(1),
+  item17_word_said_back(1), item18_expect(1), item18_finish(2), item18_perceptual_scalar(1),
+  item18_tree_first(1), item18_trust(9, 1 error), item20_round1(3), item55_mechanisms(2),
+  item6_2_thinking(4), learning_readiness(1), math_chain(1), math_chain_repair(1),
+  math_chain_section14(2), meronomy_ladder(1), negative_expectation(3),
+  no_graph_at_sentence_end(1), objective_ownership(1), occurrence_coordinates(1),
+  operators_final_b(1), operators_round2c(1), operators_round3a(1), operators_round4a0(1),
+  output_path_supervised(2), output_percept_pyramid(2), output_walk(1), part_store(1),
+  parts_of_speech(1), peer_pipeline(2), percept_transitivity(1), prepared_answer_boundary(4),
+  prior_stm_symbol_peer(5), reading_pretraining(2), reasoning_cde_model(1), recon_bench(2),
+  reference_description(2), replacement_kernel_contracts(5), runtime_split_ingestion(1),
+  sentence_compose(1), sentence_fullgraph_regions(1), stage_caches_retired(1),
+  stm_push_compile(4), taxonomy_boundary(1), taxonomy_entry(1), taxonomy_policy(1),
+  testpoint(1), thought_binding(6), thought_infer(4), thought_intuition(1),
+  thought_operation_catalog(2), thought_review(2), trial_policy_ownership(2),
+  truth_ideas_routing(2), unified_thought_controller(2), whole_paths(1), word_admission(1),
+  word_store(1). Since fixed on `main`: forgetting, thought_binding, one of
+  compiled_word_chunk's two, one of item14_text_and_intensity's.
+
+- **`act`, `think`, `dequeue` rebuilt as ruled; what is left of the answer path (2026-12-08).**
+  `act` and `think` use and remove the oldest entry, `dequeue` drops it. Left open:
+  - *Three executors named `act`* share one running flag: the loop operator (paints the motor
+    field), the thought operation (`act.thought` in `complete.grammar`, collected by
+    `Output.emitted_meanings`), and the generate-walk terminal (`bin/Generative.py:780`). A
+    thought-level `act` now speaks when the loop's `act` painted nothing; when both emit in one
+    batch the motor field still speaks alone. The generate walk is a pass after the loop, not
+    a round of it, with its own charge (`answer_pyramid_cost`). Alec, told of the two paths:
+    "Im worried by "output" and "generate" being separate ... The grammars are in a single
+    loop at this point." Claude's reading: retire `act.thought`, the generate terminal and the
+    walk's charge, so the loop's `act` is the only speaker. Not built.
+  - *Speaking when silence is wanted* costs 0 on the motor output and nearly 1 on the generate
+    walk. Asked of Alec, not answered: slight `act` penalty only, or the full output error.
+  - *Correct against misspelt at byte grades near 0.05 to 0.25*: correct can cost about 0.0003
+    more. Not asserted in `test_item14_silence_cost.py`.
+  - `test_output_percept_pyramid.py` still orders costs by varying the wanted text (silence
+    wanted costs 0, "Fylix." .38, "Felix." .88); these are on different scales. To restate by
+    varying the answer. `test_output_intensity` still reads zero intensity.
+  - The thought-level `act` has no route to intensity.
+  - `LOOP_CONTEXT_DIM` went from 7 to 6: a checkpoint saved with the 7-wide
+    `loop_context_proj.weight` does not load.
+  - `data/lessons/age-chart.json:13` opens `dequeue` at age 2.75 without `act` (now a pure
+    drop); `doc/ModelLoop.md:30` describes `think()` presenting the current STM reference
+    during a preorder traversal, written before `think` removed its entry.
+  - `test_doc_links.py` fails on three files in a real checkout (not the export artefact):
+    `doc/benchmarks/2026-12-03-sentence-speed-baseline.md` is linked from `todo.md` and
+    `doc/plans/2026-12-03-item1-2-sentence-speed.md` and is not in the tree (item 1.2), and
+    `doc/plans/2026-12-04-new-proposal-for-language.md` has two links to `v`.
+  - Memory stack, for the spot check after the refactor: `test_item18_trust.py` (the fixture
+    admits "hello" as word 87 and the lesson's reading nominates a second concept 133 for the
+    same form, so `word_object_poles` finds neither on the native field and trust evidence is
+    (0, 0)); check that the reading seats the word `interpret.word_for_form('hello')` returns.
+
 - **Alec's answers to the audit's four questions (2026-12-08).** The audit is
   `doc/plans/2026-12-08-intrusive-logic-audit.md`. His words are quoted; what follows each
   quote is Claude's reading and what the code holds today. None of the four is built yet.
