@@ -247,7 +247,7 @@ def test_repeated_scalar_observations_admit_collection_after_the_open_read(named
     monkeypatch.setattr(model, '_attention_forms', ([[form]],), raising=False)
     monkeypatch.setattr(model, '_scalar_present', {0: dict(percept=percept, occurrence=('bp', percept))}, raising=False)
     owner._open_read()
-    assert owner.order_zero_wiring.reading
+    assert owner.order_zero.reading
     for _ in range(owner.concept_mint_count):
         commit(model, 0, torch.tensor([True]))
     assert not objects(owner, word)

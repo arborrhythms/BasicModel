@@ -185,8 +185,6 @@
       <xs:element name="sigmaStartScale" type="xs:double" minOccurs="0"/>
       <!-- Global reduction of concept evidence: 1 reduces the two piles, 0 carries both. -->
       <xs:element name="perceptsFromIgnoto" type="xs:boolean" minOccurs="0"/>
-      <!-- Read-only compatibility with historical model files. -->
-      <xs:element name="personality" type="xs:string" minOccurs="0"/>
       <xs:element name="prematureMeasuring" type="xs:integer" minOccurs="0"/>
       <xs:element name="collapseEveryOrder" minOccurs="0" default="yes">
         <xs:simpleType><xs:restriction base="xs:string">

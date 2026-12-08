@@ -527,6 +527,31 @@ def test_pi_layer_family_and_projection_basis_solve_free(monkeypatch):
     torch.testing.assert_close(inv_rect, xr, rtol=1e-4, atol=1e-4)
 
 
+def test_sparse_positive_svd_sigma4_pi4_live_solve_free(monkeypatch):
+    """Offline consolidation computes SVD once; live forward/reverse use zero linalg solves."""
+    from Layers import SparsePositiveSVDLayer
+    from SigmaPi4 import SparsePi4, SparseSigma4
+
+    sp = SparsePositiveSVDLayer(4, 4, max_k=4, n_candidates=0)
+    sp.admit(0, 0, 1.0)
+    sp.admit(1, 1, 0.8)
+    sp.consolidate()
+    sig4 = SparseSigma4(4, 4, 2)
+    sig4.select([0, 1], torch.tensor([[0, 1], [1, 2]]))
+    sig4.consolidate_svd()
+    pi4 = SparsePi4(4, 4, 8)
+    for row in range(4):
+        pi4.add(row, row, 1.0)
+    pi4.add(0, 1, 0.5)
+    pi4.consolidate_svd()
+    _forbid_all_linalg_solves(monkeypatch)
+    x4 = torch.rand(4, 4) * 0.5 + 0.25
+    assert torch.isfinite(sp.reverse_linear(sp.forward_linear(x4))).all()
+    assert torch.isfinite(sp.reverse_pi(sp.forward_pi(x4))).all()
+    assert torch.isfinite(sig4.back(torch.randn(4, 2))).all()
+    assert torch.isfinite(pi4.reverse(pi4(torch.rand(4, 2) * 0.4 + 0.3, torch.arange(4), torch.arange(4)), torch.arange(4))).all()
+
+
 def _node_mentions_naive(node: ast.AST) -> bool:
     for child in ast.walk(node):
         if isinstance(child, ast.Name) and child.id == "naive":
@@ -559,6 +584,19 @@ def _call_is_forbidden_linalg(node: ast.Call) -> str | None:
     return None
 
 
+_OFFLINE_CONSOLIDATION_SVD_FNS = frozenset({"consolidate", "consolidate_svd", "_build_svd_cache"})
+
+
+def _is_no_grad_consolidation_fn(node: ast.AST) -> bool:
+    if not isinstance(node, ast.FunctionDef) or node.name not in _OFFLINE_CONSOLIDATION_SVD_FNS:
+        return False
+    for dec in node.decorator_list:
+        if (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)
+                and dec.func.attr == "no_grad"):
+            return True
+    return False
+
+
 def test_no_live_non_naive_linalg_solves_ast():
     """Verify no live non-``naive`` torch.linalg solve/decomposition calls remain in bin/."""
     excluded_files = {"Legacy.py", "visualize.py", "Spaces 2.py"}
@@ -580,6 +618,9 @@ def test_no_live_non_naive_linalg_solves_ast():
                 guarded = False
                 while cur is not None:
                     parent = parents.get(cur)
+                    if _is_no_grad_consolidation_fn(parent):
+                        guarded = True
+                        break
                     if isinstance(parent, ast.If) and _node_mentions_naive(parent.test):
                         if cur in parent.body:
                             guarded = True

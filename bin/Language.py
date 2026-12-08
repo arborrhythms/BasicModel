@@ -12613,6 +12613,8 @@ class LanguageSpace(nn.Module):
 
     def motor_output_enabled(self):
         """Whether the compose loop owns the output buffer for this curriculum."""
+        if torch.compiler.is_compiling():
+            return False
         return self.tree_available[1:3].any()
 
     def answers_once(self):

@@ -50,9 +50,21 @@ def test_dense_and_seated_fields_read_the_same_mixed_symbol():
     torch.testing.assert_close(closed[2, :, 0], expected.tanh())
 
 
+def _square(blocks=(16, 16, 8, 4)):
+    """A square store: rows of orders 0 to 3, each with its symbol."""
+    from Layers import ConceptStore
+    return ConceptStore.square(sum(blocks), blocks=blocks)
+
+
+def _concept(store, order, name):
+    """A row of ``order`` holding concept ``name``, with its symbol."""
+    row = store._allocate(('concept', name), order)
+    store.symbol_table.principal(row, name)
+    return row
+
+
 def test_a_ladder_passes_its_lanes_in_a_store_with_a_mixed_symbol():
     from Layers import thing_lanes
-    from test_item14_wiring import _square, _concept
     store = _square()
     member = _concept(store, 0, 100)
     other = _concept(store, 0, 101)

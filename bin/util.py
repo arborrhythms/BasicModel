@@ -1897,7 +1897,6 @@ class XMLConfig:
         Retired architecture knobs are rejected at ingestion.
         """
         architecture = data.get("architecture", {}) or {}
-        legacy = architecture.pop('personality', None)
         policy = None
         for key in ('notScale', 'prematureMeasuring'):
             if key in architecture:
@@ -1908,16 +1907,6 @@ class XMLConfig:
                 if policy is not None and policy != migrated:
                     raise ValueError(f'{source_path}: conflicting evidence settings')
                 policy = migrated
-        if legacy is not None:
-            profile = str(legacy).casefold()
-            if profile not in ('basic', 'erasmus', 'animus', 'basho'):
-                raise ValueError(f'{source_path}: unknown legacy personality {legacy}')
-            if profile in ('erasmus', 'animus'):
-                policy = 'no'
-            if profile == 'animus':
-                architecture['conceptLayers'] = 1
-            if profile == 'basho':
-                architecture['eventLevelSpeech'] = True
         if policy is not None:
             if architecture.setdefault('collapseEveryOrder', policy) != policy:
                 raise ValueError(f'{source_path}: conflicting evidence settings')

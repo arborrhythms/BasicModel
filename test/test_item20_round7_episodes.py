@@ -147,6 +147,8 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         nominated_forms(model, ['alpha', 'beta'])
         with torch.no_grad():
             source = model.inputSpace.prepInput(['alpha', 'beta'])
+            # Store an earlier episode per concept so content recall finds a prior row when the latest is held in STM.
+            model.forward(source)
             model.forward(source)
         indices = [committed[b] for b in (0, 1)]
         assert all(bool((store.episodic_concepts[index] >= 0).any()) for index in indices)

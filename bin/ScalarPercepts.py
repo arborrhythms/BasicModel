@@ -69,7 +69,7 @@ def commit(model, sid, active):
             word = owner.interpret.word_for_form(form)
             if word is not None and form:
                 args = (word, reading['percept'], reading['occurrence'])
-                if getattr(getattr(owner, 'order_zero_wiring', None), 'reading', False):
+                if getattr(getattr(owner, 'order_zero', None), 'reading', False):
                     # A newly minted collection reads its member immediately.
                     # Its Sigma cannot admit that member until backward ends.
                     owner.__dict__.setdefault('_pending_scalar_views', []).append((*args, batch))

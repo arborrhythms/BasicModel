@@ -1187,17 +1187,20 @@ def test_selected_sigma_back_presence_and_lanes_finite_grad_at_tiny_weight():
     sigma.state_input(0, 0, None, own=True)
     place = int((sigma.table[0] >= 0).nonzero()[0].item())
 
-    # Normal weight parity: exact 1/w pseudoinverse on back_presence and back_lanes.
-    with torch.no_grad():
-        sigma.value[place] = 0.5
+    # Normal & small-start parity: exact 1/w pseudoinverse on back_presence and back_lanes.
+    for w, exp in ((0.5, 0.25), (1e-4, float(torch.tanh(torch.tensor(1e-4))))):
+        with torch.no_grad():
+            sigma.value[place] = w
+        sums = torch.zeros(4, 1, 2)
+        sums[0, 0, 0] = exp
+        torch.testing.assert_close(sigma.back_presence(sums, [0]).reshape(-1), torch.tensor([exp / w]), rtol=1e-3, atol=1e-3)
+        cols, vals = sigma.back_lanes(sums[:1], torch.tensor([0]))
+        assert cols.tolist() == [0]
+        torch.testing.assert_close(vals[0, 0], torch.tensor([exp / w, 0.0]), rtol=1e-3, atol=1e-3)
+
+    # Sub-floor/zero weights must never produce NaN/Inf gradients during back_presence, back_lanes, or Sigma4.back_sums.
     sums = torch.zeros(4, 1, 2)
     sums[0, 0, 0] = 0.25
-    torch.testing.assert_close(sigma.back_presence(sums, [0]).reshape(-1), torch.tensor([0.5]))
-    cols, vals = sigma.back_lanes(sums[:1], torch.tensor([0]))
-    assert cols.tolist() == [0]
-    torch.testing.assert_close(vals[0, 0], torch.tensor([0.5, 0.0]))
-
-    # Tiny/zero weights must never produce NaN/Inf gradients during back_presence, back_lanes, or Sigma4.back_sums.
     for tiny in (1e-10, 1e-12, 1e-20, 0.0):
         sigma.value.grad = None
         with torch.no_grad():

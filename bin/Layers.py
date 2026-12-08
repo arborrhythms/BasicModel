@@ -6548,7 +6548,7 @@ class SparseLDULayer(Layer):
         shape = (-1,) + (1,) * (y.ndim - 1)
         z = unit_solve(y, source, target, upper, self.longest_chain)
         d = d.reshape(shape)
-        d_floor = 2.0 ** -12 if d.dtype != torch.float16 else 2.0 ** -3
+        d_floor = 2.0 ** -22 if d.dtype != torch.float16 else 2.0 ** -3
         live = d.abs() > d_floor
         z = torch.where(live, z / torch.where(live, d, 1.), 0.)
         return unit_solve(z, source, target, lower, self.longest_chain_lower)
@@ -8485,7 +8485,7 @@ class SelectedSigma(Layer):
         weights = routes.new_zeros(n_edges, 2, 2).index_add(0, edge, routes)
         norm = sums.new_zeros(self.nOutput, 2).index_add(0, row, weights.square().sum(1))
         dense = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)
-        norm_floor = 2.0 ** -24 if sums.dtype != torch.float16 else 2.0 ** -6
+        norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
         normalized = dense.reshape(self.nOutput, -1, 2) / torch.where(norm > norm_floor, norm, 1.)[:, None]
         demand = torch.einsum('ebo,eio->ebi', normalized[row], weights)
         result = demand.new_zeros(len(cols), *demand.shape[1:]).index_add(0, compact, demand)
@@ -8522,7 +8522,7 @@ class SelectedSigma(Layer):
             target = target.index_add(0, rows, -torch.where(held, contribution, 0.))
             routes = torch.where(held, 0., routes)
         norms = sums.new_zeros(self.nOutput, 1, routes.shape[-1]).index_add(0, rows, routes.square())
-        norm_floor = 2.0 ** -24 if sums.dtype != torch.float16 else 2.0 ** -6
+        norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
         normalized = target / torch.where(norms > norm_floor, norms, 1.)
         sent = (normalized[rows] * routes).sum(-1)
         recovered = sums.new_zeros(len(symbols), sent.shape[1]).index_add(0, at, sent)
@@ -8606,7 +8606,7 @@ class SelectedSigma(Layer):
         z = unit_solve(a, source.index_select(0, upper) - nS, target.index_select(0, upper) - nS,
                        factors(upper), self.depth_upper)
         d = self._concept_d(torch.arange(self.nOutput, device=device), factors)[:, None]
-        d_floor = 2.0 ** -12 if d.dtype != torch.float16 else 2.0 ** -3
+        d_floor = 2.0 ** -22 if d.dtype != torch.float16 else 2.0 ** -3
         live_d = d.abs() > d_floor
         z = torch.where(live_d, z / torch.where(live_d, d, 1.), 0.)
         if self.depth_lower:
@@ -8763,7 +8763,7 @@ class SelectedSigma(Layer):
         z = (unit_solve(y, layout['upper_src'], layout['upper_tgt'], v.index_select(0, upper_pos), self.depth_upper)
              if self.depth_upper and upper_pos.shape[0] else y)
         d = self._compact_slot_d(v, layout)[:, None]
-        d_floor = 2.0 ** -12 if d.dtype != torch.float16 else 2.0 ** -3
+        d_floor = 2.0 ** -22 if d.dtype != torch.float16 else 2.0 ** -3
         live_d = d.abs() > d_floor
         z = torch.where(live_d, z / torch.where(live_d, d, 1.), 0.)
         lower_pos = layout['lower_pos']

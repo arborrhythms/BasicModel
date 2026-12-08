@@ -29,6 +29,6 @@ class Sigma4(nn.Module):
     def back_sums(self, sums):
         weights = self.routes()
         squared_norm = weights.square().sum((-1, -2))
-        norm_floor = 2.0 ** -24 if sums.dtype != torch.float16 else 2.0 ** -6
+        norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
         normalized = sums / torch.where(squared_norm > norm_floor, squared_norm, 1.)
         return torch.einsum('...ab,abci->...ci', normalized, weights)
