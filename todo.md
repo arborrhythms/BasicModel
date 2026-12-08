@@ -89,6 +89,11 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     rules; forward rules run in the sentence rounds, thought rules after them, reverse rules
     only in the generate walk (its own chooser and charge, text made without the motor
     cortex); `act` in the rounds reverses the oldest entry whole with no reverse rule.
+    On the grammar file: "for simplicity, we might list the operators allowed in
+    compose/think/generate, but they should not be run in separate loops, and they should
+    exist as children of the same XML parent." (Today `<compose>` is under `<Symbolic>`,
+    `<generate>` is under `<thought>`.) Claude's reading: `<compose>`, `<think>` and
+    `<generate>` become three sibling lists under one parent, kept as a way of listing only.
     Claude's reading of what to build: every rule of all three families on the one menu at
     every round, no phase closing any of them; a forward rule uses the two oldest entries and
     leaves one; a reverse rule uses the oldest entry and leaves its two parts in its place,
