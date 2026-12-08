@@ -1318,6 +1318,21 @@ Standing rules:
    Claude builds; [spec](doc/plans/2026-11-09-item0-5-test-development.md)). On the day item 0
    starts, every measurement it reads has a harness that has run once on a small model, and the
    training corpus is frozen under one manifest.
+   - **Procedural Teacher and Assessment, 2026-12-07.** The Teacher generates lessons from
+     number names through quadratic equations. Assessment scores bare echo, feeling-to-word,
+     word-to-feeling and spoken instructions separately. Completing the course requires both
+     held-out transfer and the independent arithmetic grades. [Course and assessment](doc/plans/2026-12-04-new-proposal-for-language.md#procedural-math-teacher)
+     - On a fresh `data/Basic.xml` at `84401bf7d`, one CPU teaching round raised recognition
+       of held-out word boundaries from 0/57 to 57/57. Single-word echo scored 0/19 both
+       before and after practice. All 19 answers were empty, as were the answers for the
+       three practiced forms. The Teacher returned `learning` at `single-word echo`.
+       Number naming and the later grades remain unmeasured on this student.
+     - Reproduce from the BasicModel root with
+       `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none OMP_NUM_THREADS=1 python bin/SyntheticMath.py --model data/Basic.xml --seed 0 --facts 1 --rounds 1 --through 'number names'`.
+       On this Mac the default MPS run stopped in `Layers._place` during model construction.
+     - Resume at echo. Trace whether the student selects `dequeue` and `act` on the three
+       practiced forms, and what each emission decodes to. Recheck transfer on the 19 chart
+       words before advancing to number naming.
    - Scope (spec §5 to §10): the test and harness work from items 2, 1 and 0; transformation games;
      the math corpus as frozen graded rows; the staged training corpus; lessons and registered
      artifacts; the harnesses item 0 reads. What is built is recorded in spec §20.
