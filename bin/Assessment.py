@@ -761,10 +761,12 @@ def main(argv=None):
     parser.add_argument('--synthetic-seed', type=int, help='Generate and assess every age-chart row with this seed.')
     parser.add_argument('--math', action='store_true', help='Assess arithmetic, hypothesis questions and number modalities.')
     parser.add_argument('--examples', type=int, default=4, help='Maximum math cases per grade.')
+    parser.add_argument('--teacher-exam', action='store_true',
+                        help='Give the held-out generated math course exam without training.')
     args = parser.parse_args(argv)
     if args.examples < 1:
         parser.error('--examples must be positive')
-    if args.speed_only and (args.math or args.synthetic_seed is not None):
+    if args.speed_only and (args.math or args.teacher_exam or args.synthetic_seed is not None):
         parser.error('--speed-only conflicts with synthetic or math assessment')
     cfg_path = str(args.model.resolve())
     util.init_config(path=cfg_path, defaults_path=str((root / 'data/model.xml').resolve()))
@@ -782,6 +784,11 @@ def main(argv=None):
             with preserved(model):
                 report = assess_age(model, synthetic_seed=args.synthetic_seed)
             print(json.dumps(report))
+        if args.teacher_exam:
+            from SyntheticMath import STAGES, examples
+            print(json.dumps({stage: assess_math_examples(model, examples(
+                stage, 'test', args.synthetic_seed or 0, args.examples, model.inputSpace.scene_shape))
+                for stage in STAGES}))
         if args.math:
             from AssessmentMath import assess_math
             print(json.dumps(assess_math(model, args.synthetic_seed or 0, args.examples)))
@@ -790,6 +797,37 @@ def main(argv=None):
             print('age:', report['age'], 'chart_speed:', format_speed(report.get('speed')))
     finally:
         model.End()
+
+
+
+def assess_math_examples(model, cases):
+    """Score word, tally or felt answers after an independent, target-free read."""
+    from Output import intensity
+    from What import What
+    from Spaces import SentenceTooLong
+    state = _State(model)
+    records = []
+    for case in cases:
+        record = dict(task=case.task, input=case.text, context=case.context, prompt=case.prompt,
+                      expected=case.answer, correct=False)
+        with preserved(model, state):
+            try:
+                model.dispatch_per_row_reset([True])
+                present_context(model, case.context)
+                reading = model.understand(model.inputSpace.prepInput([case.text]))
+                question = What.inference(0, prompt=case.prompt)
+                answer = model.reverseOutput(reading, model.resolveAnswer(reading, question))
+                if isinstance(case.answer, float):
+                    field = intensity(model, answer)
+                    value = float(field.item()) if field is not None and field.numel() == 1 else None
+                    record.update(returned=value, correct=value is not None and abs(value-case.answer) <= .5/255.)
+                else:
+                    value = answer.texts[0] if answer.texts else None
+                    record.update(returned=value, correct=value == case.answer)
+            except SentenceTooLong as error:
+                record['unavailable'] = str(error)
+        records.append(record)
+    return records
 
 
 if __name__ == '__main__':

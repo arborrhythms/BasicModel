@@ -362,3 +362,26 @@ arithmetic grades and presents the same personality comparison questions
 to each model. Its separate number probe uses the naming lesson scale of
 25 intensity levels per unit. The model receives either a word or one
 pixel and both the word and intensity outputs are scored from that reading.
+
+### Procedural math teacher
+
+Run `python bin/SyntheticMath.py --model data/Basic.xml --save student.ckpt`.
+The model's existing `teacher.teach_math(model)` trains on sentences,
+premises, feelings and pixel collections generated from a grammar and a
+seed. Number names first accompany felt values. In the addition lesson a
+pair can appear as a verbal sum, a sum over bound names, two collections
+in one scene, or a request to draw the result. The drawing is a row of
+emitted tally marks in brackets. Each occupied input location counts as
+one object. Positions and brightness vary between presentations.
+
+The course checks its earlier stages before advancing, and teaches the
+first stage that failed. `--facts` controls the sampled facts per stage
+and `--rounds` bounds teaching attempts per stage. A final exam uses a
+separate split. Addition holds out unordered operand pairs in all its
+presentations and also excludes them from training chains. The test
+sample includes two plus three. `Assessment.py --teacher-exam --model
+data/Basic.xml --checkpoint student.ckpt` runs the generated exam on a
+saved student. The score describes performance on the sampled problems.
+High-school topics include linear equations, integer right triangles
+and factorizable quadratics. The established age chart retains its own
+criteria.

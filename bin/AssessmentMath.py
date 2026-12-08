@@ -37,7 +37,8 @@ def number_modalities(model, numbers):
         if not 0 <= number <= 10:
             raise ValueError('the intensity lesson represents numbers zero through ten')
         word, level = NUMBER_WORDS[number], 25 * number
-        for sense, stimulus in [('word', word), ('pixel', dict(text='', scene=[[0, 0, 0, level]]))]:
+        scene = [[0, 0, 0, level]] if level else torch.zeros(1, 1)
+        for sense, stimulus in [('word', word), ('pixel', dict(text='', scene=scene))]:
             record = dict(number=number, source=sense, expected_word=word, expected_value=level / 255.)
             records.append(record)
             if space.model_type != 'embedding' or (sense == 'pixel' and

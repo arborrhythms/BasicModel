@@ -206,6 +206,13 @@ class Teacher:
         self._staged_source_rows = None
         self._install_context(self.context)
 
+    def teach_math(self, model, **options):
+        """Train this student on generated mathematics and assess transfer."""
+        from SyntheticMath import teach_course
+        if model.teacher is not self:
+            raise ValueError('use the teacher that owns the student')
+        return teach_course(model, **options)
+
     def __deepcopy__(self, memo):
         """Copy model-owned Teacher state without copying a live loss graph.
 
