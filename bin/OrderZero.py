@@ -49,6 +49,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         self._nnz = 0
         self.members = {}
         self.keys = []
+        self._row_member_keys = []
         self._col_rows = {}
         self._columns_stale = True
 
@@ -58,6 +59,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        self._row_member_keys = []
         return
 
     @property
@@ -88,12 +90,17 @@ class SparsePositivePi(SparsePositiveSVDLayer):
             raise OverflowError('the first Pi has no room for another entry')
         ids = [self.member(k) for k in uniq]
         vals = [float(weight)] * len(ids) if weights is None else [float(w) for w in weights][:len(ids)]
-        for inp, val in zip(ids, vals):
-            dest_row, _ = self.admit(row, inp, val)
-            if dest_row != row:
-                self.row_owner[dest_row] = row
+        self._in_append = True
+        try:
+            for inp, val in zip(ids, vals):
+                dest_row, _ = self.admit(row, inp, val)
+                if dest_row != row:
+                    self.row_owner[dest_row] = row
+        finally:
+            self._in_append = False
         self.n_rows = row + 1
         self._nnz += len(ids)
+        self._row_member_keys.append(uniq)
         self._columns_stale = True
         return row
 
@@ -115,8 +122,12 @@ class SparsePositivePi(SparsePositiveSVDLayer):
 
     def row_members(self, row):
         """A row's entries across its base and tied extension rows."""
+        idx = int(row)
+        cached = self.__dict__.get('_row_member_keys')
+        if cached is not None and len(cached) == self.n_rows and 0 <= idx < len(cached):
+            return list(cached[idx])
         out = []
-        for r in self.tied_chain(int(row)):
+        for r in self.tied_chain(idx):
             for s in range(self.max_k):
                 if bool(self.mask[r, s]):
                     out.append(self.keys[int(self.indices[r, s])])
@@ -202,11 +213,21 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         return value
 
     @torch.no_grad()
+    def admit(self, row, inp, weight):
+        """Force invalidation of host member-key cache when an entry is mutated directly."""
+        dest = super().admit(row, inp, weight)
+        # Keep _row_member_keys coherent only while append() owns the write; direct callers invalidate.
+        if not self.__dict__.get('_in_append', False):
+            self._row_member_keys = []
+        return dest
+
+    @torch.no_grad()
     def forget_zeroed(self, *, min_weight=2.0 ** -10):
         """Remove dormant entries below ``min_weight`` and keep ``nnz`` and column index in sync."""
         removed = super().forget_zeroed(min_weight=min_weight)
         if removed:
             self._nnz = max(0, self._nnz - removed)
+            self._row_member_keys = []
             self._columns_stale = True
         return removed
 
@@ -223,6 +244,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         self._svd_active_buf.fill_(False)
         self._svd_active = False
         self.n_rows, self.members, self.keys = 0, {}, []
+        self._row_member_keys = []
         self._nnz = 0
         self._col_rows = {}
         self._columns_stale = False

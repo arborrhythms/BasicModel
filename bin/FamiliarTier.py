@@ -533,7 +533,25 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
         opened = open_fn(model, sid, acts)
     else:
         from ConceptSpread import prepare_prime
+        alloc = getattr(owner, '_concept_allocator', None)
+        if alloc is not None and 0 in getattr(alloc, '_layers', {}):
+            alloc.layer(0).concept_rows(torch.zeros(1, dtype=torch.long, device=acts.device))
+        owner._mark_owner_sparse_dynamic(acts.device)
         prepared = prepare_prime(owner, int(owner.nVectors), int(acts.shape[1]), acts.device)
+        def _md(t, dim):
+            if torch.is_tensor(t) and t.ndim > dim and t.shape[dim] >= 2:
+                torch._dynamo.maybe_mark_dynamic(t, dim)
+        _md(acts, 2)
+        _md(getattr(owner, '_cs_field_where', None), 1)
+        _md(getattr(owner, '_cs_field_when', None), 1)
+        _md(getattr(owner, '_cs_field_wires', None), 1)
+        _graph = prepared[0]
+        for _t in (_graph.parent, _graph.child, _graph.weight, _graph.swap):
+            _md(_t, 0)
+        if _graph.routes is not None:
+            for _t in _graph.routes:
+                _md(_t, 0)
+        _md(prepared[2], 1)
         opened = open_fn(model, sid, acts, prepared)
     model._definition_fold_field = acts.detach()
     from ConceptEvidence import symbols

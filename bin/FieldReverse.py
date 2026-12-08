@@ -388,19 +388,22 @@ def content(amounts, byte_codes, spellings, form_codes):
     # Places last so an offset reads its own contiguous slice. Keep the
     # vocabulary summation in its original order, even across work blocks.
     padded = F.pad(amounts, (0, 0, 0, L)).transpose(1, 2).contiguous()     # [B, 256, P + L]
-    step = max(1, (1 << 22) // max(1, B * L * (P + L)))
-    if step >= Fn:
+    if torch.compiler.is_compiling():
         cover = _form_cover(padded, spellings, P)
     else:
-        from torch.utils.checkpoint import checkpoint
-        blocks = []
-        for forms in spellings.split(step):
-            if padded.requires_grad and torch.is_grad_enabled():
-                blocks.append(checkpoint(_form_cover, padded, forms, P,
-                                         use_reentrant=False, preserve_rng_state=False))
-            else:
-                blocks.append(_form_cover(padded, forms, P))
-        cover = torch.cat(blocks, 1)
+        step = max(1, (1 << 22) // max(1, B * L * (P + L)))
+        if step >= Fn:
+            cover = _form_cover(padded, spellings, P)
+        else:
+            from torch.utils.checkpoint import checkpoint
+            blocks = []
+            for forms in spellings.split(step):
+                if padded.requires_grad and torch.is_grad_enabled():
+                    blocks.append(checkpoint(_form_cover, padded, forms, P,
+                                             use_reentrant=False, preserve_rng_state=False))
+                else:
+                    blocks.append(_form_cover(padded, forms, P))
+            cover = torch.cat(blocks, 1)
     return out + cover.transpose(1, 2) @ form_codes
 
 
@@ -483,6 +486,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     from SentenceField import field_concepts
     from Salience import reverse
     from Understanding import MotorField
+    is_motor = getattr(field, 'is_motor', None)
+    if is_motor is None:
+        is_motor = isinstance(field, MotorField)
     if prepared_basic is None:
         rows = list(range(len(basic.index)))
         kept = basic.kept_percept(rows)[0]
@@ -490,7 +496,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         spelled, table = codebook(basic)
     else:
         rows, kept, whats, spelled, table = prepared_basic
-    if isinstance(field, MotorField):
+    if is_motor:
         # Dequeue already performed the conceptual inverse. Act supplies the
         # basic percepts directly to the shared spelling and placement decoder.
         activity = field.motor_activity
@@ -543,7 +549,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     when_code = ps.subspace.whenEncoding.encode(field.when[..., 0].long()).to(value) if ps.subspace.nWhen else None
     when = None if when_code is None else value.new_zeros(B, width, when_code.shape[-1])
     from Understanding import HeldField
-    if isinstance(field, HeldField):
+    is_held = getattr(field, 'is_held', None)
+    if is_held is None:
+        is_held = isinstance(field, HeldField)
+    if is_held:
         # The readings overlap (a word, its letters, the whole input): each
         # leaf's percept is pasted at its greatest place, by its match
         # there, and where two paste at one place the stronger stands, as
@@ -560,13 +569,12 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         if L:
             q_t = q.transpose(-2, -1)
             pasted_all = torch.matmul(q_t[:, None], offsets.permute(0, 2, 1, 3))
+            paste_idx = (position[:, None] + torch.arange(A, device=value.device)[None, :]).reshape(-1)
+            amounts = amounts.index_add(1, paste_idx, pasted_all.reshape(B, L * A, 256))
             if when is not None:
                 when_rhs = offsets.sum(-1).transpose(1, 2).unsqueeze(-1) * when_code[:, None, :, :]
                 when_all = torch.matmul(q_t[:, None], when_rhs)
-            for i in range(L):
-                amounts[:, i:i + A] += pasted_all[:, i]
-                if when is not None:
-                    when[:, i:i + A] += when_all[:, i]
+                when = when.index_add(1, paste_idx, when_all.reshape(B, L * A, when.shape[-1]))
     # A percept said with no concept row (a delimiter held between two
     # readings) is pasted whole at its own start: each byte of its spelling.
     said = getattr(field, 'said', None)
@@ -634,6 +642,21 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     return recovered
 
 
+class _ReverseInput:
+    """Unified carrier passed to compiled ``_reverse_core`` so Dynamo never guards on field subclass type."""
+    __slots__ = ('where', 'when', 'wires', 'said', 'motor_activity', 'evidence', 'is_motor', 'is_held')
+
+    def __init__(self, where, when, wires, said, motor_activity, evidence, is_motor, is_held):
+        self.where = where
+        self.when = when
+        self.wires = wires
+        self.said = said
+        self.motor_activity = motor_activity
+        self.evidence = evidence
+        self.is_motor = is_motor
+        self.is_held = is_held
+
+
 def reverse(model, sub, field, *, _core_fn=None):
     """The input's reconstruction leaf by leaf (rule 79; §19.133): draw host
     tie-breakers before entering compiled regions so Inductor preserves host
@@ -646,8 +669,10 @@ def reverse(model, sub, field, *, _core_fn=None):
     cs, registry = model._concept_owner(), model.where_registry
     cs.install_order_zero()
     from SentenceField import field_concepts
-    from Understanding import MotorField
-    concepts = field.evidence if isinstance(field, MotorField) else field_concepts(cs, field)
+    from Understanding import HeldField, MotorField
+    is_motor = isinstance(field, MotorField)
+    is_held = isinstance(field, HeldField)
+    concepts = field.evidence if is_motor else field_concepts(cs, field)
     basic = cs.basic_percepts
     B, E = field.where.shape[:2]
     dev = concepts.device
@@ -665,25 +690,30 @@ def reverse(model, sub, field, *, _core_fn=None):
     t0, t1 = registry._ranges['text']
     rand_what = torch.rand((B, E, P), device=dev) if P else None
     rand_where = torch.rand((B, E, t1 - t0), device=dev)
+    motor_activity = getattr(field, 'motor_activity', None) if is_motor else None
+    said = getattr(field, 'said', None)
+    reverse_input = _ReverseInput(
+        field.where, field.when, field.wires, said, motor_activity, field.evidence, is_motor, is_held)
     def _md(t, *dims):
         if torch.is_tensor(t):
             for d in dims:
                 if t.ndim > d and t.shape[d] >= 2:
                     torch._dynamo.maybe_mark_dynamic(t, d)
     _md(concepts, 2)
-    _md(getattr(field, 'said', None), 1)
+    _md(said, 1)
     _md(field.where, 1)
     _md(field.when, 1)
     _md(field.wires, 1)
-    cs._mark_owner_sparse_dynamic()
+    _md(motor_activity, 0, 2)
+    cs._mark_owner_sparse_dynamic(dev)
     _md(rows_t, 0)
     _md(kept_what, 0)
     _md(whats, 0)
     _md(spelled_t, 0)
-    _md(table, 0)
+    _md(table, 0, 1)
     _md(rand_what, 1, 2)
     _md(rand_where, 1)
-    return _core_fn(model, sub, field, rand_what, rand_where,
+    return _core_fn(model, sub, reverse_input, rand_what, rand_where,
                     (rows_t, kept_what, whats, spelled_t, table), concepts=concepts)
 
 

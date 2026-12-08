@@ -284,6 +284,8 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
         try:
             language.rule_available.zero_()
             language.tree_available.zero_()
+            if hasattr(language, 'sync_enabled_tree_ops'):
+                language.sync_enabled_tree_ops()
             for name in motor_lesson:
                 language.make_available(name)
             model.train()
@@ -294,6 +296,8 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
         finally:
             language.rule_available.copy_(rules)
             language.tree_available.copy_(tree)
+            if hasattr(language, 'sync_enabled_tree_ops'):
+                language.sync_enabled_tree_ops()
         # Practice the same response through the operator inventory used at assessment.
         teach(model, familiar, optimizer)
 

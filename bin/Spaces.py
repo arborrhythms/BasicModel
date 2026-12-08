@@ -16001,26 +16001,73 @@ class ConceptualSpace(Space):
                 ConceptualSpace._mark_tree_dynamic(item)
 
     @staticmethod
-    def _mark_sparse_sigma_dynamic(sigma):
+    def _mark_sparse_sigma_dynamic(sigma, device=None):
         if sigma is None:
             return
+        if not torch.compiler.is_compiling() and hasattr(sigma, 'place_kind'):
+            if hasattr(sigma, '_compact_layout'):
+                sigma._compact_layout(device)
+            if hasattr(sigma, '_pile_layout') and (
+                getattr(sigma, '_stated_enabled', False) or not getattr(getattr(sigma, 'negation', None), 'scale', True)
+            ):
+                sigma._pile_layout()
+                if hasattr(sigma, '_back_lanes_layout') and sigma._pile_indices is not None:
+                    dev = sigma.value.device if device is None else device
+                    sigma._back_lanes_layout(dev)
         for name in ('upper_places', 'lower_places', 'live_places', 'upper_between'):
             t = getattr(sigma, name, None)
             if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
                 torch._dynamo.maybe_mark_dynamic(t, 0)
         compact = getattr(sigma, '_compact', None)
         if isinstance(compact, dict):
-            for t in compact.values():
+            for k, t in compact.items():
+                if k != 'out_row_to_compact' and torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 0)
+        pile = getattr(sigma, '_pile_indices', None)
+        if isinstance(pile, tuple) and len(pile) >= 8:
+            for idx in (0, 1, 2, 3, 4, 5, 7):
+                t = pile[idx]
+                if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 0)
+        pile_syms = getattr(sigma, '_pile_unique_symbols', None)
+        if isinstance(pile_syms, tuple):
+            for t in pile_syms:
+                if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 0)
+        back_cache = getattr(sigma, '_back_lanes_cache', None)
+        if isinstance(back_cache, tuple) and len(back_cache) == 2 and isinstance(back_cache[1], tuple):
+            for t in back_cache[1][:5]:
                 if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
                     torch._dynamo.maybe_mark_dynamic(t, 0)
 
-    def _mark_owner_sparse_dynamic(self):
-        self._mark_sparse_sigma_dynamic(getattr(self, 'order_zero', None))
+    def _mark_owner_sparse_dynamic(self, device=None):
+        self._mark_sparse_sigma_dynamic(getattr(self, 'order_zero', None), device=device)
+        oz_cached = self.__dict__.get('_cached_oz_keyed_rows')
+        if isinstance(oz_cached, tuple) and len(oz_cached) >= 3:
+            t = oz_cached[2]
+            if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
+                torch._dynamo.maybe_mark_dynamic(t, 0)
         alloc = getattr(self, '_concept_allocator', None)
+        if alloc is not None:
+            seated = getattr(alloc, '_field_seated_names', None)
+            if seated is not None:
+                self._mark_tree_dynamic(seated)
         layer0 = None if alloc is None else alloc._layers.get(0)
         if layer0 is not None:
             for order in getattr(layer0, 'orders', ()):
-                self._mark_sparse_sigma_dynamic(order)
+                self._mark_sparse_sigma_dynamic(order, device=device)
+            row_lookup = layer0.__dict__.get('_concept_row_lookup')
+            if isinstance(row_lookup, tuple) and len(row_lookup) >= 5:
+                for t in row_lookup[3:]:
+                    if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
+                        torch._dynamo.maybe_mark_dynamic(t, 0)
+            for attr in ('_inventory_indices', '_spread_cache'):
+                cached = layer0.__dict__.get(attr)
+                if isinstance(cached, tuple) and len(cached) >= 2:
+                    self._mark_tree_dynamic(cached[1:])
+            closure_plan = layer0.__dict__.get('_closure_plan')
+            if closure_plan is not None:
+                self._mark_tree_dynamic(closure_plan)
 
     def cs_read_bank(self, bank, activity=None, *, publish=True, fixation=None, keep=True):
         """The order-zero concepts of a bank's readings, each event present
@@ -16031,10 +16078,15 @@ class ConceptualSpace(Space):
         if compiled is not None and not torch.compiler.is_compiling():
             alloc = getattr(self, '_concept_allocator', None)
             if alloc is not None:
-                alloc.layer(0).column_orders()
+                from FieldProjection import seated_names
+                layer0 = alloc.layer(0)
+                layer0.column_orders()
+                seated_names(alloc, int(layer0.nOutput), bank.table)
+                if layer0.__dict__.get('_closure_plan') is None and hasattr(self, '_prepare_closure_plan_host'):
+                    self._prepare_closure_plan_host(bank.table.device)
             self._oz_keyed_rows(bank.table.device)
             self._mark_bank_dynamic(bank)
-            self._mark_owner_sparse_dynamic()
+            self._mark_owner_sparse_dynamic(bank.table.device)
             field_caps = self._bucketed_look_field_caps(bank.rows)
             out = compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep,
                            field_caps=field_caps)

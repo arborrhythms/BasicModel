@@ -5809,6 +5809,15 @@ def first_held(mask, size):
     return at, mask.index_select(0, at)
 
 
+def _pow2_bound(count, cap, floor=64):
+    """Round ``count`` up to a power-of-two capacity floor for stable compiled bounds."""
+    n = int(count)
+    if n <= 0:
+        return 0
+    target = max(int(floor), n)
+    return min(int(cap), max(n, 1 << (target - 1).bit_length()))
+
+
 def unit_solve(y, source, target, value, steps):
     """``x`` with ``x @ (I + N) = y``, ``N`` strict (its entries make no
     cycle): ``x <- y - x @ N``, ``steps`` times from ``x = y``. Since
@@ -6933,6 +6942,7 @@ class SelectedSigma(Layer):
             self.register_buffer(name, torch.zeros(0, **long), persistent=False)
         #: The longest chains of U's and of L's entries: the steps of the way back.
         self.depth_upper = self.depth_lower = 0
+        self._upper_bound = self._lower_bound = self._live_bound = 0
         # The products of L and U at a place's pair (``(l, u, slot, place)``).
         self._products = None
         #: Rows the selector leaves as they are and the gradient does not move.
@@ -7196,13 +7206,15 @@ class SelectedSigma(Layer):
             self._record_cpu_buf(buf_name, topo_cpu[buf_name])
         self.depth_upper = self._depth(self.UPPER)
         self.depth_lower = self._depth(self.LOWER)
+        cap = self.nOutput * self.K
+        self._upper_bound = _pow2_bound(upper_places.shape[0], cap)
+        self._lower_bound = _pow2_bound(lower_places.shape[0], cap)
+        self._live_bound = _pow2_bound(live_places.shape[0], cap)
         self._products = None
         self._pile_indices = None
         self._pile_unique_symbols = None
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
-        if (getattr(self, '_stated_enabled', False) and not getattr(self, '_hold_pivots', True)) or not self.negation.scale:
-            self._pile_layout()
         self._changed()
 
     def _depth(self, kind):
@@ -7314,18 +7326,16 @@ class SelectedSigma(Layer):
         L; written at the triangles' places alone."""
         d = self._every_d(v, signed)
         device = v.device
-        upper, lower = self.upper_places.to(device), self.lower_places.to(device)
-        scales = v.new_ones(v.shape[0]).index_copy(
-            0, upper, self._d_at_slots(d, self.place_source.to(device).index_select(0, upper)))
-        return scales.index_copy(0, lower, d.index_select(0, self.place_target.to(device).index_select(0, lower)
-                                                          - self.nSymbols))
+        kind = self.place_kind.to(device)
+        upper_val = self._d_at_slots(d, self.place_source.to(device))
+        lower_val = d.index_select(0, (self.place_target.to(device) - self.nSymbols).clamp(0, self.nOutput - 1))
+        return torch.where(kind == self.UPPER, upper_val,
+                           torch.where(kind == self.LOWER, lower_val, v.new_ones(v.shape[0])))
 
     def _changed(self):
         self._topology += 1
         self._host = None
         self._compact = None
-        if not torch.compiler.is_compiling() and hasattr(self, 'place_kind'):
-            self._compact = self._build_compact_layout()
 
     def _apply(self, fn, *args, **kwargs):
         prev_cache = self.__dict__.pop('_cpu_buf_cache', None)
@@ -7344,8 +7354,6 @@ class SelectedSigma(Layer):
         self._pile_unique_symbols = None
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
-        if (getattr(self, '_stated_enabled', False) and not getattr(self, '_hold_pivots', True)) or not self.negation.scale:
-            self._pile_layout()
         self._changed()
         return result
 
@@ -7968,7 +7976,10 @@ class SelectedSigma(Layer):
         device = rows.device
         kind = self.place_kind.to(device).view(nO, K)
         source = self.place_source.to(device).view(nO, K)
-        bound = nO + len(self.upper_places) + 1
+        ub = self.__dict__.get('_upper_bound')
+        if ub is None:
+            ub = len(self.upper_places)
+        bound = nO + ub + 1
         unique = unique_fixed(rows, nO, min(len(rows), nO))
         row = unique.clamp(max=nO - 1)
         upper = (kind.index_select(0, row) == self.UPPER) & (unique < nO)[:, None]
@@ -8047,7 +8058,10 @@ class SelectedSigma(Layer):
             concept = (reached >= nS) & (reached < none)
             places, mine = self._row_places(torch.where(concept, reached - nS, nO))
             lower = (kind.index_select(0, places) == self.LOWER) & mine
-            at, lower = first_held(lower, min(len(lower), len(self.lower_places)))
+            lb = self.__dict__.get('_lower_bound')
+            if lb is None:
+                lb = len(self.lower_places)
+            at, lower = first_held(lower, min(len(lower), lb))
             places = places.index_select(0, at)
             target = torch.searchsorted(slots, reached.repeat_interleave(self.K).index_select(0, at))
             read = torch.where(lower, torch.searchsorted(slots, source.index_select(0, places)), nowhere)
@@ -8056,7 +8070,10 @@ class SelectedSigma(Layer):
         x = x * self._concept_d(torch.where(concept, slots - nS, -1), factors)[:, None]
         places, mine = self._row_places(unique)
         upper = (kind.index_select(0, places) == self.UPPER) & mine
-        at, upper = first_held(upper, min(len(upper), len(self.upper_places)))
+        ub = self.__dict__.get('_upper_bound')
+        if ub is None:
+            ub = len(self.upper_places)
+        at, upper = first_held(upper, min(len(upper), ub))
         places = places.index_select(0, at)
         target = torch.searchsorted(slots, torch.where(unique < nO, nS + unique, none)
                                     .repeat_interleave(self.K).index_select(0, at))
@@ -8382,7 +8399,7 @@ class SelectedSigma(Layer):
         order = torch.argsort(unique[:, 1], stable=True)
         counts = torch.bincount(unique[:, 1], minlength=self.nOutput)
         start = torch.cat((counts.new_zeros(1), counts.cumsum(0)))
-        most = int(counts.max()) if len(unique) else 0
+        most = _pow2_bound(int(counts.max()), self.nOutput * self.K, floor=8) if len(unique) else 0
         lengths = (len(direct), len(lower), len(upper), len(diagonal))
         packed_cpu = torch.tensor(direct + lower + upper + diagonal, dtype=torch.long)
         packed_dev = packed_cpu.to(device)
@@ -8543,7 +8560,10 @@ class SelectedSigma(Layer):
         places, mine = self._row_places(unique)
         table = self.table.to(device).reshape(-1).index_select(0, places)
         live = (table >= 0) & mine
-        at, live = first_held(live, min(len(live), len(self.live_places)))
+        lv = self.__dict__.get('_live_bound')
+        if lv is None:
+            lv = len(self.live_places)
+        at, live = first_held(live, min(len(live), lv))
         places = places.index_select(0, at)
         symbol = table.index_select(0, at).clamp_min(0) % nS
         slot = torch.where(live, self.symbol_slot.to(device).index_select(0, symbol), none)

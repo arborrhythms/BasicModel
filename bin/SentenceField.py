@@ -644,6 +644,54 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     return wanted
 
 
+@torch.no_grad()
+def prepare_charge_forms(model, field, *, hidden=True, text_width=None):
+    """Precompute observed form indices and overlaps on the host before compiled ``charge``."""
+    from FieldReverse import byte_rows, sentence_forms
+    from Omission import target as omission_target
+    radix = model.perceptualSpace.percept_store
+    targets = omission_target(model)
+    raw = (model._staged_concepts_in if targets is None else targets['raw'])[:, 0].long()
+    if text_width is not None:
+        raw = raw[:, :text_width]
+    dev = raw.device
+    positions = torch.arange(raw.shape[1], device=dev)
+    scope = ((positions[None, None] >= field.where[..., :1]) &
+             (positions[None, None] < field.where[..., 1:])).any(1)
+    asked = scope
+    hidden_t = torch.as_tensor(hidden, device=dev).expand(len(raw))
+    bytes_hidden = None if targets is None else targets.get('bytes')
+    if bytes_hidden is not None:
+        bytes_hidden = bytes_hidden & hidden_t[:, None]
+        out = F.pad(bytes_hidden, (0, max(0, scope.shape[1] - bytes_hidden.shape[1])))[:, :scope.shape[1]]
+        asked = scope & ~out
+    rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True)
+    if len(rows_of):
+        kept = found.nonzero(as_tuple=False).flatten()
+        rows_of = rows_of[kept]
+        spellings = spellings[kept]
+        found = found[kept]
+        cover = cover[:, :, kept]
+        Fn = int(len(rows_of))
+        if Fn > 0:
+            actual_L = max(1, int((spellings >= 0).sum(-1).max()))
+            L_bucket = max(8, 1 << (actual_L - 1).bit_length())
+            if spellings.shape[1] >= L_bucket:
+                spellings = spellings[:, :L_bucket]
+            else:
+                spellings = F.pad(spellings, (0, L_bucket - spellings.shape[1]), value=-1)
+            F_bucket = max(64, 1 << (Fn - 1).bit_length())
+            if F_bucket > Fn:
+                pad_n = F_bucket - Fn
+                rows_of = F.pad(rows_of, (0, pad_n), value=0)
+                spellings = F.pad(spellings, (0, 0, 0, pad_n), value=-1)
+                found = F.pad(found, (0, pad_n), value=False)
+                cover = F.pad(cover, (0, pad_n), value=0)
+        else:
+            spellings = spellings[:, :0]
+    return byte_rows(radix).to(dev), (rows_of, spellings, found, cover), True
+
+
 def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None):
     """The two sides of a charge (:func:`charge`, :func:`answer_charge`):
     the content (:func:`FieldReverse.content`) of the graded bytes put back
@@ -657,12 +705,21 @@ def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None):
     if prepared_forms is None:
         rows = byte_rows(radix).to(raw.device)
         forms = None
+        precomputed = None
+    elif len(prepared_forms) == 3 and prepared_forms[2] is True:
+        rows, precomputed, _ = prepared_forms
+        rows = rows.to(raw.device)
+        forms = None
     else:
         rows, forms = prepared_forms
         rows = rows.to(raw.device)
+        precomputed = None
     codes = (radix._basis.lookup_rows(rows.clamp_min(0)) * (rows >= 0)[:, None]).to(amounts)    # [256, what]
     wanted = codes[raw.clamp(0, 255)] * scope[..., None].to(codes)
-    rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True, forms=forms)
+    if precomputed is not None:
+        rows_of, spellings, found, cover = precomputed
+    else:
+        rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True, forms=forms)
     form_codes = torch.where(found[:, None], radix._basis.lookup_rows(rows_of).to(amounts), 0.)
     with torch.no_grad():
         target = wanted * asked[..., None]
@@ -696,14 +753,20 @@ def _reconstruct_core(recon_percepts, field_where, cost, raw, decoded,
     """Compute reconstruction error tensors without mutating Python registries."""
     B, W, D = word_values.shape
     positions = torch.arange(recon_percepts.shape[1], device=recon_percepts.device)
-    chunk = max(1, (1 << 22) // max(1, recon_percepts.numel()))
-    chunks = []
-    for bounds in field_where.split(chunk, dim=1):
-        begin, end = bounds.unbind(-1)
+    where_words = field_where[:, :W]
+    if recon_percepts.numel() * where_words.shape[1] <= (1 << 22):
+        begin, end = where_words.unbind(-1)
         mask = (positions >= begin[..., None]) & (positions < end[..., None])
-        chunks.append(torch.where(mask[..., None], recon_percepts[:, None], 0.).amax(2))
-    ideas = torch.cat(chunks, 1)
-    ideas = (F.pad(ideas, (0, D - ideas.shape[-1])) if ideas.shape[-1] < D else ideas[..., :D])[:, :W]
+        ideas = torch.where(mask[..., None], recon_percepts[:, None], 0.).amax(2)
+    else:
+        chunk = max(1, (1 << 22) // max(1, recon_percepts.numel()))
+        chunks = []
+        for bounds in where_words.split(chunk, dim=1):
+            begin, end = bounds.unbind(-1)
+            mask = (positions >= begin[..., None]) & (positions < end[..., None])
+            chunks.append(torch.where(mask[..., None], recon_percepts[:, None], 0.).amax(2))
+        ideas = torch.cat(chunks, 1)
+    ideas = F.pad(ideas, (0, D - ideas.shape[-1])) if ideas.shape[-1] < D else ideas[..., :D]
     length = min(raw.shape[-1], decoded.shape[-1])
     dec_pos = torch.arange(length, device=raw.device)
     scope = ((dec_pos[None, None] >= field_where[..., :1]) &
@@ -753,6 +816,11 @@ def reconstruct(model, record, errors, active, second, *, sentence=None, _core_f
                   if torch.is_tensor(record.sentence)
                   else torch.tensor(int(record.sentence), device=record.word_values.device, dtype=torch.long))
     fn = _core_fn if _core_fn is not None else _reconstruct_core
+    if _core_fn is not None:
+        for _t in (second._reconstruction_percepts, field.where, raw, decoded,
+                   record.word_values, record.word_valid, prior, bytes_hidden):
+            if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
+                torch._dynamo.maybe_mark_dynamic(_t, 1)
     ideas, zeros_b, cost, truncated, sentence_costs, byte_error, missing, residual, residual_debug = fn(
         second._reconstruction_percepts, field.where, cost, raw, decoded,
         record.word_values, record.word_valid, prior, bytes_hidden, sid_tensor, record.depths.shape[1])

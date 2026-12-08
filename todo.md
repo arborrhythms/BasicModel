@@ -1217,6 +1217,24 @@ Standing rules:
        `s.look_fn`. **Not ported: `has_look`** (skipping the look step at a round where no row
        looks). Step 2's rounds that push make no look, so this is worth porting; it is speed
        only. The receipts are written out of place, as before item 1.2.
+   - **Compilation & fast-code round on `main` (2026-12-08):**
+     - Eliminated per-brick steady recompilations across the 14 compiled regions (`bin/Layers.py`,
+       `bin/Spaces.py`, `bin/Expectation.py`, `bin/SymbolField.py`, `bin/ConceptSpread.py`,
+       `bin/FamiliarTier.py`, `bin/SentenceField.py`, `bin/FieldReverse.py`, `bin/Models.py`),
+       gated disabled `TREE_OPERATORS`/`FIELD_OPERATORS` in `Looks._run_compose_loop_body` when
+       `capturing` (`bin/Language.py`, `bin/SyntheticMath.py`, `bin/SentenceLooks.py`, `bin/Models.py`),
+       cached `SparsePositivePi._row_member_keys` (`bin/OrderZero.py`), and made `SelectedSigma`
+       `_compact`/`_pile_indices` lazy on admission with host warmup before `_run_compose_loop` (`bin/Layers.py`, `bin/SentenceLooks.py`).
+     - Measured on `ArborStudio.local` (`data/BasicModel.xml`, `MODEL_COMPILE=inductor`, MPS):
+       - `B=4` steady throughput (`bricks 1–2`): **`0.077 sent/s` -> `1.197 sent/s`** (**15.5× speedup**);
+         Brick 1 (`2.48s`, `1.612 sent/s`), Brick 3 (`2.70s`, `1.482 sent/s`), and Brick 4 (`2.22s`,
+         `1.801 sent/s`) all hit **`0` new graphs / `0.00s` compile** (beating `B=4` eager `1.443 sent/s`),
+         with 1 one-time `_reconstruct_core` (`11 -> 10`) graph on Brick 2 (`4.20s`, `0.952 sent/s`).
+       - Warmup Brick 0: `50.67s` (`46.06s` compile, 11 graphs) -> **`31.43s`** (`27.53s` compile, 11 graphs).
+       - Host reads (Brick 4): **`378.75/sent`** (`1515`) -> **`137.0/sent`** (`548`, **64% reduction**,
+         eliminating 448 `OrderZero.row_members:__bool__` and 28 `Layers.tied_chain:__int__` reads).
+       - `B=8` Inductor still hits the `16.85 GiB` MPS allocator limit (`16.80 GiB` allocated) on Brick 2 inside
+         `ConceptSpread._carry_lanes`; `B=8` memory footprint reduction and full-loop graph-capture speedup remain open.
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

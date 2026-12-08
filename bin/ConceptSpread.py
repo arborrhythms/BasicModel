@@ -85,6 +85,11 @@ class Structure:
     part_keys: tuple
     upper_depth: int | None = None
     routes: LaneEdges | None = None
+    node_capacity: int | None = None
+    has_symbols: bool | None = None
+    has_percepts: bool | None = None
+    has_parts: bool | None = None
+    delayed_indices: torch.Tensor | None = None
 
     def lane_edges(self):
         if self.routes is not None:
@@ -281,11 +286,14 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     expected, :func:`RequestRead.prime`); ``mask`` ``[N, B, 1]`` in [0, 1],
     where given, multiplies what each node receives on the way down
     (``attend``'s prediction)."""
-    N = graph.size
+    N = graph.size if graph.node_capacity is None else graph.node_capacity
     source = observed.new_zeros(N, *observed.shape[1:])
     source[:min(len(observed), graph.concepts)] = observed[:graph.concepts]
-    if percepts is not None and graph.parts:
-        source[graph.part_start:graph.part_start + len(percepts)] = percepts[:graph.parts]
+    if percepts is not None:
+        if graph.delayed_indices is not None:
+            source = source.index_copy(0, graph.delayed_indices, percepts)
+        elif graph.parts:
+            source[graph.part_start:graph.part_start + len(percepts)] = percepts[:graph.parts]
     source = source.detach().clamp(0., 1.)
     up, down = torch.zeros_like(source), torch.zeros_like(source)
     if not len(graph.parent):
@@ -300,12 +308,15 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     # After the longest path, each node already sees its final inputs.
     # Concept-only sources need no upward passes through parts or percepts.
     # An unbounded or externally supplied graph retains the full depth.
-    upper = 0 if native and not graph.symbols else graph.upper_depth
+    has_symbols = bool(graph.symbols) if graph.has_symbols is None else graph.has_symbols
+    has_percepts = min(graph.percepts, 1) if graph.has_percepts is None else int(graph.has_percepts)
+    has_parts = min(graph.parts, 1) if graph.has_parts is None else int(graph.has_parts)
+    upper = 0 if native and not has_symbols else graph.upper_depth
     down_rounds = up_rounds = depth
     if upper is not None:
         # min(count, 1), not int(bool(count)): a count Dynamo has made
         # symbolic stays an integer (a SymBool cannot enter torch.while_loop).
-        down_rounds = min(depth, upper + min(graph.percepts, 1) + min(graph.parts, 1))
+        down_rounds = min(depth, upper + has_percepts + has_parts)
         up_rounds = down_rounds if percepts is not None else min(depth, upper)
     for _ in range(up_rounds):
         risen = union(source, up) if rise is None else rise(source, up)
@@ -343,8 +354,20 @@ def prepare_prime(owner, concepts_count, batch_size, device):
     B = int(batch_size)
     graph = structure(owner, device)
     delayed = _delayed_edges(owner, device)
+    raw_size = graph.size if delayed is None else graph.size + V
+    capacity = max(512, 1 << (max(1, raw_size) - 1).bit_length())
     if delayed is None:
-        return replace(graph, part_keys=()), True, None
+        return replace(
+            graph,
+            symbols=0,
+            percepts=0,
+            parts=0,
+            part_keys=(),
+            node_capacity=capacity,
+            has_symbols=bool(graph.symbols),
+            has_percepts=bool(graph.percepts),
+            has_parts=bool(graph.parts),
+        ), True, None
     rows, sources, value, adjustment = delayed
     start = graph.size
     _, _, weight, degree, routes = _sigma_edge(rows, start + sources, value, adjustment)
@@ -354,9 +377,16 @@ def prepare_prime(owner, concepts_count, batch_size, device):
                      child=torch.cat((graph.child, start + sources)),
                      weight=torch.cat((graph.weight, weight.to(graph.weight))),
                      swap=torch.cat((graph.swap, degree.to(graph.swap))),
-                     parts=graph.parts + V,
+                     symbols=0,
+                     percepts=0,
+                     parts=0,
                      part_keys=(),
-                     upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1)
+                     upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1,
+                     node_capacity=capacity,
+                     has_symbols=bool(graph.symbols),
+                     has_percepts=bool(graph.percepts),
+                     has_parts=True,
+                     delayed_indices=torch.arange(start, start + V, device=device))
     before = owner.delayed_concepts(torch.arange(V, device=device), B, device)
     return native, False, before
 
@@ -378,8 +408,11 @@ def prime(owner, concepts, *, prepared=None):
     if prepared is not None:
         native, is_native, before = prepared
         if before is not None:
-            percepts = torch.cat((observed.new_zeros(native.parts - V, B * E, 2),
-                                  before.to(observed)[:, :, None].expand(V, B, E, 2).reshape(V, B * E, 2)))
+            before_exp = before.to(observed)[:, :, None].expand(V, B, E, 2).reshape(V, B * E, 2)
+            if native.delayed_indices is not None:
+                percepts = before_exp
+            else:
+                percepts = torch.cat((observed.new_zeros(native.parts - V, B * E, 2), before_exp))
     else:
         delayed = _delayed_edges(owner, concepts.device)
         if delayed is not None:

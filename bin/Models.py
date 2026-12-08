@@ -8308,6 +8308,8 @@ class BasicModel(BaseModel):
             'stm_parse_apply': _compile_region(STMParse._apply_core),
         }
         _lang = getattr(self, "languageSpace", None)
+        if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
+            _lang.sync_enabled_tree_ops()
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
         if _journal is not None:
             _journal._compiled_regions = self._compiled_sentence_regions
@@ -8361,6 +8363,8 @@ class BasicModel(BaseModel):
         # sweep is an idempotent no-op when already coherent. The per-call
         # re-home in ``_stm_reducer`` stays host-only (a ``torch.device``
         # compare is not traceable).
+        if hasattr(self, "languageSpace") and hasattr(self.languageSpace, "sync_enabled_tree_ops"):
+            self.languageSpace.sync_enabled_tree_ops()
         self.to(str(TheDevice.get()))
         _ensure_grad_anchors(TheDevice.get())      # before any compiled loop
         # The strict gate holds where the forward traces end to end. A
@@ -21917,13 +21921,25 @@ class BasicModel(BaseModel):
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
                         self._sentence_order_zero_reverse, opened, present, hidden=False, text_width=text_width)
                 else:
-                    from FieldReverse import byte_rows, store_forms
-                    _radix = self.perceptualSpace.percept_store
-                    _raw_dev = opened.where.device
-                    _prepared_forms = (byte_rows(_radix).to(_raw_dev), store_forms(_radix, _raw_dev))
-                    self._concept_owner()._mark_tree_dynamic(_prepared_forms)
+                    from SentenceField import prepare_charge_forms
+                    _prepared_forms = prepare_charge_forms(
+                        self, opened, hidden=False, text_width=text_width)
+                    def _md(t, *dims):
+                        if torch.is_tensor(t):
+                            for d in dims:
+                                if t.ndim > d and t.shape[d] >= 2:
+                                    torch._dynamo.maybe_mark_dynamic(t, d)
+                    _carrier = self._sentence_order_zero_reverse
+                    _md(opened.where, 1)
+                    _md(opened.evidence, 2)
+                    _md(getattr(_carrier, '_reconstruction_amounts', _carrier._radix_activity.amounts), 1)
+                    from Omission import target as _om_target
+                    _om = _om_target(self)
+                    _md((self._staged_concepts_in if _om is None else _om['raw']), 1)
+                    _rows_of, _spellings, _found, _cover = _prepared_forms[1]
+                    _md(_cover, 1)
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
-                        self._sentence_order_zero_reverse, opened, present, hidden=False, text_width=text_width,
+                        _carrier, opened, present, hidden=False, text_width=text_width,
                         prepared_forms=_prepared_forms)
                 # A row's image is put back from the field and charged beside it.
                 from ImagePercepts import charge as charge_image

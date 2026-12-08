@@ -940,6 +940,31 @@ these tests, run on its own source.
   on all 512 non-terminal rounds across 8 questions and closed at `done` (never choosing `attend`,
   `enqueue`, `intersection`, `union`, `part`, `imagine`, `conceptualize`, `cognize`, or `act()`),
   so `Output.intensity` returned `0.0` throughout (`thresh_acc = 0.5`).
+- **Item 1.2 compilation & fast-code round on `main` (2026-12-08):**
+  - On `ArborStudio.local` (`data/BasicModel.xml`, `MODEL_COMPILE=inductor`, MPS):
+    - `B=4` baseline steady throughput was `0.077 sent/s` (`47.38s` Brick 1, `56.52s` Brick 2, `136.43s`
+      Brick 3 cProfile, `18.16s` Brick 4 host_reads, `7–8` new graphs/brick, `378.75` host reads/sent).
+    - After eliminating steady-state recompilations across `SelectedSigma` (`_upper_bound`/`_lower_bound`/`_live_bound`
+      replacing `upper_places`/`lower_places`/`live_places` reads in `_scales`/`_reach`/`_up_at`/`_signed_read`),
+      `ActivationPredictor`/`SymbolField` (`bank_keys <= 1024` single-chunk path + dynamic marks),
+      `ConceptSpread.prepare_prime` (power-of-two `node_capacity` bucket + tensor `delayed_indices`),
+      `SentenceField.charge` (`prepare_charge_forms` filtering matched forms + power-of-two padding, removing
+      symbolic `split(step)` SymPy explosion), `SentenceField._reconstruct_core`, `FieldReverse._reverse_core`
+      (`_ReverseInput` carrier), `OrderZero._row_member_keys` cache, `Language.enabled_tree_operators()`
+      gating inside `torch.while_loop`, and lazy `SelectedSigma` layouts:
+      - `B=4` Inductor (`task-19662`): warmup Brick 0 `31.43s` (`27.53s` compile, 11 graphs), steady
+        **`1.197 sent/s`** (**15.5× speedup**; Brick 1 `2.48s` / `1.612 sent/s` / `0` graphs / `0.00s` compile;
+        Brick 2 `4.20s` / `0.952 sent/s` / `1` graph `_reconstruct_core`; Brick 3 `2.70s` / `1.482 sent/s` /
+        `0` graphs; Brick 4 `2.22s` / `1.801 sent/s` / `0` graphs — faster than eager Brick 1 `1.443 sent/s`),
+        host reads **`137.0/sent`** (`548` total, `-64%`), primary costs `0.7465`, `0.7777`, `0.7556`, `0.7703`, `0.8059`.
+      - `B=8` Inductor (`task-19667`): reached the `16.85 GiB` MPS allocator limit (`16.80 GiB` allocated) on Brick 2 in `ConceptSpread._carry_lanes`.
+  - Verification on `ArborStudio.local`:
+    - `test_item135_sentence_loop.py` (`7/7` passed including `test_captured_compose_graph_contains_the_complete_reading`
+      in `827.54s`), `test_sentence_fullgraph_regions.py` (`1 passed, 1 skipped`), and `test_item135_admission.py`
+      (all passed) verified in `task-19723`; `test_item135_parthood_loop.py` (`3/3` passed in `132.28s`) verified
+      in `task-19746`; `_concept_row_of(` diff gate vs `ac748d94c4` clean (`{}`). Earlier in the round
+      (`task-19674`), `test_item14_tree_operators.py`, `test_item14_parthood_imagine.py`, `test_operator_catalogue.py`,
+      and `test_step4_solve_free.py` also passed cleanly.
 
 ## Future work: bounded fixture reuse
 

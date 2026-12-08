@@ -558,6 +558,8 @@ class Looks:
                     owner._bucketed_look_field_caps(rows)
                     if getattr(model, '_compiled_sentence_regions', None)
                     else owner._look_field_caps(rows))
+                if not torch.compiler.is_compiling():
+                    owner._mark_owner_sparse_dynamic(self.present.device)
                 self._run_compose_loop()
             return self.end()
         finally:
@@ -833,6 +835,7 @@ class Looks:
         open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         budget = walk.history.actions.shape[1]
         capturing = torch.compiler.is_compiling()
+        enabled_tree = self.model.languageSpace.enabled_tree_operators() if capturing else None
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
@@ -1029,33 +1032,40 @@ class Looks:
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
                     names = self.model.languageSpace.TREE_OPERATORS
-                    if buffer.output is not None:
+                    if buffer.output is not None and (not capturing or 'dequeue' in enabled_tree or 'act' in enabled_tree):
                         # ``act`` emits what the output buffer holds; ``dequeue``
                         # takes the root, the oldest entry, off the tree into it.
                         acting = tree == names.index('act')
                         emitted = (torch.where(acting[:, None, None], buffer.output[0], -1), *buffer.output[1:])
                         taking = (tree == names.index('dequeue')) & (STMChunks.root(stm) >= 0)
-                        taken = STMChunks.act(stm, taking)
-                        if torch.compiler.is_compiling() or bool(taking.any()):
-                            taken = self._generate(taken)
-                        output = tuple(torch.where(taking.reshape(-1, *([1] * (old.ndim - 1))), new.to(old), old)
-                                       for old, new in zip(buffer.output, taken))
-                        stm = STMChunks.dequeue(stm, taking)
+                        if not capturing or 'dequeue' in enabled_tree:
+                            taken = STMChunks.act(stm, taking)
+                            if capturing or bool(taking.any()):
+                                taken = self._generate(taken)
+                            output = tuple(torch.where(taking.reshape(-1, *([1] * (old.ndim - 1))), new.to(old), old)
+                                           for old, new in zip(buffer.output, taken))
+                            stm = STMChunks.dequeue(stm, taking)
+                        else:
+                            output = buffer.output
                         buffer = buffer._replace(output=output, painted=STMChunks.paint(buffer.painted, emitted))
-                    imagining = (tree == names.index('imagine')) & (STMChunks.root(stm) >= 0)
-                    if torch.compiler.is_compiling() or bool(imagining.any()):
-                        # The root stays on the tree; the attended buffer
-                        # holds what it lit, and no unit to enqueue.
-                        lit, strength = self._imagine(STMChunks.act(stm, imagining))
-                        buffer = buffer._replace(
-                            unit=torch.where(imagining, -1, buffer.unit),
-                            percepts=torch.where(imagining[:, None], lit.to(buffer.percepts), buffer.percepts),
-                            activity=torch.where(imagining[:, None], strength.to(buffer.activity), buffer.activity))
+                    if not capturing or 'imagine' in enabled_tree:
+                        imagining = (tree == names.index('imagine')) & (STMChunks.root(stm) >= 0)
+                        if capturing or bool(imagining.any()):
+                            # The root stays on the tree; the attended buffer
+                            # holds what it lit, and no unit to enqueue.
+                            lit, strength = self._imagine(STMChunks.act(stm, imagining))
+                            buffer = buffer._replace(
+                                unit=torch.where(imagining, -1, buffer.unit),
+                                percepts=torch.where(imagining[:, None], lit.to(buffer.percepts), buffer.percepts),
+                                activity=torch.where(imagining[:, None], strength.to(buffer.activity), buffer.activity))
                     for name in self.model.languageSpace.FIELD_OPERATORS:
+                        if capturing and name not in enabled_tree:
+                            continue
                         selected = tree == names.index(name)
                         if capturing or bool(selected.any()):
                             inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
-                    stm = STMChunks.next(stm, tree == names.index('next'))
+                    if not capturing or 'next' in enabled_tree:
+                        stm = STMChunks.next(stm, tree == names.index('next'))
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_word_rule or has_close_rule:
                 # A row that took a rule runs one round of the grammar, written
@@ -1631,7 +1641,7 @@ class Looks:
             definition_depth(_store, _V, _store.inventory_indices(_V, own.device))
             owner._oz_keyed_rows(own.device)
             owner._mark_bank_dynamic(bank)
-            owner._mark_owner_sparse_dynamic()
+            owner._mark_owner_sparse_dynamic(own.device)
             if own.ndim >= 2 and own.shape[1] >= 2:
                 torch._dynamo.maybe_mark_dynamic(own, 1)
         target = None

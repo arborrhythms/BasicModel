@@ -699,6 +699,10 @@ class SymbolField:
             application = self.focus_process(state, language, previous=self.process_state)
         reduced = (reduced_operand(self.owner, state, language, application, lanes)
                    if language is not None and application is not None else None)
+        if regions and reduced is not None:
+            for _t in (reduced[1], reduced[2]):
+                if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(_t, 1)
         keys, logits, context, source, occupied = fn(
             self.owner, lanes, values, state[2], state[4], bk, ba, bo, application, reduced)
         self.pending = keys, logits, context, source
@@ -743,7 +747,7 @@ class SymbolField:
         ba = addresses.detach()
         bo = self.owner._bank_orders.detach()
         if regions:
-            for _t, _d in ((keys, 1), (logits, 1), (ba, 0), (bo, 0)):
+            for _t, _d in ((keys, 1), (logits, 1), (source, 1), (ba, 0), (bo, 0)):
                 if torch.is_tensor(_t) and _t.ndim > _d and _t.shape[_d] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, _d)
         fn = regions['symbol_field_read'] if regions else _read_core

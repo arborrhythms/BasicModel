@@ -6949,6 +6949,7 @@ class OperationSelectionLayer(nn.Module):
             state_dict[key] = self.loop_context_proj.weight.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
+        self.sync_enabled_tree_ops()
 
     def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
                        tree_columns=None):
@@ -12326,6 +12327,7 @@ class LanguageSpace(nn.Module):
             # space's alone in the state dict.
             object.__setattr__(operations, '_rule_owner', self)
         self._configure_menu(names, fragments, operations)
+        self.sync_enabled_tree_ops()
 
     def _configure_menu(self, names, fragments, operations):
         """One menu of every operator of :attr:`rule_names`, scored by the one
@@ -12574,6 +12576,7 @@ class LanguageSpace(nn.Module):
                 state_dict.setdefault(prefix + name, value.detach().clone())
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
+        self.sync_enabled_tree_ops()
 
     def read_delimiter(self, previous, byte, seen):
         """Compose chooser context after observing the cut's single-byte delimiter."""
@@ -12616,6 +12619,30 @@ class LanguageSpace(nn.Module):
         self.rule_available[self.rule_names.index(name)] = True
         if name in self.TREE_OPERATORS:
             self.tree_available[self.TREE_OPERATORS.index(name)] = True
+            self.sync_enabled_tree_ops()
+
+    def sync_enabled_tree_ops(self):
+        """Snapshot ``tree_available`` into a host frozenset for compiled-loop specialization."""
+        if torch.compiler.is_compiling():
+            return
+        ta = self.tree_available
+        flags = ta.tolist()
+        self._enabled_tree_ops = frozenset(
+            name for name, flag in zip(self.TREE_OPERATORS, flags) if flag)
+        base = ta._base if ta._base is not None else ta
+        self._enabled_tree_ops_key = (id(base), base._version, ta.shape, ta.storage_offset())
+
+    def enabled_tree_operators(self):
+        """Return enabled ``TREE_OPERATORS`` names without reading device flags inside compiled code."""
+        cached = self.__dict__.get('_enabled_tree_ops')
+        if torch.compiler.is_compiling():
+            return cached if cached is not None else frozenset(self.TREE_OPERATORS)
+        ta = self.tree_available
+        base = ta._base if ta._base is not None else ta
+        key = (id(base), base._version, ta.shape, ta.storage_offset())
+        if cached is None or self.__dict__.get('_enabled_tree_ops_key') != key:
+            self.sync_enabled_tree_ops()
+        return self._enabled_tree_ops
 
     def tree_runs(self):
         """``[T]`` bool: which of the tree's operators (``TREE_OPERATORS``)

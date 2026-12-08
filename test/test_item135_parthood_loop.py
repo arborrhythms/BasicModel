@@ -66,9 +66,9 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         _, _, inp_b = imagine_concept_field(r_beta)
         act_a = inp_a.current[0, :oz_count, 0].detach()
         act_b = inp_b.current[0, :oz_count, 0].detach()
-        c_alpha = int(act_a.argmax())
-        c_beta = int(act_b.argmax())
-        assert c_alpha != c_beta
+        c_alpha = owner.concept_of_basic_percept(r_alpha)
+        c_beta = owner.concept_of_basic_percept(r_beta)
+        assert c_alpha is not None and c_beta is not None and c_alpha != c_beta
         assert float(act_a[c_alpha]) > 0.0 and float(act_b[c_beta]) > 0.0
 
         # Add an order-1 concept over {c_alpha, c_beta}; cognize() lifts and projects it.

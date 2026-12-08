@@ -357,6 +357,19 @@ class ActivationPredictor(nn.Module):
             first = torch.where(dense[:, None], units[:, 0] * illumination, units[:, 0])
             query = self.context[2](torch.cat((first[:, None], units[:, 1:]), 1))
         query = query.reshape(keys.shape[0], count, 2, self.width)
+        if keys.shape[1] <= 1024:
+            if keys.shape[1] == 0:
+                return keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
+            every = (torch.einsum('bnd,bcld->bncl', keys, query)
+                + torch.einsum('bnk,bclk->bncl', key_age - stamp, query[..., span]))
+            every = every / norm[:, :, None, None]
+            similarity = every[:, torch.arange(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
+            similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
+            local = self.local(torch.cat((activation, similarity), -1))
+            if update is not None:
+                delta = activation @ update + offset[:, None]
+                local = local + delta * participant_seats[:, :, None]
+            return local
         scores = []
         for start in range(0, keys.shape[1], 1024):
             key = keys[:, start:start + 1024]
