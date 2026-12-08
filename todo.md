@@ -107,6 +107,42 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     step expresses the motor cortex. The walk's chooser, its terminal `act` and
     `answer_pyramid_cost` go; the reverse rules stay. Claude's call, not ruled: where an
     operator has both a `.forward` and a `.thought` rule they become one rule.
+  - *Alec's answers on the single loop and the grammar files (2026-12-08).* The plan is
+    `doc/plans/2026-12-08-single-loop-read-think-write.md`. His words, then Claude's reading.
+    - Grammar files: "Since the <compose> always executes forward methods, the <thought>
+      section does not need inverses (please confirm), and the <generate> section calls only
+      reverse, the files can get much simpler. The named formal parameters can also be written
+      as I1, I2, ... and O1, O2, ... , so the compiler can rename those formal arguments per
+      method and ensure that they are distinct in the code. Please use the XML style file to
+      ensure that these do not get out of sync again. The compose and generate operations are
+      all the intensional ones. Please note that all of those operators are just sigmas/pis
+      and their inverses within the tree; see the work on applying and currying in 1.3.
+      parts(x) does not return an intension, so it belongs in thought." Confirmed in
+      `data/complete.grammar`: live rules are 30 forward only in `<compose>`, 17 thought only
+      in `<thought>`, 20 reverse only in `<generate>`. No schema covers the grammar files
+      today (`data/model.xsd` covers model XML only).
+    - Forward rules use: "newest, so the completed tree is making its way top left in the
+      tree, toward the output."
+    - A reverse rule on an entry the tree composed gives: "The learned inverse."
+    - A split part is spoken: "Raw values are allowed at intermediate notes, but not at leaf
+      nodes, because we share the langauge corpus."
+    - `done`: "done() is the end of turn. It need not write before finishing the read, syntax
+      may be skipped entirely and a write(read) loop might work to copy input without much
+      thought." Reading: the STM tree is not cleared between a reading and its answer; it is
+      cleared at `done`.
+    - The walk for input reconstruction and recall: "input reconstruction is done at the
+      OpenAttention loop, without any grammar. however, attention() also conditions its
+      expectation over input." Reading: the walk's reconstruction cost goes; the open
+      attention pass's own reconstruction is the cost.
+    - `<PartSpace>`: "there are only two relevant ones, analyse and synthesize, in case we are
+      letting grammar determine when to unite and divide percepts. boundary is a mereological
+      operation, and belongs in thought. There are no uniform or stop operations that I know
+      of..." Today the file lists `stop`, `boundary`, `uniform` and `synthesize` under
+      `<Synthesize>` and `<Analyze>`, and `bin/Language.py:1365` names `stop`, `boundary`,
+      `uniform`. Reading: `stop` and `uniform` are removed, `boundary` moves to `<thought>`.
+    - Curriculum names: "all generate are reverse() , all compose are forward() , so we need
+      not list those." Reading: one operator name, no `.forward`/`.reverse` written in the
+      files; the section says which face runs.
   - *Naming.* Alec: "please stop saying "look", use "attend". attend() reads sensory cortex
     from input, imagine() writes sensory cortex from concepts." Code and docs still carry
     `Looks`, `LookBuffer`, `SentenceLooks.py`, `LOOK_OPERATORS`, `test_open_look.py`; a rename
