@@ -63,6 +63,48 @@ def number_modalities(model, numbers):
     return records
 
 
+def early_abilities(model, seed, count):
+    """Ask about the same quantities four ways. Each score stands on its own."""
+    from Assessment import assess_math_examples
+    from SyntheticMath import Example
+    if count < 1:
+        raise ValueError('assessment requires a positive number of examples')
+    numbers = random.Random(seed).sample(range(11), min(count, 11))
+    space = model.inputSpace
+    text = space.model_type == 'embedding' and space.reads_text
+    felt = space.model_type == 'embedding' and space.reads_intensity
+    reports = {}
+    for name, available in [('single-word echo', text and model.answers_text),
+                            ('feeling to word', felt and model.answers_text),
+                            ('word to feeling', text and model.answers_intensity),
+                            ('spoken instruction', text and model.answers_text)]:
+        if not available:
+            reports[name] = dict(status='unavailable', reason='requires the input and output modalities')
+            continue
+        cases = []
+        for n in numbers:
+            word, level = NUMBER_WORDS[n], 25*n/255.
+            stimulus, expected = word, word
+            if name == 'feeling to word':
+                stimulus = dict(text='', scalar=level)
+            elif name == 'word to feeling':
+                expected = level
+            elif name == 'spoken instruction':
+                cue = ('say', 'repeat', 'echo')[(n+2) % 3]
+                stimulus = f'{cue} {word}'
+            cases.append(Example(name, stimulus, expected))
+        rows = assess_math_examples(model, cases)
+        passed = sum(row['correct'] for row in rows)
+        unavailable = sum('unavailable' in row for row in rows)
+        status = 'passed' if passed == len(rows) else 'failed'
+        if passed + unavailable == len(rows) and unavailable:
+            status = 'unavailable'
+        reports[name] = dict(status=status, passed=passed, total=len(rows), unavailable=unavailable, cases=rows)
+    for row in reports.values():
+        row['assessed_model_age'] = float(model.age)
+    return reports
+
+
 def assess_math(model, seed, count):
     from Assessment import _text_row
     from educate import personality_observations, personality_questions
@@ -70,5 +112,5 @@ def assess_math(model, seed, count):
     grades = {grade: _text_row(model, cases) if text else dict(status='unavailable', reason='requires words')
               for grade, cases in math_cases(seed, count)}
     numbers = random.Random(seed).sample(range(11), min(count, 11))
-    return dict(seed=seed, grades=grades, modalities=number_modalities(model, numbers),
+    return dict(seed=seed, grades=grades, abilities=early_abilities(model, seed, count), modalities=number_modalities(model, numbers),
                 hypotheses=personality_observations(model, personality_questions()) if text else {})

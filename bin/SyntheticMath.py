@@ -9,7 +9,7 @@ import random
 from math_chain_corpus import NUMBER_WORDS, HELD_OUT_PAIRS, chain_document
 
 
-STAGES = ('number names', 'feelings', 'collections', 'sentences', 'successor', 'addition',
+STAGES = ('number names', 'feelings', 'spoken instructions', 'collections', 'sentences', 'successor', 'addition',
           'bound names', 'chains', 'logic', 'subtraction', 'balances', 'products', 'fractions', 'linear equations',
           'right triangles', 'quadratic equations')
 
@@ -99,7 +99,7 @@ def examples(stage, split, seed, count, shape):
     if len(shape) != 3 or min(shape) < 1 or prod(shape) < 10:
         raise ValueError('collection lessons require at least ten scene locations')
     rng = random.Random(f'{seed}/{stage}/{split}')
-    primitive = stage in STAGES[:3]
+    primitive = stage in ('number names', 'feelings', 'spoken instructions', 'collections')
     pool = ([(n,) for n in range(11)] if primitive else
             [f for f in facts(stage) if partition(stage, f) == split])
     if not pool:
@@ -122,18 +122,15 @@ def _render(stage, split, fact, shape, rng):
     # with other numbers in the teaching set.
     frame = (a + fold) % 3
     if stage == 'number names':
-        cue = (x, f'say {x}', f'repeat {x}')[frame]
-        rows = [Example('echo', cue, x)]
+        rows = [Example('feeling to word', dict(text='', scalar=25*a/255.), x)]
         if split == 'train':
             rows.insert(0, Example('paired word and feeling', dict(text=x, scalar=25*a/255.), x))
         return rows
     if stage == 'feelings':
-        # Each number names a 25-level band. Reserve two adjacent levels
-        # for validation and transfer. The reverse target is its canonical intensity.
-        level = 25 * a
-        offset = fold
-        return [Example('feel to name', dict(text='', scalar=(level + offset) / 255.), x),
-                Example('name to feel', (x, f'feel {x}', f'show {x}')[frame], level / 255.)]
+        return [Example('word to feeling', x, 25*a/255.)]
+    if stage == 'spoken instructions':
+        cue = ('say', 'repeat', 'echo')[frame]
+        return [Example('spoken instruction', f'{cue} {x}', x)]
     if stage == 'collections':
         return [Example('count objects', dict(text='how many ?', scene=collection_scene((a,), shape, rng)), x),
                 Example('make objects', ('draw', 'mark', 'show')[frame] + ' ' + x, drawing(a))]
@@ -209,9 +206,64 @@ def _render(stage, split, fact, shape, rng):
                     f'{x} and {y}')]
 
 
+def echo_practice(seed, count):
+    """Generate short pronounceable forms and place each target among two others."""
+    from AgeChart import Question
+    from What import PlacedText
+    rng = random.Random(seed)
+    vocabulary = [c + v for c in 'bdfgklmnprstvz' for v in 'aeiou']
+    words = rng.sample(vocabulary, min(len(vocabulary), max(3, count)))
+    practice = []
+    for word in words:
+        others = rng.sample([other for other in words if other != word], 2)
+        for position in range(3):
+            phrase = others.copy()
+            phrase.insert(position, word)
+            offset = sum(len(part.encode()) + 1 for part in phrase[:position])
+            practice.append(Question(' '.join(phrase), PlacedText(word, offset)))
+    return words, practice
+
+
+def prepare_echo(model, optimizer, *, seed, count, rounds):
+    """Measure single-word echo on the student, teaching only while it is missing."""
+    from AgeChart import Question
+    from Assessment import ECHO_OPERATORS, _text_row, assess_word_echo, begin_echo_lesson, present_context
+    from pretrain_to_age import teach
+    words, placed = echo_practice(seed, count)
+    familiar = [Question(word, word) for word in words]
+    history = []
+    for attempt in range(rounds + 1):
+        result = assess_word_echo(model)
+        history.append(dict(stage='single-word echo', measure=result['measure'], round=attempt, checks=result['cases'],
+                            status=result['status'], passed=result['passed'], total=result['total']))
+        if attempt:
+            history[-1]['practiced_echo'] = _text_row(model, familiar)
+        if result['status'] == 'passed' or attempt == rounds:
+            return history
+        # Use the early lesson's reading and output operations for practice.
+        # Restore the student's grammar before measuring transfer.
+        begin_echo_lesson(model)
+        language = model.languageSpace
+        rules, tree = language.rule_available.clone(), language.tree_available.clone()
+        try:
+            language.rule_available.zero_()
+            language.tree_available.zero_()
+            for name in ECHO_OPERATORS:
+                language.make_available(name)
+            model.train()
+            for word in words:
+                present_context(model, (word,) * model._concept_owner().concept_mint_count)
+                model.dispatch_per_row_reset([True])
+            teach(model, familiar, optimizer)
+            teach(model, placed, optimizer)
+        finally:
+            language.rule_available.copy_(rules)
+            language.tree_available.copy_(tree)
+
+
 def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-1]):
     """Teach the first missed skill, recheck prior skills, then give a separate exam."""
-    from Assessment import assess_math_examples, begin_echo_lesson
+    from Assessment import assess_math_examples
     from pretrain_to_age import teach
     import torch
     if through not in STAGES or rounds < 1 or facts_per_round < 1:
@@ -220,10 +272,11 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
     if not (model.inputSpace.reads_text and model.inputSpace.reads_intensity
             and model.answers_text and model.answers_intensity):
         raise ValueError('the synthetic course needs word and intensity inputs and outputs')
-    begin_echo_lesson(model)
     optimizer = model.getOptimizer()
+    history = prepare_echo(model, optimizer, seed=seed, count=facts_per_round, rounds=rounds)
+    if history[-1]['status'] != 'passed':
+        return dict(status='learning', first_unmet='single-word echo', history=history)
     stages = STAGES[:STAGES.index(through)+1]
-    history = []
     for index, stage in enumerate(stages):
         for attempt in range(rounds + 1):
             for prior in stages[:index+1]:

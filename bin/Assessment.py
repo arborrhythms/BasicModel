@@ -761,12 +761,14 @@ def main(argv=None):
     parser.add_argument('--synthetic-seed', type=int, help='Generate and assess every age-chart row with this seed.')
     parser.add_argument('--math', action='store_true', help='Assess arithmetic, hypothesis questions and number modalities.')
     parser.add_argument('--examples', type=int, default=4, help='Maximum math cases per grade.')
+    parser.add_argument('--abilities', action='store_true',
+                        help='Score bare echo, both directions of grounding and spoken instructions independently.')
     parser.add_argument('--teacher-exam', action='store_true',
                         help='Give the held-out generated math course exam without training.')
     args = parser.parse_args(argv)
     if args.examples < 1:
         parser.error('--examples must be positive')
-    if args.speed_only and (args.math or args.teacher_exam or args.synthetic_seed is not None):
+    if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None):
         parser.error('--speed-only conflicts with synthetic or math assessment')
     cfg_path = str(args.model.resolve())
     util.init_config(path=cfg_path, defaults_path=str((root / 'data/model.xml').resolve()))
@@ -784,11 +786,16 @@ def main(argv=None):
             with preserved(model):
                 report = assess_age(model, synthetic_seed=args.synthetic_seed)
             print(json.dumps(report))
+        if args.abilities:
+            from AssessmentMath import early_abilities
+            print(json.dumps(early_abilities(model, args.synthetic_seed or 0, args.examples)))
         if args.teacher_exam:
             from SyntheticMath import STAGES, examples
-            print(json.dumps({stage: assess_math_examples(model, examples(
+            exam = {stage: assess_math_examples(model, examples(
                 stage, 'test', args.synthetic_seed or 0, args.examples, model.inputSpace.scene_shape))
-                for stage in STAGES}))
+                for stage in STAGES}
+            exam['single-word echo'] = assess_word_echo(model)
+            print(json.dumps(exam))
         if args.math:
             from AssessmentMath import assess_math
             print(json.dumps(assess_math(model, args.synthetic_seed or 0, args.examples)))
@@ -798,6 +805,13 @@ def main(argv=None):
     finally:
         model.End()
 
+
+
+def assess_word_echo(model):
+    """Measure the established age-one row without awarding age or opening operators."""
+    from AgeChart import chart
+    name, cases = next((name, cases) for age, name, cases in chart() if name == 'test_echo_a_word_with_its_own_look')
+    return dict(measure=name, **_text_row(model, cases))
 
 
 def assess_math_examples(model, cases):

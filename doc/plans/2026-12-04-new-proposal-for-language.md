@@ -374,6 +374,18 @@ in one scene, or a request to draw the result. The drawing is a row of
 emitted tally marks in brackets. Each occupied input location counts as
 one object. Positions and brightness vary between presentations.
 
+The teacher first gives the established 19-word echo assessment. A student
+who misses it practices generated short words, first alone and then at
+each of three positions among distractors. The teacher repeats the forms
+for concept formation and scores both the practiced forms and the chart
+words with the student's ordinary grammar before advancing.
+
+Use `Assessment.py --abilities` to compare bare number-word echo,
+feeling-to-word naming, word-to-feeling production and following a spoken
+instruction on the same sampled quantities. Each result records the
+checkpoint's assessed age and its own score. The 1.0 chart row measures
+single-word echo. The other three skills have no calibrated target ages.
+
 The course checks its earlier stages before advancing, and teaches the
 first stage that failed. `--facts` controls the sampled facts per stage
 and `--rounds` bounds teaching attempts per stage. A final exam uses a

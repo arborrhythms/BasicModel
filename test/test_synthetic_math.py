@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from SyntheticMath import STAGES, drawing, examples, partition
@@ -30,7 +31,8 @@ def test_teacher_updates_a_fresh_student_before_reporting_its_first_unmet_task(t
         params = [(p, p.detach().clone()) for p in model.parameters() if p.requires_grad]
         report = model.teacher.teach_math(model, facts_per_round=1, rounds=1, through='number names')
         assert any(not torch.equal(p, old) for p, old in params)
-        assert report['history'][0]['stage'] == 'number names'
+        assert report['history'][0]['stage'] == 'single-word echo'
+        assert report['history'][0]['total'] == 19
         assert report['status'] in ('learning', 'passed', 'transfer failed')
     finally:
         model.End()
@@ -43,7 +45,8 @@ def test_mixed_lesson_trains_native_text_and_intensity_answers(tmp_path, monkeyp
     from test_item17_places import model_for
     model = model_for(tmp_path, monkeypatch, word_buckets='16,32', architecture_overrides={'sceneShape': '4 4 1'})
     try:
-        rows = examples('feelings', 'train', 2, 1, (4, 4, 1))
+        rows = examples('number names', 'validation', 2, 1, (4, 4, 1))
+        rows += examples('feelings', 'train', 2, 1, (4, 4, 1))
         rows += examples('collections', 'train', 2, 1, (4, 4, 1))
         supervised = [replace(row, answer=torch.tensor([[row.answer]]))
                       if isinstance(row.answer, float) else row for row in rows]
@@ -78,10 +81,57 @@ def test_teacher_revisits_a_forgotten_prerequisite(monkeypatch):
         getOptimizer=lambda: object())
     trained = []
     visits = iter([True, False, True, True, True, True])
-    monkeypatch.setattr(Assessment, 'begin_echo_lesson', lambda _: None)
+    monkeypatch.setattr(SyntheticMath, 'prepare_echo', lambda *args, **kw: [dict(status='passed')])
     monkeypatch.setattr(Assessment, 'assess_math_examples',
                         lambda model, cases: [dict(correct=next(visits))])
     monkeypatch.setattr(pretrain_to_age, 'teach', lambda model, cases, optimizer: trained.extend(cases))
     result = SyntheticMath.teach_course(model, facts_per_round=1, rounds=1, through='feelings')
     assert result['status'] == 'passed'
-    assert [case.task for case in trained] == ['paired word and feeling', 'echo']
+    assert [case.task for case in trained] == ['paired word and feeling', 'feeling to word']
+
+
+def test_generated_echo_words_have_each_target_at_all_three_byte_offsets():
+    from SyntheticMath import echo_practice
+    words, practice = echo_practice(3, 5)
+    assert echo_practice(4, 5)[0] != words
+    for word in words:
+        rows = [q for q in practice if q.answer == word]
+        assert [q.text.split().index(word) for q in rows] == [0, 1, 2]
+        assert all(q.text.encode()[q.answer.place:].split()[0] == word.encode() for q in rows)
+
+
+def test_echoing_student_starts_grounding_without_echo_training(monkeypatch):
+    import Assessment
+    import pretrain_to_age
+    from SyntheticMath import prepare_echo
+    seen = []
+    def measure(model, cases):
+        seen.extend(cases)
+        return dict(status='passed', passed=len(cases), total=len(cases), cases=[])
+    monkeypatch.setattr(Assessment, '_text_row', measure)
+    monkeypatch.setattr(pretrain_to_age, 'teach', lambda *args: pytest.fail('already echoes'))
+    result = prepare_echo(object(), None, seed=7, count=2, rounds=1)
+    assert len(result) == 1 and len(seen) == 19
+    assert all(q.text == q.answer and len(q.text.split()) == 1 for q in seen)
+
+
+def test_assessment_scores_the_four_abilities_independently(monkeypatch):
+    from types import SimpleNamespace
+    from AssessmentMath import early_abilities
+    import Assessment
+    model = SimpleNamespace(age=1., inputSpace=SimpleNamespace(model_type='embedding', reads_text=True,
+        reads_intensity=True), answers_text=True, answers_intensity=True)
+    seen = {}
+    def assess(model, cases):
+        seen[cases[0].task] = cases
+        return [dict(correct=q.task in ('single-word echo', 'word to feeling')) for q in cases]
+    monkeypatch.setattr(Assessment, 'assess_math_examples', assess)
+    report = early_abilities(model, 1, 4)
+    assert all(row['assessed_model_age'] == 1. for row in report.values())
+    assert {name: row['passed'] for name, row in report.items()} == {
+        'single-word echo': 4, 'word to feeling': 4, 'feeling to word': 0, 'spoken instruction': 0}
+    for bare, name, feel, command in zip(seen['single-word echo'], seen['feeling to word'],
+            seen['word to feeling'], seen['spoken instruction']):
+        assert bare.text == bare.answer == name.answer == feel.text == command.answer
+        assert name.text == dict(text='', scalar=feel.answer)
+        assert command.text.split()[-1] == bare.text
