@@ -99,6 +99,41 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
        `test_objective_ownership.py` (1): `order_zero.value` is the output's since
        `8e1efcf51d`; `test_item14_positive_evidence.py`'s levels test now asserts a diagonal
        that is not zero where it asserted near one (confirm).
+  - **Alec's answers of 2026-12-08 to the decisions above and the motor findings below,
+    in his words.** Nothing of this is built yet.
+    - On 3 (the walk where the grammar has no thought `act`): "Give those fixtures a
+      grammar. So even animus needs a grammar, otherwise it cannot act. The operators that
+      I've proposed for an animal consciousness are listed in system1in the ModelLoop."
+    - On 4 (a thought-level `act` beside the loop's): "This is not intended; we have think()
+      operation, which is an apply of the last element in the queue to cognition, and an
+      act(), which is an apply of that same element to the motor cortex. We can also
+      dequeue(), which is a drop(). But those are the three options for elements leaving
+      stm, and enqueue is the one way in from sensory cortex. Does this coincide with what
+      we have?" It does not, as built: `dequeue` both removes the oldest entry and generates
+      it into the output buffer, and `act` emits that buffer (`STMChunks.dequeue`,
+      `Looks._generate`); `think` presents the root's point to the field and the root stays
+      (`Looks._field_step`); `act` reads the root and it stays; and a grammar can also
+      declare a thought operation named `act`, a second one. (Claude's reading of his
+      three: `act` itself takes the element down to the motor field, `dequeue` only drops,
+      and there is one `act`. Whether `think` and `act` remove the element they apply, and
+      whether "the last element in the queue" is the oldest entry, are asked of him.)
+    - On 6 (`part` as a relation): "part(a,b) is an operation, binary, although it is one
+      use of the M1 relation .. ?" Not yet a ruling.
+    - On `test_forgetting.py`'s unforced arm: "with no look, we still have the field of
+      understanding left by open attention pass." (Claude's reading: the assertion stands
+      and the code is wrong to leave `_last_sentence_field` empty when no look was taken.)
+    - Silence costing nothing: "silence is more wrong than Fylix if we are doing
+      content/location error."
+    - "That This" for "This That": "Try training longer."
+    - A spoken intensity of zero: "meaning the word "two" that corresponds to the felt
+      intensity 2?" (The test is the other way about: a known word is asked for and the
+      answer wanted is the felt level as a value, read by the output's readout,
+      `outputIntensity`.)
+    - No gradient at the look's request: "The look will have a present-expectation and
+      should incur a reconstruction penalty (accumulated until the end of the round, I
+      think). Do we keep the gradient attached to the output buffer in slices?" Not known:
+      generation takes the strongest rows by index (`strongest`, a top-k) and carries their
+      activity as values; where the answer's cost loses the request was not traced.
   - **Found in the motor answer once tests supplied `act`** (none traced). Against "Felix."
     the right answer costs .88, "Fylix." .38 and silence 0 (`answer_charge` scores only the
     wanted text's extent), which is against Alec's "a slight penalty for act() ... small
