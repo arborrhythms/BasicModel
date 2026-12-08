@@ -130,34 +130,29 @@ def test_higher_order_transpose_preserves_conflicting_input_lanes():
     torch.testing.assert_close(answer[cols == 1], torch.zeros_like(source[1:]))
 
 
-def test_sparse_routes_can_count_one_observation_for_both_piles_and_reload():
+def test_selected_sigma_has_no_common_or_pivotless_and_keeps_nonneg_positive_reads():
     from Layers import SelectedSigma
     from test_basicmodel import _populate_test_config
     _populate_test_config()
     layer = SelectedSigma(2, 1, 2)
+    assert not hasattr(layer, 'common')
+    assert not hasattr(layer, 'pivotless')
     layer.negation.scale = 0.
     layer.select([0], [[0, 1]])
     layer.set_w(0, 1.)
     layer.set_w(1, .3)
     with torch.no_grad():
-        layer.common[1] = torch.tensor([.2, .1])
         layer.contrary[1] = torch.tensor([.7, 0.])
     impulses = torch.eye(2)[None]
-    def response(model):
-        return model.sums(impulses, [1], [0], piles=True)[0]
-    expected = torch.tensor([[.5, .2], [.5, .1]])
-    actual = response(layer)
+    actual = layer.sums(impulses, [1], [0], piles=True)[0]
+    expected = torch.tensor([[.3, 0.], [.4, 0.]])
     torch.testing.assert_close(actual, expected)
-    actual.sum().backward()
-    assert torch.all(layer.common.grad[1] > 0)
     state = layer.state_dict()
+    assert not any(k.endswith('common') for k in state)
     other = SelectedSigma(2, 1, 2)
     other.negation.scale = 0.
     other.load_state_dict(state)
-    torch.testing.assert_close(response(other), expected)
-    del state['common']
-    other.load_state_dict(state)
-    torch.testing.assert_close(response(other), torch.tensor([[.3, 0.], [.4, 0.]]))
+    torch.testing.assert_close(other.sums(impulses, [1], [0], piles=True)[0], expected)
 
 
 def test_square_wiring_keeps_one_symbol_for_each_column_across_statements():
@@ -188,20 +183,18 @@ def test_symbol_pi_log_transpose_is_the_adjoint_with_crossed_lanes():
     torch.testing.assert_close(compact, expected[rows])
 
 
-def test_pivotless_percept_learns_a_static_contrary_without_a_side_selection():
+def test_selected_sigma_keeps_nonneg_positive_reads_without_contrary_common():
     from Layers import SelectedSigma
     from test_basicmodel import _populate_test_config
     _populate_test_config()
-    sigma = SelectedSigma(2, 1, 2, pivotless=True)
+    sigma = SelectedSigma(2, 1, 2).enable_stated()
     chosen = sigma.draw_sides([0], [[0, 1]])
     torch.testing.assert_close(chosen, torch.tensor([[0, 1]]))
     sigma.select([0], chosen)
-    assert sigma.diagonal(0) is None
     with torch.no_grad():
         sigma.value[1] = .2
-        sigma.common[1, 0] = .7
     source = torch.tensor([[[1., 0.]]])
     sigma.negation.scale = 0.
-    torch.testing.assert_close(sigma.sums(source, [1], [0], piles=True), torch.tensor([[[.2, .7]]]))
+    torch.testing.assert_close(sigma.sums(source, [1], [0], piles=True), torch.tensor([[[.2, 0.]]]))
     sigma.negation.scale = 1.
-    torch.testing.assert_close(sigma.sums(source[..., 0], [1], [0], presence=True), torch.tensor([[-.5]]))
+    torch.testing.assert_close(sigma.sums(source[..., 0], [1], [0], presence=True), torch.tensor([[.2]]))

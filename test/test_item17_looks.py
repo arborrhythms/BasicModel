@@ -870,7 +870,7 @@ def test_32a_untaught_a_request_for_a_short_word_lights_the_longer_run(tmp_path,
 
 
 @pytest.mark.xfail(
-    reason="OrderZero common/wiring negative drift drives short-word probes off on unlucky random seeds after 96 unsupervised companies steps until item 1.35 #1 replaces OrderZero with positive SparsePositiveSVDLayer",
+    reason="Unsupervised training can drive an OrderZero weight to its 0.0 floor before consolidation replay, leaving extent empty on unlucky random initializations",
     strict=False,
 )
 def test_32b_taught_as_a_unit_a_short_word_is_returned_at_its_own_token(tmp_path, monkeypatch):

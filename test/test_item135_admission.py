@@ -214,7 +214,7 @@ def test_a_learned_read_at_order_zero_keeps_its_slot_and_weight_across_steps():
     assert cs.bring_concept(p, x) and sigma.state_input(x, q)
     place = sigma.find(x, q)
     read_before = sigma.inputs_read(x)
-    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -5)
+    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -5)
     with torch.no_grad():
         sigma.value.view(-1)[place] = .25
     for _ in range(2049):
@@ -280,10 +280,10 @@ def test_no_optimizer_step_changes_a_list():
         place = sigma.find(local, col_a)
         sigma.value.data[place] = 1.25
     w_before = sigma.value.detach().clone()
-    opt = torch.optim.Adam([p for s in store.orders for p in (s.value, s.common, s.contrary)], lr=2. ** -5)
+    opt = torch.optim.Adam([p for s in store.orders for p in (s.value, s.contrary)], lr=2. ** -5)
     for _ in range(2049):
         opt.zero_grad()
-        sum(p.sum().mul(0.) for p in (sigma.value, sigma.common, sigma.contrary)).backward()
+        sum(p.sum().mul(0.) for p in (sigma.value, sigma.contrary)).backward()
         opt.step()
     assert sigma.inputs_read(local) == reads_before
     assert torch.equal(sigma.value.detach(), w_before)
@@ -639,7 +639,7 @@ def test_a_brought_concept_begun_small_and_one_begun_near_one_come_to_the_same_w
         field = cs.order_zero_field(lanes, [p, q], torch.tensor([x, y]))
         return field[..., 0, 0] - field[..., 0, 1]
     assert float((read().detach() - target).abs().max()) > .5
-    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -5)
+    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -5)
     for _ in range(1024):
         optimizer.zero_grad()
         (read() - target).square().sum().backward()
@@ -742,7 +742,7 @@ def _xor_taught(scale, steps=2048):
     P, T = _xor_percepts()
     sigma = SelectedSigma(4, 1, 4)
     sigma.negation.scale = float(scale)
-    sigma.enable_stated()
+    sigma.enable_stated(hold_pivots=True, draw_negated=True)
     sigma.state_input(0, 0, own=True)
     for inp in (1, 2, 3):
         sigma.state_input(0, inp)
@@ -1032,11 +1032,9 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     hand), the concept reads tanh(1) with p alone, less with p and q, and
     tanh(-.5) with q alone, on its against lane: a present inhibiting
     percept takes it below nothing. Taught toward minus one from random
-    presences, the lists selected again every eight steps (the boundary),
-    the taught weights go below zero by their common coordinate
-    (``SelectedSigma.common``; order zero has no pivots) and the concepts'
-    values go below zero, each on its against lane alone; no number held
-    (``value``) is below zero."""
+    presences, positive reads stay non-negative (no ``common`` parameter and
+    no ``value`` below zero) while the negated read on ``q`` stays below
+    nothing."""
     cs = _cs(nS=64, order=2)
     rows = [_mint_row(cs, 0, 9001 + k) for k in range(3)]
     x = rows[0]
@@ -1059,7 +1057,7 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
     torch.testing.assert_close(both[0], torch.tanh(torch.tensor(.5)))
     torch.testing.assert_close(q_alone, torch.stack((torch.tensor(0.), torch.tanh(torch.tensor(.5)))))
     assert float(both[1]) == 0.
-    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -3)
+    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -3)
 
     def field(presence):
         lanes = torch.zeros(len(percepts), presence.shape[1], 1, 2)
@@ -1072,14 +1070,13 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
         optimizer.step()
     read = field(torch.rand(len(percepts), 64)).detach()
     print(dict(least_weight=float(sigma.value.min()), least_value=float(read[..., 0].min())))
-    assert float(sigma.value.min()) >= 0. and float(sigma.w().min()) < 0.
-    # Order zero is built without pivots: a taught row's weight goes below
-    # zero by its coordinate common to both piles, with no place on a
-    # not-value drawn for it.
+    assert float(sigma.value.min()) >= 0.
+    assert float(sigma.w()[~sigma.place_negated].min()) >= 0.
+    assert float(sigma.w()[sigma.place_negated].min()) < 0.
+    # Without SelectedSigma.common, positive-only rows never drift below zero.
     taught_rows = torch.tensor(rows[1:])
-    assert float(sigma.w().detach().view(sigma.nOutput, sigma.K)[taught_rows].min()) < 0.
-    assert float(read[1:, ..., 1].max()) > 0.
-    assert float(read[..., 1].max()) > 0.
+    assert float(sigma.w().detach().view(sigma.nOutput, sigma.K)[taught_rows].min()) >= 0.
+    assert float(read[1:, ..., 1].max()) == 0.
     assert float((read[..., 0] * read[..., 1]).abs().max()) == 0.
 
 

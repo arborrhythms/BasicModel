@@ -2615,9 +2615,8 @@ class BaseModel(Mereology, nn.Module):
         for cs in getattr(self, 'conceptualSpaces', ()):
             oz = getattr(cs, 'order_zero', None)
             sigma = getattr(oz, 'value', None)
-            sigma_common = getattr(oz, 'common', None) if getattr(oz, 'pivotless', False) else None
             entries = getattr(getattr(cs, 'basic_percepts', None), 'entries', None)
-            for held in (sigma, sigma_common, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
+            for held in (sigma, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
                 if held is not None and id(held) in available:
                     output.add(id(held))
         # Text readout can register the percept vocabulary as a convenience

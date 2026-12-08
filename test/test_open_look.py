@@ -19,7 +19,7 @@ def _order_zero(cs, *entries):
     sigma = cs.install_order_zero()
     for row, percept, weight in entries:
         wire_percepts(cs, row, percept)
-        assert sigma.pivotless and sigma.diagonal(row) is None
+        assert sigma.diagonal(row) is None and bool((sigma.held < 0).all())
         assert sigma.find(row, percept) is not None
         write_place(sigma, row, percept, weight)
     return sigma

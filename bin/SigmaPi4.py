@@ -1177,9 +1177,9 @@ class SparseSigma4(SelectedSigma):
 
     def __init__(self, nInput: int, nOutput: int, inputs: int, *,
                  nonlinear: bool = True, symbols: int | None = None,
-                 cgls_steps: int = 12, naive: bool = False, pivotless: bool = False,
+                 cgls_steps: int = 12, naive: bool = False,
                  n_candidates: int = 0):
-        super().__init__(nInput, nOutput, inputs, nonlinear=nonlinear, symbols=symbols, pivotless=pivotless)
+        super().__init__(nInput, nOutput, inputs, nonlinear=nonlinear, symbols=symbols)
         self.cgls_steps = int(cgls_steps)
         self.naive = bool(naive)
         self.n_candidates = 0

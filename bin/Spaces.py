@@ -14976,17 +14976,17 @@ class ConceptualSpace(Space):
             from SigmaPi4 import SparseSigma4
             n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
             sigma = SparseSigma4(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                                 pivotless=True, nonlinear=self.nonlinear,
+                                 nonlinear=self.nonlinear,
                                  naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
                                  n_candidates=n_cand)
         else:
             sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                                  pivotless=True, nonlinear=self.nonlinear)
+                                  nonlinear=self.nonlinear)
         sigma.enable_stated()
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
-        for parameter in (sigma.value, sigma.contrary, sigma.common):
+        for parameter in (sigma.value, sigma.contrary):
             self.params.append(parameter)
             parameter.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
         return sigma
@@ -16289,7 +16289,7 @@ class ConceptualSpace(Space):
                 base.append(parameter)
                 seen.add(id(parameter))
         for ly in (getattr(self, "_sparse_fam", None) or {}).values():
-            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary, sigma.common)),)
+            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary)),)
             for value in held:
                 if id(value) not in seen:
                     seen.add(id(value))
@@ -16322,7 +16322,7 @@ class ConceptualSpace(Space):
             matrix._optimizer = optimizer
             # The symbols' Pi, a module of the store, learns its weights too.
             pi = matrix._modules.get('symbol_pi')
-            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary, sigma.common)),
+            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary)),
                           None if pi is None else pi.value):
                 if value is not None and id(value) not in owned:
                     # getOptimizer places CS feature parameters in its first

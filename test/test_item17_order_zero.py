@@ -240,12 +240,12 @@ def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
     # contrary lane and its two of the evidence common to both piles), its
     # lists, and the input each concept's slot holds (none: order zero is
     # built without pivots).
-    expected_keys = {'order_zero.value', 'order_zero.contrary', 'order_zero.common',
+    expected_keys = {'order_zero.value', 'order_zero.contrary',
                      'order_zero.held', 'order_zero.table', 'order_zero.stated'}
     if getattr(sigma, 'n_candidates', 0) > 0:
         expected_keys.add('order_zero.candidate_weight')
     assert keys == expected_keys
-    assert sigma.pivotless and bool((sigma.held < 0).all())
+    assert not hasattr(sigma, 'pivotless') and not hasattr(sigma, 'common') and bool((sigma.held < 0).all())
     for row in range(sigma.nOutput):
         assert len(sigma.inputs_read(row)) <= sigma.K
     print(dict(capacity=sigma.capacity, concepts=sigma.nOutput, rows=sigma.nInput,
