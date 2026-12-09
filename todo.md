@@ -190,6 +190,11 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       empty, and silence is something the model emits (spaces) and is trained on. Today an
       unpainted motor field is `MotorField.silent`, zeros, and speech where silence is
       wanted costs 0 on the motor output. Not built.
+      Then: "Just to be clear: outputting an unitialized motor cortex results in a penalty
+      greater than outputting silence. So maybe initialize motor cortex with noise?"
+      Reading: the cost order is right answer < silence (spaces the model emitted) <
+      motor cortex left as it started; starting it as noise is his suggestion for how, not
+      a ruling ("maybe"). A test should pin the order on one wanted text.
   - *Unstable, `test_item14_text_and_intensity.py` (2026-12-08).* Three runs of the file on
     one tree gave: `test_a_text_model_answers_an_intensity` failed, both failed, only
     `test_output_intensity` failed. The first fails with `AssertionError: act` at

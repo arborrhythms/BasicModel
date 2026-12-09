@@ -119,7 +119,10 @@ first). His words are the specification; the lines marked "Claude's reading" are
     (Alec: "OK"). **Silence**: Alec, "always /compute/ the output error, and backpropagate
     it. But lets have an unitialized motor cortex which has a big error, so a model learns
     to generate a lot of spaces (thus it emits silence, which is still trainable in virtue
-    of emitting something)." Today an unpainted motor field is zeros (`MotorField.silent`).
+    of emitting something)." Today an unpainted motor field is zeros (`MotorField.silent`). Then: "Just to be clear:
+    outputting an unitialized motor cortex results in a penalty greater than outputting
+    silence. So maybe initialize motor cortex with noise?" Pin with a test: right answer <
+    emitted silence < motor cortex left as it started.
 11. **The rename.** Alec: "please stop saying "look", use "attend"." `Looks`, `LookBuffer`,
     `SentenceLooks.py`, `LOOK_OPERATORS`, `STMLookHistory`, `test_open_look.py` and the docs.
     Its own commit, after the above, since it touches every file the above touch.
