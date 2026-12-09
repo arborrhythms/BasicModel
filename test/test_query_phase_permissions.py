@@ -235,9 +235,9 @@ def test_operand_occurrence_reads_require_permission_before_preparation(monkeypa
 
     model = _model()
     grammar = __import__('Language').Grammar()
-    grammar.configure({'compose': {'rule': [
-        'ask_argout1 = ask.forward(ask_argin1)']},
-        'thought': {'rule': ['ask_argout1 = ask.thought(ask_argin1)']}})
+    grammar.configure({'Symbolic': {'compose': {'rule': [
+        'O1 = ask(I1)']},
+        'thought': {'rule': ['O1 = ask(I1)']}}})
     registry = GrammaticalThoughtRegistry.install(model.conceptualSpace, grammar)
     vp = registry._reference(("conceptual-subgoal", "ask"))
     meaning = ConceptualMeaning(

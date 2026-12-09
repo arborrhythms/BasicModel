@@ -57,8 +57,10 @@ def test_start_symbol_parsed_from_inline_xml(reset_grammar):
             <language>
               <start>S</start>
               <grammar>
-                <S>not(S)</S>
-                <S>join(S, S)</S>
+                <Symbolic><compose>
+                  <rule>S = not(S)</rule>
+                  <rule>S = join(S, S)</rule>
+                </compose></Symbolic>
               </grammar>
             </language>
           </SymbolSpace>
@@ -76,7 +78,9 @@ def test_start_symbol_default_without_xml_tag(reset_grammar):
           <SymbolSpace>
             <language>
               <grammar>
-                <S>not(S)</S>
+                <Symbolic><compose>
+                  <rule>S = not(S)</rule>
+                </compose></Symbolic>
               </grammar>
             </language>
           </SymbolSpace>
@@ -97,7 +101,9 @@ def test_start_symbol_alternate_root(reset_grammar):
             <language>
               <start>ROOT</start>
               <grammar>
-                <ROOT>not(ROOT)</ROOT>
+                <Symbolic><compose>
+                  <rule>ROOT = not(ROOT)</rule>
+                </compose></Symbolic>
               </grammar>
             </language>
           </SymbolSpace>
@@ -117,8 +123,10 @@ def test_multiple_start_patterns_with_compact_order_set(reset_grammar):
               <start>S45</start>
               <start>S45 REL S45</start>
               <grammar>
-                <S4>not(S4)</S4>
-                <S5>not(S5)</S5>
+                <Symbolic><compose>
+                  <rule>S4 = not(S4)</rule>
+                  <rule>S5 = not(S5)</rule>
+                </compose></Symbolic>
               </grammar>
             </language>
           </SymbolSpace>
@@ -146,7 +154,9 @@ def test_start_symbol_persists_across_ensure_configured(reset_grammar):
             <language>
               <start>S</start>
               <grammar>
-                <S>not(S)</S>
+                <Symbolic><compose>
+                  <rule>S = not(S)</rule>
+                </compose></Symbolic>
               </grammar>
             </language>
           </SymbolSpace>

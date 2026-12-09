@@ -61,44 +61,46 @@
              the MereologicalTree's writes are disabled by default
              (writes_enabled=False) and the V-sizing bug is fixed
              via <mereologicalTreeSize>. -->
-        <compose>
-      <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
+        <Symbolic>
+          <compose>
+            <!-- Typed attention candidates; no predefined surface or generate face. -->
+            <rule operands="field">F = intersection(F)</rule>
+            <rule operands="field">F = union(F)</rule>
 
-          <symbols>
-            <!-- Sentence -->
-            <rule>S = NP</rule>
-            <rule>S = lift(NP, VP)</rule>
-            <rule>S = isEqual(NP, NP)</rule>
-            <rule>S = isEqual(NP, AP)</rule>
-            <rule>S = part(NP, NP)</rule>
-            <rule>S = not(S)</rule>
-            <rule>S = conjunction(S, S)</rule>
-            <rule>S = disjunction(S, S)</rule>
+            <symbols>
+              <!-- Sentence -->
+              <rule>S = NP</rule>
+              <rule>S = lift(NP, VP)</rule>
+              <rule>S = isEqual(NP, NP)</rule>
+              <rule>S = isEqual(NP, AP)</rule>
+              <rule>S = part(NP, NP)</rule>
+              <rule>S = not(S)</rule>
+              <rule>S = conjunction(S, S)</rule>
+              <rule>S = disjunction(S, S)</rule>
 
-            <!-- Noun Phrase -->
-            <rule>NP = N</rule>
-            <rule>NP = AP</rule>
-            <rule>NP = conjunction(NP, NP)</rule>
-            <rule>NP = disjunction(NP, NP)</rule>
+              <!-- Noun Phrase -->
+              <rule>NP = N</rule>
+              <rule>NP = AP</rule>
+              <rule>NP = conjunction(NP, NP)</rule>
+              <rule>NP = disjunction(NP, NP)</rule>
 
-            <!-- Verb Phrase -->
-            <rule>VP = V</rule>
-            <rule>VP = intersection(V, O)</rule>
-            <rule>VP = lower(ADV, VP)</rule>
-            <rule>VP = lower(ADJ, VP)</rule>
+              <!-- Verb Phrase -->
+              <rule>VP = V</rule>
+              <rule>VP = intersection(V, O)</rule>
+              <rule>VP = lower(ADV, VP)</rule>
+              <rule>VP = lower(ADJ, VP)</rule>
 
-            <!-- Object -->
-            <rule>O = NP</rule>
+              <!-- Object -->
+              <rule>O = NP</rule>
 
-            <!-- Adjective Phrase -->
-            <rule>AP = lower(ADJ, NP)</rule>
-            <rule>AP = lower(ADJ, AP)</rule>
-            <rule>AP = lower(DET, NP)</rule>
-            <rule>S = interpret.forward(S)</rule>
-          </symbols>
-        </compose>
+              <!-- Adjective Phrase -->
+              <rule>AP = lower(ADJ, NP)</rule>
+              <rule>AP = lower(ADJ, AP)</rule>
+              <rule>AP = lower(DET, NP)</rule>
+              <rule>S = interpret(S)</rule>
+            </symbols>
+          </compose>
+        </Symbolic>
       </grammar>
     </language>
   </SymbolSpace>

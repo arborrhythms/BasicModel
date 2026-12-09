@@ -79,10 +79,10 @@ def test_declared_implementation_and_predicate_survive_rule_rename():
     from Language import Grammar
     from ClauseScope import ClauseScope
     grammar = Grammar()
-    rules = []
-    grammar._fill_rule_list(rules, {'rule': {'_': 'r_argout1 = r.forward(r_argin1, r_argin2)',
-        'implementation': 'verb', 'clause': 'VP', 'head': 'argin1',
-        'predicate': 'activity'}})
+    grammar.configure({'Symbolic': {'compose': {'rule': {'_': 'O1 = r(I1, I2)',
+        'implementation': 'verb', 'clause': 'VP', 'head': 'I1',
+        'predicate': 'activity'}}}})
+    rules = grammar.rules_upward
     rule = rules[0]
     assert rule.method_name == 'verb'
     assert rule.surface_name == 'r'
@@ -95,11 +95,11 @@ def test_declared_implementation_and_predicate_survive_rule_rename():
 def test_explicit_effects_and_operand_kinds_are_checked_at_load():
     from Language import Grammar
     grammar = Grammar()
-    base = dict(_='x_argout1 = x.forward(x_argin1, x_argin2)', implementation='verb')
+    base = dict(_='O1 = x(I1, I2)', implementation='verb')
     with pytest.raises(ValueError, match='field'):
-        grammar._fill_rule_list([], {'rule': base | {'operands': 'field,field'}})
+        grammar.configure({'Symbolic': {'compose': {'rule': base | {'operands': 'field,field'}}}})
     with pytest.raises(ValueError, match='writes'):
-        grammar._fill_rule_list([], {'rule': base | {'writes': 'ltm'}})
+        grammar.configure({'Symbolic': {'compose': {'rule': base | {'writes': 'ltm'}}}})
 
 
 def test_inverse_dispatch_uses_declared_computation_not_operator_name():
@@ -165,7 +165,7 @@ def test_retired_operators_are_absent_from_shipped_grammars(filename):
 def test_retired_operator_declarations_fail_loudly(name):
     from Language import Grammar
     with pytest.raises(ValueError, match='retired'):
-        Grammar().configure({'thought': {'rule': f'{name}_argout1 = {name}.thought({name}_argin1)'}})
+        Grammar().configure({'Symbolic': {'thought': {'rule': f'O1 = {name}(I1)'}}})
 
 
 def test_equality_returns_conceptual_content_with_its_evidence():
@@ -219,9 +219,9 @@ def test_verb_head_does_not_erase_its_object_in_the_clause_journal(monkeypatch):
     from Understanding import Reading
     from types import SimpleNamespace
     grammar = Grammar()
-    grammar.configure({'compose': {'rule': [
-        {'_': 'S = change.forward(NP, VP)', 'clause': 'S'},
-        {'_': 'VP = verb.forward(V, NP)', 'clause': 'VP', 'head': 'argin1'}]}})
+    grammar.configure({'Symbolic': {'compose': {'rule': [
+        {'_': 'S = change(NP, VP)', 'clause': 'S'},
+        {'_': 'VP = verb(V, NP)', 'clause': 'VP', 'head': 'I1'}]}}})
     monkeypatch.setattr(Language, 'TheGrammar', grammar)
     by_name={rule.method_name:rule for rule in grammar.rules_upward}
     verb = by_name['verb']

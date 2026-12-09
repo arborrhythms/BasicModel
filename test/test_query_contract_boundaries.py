@@ -82,7 +82,7 @@ def test_addressed_end_read_returns_complete_content_without_another_occurrence(
 def test_retired_query_catalogue_is_rejected_without_mutating_grammar(declarations):
     grammar = Grammar()
     grammar.configure({'Symbolic': {'compose': {
-        'rule': ['part_argout1 = part.forward(part_argin1, part_argin2)']}}})
+        'rule': ['O1 = part(I1, I2)']}}})
     original_rules = tuple(grammar.rules)
     original_operations = grammar.thought_operations
     with pytest.raises(ValueError, match='Queries|retired'):

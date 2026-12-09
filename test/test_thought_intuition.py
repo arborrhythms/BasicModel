@@ -231,7 +231,7 @@ def test_infer_reaches_completed_field_without_serial_grammar_options(monkeypatc
     model._end_finished_selected_thought_episodes()
     grammar = Grammar()
     grammar.configure({'Symbolic': {'thought': {'rule': [
-        'infer_argout1 = infer.thought(infer_argin1, infer_argin2)']}}})
+        'O1 = infer(I1, I2)']}}})
     registry = GrammaticalThoughtRegistry.install(model._concept_owner(), grammar)
     owner = model._concept_owner()
     store.append_relation(refs[0][1], refs[1][1], truth_plus=.8, truth_minus=.2)

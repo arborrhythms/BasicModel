@@ -55,6 +55,6 @@ def test_language_owns_rule_meaning_for_each_local_compose_action(monkeypatch):
     assert captured == tuple(grammar.rules_upward[index] for index in binary)
     assert owner._compose_unary_rules == tuple(
         grammar.rules_upward[index] for index in unary)
-    grammar.configure({"compose": {"S": ["sum(S,S)"]}})
+    grammar.configure({'Symbolic': {"compose": {"rule": ["S = sum(S, S)"]}}})
     assert owner._compose_binary_rules is captured
     assert captured[0].method_name == "part"

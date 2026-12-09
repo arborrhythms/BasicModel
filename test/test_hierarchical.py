@@ -73,10 +73,10 @@ class TestWordEncoding(unittest.TestCase):
         # ``TheGrammar`` in a minimal-configuration state; force a
         # reconfigure with four upward rules so validation passes.
         Language.TheGrammar._configured = False
-        Language.TheGrammar.configure({'compose': {
-            'S': ['not(S)', 'intersection(S, S)',
-                  'join(S, S)', 'lower(S, S)']
-        }})
+        Language.TheGrammar.configure({'Symbolic': {'compose': {
+            'rule': ['S = not(S)', 'S = intersection(S, S)',
+                     'S = join(S, S)', 'S = lower(S, S)']
+        }}})
 
     def test_7tuple_encoding(self):
         """encode produces 7-tuple with correct layout."""

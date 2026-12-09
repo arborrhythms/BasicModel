@@ -220,12 +220,12 @@ def test_grammar_registry_accessors_on_configured_grammar():
     """num_rules / rule / rules_for_space_role work on a real configured Grammar."""
     from Language import Grammar
     g = Grammar()
-    g.configure({
+    g.configure({'Symbolic': {
         'compose': {
             'symbols': {'rule': ['S = not(S)', 'S = min(S, S)']},
             'concepts': {'rule': ['C = lift(C)']},
         },
-    })
+    }})
     n = g.num_rules()
     assert n == 3, f"expected 3 rules, got {n}"
 
@@ -288,7 +288,7 @@ def test_execute_arity1_dispatches_to_layer_forward():
         TheGrammar.rules_downward = []
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
-        TheGrammar.configure({'compose': {'symbols': {'rule': ['S = not(S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols': {'rule': ['S = not(S)']}}}})
 
         # not_layer's method_name must match TheGrammar's rule 0.
         rule0 = TheGrammar.rule(0)
@@ -318,8 +318,8 @@ def test_execute_arity2_requires_right():
         TheGrammar.rules_downward = []
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         layer = _make_syntactic_layer_with({'min': MinLayer()})
         left = torch.tensor([[0.4, 0.7]])
@@ -355,10 +355,10 @@ def test_execute_superposed_independent_then_weighted_sum():
         TheGrammar.rules_downward = []
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
-        TheGrammar.configure({'compose': {'symbols': {'rule': [
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols': {'rule': [
             'S = min(S, S)',
             'S = max(S, S)',
-        ]}}})
+        ]}}}})
 
         layer = _make_syntactic_layer_with({
             'min': MinLayer(),
@@ -559,8 +559,8 @@ def test_reduce_writes_parent_in_left_zeros_right():
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
         TheGrammar.symbol_vocab_size = 5
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         router = _make_minimal_signal_router(D=2)
         sub = _make_stack_subspace_with_where(B=1, K=4, D=2, W=2)
@@ -609,8 +609,8 @@ def test_reduce_raises_on_stack_underflow():
         TheGrammar.rules_downward = []
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         router = _make_minimal_signal_router(D=2)
         sub = _make_stack_subspace_with_where(B=1, K=4, D=2, W=2)
@@ -663,8 +663,8 @@ def test_reduce_gradient_flows_to_child_payloads_and_op_params():
         TheGrammar.rules_downward = []
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         op = _ParametricBinaryOp()
         D = 2
@@ -786,8 +786,8 @@ def test_unreduce_calls_layer_reverse_and_writes_children():
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
         TheGrammar.symbol_vocab_size = 5
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         router = _make_minimal_signal_router(D=2)
         sub = _make_stack_subspace_with_where(B=1, K=4, D=2, W=2)
@@ -884,8 +884,8 @@ def test_unreduce_raises_on_full_stack():
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
         TheGrammar.symbol_vocab_size = 2
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         # K=2 stack: shift one terminal, then directly stamp the top
         # slot's .where to point at the rule so unreduce will try to
@@ -942,8 +942,8 @@ def test_reverse_stack_unwinds_outermost_rule_only_under_identity_stub():
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
         TheGrammar.symbol_vocab_size = 5
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         router = _make_minimal_signal_router(D=2)
         sub = _make_stack_subspace_with_where(B=1, K=6, D=2, W=2)
@@ -1031,8 +1031,8 @@ def test_unreduce_uses_identity_stub_when_layer_reverse_is_unsuitable():
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
         TheGrammar.symbol_vocab_size = 5
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         op = _BinaryInheritingBaseReverse()
 
@@ -1101,8 +1101,8 @@ def test_forward_dispatches_to_forward_stack_with_actions():
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
         TheGrammar.symbol_vocab_size = 5
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         router = _make_minimal_signal_router(D=2)
         sub = _make_stack_subspace_with_where(B=1, K=4, D=2, W=2)
@@ -1206,8 +1206,8 @@ def test_forward_stack_orchestrates_shift_then_reduce():
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
         TheGrammar.symbol_vocab_size = 5
-        TheGrammar.configure({'compose': {'symbols':
-                              {'rule': ['S = min(S, S)']}}})
+        TheGrammar.configure({'Symbolic': {'compose': {'symbols':
+                              {'rule': ['S = min(S, S)']}}}})
 
         router = _make_minimal_signal_router(D=2)
         sub = _make_stack_subspace_with_where(B=1, K=4, D=2, W=2)

@@ -5,13 +5,15 @@ aliases / no namespace pollution):
   <Symbolic>  { <compose>, <thought>, <generate> }    -- the one parent of the lists
 
 Every .grammar file uses these names (data/grammar.xsd; test_grammar_schema.py
-pins the file format). Inline config <grammar> blocks are read by
-Grammar.configure in the compiled spelling, flat <compose>/<generate> included.
+pins the file format), and so does a grammar written inside a model XML: it is
+read by Grammar.configure, which compiles it as a grammar file is compiled.
 """
 
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'bin'))
+
+import pytest
 
 import Language as L
 
@@ -55,27 +57,22 @@ def test_thought_ops_derive_from_structural_families():
 
 def test_symbolic_is_the_canonical_section_name():
     G = L.Grammar()
-    G.configure({'Symbolic': {'compose': {'rule': ['S = not.forward(S)']}}})
+    G.configure({'Symbolic': {'compose': {'rule': ['S = not(S)']}}})
     assert any(getattr(r, 'method_name', None) == 'not'
                for r in G.rules_upward)
 
 
-def test_old_wholespace_section_no_longer_loads_symbolic_rules():
-    # <WholeSpace> is no longer a recognized grammar section, so its rules are
-    # not loaded as symbolic compose rules (the aliases were removed).
-    G = L.Grammar()
-    G.configure({'WholeSpace': {'compose': {'rule': ['S = not.forward(S)']}}})
-    assert not any(getattr(r, 'method_name', None) == 'not'
-                   for r in G.rules_upward)
+def test_old_wholespace_section_is_refused():
+    # <WholeSpace> is no longer a grammar section (the aliases were removed).
+    with pytest.raises(ValueError, match='under <Symbolic>'):
+        L.Grammar().configure({'WholeSpace': {'compose': {'rule': ['S = not(S)']}}})
 
 
-
-
-def test_legacy_flat_form_still_works():
-    # Inline config <grammar> blocks use the flat top-level <compose>/<generate>.
-    G = L.Grammar()
-    G.configure({'compose': {'rule': ['S = not.forward(S)']}})
-    assert len(G.rules_upward) == 1
+def test_lists_outside_symbolic_are_refused():
+    # A grammar inside a model XML is written as a grammar file is: the
+    # flat top-level <compose>/<generate> of before 2026-12-08 is refused.
+    with pytest.raises(ValueError, match='under <Symbolic>'):
+        L.Grammar().configure({'compose': {'rule': ['S = not(S)']}})
 
 
 if __name__ == "__main__":
@@ -87,5 +84,5 @@ def test_binary_field_rules_opt_in_to_the_stm_menu_per_grammar():
     assert {r.method_name for r in complete.rules_upward if r.stm_field} == {
         'union', 'intersection', 'overlap', 'underlap', 'complement', 'connected', 'internaIdentity'}
     grammar = L.Grammar()
-    grammar.configure({'Symbolic': {'compose': {'rule': 'F = union.forward(F, F)'}}})
+    grammar.configure({'Symbolic': {'compose': {'rule': 'F = union(F, F)'}}})
     assert not next(r for r in grammar.rules_upward if r.method_name == 'union').stm_field

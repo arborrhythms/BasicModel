@@ -542,13 +542,17 @@ Grammar infrastructure (SyntacticLayers, TruthLayer). Lives outside
 | `language.interpretation` | float | `0.5` | Soft-interpolation weight between forward and generation directions. |
 | `language.rulesAvailable` | string | `* -done` | The operators that run at the start, by name, separated by spaces: the compose and generate rules, the compose loop's `attend` and `done`, `interpret`, and each thought operator. `*` is every one, empty is none, `-name` leaves one out. In the compose loop the tree's operators `next`, `dequeue`, `imagine` and `act` are not among those `*` names: each runs there where it is named or its age opens it (an untaught chooser offered them takes them in place of the next word). An operator that does not run is never taken. At each round of the compose loop one operator is taken: `attend` (one look) while a word is left, or `done` (the sentence closes); where `done` does not run, `attend` is taken while it can be, then `done`. `LanguageSpace.make_available` raises a flag; the flags are saved with the model. |
 
-The `<language><grammar>` block contains space-role-scoped rules in
-`<compose>` and `<generate>` sections, each holding `<percepts>` /
-`<concepts>` / `<symbols>` sub-blocks of `<rule>` elements. The grammar XML
+The `<language><grammar>` block names a grammar file
+(`<grammar>complete.grammar</grammar>`) or holds a grammar written as a
+grammar file is ([Language](Language.md#grammar-files)): `<Symbolic>` with
+its `<compose>`, `<thought>` and `<generate>` lists, rules written without a
+face (`S = not(S)`) and with formals `I1`.. / `O1`... In `<compose>` and
+`<generate>`, `<percepts>` / `<concepts>` / `<symbols>` hold rules tagged with
+the space that runs them. `data/model.xsd` includes `data/grammar.xsd`, so
+such a grammar is validated by the grammar file's types, and
+`Grammar.configure` compiles it with the grammar file's compiler. The grammar
 is the sole source of truth for which rule fires at each space-role (no
 code-level `default_rule` fallback).
-Legacy bare-space-role elements like `<P>P = sigma(P)</P>` directly under
-`<grammar>` are still accepted.
 
 ---
 

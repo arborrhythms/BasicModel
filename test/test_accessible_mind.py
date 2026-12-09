@@ -131,7 +131,7 @@ def test_query_retrieves_an_addressed_old_frame_without_an_implicit_write():
     assert sorted(frame['trust'] for frame in found['value']) == pytest.approx([.2])
     assert context.ltm.held_frames() == ()
     with pytest.raises((TypeError, ValueError)):
-        __import__('Language').Grammar().configure({'thought': {'rule': 'quantize_argout1 = quantize.thought(quantize_argin1)'}})
+        __import__('Language').Grammar().configure({'Symbolic': {'thought': {'rule': 'O1 = quantize(I1)'}}})
 
 
 def test_higher_order_missing_edge_keeps_content_with_zero_evidence():

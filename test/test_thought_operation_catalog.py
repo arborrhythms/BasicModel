@@ -14,20 +14,19 @@ from order_fixtures import force_order
 
 
 def _family(*, compose=True, generate=True, thought=True,
-            reverse_inputs=("argin1", "argin2")):
+            reverse_inputs=("I1", "I2")):
     """Return one minimal structural family, optionally selected for thought."""
     config = {}
     if compose:
         config["compose"] = {
-            "rule": ["part_argout1 = part.forward(part_argin1, part_argin2)"]}
+            "rule": ["O1 = part(I1, I2)"]}
     if thought:
         config["thought"] = {
-            "rule": ["part_argout1 = part.thought(part_argin1, part_argin2)"]}
+            "rule": ["O1 = part(I1, I2)"]}
     if generate:
-        lhs = ", ".join("part_" + role for role in reverse_inputs)
         config["generate"] = {
-            "rule": [lhs + " = part.reverse(part_argout1)"]}
-    return config
+            "rule": [", ".join(reverse_inputs) + " = part(O1)"]}
+    return {"Symbolic": config}
 
 
 def _only_operation(grammar):
@@ -69,25 +68,25 @@ def test_a_structural_face_in_either_section_enters_the_same_boundary_catalog(
 def test_paired_structural_faces_with_inconsistent_roles_fail_at_configuration():
     grammar = Grammar()
     with pytest.raises(ValueError, match="part|role|contract"):
-        grammar.configure(_family(reverse_inputs=("argin1",)))
+        grammar.configure(_family(reverse_inputs=("I1",)))
 
 
 def test_thought_section_selects_the_boundary_catalogue_not_all_structural_rules():
     """A model may compose two operators while authorizing only one to think."""
     grammar = Grammar()
-    grammar.configure({
+    grammar.configure({'Symbolic': {
         "compose": {"rule": [
-            "part_argout1 = part.forward(part_argin1, part_argin2)",
-            "equal_argout1 = equal.forward(equal_argin1, equal_argin2)",
+            "O1 = part(I1, I2)",
+            "O1 = equal(I1, I2)",
         ]},
         "thought": {"rule": [
-            "equal_argout1 = equal.thought(equal_argin1, equal_argin2)",
+            "O1 = equal(I1, I2)",
         ]},
         "generate": {"rule": [
-            "part_argin1, part_argin2 = part.reverse(part_argout1)",
-            "equal_argin1, equal_argin2 = equal.reverse(equal_argout1)",
+            "I1, I2 = part(O1)",
+            "I1, I2 = equal(O1)",
         ]},
-    })
+    }})
 
     assert tuple(operation.semantic_id for operation in grammar.thought_operations) == (
         "equal",)
@@ -104,14 +103,14 @@ def test_structural_operator_without_thought_declaration_is_not_a_boundary_actio
 def test_thought_role_contract_must_match_its_structural_operator():
     grammar = Grammar()
     with pytest.raises(ValueError, match="part|role|contract"):
-        grammar.configure({
+        grammar.configure({'Symbolic': {
             "compose": {"rule": [
-                "part_argout1 = part.forward(part_argin1, part_argin2)",
+                "O1 = part(I1, I2)",
             ]},
             "thought": {"rule": [
-                "part_argout1 = part.thought(part_argin2, part_argin1)",
+                "O1 = part(I2, I1)",
             ]},
-        })
+        }})
 
 
 def test_thought_only_operator_is_available_without_speech_or_understanding_faces():
@@ -119,11 +118,11 @@ def test_thought_only_operator_is_available_without_speech_or_understanding_face
     from Queries import GrammaticalThoughtRegistry
 
     grammar = Grammar()
-    grammar.configure({
+    grammar.configure({'Symbolic': {
         "thought": {"rule": [
-            "part_argout1 = part.thought(part_argin1, part_argin2)",
+            "O1 = part(I1, I2)",
         ]},
-    })
+    }})
 
     assert tuple(item.semantic_id for item in grammar.thought_operations) == (
         "part",)
@@ -139,14 +138,14 @@ def test_ispart_can_have_structural_and_thought_faces_under_one_exact_name():
     from Queries import GrammaticalThoughtRegistry
 
     grammar = Grammar()
-    grammar.configure({
+    grammar.configure({'Symbolic': {
         "compose": {"rule": [
-            "isPart_argout1 = isPart.forward(isPart_argin1, isPart_argin2)",
+            "O1 = isPart(I1, I2)",
         ]},
         "thought": {"rule": [
-            "isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)",
+            "O1 = isPart(I1, I2)",
         ]},
-    })
+    }})
 
     assert tuple(item.semantic_id for item in grammar.thought_operations) == (
         "isPart",)
@@ -159,14 +158,14 @@ def test_thought_selection_requires_a_checked_executor_at_registry_install():
     from Queries import GrammaticalThoughtRegistry
 
     grammar = Grammar()
-    grammar.configure({
+    grammar.configure({'Symbolic': {
         "compose": {"rule": [
-            "union_argout1 = union.forward(union_argin1, union_argin2)",
+            "O1 = union(I1, I2)",
         ]},
         "thought": {"rule": [
-            "union_argout1 = union.thought(union_argin1, union_argin2)",
+            "O1 = union(I1, I2)",
         ]},
-    })
+    }})
 
     with pytest.raises(ValueError, match="union|executor|thought"):
         GrammaticalThoughtRegistry.install(_cs(), grammar)
@@ -215,16 +214,16 @@ def test_tiny_concept_inventory_keeps_thought_families_structural_not_partial():
     space._concept_allocator.layer(0)
     space.nVectors = 2
     grammar = Grammar()
-    grammar.configure({"compose": {"rule": [
-        "part_argout1 = part.forward(part_argin1, part_argin2)",
-        "equal_argout1 = equal.forward(equal_argin1, equal_argin2)",
+    grammar.configure({'Symbolic': {"compose": {"rule": [
+        "O1 = part(I1, I2)",
+        "O1 = equal(I1, I2)",
 
     ]}, "thought": {"rule": [
-        "part_argout1 = part.thought(part_argin1, part_argin2)",
-        "equal_argout1 = equal.thought(equal_argin1, equal_argin2)",
-        "exist_argout1 = exist.thought(exist_argin1)",
-        "ask_argout1 = ask.thought(ask_argin1)",
-    ]}})
+        "O1 = part(I1, I2)",
+        "O1 = equal(I1, I2)",
+        "O1 = exist(I1)",
+        "O1 = ask(I1)",
+    ]}}})
 
     registry = GrammaticalThoughtRegistry.install(space, grammar)
 
@@ -250,7 +249,7 @@ def test_canonical_form_derives_closed_and_open_roles_without_alias_methods():
 
     space = _cs()
     grammar = Grammar()
-    grammar.configure({'thought': {'rule': ['isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)']}})
+    grammar.configure({'Symbolic': {'thought': {'rule': ['O1 = isPart(I1, I2)']}}})
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     base = space.new_concept()
     force_order(space, base, 0)
@@ -284,7 +283,7 @@ def test_open_part_form_executes_a_taxonomy_set_without_an_alias():
 
     space = _cs()
     grammar = Grammar()
-    grammar.configure({'thought': {'rule': ['isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)']}})
+    grammar.configure({'Symbolic': {'thought': {'rule': ['O1 = isPart(I1, I2)']}}})
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     part, whole = ("sym", space.new_concept()), ("sym", space.new_concept())
     for reference in (part, whole):
@@ -314,13 +313,13 @@ def test_catalog_forms_unparsed_executable_candidates_without_a_reader_call():
 
     space = _cs()
     grammar = Grammar()
-    grammar.configure({"compose": {"rule": [
-        "part_argout1 = part.forward(part_argin1, part_argin2)",
-        "equal_argout1 = equal.forward(equal_argin1, equal_argin2)",
+    grammar.configure({'Symbolic': {"compose": {"rule": [
+        "O1 = part(I1, I2)",
+        "O1 = equal(I1, I2)",
     ]}, "thought": {"rule": [
-        "part_argout1 = part.thought(part_argin1, part_argin2)",
-        "equal_argout1 = equal.thought(equal_argin1, equal_argin2)",
-    ]}})
+        "O1 = part(I1, I2)",
+        "O1 = equal(I1, I2)",
+    ]}}})
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     part, whole = ("sym", space.new_concept()), ("sym", space.new_concept())
     for reference in (part, whole):
@@ -361,7 +360,7 @@ def test_thought_execution_receives_the_common_context_and_only_capability_views
 
     space = _cs()
     grammar = Grammar()
-    grammar.configure({"thought": {"rule": ["isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)"]}})
+    grammar.configure({'Symbolic': {"thought": {"rule": ["O1 = isPart(I1, I2)"]}}})
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     base = space.new_concept()
     force_order(space, base, 0)
@@ -432,12 +431,12 @@ def test_thought_boundary_detaches_executor_operands_and_recorded_request():
 
     space = _cs()
     grammar = Grammar()
-    grammar.configure({
+    grammar.configure({'Symbolic': {
         "compose": {"rule": [
-            "equal_argout1 = equal.forward(equal_argin1, equal_argin2)"]},
+            "O1 = equal(I1, I2)"]},
         "thought": {"rule": [
-            "equal_argout1 = equal.thought(equal_argin1, equal_argin2)"]},
-    })
+            "O1 = equal(I1, I2)"]},
+    }})
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     request = registry.form("equal", value, value)
     result = registry.execute(request, ThoughtGrammarContext(
@@ -474,7 +473,7 @@ def test_thought_only_operators_have_no_structural_noop_faces():
     assert {"quantize", "arma", "lookup", "exist", "true"}.isdisjoint(GRAMMAR_LAYER_CLASSES)
     for name in ("quantize", "arma"):
         with pytest.raises(ValueError, match="retired"):
-            Grammar().configure({"compose": {"rule": f"{name}_argout1 = {name}.forward({name}_argin1)"}})
+            Grammar().configure({'Symbolic': {"compose": {"rule": f"O1 = {name}(I1)"}}})
 
 
 def test_structural_dispatch_receives_only_the_common_owned_context():
@@ -700,7 +699,7 @@ def test_syntactic_executor_uses_the_same_structural_context_dispatcher():
         TheGrammar.rules_downward = []
         TheGrammar.reverse_rules = []
         TheGrammar._configured = False
-        TheGrammar.configure({"compose": {"symbols": {"rule": ["S = not(S)"]}}})
+        TheGrammar.configure({'Symbolic': {"compose": {"symbols": {"rule": ["S = not(S)"]}}}})
         capture = Capture()
         layer = SyntacticLayer("SS", WordSpace(), {"not": capture})
         context = StructuralGrammarContext(
@@ -932,10 +931,10 @@ def test_description_thought_preparation_uses_only_its_declared_ltm_view():
     from QueryWork import QueryWorkBudget
 
     grammar = Grammar()
-    grammar.configure({
-        "compose": {"rule": ["ask_argout1 = ask.forward(ask_argin1)"]},
-        "thought": {"rule": ["ask_argout1 = ask.thought(ask_argin1)"]},
-    })
+    grammar.configure({'Symbolic': {
+        "compose": {"rule": ["O1 = ask(I1)"]},
+        "thought": {"rule": ["O1 = ask(I1)"]},
+    }})
     space = _cs()
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     description = ConceptualMeaning(
@@ -980,23 +979,23 @@ def test_grammar_declares_whole_as_one_part_family_with_a_role_permutation():
     from Queries import GrammaticalThoughtRegistry
 
     grammar = Grammar()
-    grammar.configure({
+    grammar.configure({'Symbolic': {
         "compose": {"rule": [
-            "part_argout1 = part.forward(part_argin1, part_argin2)",
-            {"_": "whole_argout1 = whole.forward(whole_argin1, whole_argin2)",
-             "family": "part", "permutation": "argin2,argin1"},
+            "O1 = part(I1, I2)",
+            {"_": "O1 = whole(I1, I2)",
+             "family": "part", "permutation": "I2,I1"},
         ]},
         "thought": {"rule": [
-            "part_argout1 = part.thought(part_argin1, part_argin2)",
-            {"_": "whole_argout1 = whole.thought(whole_argin1, whole_argin2)",
-             "family": "part", "permutation": "argin2,argin1"},
+            "O1 = part(I1, I2)",
+            {"_": "O1 = whole(I1, I2)",
+             "family": "part", "permutation": "I2,I1"},
         ]},
         "generate": {"rule": [
-            "part_argin1, part_argin2 = part.reverse(part_argout1)",
-            {"_": "whole_argin1, whole_argin2 = whole.reverse(whole_argout1)",
-             "family": "part", "permutation": "argin2,argin1"},
+            "I1, I2 = part(O1)",
+            {"_": "I1, I2 = whole(O1)",
+             "family": "part", "permutation": "I2,I1"},
         ]},
-    })
+    }})
     assert tuple(item.semantic_id for item in grammar.thought_operations) == ("part",)
 
     space = _cs()
@@ -1057,10 +1056,10 @@ def test_normal_boundary_execution_uses_the_thought_registry_and_common_context(
     from Queries import GrammaticalThoughtRegistry
 
     grammar = Grammar()
-    grammar.configure({
-        "compose": {"rule": ["part_argout1 = part.forward(part_argin1, part_argin2)"]},
-        "thought": {"rule": ["isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)"]},
-    })
+    grammar.configure({'Symbolic': {
+        "compose": {"rule": ["O1 = part(I1, I2)"]},
+        "thought": {"rule": ["O1 = isPart(I1, I2)"]},
+    }})
     space = _cs()
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     part, whole = (("sym", space.new_concept()), ("sym", space.new_concept()))
@@ -1107,20 +1106,20 @@ def test_completed_structural_whole_and_what_program_forms_one_canonical_request
     from Understanding import Reading
 
     grammar = Grammar()
-    grammar.configure({
+    grammar.configure({'Symbolic': {
         "compose": {"rule": [
-            "part_argout1 = part.forward(part_argin1, part_argin2)",
-            {"_": "whole_argout1 = whole.forward(whole_argin1, whole_argin2)",
-             "family": "part", "permutation": "argin2,argin1"},
-            "ask_argout1 = ask.forward(ask_argin1)",
+            "O1 = part(I1, I2)",
+            {"_": "O1 = whole(I1, I2)",
+             "family": "part", "permutation": "I2,I1"},
+            "O1 = ask(I1)",
         ]},
         "thought": {"rule": [
-            "part_argout1 = part.thought(part_argin1, part_argin2)",
-            {"_": "whole_argout1 = whole.thought(whole_argin1, whole_argin2)",
-             "family": "part", "permutation": "argin2,argin1"},
-            "ask_argout1 = ask.thought(ask_argin1)",
+            "O1 = part(I1, I2)",
+            {"_": "O1 = whole(I1, I2)",
+             "family": "part", "permutation": "I2,I1"},
+            "O1 = ask(I1)",
         ]},
-    })
+    }})
     space = _cs()
     registry = GrammaticalThoughtRegistry.install(space, grammar)
     whole, part = (("sym", space.new_concept()), ("sym", space.new_concept()))

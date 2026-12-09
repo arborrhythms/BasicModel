@@ -35,9 +35,9 @@ def vocabulary():
 def test_selected_grammar_context_selects_order(context, order):
     cs, ids, row = vocabulary()
     grammar = Language.Grammar()
-    grammar.configure({'compose': {'rule': {
-        '_': 'lower_argout1 = lower.forward(lower_argin1, lower_argin2)',
-        'reference': 'argin2'}}})
+    grammar.configure({'Symbolic': {'compose': {'rule': {
+        '_': 'O1 = lower(I1, I2)',
+        'reference': 'I2'}}}})
     # This fixture tests order resolution without determiner admission.
     rules = [r._replace(determiner_mode=None, reference_modes=(('argin2', context),))
              for r in grammar.rules if r.method_name == 'lower']
@@ -98,9 +98,9 @@ def test_order_three_relation_over_kinds_is_read_from_its_stamp():
     cs.interpret.define(word, relation)
     cs.bind_word_concept('statement', relation)
     grammar = Language.Grammar()
-    grammar.configure({'compose': {'rule': {
-        '_': 'generic_argout1 = generic.forward(generic_argin1)',
-        'reference': 'argin1'}}})
+    grammar.configure({'Symbolic': {'compose': {'rule': {
+        '_': 'O1 = generic(I1)',
+        'reference': 'I1'}}}})
     rule = next(rule for rule in grammar.rules if rule.method_name == 'generic')
     language = SimpleNamespace(_compose_binary_rules=(), _compose_unary_rules=(rule,))
     actions = torch.tensor([[0, -1, 0], [2, 0, -1]])
@@ -192,9 +192,9 @@ def test_order_zero_reference_agrees_before_and_after_admission(ambiguous):
             cs.interpret.define(word, obj)
             cs.bind_word_concept('token', obj)
     grammar = Language.Grammar()
-    grammar.configure({'compose': {'rule': {
-        '_': 'generic_argout1 = generic.forward(generic_argin1)',
-        'reference': 'argin1'}}})
+    grammar.configure({'Symbolic': {'compose': {'rule': {
+        '_': 'O1 = generic(I1)',
+        'reference': 'I1'}}}})
     rule = next(r for r in grammar.rules if r.method_name == 'generic')
     language = SimpleNamespace(_compose_binary_rules=(), _compose_unary_rules=(rule,))
     bank, next_id = cs.similarity_codebook.W.clone(), _concept_alloc_of(cs).next_id

@@ -46,8 +46,8 @@ class TestShamathaInlineGrammar(unittest.TestCase):
         ahead of not(S), join(C, C), and intersection(C, C)."""
         _fresh_model()
         cfg = TheXMLConfig.get("SymbolSpace.language.grammar")
-        self.assertIn("compose", cfg)
-        s_rules = cfg["compose"]["rule"]
+        self.assertIn("compose", cfg["Symbolic"])
+        s_rules = cfg["Symbolic"]["compose"]["rule"]
         s_rules = [rule.removeprefix("S = ") for rule in s_rules if isinstance(rule,str)]
         if isinstance(s_rules, str):
             s_rules = [s_rules]

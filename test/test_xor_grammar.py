@@ -85,14 +85,13 @@ class TestXORGrammarConfigParsing(unittest.TestCase):
     def test_grammar_has_not_conjunction_disjunction(self):
         ss_cfg = self.cfg["SymbolSpace"]
         grammar = ss_cfg["language"]["grammar"]
-        compose = grammar["compose"]
+        compose = grammar["Symbolic"]["compose"]
         symbols = compose["symbols"]
         rules = symbols.get("rule")
         self.assertIsInstance(rules, list)
-        rule_text = " ".join(rules)
-        self.assertIn("not.forward(S)", rule_text)
-        self.assertIn("conjunction.forward(S, S)", rule_text)
-        self.assertIn("disjunction.forward(S, S)", rule_text)
+        self.assertIn("S = not(S)", rules)
+        self.assertIn("S = conjunction(S, S)", rules)
+        self.assertIn("S = disjunction(S, S)", rules)
 
 
 class TestXORGrammarRouterWiring(unittest.TestCase):

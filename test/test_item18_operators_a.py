@@ -63,8 +63,8 @@ def test_72_lower_is_not_an_admitted_order_zero_choice():
     from ReferenceContext import prepare_operands, ReferenceBank
     from Language import Grammar
     grammar = Grammar()
-    grammar.configure({'compose': {'rule': {'implementation': 'lower_unary',
-        '_': 'lower_argout1 = lower.forward(lower_argin1)'}}})
+    grammar.configure({'Symbolic': {'compose': {'rule': {'implementation': 'lower_unary',
+        '_': 'O1 = lower(I1)'}}}})
     value = torch.tensor([[[.2, .3, .4, .5]], [[.2, .3, .4, .5]]])
     ids = torch.tensor([[1], [2]])
     bank = ReferenceBank(ids, value, torch.ones(2, 1, dtype=torch.bool),
@@ -94,10 +94,10 @@ def test_74_is_whole_is_the_converse_part_read():
     left, right = (cs.new_concept(order=0) for _ in range(2))
     cs.add_whole(left, ('sym', right))
     grammar = Grammar()
-    grammar.configure({'thought': {'rule': [
-        'isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)',
-        {'_': 'isWhole_argout1 = isWhole.thought(isWhole_argin1, isWhole_argin2)',
-         'family': 'isPart', 'permutation': 'argin2,argin1'}]}})
+    grammar.configure({'Symbolic': {'thought': {'rule': [
+        'O1 = isPart(I1, I2)',
+        {'_': 'O1 = isWhole(I1, I2)',
+         'family': 'isPart', 'permutation': 'I2,I1'}]}}})
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     first = registry.execute(registry.form('isPart', ('sym', left), ('sym', right)), _context(cs))
     second = registry.execute(registry.form('isWhole', ('sym', right), ('sym', left)), _context(cs))

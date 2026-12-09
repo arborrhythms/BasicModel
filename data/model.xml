@@ -568,54 +568,60 @@
              replaces this one.  Configs that previously relied on the
              default_rule code-level fallback for sigma / pi at any
              tier need explicit ``S = sigma(S)``, ``C = pi(C)``,
-             ``P = sigma(P)`` (and matching ``.reverse`` rules)
-             listed; otherwise the per-tier dispatch is a no-op. -->
-        <compose>
-      <operator>Delimiter1</operator>
-      <operator>Delimiter2</operator>
-      <operator>Delimiter3</operator>
-      <operator>Delimiter4</operator>
-      <operator>Delimiter5</operator>
-      <operator>Delimiter6</operator>
-      <operator>Delimiter7</operator>
-      <operator>Delimiter8</operator>
-      <operator>Delimiter9</operator>
-      <operator>Delimiter10</operator>
-      <operator>Delimiter11</operator>
-      <operator>Delimiter12</operator>
-      <operator>Delimiter13</operator>
-      <operator>Delimiter14</operator>
-      <operator>Delimiter15</operator>
-      <operator>Delimiter16</operator>
-      <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
-      <rule operands="field">F = not.forward(F)</rule>
+             ``P = sigma(P)`` in <compose> (and the same rules in
+             <generate>, which runs their reverse) listed; otherwise the
+             per-tier dispatch is a no-op. The grammar is written as a
+             grammar file is (data/grammar.xsd, doc/Language.md "Grammar
+             files"); <percepts>, <concepts> and <symbols> tag the space
+             that runs a rule. -->
+        <Symbolic>
+          <compose>
+            <operator>Delimiter1</operator>
+            <operator>Delimiter2</operator>
+            <operator>Delimiter3</operator>
+            <operator>Delimiter4</operator>
+            <operator>Delimiter5</operator>
+            <operator>Delimiter6</operator>
+            <operator>Delimiter7</operator>
+            <operator>Delimiter8</operator>
+            <operator>Delimiter9</operator>
+            <operator>Delimiter10</operator>
+            <operator>Delimiter11</operator>
+            <operator>Delimiter12</operator>
+            <operator>Delimiter13</operator>
+            <operator>Delimiter14</operator>
+            <operator>Delimiter15</operator>
+            <operator>Delimiter16</operator>
+            <!-- Typed attention candidates; no predefined surface or generate face. -->
+            <rule operands="field">F = intersection(F)</rule>
+            <rule operands="field">F = union(F)</rule>
+            <rule operands="field">F = not(F)</rule>
 
-          <percepts>
-            <rule>P = sigma(P)</rule>
-          </percepts>
-          <concepts>
-            <rule>C = pi(C)</rule>
-          </concepts>
-          <symbols>
-            <rule>S = sigma(S)</rule>
-          </symbols>
-        </compose>
-        <generate>
-          <operator>act</operator>
-          <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
-          <rule>symbolize_argin1 = symbolize.reverse(symbolize_argout1)</rule>
-          <percepts>
-            <rule>P = sigma.reverse(P)</rule>
-          </percepts>
-          <concepts>
-            <rule>C = pi.reverse(C)</rule>
-          </concepts>
-          <symbols>
-            <rule>S = sigma.reverse(S)</rule>
-          </symbols>
-        </generate>
+            <percepts>
+              <rule>P = sigma(P)</rule>
+            </percepts>
+            <concepts>
+              <rule>C = pi(C)</rule>
+            </concepts>
+            <symbols>
+              <rule>S = sigma(S)</rule>
+            </symbols>
+          </compose>
+          <generate>
+            <operator>act</operator>
+            <rule>I1 = interpret(O1)</rule>
+            <rule>I1 = symbolize(O1)</rule>
+            <percepts>
+              <rule>P = sigma(P)</rule>
+            </percepts>
+            <concepts>
+              <rule>C = pi(C)</rule>
+            </concepts>
+            <symbols>
+              <rule>S = sigma(S)</rule>
+            </symbols>
+          </generate>
+        </Symbolic>
       </grammar>
       <!-- Soft-interpolation weight between forward and generation. -->
       <interpretation>0.5</interpretation>

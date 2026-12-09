@@ -14,18 +14,28 @@
        (inputs) and O1, O2, ... (outputs); the compiler renames them per
        operator. What this schema cannot express (I and O numbered 1, 2, ...
        in order, the number of inputs and outputs the operator takes) the
-       compiler checks (Language.compile_grammar). -->
+       compiler checks (Language.compile_grammar).
+
+       data/model.xsd includes this schema: a grammar written inside a model
+       XML (<SymbolSpace><language><grammar>) holds the same group,
+       grammarLists, and is validated by the same types and compiled by the
+       same compiler (Grammar.configure). -->
 
   <xs:element name="grammar">
     <xs:complexType>
-      <xs:sequence>
-        <xs:element name="PartSpace" type="partSpaceType" minOccurs="0"/>
-        <xs:element name="Symbolic" type="symbolicType"/>
-        <xs:element name="Anchors" type="anchorsType" minOccurs="0"/>
-      </xs:sequence>
+      <xs:group ref="grammarLists"/>
       <xs:attribute name="name" type="xs:token" use="required"/>
     </xs:complexType>
   </xs:element>
+
+  <!-- The content of a grammar, in a file or inside a model XML. -->
+  <xs:group name="grammarLists">
+    <xs:sequence>
+      <xs:element name="PartSpace" type="grammarPartSpaceType" minOccurs="0"/>
+      <xs:element name="Symbolic" type="symbolicType"/>
+      <xs:element name="Anchors" type="anchorsType" minOccurs="0"/>
+    </xs:sequence>
+  </xs:group>
 
   <!-- ═══ Rule text (patterns are anchored; xs:token collapses spaces) ═══
        In the patterns below an operator name is letters, digits and _, with
@@ -100,7 +110,7 @@
   </xs:simpleType>
 
   <!-- ═══ PartSpace: percept synthesis (forward) and analysis (reverse) ═══ -->
-  <xs:complexType name="partSpaceType">
+  <xs:complexType name="grammarPartSpaceType">
     <xs:sequence>
       <xs:element name="start" type="startType" minOccurs="0" maxOccurs="unbounded"/>
       <xs:element name="Synthesize" type="synthesizeType" minOccurs="0"/>
@@ -206,12 +216,26 @@
   </xs:complexType>
 
   <!-- <operator> lists an operator of the one loop (attend, enqueue, the
-       tree operators, done, the delimiters) that is not a rule. -->
+       tree operators, done, the delimiters) that is not a rule.
+       <percepts>, <concepts> and <symbols> in compose or generate hold rules
+       of that list tagged with the space that runs them (space_role
+       subsymbolic, CS, SS; Grammar._fill_section); a rule outside them is
+       tagged SS. A grammar file's rules are then re-tagged from their
+       operator's layer class (Grammar._reassign_space_roles_from_layer_classes),
+       so the tags matter for operators without one, sigma and pi. -->
   <xs:complexType name="composeType">
     <xs:choice minOccurs="0" maxOccurs="unbounded">
       <xs:element name="rule" type="composeRuleType"/>
       <xs:element name="operator" type="operatorName"/>
+      <xs:element name="percepts" type="composeSpaceType"/>
+      <xs:element name="concepts" type="composeSpaceType"/>
+      <xs:element name="symbols" type="composeSpaceType"/>
     </xs:choice>
+  </xs:complexType>
+  <xs:complexType name="composeSpaceType">
+    <xs:sequence>
+      <xs:element name="rule" type="composeRuleType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
   </xs:complexType>
   <xs:complexType name="thoughtType">
     <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -223,7 +247,15 @@
     <xs:choice minOccurs="0" maxOccurs="unbounded">
       <xs:element name="rule" type="generateRuleType"/>
       <xs:element name="operator" type="operatorName"/>
+      <xs:element name="percepts" type="generateSpaceType"/>
+      <xs:element name="concepts" type="generateSpaceType"/>
+      <xs:element name="symbols" type="generateSpaceType"/>
     </xs:choice>
+  </xs:complexType>
+  <xs:complexType name="generateSpaceType">
+    <xs:sequence>
+      <xs:element name="rule" type="generateRuleType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
   </xs:complexType>
 
   <!-- ═══ Anchors: closed-class surface spellings per operator ═══ -->

@@ -198,7 +198,7 @@ def test_rules_act_at_the_end_of_the_vine_and_swap_needs_a_binary_node(monkeypat
         def forward(self, value):
             return -value
     grammar = Language.Grammar()
-    grammar.configure({'compose': {'F': ['sum(F,F)', 'swap(F,F)', 'not(F)']}})
+    grammar.configure({'Symbolic': {'compose': {'rule': ['F = sum(F, F)', 'F = swap(F, F)', 'F = not(F)']}}})
     monkeypatch.setattr(Language, 'TheGrammar', grammar)
     layer = OperationSelectionLayer(d_model=2, ops=[Add(), Swap()], unary_ops=[Negate()])
     x = torch.tensor([[[1., 2.], [3., 4.]]])
@@ -295,7 +295,7 @@ def test_a_round_that_took_its_rule_leaves_the_choice_that_rule_alone(monkeypatc
         def forward(self, value):
             return -value
     grammar = Language.Grammar()
-    grammar.configure({'compose': {'F': ['sum(F,F)', 'product(F,F)', 'not(F)']}})
+    grammar.configure({'Symbolic': {'compose': {'rule': ['F = sum(F, F)', 'F = product(F, F)', 'F = not(F)']}}})
     monkeypatch.setattr(Language, 'TheGrammar', grammar)
     layer = OperationSelectionLayer(d_model=2, ops=[Add(), Times()], unary_ops=[Negate()])
     x = torch.tensor([[[1., 2.], [3., 4.]]]).expand(4, -1, -1)

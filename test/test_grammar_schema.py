@@ -160,6 +160,19 @@ def test_a_loop_operator_listed_in_thought_is_read_as_a_listing(tmp_path):
 
 
 PINNED = json.loads((ROOT / 'test/fixtures/compiled_grammar_rules.json').read_text())
+MODEL_GRAMMARS = sorted(path.name for path in (ROOT / 'data').glob('*.xml')
+                        if etree.parse(str(path)).find('SymbolSpace/language/grammar/Symbolic') is not None)
+
+
+def _model_grammar(name):
+    """The grammar a model XML writes inside it, as the model reads it."""
+    from util import XMLConfig
+    return XMLConfig(path=str(ROOT / 'data' / name),
+                     defaults_path=str(ROOT / 'data/model.xml')).get('SymbolSpace.language.grammar')
+
+
+def test_every_grammar_written_in_a_model_is_pinned():
+    assert MODEL_GRAMMARS and set(MODEL_GRAMMARS) <= set(PINNED)
 
 
 @pytest.mark.parametrize('name', sorted(PINNED))
@@ -167,10 +180,21 @@ def test_each_data_grammar_compiles_to_its_pinned_rule_tables(name):
     """The rule names, operands, order and grammar attributes each data
     grammar compiles to, pinned from the tables it compiled to before rules
     were written without faces (2026-12-08). The percept cover lost only
-    stop and uniform; parts moved from the compose to the thought list."""
+    stop and uniform; parts moved from the compose to the thought list.
+
+    A model XML (``*.xml``) is a grammar written inside the model, read by
+    ``Grammar.configure``; its pin adds each rule's space_role, which its
+    <percepts>, <concepts> and <symbols> lists give, and has no starts of
+    its own (the model's <language><start> gives them). Its tables are
+    those it compiled to before (2026-12-08) but for the spelling of the
+    compose calls it wrote without a face: ``S -> not(S)`` is now
+    ``S -> not.forward(S)``, as every grammar file compiles it."""
     pinned = PINNED[name]
     grammar = Grammar()
-    grammar.load_from_grammar_file(name)
+    if name.endswith('.xml'):
+        grammar.configure(_model_grammar(name))
+    else:
+        grammar.load_from_grammar_file(name)
     fields = pinned['grammar_attributes']
 
     def attributes(rules):
@@ -184,6 +208,10 @@ def test_each_data_grammar_compiles_to_its_pinned_rule_tables(name):
     assert [rule.canonical for rule in grammar.ps_rules_downward] == pinned['analyze']
     assert list(grammar.compose_operators) == pinned['compose_operators']
     assert list(grammar.generate_operators) == pinned['generate_operators']
+    assert [repr(rule) for rule in grammar.reverse_rules] == pinned['reverse_rules']
+    assert grammar.surface_anchors == pinned['anchors']
+    if name.endswith('.xml'):
+        return
     assert [list(pattern) for pattern in grammar.start_patterns] == pinned['start_patterns']
     assert [list(pattern) for pattern in grammar.ps_start_patterns] == pinned['ps_start_patterns']
     assert sorted(grammar.ws_relative_starts) == pinned['relative_starts']
@@ -203,3 +231,89 @@ def test_parts_is_listed_for_thought():
     grammar.load_from_grammar_file('complete.grammar')
     assert grammar.thought_operators == ('parts',)
     assert 'parts' not in grammar.compose_operators
+
+
+# A grammar written inside a model XML is a grammar as a file is: the same
+# schema types (data/model.xsd includes data/grammar.xsd) and the same
+# compiler (Grammar.configure -> compile_grammar).
+def _model_with_grammar(tmp_path, grammar):
+    path = tmp_path / 'probe.xml'
+    path.write_text('<?xml version="1.0"?>\n<model><SymbolSpace><language>'
+                    f'<grammar>{grammar}</grammar></language></SymbolSpace></model>\n')
+    return str(path)
+
+
+@pytest.mark.parametrize('grammar', [
+    '<Symbolic><compose><rule>S = not.forward(S)</rule></compose></Symbolic>',
+    '<Symbolic><generate><rule>S = sigma.reverse(S)</rule></generate></Symbolic>',
+    '<Symbolic><thought><rule>O1 = bind.thought(I1)</rule></thought></Symbolic>',
+    '<Symbolic><compose><rule head="argin1">O1 = symbolize(I1)</rule></compose></Symbolic>',
+    # the lists outside the one parent, a rule written as an element
+    '<compose><rule>S = not(S)</rule></compose>',
+    '<Symbolic><compose><S>not(S)</S></compose></Symbolic>',
+    '<Symbolic><compose><symbols><thought/></symbols></compose></Symbolic>',
+])
+def test_the_model_schema_refuses_a_grammar_in_the_retired_spelling(tmp_path, grammar):
+    from util import XMLConfig
+    with pytest.raises(ValueError, match='XML schema validation failed'):
+        XMLConfig(path=_model_with_grammar(tmp_path, grammar))
+
+
+def test_a_grammar_in_a_model_validates_and_compiles_as_a_file_does(tmp_path):
+    from util import XMLConfig
+    grammar = ('<Symbolic><compose><rule operands="field">F = not(F)</rule>'
+               '<percepts><rule>P = sigma(P)</rule></percepts></compose>'
+               '<generate><operator>act</operator><rule>I1 = interpret(O1)</rule>'
+               '<concepts><rule>C = pi(C)</rule></concepts></generate></Symbolic>')
+    loaded = Grammar()
+    loaded.configure(XMLConfig(path=_model_with_grammar(tmp_path, grammar)).get('SymbolSpace.language.grammar'))
+    assert [(rule.space_role, rule.canonical) for rule in loaded.rules] == [
+        ('subsymbolic', 'P -> sigma.forward(P)'), ('SS', 'F -> not.forward(F)'),
+        ('CS', 'C -> pi.reverse(C)'), ('SS', 'interpret_argin1 -> interpret.reverse(interpret_argout1)')]
+    assert loaded.generate_operators == ('act',)
+    # what the schema cannot check, the compiler refuses in a model as in a
+    # file: the number of formals, and a compiler name read by the schema as
+    # a category
+    for rule, message in (('<compose><rule>O1 = part(I1)</rule></compose>', 'part takes 2 inputs'),
+                          ('<generate><rule>interpret_argin1 = interpret(interpret_argout1)</rule></generate>',
+                           'names the compiler gives')):
+        with pytest.raises(ValueError, match=message):
+            Grammar().configure(XMLConfig(path=_model_with_grammar(
+                tmp_path, f'<Symbolic>{rule}</Symbolic>')).get('SymbolSpace.language.grammar'))
+
+
+def test_each_model_grammar_is_the_grammar_the_model_reads():
+    """The pinned tables are those Grammar._ensure_configured builds for the
+    model, not a second reading of its XML."""
+    import util
+    config = util.TheXMLConfig
+    saved = config._data, list(config._sources), list(config._requirements)
+    try:
+        for name in MODEL_GRAMMARS:
+            util.init_config(str(ROOT / 'data' / name), defaults_path=str(ROOT / 'data/model.xml'))
+            grammar = Grammar()
+            grammar._ensure_configured()
+            assert [grammar.rule_table[index] for index in range(len(grammar.rules))] == PINNED[name]['rules'], name
+    finally:
+        config._data, config._sources, config._requirements = saved
+
+
+@pytest.mark.parametrize('cfg,message', [
+    # a face written in a rule built as a string
+    ({'Symbolic': {'compose': {'rule': 'S = not.forward(S)'}}}, 'operator name alone'),
+    ({'Symbolic': {'generate': {'rule': 'S = sigma.reverse(S)'}}}, 'operator name alone'),
+    ({'Symbolic': {'thought': {'rule': 'O1 = bind.thought(I1)'}}}, 'operator name alone'),
+    ({'Symbolic': {'compose': {'symbols': {'rule': 'S = not.forward(S)'}}}}, 'operator name alone'),
+    # the formal names the compiler gives
+    ({'Symbolic': {'thought': {'rule': 'bind_argout1 = bind(bind_argin1)'}}}, 'names the compiler gives'),
+    ({'Symbolic': {'compose': {'rule': {'_': 'O1 = symbolize(I1)', 'head': 'argin1'}}}},
+     'head names input formals'),
+    # the retired shapes: no <Symbolic>, a flat rule table, a rule as an element
+    ({'compose': {'rule': 'S = not(S)'}}, 'under <Symbolic>'),
+    ({'S': 'not(S)'}, 'under <Symbolic>'),
+    ({'Symbolic': {'compose': {'S': 'not(S)'}}}, 'is not a child of <compose>'),
+    ({'Symbolic': {'thought': {'symbols': {'rule': 'O1 = bind(I1)'}}}}, 'is not a child of <thought>'),
+])
+def test_a_grammar_built_as_a_string_is_compiled_as_a_file_is(cfg, message):
+    with pytest.raises(ValueError, match=message):
+        Grammar().configure(cfg)

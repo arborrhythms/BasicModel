@@ -111,18 +111,20 @@
            merging with model.xml defaults. All rules live at the
            symbolic tier (XOR is a Boolean function over symbols). -->
       <grammar>
-        <compose>
-      <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
+        <Symbolic>
+          <compose>
+            <!-- Typed attention candidates; no predefined surface or generate face. -->
+            <rule operands="field">F = intersection(F)</rule>
+            <rule operands="field">F = union(F)</rule>
 
-          <symbols>
-            <rule>S = not.forward(S)</rule>
-            <rule>S = conjunction.forward(S, S)</rule>
-            <rule>S = disjunction.forward(S, S)</rule>
-            <rule>S = interpret.forward(S)</rule>
-          </symbols>
-        </compose>
+            <symbols>
+              <rule>S = not(S)</rule>
+              <rule>S = conjunction(S, S)</rule>
+              <rule>S = disjunction(S, S)</rule>
+              <rule>S = interpret(S)</rule>
+            </symbols>
+          </compose>
+        </Symbolic>
       </grammar>
     </language>
   </SymbolSpace>

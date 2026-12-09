@@ -77,20 +77,20 @@ def test_compose_audit_uses_held_rule_ids_and_names_with_positions():
 def test_fixture_rules_select_probabilistic_disjunction(filename):
     from pathlib import Path
     import xml.etree.ElementTree as ET
-    from Language import Grammar, GRAMMAR_LAYER_CLASSES, load_grammar
-    root = ET.parse(Path(__file__).resolve().parents[1] / 'data' / filename).getroot()
+    from Language import Grammar, GRAMMAR_LAYER_CLASSES
+    from util import XMLConfig
+    data = Path(__file__).resolve().parents[1] / 'data'
+    root = ET.parse(data / filename).getroot()
     reference = root.find('./SymbolSpace/language/grammar')
-    if reference is not None and not len(reference) and (reference.text or '').strip():
-        # A grammar file, compiled to the spelling Grammar reads.
-        compose = load_grammar(reference.text.strip())['Symbolic']['compose']['rule']
-        declarations = [r for r in compose if isinstance(r, str) and 'disjunction.forward' in r]
-    else:
-        declarations = [r.text for r in root.findall('.//compose//rule') if 'disjunction.forward' in (r.text or '')]
-    assert len(declarations) == 1
     grammar = Grammar()
-    rules = []
-    grammar._fill_rule_list(rules, {'rule': declarations[0]})
-    assert rules[0].method_name == 'disjunction'
+    if not len(reference) and (reference.text or '').strip():
+        grammar.load_from_grammar_file(reference.text.strip())
+    else:
+        # A grammar written in the model, read as the model reads it.
+        grammar.configure(XMLConfig(path=str(data / filename), defaults_path=str(data / 'model.xml')).get(
+            'SymbolSpace.language.grammar'))
+    rules = [rule for rule in grammar.rules_upward if rule.method_name == 'disjunction']
+    assert len(rules) == 1
     x, y = torch.tensor([[.3, .4]]), torch.tensor([[0., .6]])
     value = GRAMMAR_LAYER_CLASSES[rules[0].method_name]().compose(x, y)
     torch.testing.assert_close(value.norm(dim=-1), torch.tensor([1.]))

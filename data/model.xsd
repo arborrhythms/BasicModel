@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
 
+  <!-- The grammar types: a grammar written inside a model XML is validated
+       as a grammar file is (grammarType below). -->
+  <xs:include schemaLocation="grammar.xsd"/>
+
   <!-- Root element -->
   <xs:element name="model">
     <xs:complexType>
@@ -1525,16 +1529,17 @@
     </xs:sequence>
   </xs:complexType>
 
+  <!-- A model's grammar is either the name of a grammar file
+       (``<grammar>complete.grammar</grammar>``, read by
+       ``Grammar.load_from_grammar_file`` from ``data/``) or a grammar
+       written here, with the content of a grammar file: <PartSpace>?,
+       <Symbolic>, <Anchors>? (the group grammarLists of data/grammar.xsd,
+       included above, so it is validated by the same types). ``mixed``
+       admits the file name; Grammar.configure refuses a grammar without
+       <Symbolic>. -->
   <xs:complexType name="grammarType" mixed="true">
-    <!-- Grammar XML is intentionally open: configs may carry inline
-         tier tags (<P>, <C>, <S>) and structured sections such as
-         <compose>/<generate>, OR a bare text filename reference
-         (``<grammar>complete.grammar</grammar>``) that
-         ``SymbolicSubSpace.load_from_grammar_file`` resolves under
-         ``data/``. ``mixed="true"`` admits both forms. Language.py
-         owns rule parsing. -->
-    <xs:sequence>
-      <xs:any processContents="skip" minOccurs="0" maxOccurs="unbounded"/>
+    <xs:sequence minOccurs="0">
+      <xs:group ref="grammarLists"/>
     </xs:sequence>
   </xs:complexType>
 

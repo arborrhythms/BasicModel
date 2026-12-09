@@ -108,14 +108,16 @@
     <language>
       <start>S</start>
       <grammar>
-      <compose>
-        <rule operands="field">F = intersection.forward(F)</rule>
-        <rule operands="field">F = union.forward(F)</rule>
-        <rule>S = not(S)</rule>
-        <rule>S = conjunction(S, S)</rule>
-        <rule>S = disjunction(S, S)</rule>
-        <rule>S = interpret.forward(S)</rule>
-      </compose>
+      <Symbolic>
+        <compose>
+          <rule operands="field">F = intersection(F)</rule>
+          <rule operands="field">F = union(F)</rule>
+          <rule>S = not(S)</rule>
+          <rule>S = conjunction(S, S)</rule>
+          <rule>S = disjunction(S, S)</rule>
+          <rule>S = interpret(S)</rule>
+        </compose>
+      </Symbolic>
     </grammar>
     </language>
   </SymbolSpace>

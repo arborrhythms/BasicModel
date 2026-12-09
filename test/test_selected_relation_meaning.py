@@ -344,7 +344,7 @@ def test_owned_local_rule_meaning_survives_global_grammar_reconfiguration(
     _cs, grammar, registry, owner, leaves, program, a, b = _program_owner(
         monkeypatch, interrogative=True)
     entry = program()
-    grammar.configure({"compose": {"S": ["sum(S,S)"]}})
+    grammar.configure({'Symbolic': {"compose": {"rule": ["S = sum(S, S)"]}}})
     meaning = owner.program_meaning(entry, registry)
     assert not hasattr(meaning, "mode")
     assert meaning.role_refs == registry.form("part", a, b).role_refs

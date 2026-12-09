@@ -19,9 +19,10 @@ def test_every_shipped_rule_has_exhaustive_effects_and_operand_kinds():
 def test_aliases_and_faces_inherit_one_complete_contract():
     from Language import Grammar
     from AccessibleMind import OperatorEffects, Subsystem as S
-    grammar=Grammar(); rules=[]
-    for body in ('r.forward(r_argin1, r_argin2)', 'r.reverse(r_argout1)'):
-        grammar._fill_rule_list(rules, {'rule': {'_': 'r_argout1 = '+body, 'implementation': 'part'}})
+    grammar=Grammar()
+    grammar.configure({'Symbolic': {'compose': {'rule': {'_': 'O1 = r(I1, I2)', 'implementation': 'part'}},
+                                    'generate': {'rule': {'_': 'I1, I2 = r(O1)', 'implementation': 'part'}}}})
+    rules=grammar.rules
     assert rules[0].effect_writes == rules[1].effect_writes
     effects=OperatorEffects(rules[0].effect_reads, rules[0].effect_writes)
     assert S.SERIAL in effects.for_face('compose').writes
@@ -34,8 +35,8 @@ def test_aliases_and_faces_inherit_one_complete_contract():
 def test_an_explicit_write_list_cannot_omit_add_or_repeat_effects(writes):
     from Language import Grammar
     with pytest.raises(ValueError, match='writes'):
-        Grammar()._fill_rule_list([], {'rule': {
-            '_': 'x_argout1 = x.forward(x_argin1, x_argin2)', 'implementation': 'sum', 'writes': writes}})
+        Grammar().configure({'Symbolic': {'compose': {'rule': {
+            '_': 'O1 = x(I1, I2)', 'implementation': 'sum', 'writes': writes}}}})
 
 
 def test_field_eligibility_belongs_to_the_implementation_property():
@@ -45,9 +46,9 @@ def test_field_eligibility_belongs_to_the_implementation_property():
     GRAMMAR_LAYER_CLASSES['opaque_extension']=Ordered
     try:
         with pytest.raises(ValueError, match='field'):
-            Grammar()._fill_rule_list([], {'rule': {
-                '_': 'x_argout1 = x.forward(x_argin1, x_argin2)',
-                'implementation': 'opaque_extension', 'operands': 'field,field'}})
+            Grammar().configure({'Symbolic': {'compose': {'rule': {
+                '_': 'O1 = x(I1, I2)',
+                'implementation': 'opaque_extension', 'operands': 'field,field'}}}})
     finally:
         del GRAMMAR_LAYER_CLASSES['opaque_extension']
 

@@ -15,10 +15,10 @@ from test_query_vp_boundaries import _context
 def _request():
     cs = _cs()
     grammar = Grammar()
-    grammar.configure({name: {'rule': [
-        f'isEqual_argout1 = isEqual.{face}(isEqual_argin1, isEqual_argin2)',
-        f'isPart_argout1 = isPart.{face}(isPart_argin1, isPart_argin2)',
-    ]} for name, face in (('compose', 'forward'), ('thought', 'thought'))})
+    grammar.configure({'Symbolic': {name: {'rule': [
+        'O1 = isEqual(I1, I2)',
+        'O1 = isPart(I1, I2)',
+    ]} for name in ('compose', 'thought')}})
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     left, right = cs.new_concept(), cs.new_concept()
     inner = cs._concept_allocator.parts.add(left, right, truth_plus=1.)

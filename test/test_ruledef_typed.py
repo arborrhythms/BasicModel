@@ -1,4 +1,4 @@
-"""RuleDef carries lhs/rhs_symbols; Grammar.configure accepts multi-LHS."""
+"""RuleDef carries lhs/rhs_symbols; Grammar.configure accepts any LHS category."""
 import os
 import sys
 import unittest
@@ -12,7 +12,7 @@ from Language import Grammar
 class TestRuleDefTyped(unittest.TestCase):
     def test_ruledef_has_lhs_and_rhs_symbols(self):
         g = Grammar()
-        g.configure({'S': ['not(S)']})
+        g.configure({'Symbolic': {'compose': {'rule': ['S = not(S)']}}})
         rule = g.rules[0]
         self.assertEqual(rule.lhs, 'S')
         self.assertEqual(rule.rhs_symbols, ('S',))
@@ -21,7 +21,7 @@ class TestRuleDefTyped(unittest.TestCase):
 
     def test_bare_symbol_form_parses_to_merge(self):
         g = Grammar()
-        g.configure({'S': ['S VO'], 'VO': ['V O']})
+        g.configure({'Symbolic': {'compose': {'rule': ['S = S VO', 'VO = V O']}}})
         self.assertEqual(len(g.rules), 2)
         r0, r1 = g.rules[0], g.rules[1]
         self.assertEqual(r0.lhs, 'S')
@@ -31,15 +31,9 @@ class TestRuleDefTyped(unittest.TestCase):
         self.assertEqual(r1.lhs, 'VO')
         self.assertEqual(r1.rhs_symbols, ('V', 'O'))
 
-    def test_s_first_ordering_is_stable(self):
-        g = Grammar()
-        g.configure({'VO': ['V O'], 'S': ['S VO']})
-        self.assertEqual(g.rules[0].lhs, 'S')
-        self.assertEqual(g.rules[1].lhs, 'VO')
-
     def test_function_call_rhs_populates_rhs_symbols(self):
         g = Grammar()
-        g.configure({'S': ['change(S, S)']})
+        g.configure({'Symbolic': {'compose': {'rule': ['S = change(S, S)']}}})
         rule = g.rules[0]
         self.assertEqual(rule.rhs_symbols, ('S', 'S'))
         self.assertEqual(rule.method_name, 'change')
@@ -47,7 +41,7 @@ class TestRuleDefTyped(unittest.TestCase):
 
     def test_epsilon_rule_has_empty_rhs(self):
         g = Grammar()
-        g.configure({'S': ['epsilon']})
+        g.configure({'Symbolic': {'compose': {'rule': ['S = epsilon']}}})
         rule = g.rules[0]
         self.assertEqual(rule.rhs_symbols, ())
         self.assertEqual(rule.arity, 0)

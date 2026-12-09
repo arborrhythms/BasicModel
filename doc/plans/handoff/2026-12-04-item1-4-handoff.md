@@ -8,6 +8,117 @@ recommended. The earlier narrative is in git (`git log -- doc/plans/handoff/2026
 Everything here was verified by reading the code, the tests and `git log`; no test was run
 for this reconciliation.
 
+## 0. Hand-off of 2026-12-08: read this first
+
+Alec, 2026-12-08: "Whats most important to me is to hand off remaining work from 1.4 to
+another agent/thread, who can also do 1.3, and you can do code reviews for both." From here
+the remaining item 1.4 work and item 1.3 have one builder; Claude (the session that wrote
+this) reviews the code of both and no longer builds. Sections 1 to 6 below were written
+against `0587300e6d` and are still right except where this section says otherwise: the loop's
+operators changed on 2026-12-08, so read §0.2 before the operator list in §1.
+
+### 0.1 Where to read Alec's rulings
+
+All of them are quoted verbatim in `todo.md`, "## Open issues", in these bullets (newest
+first). His words are the specification; the lines marked "Claude's reading" are not.
+
+- "`act`, `think`, `dequeue` rebuilt as ruled; what is left of the answer path", with its
+  sub-bullets: the three things named `act`, one loop for reading, thinking and writing,
+  his answers on the grammar files, on the split, on `compose()` and `generate()`.
+- "Alec's answers to the audit's four questions" (`raiseCount`, FragmentRead's self-made
+  target, `rulesAvailable`, `allowContradiction`). None is built.
+- "Fix pass on the known failures", for his earlier rulings of 2026-12-07 and 2026-12-08.
+- The map of the code and the staged plan: `doc/plans/2026-12-08-single-loop-read-think-write.md`.
+  Its §8 questions are answered in the todo bullet above; where the plan's stages disagree
+  with those answers, the answers win (a forward rule uses the two *newest* entries; a
+  reverse rule gives the learned inverse; the walk does not stay for reconstruction).
+- The audit of built-in logic: `doc/plans/2026-12-08-intrusive-logic-audit.md`.
+
+### 0.2 What changed on 2026-12-08 (on `main`)
+
+- `act` speaks the oldest STM entry through the motor cortex (`Understanding.MotorField`) and
+  removes it; `think` presents the oldest entry to cognition and removes it; `dequeue` drops
+  it and makes nothing. The attended buffer has no separate output buffer; the loop context
+  is 6 wide (`f105a61690`; `test_item14_tree_operators.py`).
+- A silent answer costs the maximum on an integer byte surface (`test_item14_silence_cost.py`).
+- Grammar files: a rule does not write `.forward`, `.thought` or `.reverse`; `<compose>` runs
+  forward, `<thought>` runs thought, `<generate>` runs reverse; formals are `I1..In`, `O1..On`;
+  the lists are siblings under `<Symbolic>`; `data/grammar.xsd` is enforced on load; `stop`
+  and `uniform` are gone (`doc/Language.md`, "Grammar files"; `test_grammar_schema.py`).
+- `STMChunks.split` and `split_entry` (`bin/Memory.py`, `bin/SentenceLooks.py`): a reverse
+  rule's replacement of the oldest entry by its parts, first part oldest. `act` speaks a leaf
+  that holds only a value as its nearest known word. Nothing in `bin/` calls `split_entry`
+  yet (`test_item14_split_entry.py`).
+
+### 0.3 In flight when this was written
+
+IN_FLIGHT
+
+### 0.4 What is left, in order
+
+1. **Reverse rules on the round menu.** Every rule of `<compose>`, `<thought>` and
+   `<generate>` offered at every round; nothing in `bin/` closes a family by phase (Alec:
+   the order "is something taught"). A chosen reverse rule calls `split_entry`. Plan §1 and
+   §7 stage 4. One running flag opens all faces of a name; Alec: "all generate are reverse()
+   , all compose are forward() , so we need not list those."
+2. **One `act`.** Remove the thought-level `act` (`act.thought` in the grammar, its executor,
+   `Output.emitted_meanings` limiting the answer) and the generate-walk terminal `act`
+   (`bin/Generative.py`); every `act` writes the motor cortex; the final output step
+   (the motor branch of `Models.reverseOutput`), not an operator and not chosen, expresses it.
+3. **Remove the separate answer walk and its charge** (`answer_pyramid_cost`,
+   `generate_operators`, the walk's rows on the chooser). It also makes the
+   input-reconstruction cost today (plan §3): Alec, "input reconstruction is done at the
+   OpenAttention loop, without any grammar. however, attention() also conditions its
+   expectation over input." Recall and claim description also call the walk; those callers
+   move to `generate()` (item 7).
+4. **Remove the phase gates**: `answers_once`, `motor_output_enabled` (false under compile),
+   the dead `outputInLoop` setting (14 data files), `rulesAvailable` with its `rule_available`
+   mask (Alec: "the chooser can choose any rule, and the reward/punishment will teach it").
+5. **The STM tree lives until `done`.** Alec: "done() is the end of turn. It need not write
+   before finishing the read". Today the tree is cleared at sentence end.
+6. **`act` under compile.** The word lookup for a value-only leaf reads the vocabulary
+   eagerly, so under torch.compile capture `act` speaks only kept percepts. Stage the
+   vocabulary before the loop.
+7. **`compose()` and `generate()`**, not in the grammar and not chosen: `compose()` is called
+   on what the turn leaves in the STM tree before it is stored; `generate()` when a stored
+   experience has to be put into words. Built against the refactored memory stack.
+8. **Thought rules on STM entries.** They take LTM descriptions or MTM occurrences today and a
+   boundary check stops them inside a sentence (plan §2). After the memory refactor.
+9. **`boundary`**: Alec, "boundary is a mereological operation, and belongs in thought". It
+   has no executor; listing it under `<thought>` needs a thought operation written. What it
+   computes is not ruled: ask.
+10. **`test_output_percept_pyramid.py`** restated to vary the answer, not the wanted text
+    (Alec: "OK"). **Speaking when silence is wanted**: slight `act` penalty or full output
+    error, asked and not answered.
+11. **The rename.** Alec: "please stop saying "look", use "attend"." `Looks`, `LookBuffer`,
+    `SentenceLooks.py`, `LOOK_OPERATORS`, `STMLookHistory`, `test_open_look.py` and the docs.
+    Its own commit, after the above, since it touches every file the above touch.
+12. **The audit's findings** (`doc/plans/2026-12-08-intrusive-logic-audit.md`): the four
+    answered questions, then its "ten to remove first".
+13. Everything still open in §4 below (the spec's 3.6 lessons and 3.7 measures, the loop for
+    non-sentence input, the small leftovers).
+
+Item 1.3's own list is in `todo.md` under "1.3."; item 1.4 added one line there on
+2026-12-08.
+
+### 0.5 State of the tests
+
+No whole-suite run has been made on the current `main`. The last one, of `1c9f4dffc9`
+(before §0.2), had 171 failed and 53 errors; its per-file list is the first bullet of Open
+issues. 52 of those failures are artefacts of running from an exported tree. Known and still
+failing in the files this work touches: `test_item14_text_and_intensity::test_output_intensity`
+(zero intensity), two in `test_output_percept_pyramid.py`, three `test_doc_links` cases.
+
+### 0.6 How review works
+
+Push to a branch named for the item (`item1-3`, `item1-4`) or to `main` as Alec directs, and
+say which commits are for review. A review reads the diff against Alec's quoted words, runs
+the tests the change names plus the neighbouring files, and reports findings ranked by
+severity with file and line. House rules a review holds to: no code in `bin/` forces an
+operator (only test fixtures do); a removed design leaves no code, setting, alias or test
+behind; no skip or xfail added, no fixed seed, no loosened tolerance; every citation in a doc
+checked against its source; Alec's words quoted verbatim and readings labelled as readings.
+
 ## 1. What item 1.4 is, and where it lives
 
 Item 1.4 is the single-stage grammar: one loop of rounds for a sentence, one menu of every

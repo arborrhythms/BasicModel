@@ -80,23 +80,25 @@
     <language>
       <start>S</start>
       <grammar>
-        <compose>
-      <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
+        <Symbolic>
+          <compose>
+            <!-- Typed attention candidates; no predefined surface or generate face. -->
+            <rule operands="field">F = intersection(F)</rule>
+            <rule operands="field">F = union(F)</rule>
 
-          <symbols>
-            <rule width="1..">S = NP</rule>
-            <rule width="3..">S = lift(NP, VP)</rule>
-            <rule width="1..1">NP = N</rule>
-            <rule width="1..1">VP = V</rule>
-            <rule width="2..">VP = intersection(V, O)</rule>
-            <rule width="1..">O = NP</rule>
-            <rule width="2..">AP = lower(DET, NP)</rule>
-            <rule width="2..">NP = AP</rule>
-            <rule>S = interpret.forward(S)</rule>
-          </symbols>
-        </compose>
+            <symbols>
+              <rule width="1..">S = NP</rule>
+              <rule width="3..">S = lift(NP, VP)</rule>
+              <rule width="1..1">NP = N</rule>
+              <rule width="1..1">VP = V</rule>
+              <rule width="2..">VP = intersection(V, O)</rule>
+              <rule width="1..">O = NP</rule>
+              <rule width="2..">AP = lower(DET, NP)</rule>
+              <rule width="2..">NP = AP</rule>
+              <rule>S = interpret(S)</rule>
+            </symbols>
+          </compose>
+        </Symbolic>
       </grammar>
     </language>
   </SymbolSpace>

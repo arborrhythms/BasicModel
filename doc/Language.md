@@ -287,7 +287,22 @@ A `.grammar` file (`data/*.grammar`, `test/fixtures/*.grammar`) is read by
 `data/grammar.xsd`, and a violation is a load error, as `data/model.xsd` is for
 model XML (both run `util.XMLConfig._run_schema_validation`,
 `bin/util.py:2374`). It is then compiled by `compile_grammar`
-(`bin/Language.py:319`) to the form `Grammar.configure` reads.
+(`bin/Language.py:335`) to the form the rule tables are filled from.
+
+A grammar written inside a model XML (`<SymbolSpace><language><grammar>`,
+for example in `data/model.xml` and `data/XOR_grammar.xml`) is written the
+same way and holds the same elements, `<PartSpace>`?, `<Symbolic>`,
+`<Anchors>`?, without the `name` attribute. `data/model.xsd` includes
+`data/grammar.xsd` and types the block by its group `grammarLists`, so it is
+validated by the same types, and `Grammar.configure`
+(`bin/Language.py:1059`) compiles it with `compile_grammar`. Every grammar
+reaches the rule tables through that compiler: a rule written with `.forward`,
+`.thought` or `.reverse`, with `<op>_argin<n>` / `<op>_argout<n>`, or outside
+`<Symbolic>` is refused wherever it comes from, a file, a model XML or a
+dictionary built in code. The grammar of a file is then given its starts, an
+identity rule and its compact order sets, and its rules the space role of
+their layer class (`Grammar.load_from_grammar_file`); a grammar in a model XML
+takes its starts from `<language><start>` unless its `<Symbolic>` names some.
 
 ```text
 <grammar name="...">
@@ -333,7 +348,11 @@ the formal roles of different operators stay distinct.
 used before 2026-12-08, so rule names, operands, rule order and the
 checkpoint keys (`rule_keys`, the compiled `canonical` strings,
 `bin/GrammarCheckpoint.py:28`) are unchanged;
-`test/test_grammar_schema.py` pins each data grammar's compiled tables.
+`test/test_grammar_schema.py` pins each data grammar's compiled tables, and
+those of each grammar written in a model XML. Such a grammar wrote a compose
+call without a face before 2026-12-08 (`S = not(S)`, compiled `S -> not(S)`);
+it now compiles as a file does (`S -> not.forward(S)`), and that spelling of
+`canonical` is the only change to its tables.
 
 **Categories.** A rule over categories (`F`, `U`, `S`, or the order-typed
 `NP3` of `test/fixtures/transitional_pos.grammar`) keeps its categories. A
@@ -343,6 +362,15 @@ category names, and `<op>_argin<n>` / `<op>_argout<n>` are reserved for the
 compiler. Rules without a call (`ABS_T = S345`, `MP1 = ADV MP1`) are category
 rules.
 
+**Space lists.** In `<compose>` and `<generate>`, `<percepts>`, `<concepts>`
+and `<symbols>` hold rules of that list tagged with the space that runs them,
+space role `subsymbolic`, `CS` and `SS` (`Grammar._fill_section`,
+`bin/Language.py:1420`); a rule outside them is tagged `SS`, and the tagged
+lists are read before it. A grammar file's rules are then re-tagged from their
+operator's layer class, so the lists matter for `sigma` and `pi`, which have
+none: `data/model.xml` lists `P = sigma(P)` under `<percepts>`, `C = pi(C)`
+under `<concepts>` and `S = sigma(S)` under `<symbols>`.
+
 **Starts and attributes.** A `<start>` names a category or an operator's
 output, written `part.O1` (compiled `part_argout1`). The attributes that name
 input roles name formals: `head="I1"`, `reference="I2"`,
@@ -350,7 +378,7 @@ input roles name formals: `head="I1"`, `reference="I2"`,
 
 **Loop operators.** `<operator>name</operator>` lists a loop operator
 (`attend`, `enqueue`, the tree operators, `done`, the delimiters) in a list
-(`Grammar._read_loop_operators`, `bin/Language.py:1441`). The listing does
+(`Grammar._read_loop_operators`, `bin/Language.py:1444`). The listing does
 not start a loop: the one loop holds every operator the model has.
 `complete.grammar` lists `parts` in `<thought>` ("parts(x) does not return an
 intension, so it belongs in thought") and the rest in `<compose>`; `<generate>`
@@ -360,9 +388,7 @@ Only `<thought>` creates `Grammar.thought_operations`; compose/generate
 membership does not imply thought permission. Matching faces share one
 identity and role contract but receive their phase-specific context. The
 capitalized `<Queries>` section is rejected, not treated as a parallel
-catalogue. An inline model-XML `<grammar>` block (for example in
-`data/XOR_grammar.xml`) is not a grammar file: `Grammar.configure` reads it as
-written, in the compiled spelling.
+catalogue.
 
 ### The looks
 

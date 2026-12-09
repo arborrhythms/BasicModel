@@ -47,7 +47,7 @@ def test_language_chooses_and_conceptual_space_alone_applies_stm_update(monkeypa
     # Local action IDs belong to this fixture's grammar, not whichever
     # global catalogue an earlier test happened to leave installed.
     grammar=Language.Grammar()
-    grammar.configure({'compose':{'F':['sum(F,F)','not(F)']}})
+    grammar.configure({'Symbolic': {'compose': {'rule': ['F = sum(F, F)', 'F = not(F)']}}})
     monkeypatch.setattr(Language,'TheGrammar',grammar)
     layer = OperationSelectionLayer(d_model=2, ops=[_Add()], unary_ops=[_Negate()])
     stand_in(layer)

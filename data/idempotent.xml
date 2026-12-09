@@ -155,32 +155,34 @@
 	             rule, so it is exercised even without non-default grammar.
              The codebook remains the only learned object in the
              C-S loop. -->
-        <compose>
-      <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
+        <Symbolic>
+          <compose>
+            <!-- Typed attention candidates; no predefined surface or generate face. -->
+            <rule operands="field">F = intersection(F)</rule>
+            <rule operands="field">F = union(F)</rule>
 
-          <percepts>
-            <rule>P = sigma(P)</rule>
-          </percepts>
-          <concepts>
-            <rule>C = pi(C)</rule>
-          </concepts>
-          <symbols>
-            <rule>S = sigma(S)</rule>
-          </symbols>
-        </compose>
-        <generate>
-          <percepts>
-            <rule>P = sigma.reverse(P)</rule>
-          </percepts>
-          <concepts>
-            <rule>C = pi.reverse(C)</rule>
-          </concepts>
-          <symbols>
-            <rule>S = sigma.reverse(S)</rule>
-          </symbols>
-        </generate>
+            <percepts>
+              <rule>P = sigma(P)</rule>
+            </percepts>
+            <concepts>
+              <rule>C = pi(C)</rule>
+            </concepts>
+            <symbols>
+              <rule>S = sigma(S)</rule>
+            </symbols>
+          </compose>
+          <generate>
+            <percepts>
+              <rule>P = sigma(P)</rule>
+            </percepts>
+            <concepts>
+              <rule>C = pi(C)</rule>
+            </concepts>
+            <symbols>
+              <rule>S = sigma(S)</rule>
+            </symbols>
+          </generate>
+        </Symbolic>
       </grammar>
     </language>
   </SymbolSpace>

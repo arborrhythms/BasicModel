@@ -240,7 +240,7 @@ def test_word_flow_follows_the_catalogue_and_ends_at_a_clause():
     # complete.grammar retired change, verb, modifier and preposition
     # (28e060c45e); their flow is still catalogued, so the test declares
     # them from their retired grammar lines.
-    retired=Grammar();retired.configure({'compose': {'rule': list(RETIRED_COMPOSE.values())}})
+    retired=Grammar();retired.configure({'Symbolic': {'compose': {'rule': list(RETIRED_COMPOSE.values())}}})
     retired._reassign_space_roles_from_layer_classes()
     assert not set(RETIRED_COMPOSE) & set(rules)
     rules.update({operation_name(r):r for r in retired.rules_upward if operation_name(r)})

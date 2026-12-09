@@ -2332,9 +2332,8 @@ class TestGrammar(unittest.TestCase):
 
     def _make_grammar(self):
         g = Language.Grammar()
-        g.configure({
-            "S": ["swap(S, S)", "not(S)", "join(S, S)"],
-        })
+        g.configure({'Symbolic': {'compose': {
+            'rule': ["S = swap(S, S)", "S = not(S)", "S = join(S, S)"]}}})
         return g
 
     def test_length(self):
@@ -2343,9 +2342,9 @@ class TestGrammar(unittest.TestCase):
 
     def test_indexing(self):
         g = self._make_grammar()
-        self.assertEqual(g[0], "S -> swap(S, S)")
-        self.assertEqual(g[1], "S -> not(S)")
-        self.assertEqual(g[2], "S -> join(S, S)")
+        self.assertEqual(g[0], "S -> swap.forward(S, S)")
+        self.assertEqual(g[1], "S -> not.forward(S)")
+        self.assertEqual(g[2], "S -> join.forward(S, S)")
 
     def test_arity(self):
         g = self._make_grammar()
@@ -2359,14 +2358,13 @@ class TestGrammar(unittest.TestCase):
 
     def test_configure_from_dict(self):
         g = Language.Grammar()
-        g.configure({
-            "S": ["swap(S, S)", "equals(S, S)", "join(S, S)"],
-        })
+        g.configure({'Symbolic': {'compose': {
+            'rule': ["S = swap(S, S)", "S = equals(S, S)", "S = join(S, S)"]}}})
         self.assertEqual(g.symbolic(), [0, 1, 2])
 
     def test_configure_single_rule_string(self):
         g = Language.Grammar()
-        g.configure({"S": "not(S)"})
+        g.configure({'Symbolic': {'compose': {'rule': "S = not(S)"}}})
         self.assertEqual(g.symbolic(), [0])
 
     def test_configure_unknown_rule_raises(self):
@@ -2375,20 +2373,13 @@ class TestGrammar(unittest.TestCase):
         # tokens (e.g. digits or punctuation outside function-call syntax).
         g = Language.Grammar()
         with self.assertRaises(ValueError):
-            g.configure({"S": ["123 456"]})
+            g.configure({'Symbolic': {'compose': {'rule': ["S = 123 456"]}}})
 
     def test_configure_multi_lhs_keys(self):
-        """Phase A: non-S LHS keys (VO, NP, VP, ...) are accepted as typed rules."""
+        """Phase A: non-S LHS categories (VO, NP, VP, ...) are accepted as typed rules."""
         g = Language.Grammar()
-        g.configure({"S": "S VO", "VO": "V O"})
+        g.configure({'Symbolic': {'compose': {'rule': ["S = S VO", "VO = V O"]}}})
         self.assertEqual(len(g), 2)
-        self.assertEqual(g.rules[0].lhs, "S")
-        self.assertEqual(g.rules[1].lhs, "VO")
-
-    def test_configure_s_first_ordering(self):
-        """S stays first even when declared after other keys."""
-        g = Language.Grammar()
-        g.configure({"VO": "V O", "S": "S VO"})
         self.assertEqual(g.rules[0].lhs, "S")
         self.assertEqual(g.rules[1].lhs, "VO")
 

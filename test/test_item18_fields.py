@@ -35,7 +35,7 @@ def test_field_negation_silence_and_mask():
 def test_retired_field_names_fail_at_parser(old,new):
     from Language import Grammar
     with pytest.raises(ValueError,match=new):
-        Grammar().configure({'compose':{'rule':{'_':f'F = {old}.forward(F)','operands':'field'}}})
+        Grammar().configure({'Symbolic': {'compose':{'rule':{'_':f'F = {old}(F)','operands':'field'}}}})
 
 
 def test_numeric_scale_order_and_level_code():

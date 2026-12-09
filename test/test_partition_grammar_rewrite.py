@@ -53,8 +53,8 @@ _POST_REWRITE_GRAMMAR = {
 def _make_grammar():
     """Return a fresh Grammar configured with the post-rewrite production dict."""
     g = Grammar()
-    g.configure({'S': [rule for rule in _POST_REWRITE_GRAMMAR['S']
-                       if not rule.startswith(('true(', 'query('))]})
+    g.configure({'Symbolic': {'compose': {'rule': [
+        f'S = {rule}' for rule in _POST_REWRITE_GRAMMAR['S'] if not rule.startswith(('true(', 'query('))]}}})
     return g
 
 
@@ -71,23 +71,23 @@ def grammar():
 # ---------------------------------------------------------------------------
 
 GOLDEN_CANONICALS = [
-    'S -> true(S)',
-    'S -> false(S)',
-    'S -> non(S)',
-    'S -> conjunction(S, S)',
-    'S -> disjunction(S, S)',
-    'S -> ask(S)',
-    'S -> where(S)',
-    'S -> when(S)',
-    'S -> query(S, S)',
-    'S -> swap(S, S)',
-    'S -> equals(S, S)',
-    'S -> not(S)',
-    'S -> part(S, S)',
-    'S -> intersection(S, S)',
-    'S -> join(S, S)',
-    'S -> lower(S, S)',
-    'S -> change(S, S)',
+    'S -> true.forward(S)',
+    'S -> false.forward(S)',
+    'S -> non.forward(S)',
+    'S -> conjunction.forward(S, S)',
+    'S -> disjunction.forward(S, S)',
+    'S -> ask.forward(S)',
+    'S -> where.forward(S)',
+    'S -> when.forward(S)',
+    'S -> query.forward(S, S)',
+    'S -> swap.forward(S, S)',
+    'S -> equals.forward(S, S)',
+    'S -> not.forward(S)',
+    'S -> part.forward(S, S)',
+    'S -> intersection.forward(S, S)',
+    'S -> join.forward(S, S)',
+    'S -> lower.forward(S, S)',
+    'S -> change.forward(S, S)',
 ]
 
 # ---------------------------------------------------------------------------
@@ -95,7 +95,7 @@ GOLDEN_CANONICALS = [
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("rule_id,expected_canonical", list(enumerate([rule for rule in GOLDEN_CANONICALS
-    if not rule.startswith(('S -> true(', 'S -> query('))])))
+    if not rule.startswith(('S -> true.', 'S -> query.'))])))
 def test_grammar_golden(grammar, rule_id, expected_canonical):
     """Post-rewrite: canonical production string for each rule index.
 
@@ -122,4 +122,4 @@ def test_grammar_rule_table_roundtrip(grammar):
 @pytest.mark.parametrize("rule", ["true(S)", "what(S)"])
 def test_retired_golden_rule_is_rejected(rule):
     with pytest.raises(ValueError, match="retired"):
-        Grammar().configure({"S": [rule]})
+        Grammar().configure({'Symbolic': {'compose': {'rule': [f'S = {rule}']}}})

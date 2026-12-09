@@ -155,21 +155,22 @@ class Walk:
 
 
 RETIRED_COMPOSE = {
-    'change': {'_': 'change_argout1 = change.forward(change_argin1, change_argin2)', 'clause': 'S'},
-    'verb': {'_': 'verb_argout1 = verb.forward(verb_argin1, verb_argin2)', 'clause': 'VP'},
-    'modifier': 'modifier_argout1 = modifier.forward(modifier_argin1, modifier_argin2)',
-    'preposition': 'preposition_argout1 = preposition.forward(preposition_argin1, preposition_argin2)',
+    'change': {'_': 'O1 = change(I1, I2)', 'clause': 'S'},
+    'verb': {'_': 'O1 = verb(I1, I2)', 'clause': 'VP'},
+    'modifier': 'O1 = modifier(I1, I2)',
+    'preposition': 'O1 = preposition(I1, I2)',
 }
 
 
 def declare_compose(f, *names):
     """Declare compose rules retired from the complete grammar for a test of
     their own behaviour. They are appended, so the complete rules keep their
-    local indices; the declarations are the retired grammar lines verbatim."""
+    local indices; the declarations are the retired grammar lines, written as
+    a grammar file writes them."""
     import Language
     from PartsOfSpeech import PartsOfSpeech, formal_arguments
     grammar = Language.Grammar()
-    grammar.configure({'compose': {'rule': [RETIRED_COMPOSE[name] for name in names]}})
+    grammar.configure({'Symbolic': {'compose': {'rule': [RETIRED_COMPOSE[name] for name in names]}}})
     grammar._reassign_space_roles_from_layer_classes()
     rules = tuple(rule for rule in grammar.rules_upward if rule.method_name in names)
     assert {rule.method_name for rule in rules} == set(names)

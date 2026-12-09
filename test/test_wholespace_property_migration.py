@@ -68,7 +68,7 @@ def _small_property_model(
     if symbolic_lift:
         grammar = root.find("SymbolSpace/language/grammar")
         assert grammar is not None
-        ET.SubElement(grammar.find("compose"), "S").text = "S = change(S, S)"
+        ET.SubElement(grammar.find("Symbolic/compose"), "rule").text = "S = change(S, S)"
     for section in ("ConceptualSpace", "WholeSpace"):
         active = root.find(f"{section}/activeVectors")
         if active is not None:

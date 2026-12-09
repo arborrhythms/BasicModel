@@ -29,13 +29,13 @@ def _load_complete():
 
 def _load_preposition():
     """A grammar declaring the ``preposition`` rules that commit 28e060c45e
-    retired from ``complete.grammar``; the lines are the retired ones verbatim."""
+    retired from ``complete.grammar``; the lines are the retired ones, written
+    as a grammar file writes them."""
     from Language import Grammar
     from chunk_fixtures import RETIRED_COMPOSE
     g = Grammar()
-    g.configure({'compose': {'rule': [RETIRED_COMPOSE['preposition']]},
-                 'generate': {'rule': ['preposition_argin1, preposition_argin2 = '
-                                       'preposition.reverse(preposition_argout1)']}})
+    g.configure({'Symbolic': {'compose': {'rule': [RETIRED_COMPOSE['preposition']]},
+                 'generate': {'rule': ['I1, I2 = preposition(O1)']}}})
     return g
 
 

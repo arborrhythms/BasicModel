@@ -49,15 +49,15 @@ def test_part_and_converse_executor_read_native_taxonomy_without_writes():
     cs.add_whole(a, ("sym", b))
     context = _context(cs)
     grammar = Grammar()
-    grammar.configure({'compose': {'rule': [
-        'isPart_argout1 = isPart.forward(isPart_argin1, isPart_argin2)',
-        {'_': 'whole_argout1 = whole.forward(whole_argin1, whole_argin2)',
-         'family': 'isPart', 'permutation': 'argin2,argin1'},
+    grammar.configure({'Symbolic': {'compose': {'rule': [
+        'O1 = isPart(I1, I2)',
+        {'_': 'O1 = whole(I1, I2)',
+         'family': 'isPart', 'permutation': 'I2,I1'},
     ]}, 'thought': {'rule': [
-        'isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)',
-        {'_': 'whole_argout1 = whole.thought(whole_argin1, whole_argin2)',
-         'family': 'isPart', 'permutation': 'argin2,argin1'},
-    ]}})
+        'O1 = isPart(I1, I2)',
+        {'_': 'O1 = whole(I1, I2)',
+         'family': 'isPart', 'permutation': 'I2,I1'},
+    ]}}})
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
     result = registry.execute(registry.form('isPart', ('sym', a), ('sym', b)), context)
     assert result.support_true == 1
@@ -79,7 +79,7 @@ def test_removed_quantize_raises_without_symbol_snapping():
     cs.new_concept()
     before=dict(cs._concept_allocator.concepts)
     with pytest.raises(ValueError,match='retired'):
-        Grammar().configure({'thought':{'rule':'quantize_argout1 = quantize.thought(quantize_argin1)'}})
+        Grammar().configure({'Symbolic': {'thought':{'rule':'O1 = quantize(I1)'}}})
     assert cs._concept_allocator.concepts==before
 
 

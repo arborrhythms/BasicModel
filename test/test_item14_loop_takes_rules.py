@@ -24,7 +24,7 @@ class Negate(torch.nn.Module):
 def layer(monkeypatch):
     from Language import OperationSelectionLayer
     grammar = Language.Grammar()
-    grammar.configure({'compose': {'F': ['sum(F,F)', 'not(F)']}})
+    grammar.configure({'Symbolic': {'compose': {'rule': ['F = sum(F, F)', 'F = not(F)']}}})
     monkeypatch.setattr(Language, 'TheGrammar', grammar)
     return OperationSelectionLayer(d_model=2, ops=[Add()], unary_ops=[Negate()])
 

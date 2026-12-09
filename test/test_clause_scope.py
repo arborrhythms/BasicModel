@@ -18,7 +18,7 @@ def scope(*retired):
         # rules' own scope behaviour; these tests declare those rules.
         from chunk_fixtures import RETIRED_COMPOSE
         declared = Grammar()
-        declared.configure({'compose': {'rule': [RETIRED_COMPOSE[name] for name in retired]}})
+        declared.configure({'Symbolic': {'compose': {'rule': [RETIRED_COMPOSE[name] for name in retired]}}})
         declared._reassign_space_roles_from_layer_classes()
         binary += [r for r in declared.rules_upward if r.method_name in retired]
     return ClauseScope(binary, unary), binary, unary

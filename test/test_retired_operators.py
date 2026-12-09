@@ -7,31 +7,31 @@ import torch
 
 
 @pytest.mark.parametrize('name', ['what', 'true', 'lookup'])
-def test_legacy_syntax_does_not_restore_retired_operators(name):
+def test_a_category_rule_does_not_restore_retired_operators(name):
     from Language import Grammar
     with pytest.raises(ValueError, match='retired'):
-        Grammar()._fill_rule_list([], {'S': f'{name}(S)'})
+        Grammar().configure({'Symbolic': {'compose': {'rule': f'S = {name}(S)'}}})
 
 
 @pytest.mark.parametrize('name', ['quantize', 'arma'])
-def test_legacy_syntax_does_not_restore_thought_only_compose(name):
+def test_a_category_rule_does_not_restore_thought_only_compose(name):
     from Language import Grammar
     with pytest.raises(ValueError, match='retired'):
-        Grammar()._fill_rule_list([], {'S': f'{name}(S)'})
+        Grammar().configure({'Symbolic': {'compose': {'rule': f'S = {name}(S)'}}})
 
 
 def test_implementation_alias_cannot_restore_retired_carrier():
     from Language import Grammar
     with pytest.raises(ValueError, match='retired'):
-        Grammar()._fill_rule_list([], {'rule': {
-            '_': 'r_argout1 = r.forward(r_argin1, r_argin2)', 'implementation': 'chunk'}})
+        Grammar().configure({'Symbolic': {'compose': {'rule': {
+            '_': 'O1 = r(I1, I2)', 'implementation': 'chunk'}}}})
 
 
 def test_quantization_is_removed_from_declared_thought_capabilities():
     from Language import Grammar,GRAMMAR_LAYER_CLASSES
     from Queries import THOUGHT_EXECUTORS
     with pytest.raises(ValueError,match='retired'):
-        Grammar()._fill_rule_list([],{'rule':'quantize_argout1 = quantize.thought(quantize_argin1)'},face='thought')
+        Grammar().configure({'Symbolic': {'thought': {'rule': 'O1 = quantize(I1)'}}})
     assert 'quantize' not in THOUGHT_EXECUTORS and 'quantize' not in GRAMMAR_LAYER_CLASSES
 
 
@@ -57,4 +57,4 @@ def test_scalar_query_experiments_are_retired(name, class_name):
     assert not hasattr(Layers, class_name)
     assert name not in Language.GRAMMAR_LAYER_CLASSES
     with pytest.raises(ValueError, match='retired'):
-        Language.Grammar()._fill_rule_list([], {'S': f'{name}(S)'})
+        Language.Grammar().configure({'Symbolic': {'compose': {'rule': f'S = {name}(S)'}}})

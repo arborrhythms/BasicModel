@@ -221,7 +221,42 @@
    "implies",
    "act",
    "measure"
-  ]
+  ],
+  "reverse_rules": [
+   "(('S',), 'projectReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
+   "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))",
+   "(('sign_argin1',), 'signReverse', ('sign_argout1',))",
+   "(('part_argin1', 'part_argin2'), 'partReverse', ('part_argout1',))",
+   "(('whole_argin1', 'whole_argin2'), 'wholeReverse', ('whole_argout1',))",
+   "(('implies_argin1', 'implies_argin2'), 'impliesReverse', ('implies_argout1',))",
+   "(('ask_argin1',), 'askReverse', ('ask_argout1',))",
+   "(('not_argin1',), 'not', ('not_argout1',))",
+   "(('non_argin1',), 'nonReverse', ('non_argout1',))",
+   "(('intersection_argin1', 'intersection_argin2'), 'intersectionReverse', ('intersection_argout1',))",
+   "(('union_argin1', 'union_argin2'), 'unionReverse', ('union_argout1',))",
+   "(('pending_argin1',), 'pendingReverse', ('pending_argout1',))",
+   "(('lift_argin1',), 'liftReverse', ('lift_argout1',))",
+   "(('add_argin1', 'add_argin2'), 'addReverse', ('add_argout1',))",
+   "(('subtract_argin1', 'subtract_argin2'), 'subtractReverse', ('subtract_argout1',))",
+   "(('multiply_argin1', 'multiply_argin2'), 'multiplyReverse', ('multiply_argout1',))",
+   "(('divide_argin1', 'divide_argin2'), 'divideReverse', ('divide_argout1',))",
+   "(('compound_argin1', 'compound_argin2'), 'compoundReverse', ('compound_argout1',))",
+   "(('surface_argin1', 'surface_argin2'), 'surfaceReverse', ('surface_argout1',))",
+   "(('swap_argin1', 'swap_argin2'), 'swapReverse', ('swap_argout1,swap_argout2',))",
+   "(('lower_argin1',), 'lower_unaryReverse', ('lower_argout1',))",
+   "(('marker_argin1',), 'markerReverse', ('marker_argout1',))",
+   "(('bind_argin1', 'bind_argin2'), 'bindReverse', ('bind_argout1',))",
+   "(('measure_argin1',), 'measureReverse', ('measure_argout1',))",
+   "(('overlap_argin1', 'overlap_argin2'), 'overlapReverse', ('overlap_argout1',))",
+   "(('underlap_argin1', 'underlap_argin2'), 'underlapReverse', ('underlap_argout1',))",
+   "(('complement_argin1', 'complement_argin2'), 'complementReverse', ('complement_argout1',))",
+   "(('connected_argin1', 'connected_argin2'), 'connectedReverse', ('connected_argout1',))",
+   "(('internaIdentity_argin1', 'internaIdentity_argin2'), 'internaIdentityReverse', ('internaIdentity_argout1',))"
+  ],
+  "anchors": {"partof": "part", "part-of": "part", "wholeof": "whole", "whole-of": "whole"}
  },
  "default.grammar": {
   "rules": [
@@ -363,7 +398,28 @@
    "implies",
    "gain",
    "measure"
-  ]
+  ],
+  "reverse_rules": [
+   "(('equal_argout1',), 'projectReverse', ('equal_argout1',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
+   "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))",
+   "(('sign_argin1',), 'signReverse', ('sign_argout1',))",
+   "(('union_argin1', 'union_argin2'), 'unionReverse', ('union_argout1',))",
+   "(('intersection_argin1', 'intersection_argin2'), 'intersectionReverse', ('intersection_argout1',))",
+   "(('verb_argin1', 'verb_argin2'), 'verbReverse', ('verb_argout1',))",
+   "(('modifier_argin1', 'modifier_argin2'), 'modifierReverse', ('modifier_argout1',))",
+   "(('lower_argin1', 'lower_argin2'), 'lowerReverse', ('lower_argout1',))",
+   "(('not_argin1',), 'not', ('not_argout1',))",
+   "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
+   "(('disjunction_argin1', 'disjunction_argin2'), 'disjunctionReverse', ('disjunction_argout1',))",
+   "(('part_argin1', 'part_argin2'), 'partReverse', ('part_argout1',))",
+   "(('equal_argin1', 'equal_argin2'), 'equalReverse', ('equal_argout1',))",
+   "(('bind_argin1', 'bind_argin2'), 'bindReverse', ('bind_argout1',))",
+   "(('measure_argin1',), 'measureReverse', ('measure_argout1',))"
+  ],
+  "anchors": {}
  },
  "field.grammar": {
   "rules": [
@@ -391,7 +447,14 @@
    ["not", "not", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "not"]
   ],
   "thought_grammar_attributes": [],
-  "thought_operations": []
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('S',), 'projectReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('F',), 'not', ('F',))"
+  ],
+  "anchors": {}
  },
  "ladder.grammar": {
   "rules": [
@@ -570,7 +633,36 @@
    "implies",
    "gain",
    "measure"
-  ]
+  ],
+  "reverse_rules": [
+   "(('S',), 'projectReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('part_argin1', 'part_argin2'), 'partReverse', ('part_argout1',))",
+   "(('whole_argin1', 'whole_argin2'), 'wholeReverse', ('whole_argout1',))",
+   "(('equal_argin1', 'equal_argin2'), 'equalReverse', ('equal_argout1',))",
+   "(('not_argin1',), 'not', ('not_argout1',))",
+   "(('non_argin1',), 'nonReverse', ('non_argout1',))",
+   "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
+   "(('disjunction_argin1', 'disjunction_argin2'), 'disjunctionReverse', ('disjunction_argout1',))",
+   "(('intersection_argin1', 'intersection_argin2'), 'intersectionReverse', ('intersection_argout1',))",
+   "(('union_argin1', 'union_argin2'), 'unionReverse', ('union_argout1',))",
+   "(('sum_argin1', 'sum_argin2'), 'sumReverse', ('sum_argout1',))",
+   "(('product_argin1', 'product_argin2'), 'productReverse', ('product_argout1',))",
+   "(('synthesize_argin1', 'synthesize_argin2'), 'synthesizeReverse', ('synthesize_argout1',))",
+   "(('null_argin1',), 'nullReverse', ('null_argout1',))",
+   "(('change_argin1', 'change_argin2'), 'changeReverse', ('change_argout1',))",
+   "(('verb_argin1', 'verb_argin2'), 'verbReverse', ('verb_argout1',))",
+   "(('compound_argin1', 'compound_argin2'), 'compoundReverse', ('compound_argout1',))",
+   "(('modifier_argin1', 'modifier_argin2'), 'modifierReverse', ('modifier_argout1',))",
+   "(('lower_argin1', 'lower_argin2'), 'lowerReverse', ('lower_argout1',))",
+   "(('preposition_argin1', 'preposition_argin2'), 'prepositionReverse', ('preposition_argout1',))",
+   "(('bind_argin1', 'bind_argin2'), 'bindReverse', ('bind_argout1',))",
+   "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
+   "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))",
+   "(('measure_argin1',), 'measureReverse', ('measure_argout1',))"
+  ],
+  "anchors": {"partof": "part", "part-of": "part", "wholeof": "whole", "whole-of": "whole", "isequal": "equal", "is-equal": "equal"}
  },
  "shamatha.grammar": {
   "rules": [
@@ -697,7 +789,25 @@
    "intuit",
    "implies",
    "gain"
-  ]
+  ],
+  "reverse_rules": [
+   "(('equal_argout1',), 'projectReverse', ('equal_argout1',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('union_argin1', 'union_argin2'), 'unionReverse', ('union_argout1',))",
+   "(('intersection_argin1', 'intersection_argin2'), 'intersectionReverse', ('intersection_argout1',))",
+   "(('change_argin1', 'change_argin2'), 'changeReverse', ('change_argout1',))",
+   "(('lower_argin1', 'lower_argin2'), 'lowerReverse', ('lower_argout1',))",
+   "(('not_argin1',), 'not', ('not_argout1',))",
+   "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
+   "(('disjunction_argin1', 'disjunction_argin2'), 'disjunctionReverse', ('disjunction_argout1',))",
+   "(('part_argin1', 'part_argin2'), 'partReverse', ('part_argout1',))",
+   "(('equal_argin1', 'equal_argin2'), 'equalReverse', ('equal_argout1',))",
+   "(('bind_argin1', 'bind_argin2'), 'bindReverse', ('bind_argout1',))",
+   "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
+   "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))"
+  ],
+  "anchors": {}
  },
  "tied_reconstruction_output_benchmark.grammar": {
   "rules": [
@@ -831,7 +941,33 @@
    "intuit",
    "implies",
    "gain"
-  ]
+  ],
+  "reverse_rules": [
+   "(('S',), 'projectReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('part_argin1', 'part_argin2'), 'partReverse', ('part_argout1',))",
+   "(('whole_argin1', 'whole_argin2'), 'wholeReverse', ('whole_argout1',))",
+   "(('equal_argin1', 'equal_argin2'), 'equalReverse', ('equal_argout1',))",
+   "(('not_argin1',), 'not', ('not_argout1',))",
+   "(('non_argin1',), 'nonReverse', ('non_argout1',))",
+   "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
+   "(('disjunction_argin1', 'disjunction_argin2'), 'disjunctionReverse', ('disjunction_argout1',))",
+   "(('intersection_argin1', 'intersection_argin2'), 'intersectionReverse', ('intersection_argout1',))",
+   "(('union_argin1', 'union_argin2'), 'unionReverse', ('union_argout1',))",
+   "(('sum_argin1', 'sum_argin2'), 'sumReverse', ('sum_argout1',))",
+   "(('product_argin1', 'product_argin2'), 'productReverse', ('product_argout1',))",
+   "(('change_argin1', 'change_argin2'), 'changeReverse', ('change_argout1',))",
+   "(('verb_argin1', 'verb_argin2'), 'verbReverse', ('verb_argout1',))",
+   "(('compound_argin1', 'compound_argin2'), 'compoundReverse', ('compound_argout1',))",
+   "(('modifier_argin1', 'modifier_argin2'), 'modifierReverse', ('modifier_argout1',))",
+   "(('lower_argin1', 'lower_argin2'), 'lowerReverse', ('lower_argout1',))",
+   "(('preposition_argin1', 'preposition_argin2'), 'prepositionReverse', ('preposition_argout1',))",
+   "(('bind_argin1', 'bind_argin2'), 'bindReverse', ('bind_argout1',))",
+   "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
+   "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))"
+  ],
+  "anchors": {"partof": "part", "part-of": "part", "wholeof": "whole", "whole-of": "whole", "isequal": "equal", "is-equal": "equal"}
  },
  "xor.grammar": {
   "rules": [
@@ -881,6 +1017,510 @@
    ["disjunction", "disjunction", 1, "disjunction_argin1,disjunction_argin2", ["disjunction_argout1"], 0, [], null, null, ["symbol"], false, null, null, "disjunction"]
   ],
   "thought_grammar_attributes": [],
-  "thought_operations": []
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('not_argout1',), 'projectReverse', ('not_argout1',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('not_argin1',), 'not', ('not_argout1',))",
+   "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
+   "(('disjunction_argin1', 'disjunction_argin2'), 'disjunctionReverse', ('disjunction_argout1',))",
+   "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
+   "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))"
+  ],
+  "anchors": {}
+ },
+ "MM_ltm_consolidation_fixture.xml": {
+  "rules": [
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)",
+   "S -> not.forward(S)",
+   "S -> intersection.forward(S, S)",
+   "S -> union.forward(S, S)",
+   "S -> interpret.forward(S)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"],
+   ["not", "not", 1, "S", ["S"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["intersection", "intersection", 2, "S", ["S", "S"], 0, [], null, null, ["field", "field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 2, "S", ["S", "S"], 0, [], null, null, ["field", "field"], false, null, null, "union", "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('S',), 'not', ('S',))",
+   "(('S', 'S'), 'intersectionReverse', ('S',))",
+   "(('S', 'S'), 'unionReverse', ('S',))",
+   "(('S',), 'interpretReverse', ('S',))"
+  ],
+  "anchors": {}
+ },
+ "MM_sequence_predict.xml": {
+  "rules": [
+   "S -> NP",
+   "S -> lift.forward(NP, VP)",
+   "NP -> N",
+   "VP -> V",
+   "VP -> intersection.forward(V, O)",
+   "O -> NP",
+   "AP -> lower.forward(DET, NP)",
+   "NP -> AP",
+   "S -> interpret.forward(S)",
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["merge", "merge", 1, "S", ["NP"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["lift", "lift", 2, "S", ["NP", "VP"], 1, [], null, null, ["symbol", "symbol"], false, null, null, "lift", "SS"],
+   ["merge", "merge", 1, "NP", ["N"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["merge", "merge", 1, "VP", ["V"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 2, "VP", ["V", "O"], 0, [], null, null, ["field", "field"], false, null, null, "intersection", "SS"],
+   ["merge", "merge", 1, "O", ["NP"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["lower", "lower", 2, "AP", ["DET", "NP"], 2, ["argin2"], null, null, ["symbol", "symbol"], false, null, "mint", "lower", "SS"],
+   ["merge", "merge", 1, "NP", ["AP"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('NP',), 'projectReverse', ('S',))",
+   "(('NP', 'VP'), 'liftReverse', ('S',))",
+   "(('N',), 'projectReverse', ('NP',))",
+   "(('V',), 'projectReverse', ('VP',))",
+   "(('V', 'O'), 'intersectionReverse', ('VP',))",
+   "(('NP',), 'projectReverse', ('O',))",
+   "(('DET', 'NP'), 'lowerReverse', ('AP',))",
+   "(('AP',), 'projectReverse', ('NP',))",
+   "(('S',), 'interpretReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))"
+  ],
+  "anchors": {}
+ },
+ "MM_shamatha.xml": {
+  "rules": [
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)",
+   "P -> sigma.forward(P)",
+   "C -> pi.forward(C)",
+   "S -> sigma.forward(S)",
+   "S -> disjunction.forward(S, S)",
+   "S -> not.forward(S)",
+   "S -> union.forward(C, C)",
+   "S -> C",
+   "C -> intersection.forward(C, C)",
+   "C -> P",
+   "S -> interpret.forward(S)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"],
+   ["sigma", "sigma", 1, "P", ["P"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["pi", "pi", 1, "C", ["C"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["sigma", "sigma", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["disjunction", "disjunction", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "disjunction", "SS"],
+   ["not", "not", 1, "S", ["S"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["union", "union", 2, "S", ["C", "C"], 0, [], null, null, ["field", "field"], false, null, null, "union", "SS"],
+   ["emit_head", "emit_head", 1, "S", ["C"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 2, "C", ["C", "C"], 0, [], null, null, ["field", "field"], false, null, null, "intersection", "SS"],
+   ["merge", "merge", 1, "C", ["P"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('P',), 'sigmaReverse', ('P',))",
+   "(('C',), 'piReverse', ('C',))",
+   "(('S',), 'sigmaReverse', ('S',))",
+   "(('S', 'S'), 'disjunctionReverse', ('S',))",
+   "(('S',), 'not', ('S',))",
+   "(('C', 'C'), 'unionReverse', ('S',))",
+   "(('C',), 'emit_headReverse', ('S',))",
+   "(('C', 'C'), 'intersectionReverse', ('C',))",
+   "(('P',), 'projectReverse', ('C',))",
+   "(('S',), 'interpretReverse', ('S',))"
+  ],
+  "anchors": {}
+ },
+ "MM_text_fixture.xml": {
+  "rules": [
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)",
+   "S -> not.forward(S)",
+   "S -> intersection.forward(S, S)",
+   "S -> union.forward(S, S)",
+   "S -> interpret.forward(S)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"],
+   ["not", "not", 1, "S", ["S"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["intersection", "intersection", 2, "S", ["S", "S"], 0, [], null, null, ["field", "field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 2, "S", ["S", "S"], 0, [], null, null, ["field", "field"], false, null, null, "union", "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('S',), 'not', ('S',))",
+   "(('S', 'S'), 'intersectionReverse', ('S',))",
+   "(('S', 'S'), 'unionReverse', ('S',))",
+   "(('S',), 'interpretReverse', ('S',))"
+  ],
+  "anchors": {}
+ },
+ "MM_xor_loopback.xml": {
+  "rules": [
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)",
+   "S -> not.forward(S)",
+   "S -> conjunction.forward(S, S)",
+   "S -> disjunction.forward(S, S)",
+   "S -> interpret.forward(S)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"],
+   ["not", "not", 1, "S", ["S"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["conjunction", "conjunction", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "conjunction", "SS"],
+   ["disjunction", "disjunction", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "disjunction", "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('S',), 'not', ('S',))",
+   "(('S', 'S'), 'conjunctionReverse', ('S',))",
+   "(('S', 'S'), 'disjunctionReverse', ('S',))",
+   "(('S',), 'interpretReverse', ('S',))"
+  ],
+  "anchors": {}
+ },
+ "POS_smoke.xml": {
+  "rules": [
+   "S -> NP",
+   "S -> lift.forward(NP, VP)",
+   "S -> isEqual.forward(NP, NP)",
+   "S -> isEqual.forward(NP, AP)",
+   "S -> part.forward(NP, NP)",
+   "S -> not.forward(S)",
+   "S -> conjunction.forward(S, S)",
+   "S -> disjunction.forward(S, S)",
+   "NP -> N",
+   "NP -> AP",
+   "NP -> conjunction.forward(NP, NP)",
+   "NP -> disjunction.forward(NP, NP)",
+   "VP -> V",
+   "VP -> intersection.forward(V, O)",
+   "VP -> lower.forward(ADV, VP)",
+   "VP -> lower.forward(ADJ, VP)",
+   "O -> NP",
+   "AP -> lower.forward(ADJ, NP)",
+   "AP -> lower.forward(ADJ, AP)",
+   "AP -> lower.forward(DET, NP)",
+   "S -> interpret.forward(S)",
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["merge", "merge", 1, "S", ["NP"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["lift", "lift", 2, "S", ["NP", "VP"], 1, [], null, null, ["symbol", "symbol"], false, null, null, "lift", "SS"],
+   ["isEqual", "isEqual", 2, "S", ["NP", "NP"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "isEqual", "SS"],
+   ["isEqual", "isEqual", 2, "S", ["NP", "AP"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "isEqual", "SS"],
+   ["part", "part", 2, "S", ["NP", "NP"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "part", "SS"],
+   ["not", "not", 1, "S", ["S"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["conjunction", "conjunction", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "conjunction", "SS"],
+   ["disjunction", "disjunction", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "disjunction", "SS"],
+   ["merge", "merge", 1, "NP", ["N"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["merge", "merge", 1, "NP", ["AP"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["conjunction", "conjunction", 2, "NP", ["NP", "NP"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "conjunction", "SS"],
+   ["disjunction", "disjunction", 2, "NP", ["NP", "NP"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "disjunction", "SS"],
+   ["merge", "merge", 1, "VP", ["V"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 2, "VP", ["V", "O"], 0, [], null, null, ["field", "field"], false, null, null, "intersection", "SS"],
+   ["lower", "lower", 2, "VP", ["ADV", "VP"], 2, ["argin2"], null, null, ["symbol", "symbol"], false, null, "mint", "lower", "SS"],
+   ["lower", "lower", 2, "VP", ["ADJ", "VP"], 2, ["argin2"], null, null, ["symbol", "symbol"], false, null, "mint", "lower", "SS"],
+   ["merge", "merge", 1, "O", ["NP"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["lower", "lower", 2, "AP", ["ADJ", "NP"], 2, ["argin2"], null, null, ["symbol", "symbol"], false, null, "mint", "lower", "SS"],
+   ["lower", "lower", 2, "AP", ["ADJ", "AP"], 2, ["argin2"], null, null, ["symbol", "symbol"], false, null, "mint", "lower", "SS"],
+   ["lower", "lower", 2, "AP", ["DET", "NP"], 2, ["argin2"], null, null, ["symbol", "symbol"], false, null, "mint", "lower", "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('NP',), 'projectReverse', ('S',))",
+   "(('NP', 'VP'), 'liftReverse', ('S',))",
+   "(('NP', 'NP'), 'isEqualReverse', ('S',))",
+   "(('NP', 'AP'), 'isEqualReverse', ('S',))",
+   "(('NP', 'NP'), 'partReverse', ('S',))",
+   "(('S',), 'not', ('S',))",
+   "(('S', 'S'), 'conjunctionReverse', ('S',))",
+   "(('S', 'S'), 'disjunctionReverse', ('S',))",
+   "(('N',), 'projectReverse', ('NP',))",
+   "(('AP',), 'projectReverse', ('NP',))",
+   "(('NP', 'NP'), 'conjunctionReverse', ('NP',))",
+   "(('NP', 'NP'), 'disjunctionReverse', ('NP',))",
+   "(('V',), 'projectReverse', ('VP',))",
+   "(('V', 'O'), 'intersectionReverse', ('VP',))",
+   "(('ADV', 'VP'), 'lowerReverse', ('VP',))",
+   "(('ADJ', 'VP'), 'lowerReverse', ('VP',))",
+   "(('NP',), 'projectReverse', ('O',))",
+   "(('ADJ', 'NP'), 'lowerReverse', ('AP',))",
+   "(('ADJ', 'AP'), 'lowerReverse', ('AP',))",
+   "(('DET', 'NP'), 'lowerReverse', ('AP',))",
+   "(('S',), 'interpretReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))"
+  ],
+  "anchors": {}
+ },
+ "RamsifiedModel.xml": {
+  "rules": [
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)",
+   "P -> sigma.forward(P)",
+   "C -> pi.forward(C)",
+   "S -> sigma.forward(S)",
+   "S -> swap.forward(S, S)",
+   "S -> isEqual.forward(S, S)",
+   "S -> part.forward(S, S)",
+   "S -> non.forward(S)",
+   "S -> not.forward(S)",
+   "S -> intersection.forward(S, S)",
+   "S -> union.forward(S, S)",
+   "S -> lower.forward(S, S)",
+   "S -> change.forward(S, S)",
+   "S -> interpret.forward(S)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"],
+   ["sigma", "sigma", 1, "P", ["P"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["pi", "pi", 1, "C", ["C"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["sigma", "sigma", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["swap", "swap", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "swap", "SS"],
+   ["isEqual", "isEqual", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "isEqual", "SS"],
+   ["part", "part", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "part", "SS"],
+   ["non", "non", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, "non", "SS"],
+   ["not", "not", 1, "S", ["S"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["intersection", "intersection", 2, "S", ["S", "S"], 0, [], null, null, ["field", "field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 2, "S", ["S", "S"], 0, [], null, null, ["field", "field"], false, null, null, "union", "SS"],
+   ["lower", "lower", 2, "S", ["S", "S"], 2, ["argin2"], null, null, ["symbol", "symbol"], false, null, "mint", "lower", "SS"],
+   ["change", "change", 2, "S", ["S", "S"], 2, [], null, null, ["symbol", "symbol"], false, null, null, "change", "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('P',), 'sigmaReverse', ('P',))",
+   "(('C',), 'piReverse', ('C',))",
+   "(('S',), 'sigmaReverse', ('S',))",
+   "(('S', 'S'), 'swapReverse', ('S',))",
+   "(('S', 'S'), 'isEqualReverse', ('S',))",
+   "(('S', 'S'), 'partReverse', ('S',))",
+   "(('S',), 'nonReverse', ('S',))",
+   "(('S',), 'not', ('S',))",
+   "(('S', 'S'), 'intersectionReverse', ('S',))",
+   "(('S', 'S'), 'unionReverse', ('S',))",
+   "(('S', 'S'), 'lowerReverse', ('S',))",
+   "(('S', 'S'), 'changeReverse', ('S',))",
+   "(('S',), 'interpretReverse', ('S',))"
+  ],
+  "anchors": {}
+ },
+ "XOR_grammar.xml": {
+  "rules": [
+   "S -> not.forward(S)",
+   "S -> conjunction.forward(S, S)",
+   "S -> disjunction.forward(S, S)",
+   "S -> interpret.forward(S)",
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["not", "not", 1, "S", ["S"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["conjunction", "conjunction", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "conjunction", "SS"],
+   ["disjunction", "disjunction", 2, "S", ["S", "S"], 0, [], null, null, ["symbol", "symbol"], false, null, null, "disjunction", "SS"],
+   ["interpret", "interpret", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('S',), 'not', ('S',))",
+   "(('S', 'S'), 'conjunctionReverse', ('S',))",
+   "(('S', 'S'), 'disjunctionReverse', ('S',))",
+   "(('S',), 'interpretReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))"
+  ],
+  "anchors": {}
+ },
+ "idempotent.xml": {
+  "rules": [
+   "P -> sigma.forward(P)",
+   "C -> pi.forward(C)",
+   "S -> sigma.forward(S)",
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)",
+   "P -> sigma.reverse(P)",
+   "C -> pi.reverse(C)",
+   "S -> sigma.reverse(S)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [],
+  "generate_operators": [],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["sigma", "sigma", 1, "P", ["P"], 0, [], null, null, ["symbol"], false, null, null, null, "subsymbolic"],
+   ["pi", "pi", 1, "C", ["C"], 0, [], null, null, ["symbol"], false, null, null, null, "CS"],
+   ["sigma", "sigma", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"],
+   ["sigma", "sigma", 1, "P", ["P"], 0, [], null, null, ["symbol"], false, null, null, null, "subsymbolic"],
+   ["pi", "pi", 1, "C", ["C"], 0, [], null, null, ["symbol"], false, null, null, null, "CS"],
+   ["sigma", "sigma", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('P',), 'sigmaReverse', ('P',))",
+   "(('C',), 'piReverse', ('C',))",
+   "(('S',), 'sigmaReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))"
+  ],
+  "anchors": {}
+ },
+ "model.xml": {
+  "rules": [
+   "P -> sigma.forward(P)",
+   "C -> pi.forward(C)",
+   "S -> sigma.forward(S)",
+   "F -> intersection.forward(F)",
+   "F -> union.forward(F)",
+   "F -> not.forward(F)",
+   "P -> sigma.reverse(P)",
+   "C -> pi.reverse(C)",
+   "S -> sigma.reverse(S)",
+   "interpret_argin1 -> interpret.reverse(interpret_argout1)",
+   "symbolize_argin1 -> symbolize.reverse(symbolize_argout1)"
+  ],
+  "thought_rules": [],
+  "synthesize": [],
+  "analyze": [],
+  "compose_operators": [
+   "Delimiter1",
+   "Delimiter2",
+   "Delimiter3",
+   "Delimiter4",
+   "Delimiter5",
+   "Delimiter6",
+   "Delimiter7",
+   "Delimiter8",
+   "Delimiter9",
+   "Delimiter10",
+   "Delimiter11",
+   "Delimiter12",
+   "Delimiter13",
+   "Delimiter14",
+   "Delimiter15",
+   "Delimiter16"
+  ],
+  "generate_operators": [
+   "act"
+  ],
+  "grammar_attributes": ["method_name", "surface_name", "arity", "lhs", "rhs_symbols", "head_role", "reference_roles", "thought_family", "thought_permutation", "operand_kinds", "stm_field", "clause_form", "determiner_mode", "predicate_identity", "space_role"],
+  "rule_grammar_attributes": [
+   ["sigma", "sigma", 1, "P", ["P"], 0, [], null, null, ["symbol"], false, null, null, null, "subsymbolic"],
+   ["pi", "pi", 1, "C", ["C"], 0, [], null, null, ["symbol"], false, null, null, null, "CS"],
+   ["sigma", "sigma", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["intersection", "intersection", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "intersection", "SS"],
+   ["union", "union", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "union", "SS"],
+   ["not", "not", 1, "F", ["F"], 0, [], null, null, ["field"], false, null, null, "not", "SS"],
+   ["sigma", "sigma", 1, "P", ["P"], 0, [], null, null, ["symbol"], false, null, null, null, "subsymbolic"],
+   ["pi", "pi", 1, "C", ["C"], 0, [], null, null, ["symbol"], false, null, null, null, "CS"],
+   ["sigma", "sigma", 1, "S", ["S"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["interpret", "interpret", 1, "interpret_argin1", ["interpret_argout1"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"],
+   ["symbolize", "symbolize", 1, "symbolize_argin1", ["symbolize_argout1"], 0, [], null, null, ["symbol"], false, null, null, null, "SS"]
+  ],
+  "thought_grammar_attributes": [],
+  "thought_operations": [],
+  "reverse_rules": [
+   "(('P',), 'sigmaReverse', ('P',))",
+   "(('C',), 'piReverse', ('C',))",
+   "(('S',), 'sigmaReverse', ('S',))",
+   "(('F',), 'intersectionReverse', ('F',))",
+   "(('F',), 'unionReverse', ('F',))",
+   "(('F',), 'not', ('F',))"
+  ],
+  "anchors": {}
  }
 }
