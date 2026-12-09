@@ -2210,8 +2210,12 @@ def split_entry(language, stm, gate, choice):
     for index in indices:
         selected = live & (choice == index)
         # Another row's value never enters this module's graph.
+        options = {}
+        if index == getattr(language, 'name_action', None):
+            rows = STMChunks.parse_read(stm[STMChunks.ROWS], root)
+            options['reference_rows'] = torch.where(selected, rows, -1)
         parts = reversed_parts(getattr(ops[index], 'gl', ops[index]),
-                               torch.where(selected[:, None], parent, .5))
+                               torch.where(selected[:, None], parent, .5), **options)
         if parts is None or len(parts) != (2 if index < binary else 1):
             continue
         left = torch.where(selected[:, None], parts[0].to(parent), left)
@@ -2220,7 +2224,7 @@ def split_entry(language, stm, gate, choice):
     return STMChunks.split(stm, split, left, right, choice < binary)
 
 
-def reversed_parts(module, value):
+def reversed_parts(module, value, **options):
     """What ``module.reverse()`` gives of ``value`` ``[B, D]``, on the content
     its forward composes (``content_operand``): a tuple of the parts, or
     ``None`` where the module has no reverse without a bank."""
@@ -2230,7 +2234,7 @@ def reversed_parts(module, value):
     if hasattr(module, 'content_operand'):
         value = module.content_operand(value)
     try:
-        parts = reverse(value)
+        parts = reverse(value, **options)
     except NotImplementedError:
         return None
     return tuple(parts) if isinstance(parts, (tuple, list)) else (parts,)

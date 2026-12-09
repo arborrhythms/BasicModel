@@ -4683,6 +4683,12 @@ def is_reference_rule(grammar, rule):
 class SymbolReference:
     """``symbolize`` in a walk: the stack reference becomes its symbol and the idea is unchanged."""
 
+    def __init__(self, layer):
+        self.layer = layer
+
+    def reverse(self, parent):
+        return self.layer.reverse(parent)
+
     @staticmethod
     def generate(parent):
         return parent
@@ -4705,6 +4711,16 @@ class SymbolReference:
 class NameReference:
     """``interpret`` in a walk: the symbol on the stack becomes the other
     concept it holds, an object's word, and the idea is unchanged."""
+
+    def __init__(self, layer):
+        self.layer = layer
+
+    def reverse(self, parent, *, reference_rows=None):
+        if reference_rows is None:
+            reference_rows = parent.new_full(parent.shape[:-1], -1, dtype=torch.long)
+        # Unshared stages resolve word definitions on the grammar's identity owner.
+        owner = self.layer.owner._model._concept_owner()
+        return owner.interpret.reverse(parent, reference_rows=reference_rows)
 
     @staticmethod
     def generate(parent):
@@ -12187,8 +12203,10 @@ class LanguageSpace(nn.Module):
             if is_reference_rule(TheGrammar, rule):
                 # A reference becomes its symbol, and a symbol the word it
                 # holds; the idea either carries passes on unchanged.
-                catalog[1].append((rule.space_role, offset, rule,
-                    SymbolReference() if rule.method_name == 'symbolize' else NameReference()))
+                owner = symbol_space.conceptualSpace
+                face = (SymbolReference(owner.symbolize) if rule.method_name == 'symbolize'
+                        else NameReference(owner.interpret))
+                catalog[1].append((rule.space_role, offset, rule, face))
                 continue
             if arity not in catalog or not rule.method_name or getattr(rule, 'mandatory', False):
                 # Lexicalization is the mandatory leaf inverse, not a chooser.

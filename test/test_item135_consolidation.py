@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 
+import pytest
 import torch
 
 BIN_DIR = Path(__file__).resolve().parents[1] / "bin"
@@ -288,7 +289,8 @@ def test_space_admit_pending_works_inside_no_grad():
     assert float(sigma.w()[place].detach()) >= 0.5
 
 
-def test_part_closing_queues_relation_for_admit_pending():
+@pytest.mark.parametrize("operation", ["part", "has-a"])
+def test_part_closing_queues_relation_for_admit_pending(operation):
     from ClauseRow import Clause, Composition
     from Meaning import ConceptualMeaning
     from Memory import LTM0, RELATION, SYMBOL
@@ -301,12 +303,15 @@ def test_part_closing_queues_relation_for_admit_pending():
     v = torch.zeros(int(cs.nDim))
     left = Composition(v, reference=a_id, order=0)
     right = Composition(v, reference=b_id, order=1)
-    root = Composition(v, children=(left, right), operation="part", head_role=1, order=1)
+    # wheel part of bicycle; bicycle has wheel. Both train the same Sigma edge.
+    if operation == "has-a":
+        left, right = right, left
+    root = Composition(v, children=(left, right), operation=operation, head_role=1, order=1)
     clause = Clause(
         ConceptualMeaning.from_description(v),
         composition=root,
         point=v,
-        refs=(a_id, b_id, -1),
+        refs=(left.reference, right.reference, -1),
         evidence=(0.5, 0.0),
     )
     closing.prepare(clause)
@@ -319,7 +324,7 @@ def test_part_closing_queues_relation_for_admit_pending():
         a_id, b_id, int(row), "has-a", 0.5
     )
     assert alloc.parts.contains(row)
-    assert alloc.parts.references(row) == ((SYMBOL, a_id), (SYMBOL, b_id))
+    assert alloc.parts.references(row) == ((SYMBOL, left.reference), (SYMBOL, right.reference))
 
     cs.admit_pending()
     assert cs.pending_relations() == []

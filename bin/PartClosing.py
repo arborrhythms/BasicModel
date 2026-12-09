@@ -605,8 +605,10 @@ class PartClosing:
             if (self.working is None and assertion and left[0] == SYMBOL
                     and right[0] == SYMBOL and pair[0] > 0
                     and hasattr(self.owner, 'queue_relation')):
+                # Consolidation takes the input first and its reader second.
+                source, reader = (right, left) if term.operation == 'has-a' else (left, right)
                 self.owner.queue_relation(
-                    int(left[1]), int(right[1]),
+                    int(source[1]), int(reader[1]),
                     row_handle=int(row), kind='is-a' if term.operation == 'is-a' else 'has-a', trust=float(pair[0]),
                 )
                 if term.operation == 'define':
