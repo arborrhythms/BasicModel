@@ -69,97 +69,117 @@ Scoped work split off `main` (`3fdd8670b1`, after Item 1.4 cleanup and `origin/i
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
 `main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
 
+- **Post-Phase-5 baseline of `ab7adc88c9` (2026-12-08/09, local Mac, CPU, `make test`): 186
+  failed, 1 error, 7982 passed, 355 skipped, 2 stopped on memory, of 8540.** Run from an
+  export of the commit, 2 workers of 8 GiB (what 24 GiB admits), in three receipts, each
+  resuming the cases the one before left: `20261208-225927-cf6ce1` (6103 cases, stopped on
+  memory), `20261208-235739-13a9c3` (607, stopped on memory), `20261209-000430-47b2f3`
+  (1828, complete). The receipts were in the export and went with it; the per-case
+  outcomes and messages are kept in `output/tests/post-phase5-summary.json` (untracked) on
+  the local Mac. No untracked `* 2.*` file exists in the checkout. Eleven cases have no
+  report in any receipt.
+  - *Stopped on memory (8 GiB a case), not run:*
+    `test_relation_closing.py::test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats[admitted]`
+    and `test_stage2c_attention.py::test_basic_model_xml_parameter_hierarchy_and_retired_scorer`,
+    two of the three stopped on `9e3998e32c` (the third,
+    `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading`, now
+    runs and fails).
+  - *Not counted:* three more failed only because the export has no `.venv` of its own
+    (`test_explicit_dimensions.py` (2), `test_ir_fullgraph_compile.py` (1): `FileNotFoundError`
+    for `.venv/bin/python`). They are not failures of the commit.
+  - *Against the `9e3998e32c` baseline (167 failed, 8 errors; branch
+    `claude/baseline-2026-12-08`, not merged):* 17 cases pass again; nine files have no
+    failure left (`test_free_reconstruction`, `test_item14_tree_evaluation`,
+    `test_item17_sparse_growth`, `test_item18_reduction`, `test_item25_completion`,
+    `test_learning_readiness`, `test_math_chain`, `test_recon_bench`, `test_sentence_compose`);
+    `test_item17_symbols.py` went from 9 to 3 and `test_item18_trust.py` from 9 to 7.
+  - *Failing now and not then (29):*
+    - `ConceptAllocator.raised` is not empty where the test expects no raise:
+      `test_orders_learned.py` (6), `test_sweep_raise_repair.py` (2), `test_familiar_tier.py` (1).
+    - `DefinitionIndex`: `test_corpus_orders.py` (1), `test_word_interpretation.py` (1).
+    - `doc/Ethics.md` is linked as `../../doc/Ethics.md` from `doc/Params.md`,
+      `doc/Personalities.md` and `doc/Philosophy.md`: `test_doc_links.py` (3).
+    - New configuration keys have no default in `data/model.xml`
+      (`architecture.measureCollapseWordlines`, `stmSentenceReset` and others read at
+      `Models.py:1969` on): `test_model_defaults.py` (1).
+    - The private-write ratchet counts 228: `test_data_ownership_contract.py` (1).
+    - `_wordline_states.*.stm_state.*` differ across a sentence boundary:
+      `test_item20_round34_repair.py` (1).
+    - One each: `test_item12_opt_pass.py`, `test_item135_look_history.py`,
+      `test_item16_grid.py`, `test_item16_scene.py`, `test_item17_echo.py` (the marked cell),
+      `test_item17_request_read.py`, `test_item18_finish.py`, `test_parts_of_speech.py`
+      (`'NoneType' object has no attribute 'actions'`), `test_percept_collection_binding.py`,
+      `test_reading_pretraining.py`, `test_runtime_split_ingestion.py` ("TruthSet input did
+      not produce a selected grammatical closing"), `test_verb_learning.py`.
+  - *Still failing, repaired on `claude/memory-spot-checks` (not merged):*
+    `test_stm_push_compile.py` (4), `test_prior_stm_symbol_peer.py` (5), `test_thought_infer.py`
+    (4), `test_event_storage.py` (3), `test_part_store.py`, `test_word_store.py`,
+    `test_reference_description.py` (2), `test_stage_caches_retired.py`,
+    `test_truth_ideas_routing.py` (2), `test_item12_optimization.py` (the cross-brick case),
+    and one or two each in `test_compiled_word_chunk.py`, `test_peer_pipeline.py` and
+    `test_item20_round1.py`: 28 of the 186 in all, if that branch still applies after Phase 5.
+  - *On this branch (`claude/post-phase5-baseline-and-item14`):*
+    - `test_item14_attend_reads_the_stack.py` passes (4 of 4). `4fe902a405` replaced
+      `RequestRead.stack_weight` with the flat view of the tree (`stm_node`, `stm_proj`) where
+      the read has a concept width; the test now reads `stm_proj.weight` as the stack's weight
+      (zero at the start, its width `STMChunks.nodes(capacity) * stm_node.out_features + 1`).
+      The standalone read with no concept width keeps `stack_weight`, and its three cases
+      were passing.
+    - `test_item14_meta_concept.py::test_b_alternation_…` is not repaired. The model says
+      nothing: stage A's own echo of `two` returns `''` after its rounds, before any
+      conditioning, so the intensity's answer is empty whatever the two concepts read of
+      each other. It is the learning certificate of decision 5 below ("How a model learns
+      to choose `act`"); a supplied `act` would not test it.
+    - `SyntheticMath.py --seed 0 --facts 1 --rounds 1 --through 'number names'`
+      (`data/Basic.xml`, CPU, `MODEL_COMPILE=none`): single-word echo is still 0/19 before
+      and after the round, every answer empty (and 0/3 practiced forms); word boundaries
+      0/57 to 57/57; the Teacher returns `learning` at `single-word echo`. Four runs, the
+      same score each time, though the rounds differ from run to run under one `--seed`.
+      Counted at the loop's choice in three of them (about 1900 rounds a run): `act` and
+      `dequeue` were executed in none. The untaught chooser keeps to one or two operators
+      for a whole run and a different one each run: `attend` 877 times with one `enqueue`
+      executed (offered at 853 rounds); `attend` 704 and `enqueue` chosen 389 times, never
+      at a round where it was open; `act` chosen 322 times with nothing on the tree and
+      `attend` never. With no word on the tree a tree operator was open at 28 rounds in
+      the first run and at none in the others, and between half and nearly all of the
+      rounds were choices that could not run (`failed`).
+
+- **Whole-suite run of `1c9f4dffc9` (2026-12-08, ArborStudio, CPU): 171 failed, 53 errors,
+  7687 passed.** This is `main` with item 1.3 merged, before the two changes below. The run
+  before it (`c4286f29c0`) had 211 failed, 53 errors. 52 failures and all but one error are
+  export artefacts (`test_attention_host_work`, `test_item17_layers`, `test_doc_links`), and
+  `test_taught_cut_cache` (7) fails only under the run's pinned cut. Files with failures,
+  count in brackets: candidate_wholes_blocks(16), chooser_architecture(2),
+  compiled_word_chunk(2), concept_output(4), episodic_concepts(1), event_storage(3),
+  expectation_defaults(1), final_generation(1), forgetting(1), free_reconstruction(1),
+  game_corpus(1), identification_evidence(1), item135_look_history(1),
+  item135_sentence_loop(1), item135_symbol_access(1), item13_extend_prototype(1),
+  item13_reciprocal_naming(2), item14_loop_takes_rules(1), item14_meta_concept(1),
+  item16_scene_field(1), item16_things(1), item17_corpus_parthood(1), item17_echo(7),
+  item17_looks(3), item17_places(1), item17_reading_memory(1), item17_symbols(1),
+  item17_word_said_back(1), item18_expect(1), item18_finish(2), item18_perceptual_scalar(1),
+  item18_tree_first(1), item18_trust(9, 1 error), item20_round1(3), item55_mechanisms(2),
+  item6_2_thinking(4), learning_readiness(1), math_chain(1), math_chain_repair(1),
+  math_chain_section14(2), meronomy_ladder(1), negative_expectation(3),
+  no_graph_at_sentence_end(1), objective_ownership(1), occurrence_coordinates(1),
+  operators_final_b(1), operators_round2c(1), operators_round3a(1), operators_round4a0(1),
+  output_path_supervised(2), output_percept_pyramid(2), output_walk(1), part_store(1),
+  parts_of_speech(1), peer_pipeline(2), percept_transitivity(1), prepared_answer_boundary(4),
+  prior_stm_symbol_peer(5), reading_pretraining(2), reasoning_cde_model(1), recon_bench(2),
+  reference_description(2), replacement_kernel_contracts(5), runtime_split_ingestion(1),
+  sentence_compose(1), sentence_fullgraph_regions(1), stage_caches_retired(1),
+  stm_push_compile(4), taxonomy_boundary(1), taxonomy_entry(1), taxonomy_policy(1),
+  testpoint(1), thought_binding(6), thought_infer(4), thought_intuition(1),
+  thought_operation_catalog(2), thought_review(2), trial_policy_ownership(2),
+  truth_ideas_routing(2), unified_thought_controller(2), whole_paths(1), word_admission(1),
+  word_store(1). Since fixed on `main`: forgetting, thought_binding, one of
+  compiled_word_chunk's two, one of item14_text_and_intensity's.
+
 - **Open acceptance gate on `origin/codex/sequence-and-imagine-tests` (`24e9a8bb63`):**
   `test_ordinary_chooser_answers_held_out_parthood_through_act` (three `imagine` arms) and
   the untaught-model variant of `test_exchange_order_one_after_b_swaps_the_exit_from_a` remain
   blocked on ordinary-chooser `act` selection and Order-1 sequence training, so `main` keeps
   Phase 3's distributed Order-1 `sequence_exchange` test while keeping `24e9a8bb63` tracked here.
-
-- **Baseline of `9e3998e32c` (2026-12-08, local Mac, CPU, `make test`): 167 failed, 8 errors,
-  7968 passed, 354 skipped, 3 stopped on memory, of 8512.** This is `main` after the item 1.4
-  cleanup (`3fdd8670b1`) and the `bf16` scatter fix. The run before it (`1c9f4dffc9`,
-  ArborStudio) had 171 failed, 53 errors, 7687 passed.
-  - *How it was run.* This Mac (24 GiB, eight cores) admits two workers of 8 GiB, not six to
-    ten under 28 GiB. `make test` stopped after 5979 cases with `memory` (exit 137), so
-    `output/tests/latest.json` records that stopped run (133 failures to that point) and
-    `make push` cannot pass on it. The 2532 cases left were run by `test/test_report.py` with
-    the same limits in three more receipts, each case that reached 8 GiB set aside
-    (`output/tests/20261208-190114-5a729f`, `-200443-b48c8b`, `-200558-fe7b94`,
-    `-200922-2d1cb4`). No untracked `* 2.*` file is in this checkout; none was matched.
-  - *Stopped on memory (8 GiB, not marked `large_memory`), not run to an outcome:*
-    `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading`,
-`test_relation_closing.py::test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats[admitted]`,
-    `test_stage2c_attention.py::test_basic_model_xml_parameter_hierarchy_and_retired_scorer`.
-    Owner not placed.
-  - *Against the `1c9f4dffc9` table.* No longer failing: candidate_wholes_blocks(16),
-    expectation_defaults, forgetting, item135_look_history, item135_sentence_loop,
-    item135_symbol_access, item13_extend_prototype, output_percept_pyramid(2), parts_of_speech,
-    runtime_split_ingestion, sentence_fullgraph_regions, taxonomy_boundary, thought_binding(6),
-    and the export artefacts of that run (attention_host_work, doc_links, taught_cut_cache;
-    item17_layers still fails 2 here). Fewer: compiled_word_chunk 2 to 1, concept_output 4 to
-    3, item17_echo 7 to 5, item17_looks 3 to 2, item55_mechanisms 2 to 1, reading_pretraining 2
-    to 1 (its other case is the memory stop), recon_bench 2 to 1. More: item17_reading_memory 1
-    to 2, item17_symbols 1 to 9, item18_perceptual_scalar 1 to 2, no_graph_at_sentence_end 1 to
-    2, occurrence_coordinates 1 to 3, operators_round3a 1 to 3, word_admission 1 to 4. New
-    files: the 14 of the schema group below, and hash_order_producers, item12_optimization,
-    item14_attend_reads_the_stack, item14_tree_evaluation, item16_scene, item17_sparse_growth,
-    item18_lexical_form, item18_reduction, item20_round7_episodes, item25_completion,
-    live_concepts_from_percepts(2), review11_contracts, sparse_concept_e2e.
-  - *Remaining failures by owning item* (file, count in brackets). Where a cause was read
-    from the failure message it is named; the rest are placed by the file's subject and are
-    Claude's reading, not traced.
-    - **1.4, new since `89ab06fcb2` (23):** `XML schema validation failed` against
-      `data/model.xsd`, "Element 'S': This element is not expected. Expected is one of
-      ( PartSpace, Symbolic )" (22) and "Element 'C'" (1), in configurations the tests write
-      (`test_grounded_xor.grounded_model` and others): concept_memberships(2),
-      coordinate_registry(2), definition_integrity(2), field_binding(1), item20_round6_loop(1),
-      native_candidate_attention(2), native_perception(1), occurrence_coordinates(2),
-      operators_round3a(2), order0_attended_field(3), order0_percept_definitions(1),
-      primitive_properties(2), union_difference_ops(1), word_admission(1).
-    - **1.4 (39):** the answer path, the loop's operators and their catalogue:
-      concept_output(3), final_generation(1), free_reconstruction(1), game_corpus(1),
-      hash_order_producers(1), item14_attend_reads_the_stack(1), item14_loop_takes_rules(1),
-      item14_meta_concept(1), item14_tree_evaluation(1), item17_echo(5), item17_word_said_back(1),
-      item18_expect(1), item18_finish(2), item18_lexical_form(1), item55_mechanisms(1),
-      item6_2_thinking(1), math_chain(1), math_chain_section14(1), operators_round4a0(1),
-      output_path_supervised(2), output_walk(1), prepared_answer_boundary(4),
-      reading_pretraining(1), thought_operation_catalog(2), trial_policy_ownership(2),
-      whole_paths(1).
-    - **1.3, the memory stack (43):** the deferred spot-check list (branch
-      `claude/memory-spot-checks`, C2) and its neighbours: compiled_word_chunk(1),
-      episodic_concepts(1), event_storage(3), identification_evidence(1), item12_optimization(1),
-      item17_corpus_parthood(1), item18_trust(9), item20_round1(3), operators_round3a(1),
-      part_store(1), peer_pipeline(2), prior_stm_symbol_peer(5), reference_description(2),
-      stage_caches_retired(1), stm_push_compile(4), thought_infer(4), truth_ideas_routing(2),
-      word_store(1).
-      `item12_optimization` is
-      `test_step4_cross_brick_memory_carries_across_successive_bricks` (one situation
-      reference on Brick 2); it failed in the sweep and passed twice run alone on the same
-      source, so it is unstable, not constant.
-    - **1.3 (7):** item13_reciprocal_naming(2), operators_final_b(1), operators_round2c(1),
-      review11_contracts(1), taxonomy_entry(1), taxonomy_policy(1).
-    - **1.35 (14):** item16_scene_field(1), item16_things(1), item17_looks(2), item17_places(1),
-      item17_reading_memory(2), item18_perceptual_scalar(2), item18_reduction(1),
-      item18_tree_first(1), item20_round7_episodes(1), meronomy_ladder(1),
-      percept_transitivity(1).
-    - **1.2, the retired `isPart` (18):** "thought operation 'isPart' is not
-      registered by this grammar": item6_2_thinking(3), math_chain_repair(1),
-      math_chain_section14(1), negative_expectation(3), replacement_kernel_contracts(5),
-      thought_intuition(1), thought_review(2), unified_thought_controller(2).
-    - **1.2 (9):** chooser_architecture(2), learning_readiness(1), no_graph_at_sentence_end(2),
-      reasoning_cde_model(1), recon_bench(1), sentence_compose(1), sparse_concept_e2e(1).
-    - **Pre-existing (22):** item16_scene(1), item17_layers(2), item17_symbols(1),
-      item25_completion(1), live_concepts_from_percepts(2), objective_ownership(1),
-      occurrence_coordinates(1), testpoint(1), word_admission(3); and nine of one cause, a
-      `torch.utils.checkpoint` recomputation whose metadata differs under the compiler
-      ("saved metadata ... recomputed metadata", 8 of them errors at setup):
-      item17_sparse_growth(1), item17_symbols(8).
-  - *Unstable between runs on one source (seen while running C2):*
-    `test_item18_finish.py::test_equal_codes_are_said_by_their_given_object_references`
-    (failed about half of ten runs alone), the cross-brick case above.
-  - *This machine:* a stale Inductor precompiled header under the temporary folder fails
-    every `inductor` case run by plain `pytest`; the bounded runner turns precompiled headers
-    off and is not affected (`TORCHINDUCTOR_CPP_CACHE_PRECOMPILE_HEADERS=0`).
 
 - **`act`, `think`, `dequeue` rebuilt as ruled; what is left of the answer path (2026-12-08).**
   `act` and `think` use and remove the oldest entry, `dequeue` drops it. Left open:
