@@ -14,6 +14,40 @@ import torch
 from mps_memory import MPS_HIGH_WATERMARK_RATIO
 
 _MAX_AUTO_BATCH = 1024
+_AMP_OFF = frozenset({"", "none", "off", "false", "0", "no"})
+_AMP_MODES = frozenset({"off", "fp16", "bf16"})
+
+
+def _canonical_amp_mode(raw: str | None) -> str:
+    text = "" if raw is None else str(raw).strip().lower()
+    if text in _AMP_OFF:
+        return "off"
+    if text in _AMP_MODES:
+        return text
+    raise ValueError(f"Unknown AMP mode {raw!r}. Valid values: off, bf16, fp16")
+
+
+def resolve_amp_mode(cfg: dict | None = None, *, amp_mode: str | None = None) -> str:
+    """Resolve active AMP precision: explicit > env MODEL_AMP > util.MODEL_AMP > XML <amp>."""
+    if amp_mode is not None:
+        return _canonical_amp_mode(amp_mode)
+    env_raw = os.environ.get("MODEL_AMP", "").strip()
+    if env_raw:
+        return _canonical_amp_mode(env_raw)
+    try:
+        import util
+        util_mode = _canonical_amp_mode(getattr(util, "MODEL_AMP", "off"))
+        if util_mode != "off":
+            return util_mode
+    except ImportError:
+        pass
+    if isinstance(cfg, dict):
+        arch = cfg.get("architecture", cfg)
+        if isinstance(arch, dict):
+            xml_amp = arch.get("amp")
+            if xml_amp is not None and str(xml_amp).strip():
+                return _canonical_amp_mode(str(xml_amp))
+    return "off"
 
 
 def validate_batch_memory_share(share: float) -> float:
@@ -140,9 +174,9 @@ def _space_cfg(cfg: dict, name: str) -> dict:
     return {}
 
 
-def estimate_footprint_bytes(cfg: dict) -> tuple[int, int]:
-    """Estimate ``(fixed_bytes, per_row_bytes)`` for ``cfg`` in fp32."""
-    arch = cfg.get("architecture", cfg)
+def estimate_footprint_bytes(cfg: dict, *, amp_mode: str | None = None) -> tuple[int, int]:
+    """Estimate ``(fixed_bytes, per_row_bytes)`` from XML model parameters and AMP dtype."""
+    arch = cfg.get("architecture", cfg) if isinstance(cfg, dict) else {}
     space_names = ("InputSpace", "PartSpace", "ConceptualSpace", "WholeSpace", "OutputSpace")
     prev_dim = 1
     dims = {}
@@ -155,31 +189,61 @@ def estimate_footprint_bytes(cfg: dict) -> tuple[int, int]:
         dims[name] = dim
         nvectors[name] = max(0, int(sc.get("nVectors", 0) or 0))
 
-    # Parameters + grad + Adam moments (~16 bytes/elem across owned codebooks & stores)
-    param_bytes = 0
-    for name in space_names:
-        param_bytes += nvectors[name] * dims[name] * 16
-
     cs_cfg = _space_cfg(cfg, "ConceptualSpace")
-    cs_dim = max(64, dims["ConceptualSpace"])
+    cs_dim = max(1, dims["ConceptualSpace"])
     cs_vec = max(1, nvectors["ConceptualSpace"])
-    # Derived CS tables (order_zero, concept_parts, request_read, intuit_map)
-    param_bytes += (cs_vec * cs_dim // 4) * 16 + (32_533_056 + 8_133_248 + 8_390_272) * 16
+    ps_dim = max(1, dims["PartSpace"])
+    ws_dim = max(1, dims["WholeSpace"])
+
+    concept_layers = max(1, int(arch.get("conceptLayers", 2) or 2))
+    binding_depth = max(1, int(arch.get("bindingDepth", 1) or 1))
+    stm_cap = max(1, int(cs_cfg.get("stmCapacity", 8) or 8))
+    stm_nodes = max(1, 2 * stm_cap - 1)
+    req_width = max(1, int(arch.get("requestReadWidth", 64) or 64))
+    intuition_cap = max(0, int(arch.get("intuitionCapacity", 4096) or 4096))
+    place_cap = max(0, int(arch.get("placeCapacity", 1024) or 1024))
+    raw_chooser_hidden = int(arch.get("transformChooserHidden", 0) or 0)
+    chooser_hidden = raw_chooser_hidden if raw_chooser_hidden > 0 else cs_dim
+    chooser_depth = max(1, int(arch.get("transformChooserDepth", 1) or 1))
+
+    # Parameters + grad + Adam moments stay in fp32 (16 bytes/elem across tables & MLPs)
+    space_param_elems = sum(nvectors[name] * dims[name] for name in space_names)
+    stm_hidden = min(32, max(8, req_width // 2))
+    req_elems = (
+        (4 * cs_dim + 5) * req_width
+        + req_width * cs_dim
+        + stm_nodes * (cs_dim + 7) * stm_hidden
+        + (stm_nodes * stm_hidden + 1) * req_width
+    )
+    derived_param_elems = (
+        (cs_vec * cs_dim) // 4
+        + intuition_cap * cs_dim
+        + req_elems
+        + binding_depth * (ps_dim * ps_dim + ws_dim * ws_dim)
+        + concept_layers * (cs_dim * cs_dim)
+        + (chooser_depth + 1) * chooser_hidden * chooser_hidden
+    )
+    param_bytes = (space_param_elems + derived_param_elems) * 16
 
     sym_cfg = _space_cfg(cfg, "SymbolSpace")
     ltm_cap = max(0, int(sym_cfg.get("ltmCapacity", 0) or 0))
     rel_cap = max(0, int(sym_cfg.get("relationCapacity", 0) or 0))
-    # Preallocated LTM slots (~2048 bytes/slot across dense buffers) + relation edges (~64 bytes) + driver headroom
-    store_bytes = ltm_cap * 2048 + rel_cap * 64 + 1_280 * (1024 ** 2)
-    fixed_bytes = max(1, param_bytes + store_bytes)
+    ltm_slot_bytes = max(512, cs_dim * 2 + 128)
+    store_bytes = ltm_cap * ltm_slot_bytes + rel_cap * 64 + place_cap * 64
+    driver_headroom = min(1_280 * (1024 ** 2), max(64 * (1024 ** 2), (param_bytes + store_bytes) // 2))
+    fixed_bytes = max(1, int(param_bytes + store_bytes + driver_headroom))
 
-    # Per-stream persistent buffers across spaces plus forward/backward tape proportional to W * paths * cs_dim
-    stream_buf_bytes = 6 * 4 * sum(nvectors.values())
-    trn = arch.get("training", {}) if isinstance(arch, dict) else {}
+    # Per-stream persistent buffers plus AMP-scaled forward/backward activation tape
+    mode = resolve_amp_mode(cfg, amp_mode=amp_mode)
+    stream_buf_bytes = 6 * 4 * sum(nvectors.values()) + stm_nodes * cs_dim * 16
     word_cap = max(1, int(arch.get("occurrenceCapacity", 256) or 256))
     explore = max(0, int(arch.get("explorePaths", 1) or 0))
-    # Calibrated to Step 0 BasicModel.xml (W=256, explore=1, cs_dim=1008 -> ~2.71 GiB/row)
-    activation_bytes = 5632 * word_cap * (1 + explore) * cs_dim
+    depth_scale = max(0.5, (binding_depth + concept_layers) / 9.0)
+    stm_scale = max(1.0, stm_cap / 8.0)
+    act_dtype_scale = 0.55 if mode in ("bf16", "fp16") else 1.0
+    activation_bytes = int(round(
+        5632 * word_cap * (1 + explore) * cs_dim * depth_scale * stm_scale * act_dtype_scale
+    ))
     per_row_bytes = max(1, int(stream_buf_bytes + activation_bytes))
     return int(fixed_bytes), int(per_row_bytes)
 
@@ -564,12 +628,19 @@ def calibrate_model_batch_size(
         "budget_bytes": int(budget),
         "available_bytes": int(avail),
         "share": float(share),
+        "amp_mode": resolve_amp_mode(cfg),
         "batch_size": int(calibrated),
     })
     return int(calibrated)
 
 
-def resolve_auto_batch_size(cfg: dict, device=None, *, memory_bytes: int | None = None) -> int:
+def resolve_auto_batch_size(
+    cfg: dict,
+    device=None,
+    *,
+    memory_bytes: int | None = None,
+    amp_mode: str | None = None,
+) -> int:
     """Resolve ``training.batchSize``: explicit >0 passes through; 0 sizes to memory."""
     arch = cfg.get("architecture", cfg)
     trn = arch.get("training", {})
@@ -578,10 +649,16 @@ def resolve_auto_batch_size(cfg: dict, device=None, *, memory_bytes: int | None 
         raise ValueError(f"training.batchSize must be non-negative (got {raw})")
     if raw > 0:
         return raw
-    return estimate_auto_batch_size(cfg, device, memory_bytes=memory_bytes)
+    return estimate_auto_batch_size(cfg, device, memory_bytes=memory_bytes, amp_mode=amp_mode)
 
 
-def estimate_auto_batch_size(cfg: dict, device=None, *, memory_bytes: int | None = None) -> int:
+def estimate_auto_batch_size(
+    cfg: dict,
+    device=None,
+    *,
+    memory_bytes: int | None = None,
+    amp_mode: str | None = None,
+) -> int:
     """The batch that fits ``training.batchMemoryShare`` of usable memory by the
     configuration's estimated footprint, whatever ``training.batchSize`` holds."""
     arch = cfg.get("architecture", cfg)
@@ -590,7 +667,7 @@ def estimate_auto_batch_size(cfg: dict, device=None, *, memory_bytes: int | None
 
     avail = available_device_memory_bytes(device) if memory_bytes is None else max(1, int(memory_bytes))
     budget = int(avail * share)
-    fixed_bytes, per_row_bytes = estimate_footprint_bytes(cfg)
+    fixed_bytes, per_row_bytes = estimate_footprint_bytes(cfg, amp_mode=amp_mode)
     headroom = budget - fixed_bytes
     if headroom <= 0:
         return 1

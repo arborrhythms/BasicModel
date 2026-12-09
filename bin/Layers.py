@@ -9369,7 +9369,7 @@ def owner_hook(function, owner):
 
 def _zero_frozen_rows(sigma, grad):
     """No gradient on the entries of a Sigma's frozen rows."""
-    if not sigma.frozen_rows:
+    if grad is None or not sigma.frozen_rows:
         return grad
     frozen = torch.tensor(sorted(sigma.frozen_rows), dtype=torch.long, device=sigma.entry_row.device)
     held = torch.isin(sigma.entry_row, frozen).to(grad.device)

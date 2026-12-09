@@ -392,8 +392,10 @@ class OccurrenceCredit:
             if (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
                     and not torch.compiler.is_compiling()):
                 from torch.utils.checkpoint import checkpoint
+                owner = self.owner
+                bank_rows = self.bank.rows
                 selected = checkpoint(
-                    lambda f: reverse(self.owner, f, self.bank.rows),
+                    lambda f: reverse(owner, f, bank_rows),
                     focused,
                     use_reentrant=False,
                 )

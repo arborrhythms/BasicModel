@@ -1850,21 +1850,35 @@ class Attends:
             from torch.utils.checkpoint import checkpoint
             from Understanding import ConceptualField
             _meta = []
+            captured = [False]
+            field_caps = self._native_field_caps
+            known = state.known
 
             def _narrow_ckpt(req, cur, own_in, *opt_prev):
-                kw = {'field_caps': self._native_field_caps}
+                kw = {'field_caps': field_caps}
                 if opt_prev:
                     kw['previous'] = opt_prev[0]
                 lf, ext, wds, lkd, lt, perc, inv = narrow_field(
-                    model, bank, req, own_in, concepts, state.known, unread, cur, **kw)
+                    model, bank, req, own_in, concepts, known, unread, cur, **kw)
                 has_wires = lf.wires is not None
-                if not _meta:
-                    _meta.append((lf.concept_ids, lf.where, lf.when, lf.percepts, ext, perc, inv, has_wires, lf.wires))
+                if not captured[0]:
+                    captured[0] = True
+                    _meta.append((
+                        lf.concept_ids.detach() if torch.is_tensor(lf.concept_ids) else lf.concept_ids,
+                        lf.where.detach() if torch.is_tensor(lf.where) else lf.where,
+                        lf.when.detach() if torch.is_tensor(lf.when) else lf.when,
+                        lf.percepts.detach() if torch.is_tensor(lf.percepts) else lf.percepts,
+                        ext.detach() if torch.is_tensor(ext) else ext,
+                        perc,
+                        inv.detach() if torch.is_tensor(inv) else inv,
+                        has_wires,
+                        None if lf.wires is None else lf.wires.detach(),
+                    ))
                 return (lf.evidence, wds, lkd, lt, lf.wires) if has_wires else (lf.evidence, wds, lkd, lt)
 
             ckpt_args = (request, current, own, previous) if previous is not None else (request, current, own)
             out_t = checkpoint(_narrow_ckpt, *ckpt_args, use_reentrant=False, preserve_rng_state=False)
-            cids, fwhere, fwhen, fpercepts, extent, perceived, inventory_rows, has_wires, cached_wires = _meta[0]
+            cids, fwhere, fwhen, fpercepts, extent, perceived, inventory_rows, has_wires, cached_wires = _meta.pop()
             evidence, words, looked, lit = out_t[:4]
             wires = out_t[4] if has_wires else cached_wires
             look_field = ConceptualField(cids, evidence, fwhere, fwhen, fpercepts, wires)

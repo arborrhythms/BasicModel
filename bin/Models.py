@@ -22875,7 +22875,8 @@ class BasicModel(BaseModel):
                     self._wordline_states = tuple(
                         dict(state=float(_ordinates[_w_idx]),
                              cost=float(cost_parts[_w_idx].mean().item()),
-                             stm_state=_stamped_states[_w_idx][0])
+                             stm_state=tuple(t.detach() if torch.is_tensor(t) else t
+                                             for t in _stamped_states[_w_idx][0]))
                         for _w_idx in range(len(complete_paths)))
                 chosen = select_paths(_stamped_states, selected)
                 reconstruction = select_paths([path.reconstruction for path in complete_paths], selected)
@@ -23055,11 +23056,21 @@ class BasicModel(BaseModel):
                     else:
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
+                        for look in dict.fromkeys(look_trials):
+                            if look is not None and look.look_credit is not None:
+                                look.look_credit.terms.clear()
                     self._single_sentence_objectives = None
                     # The next sentence sees state, never a previous step's graph.
                     self._percept_arrival_loss = self._percept_arrival_loss.detach()
                     self._last_sentence_understanding = self._last_sentence_understanding.detached()
                     self._sentence_understandings[sid] = self._last_sentence_understanding
+                    for _att_name in ('_attention_words', '_attention_greedy'):
+                        _att_val = getattr(self, _att_name, None)
+                        if _att_val is not None and isinstance(_att_val, tuple) and hasattr(_att_val, '_fields'):
+                            setattr(self, _att_name, type(_att_val)(*(
+                                t.detach() if torch.is_tensor(t) else t for t in _att_val
+                            )))
+                    self._sentence_operators = None
                     if self.training:
                         for _store_name in ('_sentence_understandings', '_sentence_open_fields',
                                             '_sentence_done_fields', '_sentence_look_fields'):
@@ -23071,6 +23082,10 @@ class BasicModel(BaseModel):
                 self._sentence_close_errors = previous_close_errors
                 if single:
                     batch_errors.merge(close_errors, detach=True, trained=False)
+                if not torch.compiler.is_compiling():
+                    for look in dict.fromkeys(look_trials):
+                        if look is not None and look.look_credit is not None:
+                            look.look_credit.terms.clear()
                 self.inputSpace._ar_grammar_leaf_mask = kept_leaf_mask
                 self._sentence_read_order = self._sentence_fragment_leaves = None
             from SentenceTraining import finish_sentence

@@ -11,8 +11,14 @@ from torch import nn
 from torch.nn import functional as F
 
 
-# At the BasicModel width this bounds a converted codebook tile to ~2 MiB.
+# At the BasicModel width this bounds a converted codebook tile to ~2 MiB
+# on small tables while capping larger banks at 8M elements (~16 MiB).
 _PROJECTION_TILE_ELEMENTS = 1 << 20
+
+
+def _tile_rows(weights):
+    target_elems = max(_PROJECTION_TILE_ELEMENTS, min(weights.numel() // 8, 8 << 20))
+    return max(1, target_elems // max(1, weights.shape[1]))
 
 
 class _TiledCentroid(torch.autograd.Function):
@@ -22,7 +28,7 @@ class _TiledCentroid(torch.autograd.Function):
     def forward(ctx, evidence, weights):
         ctx.save_for_backward(weights)
         ctx.input_dtype = evidence.dtype
-        tile = max(1, _PROJECTION_TILE_ELEMENTS // weights.shape[1])
+        tile = _tile_rows(weights)
         scaled = evidence.to(torch.bfloat16)
         total = evidence.new_zeros((evidence.shape[0], weights.shape[1]), dtype=torch.float32)
         for start in range(0, weights.shape[0], tile):
@@ -34,18 +40,79 @@ class _TiledCentroid(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad):
         weights, = ctx.saved_tensors
-        tile = max(1, _PROJECTION_TILE_ELEMENTS // weights.shape[1])
+        tile = _tile_rows(weights)
         pieces = [grad @ rows.to(torch.bfloat16).T for rows in weights.split(tile)]
         return torch.cat(pieces, dim=1).to(ctx.input_dtype), None
 
 
+def _is_bf16_compute(tensor):
+    device = tensor.device.type
+    return (torch.get_autocast_dtype(device) == torch.bfloat16
+            if torch.is_autocast_enabled(device) else tensor.dtype == torch.bfloat16)
+
+
 def _centroid(evidence, weights):
-    device = evidence.device.type
-    bf16 = (torch.get_autocast_dtype(device) == torch.bfloat16
-            if torch.is_autocast_enabled(device) else evidence.dtype == torch.bfloat16)
-    if bf16 and weights.numel() > _PROJECTION_TILE_ELEMENTS:
+    if _is_bf16_compute(evidence) and weights.numel() > _PROJECTION_TILE_ELEMENTS:
         return _TiledCentroid.apply(evidence, weights)
     return torch.matmul(evidence, weights.to(evidence.dtype))
+
+
+def _tiled_normalized_linear_fwd(q, weights, inv_norm):
+    tile = _tile_rows(weights)
+    target_dtype = torch.bfloat16 if _is_bf16_compute(q) else q.dtype
+    q_in = q if q.dtype == target_dtype else q.to(target_dtype)
+    inv_in = inv_norm if inv_norm.device == q.device else inv_norm.to(device=q.device)
+    pieces = []
+    for start in range(0, weights.shape[0], tile):
+        end = min(start + tile, weights.shape[0])
+        bank = weights[start:end]
+        if bank.device != q.device or bank.dtype != target_dtype:
+            bank = bank.to(device=q.device, dtype=target_dtype)
+        pieces.append(F.linear(q_in, bank) * inv_in[None, start:end])
+        del bank
+    return torch.cat(pieces, dim=-1)
+
+
+def _tiled_normalized_linear_bwd(grad_out, weights, inv_norm, target_dtype):
+    tile = _tile_rows(weights)
+    g_in = grad_out if grad_out.dtype == target_dtype else grad_out.to(target_dtype)
+    inv_in = (inv_norm if (inv_norm.device == grad_out.device and inv_norm.dtype == target_dtype)
+              else inv_norm.to(device=grad_out.device, dtype=target_dtype))
+    scaled = g_in * inv_in[None, :]
+    total = grad_out.new_zeros((grad_out.shape[0], weights.shape[1]), dtype=torch.float32)
+    for start in range(0, weights.shape[0], tile):
+        end = min(start + tile, weights.shape[0])
+        bank = weights[start:end]
+        if bank.device != grad_out.device or bank.dtype != target_dtype:
+            bank = bank.to(device=grad_out.device, dtype=target_dtype)
+        total = total + torch.matmul(scaled[:, start:end], bank).float()
+        del bank
+    return total
+
+
+class _TiledNormalizedLinear(torch.autograd.Function):
+    """Normalized codebook linear projection over native rows without a full bf16 copy."""
+
+    @staticmethod
+    def forward(ctx, q, weights, inv_norm):
+        ctx.save_for_backward(weights, inv_norm)
+        ctx.input_dtype = q.dtype
+        return _tiled_normalized_linear_fwd(q.to(torch.bfloat16), weights, inv_norm)
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        if not ctx.needs_input_grad[0]:
+            return None, None, None
+        weights, inv_norm = ctx.saved_tensors
+        total = _tiled_normalized_linear_bwd(grad_out, weights, inv_norm, torch.bfloat16)
+        return total.to(ctx.input_dtype), None, None
+
+
+def _normalized_linear(q, weights, inv_norm):
+    if _is_bf16_compute(q) and weights.numel() > _PROJECTION_TILE_ELEMENTS:
+        return _TiledNormalizedLinear.apply(q, weights, inv_norm)
+    w = weights if (weights.device == q.device and weights.dtype == q.dtype) else weights.to(device=q.device, dtype=q.dtype)
+    return F.linear(q, w) * inv_norm[None, :]
 
 
 class _CodebookNormalizedLinear(torch.autograd.Function):
@@ -55,8 +122,12 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
     def forward(ctx, q, codebook, rows, inv_norm):
         ctx.codebook = codebook
         ctx.rows = rows
+        ctx.input_dtype = q.dtype
+        ctx.compute_dtype = torch.bfloat16 if _is_bf16_compute(q) else q.dtype
         ctx.save_for_backward(inv_norm)
         W = codebook.W[:rows].detach()
+        if (W.device != q.device or W.dtype != ctx.compute_dtype) and W.numel() > _PROJECTION_TILE_ELEMENTS:
+            return _tiled_normalized_linear_fwd(q, W, inv_norm)
         if W.device != q.device or W.dtype != q.dtype:
             W = W.to(device=q.device, dtype=q.dtype)
         return F.linear(q, W) * inv_norm[None, :]
@@ -67,6 +138,9 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
             return None, None, None, None
         (inv_norm,) = ctx.saved_tensors
         W = ctx.codebook.W[:ctx.rows].detach()
+        if (W.device != grad_out.device or W.dtype != ctx.compute_dtype) and W.numel() > _PROJECTION_TILE_ELEMENTS:
+            grad_q = _tiled_normalized_linear_bwd(grad_out, W, inv_norm, ctx.compute_dtype).to(ctx.input_dtype)
+            return grad_q, None, None, None
         if W.device != grad_out.device or W.dtype != grad_out.dtype:
             W = W.to(device=grad_out.device, dtype=grad_out.dtype)
         grad_q = torch.matmul(grad_out * inv_norm[None, :], W)
@@ -144,7 +218,11 @@ class RequestRead(nn.Module):
         raw_W = cb.W[:self.rows].detach()
         # Keep large banks native. The mixed-precision centroid casts only the
         # active tile, and the request projection owns its own operand dtype.
-        bank_dtype = (raw_W.dtype if dtype == torch.bfloat16
+        dev_type = device.type if hasattr(device, 'type') else str(device).split(':', 1)[0]
+        bf16 = (dtype == torch.bfloat16) or (
+            torch.is_autocast_enabled(dev_type)
+            and torch.get_autocast_dtype(dev_type) == torch.bfloat16)
+        bank_dtype = (raw_W.dtype if bf16
                       and raw_W.numel() > _PROJECTION_TILE_ELEMENTS else dtype)
         if torch.compiler.is_compiling():
             W = raw_W.to(device=device, dtype=bank_dtype)
@@ -259,7 +337,7 @@ class RequestRead(nn.Module):
                 cb = self._codebook_ref()
                 logits = _CodebookNormalizedLinear.apply(q, cb, self.rows, inv_norm) + self.ask_bias
             else:
-                logits = F.linear(q, W.to(q.dtype)) * inv_norm[None, :] + self.ask_bias
+                logits = _normalized_linear(q, W, inv_norm) + self.ask_bias
             asked = torch.sigmoid(logits).transpose(0, 1)
         else:
             asked = torch.sigmoid(self.ask(h)).transpose(0, 1)

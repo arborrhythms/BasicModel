@@ -107,8 +107,8 @@ def backward(model, costs, optimizer, strength, *, scale=1.):
     def gradients(value, retain):
         return ((None,) * len(parameters) if value is None else
                 torch.autograd.grad(value, parameters, retain_graph=retain, allow_unused=True))
-    r_gradients = gradients(objectives['R'], objectives['A'] is not None)
-    a_gradients = gradients(objectives['A'], False)
+    a_gradients = gradients(objectives['A'], objectives['R'] is not None)
+    r_gradients = gradients(objectives['R'], False)
     metadata = units(model)
     receipt = model.__dict__.setdefault('_projection_epoch', {})
     writers = model.__dict__.setdefault('_projection_writers', {})
