@@ -176,6 +176,12 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     - Grammars written inside model XML (`data/model.xml`, `data/XOR_grammar.xml`, `MM_*.xml`)
       still write `.forward`; the old form is still accepted for them. To convert, then
       delete that branch of `configure()`.
+  - *Unstable, `test_item14_text_and_intensity.py` (2026-12-08).* Three runs of the file on
+    one tree gave: `test_a_text_model_answers_an_intensity` failed, both failed, only
+    `test_output_intensity` failed. The first fails with `AssertionError: act` at
+    `test/test_item14_tree_operators.py:46` (the supplied `act` was not offered, so the tree
+    had no entry at that round); the second with intensity 0.0. It also failed once at
+    `76884b7abd`, before the split and model-XML commits. Not traced.
   - *What `.reverse()` alone can split (2026-12-08).* Built as Alec asked; it works for
     `surface`, `implies`, `ask`, `not`, `lift`, `lower_unary` and for no other generate rule.
     `part(A, B)` returns `B`, `whole(A, B)` returns `A`, and `intersection`, `union` and the
