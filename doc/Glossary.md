@@ -304,7 +304,7 @@ one structure, read by `Taxonomy.capture_taxonomy`.
 
 ## The grammars
 
-**Application and cognitive round.** In STM execution, `apply` presents one reference to the current operation. The operation can hold that reference for its next operand. `cognize` advances the recurrent CS and SS state by one mental step. A pair of operand presentations can share a step. The [model loop](ModelLoop.md#preorder-execution-contract) specifies where the pump occurs.
+**Application and cognitive round.** In STM execution, `apply` presents one reference to the current operation. The operation can hold that reference for its next operand. `cognize` advances the recurrent CS and SS state by one mental step. A pair of operand presentations can share a step. The [model loop](ModelLoop.md#expected-stm-traversal-for-comprehension) specifies where the pump occurs.
 
 **Grammar.** A set of operators, each taking meanings and giving a meaning,
 with a chooser that picks the next operator. The model has three, and all

@@ -1,89 +1,152 @@
 # The Model Loop
 
-The model runs in a loop after an input is presented. The model first attends to the input with open attention, then chooses to attend, remember, think, and act until it closes the round.
+The model runs in a loop after an input is presented. It first attends to the input with open attention, then chooses one operation a round — to attend, remember, compose, think or act — until it closes the sentence. A second, separate loop of thoughts runs on the closed sentence.
+
+This page states what each operator does as the code does it at `b54af185ff` ([complete.grammar](../data/complete.grammar), [SentenceAttends.py](../bin/SentenceAttends.py), [Language.py](../bin/Language.py), [Memory.py](../bin/Memory.py), [Queries.py](../bin/Queries.py), [ThoughtFaces.py](../bin/ThoughtFaces.py)). Where the code and the grammar file disagree, the code is described and the difference is listed [at the end](#review-where-the-code-and-the-grammar-disagree). Terms are in the [Glossary](Glossary.md).
+
+Evidence is a pair of lanes, written (for, against). STM is one tree per row: a *vine* of entries, oldest first, each entry the root of a subtree. The *root* is the oldest entry; the *end* is the newest.
 
 ## One Open Attention Round
-The model takes one broad reading of the available input before choosing a focus. The result is a cognitive state, a field of percepts, concepts, and symbols, with evidence for and against each one.
 
-- **Bottom-up Cognition**
-The model represents the input to the concepts and symbols they support. It carries location forward so that similar content at two places can still be examined separately.
-  - **Perceptual Space**
-The model registers what occurred and where and when it occurred. In text, the ending of *cats* supplies an observable difference from *cat*, even though the words share most of their parts.
-  - **Conceptual Space**
-Percepts activate candidate concepts with independent amounts of evidence for and against each one. At the *cats* occurrence, both *cat* and *cats* can have positive evidence, and either can also have negative evidence.
-  - **Symbolic Space**
-Learned signs and their ties to concepts make possible symbolic readings available. A word occurrence can therefore participate in grammar while retaining the location and form by which it was recognized.
-- **Present-evidence reconstruction**
-The opening `attend()` reads the available percepts at the requested `.where` and `.when`. Propagate both evidence lanes through the learned weights using only the current observation (`z⁰`). For reconstruction, `reverse()` projects the concepts supported by this look back onto its percepts. When reconstructing missing content, withhold that content from the forward pass and use it only to score the reconstruction.
-- **Unit-delay constraint**
-The unit-delay state (`z⁻¹`) has zero influence on this pass, including percept selection, gain, and conceptual or symbolic priming. With the current input, request, and weights fixed, changing only the delay must leave the selected percepts, both evidence lanes, and the reconstruction unchanged. Differences between current readings may guide a subsequent focussed look.
-The [opening priming test](../test/test_open_attend.py) varies both lanes on a learned delayed edge while holding the present evidence fixed. It checks the conceptual spread in both its direct and prepared forms. The sentence regression in the same file fixes the bank and checks the entire opening through decoded percepts. The [numeric regression](../test/test_item14_unit_delay.py) makes the same comparison for intensity input.
+The model takes one broad reading of the input before choosing a focus. It is no round: no chooser is consulted, no unit is taken, nothing reaches STM.
+
+- **Bottom-up cognition.** Percepts (what, where, when) light candidate concepts on both lanes, and the concepts light the symbols that hold them. Location is carried, so like content at two places stays apart.
+- **Present evidence only.** The open look uses the current observation alone. The unit-delay state has no influence on it. [Opening tests](../test/test_open_attend.py) · [numeric regression](../test/test_item14_unit_delay.py)
+- **What it leaves.** The opening field (the row's conceptual field at round 0) and an attended buffer holding the strongest basic percepts with no unit to enqueue. The percepts the last sentence's entries kept are forgotten.
 
 ## Multiple Focussed Attention Rounds
 
-On each round the model chooses an operation according to the current field, the request, and what it holds in short-term memory (STM).
-A look can narrow the evidence, a thought can change what is available for the next round, and an action can contribute to the requested output.
-#### Expected STM traversal for comprehension
+On each round one chooser scores every operator on one menu, reading the current field, the STM tree, the round's attention encoding (computed once and shared with the look), and the last delimiter's context. Each row takes exactly one operator, and every choice costs one round whether or not it does anything.
 
-The loop presents a rooted STM point with `think()` and advances the conceptual field with `cognize()`. The following preorder examples describe the item 1.3 design. Commit `0587300e6` removed `SymbolField.focus_process` and process gating. In the current complete grammar, `SymbolField.anticipate` runs a plain MLP over the bank keys, per-order STM context and source lanes. Its [utterance test](../test/test_item13_pending_utterance.py) checks that the predictor runs and produces finite outputs.
+**The menu, in order:** `attend`, `done`, the fragment reads, the compose rules (binary, then unary), `enqueue`, the tree operators (`next`, `act`, `dequeue`, `imagine`, `think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`), and the reverse rules where `roundReverseRules` is set (off by default).
 
-Visit the operator tree in preorder (root, left subtree, right subtree). For a predictor application, `think()` presents the oldest STM entry at its conceptual order via internal `apply()` and removes that entry from STM; `cognize()` then advances the conceptual field using the presented activity. In the item 1.3 design, the recurrent state and STM links resume a pending operator across rounds. Run the final word’s cognitive round before reading the result.
+**Within a round, by stage** (a row passes through one): enqueue; look; `act`, `imagine`, the field operators, then removal of the root for `act`/`think`/`dequeue`, then `next`; a reverse rule; a compose rule. Then the next round's choice.
 
-On the live symbol field, `everything()` makes every candidate eligible for a noun application. Eligibility alone supplies no observed evidence. `nothing()` closes every candidate and silences the predictor. `from_percepts()` gives each observed symbol eligibility equal to the stronger of its two evidence lanes while retaining both lanes. Clearing STM releases the pending cue and operand. The learned predictor weights persist across that clear. [Supplied-tree and utterance tests](../test/test_item13_pending_utterance.py) · [Field opening tests](../test/test_item13_stm_prediction.py)
+**Legality.** Under learned legality (the default) any running operator may be chosen in an open row. One whose precondition fails does nothing, still costs the round, and is charged (`operator.illegal`). Under hard legality such choices are masked, and a row whose choice does nothing closes.
 
-For *brighten(lamp)*, start with every predictor node eligible. The *brighten* round sets the illumination carried into the *lamp* round. Only lit predictor nodes participate in transforming the selected lamp at T0 into its expected state at T1. With no nodes lit, the verb contributes no change. With every node forced lit for both verbs, the illumination carries no distinction between *brighten* and *dim*.
+**Which operators run.** `rulesAvailable` names them. `*` names the rules, `attend`, `enqueue` and `done`; the tree operators must be named or opened by age (`enqueue`, `act` at 1.0; the rest at 2.75). The default is `* -done`: a row may take `done` only when no word is left. `close` is accepted as another name for `done`.
 
-For a basic-level noun presented in preorder, the predictor can run the noun round with only the process units retained from the verb. The traversal supplies the current noun and its evidence. A named token can supply its own identity, and an exact symbol-bank point can be recognized by content alone. In the lamp test, changing the presented noun redirects the forecast while the retained units stay fixed. The ordinary parser still uses STM links to locate operands as it builds the tree. A reduced expression such as a union has a field of participants and requires its own test. [Preorder noun and transitive forecast tests](../test/test_item13_pending_utterance.py)
+**How a row ends.** By `done`, by having no legal choice, or by the round limit. A rule taken with no word left is a closing round; `syntacticOrder` caps their count. At the close the tree is evaluated and the end of the vine becomes the tree's one node. With `act` running, the output is only what `act` painted; otherwise it is every percept STM still holds.
 
-A binary field operation such as `union` takes two `apply` calls within the same mental time step. The first holds the operand by reference. The second combines both operands on their for and against lanes. Neither application calls `cognize()`. Their result is available to the enclosing operation. The same timing applies to binary field intersection. Finish an in-place binary reduction before admitting a verb that depends on its result into the active STM tree. The completed M0 or its reference becomes the operand. The verb can then keep its pending M1 and its selected process units across the noun’s cognitive round. Independent branches retain their grammatical scope.
+**Costs.** There is no charge per round. A row is charged for illegal choices, for the length of what `act` painted, for taking nothing but `done`, and for memory load from arrivals and rule applications.
 
-Each completed `cognize()` advances mental time once. It pumps CS and SS using the input already delivered by `attend()`. PS handles input and subsequent requests for another look. The bottom-up pass reads the held activity across orders. Its top-down pass projects the resulting state back to the basic level, where the prediction is available for the next thought. The two passes share one round boundary. A predicted bright lamp can therefore be present in thought before any percept confirms it. Every graph pump supplies its own unit delay.
+### Chart
 
-The checkpoint currently keeps both concept lanes before applying the symbols’ Π. This preserves the operands needed by delayed concept edges. For example, if two symbols each multiply the same two concept seats, exchanging those seats leaves both symbol readings identical. The observed symbol products alone cannot recover the entering concept lanes in that case. The [covered-symbol regressions](../test/test_item13_opening_transitions.py) exercise both a principal-only table and this loss of information.
+Where each operator reads and writes. *Buffer* is the attended buffer (one look's percepts and, where it took one, a unit). *Field* is the row's conceptual field. *Motor* is the painted output.
 
-A modifier applied to a process returns the selected predictor units. STM can mark the completed modifier–verb phrase as pending again. Its operand round then uses those units to transform the noun. The initial process field has every unit eligible. The spatial noun and temporal process have different roles even when the same application rule visits both. [Nested application test](../test/test_item13_stm_prediction.py)
+| Operator | Reads | Writes | STM root |
+| --- | --- | --- | --- |
+| attend | input, field, STM, last place | buffer, field, look history | stays |
+| enqueue | buffer's unit | new leaf at the end of the vine | stays |
+| conceptualize | buffer | field (order zero; higher orders cleared) | stays |
+| visualize | field | buffer | stays |
+| imagine | root and its subtree | buffer | stays |
+| think | root | field (added) | removed |
+| cognize | buffer, field, previous field | field | stays |
+| parts, wholes | field | field | stays |
+| next | vine | vine (root moves to the end) | rotated |
+| dequeue | — | vine | removed |
+| act | root and its subtree | motor | removed |
+| a unary rule | end of the vine | a node over it | stays |
+| a binary rule | the last two entries | one node over both | stays |
+| done | — | closes the row | stays |
 
-A verb reads the two evidence lanes at each seat of its operand. For example, in `VP(not(union(A,B)))` the union completes before the lane exchange. In `VP(union(not(A),B))` only A's lanes are exchanged. The same subtree read handles `non` and explicit `measure` before the noun enters the selected predictor. [Scoped operand test](../test/test_item13_stm_prediction.py)
+### Expected STM traversal for comprehension
 
-An M0 can hold a point read from the resulting activity without a named symbol. Selecting a point and measuring a two-lane truth are distinct reads. A point alone cannot in general reconstruct all its witnesses. Erasmus can postpone measurement until the whole scoped expression has contributed its evidence. Reading the result of an action also requires the corresponding effect to have run.
+Words arrive by `attend` then `enqueue`, and rules compose them at the end of the vine, so the newest material is reduced first. What leaves STM leaves from the root, oldest first: `think` presents it to the field, `act` speaks it, `dequeue` drops it, and `next` passes over it. A verb's operator subtree is marked `pending`; its next completed sibling is its operand. A binary field operation (`union`, `intersection`) completes within one mental step; each `cognize` advances mental time once.
 
-### Run-loop operator chart
+## Category 1: operations on the tree
 
-An **intension** is a vector whose coordinates place an idea in conceptual space. Applying a symbol presents its vector as an **idea (M0)**. A composed idea can also occupy an M0 before it has a name. An **extension** is a field indexed by the identities of graph nodes, with evidence for and against at each node. A coordinate of the idea and a node illuminated by the idea are two distinct senses of *part*.
+These are the grammar's `<rule>`s. They take entries of the STM vine and leave a node.
 
-An **intensional function** takes ideas as operands. Π and Σ can use learned graph connections to process an idea. An **extensional function** takes existing node activations as operands. In the proposed run loop, grammar can express *the wheel is part of the bicycle*. The mind can imagine the bicycle and its graph can illuminate the wheel. Access to that field belongs to the architecture beneath the grammatical expression.
+- **A unary rule** takes the end of the vine. A new node replaces it in the vine, with the old entry as its one child.
+- **A binary rule** takes the last two entries: I1 the older, I2 the newest. One node replaces both, with children (I1, I2), and the vine is one shorter.
+- **The node** holds the rule's value and the operator's concept, and takes its other fields (order, references, place, time) from the *head* operand: I1 unless the rule says `head="I2"`.
+- **Needs.** A binary rule needs two entries; a unary one needs one; `swap` needs a held binary node. A unary rule is not offered straight after its own inverse.
+- **Two numeric modes.** Where an entry is laid out as form and two lanes (embedding data, conceptual width above the part width), a rule acts on the lanes as stated below and the form is the weighted centroid of the operands' forms. Otherwise (*flat*) a rule acts on the whole vector, and `not`, `non`, `measure`, `lift`, `lower`, `ask`, `sign` and `pending` leave the value as it is.
+- **Generation** runs a rule backwards on a node to recover its operands. A reverse is *exact*, needs a *witness* (one known operand), is a *search* over known candidates, or is absent.
 
-| Operator or family | Operand → result or effect | Place in the run loop |
-| --- | --- | --- |
-| Π, Σ | Ideas → a reading shaped by learned identifications (Π) or memberships (Σ) | Intensional functions used in processing ideas. The same connections carry activity when the graph runs. |
-| `partOf(a,b)`, `wholeOf(b,a)` | Two ideas → exact parthood judgment | Intensional predicates. Compare the codes directly. |
-| `part`, `whole` | Two represented operands → a relation with ordered roles | Grammar expresses parthood in either direction. The current thought reading grades containment. The current field implementation restricts the candidate nodes using the other operand’s projected parts or wholes. |
-| `is-a`, `has-a`, `define` | Symbols in ordered grammatical roles → a relation retained in memory | *S is S* teaches a Π identification. *S has S* teaches a Σ membership. `define` records both directions of a definition. |
-| `symbolize`, `interpret`, `sign` | Concept → its symbol, symbol → a concept it holds, or word occurrence → its lexical carrier | Grammar can represent and recover a reference. |
-| `union`, `intersection`, `not` (`negate`), `non` (`ignore`), `measure` | Represented operands → a combined reading, exchanged lanes, cleared lanes, or measured evidence | Grammar scopes these operations. Applying the corresponding operation seat by seat to an active field is an extensional use. |
-| `overlap`, `underlap`, `complement`, `connected`, `internaIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` | Two represented operands → a mereological relation | Current field implementations read common parts, common wholes, residual parts, contact, agreement of part memberships, shared wholes (Eq. 3.12), combined internal+external structure (Eq. 3.13), and recursive referent equality (Eq. 3.14). |
-| `lift`, `lower`, `add`, `subtract`, `multiply`, `divide` | Ideas → an idea at another order or with transformed coordinates | Intensional operations available during composition and generation. |
-| `extension(idea)` | Current concept in STM or another CS point → parts and wholes fields | Architectural. `extend(..., with_wholes=True)` reads the idea once at its order and returns both projections. |
-| `parts`, `wholes` | Seeded node activations → lower or upper field | Architectural. `parts()` follows Σ membership down through the concepts identified by each symbol’s Π. `wholes()` follows those relationships up. |
-| `intension(extension)` | Parts and wholes fields → representative CS point at the requested order | Proposed architectural read. Extending the result tests whether it represents the supplied field. The existing single-field centroid and the proposed triangulation use different evidence to choose the point. [Architecture](Architecture.md#extend-and-the-field-of-understanding) |
-| `think`, `imagine`, `conceptualize`, `visualize`, `cognize` | STM idea → concept activity or imagined percepts. Percepts ↔ concept activity. Current field → next field. | The loop presents, imagines, or advances activity. An imagined effect can supply the field for an extensional operation. |
-| `compound`, `surface`, `marker`, `swap`, `pending` | Constituents and their references → a structured expression, a marking, reordered operands, or a pending application | Syntax and STM keep the operands and their roles available. |
-| `ask`, `query`, `bind`, `exist` | Description or open role → question, retrieved evidence, or bound reference | Grammar represents the request. Its selected executor reads memory or binds an operand. |
-| `implies`, `infer`, `inferBackward`, `intuit` | Ideas, rules, or a goal → a conditional, a consequence, a premise to seek, or inferred activity | Grammar can represent a conditional. A thought round uses it or applies a learned intuition. |
-| `boundary`, `synthesize` | Perceptual units ↔ a perceptual whole | Perceptual analysis and synthesis. The runtime inventory below gives the provenance of `boundary`. |
-| `attend`, `enqueue`, `next`, `dequeue`, `act`, `done`, `Delimiter1`–`Delimiter16` | Input, attended buffer, STM, or output buffer → a look, a tree or buffer update, emission, or close | Attention, traversal, and motor controls. Delimiter choices apply learned effects to the attended context. |
+### Unary operations on concepts
 
-**Parthood has a definition on ideas.** For comparable code coordinates, `partOf(a,b)` holds when every coordinate of `a` is at most the corresponding coordinate of `b`. The graph shapes the positions of the codes during learning. Agreement with the graph requires every graph part’s code to lie below its whole’s code. Inferring graph parthood from code order also requires the converse. Positive Π and Σ folds preserve an existing coordinate order under the conditions studied. The live placement rule does not enforce both directions throughout conceptual space. Even without an explicit `negate()`, a perceptual upper bound can stop accepting an enlarged query. [Code predicate](../bin/Layers.py) · [Placement](../bin/MereologicalCodes.py) · [Monotonicity of the folds](Spaces.md#monotonicity-of-the-lift--lower-chain) · [Perceptual bounds](../bin/BasicPercepts.py)
+  - **`symbolize`** — The concept's symbol. On the tree the value is unchanged; the reference is what changes.
+  - **`interpret`** — The other concept a symbol holds: a word to its object, an object to its word. Unchanged on the tree during the loop; the object's code is placed when the tree is evaluated. Reverse needs the resolved bank.
+  - **`sign`** — Keep a word as its lexical carrier. Value unchanged. Compose only.
+  - **`not`** — Exchange the two lanes. Its own inverse; exact.
+  - **`non`** — Clear both lanes and keep the form. Reverse needs the withheld operand as witness.
+  - **`measure`** — Collapse the lanes: with s = (p − n) / ((1 − p) + p(1 − n)), the result is (max(s, 0), max(−s, 0)). Equal lanes give (0, 0). No reverse.
+  - **`lift`** — One order up. **`lower`** — one order down. They share one learned lane map and are exact inverses of each other.
+  - **`marker`** — Apply one of the learned markings: the form is kept and the lanes are shifted by a function of the form. Exact reverse. Laid-out mode only.
+  - **`pending`** — Mark an operator subtree whose operand has not yet arrived. Value unchanged.
+  - **`ask`** — Mark a description as a question. A learned lane map, the identity until trained; exact reverse.
 
-**An operator can have an extensional effect without requiring a second definition.** For an intensional function `f` applied to idea `a`, its effect can be read as `extend(f(a), with_wholes=True)`. To compute that effect from the input field alone, any two ideas with the same extension must still have the same extension after applying `f`. This gives a test for each operator. For the reverse mapping, a proposed intension of a field is the idea at the most active node after extending all the field’s active nodes and combining their evidence. The current field key computes an activity-weighted mean at one order. Recovering the original idea and recovering an idea with the same extension are separate tests. [Field projection and key](../bin/FieldProjection.py)
+### Binary operations on concepts
 
-**Current grammar exposure.** The complete grammar explicitly offers `parts` and `wholes` as loop choices, and offers field-valued compose rules. The proposed boundary reserves direct field access for the architecture. The current thought evaluators also score `is-a` and `has-a` using operand vectors. For *bicycle has wheel*, the writer queues the operands in English order while Σ replay expects the member first. [Complete grammar](../data/complete.grammar) · [Thought evaluators](../bin/Queries.py) · [Relation writer](../bin/PartClosing.py) · [Replay](../bin/Consolidation.py)
+  - **`intersection`** — (min for, max against). **`union`** — (max for, min against). Reverse is a search over known candidates, then recovery of the lanes: it finds a reading, not the lost derivation.
+  - **`add`**, **`subtract`**, **`multiply`**, **`divide`** — With a = atanh(I1) and b = atanh(I2) on each lane alone: tanh(a + b); tanh(max(a − b, 0)); tanh(a·b); tanh(a / b), where division by zero gives zero. Reverse is a search.
+  - **`part`** — I1 is the part and I2 the whole. Flat: the value is I2's. Laid out: a learned map of I1 given I2. On fields: I1's evidence where I2's parts reach. Reverse needs a witness.
+  - **`whole`** — The converse: I1 is the whole. Flat: the value is I1's. On fields: I1's evidence where I2's wholes reach.
+  - **`implies`** — Antecedent I1, consequent I2, kept as ordered roles; the consequent does not fire. Flat: their mean. Reverse needs a witness.
+  - **`compound`** — Two constituents read as one; the head is I2. Reverse is a search over known cases.
+  - **`surface`** — Attach a surface form I1 (tense, aspect) to content I2; the head is I2. Given the marker, the content is recovered exactly.
+  - **`swap`** — Exchange the two children of a held binary node, the one whose value best matches the end of the vine. The node's value is not recomputed.
+  - **`bind`** — Fill an open reference in the end of the vine with a referent chosen off the tree. It takes one entry; I2 is the referent. Compose only.
+  - **`overlap`**, **`underlap`**, **`complement`**, **`connected`**, **`internaIdentity`**, **`externalIdentity`**, **`isomorphicIdentity`**, **`referentialIdentity`** — On the tree each is the mean of its operands with both children kept. Their meaning is read from the fields of the two children: common parts; common wholes; I2 less I1; overlap or a shared boundary; and agreement of parts, of wholes, of both, and of referents. No reverse.
 
-### Grammar and runtime names
+## Category 2: operations on perception, cognition and action
 
-A CS point or a concept identity can be extended directly. An identity lights its own seat even when another concept has the same code. `extend(..., with_wholes=True)` returns both directions from one starting field. `FieldProjection.extend` reads the point at its order on both evidence lanes. At higher orders it calls `cs_reverse_presence` to descend to the basic level. At order zero the matched field is already at that boundary. A point can be newly composed and have no stored symbol identity.
+These are not rules: they have no operands on the grammar's page and leave no node. The first three groups are chosen at a round of the loop. The last runs after the sentence has closed.
 
-The complete grammar declares operations by phase. The STM chooser also supplies tree controls. The following inventory uses the dispatch spellings in [complete.grammar](../data/complete.grammar) and [Language.py](../bin/Language.py).
+### System1 Operations
+
+**Perception**
+
+  - **`attend`** — One look. Pick one unread occurrence (sampled in training, the best otherwise) and replace the buffer with its strongest basic percepts, and its unit if it is a word. The field becomes this look's field. Nothing reaches STM; a unit not yet enqueued is lost and its word stays unread.
+  - **`enqueue`** — The one way into STM. Put the buffer's unit at the end of the vine as a leaf holding its percepts, and mark the word read. Needs a unit and room.
+  - **`conceptualize`** — Read the buffer through the order-zero Σ into the field. The higher orders are cleared. Needs a percept in the buffer.
+  - **`visualize`** — The inverse: take the field down the order-zero Σ's way back and replace the buffer with the strongest basic percepts.
+  - **`imagine`** — Take the root, with what is under it, all the way back to the basic percepts and replace the buffer with them. The root stays.
+  - **`Delimiter1`–`Delimiter16`** — Not choices. When a look lands on a delimiter, its first byte selects a learned mixture of sixteen effects, and the mixture is added to the chooser's key until the next delimiter.
+
+**Cognition**
+
+  - **`think`** — Present the root to the field at its order, added to what is there, then remove it from STM. A named entry lights its own concept; an unnamed one lights the concepts its value matches.
+  - **`cognize`** — One pump: merge the buffer's order-zero concepts into the field, then one pass up through the orders and one pass down, with the previous field as the delayed input. Mental time advances once.
+  - **`wholes`** — The pass up alone. **`parts`** — the pass down alone.
+  - **`next`** — Move the root, with what is under it, to the end of the vine. Nothing with one entry.
+  - **`dequeue`** — Drop the root with what is under it. It is used for nothing.
+
+**Action**
+
+  - **`act`** — Take the root, with what is under it, down the way back to the basic percepts and paint them on the motor field in the tree's order, each at its leaf's place. The root then leaves STM.
+  - **`done`** — Close the row. The answer is what was painted, and can be empty.
+
+### System2 Operations
+
+A thought runs only on a closed sentence, never during reading or generation. One episode runs for each row, on the sentence's question (its meaning with the open references left open), under a work budget of 32. The same chooser picks each thought from a menu of the listed operations whose roles can be filled from what the episode holds; it may also conclude. A thought reads conceptual space and LTM and holds its results in the thought's own STM. LTM is written only when the episode commits, and only for the kept path.
+
+Roles: a two-place thought reads `[I1, verb, I2]`. `permutation="I2,I1"` exchanges the written operands.
+
+  - **`ask`** — With open roles: descend into the question as a sub-episode in the same budget, and return with what it found. With none: as `query`.
+  - **`query`** — Search LTM with the top of STM as the cue and push the one best match onto STM. Concludes nothing.
+  - **`bind`** — Fill one open reference from the situation's referents and this episode's recalled rows.
+  - **`exist`** — The evidence the description itself carries: the size of each lane of its code. It reads no memory.
+  - **`part`**, **`is-a`**, **`has-a`**, **`implies`** — How far I1's code is contained in I2's: for = shared size / size of I1; against is always zero. **`whole`** is `part` with the operands exchanged. They differ in what is written at commit: `is-a` teaches a Π identification, the others a Σ membership, with the part first.
+  - **`define`** — How nearly the two codes are equal. At commit both directions are written as memberships.
+  - **`not`**, **`non`**, **`measure`** — As on the tree, applied to the held meaning: exchange its lanes; clear it entirely; collapse its lanes.
+  - **`infer`** — Apply a held rule to a held premise. The premise must match the rule's antecedent by identity, an equality, or a taxonomy path. The conclusion's lanes are each the least of the premise's support, the match, and that lane of the rule. With the rule open, search LTM for one.
+  - **`inferBackward`** — Match the rule's consequent and return its antecedent as an open subgoal.
+  - **`intuit`** — Run the learned intuition over the row's observed order-zero concepts and deposit the result in the knowing field. Its operand is not read.
+  - **`boundary`** — The least whole that holds both operands with no third part between: for = containment less intrusion, against = the intrusion.
+  - **`externalIdentity`**, **`isomorphicIdentity`**, **`referentialIdentity`** — Compare the two operands' wholes; their parts and wholes; their referents.
+  - **`act`** — Record its operand as an emission. It speaks only if the loop's `act` painted nothing.
+
+### Percept cover
+
+The `PartSpace` section declares **`boundary`** and **`synthesize`** forward (parts to a whole) and reversed (a whole to parts). `synthesize` adds its two parts and keeps the residual, so analysis recomposes exactly. Neither is on the loop's menu.
+
+## Inventory
+
+The dispatch spellings of [complete.grammar](../data/complete.grammar), by the list each is declared in.
 
 | Phase | Operations |
 | --- | --- |
@@ -91,140 +154,96 @@ The complete grammar declares operations by phase. The STM chooser also supplies
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
 | Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internaIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
-| Loop controls | `attend`, `enqueue`, `dequeue`, `imagine`, `think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `next`, `act`, `done`, and the grammar's sixteen delimiter choices (`Delimiter1` through `Delimiter16`). The grammar lists `parts` in its thought list and the others in its compose list. |
+| Loop controls | `attend`, `enqueue`, `dequeue`, `imagine`, `think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `next`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
-The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` select the timing of presentation and pumping. The chooser reads STM in prefix order. An earlier predictor fixture supplied an explicit `change` node. The active grammar has no such rule. The complete grammar uses the unary `pending` rule to mark an operator subtree. The proposed gated traversal retains its illumination across the next round. When an operand follows it on the STM vine, the predictor reads that operand through the retained units. A compound can retain the pending subtree and operand as its two children. For a bound order-zero symbol, the selected units specify a shared two-lane update at the operand’s active seats. A point without an addressed seat uses the gated geometric forecast.
+Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on a closed sentence.
 
-The [current utterance test](../test/test_item13_pending_utterance.py) supplies the reading order and runs three written commands through the plain predictor. The held-out *dim lantern* prediction and the scoped union in *brighten lamp lantern* are acceptance cases for the proposed traversal.
-
-### Preorder execution contract
-
-Use the [glossary’s definitions of concept and symbol](Glossary.md#what-the-layers-make), [paired evidence](Glossary.md#evidence-and-logic), and [STM and unit delay](Glossary.md#memory). A leaf presents an M0 or its CS reference. An M1 supplies ordered links. Visit the operator first and traverse its children in application order. Keep the original grammatical roles when the conditioning child is stored on the right.
-
-* **Apply.** Present one reference in the current operator’s scope. Keep a pending operand and a return point while visiting a child subtree. On return, use the child’s completed value. A same-step reduction consumes both operands before its parent can use the result.
-* **Cognize.** Percepts and symbols carry activity between rounds. The pump forms the concepts for this round from the held percepts and the entering symbol activity. A principal pass-through uses the same row for its symbol and concept. STM supplies focus through the reference presented by `think()`. Commit the resulting activity before releasing the cue. PS runs on the opening input and on attention requests.
-* **Boundaries.** Compose and generate provide directional faces. A thought effect runs when selected on completed content. Percept reads, reference writes, motor actions and stream termination keep their own effects. Counting children alone cannot determine elapsed mental steps.
-
-For `union(A,B)`, visit union and apply A and B in order within one mental step. For `brighten(union(A,B))`, first complete the in-place operand reduction for admission into STM. On the execution traversal, present brighten, cognize, present the completed operand, cognize. The predictor reads the completed field through the two child references. It carries both evidence lanes at each represented seat. A separate weighted centroid supplies the geometric context for each order. Preserve both child references for reconstruction. Releasing the verb cue leaves the motor queue intact.
-
-The table defines the contract for each accepted dispatch spelling. The test column names the particular behavior checked. Full compilation of arbitrary nested trees is still open. The tested pending application and same-step field reductions are the starting cases.
-
-| Accepted spelling | Operand, result or effect | Unit or focused behavioral test |
+| Accepted spelling | Category and effect | Unit or focused behavioral test |
 | --- | --- | --- |
-| `boundary` | Nominal division / minimal contiguous whole containing both operands without any distinct third part (§2.3.2, Eq. 3.16), plus the PartSpace perceptual cover synthesis/analysis declaration. | [test_boundary_thought_finds_contiguous_whole_and_rejects_intruder](../test/test_item125_state_and_personalities.py) |
-| `synthesize` | Combine two percepts. Analysis recovers a pair whose synthesis gives the original whole. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
-| `symbolize`, `interpret` | Apply Π forward to the concept to find its symbol, then inverse from the symbol to its denoted concept. Preserve the reference across the two applications. | [test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word](../test/test_item14_symbolize.py) |
-| `intersection`, `union`, `not`, `non` | Apply the scoped field operation to its child references and retain both evidence lanes. The lattice pair takes two applications. Negation exchanges the lanes and non clears both. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
-| `part`, `whole` | Bind the two formal roles in order. The chart carries the encompassing operand, the second argument of part and the first of whole. At a thought boundary read the relation. On conceptual fields the first argument supplies the candidate seats. Project the second downward for part or upward for whole and intersect on those seats. | [test_geometric_part_and_whole_restrict_the_first_operands_domain](../test/test_item13_stm_prediction.py) |
-| `internaIdentity` (internal identity) | Compare both operands’ projected parts (equation 3.11). For each represented part compare its two membership lanes. Opposition is the largest absolute lane difference across all parts. Support is the minimum agreement (one minus that difference). An unread operand withholds judgment. The result carries both operand identities. | [test_internal_identity_compares_all_represented_parts_in_both_directions](../test/test_item13_stm_prediction.py) |
-| `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` | Equations 3.12–3.14 identity operations: shared containing wholes (external), conjunction of internal part agreement and external whole agreement (isomorphic), and recursive referent comparison through resolved identity/symbol links (referential). | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
-| `overlap`, `underlap`, `complement`, `connected` | Return witnesses on CS seats. Overlap reads common parts and underlap common wholes. Complement takes the part first and its enclosing whole second. Connected admits shared parts and positive-dimensional shared boundary faces of grounded spatial cells. | [test_book_relations_return_their_witness_fields](../test/test_item13_stm_prediction.py) |
-| `implies` | Keep antecedent and consequent as ordered roles. Compose the conditional without firing its consequent during parsing. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
-| `ask` | Keep the question and its open roles. At the thought boundary schedule the question on the controller. | [test_ask_preserves_the_complete_open_question_and_schedules_same_controller](../test/test_query_executors.py) |
-| `lift`, `lower` | Apply the order change to the operand and preserve the direction when returning its result to the parent. | [test_72_lift_and_lower_have_opposite_orders_and_kernels](../test/test_item18_operators_a.py) |
-| `add`, `subtract`, `multiply`, `divide` | Apply the chart operation to ordered operands and map its result back. Subtraction clips negative differences. Division by zero returns zero in the affected coordinate. | [test_71_arithmetic_is_in_the_chart_on_each_lane](../test/test_item18_operators_a.py) |
-| `compound` | Keep the two constituent links and their composed value. Generation searches the supplied primed candidates for a decomposition. | [test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols](../test/test_compound_cases.py) |
-| `surface` | Apply the surface transformation in its context. Recover the content using the supplied witness during generation. | [test_surface_content_chart_and_witness_inverse](../test/test_identity_cube.py) |
-| `swap` | Exchange the two child links of the selected binary node before compiling its subsequent traversal. | [test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps](../test/test_stm_parse.py) |
-| `marker` | Apply the selected marking to one operand and preserve the lexical form needed for its inverse. | [test_86_marker_preserves_form_and_has_an_exact_selected_inverse](../test/test_item18_marker.py) |
-| `sign` | Keep the word as the lexical carrier for perceptual readout. | [test_sign_keeps_the_lexical_carrier](../test/test_operator_catalogue.py) |
-| `bind` | Resolve an open role against eligible referents and retain its selected identity for the enclosing operation. | [test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents](../test/test_trust_round2.py) |
-| `measure` | Apply once to the scoped pair, cancel shared evidence and return the remainder on the winning lane. | [test_measure_cancels_shared_evidence_in_scope](../test/test_operator_catalogue.py) |
-| `pending` | Present the operator and operand onto the STM tree; plain-MLP `ActivationPredictor` reads STM and field context directly across arrivals. | [test_pending_preserves_the_operator_cue](../test/test_operator_catalogue.py) |
-| `query` | At a completed boundary, use the held description to retrieve matching content with its evidence and references. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
-| `exist` | Read the strongest signed witness for the description. Keep exact support available to the proof reader. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
-| `define` | At the thought boundary write the two directed definition relations with their witnesses. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |
-| `infer`, `inferBackward` | Apply a rule to its premise to obtain a consequence. In the backward direction open a question for the missing premise. | [test_backward_writes_unknown_question_then_forward_uses_filled_premise](../test/test_thought_infer.py) |
-| `intuit` | Apply the learned intuition to the held content and deposit the inferred basic-level activity on the selected stream. | [test_intuit_deposits_its_intuited_basic_block_then_closes](../test/test_item18_shared_expectation.py) |
-| `attend` | Read the selected perceptual extent into the attended buffer and keep its location with the look. | [test_each_look_records_its_request_and_the_where_and_code_of_its_word](../test/test_item17_tree_attend_trial.py) |
-| `enqueue` | Place the unit the current look took, what the attended buffer holds, in STM so a later look can replace the attended buffer. | [test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts](../test/test_item14_single_output.py) |
-| `dequeue` | Drop the oldest STM entry, the root with what is under it: it leaves the tree and is used for nothing, with no generation and no output. The entry after it becomes the root. Not offered on an empty tree. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
-| `think` | Present the point at the STM root, the oldest entry, at its conceptual order, then remove the entry from STM. Not offered on an empty tree. | [test_think_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
-| `conceptualize`, `visualize` | Read attended sensory activity through one forward Σ, or project current order-zero activity through its inverse to the attended buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
-| `parts`, `wholes`, `cognize` | Project the current conceptual field down, up, or up then down in one chooser round. | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
-| `is-a`, `has-a` | Keep a directed M1 for replay across Π or Σ respectively. | [test_directed_definition_queues_one_bridge](../test/test_item18_operators_a.py) |
-| `imagine` | Take the oldest STM entry, the root with what is under it, down the model's way back to the basic percepts and light the attended buffer with it: each basic percept at the most any of the entry's leaves gave it, the strongest of them attended. The entry stays on the tree, and the buffer holds no unit to enqueue. Not offered on an empty tree. | [test_imagine_is_the_way_back_from_the_root_to_every_basic_percept](../test/test_item14_tree_operators.py) |
-| `act` | Take the oldest STM entry, the root with what is under it, down the model's way back to the basic percepts (the motor field) and emit them with their stream, location and activity; the entry leaves STM. The public answer routes these emissions to the text or intensity output. Not offered on an empty tree. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
-| `next` | Rotate the STM vine, carrying the referenced subtree with its root. | [test_next_carries_the_root_with_what_is_under_it](../test/test_item14_stm_tree.py) |
-| `done` | Close the selected stream. Return the emissions already made, including an empty response. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
-| `Delimiter1–Delimiter16` | Apply the selected learned delimiter effect to the attended delimiter context. Each choice has its own menu seat and trainable effect. | [test_each_delimiter_can_supply_its_own_context](../test/test_item135_delimiters.py) |
+| `symbolize`, `interpret` | T1. A concept to its symbol; a symbol to the other concept it holds. | [test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word](../test/test_item14_symbolize.py) |
+| `sign` | T1. Keep the word as its lexical carrier. | [test_sign_keeps_the_lexical_carrier](../test/test_operator_catalogue.py) |
+| `measure` | T1 and S2. Cancel shared evidence; the remainder stays on the winning lane. | [test_measure_cancels_shared_evidence_in_scope](../test/test_operator_catalogue.py) |
+| `lift`, `lower` | T1. One order up; one order down; inverses. | [test_72_lift_and_lower_have_opposite_orders_and_kernels](../test/test_item18_operators_a.py) |
+| `marker` | T1. Shift the lanes by the form; keep the form. | [test_86_marker_preserves_form_and_has_an_exact_selected_inverse](../test/test_item18_marker.py) |
+| `pending` | T1. Mark an operator awaiting its operand. | [test_pending_preserves_the_operator_cue](../test/test_operator_catalogue.py) |
+| `ask` | T1 and S2. Mark a question; in thought, descend into it. | [test_ask_preserves_the_complete_open_question_and_schedules_same_controller](../test/test_query_executors.py) |
+| `intersection`, `union`, `not`, `non` | T2: (min for, max against); (max for, min against). T1 and S2: exchange the lanes; clear them. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
+| `add`, `subtract`, `multiply`, `divide` | T2. Arithmetic in the chart, on each lane alone. | [test_71_arithmetic_is_in_the_chart_on_each_lane](../test/test_item18_operators_a.py) |
+| `part`, `whole` | T2 and S2. Ordered parthood, and its converse; in thought, graded containment. | [test_geometric_part_and_whole_restrict_the_first_operands_domain](../test/test_item13_stm_prediction.py) |
+| `implies` | T2 and S2. Ordered antecedent and consequent; in thought, containment. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
+| `compound` | T2. Two constituents as one, headed by the second. | [test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols](../test/test_compound_cases.py) |
+| `surface` | T2. A surface form attached to its content. | [test_surface_content_chart_and_witness_inverse](../test/test_identity_cube.py) |
+| `swap` | T2. Exchange the children of a held binary node. | [test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps](../test/test_stm_parse.py) |
+| `bind` | T2 and S2. Fill an open reference with a chosen referent. | [test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents](../test/test_trust_round2.py) |
+| `overlap`, `underlap`, `complement`, `connected` | T2. Common parts; common wholes; the second less the first; overlap or shared boundary. | [test_book_relations_return_their_witness_fields](../test/test_item13_stm_prediction.py) |
+| `internaIdentity` (internal identity) | T2. Agreement of the two operands' parts. | [test_internal_identity_compares_all_represented_parts_in_both_directions](../test/test_item13_stm_prediction.py) |
+| `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` | T2 and S2. Agreement of wholes; of parts and wholes; of referents. | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
+| `attend` | P. One look replaces the attended buffer. | [test_each_look_records_its_request_and_the_where_and_code_of_its_word](../test/test_item17_tree_attend_trial.py) |
+| `enqueue` | P. The buffer's unit becomes a leaf at the end of the vine. | [test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts](../test/test_item14_single_output.py) |
+| `conceptualize`, `visualize` | P. Buffer to field through one Σ; field back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
+| `imagine` | P. The root, taken all the way back, lights the buffer; it stays. | [test_imagine_is_the_way_back_from_the_root_to_every_basic_percept](../test/test_item14_tree_operators.py) |
+| `Delimiter1–Delimiter16` | P. A delimiter read sets a learned context for the chooser. | [test_each_delimiter_can_supply_its_own_context](../test/test_item135_delimiters.py) |
+| `think` | C. Present the root to the field and remove it. | [test_think_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
+| `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay. | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
+| `next` | C. The root moves to the end of the vine. | [test_next_carries_the_root_with_what_is_under_it](../test/test_item14_stm_tree.py) |
+| `dequeue` | C. Drop the root; it is used for nothing. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
+| `act` | A and S2. Paint the root on the motor field and remove it; in thought, record an emission. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
+| `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
+| `query` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
+| `exist` | S2. The evidence the description itself carries. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
+| `is-a`, `has-a` | S2. Graded containment; written as a Π or a Σ relation. | [test_directed_definition_queues_one_bridge](../test/test_item18_operators_a.py) |
+| `define` | S2. Equality of the two codes; both directions written. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |
+| `infer`, `inferBackward` | S2. A rule applied to a premise; a rule's antecedent sought as a subgoal. | [test_backward_writes_unknown_question_then_forward_uses_filled_premise](../test/test_thought_infer.py) |
+| `intuit` | S2. The learned intuition deposits into the knowing field. | [test_intuit_deposits_its_intuited_basic_block_then_closes](../test/test_item18_shared_expectation.py) |
+| `boundary` | S2 and percept cover. The least whole holding both with no third part between. | [test_boundary_thought_finds_contiguous_whole_and_rejects_intruder](../test/test_item125_state_and_personalities.py) |
+| `synthesize` | Percept cover. Two parts added; analysis recovers them. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
 
-### System1 Operations
-These operations control what the model attends to, keeps in STM, takes from STM, or sends to action. A row can take them in different orders and repeat a look while ambiguity remains.
-  - **`attend`** — Look up percepts by subjective `.where` and `.when`, replacing the attended buffer. A later look can examine the final *s* while evidence for both *cat* and *cats* is still available. It incurs a reconstruction gain when it is called and matches the input.
-  - **`enqueue`** — Put the unit the current look took, what the attended buffer holds, in STM. The occurrence remains available after another look replaces the attended buffer. Nothing reaches STM from a look in any other way.
-  - **`act`**, **`think`** and **`dequeue`** — The three ways an entry leaves STM; each takes the oldest entry, the root of the vine with what is under it, and the entry after it becomes the root. Alec, 2026-12-08: "we have think() operation, which is an apply of the last element in the queue to cognition, and an act(), which is an apply of that same element to the motor cortex. We can also dequeue(), which is a drop(). But those are the three options for elements leaving stm, and enqueue is the one way in from sensory cortex." Asked whether `think` and `act` remove the element: "yes, and both use it. Drop will not use it. that means that act() maps through motor cortex and is routed to text or intensity outputs from there." Asked whether the element is the oldest entry: "Yes". `next` changes which entry is the root without removing one.
-  - **`dequeue`** — Drop the oldest STM entry. It is used for nothing: no generation, no output.
-  - **`imagine`** — Light the attended buffer with a thought: the top-down half of `cognize`. The oldest STM entry goes down the way back (`Salience.reverse`, as `act` generates) to a presence on every basic percept, and the strongest of them stand in the attended buffer, the sensory field a look fills, where the next look reads them. The entry is not consumed. The magnitude of a thought is then the activity of a field the network reads, and whether one thing is part of another a comparison of two such fields, with no truth value returned to it. `visualize`, the single reverse Σ step, reads the current conceptual field. Alec, 2026-12-07: "So build imagine() as the top-down reverse() call it will end up illuminating the sensory cortex (our attended buffer, lets use that name), and then the model should be able to learn parthood without a boolean by having that projection at input."
-  - **`act`** — Take the oldest STM entry to the motor field and emit it, then remove it from STM. The entry is generated the way a look reads percepts up, taken back: each leaf's concepts go down the reverse path (`Salience.reverse`, the one attention's request and the reconstruction take) to the basic percepts, and the strongest are emitted at the leaf's `.where` (Alec, 2026-12-07: "so that motor cortex is an exact analog of the somatosensory cortex"). A leaf whose concepts give no basic percept a presence emits nothing, so an untaught model says nothing. Repeated acts speak the entries in the order they arrived. For a spoken answer, each act contributes its basic-percept activity and location to the response, routed to the text or intensity output. At sentence close, the public output decodes the emitted percepts using the same spelling and placement operations as reconstruction. A completed reading with no act returns silence, even if STM holds a known word or the grammar offers a generate rule. It incurs an output gain when it is called and matches the output.
-  - **`act` on a leaf that holds a value alone** — A part that a reverse rule left (`STMChunks.split`, `bin/Memory.py:486`, through `split_entry`, `bin/SentenceAttends.py:2180`) has no percepts. `act` says it as the nearest known word (`Attends._say`, `bin/SentenceAttends.py:776`). The walk's lexical retrieval (`Generative.lexical_candidates`) picks the word with a surface whose readback score is highest. That word's concept alone then goes down the way back to the basic percepts. The choice is hard, and its presence carries a straight-through gradient to the leaf's value. Alec, 2026-12-08: "Raw values are allowed at intermediate notes, but not at leaf nodes, because we share the langauge corpus." A node with children is spoken by its leaves and never painted itself. A leaf that kept its percepts is spoken from them as before. `act` speaks the leaves of both kinds in preorder (`STMChunks.spoken`, `bin/Memory.py:406`), so the surface order is the tree's order. A captured loop speaks kept percepts alone. The reverse rules are not yet on the round menu, so nothing in a reading reaches this path unless a test fixture splits an entry. Tests: [test_a_split_entry_is_spoken_as_two_known_words_in_order](../test/test_item14_tree_operators.py), [test_a_value_leaf_between_two_word_leaves_is_spoken_in_the_trees_order](../test/test_item14_tree_operators.py).
-  - **A reverse rule's parts** — `split_entry` takes the oldest entry apart by `.reverse()` of the module whose `.forward()` composes in the rounds, with no bank and no search (Alec, 2026-12-08: "the currying work entails apply() and process(), where process is just calling .forward() on the graph. so we need to call .reverse() on the graph."). Of the generate faces in `complete.grammar`, `surface`, `implies`, `ask`, `not`, `lift` and `lower_unary` have such a reverse. `part`, `whole`, the lattice and arithmetic faces, `compound`, `non`, `interpret` and `symbolize` have none, and a split by one of them leaves the row unchanged. The table and the reason are in [STM](STM.md). Tests: [test_item14_split_entry.py](../test/test_item14_split_entry.py).
-  - **`act` in the grammar's thought section** — A grammar may also declare `act` as a thought operation (`act.thought` in `complete.grammar`) and as the generate walk's terminal. These share the one name, running flag and menu row with the loop's `act`, but they are separate executors: a thought-level `act` emits a meaning that the generate walk realizes, and the loop's `act` paints the motor field. Alec, asked about a thought-level `act` being ignored when the loop's `act` also runs: "This is not intended". Where the loop's `act` painted nothing in the batch, the thought-level emission is what is spoken (`Models.reverseOutput`). Where both emitted in one batch, the motor field still speaks alone; unifying the two is open.
+## Review: where the code and the grammar disagree
 
-  Alec, 2026-12-07: "1. `attend` makes a look and fills the percept buffer with the unit it took. 2. `enqueue` does percept buffer → STM 3. dequeue does STM → output buffer 4. So I think push, pop, drop, retain might all be unnecessary." The loop holds no `retain`, `drop`, `push` or `pop`, and no motor queue apart from STM. The ruling of 2026-12-08 above replaces the third step: `dequeue` is the drop, and `act` takes the entry from STM to the motor field itself, so there is no output buffer between `dequeue` and `act`.
-  - **`done`** — End the focussed rounds for this input. The response consists of what the model has emitted and can be empty.
-  - **`query`** — Use the held cue’s `.where` and `.when` to search across subjective space. Every retained episode is eligible regardless of age. The work budget limits the records read back. The result keeps the question that was searched, including when it remains unanswered.
-  - **`cognize`** — Advance CS and SS by one round with the held percepts and recurrent symbol activity, including any STM focus presented by `think()`. A concept’s principal pass-through symbol carries its two lanes at the same row address. Recreate the conceptual field from those seats and the held percepts through Σ, then project up and back down. Temporal inputs read the entering seats throughout the pump. A second pump can use what the first produced. The attended buffer keeps its percepts, activities and unit throughout. [Held-input and unit-delay test](../test/test_item14_tree_operators.py)
-  - **`parts` and `wholes`** — Project the current field down or up through Σ membership and Π identification. Starting from an idea first requires illuminating its graph nodes.
+Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff` (the shared attention encoding, the `close` alias) touch none of these. Each is a place where the English above could not follow the grammar file.
 
-#### Relations on individual Sigmas and Pis
+**Declared and not run**
 
-  - **`conceptualize` and `visualize`** — Follow Σ forward from perceptual parts to a conceptual whole, or in reverse from the whole to its perceptual parts.
-  - **`symbolize` and `interpret`** — Follow Π forward from a concept to its symbol, or in reverse from a symbol to the concepts it holds.
+1. **`not` is not on the loop's compose menu.** `NotLayer` is marked `field_only`, and a `field_only` rule without `stm="field"` is skipped when the menu is built. `non` and `measure` are on it. `not` is on the generate menu only.
+2. **`swap` has no generate operator.** The generate catalogue drops rules that keep their pair.
+3. **The `<operator>` lists do nothing**, apart from counting the Delimiters. The loop's operators are fixed in `LanguageSpace`. So `parts` under `<thought>` and `wholes` under `<compose>` are the same kind of thing: both are loop field operators, and `parts` is not a thought.
+4. **The Delimiters are not choices** and take no round, though they are listed as loop controls. All sixteen are one learned mixture; none has an effect of its own.
+5. **`F = intersection(F)` and `F = union(F)`** are parsed and then skipped; no dispatcher was found for them.
+6. **The `PartSpace` rules are parsed and read by nothing**; `boundary` there has no layer.
 
-### System2 Operations
-These operations work on the meaning and grammatical structure of the material the model is considering. The grammar distinguishes building an expression, evaluating a completed expression in thought, and unfolding a meaning for output.
-  - **`think`** — The cognitive presentation of an STM reference through `apply()`: the oldest entry is presented and then leaves STM, as `act` takes it to the motor cortex (Alec, 2026-12-08, above). The name distinguishes this act of thinking from motor `act()`.
-  - **`inferBackward`** — Follow an implication from its consequent toward a candidate premise.
-  - **`exist`** — Read the available evidence for the completed description from memory.
-  - **`sign`** — Keep the lexical carrier at its site so generation can recover its perceptual form.
-  - **`infer`** — Use a premise and an applicable rule (such as a verb, inference) to derive a consequence. The next graph pump carries the selected premise to its consequent.
-  - **`implies`** — Build a conditional relation from an antecedent and a consequent. Its conceptual evaluation asks how far the antecedent is contained in the consequent.
-  - **`interpret(symbolize(X))`** — The two operations of the relations above, taken on a concept the tree holds: `symbolize` finds the symbol that holds X, and `interpret` finds the other concept that symbol holds. From a word this is its object, which lets a retained word serve as an operand by virtue of its meaning; from an object it is its word, which supplies a word that can be emitted for the object the model has in mind. This replaces the separate `interpret` and `name` of earlier drafts (2026-12-06).
-  - **`next`** — Rotate the head entry and its subtree to the tail. The next entry becomes the head. Rotation preserves an empty or single-entry vine.
-  - **`bind`** — Connect an open reference in a meaning to an accessible candidate in MTM. The result records the selected referent and the evidence for that choice.
-  - **`ask`** — Turn a meaning into a question, carrying forward any roles still open. A completed question can request a subgoal or a memory search for an answer.
-  - **`define`** — Declare an identity evidence between the two terms of a proposed definition: "is".
+**Does something other than what is declared**
 
-### Binary operations on concepts
-  - **`union`** — Form a reading that admits either operand. On paired evidence it takes the greater support for and the lesser support against.
-  - **`intersection`** — Form a reading that satisfies both operands. On paired evidence it takes the lesser support for and the greater support against.
-  - **`is-a`** — In *a robin is a bird*, the two symbols supply the operands. The directed M1 teaches the predicate symbol's Π to identify the subject concept.
-  - **`has-a`** — In *a bicycle has a wheel*, the two symbols supply the operands. The intended Σ entry lets the bicycle concept read the wheel symbol.
-  - **`part(a,b)`** — Keep the portion of `a` under `b`. Full parthood means the restriction retains all of `a`.
-  - **`whole(b,a)`** — Keep the whole of `b` that covers `a`.
+7. **`has-a` is scored one way and written the other.** `is-a` and `has-a` share one executor that scores "I1 is part of I2". At commit `has-a` (like `whole`) has its operands exchanged, so *bicycle has wheel* is written as wheel-in-bicycle on evidence computed for bicycle-in-wheel. `whole` is exchanged before scoring by its `permutation`; `has-a` has none.
+8. **`exist` reads no memory.** The grammar says it looks up evidence in LTM. It returns the size of the description's own lanes. An LTM reader for existence is written and granted to no thought.
+9. **`part`, `is-a`, `has-a` and `implies` in thought never give evidence against**, and read neither LTM nor the taxonomy. The reader of stored part rows belongs to the retired `isPart`.
+10. **`swap` does not exchange the two newest entries.** It exchanges the children of the best-matching binary node anywhere in the tree, and leaves that node's value as it was. Its two legality checks also differ: one asks for a held binary node, the other for two entries.
+11. **`whole` is the converse of `part` only in flat mode.** Laid out, both are headed by I1 with separate learned maps, and `permutation` reaches neither compose nor generate.
+12. **The eight mereological relations are one operation on the tree** (the mean). `stm="field"` only admits them to the menu; no layer reads a field because of it.
+13. **`intuit` ignores its operand**, and reports an evidence pair that is always (0, 0).
+14. **`non` differs by face**: on the tree it keeps the form; in thought it clears every role.
+15. **`inferBackward` is told apart from `infer` only by having a permutation**; both receive premise and rule in the same places.
 
-  These operations retain both evidence lanes on the candidate seats. The chart keeps the encompassing operand and both role references. The field computation follows the learned hierarchy and leaves the resulting idea available as an operand without naming it. Episodic recall uses its surviving concept identities.
+**Says nothing when it does nothing**
 
-  - **`add`** — Add the operands coordinate by coordinate in the model’s arithmetic representation. The result is mapped back into the bounded concept coordinates.
-  - **`subtract`** — Subtract the second operand from the first in that representation. A negative difference is clipped to zero before mapping back.
-  - **`multiply`** — Multiply the corresponding coordinates of the two operands. The resulting products are mapped back into the bounded concept coordinates.
-  - **`divide`** — Divide the first operand’s coordinates by the corresponding coordinates of the second. The implementation handles zero denominators explicitly and bounds the returned values.
-  - **`swap`** — Exchange the two children of a binary node. This gives the model the opposite argument order while retaining both children.
+16. `visualize`, `parts`, `wholes` and `cognize` have no precondition and no cost: a chooser can spend the whole budget on them unpenalised.
+17. `act` removes the root even when nothing is painted (no column left, or the way back lights nothing; under a captured loop, an entry held only by value). `next` with one entry is a silent no-op.
+18. `attend`, `imagine` and `visualize` overwrite a unit that was not enqueued; the word stays unread and nothing reports it.
+19. `think` removes its entry for good, while what it added to the field lasts only until the row's next look replaces the field.
 
-### Unary operations on concepts
-  - **`negate`** — Negate a reading by exchanging its evidence for and against. A reading with evidence on both sides still has evidence on both sides after negation.
-  - **`measure`** — Collapse the operand’s evidence pair in compose or at a thought boundary. For support `p` and opposition `n`, the signed result is `(p − n) / (1 − p·n)`. Equal poles, including two saturated poles, give zero. Positive results occupy the for lane and negative results occupy the against lane by magnitude. For example, `(.8, .5)` becomes `(.5, 0)`. Measurement discards shared evidence, so the grammar provides no generate inverse.
-  - **`ignore`** — Withhold affirmation and denial of the operand. The marked operand remains available as a witness even though its two evidence values are cleared.
-  - **`lift`** — Raise an operand by one conceptual order. The raised value can fill a grammatical role at that higher order.
-  - **`lower`** — Take an operand down one conceptual order. The complete grammar calls this unary operation `lower` and selects the implementation named `lower_unary`.
+**Naming**
 
-### Misc. Syntactic operations
-  - **`compound`** — A compound corresponds to the fragment of a sentence that occurs at some derivation of the grammar (i.e. it may comprise multiple words).
-  - **`surface`** — Attach a surface transformation to a word (tense, aspect) with the rest of the sentence as context.
-  - **`marker`** — Apply a learned grammatical marking to one operand. The choice among the marker’s learned effects depends on the operand (it may be punctuation or verbal syntactic sugar).
+20. `act` is one name for three things with one running flag: the loop's operator, a thought, and the generate walk's terminal.
+21. *Boundary* is the percept-cover rule, the least-whole thought, an asymmetry measure in `Ops`, and the closed sentence at which thought is allowed.
+22. `internaIdentity` is misspelt throughout, and is the one identity with no thought.
+23. Subtraction clips at zero and division by zero gives zero, so neither is invertible there; the arithmetic layers' shared docstring calls them commutative.
+24. The grammar's header says a structural rule "also supplies one checked thought operator"; its thought list, and the code, say a structural declaration never authorizes thought.
 
 ## Online verb learning and sleep
 
-Once open attention has admitted the current observation, the adjacent observed states at `z⁻¹` and `z⁰` supply one verb lesson in both directions. Apply the verb forward to the earlier operand and score against the later one. Apply its tied inverse to the observed later operand and score against the earlier one.
+Once open attention has admitted the current observation, the adjacent observed states at `z⁻¹` and `z⁰` supply one verb lesson in both directions: the verb applied forward to the earlier operand is scored against the later, and its tied inverse applied to the later is scored against the earlier.
 
-*Sleep* is the offline phase on CPU and includes memory consolidation. Its scheduling is independent of sentence boundaries and may span many sentences between runs. During sleep, train verbs on explicit material: for example, a recorded transition identifying the verb and both operand states supports the same forward and inverse lessons. An LTM intension supports training only on the semantic content it encodes, up to its recorded trust. If an endpoint is absent, an inferred endpoint cannot serve as an observed training target. Repeated replay adds no evidential trust to the entry.
-
-### Future Work
-  - **Cognitive feedback to PS.** The present PS grammar provides synthesis and analysis faces. The proposed feedback lets cognition request a finer look at the properties of this occurrence (`analyze`) or chunk its parts into a larger percept (`synthesize`). Conflict on both lanes and repeated absence on both lanes are candidate inputs to the learned request. Evaluate on held-out readings at matched accuracy, counting PS work, extra looks and elapsed time.
-
-*(Implemented in item 1.25 / Phase 4: `boundary` in `ThoughtFaces.py` per §2.3.2 & Eq. 3.16, and `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` per [The Whole Part](background/theWholePart.epub) Equations 3.12–3.14.)*
+*Sleep* is the offline phase on CPU and includes memory consolidation. It is scheduled apart from sentence boundaries. During sleep, verbs train on explicit material: a recorded transition naming the verb and both operand states. An LTM intension supports training only on the content it encodes, up to its recorded trust. An inferred endpoint is not an observed target, and replay adds no trust.
 
 ### Retired from the complete grammar
 
-The declarations for `verb`, `change`, `modifier`, `preposition`, `isTrue`, `isPart`, `isWhole` and `isEqual` are commented in their original phases. Grammars that explicitly declare these operators can still use their implementations.
+`verb`, `change`, `modifier`, `preposition`, `isTrue`, `isPart`, `isWhole` and `isEqual` are commented out in their lists. A grammar that declares them can still use their implementations.
