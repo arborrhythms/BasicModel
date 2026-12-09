@@ -217,3 +217,52 @@ def test_given_imagine_after_training_without_it_the_answer_improves_slowly(worl
         after.append(P.measured(answer, world, test)[0])
     assert all(b > a for a, b in zip(before, after)), (before, after)
     assert statistics.mean(f - e for f, e in zip(first, early)) > 0, (first, early)
+
+
+@pytest.mark.parametrize('arm', ['withheld', 'from start', 'introduced later'])
+def test_ordinary_chooser_answers_held_out_parthood_through_act(tmp_path, monkeypatch, arm):
+    from Assessment import assess_math_examples
+    from SentenceLooks import Looks
+    from SyntheticMath import Example
+    from pretrain_to_age import teach
+    from taught_cut import install, taught_cut
+    from test_item17_places import nominate
+    from test_item18_expect import lesson
+
+    rules = 'attend done enqueue next act dequeue think conceptualize visualize parts wholes cognize intersection union part'
+    if arm == 'from start':
+        rules += ' imagine'
+    model = install(lesson(tmp_path, monkeypatch, rules), taught_cut())
+    try:
+        nominate(model, ('ab', 'cd', 'ef', 'part', 'yes', 'no'))
+        def question(part, whole):
+            return Example('parthood', f"{' '.join(part)} part {' '.join(whole)}",
+                           'yes' if set(part) < set(whole) else 'no')
+
+        train = [question(['ab'], ['ab', 'cd']), question(['ab', 'cd'], ['ab']),
+                 question(['cd'], ['cd', 'ef']), question(['cd', 'ef'], ['cd'])]
+        held = [question(['ef'], ['ab', 'ef']), question(['ab', 'ef'], ['ef'])]
+        optimizer = model.getOptimizer(lr=.003)
+        for epoch in range(4):
+            if epoch == 2 and arm == 'introduced later':
+                model.languageSpace.make_available('imagine')
+            assert ('imagine' in model.languageSpace.enabled_tree_operators()) == (
+                arm == 'from start' or arm == 'introduced later' and epoch >= 2)
+            teach(model, train, optimizer)
+
+        act = Looks._act
+        painted = []
+        def record_act(self, stm, acting, before):
+            after = act(self, stm, acting, before)
+            painted.append(int((after[-1] - before[-1]).sum()))
+            return after
+        monkeypatch.setattr(Looks, '_act', record_act)
+        observations = []
+        for case in held:
+            painted.clear()
+            record, = assess_math_examples(model, [case])
+            observations.append((case.text, case.answer, record.get('returned'), sum(painted)))
+        print(arm, observations)
+        assert all(answer == expected and count > 0 for _, expected, answer, count in observations), observations
+    finally:
+        model.End()
