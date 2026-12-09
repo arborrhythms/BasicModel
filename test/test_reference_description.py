@@ -82,9 +82,11 @@ def test_ordinary_description_keeps_its_phrase_and_scores_by_containment(monkeyp
     cue = torch.zeros_like(red)
     alternatives, _, _ = resolver.score(torch.maximum(blue, ball), predicate, cue, 0, records)
     assert token not in alternatives
-    # Containment reads the changed state, not the earlier description.
+    # The object keeps its identity through a change of state: it is found by
+    # its earlier description and by its changed state (Alec, 2026-12-07,
+    # "t0 red() balloon() t1 popped()").
     current = f.cs.mtm.value_of(token)
-    assert token not in resolver.score(ball, predicate, cue, 0, records)[0]
+    assert token in resolver.score(ball, predicate, cue, 0, records)[0]
     contained, _, _ = resolver.score(torch.minimum(ball, current), predicate, cue, 0, records)
     assert token in contained
     definite = resolver.preview(phrase(f, 'definite', ('union', 'blue', 'ball')),

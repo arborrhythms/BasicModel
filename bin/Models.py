@@ -10843,6 +10843,25 @@ class BasicModel(BaseModel):
                 f"output {tuple(output_tensor.shape)} (placeholder labels)")
         return stacked, mask_t
 
+    def __deepcopy__(self, memo):
+        """A copied model's parts reach each other. The memories and their
+        owners are held by weak links, which a copy keeps as they are; each
+        link whose target was copied with the model is moved to the copy."""
+        import copy, weakref
+        result = object.__new__(type(self))
+        memo[id(self)] = result
+        result.__setstate__(copy.deepcopy(self.__getstate__(), memo))
+        for holder in list(memo.values()):
+            held = getattr(holder, '__dict__', None)
+            if not isinstance(held, dict):
+                continue
+            for name, link in list(held.items()):
+                if isinstance(link, weakref.ref):
+                    copied = memo.get(id(link()))
+                    if link() is not None and copied is not None:
+                        held[name] = weakref.ref(copied)
+        return result
+
     # -- model-owned training seam (What spec 12.16) ----------------------
     @property
     def errors(self):

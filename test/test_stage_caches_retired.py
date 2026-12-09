@@ -109,7 +109,8 @@ class TestReverseRoundtripStillCompletes(unittest.TestCase):
     is a non-NaN scalar."""
 
     def test_terminal_stm_snapshot_available_after_forward(self):
-        """The close dissolves STM; its completed understanding owns reversal."""
+        """The kept close leaves STM its one idea (``STMChunks.keep_close``);
+        the completed understanding owns reversal."""
         model = _make_plain_model()
         # The model's loop forces no enqueue (item 1.4, 572b84e38b): a
         # record with words on its tree needs the reading supplied, the
@@ -123,7 +124,8 @@ class TestReverseRoundtripStillCompletes(unittest.TestCase):
         with torch.no_grad():
             result = model.forward(_one_input(model))
             held = model._capture_understanding(result)
-        self.assertIsNone(model.conceptualSpace.stm.snapshot())
+        kept = model.conceptualSpace.stm.snapshot()
+        self.assertEqual(tuple(kept.shape[:2]), (1, 1))
         self.assertTrue(held.sentence_records)
         self.assertGreater(int(held.sentence_records[-1].end_depth.sum()), 0)
 

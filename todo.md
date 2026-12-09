@@ -309,26 +309,54 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     lands** (Alec, 2026-12-08: "a refactoring of the memories and MTM is underway, and
     schedule defects in that stack to be spot checked after integration with that large
     refactor"). Each with the site found:
-    - STM size, since `f68ce0122f`: `test_stm_push_compile.py` (4) and
-      `test_truth_ideas_routing.py` (2), `_stm_shift_and_push` (`bin/Spaces.py`) writes
-      `[B, cap, D]` where the tree has `2 * cap` places; `test_prior_stm_symbol_peer.py` (5),
-      `decode_prior_stm_peer` ("STM capacity 512 != CS locations 8"); `test_thought_infer.py`
-      (4) and `test_item20_round1.py` (2), `ThoughtChunks.put` overflow;
-      `test_peer_pipeline.py` (2).
-    - `test_event_storage.py` (3): MTM staged ideas take the durable store's address domain
-      and number their rows from 0, so `('ltm','stm-v1',0)` resolves in both stores.
-    - `test_episodic_concepts.py` (1): the query of `f65064f87c` skips rows held in STM
-      (`held_rows`), and the test's only episodic row is the STM focus (by reading).
-    - `test_part_store.py` (1): `_unindex_row` discards the sentence handle at LTM1 retention.
-    - `test_word_store.py` (1): candidate spellings are staged from the MTM `word_pool`, so
-      forgetting a definition leaves its surface valid (by reading).
-    - `test_reference_description.py` (2): to be restated on the ruling below ("t0 red()
-      balloon() t1 popped()"): the object is found by its earlier description and by its
-      changed state.
-    - `test_stage_caches_retired.py` (1): `STMChunks.keep_close` leaves one node, so the
-      snapshot after a close is not None.
-    - `test_compiled_word_chunk.py::test_no_grad_fallback` (1): a model and its `deepcopy`
-      share one STM and clock (the space reaches STM by a weak reference the copy keeps).
+    - **Spot-checked and repaired on `claude/memory-spot-checks` (C2, 2026-12-08, CPU):**
+      `test_stm_push_compile.py`, `test_prior_stm_symbol_peer.py`, `test_thought_infer.py`,
+      `test_event_storage.py`, `test_part_store.py`, `test_word_store.py`,
+      `test_reference_description.py`, `test_stage_caches_retired.py`,
+      `test_compiled_word_chunk.py`, `test_truth_ideas_routing.py` and
+      `test_item135_symbol_access.py` pass whole; no `STMChunks.FIELDS` shape changed. In `bin/`:
+      - `_stm_shift_and_push` (`bin/Spaces.py`) rolls the first `cap` places of each slab and
+        leaves the tree's other places; `decode_prior_stm_peer` reads the vine
+        (`STMChunks.vine`) and compares the vine's width with the CS locations.
+      - `StagedIdeas._write_point` (`bin/Memory.py`) advances the STM0 durable's
+        `_next_row_name` past a name it issues, so a staged idea and a durable row no longer
+        share `('ltm','stm-v1',0)`.
+      - `_unindex_row` (`bin/Memory.py`) keeps the sentence handle at LTM1 retention, as its
+        docstring and the rebuild path say.
+      - `BasicModel.__deepcopy__` (`bin/Models.py`) re-points each weak link whose target
+        was copied to the copy, so a model and its `deepcopy` no longer share STM, MTM, the
+        LTM store or the clock; `MediumTermMemory.__deepcopy__` rebuilds its ledger views.
+      In tests (caller side): slab widths are `stm.nodes`, the vine's are
+      `STMChunks.entries`; a kept close leaves one idea; the word-store test clears the
+      allocator's `word_descriptions` with the definitions it forgets.
+    - **Restated, for Alec to confirm:**
+      - `ThoughtChunks.put` on a full vine raises `OverflowError` ("thought focus cannot
+        exceed the constructed STM capacity"); its drop branch needs every node of the
+        tree held, which a vine of `capacity` entries in `2 * capacity` places never
+        reaches by `put` alone. `test_thought_infer.py` (4) and `test_item20_round1.py` (2)
+        now expect the refusal. If a full vine should drop instead, it is a change in
+        `put`.
+      - `test_reference_description.py` (2) on the ruling below: the earlier description
+        still finds the token.
+    - **Cross-brick discourse (`test_step4_cross_brick_memory_carries_across_successive_bricks`):**
+      not a memory defect. `Omission.draw` is idle at Brick 1 (its rates start at zero) and
+      draws once Brick 1 is observed, so Brick 2 loses a word in roughly one run in four; a
+      hidden word has no form row, the supplied reading asks for it at all 64 rounds, the
+      sentence closes with no tree and nothing is admitted to discourse. The test sets
+      `omission.target` to 1 (the no-omission setting); 24 of 24 runs pass. Open for 1.4:
+      a supplied reading (`SourceOrder`) lists hidden words, and nothing ends the look at
+      a word that returns no unit.
+    - **Left open (not capacity arithmetic):**
+      - `test_peer_pipeline.py::test_functional_stm_state_is_fullgraph_while_loop_safe`:
+        `STMChunks.deposit` returns the fields it does not write as the tensors it was
+        given, and `torch.while_loop` refuses a body whose outputs alias its inputs. The
+        fix is in `deposit` or `functional_push_step_masked` (Antigravity, `.state`). The
+        file's other case passes with the fixture given `nodes=stm.nodes`.
+      - `test_item20_round1.py::test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient[3]`:
+        `ReadingIndex`, "transposition requires a node a binary rule made" (1.4).
+      - `test_episodic_concepts.py` (1): fails before the `held_rows` query the earlier note named, with no
+        episodic entry in the store after the nominating reading; supplying the grammar's
+        rounds did not change it. Not traced.
     - `test_item18_trust.py::test_51[True]` (1): `LTM0 construction capacity exhausted` in
       the lesson (64 rows, 33 written a pass). `test_item17_corpus_parthood.py` (1):
       `MediumTermMemory.match_candidate` is never reached.

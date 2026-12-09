@@ -871,6 +871,10 @@ def test_missing_surface_snapshot_is_a_staging_error_without_input_fallback():
         assert target_ready and bool(target_valid[:, 0].any())
         from definition_fixtures import forget_definitions
         forget_definitions(owner)
+        # A word that names no object still spells its own form
+        # (``Interpret.objectless``); its surface is missing once its
+        # description is.
+        owner._concept_allocator.word_descriptions.clear()
         m._stage_snapshot_bytes()
         ready, bank, values, valid = m._snapshot_tables(reference)
         assert ready and not bool(valid.any())

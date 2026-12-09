@@ -87,7 +87,7 @@ class TestStmLtmTrust(unittest.TestCase):
         cs._tetralemma_trust = lambda rel, truth_set=None: (0.8, 0.1, 0.1, 0.0)
         D = int(cs.nDim)
         cs.stm.ensure_batch(2)
-        buf = torch.zeros(2, cs.stm.capacity, D)
+        buf = torch.zeros(2, cs.stm.nodes, D)
         buf[0, 2, 0] = 1.0          # row 0 predicate (slot depth-1)
         cs.stm._buffer = buf
         cs.stm._depth = torch.tensor([3, 1], dtype=torch.long)
@@ -107,7 +107,7 @@ class TestStmLtmTrust(unittest.TestCase):
         cs._tetralemma_trust = lambda rel, truth_set=None: (0.8, 0.1, 0.1, 0.0)
         D = int(cs.nDim)
         cs.stm.ensure_batch(2)
-        buf = torch.zeros(2, cs.stm.capacity, D)
+        buf = torch.zeros(2, cs.stm.nodes, D)
         buf[0, 2, 0] = 1.0
         cs.stm._buffer = buf
         cs.stm._depth = torch.tensor([3, 1], dtype=torch.long)

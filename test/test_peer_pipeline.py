@@ -628,7 +628,7 @@ def test_functional_stm_push_matches_owner_commit_and_preserves_masked_rows():
     orders = torch.arange(B * capacity).reshape(B, capacity)
     from chunk_fixtures import from_stack
     stm.set_state(from_stack(buffer, torch.tensor([1, 3, 4]), orders,
-        orders + 20, orders + 40, orders.to(torch.float32) + 0.5))
+        orders + 20, orders + 40, orders.to(torch.float32) + 0.5, nodes=stm.nodes))
     before = tuple(t.clone() for t in stm.state)
 
     ideas = torch.randn(B, D)
