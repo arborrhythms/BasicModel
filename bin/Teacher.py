@@ -213,6 +213,110 @@ class Teacher:
             raise ValueError('use the teacher that owns the student')
         return teach_course(model, **options)
 
+    def teach_stage(self, model, cases, optimizer, *, previous_input: bool = False):
+        """Train one lesson stage while cleanly scoping Data inputs/targets and contexts."""
+        from Assessment import present_context
+        from What import What
+
+        data = model.inputSpace.data
+        previous = data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses
+        try:
+            model.train()
+            if previous_input:
+                if any(len(q.context) != 1 or q.context[0] != q.answer for q in cases):
+                    raise ValueError('temporal practice requires one preceding answer presentation')
+                data.train_input = [text for q in cases for text in (*q.context, q.text)]
+                data.source_addresses = {'train': [dict(document=i // 2, sentence=i % 2)
+                                                    for i in range(len(data.train_input))]}
+            else:
+                data.train_input = [case.text for case in cases]
+                data.source_addresses = {'train': [dict(document=i, sentence=0)
+                                                    for i in range(len(cases))]}
+            data.text_answers = None if previous_input else {'train': [case.answer for case in cases]}
+            for index, case in enumerate(cases):
+                try:
+                    model.begin_presentation()
+                    data.has_supervised_outputs = not previous_input and case.answer is not None
+                    present_context(model, case.context)
+                    source = model.inputSpace.prepInput([case.text])
+                    if previous_input:
+                        question = What.past(2 * index + 1)
+                    elif case.answer is None:
+                        question = What.present(index)
+                    else:
+                        question = What.supervised(index, prompt=case.prompt)
+                    model._thought_document_ends = (True,)
+                    batch, _ = model.runBatch(
+                        train=True,
+                        optimizer=optimizer,
+                        batchSize=1,
+                        split='train',
+                        questions=(question,),
+                        batch_override=(source, torch.empty(1, 0, device=source.device)),
+                    )
+                    if batch is None:
+                        raise RuntimeError(f'no training result for presentation {index}')
+                    del batch
+                finally:
+                    model._thought_document_ends = ()
+                    model.End()
+                    model.flush_word_buffers()
+                    model.dispatch_per_row_reset([True])
+                    model.dispatch_soft_reset()
+                    model.post_tick_compact()
+        finally:
+            data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses = previous
+
+    def teach_curriculum(
+        self,
+        model,
+        stages,
+        *,
+        optimizer=None,
+        rounds: int = 4,
+        evaluate_fn=None,
+        verify_reload: bool = False,
+    ):
+        """Advance stage-by-stage with prerequisite regression checks and optional reload certification."""
+        if optimizer is None:
+            optimizer = model.getOptimizer()
+        stages = tuple(stages)
+        history = []
+        certified_stages = []
+        for index, (stage_name, train_cases, val_cases) in enumerate(stages):
+            stage_passed = False
+            for attempt in range(max(1, int(rounds)) + 1):
+                if callable(evaluate_fn):
+                    all_ok = True
+                    for prior_name, _, prior_val in stages[:index + 1]:
+                        checks = evaluate_fn(model, prior_val)
+                        ok = all(row.get('correct', row.get('status') == 'passed') for row in checks)
+                        history.append(dict(stage=prior_name, round=attempt, checks=checks, ok=ok))
+                        if not ok:
+                            all_ok = False
+                            self.teach_stage(model, stages[[s[0] for s in stages].index(prior_name)][1], optimizer)
+                            break
+                    if all_ok:
+                        stage_passed = True
+                        break
+                    if attempt == rounds:
+                        break
+                else:
+                    self.teach_stage(model, train_cases, optimizer)
+                    stage_passed = True
+                    history.append(dict(stage=stage_name, round=attempt, ok=True))
+                    break
+            if verify_reload and stage_passed:
+                snapshot = copy.deepcopy(model.state_dict())
+                model.load_state_dict(snapshot, strict=True)
+            if stage_passed:
+                certified_stages.append(stage_name)
+        return dict(
+            status='passed' if len(certified_stages) == len(stages) else 'learning',
+            certified=tuple(certified_stages),
+            history=history,
+        )
+
     def __deepcopy__(self, memo):
         """Copy model-owned Teacher state without copying a live loss graph.
 

@@ -275,10 +275,9 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
             if boundaries['passed'] != boundaries['total']:
                 history.append(dict(stage='word boundaries', status='learning', **boundaries))
                 return history
-        begin_echo_lesson(model)
+        begin_echo_lesson(model, include_act=True)
         language = model.languageSpace
         motor_lesson = (*ECHO_OPERATORS, 'act')
-        language.make_available('act')
         rules, tree = language.rule_available.clone(), language.tree_available.clone()
         try:
             language.rule_available.zero_()
@@ -344,6 +343,33 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
         passed = passed and all(row['status'] == 'passed' for row in grades.values())
     report['status'] = 'passed' if passed else 'transfer failed'
     return report
+
+
+def run_demo(model=None, *, through='addition', facts_per_round=2, rounds=2, seed=0):
+    """Run a compact multimodal synthetic math playground demo and return course + modality summary."""
+    from AssessmentMath import early_abilities, number_modalities
+    from Models import BaseModel
+    from data import Data
+    from pathlib import Path
+
+    owns_model = model is None
+    if owns_model:
+        config = Path(__file__).resolve().parents[1] / 'data/Basic.xml'
+        model, _ = BaseModel.from_config(str(config), data=Data())
+    try:
+        course = teach_course(
+            model,
+            seed=seed,
+            facts_per_round=facts_per_round,
+            rounds=rounds,
+            through=through,
+        )
+        abilities = early_abilities(model, seed=seed, count=min(4, max(1, facts_per_round)))
+        modalities = number_modalities(model, list(range(min(4, max(1, facts_per_round)))), include_scalar=True)
+        return dict(course=course, abilities=abilities, modalities=modalities)
+    finally:
+        if owns_model:
+            model.End()
 
 
 def main(argv=None):

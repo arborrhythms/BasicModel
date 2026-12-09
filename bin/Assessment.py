@@ -531,8 +531,12 @@ def _answer(model, case, index, answers, inputs, state, *, timing=None):
         if timing is not None:
             timing.append(time.perf_counter() - t0)
         returned = None if batch is None else batch.outputPred
-        if returned is None or returned.is_floating_point():
+        if returned is None:
             return None
+        if returned.is_floating_point():
+            if returned.numel() == 1:
+                return float(returned.item())
+            return [float(v) for v in returned.detach().reshape(-1).tolist()]
         return bytes(returned.detach().reshape(-1).tolist()).rstrip(b'\0').decode('latin1')
 
 
@@ -609,15 +613,14 @@ def units_across_modality(model):
 ECHO_OPERATORS = ('attend', 'enqueue', 'done')
 
 
-def begin_echo_lesson(model):
+def begin_echo_lesson(model, *, include_act=False):
     """Raise the operators of the echo lesson (:data:`ECHO_OPERATORS`) that
     do not run yet (:meth:`Language.LanguageSpace.make_available`), the
     assessment's step from ``attend`` alone to ``attend``, ``enqueue`` and ``done``.
-    Returns the names raised. The operators of the stages after the 1.00
-    row (``doc/ModelAge.md``, "How the tasks are taught") are not raised
-    here."""
+    Pass ``include_act=True`` to also open motor ``act``. Returns the names raised."""
     language = model.languageSpace
-    raised = tuple(name for name in ECHO_OPERATORS if not bool(language.runs(name)))
+    targets = (*ECHO_OPERATORS, 'act') if include_act else ECHO_OPERATORS
+    raised = tuple(name for name in targets if not bool(language.runs(name)))
     for name in raised:
         language.make_available(name)
     return raised

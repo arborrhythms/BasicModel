@@ -335,3 +335,25 @@ def test_synthetic_presentations_cover_the_age_chart_and_graded_arithmetic():
     assert all(1 <= len(group) <= 3 for group in grades.values())
     assert all(all('the answer is' not in text for text in q.context)
                for cases in grades.values() for q in cases)
+
+
+def test_begin_echo_lesson_include_act_and_scalar_modalities(tmp_path, monkeypatch):
+    from Assessment import begin_echo_lesson
+    from AssessmentMath import number_modalities
+    from test_item14_single_output import running
+    from test_item17_places import model_for
+
+    echo_model = running(tmp_path, monkeypatch, 'attend')
+    try:
+        raised = begin_echo_lesson(echo_model, include_act=True)
+        assert set(raised) == {'enqueue', 'done', 'act'}
+    finally:
+        echo_model.End()
+
+    mm_model = model_for(tmp_path, monkeypatch, architecture_overrides={'sceneShape': '4 4 1'})
+    try:
+        rows = number_modalities(mm_model, [0, 1], include_scalar=True)
+        assert {row['source'] for row in rows} == {'word', 'pixel', 'scalar'}
+        assert len(rows) == 6
+    finally:
+        mm_model.End()

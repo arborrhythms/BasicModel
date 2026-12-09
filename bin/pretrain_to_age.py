@@ -22,6 +22,9 @@ def save_checkpoint(model, path):
 
 
 def teach(model, cases, optimizer, *, previous_input=False):
+    teacher = getattr(model, 'teacher', None)
+    if teacher is not None and hasattr(teacher, 'teach_stage'):
+        return teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
     data = model.inputSpace.data
     previous = data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses
     try:
@@ -187,7 +190,7 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
                 record('exhausted')
                 break
             if name == echo:
-                begin_echo_lesson(model)
+                begin_echo_lesson(model, include_act=True)
             if prepare is not None and resume is None and not attempts:
                 if prepare(model, optimizer) is False:
                     report['first_unmet'] = 'held-out cut'

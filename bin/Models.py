@@ -1603,6 +1603,73 @@ class BaseModel(Mereology, nn.Module):
     reconstruction_basis_limit = 16
     primed_seen_capacity = 512
     word_expectation_gain = 0.0
+
+    def __deepcopy__(self, memo):
+        import copy as _copy
+        import weakref
+        existing = memo.get(id(self))
+        if existing is not None:
+            return existing
+        result = object.__new__(type(self))
+        memo[id(self)] = result
+        for key, value in self.__dict__.items():
+            object.__setattr__(result, key, _copy.deepcopy(value, memo))
+        seen_objs = set()
+        stack = [result]
+        while stack:
+            cur = stack.pop()
+            if id(cur) in seen_objs:
+                continue
+            seen_objs.add(id(cur))
+            d = getattr(cur, '__dict__', None)
+            if isinstance(d, dict):
+                for attr, val in list(d.items()):
+                    if isinstance(val, weakref.ReferenceType):
+                        target = val()
+                        if target is not None and id(target) in memo:
+                            d[attr] = weakref.ref(memo[id(target)])
+                    elif isinstance(val, (dict, list, tuple)):
+                        stack.append(val)
+                    elif hasattr(val, '__dict__') and not torch.is_tensor(val):
+                        stack.append(val)
+                modules_dict = d.get('_modules')
+                if isinstance(modules_dict, dict):
+                    stack.extend(m for m in modules_dict.values() if m is not None)
+            elif isinstance(cur, dict):
+                for k, v in list(cur.items()):
+                    if isinstance(v, weakref.ReferenceType):
+                        target = v()
+                        if target is not None and id(target) in memo:
+                            cur[k] = weakref.ref(memo[id(target)])
+                    elif isinstance(v, (dict, list, tuple)) or (hasattr(v, '__dict__') and not torch.is_tensor(v)):
+                        stack.append(v)
+            elif isinstance(cur, list):
+                for i, v in enumerate(cur):
+                    if isinstance(v, weakref.ReferenceType):
+                        target = v()
+                        if target is not None and id(target) in memo:
+                            cur[i] = weakref.ref(memo[id(target)])
+                    elif isinstance(v, (dict, list, tuple)) or (hasattr(v, '__dict__') and not torch.is_tensor(v)):
+                        stack.append(v)
+        if getattr(result, 'ltm', None) is not None:
+            if getattr(result, 'stm', None) is not None and getattr(result.stm, 'model_state', None) is not None:
+                result.ltm._temporal_owner = weakref.ref(result.stm.model_state)
+            if getattr(result.ltm, 'parts', None) is not None:
+                result.ltm.parts._ltm_write_owner = weakref.ref(result.ltm)
+        if getattr(result, 'stm', None) is not None and getattr(result, 'conceptualSpaces', None):
+            host = result.conceptualSpaces[0] if getattr(result, '_share_concept_dictionary', False) else result.conceptualSpaces[-1]
+            host_ref = weakref.ref(host)
+            for store in getattr(result.stm, '_thought_stores', ()):
+                store.each(lambda st, r=host_ref: setattr(
+                    st, '_external_memory',
+                    lambda r=r: r()._closed_clause_store() if r() is not None else None))
+        law_ref = weakref.ref(result)
+        law_get = lambda r=law_ref: r()._concept_owner()._definition_index() if r() is not None else None
+        if getattr(result, 'perceptualSpace', None) is not None and hasattr(result.perceptualSpace, 'install_reference_update_law'):
+            result.perceptualSpace.install_reference_update_law(law_get, side='object')
+        if getattr(result, 'wholeSpace', None) is not None and hasattr(result.wholeSpace, 'install_reference_update_law'):
+            result.wholeSpace.install_reference_update_law(law_get, side='word')
+        return result
     expectation_prime_enabled = True
     expectation_omission_threshold = 0.5
     reconstruct_in_loop = False

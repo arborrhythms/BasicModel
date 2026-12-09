@@ -23,8 +23,8 @@ def math_cases(seed, count):
 
 
 @torch.no_grad()
-def number_modalities(model, numbers):
-    """Read each quantity twice and score both outputs from each reading."""
+def number_modalities(model, numbers, *, include_scalar=False):
+    """Read each quantity across configured modalities and score both outputs from each reading."""
     from Assessment import _State, preserved
     from Output import intensity
     from Spaces import SentenceTooLong
@@ -38,11 +38,17 @@ def number_modalities(model, numbers):
             raise ValueError('the intensity lesson represents numbers zero through ten')
         word, level = NUMBER_WORDS[number], 25 * number
         scene = [[0, 0, 0, level]] if level else torch.zeros(1, 1)
-        for sense, stimulus in [('word', word), ('pixel', dict(text='', scene=scene))]:
+        modes = [('word', word), ('pixel', dict(text='', scene=scene))]
+        if include_scalar:
+            modes.append(('scalar', dict(text='', scalar=level / 255.)))
+        for sense, stimulus in modes:
             record = dict(number=number, source=sense, expected_word=word, expected_value=level / 255.)
             records.append(record)
+            needs_intensity = sense in ('pixel', 'scalar')
             if space.model_type != 'embedding' or (sense == 'pixel' and
-                    not (space.reads_intensity and space.scene_shape)) or (sense == 'word' and not space.reads_text):
+                    not (space.reads_intensity and space.scene_shape)) or (
+                    sense == 'scalar' and not space.reads_intensity) or (
+                    sense == 'word' and not space.reads_text):
                 record.update(status='unavailable', reason='input modality unavailable')
                 continue
             try:

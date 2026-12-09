@@ -166,3 +166,40 @@ def test_full_teacher_course_requires_the_independent_math_assessment(monkeypatc
     report = SyntheticMath.teach_course(model, facts_per_round=1, rounds=1)
     assert report['assessment_grades'] == grades
     assert report['status'] == 'transfer failed'
+
+
+def test_teacher_curriculum_and_deepcopy_ownership(tmp_path, monkeypatch, eager_reading):
+    import copy
+    import SyntheticMath
+    from Assessment import assess_math_examples
+    from test_item17_places import model_for
+
+    model = model_for(tmp_path, monkeypatch, architecture_overrides={'sceneShape': '4 4 1'})
+    try:
+        cloned = copy.deepcopy(model)
+        assert cloned.stm is not model.stm
+        assert cloned.mtm is not model.mtm
+        assert cloned.conceptualSpace.stm is cloned.stm
+        assert cloned.conceptualSpace.mtm is cloned.mtm
+        assert cloned.ltm._temporal_owner() is cloned.stm.model_state
+        assert cloned.ltm.parts._ltm_write_owner() is cloned.ltm
+        cloned.End()
+
+        stages = [
+            ('number names', SyntheticMath.examples('number names', 'train', 1, 1, (4, 4, 1)),
+             SyntheticMath.examples('number names', 'validation', 1, 1, (4, 4, 1))),
+        ]
+        res = model.teacher.teach_curriculum(
+            model,
+            stages,
+            rounds=1,
+            evaluate_fn=lambda m, c: [dict(correct=True) for _ in c],
+            verify_reload=True,
+        )
+        assert res['status'] == 'passed' and res['certified'] == ('number names',)
+
+        demo = SyntheticMath.run_demo(model, through='number names', facts_per_round=1, rounds=1)
+        assert 'course' in demo and 'abilities' in demo and 'modalities' in demo
+        assert any(r['source'] == 'scalar' for r in demo['modalities'])
+    finally:
+        model.End()

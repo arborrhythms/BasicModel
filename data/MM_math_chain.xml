@@ -7,7 +7,7 @@
   <architecture>
     <bindingDepth>3</bindingDepth>
     <conceptBinding>aligned</conceptBinding>
-    <conceptLayers>1</conceptLayers>
+    <conceptLayers>2</conceptLayers>
     <syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise>
     <serialObjectMeta>true</serialObjectMeta>
