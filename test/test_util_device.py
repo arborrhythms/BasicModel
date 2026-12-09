@@ -143,9 +143,12 @@ class TestCudaSanityChecks(unittest.TestCase):
         clear=False,
     )
     @mock.patch("util.resolve_device", return_value="mps")
-    def test_auto_compile_mode_uses_safe_mps_default(self, resolve_mock):
-        self.assertEqual(util.auto_compile_mode(), "default")
-        resolve_mock.assert_called_once_with("mps")
+    def test_auto_compile_mode_autotunes_mps_from_torch_2_14(self, resolve_mock):
+        with mock.patch.object(util.torch, "__version__", "2.13.0"):
+            self.assertEqual(util.auto_compile_mode(), "default")
+        with mock.patch.object(util.torch, "__version__", "2.14.0"):
+            self.assertEqual(util.auto_compile_mode(), "max-autotune")
+        resolve_mock.assert_called_with("mps")
 
     @mock.patch.dict(
         os.environ,

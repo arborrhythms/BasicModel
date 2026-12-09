@@ -606,7 +606,7 @@ def auto_compile_mode():
       max-autotune     -> Inductor + CUDAGraphs + autotune.
       max-autotune-no-cudagraphs
                        -> autotune without CUDAGraphs.
-      (empty / unset)  -> "default" on MPS, "max-autotune" elsewhere.
+      (empty / unset)  -> "max-autotune"; "default" on MPS before torch 2.14.
 
     The non-MPS default is ``max-autotune`` -- empirical winner on the GB10
     training bench (basicmodel/bin/bench_compile.py, MM_20M_legacy.xml,
@@ -631,22 +631,19 @@ def auto_compile_mode():
     """
     override = os.environ.get("MODEL_COMPILE_MODE", "").strip().lower()
     if not override:
-        # The complete higher-order word loop's max-autotune backward can
-        # crash inside Metal's completion-queue resource release
-        # (EXC_BAD_ACCESS in MTLResourceListChunkFreeEntries) even though the
-        # identical fullgraph is stable in Inductor's default mode.  This is a
-        # backend lifetime failure, not a model exception that Python can
-        # catch.  Keep autotuning as the measured winner on CUDA/CPU, but make
-        # the safe single-graph Metal schedule the MPS default. An explicit
-        # MODEL_COMPILE_MODE remains the requested policy; ``compile`` removes
-        # only CUDA-graph capture when that policy is applied to MPS.
+        # Before PyTorch 2.14 the complete higher-order word loop's
+        # max-autotune backward could crash inside Metal's completion-queue
+        # resource release (EXC_BAD_ACCESS in MTLResourceListChunkFreeEntries),
+        # a backend lifetime failure Python cannot catch, so those MPS builds
+        # keep Inductor's default mode. 2.14 fixed that path (see
+        # ``_effective_compile_mode``); from there MPS autotunes like CUDA/CPU.
         try:
             _dev = str(resolve_device(
                 os.environ.get(
                     "BASICMODEL_DEVICE", "").strip().lower() or "gpu"))
         except Exception:
             _dev = "cpu"
-        if _dev.startswith("mps"):
+        if _dev.startswith("mps") and not _torch_version_at_least(2, 14):
             return "default"
         return "max-autotune"
     if override in _COMPILE_MODES:
@@ -843,7 +840,7 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
       "reduce-overhead" -> Inductor + CUDAGraphs; faster runtime, slow compile.
       "max-autotune"    -> Inductor + CUDAGraphs + autotune; slowest compile.
 
-    The device default is ``default`` on MPS and ``max-autotune`` elsewhere.
+    The device default is ``max-autotune``; MPS builds before torch 2.14 use ``default``.
     Set ``MODEL_COMPILE_MODE`` to override it explicitly. CUDA-graph-bearing
     requests are reduced to their non-CUDAGraph equivalent on MPS; CUDA
     retains the requested mode unchanged. The
