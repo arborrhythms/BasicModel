@@ -7218,6 +7218,8 @@ class SelectedSigma(Layer):
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
         self._changed()
+        if not torch.compiler.is_compiling() and live_places.numel():
+            self._pile_layout()
 
     def _depth(self, kind):
         """The longest chain of the triangle's entries: each slot's level
@@ -7357,6 +7359,8 @@ class SelectedSigma(Layer):
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
         self._changed()
+        if not torch.compiler.is_compiling() and self.live_places.numel():
+            self._pile_layout()
         return result
 
     # --- the table and the entries ------------------------------------------
@@ -9994,7 +9998,7 @@ class ConceptStore(Layer):
             mine = [r for r in rows if start <= r < end]
             if not mine:
                 continue
-            at_cpu = torch.tensor(mine, dtype=torch.long)
+            at_cpu = torch.tensor(mine, dtype=torch.long, device='cpu')
             stated_slice_cpu = stated_cpu.index_select(0, at_cpu)
             table = stated_slice_cpu.gather(1, (stated_slice_cpu < 0).to(torch.int8).argsort(dim=1, stable=True))
             local = [r - start for r in mine]

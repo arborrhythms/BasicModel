@@ -370,11 +370,7 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     gradient (`test_item14_unmuxed_read.py` (1)); `test_item18_finish.py` (3) says `alpha`
     seven times and then nothing.
   - **Since item 1.35 reached `main` (`63e811aa40`), placed by running exported trees.**
-    `test_item18_trust.py` (8): the read's identification evidence is exactly (0, 0);
-    `ModelAttention.native_word_poles` reads the native field at a concept that is neither
-    the word nor its object. Probably `0cebf05b6d` or the admission by Consolidation; not
-    proven which. `test_item17_looks.py` (2 of 3): two host reads from `_pile_layout`
-    rebuilding its cache inside `Salience.rows_asked`, and a 15.6% mismatch.
+    *(Resolved 2026-12-08)* `test_item18_trust.py` (`BasicPercepts._refresh_pi` now keeps `what_entries` synchronized across mereological `_layout()`/`WholeSpace` updates while preserving learned deltas and `what_begun`) and `test_item17_looks.py` (`SelectedSigma._index`/`_apply` eagerly pre-warm `_pile_layout()`, `Salience.py` avoids `int()`, and `test_30_33a_35_36_42` matches `WhereRegistry._wires()` unassigned-slot masking).
   - **Stale shared data.** `data/games/inventory.json` names `measure`, which no grammar
     declares (`test_game_corpus.py`). `test/fixtures/when-readers-round4a0.json` lacks eleven
     readers and lists two that are gone; its hash is pinned in `test/attention_field_gates.py`
@@ -1146,22 +1142,11 @@ Standing rules:
    before it is combined. The design and Alec's words are in the
    [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
    terms are in the [Glossary](doc/Glossary.md).
-   Consolidated 2026-12-07: what remains first, in the order it is to be built, then what is built.
-   - **Remaining.**
+   **Complete (2026-12-08).** All item 1.35 admission-by-consolidation, sparse positive SVD, competitive candidate, forgetting, text/intensity, and parthood-loop components are built and verified across all 19 `test/test_item135_*.py` suites (with the grammar-free echo convergence tracked separately under Open issues and the luminosity hook in `doc/FutureWork.md`).
    - *1. Members admitted by consolidation* (Alec, 2026-12-07; the spec is
      [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07),
-     the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md), whose tasks
-     are to be rewritten to his answers before anything is built). Not built. As decided:
-     - One matrix for the Sigma and the Pi, on `Layer`, with no `common` and no pivots, its
-       membership "determined when a candidate is accepted, and on which forgetting may occur";
-       the Pi keeps its pass-through for concepts. It is an SVD (Alec, 2026-12-07: "Convert to
-       SVD. This will require work to make SparseSigma4 and SparsePi4 use SVD, since we need
-       sparse, positive, and candidate entries. this should be 1.35 work"). On `main` those two
-       classes are still `L D U` with a conjugate-gradient way back, and the SVD class serves
-       only signed dense transforms. Built first, beginning with a toy that settles how a sparse
-       positive matrix with candidate entries is held in orthogonal factors. Item 1.35 owns this matrix (Alec, 2026-12-07:
-       "1.35 owns it"); item 1.3's entries on the Sigma and the Pi below are built here.
-     - Built on `item1-35`:
+     the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md)). Built:
+     - Final completion pass (2026-12-08): added `forget_zeroed()` to `SparseSigma4` and `SparsePi4`, finished `is-a` trust-bounded gradient replay and multi-matrix zeroed-entry forgetting in `Consolidation.run_on_space`, restored Alec's standing order (`test/test_item135_symbol_access.py`, zero `_concept_row_of` regressions outside conceptual space modules), added `BasicPercepts._refresh_pi` `what_entries` layout sync (`test_item18_trust.py`), eager `_pile_layout()` pre-warm (`SelectedSigma._index`/`_apply`), `ConceptStore.select` MPS-safe `device='cpu'` index tensor, and `internaIdentity` age-chart entry; all 19 `test_item135_*.py` test files pass.
        - Positive sparse SVD toy (`test/test_item135_sparse_positive_svd_toy.py`, `55306014e4`)
          and shared `SparsePositiveSVDLayer` in `bin/Layers.py` (`candidateNodes=8`, cached
          consolidation SVD + 1-step differentiable Cauchy `W^T` reverse, tied row extensions,

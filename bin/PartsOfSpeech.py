@@ -191,10 +191,11 @@ class PartsOfSpeech(nn.Module):
         positions = bank.W if derived is None else derived.placement
         parts = getattr(owner._concept_allocator, 'parts', None)
         if torch.compiler.is_compiling():
-            arg_values = torch.stack([
-                extension(owner, self.concepts[name]) * bank.trust.lengths[owner._concept_row_of(self.concepts[name]), 0]
-                for name in self.arguments
-            ]).to(device=like.device, dtype=like.dtype)
+            rows_arg = self._argument_rows.to(bank.trust.lengths.device)
+            arg_values = (
+                torch.stack([extension(owner, self.concepts[name]) for name in self.arguments])
+                * bank.trust.lengths[rows_arg, 0][:, None]
+            ).to(device=like.device, dtype=like.dtype)
         else:
             lengths = bank.trust.lengths
             key = (
@@ -208,10 +209,11 @@ class PartsOfSpeech(nn.Module):
             if cached is not None and cached[0] == key:
                 arg_values = cached[3]
             else:
-                arg_values = torch.stack([
-                    extension(owner, self.concepts[name]) * lengths[owner._concept_row_of(self.concepts[name]), 0]
-                    for name in self.arguments
-                ]).to(device=like.device, dtype=like.dtype)
+                rows_arg = self._argument_rows.to(lengths.device)
+                arg_values = (
+                    torch.stack([extension(owner, self.concepts[name]) for name in self.arguments])
+                    * lengths[rows_arg, 0][:, None]
+                ).to(device=like.device, dtype=like.dtype)
                 self.__dict__['_argument_fit_dev_cache'] = (key, lengths, positions, arg_values)
         flat = words.reshape(-1)
         ids_dev = flat.to(device=positions.device, dtype=torch.long)

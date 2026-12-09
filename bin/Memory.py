@@ -2347,13 +2347,13 @@ class Memory(MemoryStore, nn.Module):
             sym_ord = torch.full((len(idx), 2), -1, dtype=torch.long, device=kinds.device)
             owner_ref = self.__dict__.get('_concept_owner')
             owner = None if not callable(owner_ref) else owner_ref()
-            if owner is not None and hasattr(owner, '_concept_row_of') and hasattr(owner, '_row_order'):
+            if owner is not None and hasattr(owner, 'symbol_order'):
                 for side in (0, 1):
                     sym_mask = (kinds[:, side] == SYMBOL) & (refs[:, side] >= 0)
                     for pos_i in sym_mask.nonzero(as_tuple=False).flatten().tolist():
-                        row = owner._concept_row_of(int(refs[pos_i, side]))
-                        if row is not None:
-                            sym_ord[pos_i, side] = int(owner._row_order(row))
+                        ord_val = owner.symbol_order(int(refs[pos_i, side]))
+                        if ord_val is not None:
+                            sym_ord[pos_i, side] = ord_val
             both_sym = (k0 == SYMBOL) & (k1 == SYMBOL)
             sym_kind = torch.where((sym_ord[:, 0] >= 0) & (sym_ord[:, 1] >= 0) & (sym_ord[:, 0] < sym_ord[:, 1]),
                                    out.new_tensor(REL_TYPE), out.new_tensor(REL_PART))

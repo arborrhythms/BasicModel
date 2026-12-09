@@ -234,7 +234,7 @@ def past(owner, like, *, present_only=False):
     if present_only and getattr(owner, 'percept_delay', False):
         # These columns contributed zero on the way up. Exclude their
         # weights from the inverse normalization as well.
-        capacity = int(owner.basic_percepts.capacity)
+        capacity = owner.basic_percepts.capacity
         return (like.new_zeros(()).expand(capacity, *like.shape[1:]),
                 capacity + torch.arange(capacity, device=like.device))
     state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None

@@ -228,15 +228,41 @@ class Consolidation:
         """Drain and replay ``cs.pending_relations()`` against LTM1 evidence and concept stores."""
         pending = cs.clear_pending_relations()
         stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
-        if not pending or getattr(cs, "_online_learning_frozen", False):
+        if getattr(cs, "_online_learning_frozen", False):
             return stats
 
-        limit = self.repeats if max_repeats is None else max(1, int(max_repeats))
         alloc = getattr(cs, "_concept_allocator", None)
         if alloc is None:
             return stats
-        from Spaces import ConceptRowCapacityError
         store = alloc.layer(0)
+        bpi = getattr(getattr(cs, "basic_percepts", None), "pi", None)
+        pi = getattr(store, "symbol_table", None)
+        pi_layer = None if pi is None else getattr(pi, "pi", None)
+
+        def _has_zeroed() -> bool:
+            for sigma in getattr(store, "orders", ()):
+                if hasattr(sigma, "forget_zeroed") and sigma.nnz:
+                    _, live = sigma._host_view()[:2]
+                    if live:
+                        w = sigma.w(occupied_only=True).detach().cpu().tolist()
+                        pk = sigma._cpu_buf("place_kind")
+                        if any((p % sigma.K) > 0 and int(pk[p]) != sigma.DIAGONAL and abs(val) < self._MIN_WEIGHT
+                               for p, val in zip(live, w)):
+                            return True
+            if pi_layer is not None and hasattr(pi_layer, "forget_zeroed") and pi_layer._n:
+                w = pi_layer.w(occupied_only=True).detach().cpu().tolist()
+                if any(r != inp and abs(w[e]) < self._MIN_WEIGHT for (r, inp), e in pi_layer._entry_of.items()):
+                    return True
+            if bpi is not None and hasattr(bpi, "forget_zeroed") and bpi.active_out:
+                if bool((bpi.mask[:bpi.active_out] & (bpi.weights().detach()[:bpi.active_out] < self._MIN_WEIGHT)).any()):
+                    return True
+            return False
+
+        if not pending and not _has_zeroed():
+            return stats
+
+        limit = self.repeats if max_repeats is None else max(1, int(max_repeats))
+        from Spaces import ConceptRowCapacityError
         ltm1 = getattr(alloc, "parts", None)
         check_fn = self.verified if evidence_fn is None else evidence_fn
         touched_sigmas = set()
@@ -295,13 +321,52 @@ class Consolidation:
             elif rel.kind == "is-a":
                 table = store.symbol_table
                 member = table.symbol_of.get(int(rel.antecedent))
-                if member is not None and table.is_made(cons_row) and member != cons_row:
-                    if table.pi.find(cons_row, member) is None:
-                        table.admit(cons_row, rel.antecedent, weight=1.0)
-                        stats["admitted"] += 1
+                if member is None or not table.is_made(cons_row) or member == cons_row:
+                    stats["rejected"] += 1
+                    continue
+                entry = table.pi.find(cons_row, member)
+                if entry is None:
+                    try:
+                        entry = table.admit(cons_row, rel.antecedent, weight=self._PI_INIT_WEIGHT)
+                    except OverflowError:
+                        stats["rejected"] += 1
+                        continue
+                    stats["admitted"] += 1
+                    touched_pi = table.pi
+                if not getattr(table.pi.value, "requires_grad", False):
+                    continue
+                with torch.enable_grad():
+                    for _ in range(limit):
+                        w_entry = table.pi.w(occupied_only=True)[entry]
+                        ratio = 2.0 * torch.pow(w_entry.new_tensor(0.5), w_entry)
+                        if float(ratio.detach()) >= trust - 1e-5:
+                            break
+                        stats["replayed"] += 1
+                        loss = F.relu(trust - ratio)
+                        (grad_val,) = torch.autograd.grad(loss, [table.pi.value])
+                        with torch.no_grad():
+                            table.pi.value.data[entry].sub_(self._PI_LR * grad_val[entry])
+                            table.pi.value.data[entry].clamp_(min=1.0)
                         touched_pi = table.pi
             else:
                 raise ValueError(f"unknown PendingRelation kind {rel.kind!r}")
+
+        for sigma in getattr(store, "orders", ()):
+            if hasattr(sigma, "forget_zeroed"):
+                removed = sigma.forget_zeroed(min_weight=self._MIN_WEIGHT)
+                if removed:
+                    stats["forgotten"] += removed
+                    touched_sigmas.add(sigma)
+        if pi_layer is not None and hasattr(pi_layer, "forget_zeroed"):
+            removed = pi_layer.forget_zeroed(min_weight=self._MIN_WEIGHT)
+            if removed:
+                stats["forgotten"] += removed
+                touched_pi = pi_layer
+        if bpi is not None and hasattr(bpi, "forget_zeroed"):
+            removed = bpi.forget_zeroed(min_weight=self._MIN_WEIGHT)
+            if removed:
+                stats["forgotten"] += removed
+                bpi.consolidate()
 
         for sigma in touched_sigmas:
             if hasattr(sigma, "consolidate_svd"):

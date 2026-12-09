@@ -15518,6 +15518,20 @@ class ConceptualSpace(Space):
     def _relation_rows(self, antecedent: int, consequent: int):
         return self._concept_row_of(int(antecedent)), self._concept_row_of(int(consequent))
 
+    def symbol_seat(self, symbol_id):
+        """Return the active inventory row addressed by symbol ``symbol_id``, or ``None``."""
+        return self._concept_row_of(int(symbol_id))
+
+    def symbol_order(self, symbol_id):
+        """Return the hierarchy order addressed by symbol ``symbol_id``, or ``None``."""
+        row = self._concept_row_of(int(symbol_id))
+        return None if row is None else int(self._row_order(row))
+
+    def symbol_row_and_order(self, symbol_id):
+        """Return ``(row, order)`` addressed by symbol ``symbol_id``, or ``(None, None)``."""
+        row = self._concept_row_of(int(symbol_id))
+        return (None, None) if row is None else (int(row), int(self._row_order(row)))
+
     @torch.no_grad()
     def consolidate_pending(self, optimizer=None, *, evidence_fn=None, max_repeats=None) -> dict:
         """Replay queued LTM relations through :meth:`consolidation`."""

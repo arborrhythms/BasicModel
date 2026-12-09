@@ -182,7 +182,7 @@ class LookForecast:
 
         def set_withheld(batch_idx, concept_id):
             nonlocal updated
-            row = self.owner._concept_row_of(int(concept_id))
+            row = self.owner.symbol_seat(int(concept_id))
             if row is not None and 0 <= int(row) < len(self.index):
                 slot = int(self.index[int(row)])
                 if slot >= 0:

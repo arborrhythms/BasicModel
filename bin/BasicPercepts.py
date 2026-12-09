@@ -1942,10 +1942,30 @@ class BasicPercepts(nn.Module):
         identity = getattr(self.native, 'identity', None)
         if identity is None:
             return
-        stamp = (len(identity.words), len(identity.added), identity.revision, len(self.index))
+        layout_stamp = (
+            len(identity.words), len(identity.added), len(identity.atoms),
+            len(identity.word_rows), identity.revision, identity._layout(),
+            getattr(self.whole, '_property_revision', None),
+        )
+        stamp = (*layout_stamp, len(self.index))
         if getattr(self, '_pi_stamp', None) == stamp:
             return
         self.pi.refresh_members([self.member_keys(row) for row in range(len(self.index))])
+        if (self.full and self.entries.what_entries is not None
+                and getattr(self, '_what_layout_stamp', None) != layout_stamp):
+            with torch.no_grad():
+                begun = self.entries.what_begun
+                entries = self.entries.what_entries
+                for row in range(len(self.index)):
+                    if row in self.place_rows or row in self.conjunctions:
+                        continue
+                    new_code = self.code(row).detach().clamp(0., 1.).to(begun)
+                    old_begun = begun[row]
+                    if not torch.equal(new_code, old_begun):
+                        delta = (new_code - old_begun).to(entries)
+                        entries.data[row].add_(delta).clamp_(0., 1.)
+                        old_begun.copy_(new_code)
+            self._what_layout_stamp = layout_stamp
         self._pi_stamp = stamp
 
     def lanes(self, row):
