@@ -140,6 +140,7 @@ class ComposeRounds(NamedTuple):
             ends = ~(rows | (rule >= 0) | push | (tree >= 0) | (reverse >= 0))
             failed = torch.zeros_like(rows)
         choice = dict(choice, action=torch.where(ends, 1, choice['action']), attend=choice['attend'] & ~ends,
+                      close=ends | choice['action'].eq(1),
                       looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
                       rule=rule, push=push, tree=tree, reverse=reverse, failed=failed)
         history = self.history.record(self.turn, choice)

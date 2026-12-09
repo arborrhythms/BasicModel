@@ -6,8 +6,8 @@ from torch import nn
 from torch.nn import functional as F
 
 
-#: The where wires and the when wires of an attended percept.
-from architecture import WHERE_WIRES, WHEN_WIRES
+#: The where wires, when wires, and state wires of an attended percept.
+from architecture import STATE_WIRES, WHERE_WIRES, WHEN_WIRES
 
 
 def attended_capacity():
@@ -194,6 +194,23 @@ def where_of(table, width):
 def when_of(table, width):
     """The when wires of a muxed row, ``[..., WHEN_WIRES, 2]``."""
     return wires_of(table, width)[..., WHERE_WIRES:WHERE_WIRES + WHEN_WIRES, :]
+
+
+def muxed_with_state(what, wires, state_wires):
+    """Append the 2-wire ``.state`` channel on its two lanes after ``where`` and ``when``."""
+    return torch.cat((muxed(what, wires), state_wires.flatten(-2)), -1)
+
+
+def state_of(table, width):
+    """Extract the ``.state`` 2-wire quadrature channel ``[..., STATE_WIRES, 2]``."""
+    wires = wires_of(table, width)
+    start = WHERE_WIRES + WHEN_WIRES
+    if wires.shape[-2] < start + STATE_WIRES:
+        raise ValueError(
+            f"table carries {wires.shape[-2]} wire pairs after width {width}; "
+            f"expected at least {start + STATE_WIRES} for .state"
+        )
+    return wires[..., start:start + STATE_WIRES, :]
 
 
 def attended(bank):

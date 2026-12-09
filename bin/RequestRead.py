@@ -327,6 +327,13 @@ class RequestRead(nn.Module):
                 hidden = hidden + F.linear(STMChunks.request_view(stack).to(hidden), self.stack_weight)
         return F.relu(hidden)
 
+    def encode_round(self, opened, memory, found, state=None, stack=None):
+        """Encode one round's shared attention state from field, memory, availability, place, and STM."""
+        x = self.given(opened, memory, found)
+        if stack is None:
+            return self.units(x, state)
+        return self.units(x, state, stack)
+
     def request(self, h):
         """The request ``[V, B, 2]``: asked for by the logistic of its read,
         asked against by nothing."""

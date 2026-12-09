@@ -36,6 +36,36 @@ def _buffer_concepts(owner, buffer, rows, current, *, include_delay):
     return owner.order_zero_field(lanes, inputs, basic_rows)
 
 
+def intuit_sensory(owner, buffer, current=None):
+    """Run order-0 Basic Level cognition over ``buffer`` and return the most salient concept."""
+    dev = buffer.percepts.device
+    if current is None:
+        cb = getattr(owner, 'similarity_codebook', None)
+        ref_dtype = cb.W.dtype if cb is not None and getattr(cb, 'W', None) is not None else torch.float32
+        current = torch.zeros(buffer.percepts.shape[0], 1, device=dev, dtype=ref_dtype)
+    rows = torch.arange(int(owner.nVectors), device=dev, dtype=torch.long)
+    zero_field = _buffer_concepts(owner, buffer, rows, current, include_delay=False)
+    salience = zero_field[:, :, 0, 0].clamp_min(0).T
+    if salience.shape[1] == 0:
+        B = int(buffer.percepts.shape[0])
+        none_row = torch.full((B,), -1, dtype=torch.long, device=dev)
+        zero_act = torch.zeros(B, dtype=current.dtype, device=dev)
+        zero_val = torch.zeros(B, int(getattr(owner, 'concept_dim', 0) or 0), dtype=current.dtype, device=dev)
+        return dict(row=none_row, activation=zero_act, value=zero_val, valid=torch.zeros(B, dtype=torch.bool, device=dev),
+                    field=zero_field)
+    best_act, best_idx = salience.max(dim=-1)
+    valid = best_act > 0
+    best_row = torch.where(valid, best_idx, -1)
+    cb = getattr(owner, 'similarity_codebook', None)
+    if cb is not None and getattr(cb, 'W', None) is not None and int(cb.W.shape[0]) > 0:
+        safe_row = best_row.clamp(0, int(cb.W.shape[0]) - 1)
+        vec = cb.lookup_rows(safe_row, streams=True).to(device=dev, dtype=current.dtype)
+        vec = torch.where(valid[:, None], vec, 0.0)
+    else:
+        vec = torch.zeros(salience.shape[0], 0, dtype=current.dtype, device=dev)
+    return dict(row=best_row, activation=best_act, value=vec, valid=valid, field=zero_field)
+
+
 def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False):
     """Read the conceptual field from the percepts at this look's inventory rows."""
     rows, active = owner._active_order_zero_rows(percepts)
@@ -1061,7 +1091,7 @@ class Attends:
         def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
                        has_tree=True, has_reverse=True, word_active_ops=None, close_active_ops=None, next_turn_int=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = loop_state
-            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse = scheduled
+            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, attention_units = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
@@ -1084,7 +1114,8 @@ class Attends:
                 before_look = inputs
                 _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
                                                      dict(pushed, pushed=pushing, word=word),
-                                                     attended=buffer.percepts, in_place=not capturing)
+                                                     attended=buffer.percepts, attention_units=attention_units,
+                                                     in_place=not capturing)
                 _, unit, fragment, percepts, activity, rows, index, prediction = result
                 # A row that made no look at this round (it pushed or took a
                 # rule) reads at its next look what its last look left: its
@@ -1594,9 +1625,11 @@ class Attends:
         if self._forget is not None:
             self._forget(self.present)
 
-    def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None, in_place=False):
+    def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
+                    attention_units=None, in_place=False):
         turn = inputs.history.occurrences.turn
-        rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled, pushed, attended=attended)
+        rounds, inputs, result = self._read_round(
+            state, rounds, inputs, held_stack, scheduled, pushed, attended=attended, attention_units=attention_units)
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
             entry['extent'], entry['active'], entry['surprise'], choice, costs,
@@ -1790,15 +1823,30 @@ class Attends:
             else:
                 lit = lit_symbols(s.owner, inputs.current)
                 self._lit_symbols_cache = (lit_key, inputs.current, cb_w, lit)
+        attention_units = None
+        if s.read is not None and self.supplied is None:
+            att_proj = getattr(chooser, 'attention_proj', None)
+            needs_units = (
+                torch.compiler.is_compiling()
+                or self.model.training
+                or (att_proj is not None and bool(att_proj.weight.any()))
+            )
+            if needs_units:
+                if torch.compiler.is_compiling() or bool(open_rows.any()):
+                    place_state = s.observation.request_state(self.model.where_registry, inputs.where)
+                    attention_units = s.read.encode_round(s.held, inputs.memory, left, place_state, held_stack)
+                else:
+                    attention_units = inputs.memory.new_zeros((len(open_rows), s.read.width))
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit), left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, loop_context=loop_context, learned_legality=learned,
-            rule_exec=rule_exec, **self._round_options(rounds.turn))
-        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse']
+            rule_exec=rule_exec, attention_units=attention_units, **self._round_options(rounds.turn))
+        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], attention_units
 
-    def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None):
+    def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
+                    attention_units=None):
         """The look of one round of the loop, for the rows ``scheduled``
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``pushed`` is what the
@@ -1813,8 +1861,11 @@ class Attends:
         primed = None if observed is None else (observed, memory)
         turn = state.taken
         left, kind, rows = scheduled
-        x = read.given(held, memory, left)
-        units = read.units(x, observation.request_state(model.where_registry, where), held_stack)
+        if self.supplied is None and attention_units is not None:
+            units = attention_units
+        else:
+            x = read.given(held, memory, left)
+            units = read.units(x, observation.request_state(model.where_registry, where), held_stack)
         if regions:
             from ConceptSpread import definition_depth
             _store = owner._concept_allocator.layer(0)

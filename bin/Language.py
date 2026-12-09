@@ -7133,17 +7133,36 @@ class OperationSelectionLayer(nn.Module):
         # projected to the chooser's width. Drawn by the layer's own
         # initialiser from a fork of the CPU stream, so that no module built
         # after draws differently.
+        from architecture import STATE_WIRES
+        att_width = int(TheXMLConfig.get('architecture.requestReadWidth', default=0) or 0)
         with torch.random.fork_rng(devices=[]):
             self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
             self.loop_context_proj = nn.Linear(self.LOOP_CONTEXT_DIM, self.d_model, bias=False)
             nn.init.zeros_(self.loop_context_proj.weight)
+        self.attention_proj = None
+        if att_width > 0:
+            self.attention_proj = nn.Linear(att_width, self.d_model, bias=False, device='meta')
+            self.attention_proj.weight = nn.Parameter(
+                self.loop_context_proj.weight.new_zeros(self.d_model, att_width)
+            )
+        self.state_proj = nn.Linear(STATE_WIRES, self.d_model, bias=False, device='meta')
+        self.state_proj.weight = nn.Parameter(
+            self.loop_context_proj.weight.new_zeros(self.d_model, STATE_WIRES)
+        )
         self._active_only_rules = None
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
-        key = prefix + 'loop_context_proj.weight'
-        if key not in state_dict:
-            state_dict[key] = self.loop_context_proj.weight.detach().clone()
+        defaults = [
+            ('loop_context_proj.weight', self.loop_context_proj.weight),
+            ('state_proj.weight', self.state_proj.weight),
+        ]
+        if self.attention_proj is not None:
+            defaults.append(('attention_proj.weight', self.attention_proj.weight))
+        for param_key, param in defaults:
+            key = prefix + param_key
+            if key not in state_dict:
+                state_dict[key] = param.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
@@ -7204,9 +7223,15 @@ class OperationSelectionLayer(nn.Module):
         held = STMChunks.held(state)
         end = STMChunks.at(state)
         last = torch.where((end >= 0)[:, None], STMChunks.gather(value, end.clamp_min(0)), 0.)
-        mean = (value * held[..., None]).sum(1) / held.sum(-1, keepdim=True).clamp_min(1)
+        denom = held.sum(-1, keepdim=True).clamp_min(1)
+        mean = (value * held[..., None]).sum(1) / denom
         read = last + mean
-        return F.pad(read, (0, max(0, D - read.shape[-1])))[:, :D]
+        read = F.pad(read, (0, max(0, D - read.shape[-1])))[:, :D]
+        if len(state) > STMChunks.STATE and getattr(self, 'state_proj', None) is not None:
+            st = state[STMChunks.STATE].detach()
+            mean_state = (st * held[..., None]).sum(1) / denom
+            read = read + self.state_proj(mean_state.to(self.state_proj.weight)).to(read)
+        return read
 
     def menu_scores(self, read, prefix=None):
         """``[B, R]``: every operator of the menu scored by the one chooser on
@@ -7526,7 +7551,8 @@ class OperationSelectionLayer(nn.Module):
 
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
                     prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
-                    reverse_open=None, loop_context=None, learned_legality=False, open_rows=None):
+                    reverse_open=None, loop_context=None, learned_legality=False, open_rows=None,
+                    attention_units=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7599,6 +7625,10 @@ class OperationSelectionLayer(nn.Module):
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
         if loop_context is not None:
             key = key + self.loop_context_proj(loop_context.detach().to(key))
+        att_proj = getattr(self, 'attention_proj', None)
+        if attention_units is not None and att_proj is not None and attention_units.shape[-1] == att_proj.in_features:
+            att = attention_units.detach().to(key) if self.separate_chooser else attention_units.to(key)
+            key = key + att_proj(att).to(key)
         menu = self.menu_scores(key, prefix)
         scores = menu.index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
@@ -7665,12 +7695,21 @@ class OperationSelectionLayer(nn.Module):
         reverse = torch.where(action >= reverses, action - reverses, -1)
         rule = torch.where((action >= looks) & (action < pushes), action - looks, -1)
         binary = rule < self.r_reduce
-        return dict(action=action, attend=action.eq(0), looks=action.eq(0) | (fragment >= 0),
+        return dict(action=action, attend=action.eq(0), close=action.eq(1), looks=action.eq(0) | (fragment >= 0),
                     fragment=fragment, push=push, tree=tree, reverse=reverse, eligible=eligible,
                     probability=probabilities.gather(1, action[:, None])[:, 0],
                     proposal=proposal, logits=logits, scores=scores, rule=rule,
                     rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
                     rule_local=torch.where(rule < 0, 0, torch.where(binary, rule, rule - self.r_reduce)))
+
+    def attend_and_score(self, request_read, *, opened, memory, found, state=None, stack=None,
+                         symbols=None, can_attend=None, **choose_kwargs):
+        """Run one shared sensory attention encoding and score all loop operators over it."""
+        units = request_read.encode_round(opened, memory, found, state, stack)
+        key = self.tree_read(stack, symbols)
+        attend_mask = found if can_attend is None else can_attend
+        choice = self.choose_look(key, attend_mask, attention_units=units, **choose_kwargs)
+        return choice, units
 
     def thought_logits(self, active, requests, *, operators=None, tree=None):
         """Thought locations use the compose scorer and its one categorical law.
@@ -12363,6 +12402,11 @@ class LanguageSpace(nn.Module):
     # The compose loop's two operators: ``attend`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
     ATTEND_OPERATORS = ('attend', 'done')
+    OPERATOR_ALIASES = {'close': 'done'}
+
+    @classmethod
+    def _canonical_op(cls, name):
+        return cls.OPERATOR_ALIASES.get(name, name)
     # The operators of the STM tree that are not rules: ``next`` puts a
     # row's root at the end of its vine (:meth:`Memory.STMChunks.next`).
     # ``act``, ``think`` and ``dequeue`` take the root, the oldest entry,
@@ -12433,6 +12477,15 @@ class LanguageSpace(nn.Module):
                              dtype=torch.long), persistent=False)
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
+        normalized = set()
+        for raw_name in listed:
+            if raw_name == '*':
+                normalized.add('*')
+            elif raw_name.startswith('-'):
+                normalized.add('-' + self._canonical_op(raw_name[1:]))
+            else:
+                normalized.add(self._canonical_op(raw_name))
+        listed = tuple(normalized)
         from FragmentRead import ALL
         unknown = [name for name in listed
                    if name != '*' and name.removeprefix('-') not in (*names, ALL)]
@@ -12672,7 +12725,8 @@ class LanguageSpace(nn.Module):
 
     def writes(self, name):
         """The stores the operator ``name`` may write (:data:`STORES`)."""
-        row = self._operator_writes[self.rule_names.index(name)]
+        canonical = self._canonical_op(name)
+        row = self._operator_writes[self.rule_names.index(canonical)]
         return frozenset(store for store, held in zip(STORES, row.tolist()) if held)
 
     def menu(self, state, words_left, *, previous_unary=None, symbols=None):
@@ -12782,9 +12836,10 @@ class LanguageSpace(nn.Module):
     def make_available(self, name):
         """Raise one operator's running flag (the curriculum's step); an
         operator once running stays so."""
-        self.rule_available[self.rule_names.index(name)] = True
-        if name in self.TREE_OPERATORS:
-            self.tree_available[self.TREE_OPERATORS.index(name)] = True
+        canonical = self._canonical_op(name)
+        self.rule_available[self.rule_names.index(canonical)] = True
+        if canonical in self.TREE_OPERATORS:
+            self.tree_available[self.TREE_OPERATORS.index(canonical)] = True
             self.sync_enabled_tree_ops()
 
     def sync_enabled_tree_ops(self):
@@ -12819,7 +12874,7 @@ class LanguageSpace(nn.Module):
     def runs(self, name):
         """Whether the operator ``name`` runs: a 0-dim bool tensor, a view of
         its flag (no read to the host)."""
-        return self.rule_available[self.rule_names.index(name)]
+        return self.rule_available[self.rule_names.index(self._canonical_op(name))]
 
     def motor_output_enabled(self):
         """Whether the compose loop's ``act`` speaks for this curriculum."""

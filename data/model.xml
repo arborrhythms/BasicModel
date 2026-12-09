@@ -20,6 +20,11 @@
     <separateChooser>false</separateChooser>
     <reconstructionJitter>0</reconstructionJitter>
     <explorePaths>1</explorePaths>
+    <measureCollapseWordlines>false</measureCollapseWordlines>
+    <stmSentenceReset>false</stmSentenceReset>
+    <inferenceExplorePaths>0</inferenceExplorePaths>
+    <perspectiveExchange>false</perspectiveExchange>
+    <roundReverseRules>false</roundReverseRules>
     <!-- C(O): what a path's answer pays at a full output buffer
          (Language.answer_length_cost), and four times what an illegal
          operator pays. A path that takes no operator but done costs MAX_N,

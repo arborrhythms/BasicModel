@@ -1893,7 +1893,12 @@ class Memory(MemoryStore, nn.Module):
                 return None
             point_f = self._fit(point)
             slots = self.slots[:n]
-            diffs = (slots - point_f[None]).abs().amax(-1)
+            delta = (slots - point_f[None]).abs()
+            ws = getattr(self, 'when_start', None)
+            if ws is not None and 0 <= int(ws) and int(ws) + 4 <= delta.shape[-1]:
+                if not bool(point_f[int(ws):int(ws) + 4].any()):
+                    delta = torch.cat((delta[:, :int(ws)], delta[:, int(ws) + 4:]), dim=-1)
+            diffs = delta.amax(-1)
             mask = (self.row_names[:n] >= 0) & (diffs <= tol)
             if state_code is not None:
                 states = getattr(self, '_state_codes', None)

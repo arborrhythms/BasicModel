@@ -7468,6 +7468,88 @@ class BasicModel(BaseModel):
         flag = self.measure_collapse_wordlines if collapse is None else bool(collapse)
         return measure_select(wordlines, collapse=flag)
 
+    def intuit_sensory(self, percepts, activity):
+        """Run order-0 Basic Level cognition against a sensory cortex buffer."""
+        from types import SimpleNamespace
+        from SentenceAttends import intuit_sensory as _intuit_sensory
+        owner = self._concept_owner() if hasattr(self, "_concept_owner") else self.conceptualSpace
+        return _intuit_sensory(owner, SimpleNamespace(percepts=percepts, activity=activity))
+
+    def comprehend_superposition(
+        self,
+        readings,
+        *,
+        temperature: float = 1.0,
+        collapse: bool | None = None,
+        commit_ltm: bool = False,
+    ) -> dict:
+        """Hold co-located modal readings in ``.state`` superposition in STM and LTM."""
+        from Meaning import ConceptualMeaning
+        from Memory import STMChunks
+        from Spaces import StateEncoding
+
+        sup = StateEncoding().superpose(readings, temperature=temperature)
+        K = len(sup.readings)
+        owner = self._concept_owner() if hasattr(self, "_concept_owner") else self.conceptualSpace
+        stm_mod = None if owner is None else getattr(owner, "stm", None)
+        live = None if stm_mod is None else getattr(stm_mod, "_live_buffer", None)
+        dev = live.device if torch.is_tensor(live) else sup.probabilities.device
+        dtype = live.dtype if torch.is_tensor(live) else sup.probabilities.dtype
+        stm_width = int(live.shape[-1]) if torch.is_tensor(live) else max(1, int(sup.readings[0].what.numel()))
+        capacity = 2 if stm_mod is None else max(2, int(getattr(stm_mod, "_init_capacity", 2)))
+
+        whats = torch.stack([r.what.reshape(-1) for r in sup.readings], dim=0).to(device=dev, dtype=dtype)
+        if whats.shape[-1] > stm_width:
+            whats = whats[:, :stm_width]
+        elif whats.shape[-1] < stm_width:
+            whats = F.pad(whats, (0, stm_width - whats.shape[-1]))
+
+        stm_state = STMChunks.empty(K, capacity, stm_width, device=dev, dtype=dtype)
+        rows_t = torch.tensor([r.concept_row for r in sup.readings], dtype=torch.long, device=dev)
+        acts_t = sup.probabilities.to(device=dev, dtype=dtype)
+        gate_t = torch.ones(K, dtype=torch.bool, device=dev)
+        stm_state, _ = STMChunks.deposit(
+            stm_state,
+            whats,
+            gate_t,
+            row=rows_t,
+            activation=acts_t,
+            named=True,
+        )
+        stm_state = STMChunks.set_state(stm_state, sup.state_codes.to(device=dev, dtype=dtype))
+
+        wordlines = [
+            dict(
+                state=r.state,
+                support_true=r.support_true,
+                support_false=r.support_false,
+                value=r,
+            )
+            for r in sup.readings
+        ]
+        measured = self.measure_wordlines(wordlines, collapse=collapse)
+
+        ltm_rows = []
+        if commit_ltm and getattr(self, "ltm", None) is not None:
+            for item in measured:
+                reading = item["value"]
+                meaning = ConceptualMeaning.from_description(self.ltm._fit(reading.what))
+                row = self.ltm.append_meaning(
+                    meaning,
+                    trust=reading.support_true - reading.support_false,
+                    state_code=reading.state_code,
+                    dedup_state=True,
+                )
+                ltm_rows.append(row)
+
+        return dict(
+            superposition=sup,
+            stm_state=stm_state,
+            measured=measured,
+            ltm_rows=tuple(ltm_rows),
+            parallel_count=len(measured),
+        )
+
     @torch.no_grad()
     def _store_truths_into_ltm(self, store, truth_layer, texts, trusts):
         """Append supplied claims, preserving their stated trust."""

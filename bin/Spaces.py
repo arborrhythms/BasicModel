@@ -11,6 +11,7 @@ from WordSurfaces import occupied_width
 import math, os, warnings
 from collections import namedtuple
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 import numpy as np
 warnings.filterwarnings(
     "ignore",
@@ -437,6 +438,129 @@ def state_ordinates(width, device=None, dtype=torch.float32):
     if w <= 1:
         return torch.zeros((max(w, 1),), device=device, dtype=dtype)
     return torch.linspace(0.0, 1.0, w, device=device, dtype=dtype)
+
+
+@dataclass(frozen=True)
+class ModalReading:
+    """One reading within a ``.state`` modal superposition."""
+
+    label: str
+    what: torch.Tensor
+    where: object
+    when: object
+    state: float
+    state_code: torch.Tensor
+    support_true: float
+    support_false: float
+    probability: float
+    concept_row: int = -1
+
+
+@dataclass(frozen=True)
+class ModalSuperposition:
+    """Simultaneous co-located or modal interpretations indexed by ``.state``."""
+
+    readings: tuple
+    probabilities: torch.Tensor
+    state_codes: torch.Tensor
+    ordinates: torch.Tensor
+
+    def slice_at(self, query_state: float, *, sharpness: float = 1.0) -> torch.Tensor:
+        """Compute normalized modal weights around ``query_state`` in ``[0, 1]``."""
+        diff = (self.ordinates - float(query_state)) * math.pi
+        kernel = (0.5 * (1.0 + torch.cos(diff))).clamp_min(0.0).pow(float(sharpness))
+        weighted = self.probabilities.to(kernel) * kernel
+        denom = weighted.sum()
+        if float(denom.item()) <= 0.0:
+            return self.probabilities.to(kernel)
+        return weighted / denom
+
+    def expected_what(self, query_state: float | None = None, *, sharpness: float = 1.0) -> torch.Tensor:
+        """Return probability-weighted ``.what`` centroid globally or sliced at ``query_state``."""
+        weights = (
+            self.probabilities
+            if query_state is None
+            else self.slice_at(query_state, sharpness=sharpness)
+        )
+        whats = torch.stack([r.what.reshape(-1) for r in self.readings], dim=0)
+        return (weights.to(whats)[:, None] * whats).sum(dim=0)
+
+
+def _state_encoding_superpose(self, readings, *, temperature: float = 1.0) -> ModalSuperposition:
+    """Build a normalized ``ModalSuperposition`` across arbitrary-density readings."""
+    items = list(readings)
+    if not items:
+        raise ValueError("StateEncoding.superpose requires at least one reading")
+    temp = max(float(temperature), 1e-6)
+    first_what = (
+        items[0]["what"] if isinstance(items[0], dict) else items[0][1]
+    )
+    ref = torch.as_tensor(first_what, dtype=torch.float32)
+    device, dtype = ref.device, ref.dtype
+
+    parsed = []
+    explicit_states = []
+    all_explicit = True
+    for item in items:
+        if isinstance(item, dict):
+            label = str(item.get("label", ""))
+            what = torch.as_tensor(item["what"], device=device, dtype=dtype).detach()
+            where = item.get("where")
+            when = item.get("when")
+            pos = float(item.get("support_true", item.get("positive", 1.0)))
+            neg = float(item.get("support_false", item.get("negative", 0.0)))
+            row = int(item.get("concept_row", -1))
+            if "state" in item and item["state"] is not None:
+                explicit_states.append(float(item["state"]))
+            else:
+                all_explicit = False
+        else:
+            label = str(item[0])
+            what = torch.as_tensor(item[1], device=device, dtype=dtype).detach()
+            where = item[2] if len(item) > 2 else None
+            when = item[3] if len(item) > 3 else None
+            pos = float(item[4]) if len(item) > 4 else 1.0
+            neg = float(item[5]) if len(item) > 5 else 0.0
+            row = int(item[6]) if len(item) > 6 else -1
+            all_explicit = False
+        parsed.append((label, what, where, when, pos, neg, row))
+
+    if all_explicit:
+        ordinates = torch.tensor(explicit_states, device=device, dtype=dtype).clamp(0.0, 1.0)
+    else:
+        ordinates = state_ordinates(len(parsed), device=device, dtype=dtype)
+    state_codes = self.encode(ordinates).to(device=device, dtype=dtype)
+    margins = torch.tensor(
+        [(p - n) / temp for _, _, _, _, p, n, _ in parsed],
+        device=device,
+        dtype=dtype,
+    )
+    probabilities = torch.softmax(margins, dim=0)
+
+    modal_readings = tuple(
+        ModalReading(
+            label=label,
+            what=what,
+            where=where,
+            when=when,
+            state=float(ordinates[idx].item()),
+            state_code=state_codes[idx],
+            support_true=pos,
+            support_false=neg,
+            probability=float(probabilities[idx].item()),
+            concept_row=row,
+        )
+        for idx, (label, what, where, when, pos, neg, row) in enumerate(parsed)
+    )
+    return ModalSuperposition(
+        readings=modal_readings,
+        probabilities=probabilities,
+        state_codes=state_codes,
+        ordinates=ordinates,
+    )
+
+
+StateEncoding.superpose = _state_encoding_superpose
 
 
 class ActiveEncoding(Encoding):
