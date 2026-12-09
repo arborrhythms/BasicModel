@@ -214,7 +214,7 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
         assert count >= 2 and (history[0][:count] >= 0).all()
         head, = model._reading_heads
         store = model.symbolSpace.ltm_store
-        assert len(tuple(store.parts.leaves(head))) == 2
+        assert len(tuple(store.parts.leaves(head))) == int(count)
         read(model, 'cat dog', training=True)
         assert len(captured) >= 2 and len(captured[-1][1]) == 8
     finally:

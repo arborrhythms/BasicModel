@@ -1245,6 +1245,26 @@ class SparsePi4(SparsePiLDU):
             solved = cgls_solve_free(matvec, rmatvec, flat, steps=self.cgls_steps, sum_dim=0, x_mask=live_full)
         return solved.unflatten(0, (y.shape[0], 2)).movedim(1, -1)
 
+    @torch.no_grad()
+    def forget_zeroed(self, *, min_weight: float = 2.0 ** -10) -> int:
+        """Remove off-diagonal entries whose effective weight fell below ``min_weight``."""
+        if not self._n:
+            return 0
+        w = self.w(occupied_only=True).detach().cpu().tolist()
+        to_remove = [
+            (row, inp)
+            for (row, inp), entry in self._entry_of.items()
+            if row != inp and abs(w[entry]) < float(min_weight)
+        ]
+        if not to_remove:
+            return 0
+        for row, inp in to_remove:
+            self.remove(row, inp)
+        self._sync_buckets()
+        self._svd_factors = None
+        self._svd_consolidate_stamp = None
+        return len(to_remove)
+
 
 class SparseSigma4(SelectedSigma):
     """Solve-free 4-value drop-in replacement for :class:`Layers.SelectedSigma`.
@@ -1513,6 +1533,33 @@ class SparseSigma4(SelectedSigma):
         a = bounded_atanh(piles, EPS_LOG) if (charted and self.nonlinear) else piles
         # Run back_rows independently on both lanes without subtracting (for - against).
         return self.back_rows(a, inputs, known=known)
+
+    @torch.no_grad()
+    def forget_zeroed(self, *, min_weight: float = 2.0 ** -10) -> int:
+        """Remove off-diagonal entries whose effective weight fell below ``min_weight``."""
+        _, live, _, _, _ = self._host_view()[:5]
+        if not live:
+            return 0
+        w = self.w(occupied_only=True).detach().cpu().tolist()
+        place_kind = self._cpu_buf('place_kind')
+        zeroed = [
+            place for place, weight in zip(live, w)
+            if (place % self.K) > 0 and int(place_kind[place]) != self.DIAGONAL and abs(weight) < float(min_weight)
+        ]
+        if not zeroed:
+            return 0
+        table_cpu = self._cpu_buf('table').clone()
+        table_cpu.view(-1)[torch.tensor(zeroed, dtype=torch.long, device='cpu')] = -1
+        flat_dev = self.table.view(-1)
+        zero_t = torch.tensor(zeroed, dtype=torch.long, device=flat_dev.device)
+        flat_dev[zero_t] = -1
+        self._record_cpu_buf('table', table_cpu)
+        self.value.data[zero_t.to(self.value.device)] = 0.
+        self._place()
+        self._svd_full = None
+        self._svd_compact = None
+        self._svd_consolidate_stamp = None
+        return len(zeroed)
 
 
 __all__ = [

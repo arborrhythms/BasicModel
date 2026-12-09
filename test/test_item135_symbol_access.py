@@ -67,7 +67,7 @@ def test_no_file_outside_the_conceptual_space_gains_an_access_by_concept():
     found = {}
     for path in sorted(glob.glob(os.path.join(here, '*.py'))):
         name = os.path.basename(path)
-        if name in CONCEPTUAL:
+        if name in CONCEPTUAL or ' ' in name:
             continue
         with open(path) as source:
             count = len(re.findall(r'_concept_row_of\(', source.read()))

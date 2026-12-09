@@ -621,7 +621,9 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         # 33 (a).
         registry = model.where_registry
         addresses = torch.arange(registry.capacity)
-        code = registry.encoding.encode_place(registry.place(addresses)).float().to(registry.grid)
+        places = registry.place(addresses)
+        code = registry.encoding.encode_place(places.clamp_min(0)).float().to(registry.grid)
+        code.masked_fill_((places[:, :1] < 0).to(code.device), 0.)
         torch.testing.assert_close(registry.grid.detach(), code)
         optimizer = model.getOptimizer(lr=.003)
         held = {id(p) for group in optimizer.param_groups for p in group['params']}

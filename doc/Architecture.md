@@ -1824,9 +1824,7 @@ a word to its object never walks it.
 
 #### Decided in direction: members are admitted by consolidation (Alec, 2026-12-07)
 
-**Not built.** What this section removes is what the code does today, and the
-text below it ("chosen through the wiring space", "when MTM nominates it")
-describes that code until the change lands.
+**Built (item 1.35).** Wiring spaces (`OrderZeroWiring`, `WiringSpace`, `WiringSelector`) and `common`/pivots at order zero are retired; `SparseSigma4`, `SparsePi4`, and `SparsePositivePi` provide cached consolidation SVD + competitive `candidateNodes=8` + `forget_zeroed`; and `Consolidation.run_on_space` replays both `has-a` and `is-a` relations against trust and forgets zeroed entries. Historical prose below is preserved where noted.
 
 **The decision.** The wiring space is removed, for the Sigmas and for the
 Pis: "The wiring space can be removed for both pi and sigma, but we will keep
@@ -2067,20 +2065,22 @@ of entries at zero or above, a member entering when a candidate is accepted
 and leaving by forgetting. What the two share (the matrix, the candidate
 pool, forgetting) is to be one thing on `Layer`, which each uses.
 
-As built on `item1-35`:
+As built for item 1.35:
 
 - Order zero's Sigma (`SparseSigma4` / `SelectedSigma` with `enable_stated()`)
   is positive-only on percepts with no `common` parameter and no pivots; the
   Sigmas above hold a concept's own thing as a diagonal at one or above, and
   both use `SparseSigma4` with cached consolidation SVD + 1-step Cauchy `W^T`
-  refinement (CGLS fallback when unconsolidated or above rank cap) and
-  `candidateNodes=8`.
+  refinement (CGLS fallback when unconsolidated or above rank cap),
+  `candidateNodes=8`, and `forget_zeroed()`.
 - The basic percepts' Pi is `SparsePositivePi(SparsePositiveSVDLayer)` with
   competitive candidate nodes (`candidateNodes=8`), compact consolidation SVD,
   and forgetting (`forget_zeroed`); the symbols' Pi (`SymbolTable.pi`) is
-  `SparsePi4` with cached consolidation SVD + Cauchy refinement and
-  `candidateNodes=8`. `PartClosing` queues durable assertions for post-sentence
-  `Consolidation` replay (`consolidationRepeats=16`).
+  `SparsePi4` with cached consolidation SVD + Cauchy refinement,
+  `candidateNodes=8`, and `forget_zeroed()`. `PartClosing` queues durable
+  assertions for post-sentence `Consolidation` replay (`consolidationRepeats=16`),
+  which replays both `has-a` and `is-a` relations against LTM1 trust and removes
+  zeroed off-diagonal weights across all three sparse stores (`Consolidation.run_on_space`).
 
 **Decided after the list of open points (Alec, 2026-12-07).**
 

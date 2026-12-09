@@ -327,3 +327,80 @@ def test_part_closing_queues_relation_for_admit_pending():
     place = sigma.find(local, store.column_of_row(a_row))
     assert place is not None
     assert float(sigma.w()[place].detach()) >= 0.5
+
+
+def test_sparse_sigma4_and_pi4_forget_zeroed_preserve_diagonals_and_clear_svd():
+    from SigmaPi4 import SparsePi4, SparseSigma4
+
+    sigma = SparseSigma4(4, 2, 4)
+    sigma.select([0], torch.tensor([[0, 1, -1, -1]]))
+    with torch.no_grad():
+        p_diag = sigma.find(0, 0)
+        p_off = sigma.find(0, 1)
+        sigma.value.data[p_diag] = 0.0
+        sigma.value.data[p_off] = 0.0
+    sigma.consolidate_svd()
+    assert sigma.forget_zeroed() == 1
+    assert sigma.find(0, 0) is not None
+    assert sigma.find(0, 1) is None
+    assert sigma._svd_compact is None and sigma._svd_full is None
+
+    pi = SparsePi4(4, 4, 16)
+    pi.add(0, 0, 1.0)
+    pi.add(1, 1, 1.0)
+    e_off = pi.add(1, 0, 1.5)
+    pi.consolidate_svd()
+    assert pi._svd_factors is not None
+    with torch.no_grad():
+        pi.value.data[e_off] = 0.0
+    assert pi.forget_zeroed() == 1
+    assert pi.find(0, 0) is not None and pi.find(1, 1) is not None
+    assert pi.find(1, 0) is None
+    assert pi._svd_factors is None
+
+
+def test_space_consolidation_replays_is_a_and_forgets_zeroed_entries():
+    cs, store, a_id, b_id, a_row, b_row = _seed_store_rows()
+    from test_cs_sparse_weights import _mint_row
+
+    c_id = cs.new_concept()
+    c_row = _mint_row(cs, 1, c_id)
+    store.symbol_table.principal(c_row, c_id)
+    table = store.symbol_table
+
+    # Queue an is-a definition at trust=0.5: Pi weight relaxes to ~2.0 (2 * 0.5**w ~= 0.5),
+    # whereas trust=1.0 relaxes down to 1.0.
+    cs.queue_relation(a_id, b_id, row_handle=0, kind="is-a", trust=0.5)
+    stats_half = cs.consolidate_pending()
+    assert stats_half["admitted"] == 1
+    assert stats_half["replayed"] >= 1
+    entry_b = table.pi.find(b_row, table.symbol_of[a_id])
+    assert entry_b is not None
+    w_b = float(table.pi.w(occupied_only=True)[entry_b].detach())
+    assert 1.5 <= w_b <= 2.5
+
+    # Repeating the same is-a at already-satisfied trust=0.5 does not duplicate or step again.
+    cs.queue_relation(a_id, b_id, row_handle=0, kind="is-a", trust=0.5)
+    assert cs.consolidate_pending() == {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
+
+    cs.queue_relation(a_id, c_id, row_handle=0, kind="is-a", trust=1.0)
+    stats_full = cs.consolidate_pending()
+    assert stats_full["admitted"] == 1
+    entry_c = table.pi.find(c_row, table.symbol_of[a_id])
+    assert abs(float(table.pi.w(occupied_only=True)[entry_c].detach()) - 1.0) <= 1e-4
+
+    # Zeroing off-diagonal Sigma and Pi entries lets the consolidation pass forget both.
+    anchor_id = cs.new_concept()
+    anchor_row = _mint_row(cs, 0, anchor_id)
+    store.symbol_table.principal(anchor_row, anchor_id)
+    assert store.state(b_row, store.column_of_row(anchor_row)) is not None
+    assert cs.implies(a_id, b_id)
+    _, sigma, local = store.sigma_of(b_row)
+    p_off = sigma.find(local, store.column_of_row(a_row))
+    with torch.no_grad():
+        sigma.value.data[p_off] = 0.0
+        table.pi.value.data[entry_b] = 0.0
+    stats_forget = cs.consolidate_pending()
+    assert stats_forget["forgotten"] >= 2
+    assert sigma.find(local, store.column_of_row(a_row)) is None
+    assert table.pi.find(b_row, table.symbol_of[a_id]) is None

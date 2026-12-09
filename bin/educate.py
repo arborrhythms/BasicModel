@@ -198,7 +198,7 @@ def concept_evidence(reader, field, probes):
         objects = owner.definitions.objects(word) if word is not None else ()
         readings = {}
         for obj in objects:
-            seat = owner._concept_row_of(obj)
+            seat = owner.symbol_seat(obj)
             if values is not None and seat is not None:
                 readings[str(obj)] = values[seat, 0].detach().tolist()
         result[form] = readings
