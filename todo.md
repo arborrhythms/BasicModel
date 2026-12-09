@@ -152,7 +152,15 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       operation of the model. Claude's reading of the ruling, not confirmed: two grammatical
       operators on the one menu, `compose()` running the graph forward over STM entries to
       make an idea and `generate()` running it in reverse on an idea toward its surface.
-      How these two relate to the listed compose and generate rules is not ruled.
+      Asked how the two relate to the listed rules: "True, I guess we don't have explicit
+      compose and generate stages. So keep them out of the grammar, but call compose() before
+      storing the WFF as the means of compiling the sentence (if there is one left after
+      that) and call generate() if we ever need to talk about our LRM exteriences." Claude's
+      reading (taking "LRM" as LTM): neither is on the menu or in a grammar file.
+      `compose()` is called, not chosen, on what the turn leaves in the STM tree before it is
+      stored, so one idea is stored for the sentence; `generate()` is called when a stored
+      experience recalled from LTM has to be put into words. Both sit at the boundary with
+      the memories, so they are built against the refactored memory stack. Not built.
     - Told that the search-based inverses (`part`, `whole`) give zeros on one side without a
       reference bank: "We might be able to do inversion by relying only on reverse() within
       the network".
