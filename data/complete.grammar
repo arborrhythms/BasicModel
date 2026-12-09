@@ -20,8 +20,10 @@
       Surface transformations preserve their supplied witnesses.
 
 
-  Naming: op_argin[n] = input role n, op_argout1 = output. forward: inputs->output;
-  reverse: output->inputs. POS membership is LEARNED from participation.
+  Naming: I1, I2 = an operator's inputs, O1 = its output; the compiler renames
+  them per operator (op_argin1, op_argout1, ...). The list a rule sits in says
+  which face runs: compose forward, thought the thought face, generate reverse.
+  POS membership is LEARNED from participation.
 
   Historical POS-to-operator design (the uncommented rules below govern execution):
     NP   = noun = a RESTRICTION of U ("everything"): proper -> POINT (type e);
@@ -63,39 +65,35 @@
          parts->whole (synthesis); generate = whole->parts (analysis). -->
     <start name="everything">U</start>
     <!-- Mereological SYNTHESIS (parts -> whole) and ANALYSIS (whole -> parts)
-         of the structural cover. Synthesize == compose; Analyze == generate. -->
+         of the structural cover. Synthesize runs forward; Analyze runs reverse. -->
     <Synthesize>
-      <rule>U = stop.forward(U)</rule>
-      <rule>U = boundary.forward(U, U)</rule>
-      <rule>U = uniform.forward(U, U)</rule>
+      <rule>U = boundary(U, U)</rule>
       <!-- chunk = additive left+right (ex-"union", not a grammatical op);
            the residual-bearing structural sum that may someday replace the
            radix trie's token chunking. -->
-      <rule>U = synthesize.forward(U, U)</rule>
+      <rule>U = synthesize(U, U)</rule>
     </Synthesize>
     <Analyze>
-      <rule>U = stop.reverse(U)</rule>
-      <rule>U, U = boundary.reverse(U)</rule>
-      <rule>U, U = uniform.reverse(U)</rule>
-      <rule>U, U = synthesize.analyze(U)</rule>
+      <rule>U, U = boundary(U)</rule>
+      <rule>U, U = synthesize(U)</rule>
     </Analyze>
   </PartSpace>
 
   <Symbolic>
     <!-- The dimensional start states, in operator-role form (no POS tokens):
-         absolute_truth = exist_argout1, the EXISTS no-op output (a thing exists,
+         absolute_truth = exist.O1, the EXISTS no-op output (a thing exists,
          the minimal event); relative_truth = the relation family part / whole
          / equal, each a Relation(RI_1, RI_2) output over two ideas. -->
     <start name="absolute_truth">S</start>
-    <start name="relative_truth">part_argout1</start>
-    <start name="relative_truth">whole_argout1</start>
-    <!-- §27.1: <start name="relative_truth">equal_argout1</start> -->
-    <start name="relative_truth">implies_argout1</start>
+    <start name="relative_truth">part.O1</start>
+    <start name="relative_truth">whole.O1</start>
+    <!-- §27.1: <start name="relative_truth">equal.O1</start> -->
+    <start name="relative_truth">implies.O1</start>
 
     <compose>
       <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
+      <rule operands="field">F = intersection(F)</rule>
+      <rule operands="field">F = union(F)</rule>
 
       <!-- Loop controls. Each choice takes one round. The act terminal is also
            available during generation. -->
@@ -106,7 +104,6 @@
       <operator>think</operator>
       <operator>conceptualize</operator>
       <operator>visualize</operator>
-      <operator>parts</operator>
       <operator>wholes</operator>
       <operator>cognize</operator>
       <operator>next</operator>
@@ -128,26 +125,26 @@
       <operator>Delimiter14</operator>
       <operator>Delimiter15</operator>
       <operator>Delimiter16</operator>
-      <rule head="argin1">symbolize_argout1 = symbolize.forward(symbolize_argin1)</rule>
-      <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
-      <rule>sign_argout1 = sign.forward(sign_argin1)</rule>
+      <rule head="I1">O1 = symbolize(I1)</rule>
+      <rule>O1 = interpret(I1)</rule>
+      <rule>O1 = sign(I1)</rule>
       <!-- Relations R (the relation family): part / whole / equal are
            COMPOSITIONAL operators, i.e. Relation(RI_1, RI_2) over two ideas,
            that head the relative-truth start. Their checked thought faces are
            selected explicitly in the `<thought>` allow-list and execute only
            at a completed boundary. whole is the converse structural form of
            part; composition itself never establishes a fact. -->
-      <rule>part_argout1 = part.forward(part_argin1, part_argin2)</rule>
-      <rule family="part" permutation="argin2,argin1">whole_argout1 = whole.forward(whole_argin1, whole_argin2)</rule>
-      <!-- §27.1: <rule>equal_argout1 = equal.forward(equal_argin1, equal_argin2)</rule> -->
-      <rule clause="implies">implies_argout1 = implies.forward(implies_argin1, implies_argin2)</rule>
+      <rule>O1 = part(I1, I2)</rule>
+      <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
+      <!-- §27.1: <rule>O1 = equal(I1, I2)</rule> -->
+      <rule clause="implies">O1 = implies(I1, I2)</rule>
 
       <!-- Pure existence composition. The numerical wrapper roots the
            grammatical unary relation without an LTM read. Its selected thought
            face checks the full description's referent against accepted facts;
            merely composing it cannot establish truth. -->
 
-      <!-- §27.1: <rule reference="argin1" head="argin1">generic_argout1 = generic.forward(generic_argin1)</rule> -->
+      <!-- §27.1: <rule reference="I1" head="I1">O1 = generic(I1)</rule> -->
 
 
       <!-- Boundary-capable thought operations still have ordinary structural
@@ -158,11 +155,11 @@
            inverse, so it is compose-only. -->
 
 
-      <rule>ask_argout1 = ask.forward(ask_argin1)</rule>
+      <rule>O1 = ask(I1)</rule>
 
       <!-- Negation: not = pole swap; non = non-affirming complement. -->
-      <rule>not_argout1 = not.forward(not_argin1)</rule>
-      <rule>non_argout1 = non.forward(non_argin1)</rule>
+      <rule>O1 = not(I1)</rule>
+      <rule>O1 = non(I1)</rule>
 
       <!-- Boolean / lattice connectives. The lattice pair on the bivector
            cone: intersection = RadMin / lattice-min (ADJ mask / meet on NP,
@@ -172,137 +169,138 @@
            Disjunction combines magnitudes a+b-ab and normalizes x+y-x*y.
            The reverse uses the
            codebook recommender (Ops._binary_op_recommend). -->
-      <!-- §27.1: <rule>conjunction_argout1 = conjunction.forward(conjunction_argin1, conjunction_argin2)</rule> -->
-      <!-- §27.1: <rule>disjunction_argout1 = disjunction.forward(disjunction_argin1, disjunction_argin2)</rule> -->
-      <rule stm="field">intersection_argout1 = intersection.forward(intersection_argin1, intersection_argin2)</rule>
-      <rule stm="field">union_argout1 = union.forward(union_argin1, union_argin2)</rule>
+      <!-- §27.1: <rule>O1 = conjunction(I1, I2)</rule> -->
+      <!-- §27.1: <rule>O1 = disjunction(I1, I2)</rule> -->
+      <rule stm="field">O1 = intersection(I1, I2)</rule>
+      <rule stm="field">O1 = union(I1, I2)</rule>
 
       <!-- Arithmetic concept ops: sum is the mean (a+b)/2 and the additive
            composition control; product is a*b. Structural chunk still adds.
            Difference is retired (sum of a negated operand). -->
-      <!-- §27.1: <rule>sum_argout1 = sum.forward(sum_argin1, sum_argin2)</rule> -->
-      <!-- §27.1: <rule>product_argout1 = product.forward(product_argin1, product_argin2)</rule> -->
+      <!-- §27.1: <rule>O1 = sum(I1, I2)</rule> -->
+      <!-- §27.1: <rule>O1 = product(I1, I2)</rule> -->
 
       <!-- Composition / projection. A pending VP conditions its operand;
            lift composes the sentence at its subject order;
            lower = DET: mint, bind an address, or retain the kind. -->
-      <!-- Retired: <rule clause="S">change_argout1 = change.forward(change_argin1, change_argin2)</rule> -->
+      <!-- Retired: <rule clause="S">O1 = change(I1, I2)</rule> -->
       <!-- Mark the operator subtree. Its next completed STM sibling supplies the operand. -->
-      <rule head="argin1">pending_argout1 = pending.forward(pending_argin1)</rule>
-      <rule>lift_argout1 = lift.forward(lift_argin1)</rule>
-      <rule>add_argout1 = add.forward(add_argin1, add_argin2)</rule>
-      <rule>subtract_argout1 = subtract.forward(subtract_argin1, subtract_argin2)</rule>
-      <rule>multiply_argout1 = multiply.forward(multiply_argin1, multiply_argin2)</rule>
-      <rule>divide_argout1 = divide.forward(divide_argin1, divide_argin2)</rule>
-      <!-- Retired: <rule clause="VP">verb_argout1 = verb.forward(verb_argin1, verb_argin2)</rule> -->
-      <rule>compound_argout1 = compound.forward(compound_argin1, compound_argin2)</rule>
-      <!-- Retired: <rule>modifier_argout1 = modifier.forward(modifier_argin1, modifier_argin2)</rule> -->
-      <!-- §27.1: <rule reference="argin2" head="argin2">lower_argout1 = lower.forward(lower_argin1, lower_argin2)</rule> -->
-      <!-- §27.1: <rule implementation="lower" reference="argin2" head="argin2">definite_argout1 = definite.forward(definite_argin1, definite_argin2)</rule> -->
-      <!-- §27.1: <rule implementation="lower" reference="argin2" head="argin2">universal_argout1 = universal.forward(universal_argin1, universal_argin2)</rule> -->
-      <!-- §27.1: <rule implementation="lower" reference="argin2" head="argin2">some_argout1 = some.forward(some_argin1, some_argin2)</rule> -->
+      <rule head="I1">O1 = pending(I1)</rule>
+      <rule>O1 = lift(I1)</rule>
+      <rule>O1 = add(I1, I2)</rule>
+      <rule>O1 = subtract(I1, I2)</rule>
+      <rule>O1 = multiply(I1, I2)</rule>
+      <rule>O1 = divide(I1, I2)</rule>
+      <!-- Retired: <rule clause="VP">O1 = verb(I1, I2)</rule> -->
+      <rule>O1 = compound(I1, I2)</rule>
+      <!-- Retired: <rule>O1 = modifier(I1, I2)</rule> -->
+      <!-- §27.1: <rule reference="I2" head="I2">O1 = lower(I1, I2)</rule> -->
+      <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = definite(I1, I2)</rule> -->
+      <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = universal(I1, I2)</rule> -->
+      <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = some(I1, I2)</rule> -->
 
       <!-- Preposition (PP): refines the NP or VP via a .where relation. -->
-      <!-- Retired: <rule>preposition_argout1 = preposition.forward(preposition_argin1, preposition_argin2)</rule> -->
+      <!-- Retired: <rule>O1 = preposition(I1, I2)</rule> -->
 
       <!-- A selected surface attachment preserves its complete right-hand
            meaning while retaining both operands in the numerical carrier.
            Which spans are markers is learned by the ordinary grammar MLP. -->
-      <rule head="argin2">surface_argout1 = surface.forward(surface_argin1, surface_argin2)</rule>
-      <rule>swap_argout1, swap_argout2 = swap.forward(swap_argin1, swap_argin2)</rule>
-      <rule implementation="lower_unary">lower_argout1 = lower.forward(lower_argin1)</rule>
-      <!-- §27.1: <rule>definite_unary_argout1 = definite_unary.forward(definite_unary_argin1)</rule> -->
-      <!-- §27.1: <rule>preposition_unary_argout1 = preposition_unary.forward(preposition_unary_argin1)</rule> -->
-      <!-- §27.1: <rule>surface_unary_argout1 = surface_unary.forward(surface_unary_argin1)</rule> -->
-      <rule>marker_argout1 = marker.forward(marker_argin1)</rule>
-      <rule head="argin1">bind_argout1 = bind.forward(bind_argin1, bind_argin2)</rule>
-      <rule>measure_argout1 = measure.forward(measure_argin1)</rule>
-      <rule stm="field">overlap_argout1 = overlap.forward(overlap_argin1, overlap_argin2)</rule>
-      <rule stm="field">underlap_argout1 = underlap.forward(underlap_argin1, underlap_argin2)</rule>
-      <rule stm="field">complement_argout1 = complement.forward(complement_argin1, complement_argin2)</rule>
-      <rule stm="field">connected_argout1 = connected.forward(connected_argin1, connected_argin2)</rule>
-      <rule stm="field">internaIdentity_argout1 = internaIdentity.forward(internaIdentity_argin1, internaIdentity_argin2)</rule>
+      <rule head="I2">O1 = surface(I1, I2)</rule>
+      <rule>O1, O2 = swap(I1, I2)</rule>
+      <rule implementation="lower_unary">O1 = lower(I1)</rule>
+      <!-- §27.1: <rule>O1 = definite_unary(I1)</rule> -->
+      <!-- §27.1: <rule>O1 = preposition_unary(I1)</rule> -->
+      <!-- §27.1: <rule>O1 = surface_unary(I1)</rule> -->
+      <rule>O1 = marker(I1)</rule>
+      <rule head="I1">O1 = bind(I1, I2)</rule>
+      <rule>O1 = measure(I1)</rule>
+      <rule stm="field">O1 = overlap(I1, I2)</rule>
+      <rule stm="field">O1 = underlap(I1, I2)</rule>
+      <rule stm="field">O1 = complement(I1, I2)</rule>
+      <rule stm="field">O1 = connected(I1, I2)</rule>
+      <rule stm="field">O1 = internaIdentity(I1, I2)</rule>
     </compose>
 
-    <!-- Explicit boundary allow-list. Structural declarations alone never
-         authorize thought. The declared not and non faces also run here. The `.thought` spelling is
-         declarative: executors run only at a completed-row boundary. -->
-<thought>
-      <rule>ask_argout1 = ask.thought(ask_argin1)</rule>
-      <rule>query_argout1 = query.thought(query_argin1)</rule>
-      <rule>part_argout1 = part.thought(part_argin1, part_argin2)</rule>
-      <rule family="part" permutation="argin2,argin1">whole_argout1 = whole.thought(whole_argin1, whole_argin2)</rule>
-      <!-- §27.1: <rule>equal_argout1 = equal.thought(equal_argin1, equal_argin2)</rule> -->
-      <rule>not_argout1 = not.thought(not_argin1)</rule>
-      <rule>non_argout1 = non.thought(non_argin1)</rule>
-      <rule>bind_argout1 = bind.thought(bind_argin1)</rule>
-      <!-- Retired: <rule>isTrue_argout1 = isTrue.thought(isTrue_argin1)</rule> -->
-      <rule>exist_argout1 = exist.thought(exist_argin1)</rule>
+    <!-- The thought list: the thought rules and loop operators this model
+         lists for thinking. Structural declarations alone never authorize
+         thought. parts(x) returns no intension, so it is listed here. -->
+    <thought>
+      <operator>parts</operator>
+      <rule>O1 = ask(I1)</rule>
+      <rule>O1 = query(I1)</rule>
+      <rule>O1 = part(I1, I2)</rule>
+      <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
+      <!-- §27.1: <rule>O1 = equal(I1, I2)</rule> -->
+      <rule>O1 = not(I1)</rule>
+      <rule>O1 = non(I1)</rule>
+      <rule>O1 = bind(I1)</rule>
+      <!-- Retired: <rule>O1 = isTrue(I1)</rule> -->
+      <rule>O1 = exist(I1)</rule>
       <!-- For a parthood judgment, imagine the entry and read the attended sensory field with conceptualize. -->
-      <!-- Retired: <rule>isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)</rule> -->
-      <!-- Retired: <rule family="isPart" permutation="argin2,argin1">isWhole_argout1 = isWhole.thought(isWhole_argin1, isWhole_argin2)</rule> -->
-      <rule predicate="operation:is-a">is-a_argout1 = is-a.thought(is-a_argin1, is-a_argin2)</rule>
-      <rule predicate="operation:has-a">has-a_argout1 = has-a.thought(has-a_argin1, has-a_argin2)</rule>
-      <rule predicate="operation:define">define_argout1 = define.thought(define_argin1, define_argin2)</rule>
-      <!-- Retired: <rule>isEqual_argout1 = isEqual.thought(isEqual_argin1, isEqual_argin2)</rule> -->
-      <rule>infer_argout1 = infer.thought(infer_argin1, infer_argin2)</rule>
-      <rule family="infer" permutation="argin2,argin1">inferBackward_argout1 = inferBackward.thought(inferBackward_argin1, inferBackward_argin2)</rule>
-      <rule>intuit_argout1 = intuit.thought(intuit_argin1)</rule>
-      <rule>implies_argout1 = implies.thought(implies_argin1, implies_argin2)</rule>
-      <!-- §27.1: <rule>gain_argout1 = gain.thought(gain_argin1)</rule> -->
-      <rule>act_argout1 = act.thought(act_argin1)</rule>
-      <rule>measure_argout1 = measure.thought(measure_argin1)</rule>
+      <!-- Retired: <rule>O1 = isPart(I1, I2)</rule> -->
+      <!-- Retired: <rule family="isPart" permutation="I2,I1">O1 = isWhole(I1, I2)</rule> -->
+      <rule predicate="operation:is-a">O1 = is-a(I1, I2)</rule>
+      <rule predicate="operation:has-a">O1 = has-a(I1, I2)</rule>
+      <rule predicate="operation:define">O1 = define(I1, I2)</rule>
+      <!-- Retired: <rule>O1 = isEqual(I1, I2)</rule> -->
+      <rule>O1 = infer(I1, I2)</rule>
+      <rule family="infer" permutation="I2,I1">O1 = inferBackward(I1, I2)</rule>
+      <rule>O1 = intuit(I1)</rule>
+      <rule>O1 = implies(I1, I2)</rule>
+      <!-- §27.1: <rule>O1 = gain(I1)</rule> -->
+      <rule>O1 = act(I1)</rule>
+      <rule>O1 = measure(I1)</rule>
     </thought>
 
     <generate>
       <operator>act</operator>
-      <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
-      <rule>symbolize_argin1 = symbolize.reverse(symbolize_argout1)</rule>
-      <!-- §27.1: <rule>sign_argin1 = sign.reverse(sign_argout1)</rule> -->
+      <rule>I1 = interpret(O1)</rule>
+      <rule>I1 = symbolize(O1)</rule>
+      <!-- §27.1: <rule>I1 = sign(O1)</rule> -->
       <!-- Reverse rules: output -> inputs. -->
-      <rule>part_argin1, part_argin2 = part.reverse(part_argout1)</rule>
-      <rule family="part" permutation="argin2,argin1">whole_argin1, whole_argin2 = whole.reverse(whole_argout1)</rule>
-      <!-- §27.1: <rule>equal_argin1, equal_argin2 = equal.reverse(equal_argout1)</rule> -->
-      <rule>implies_argin1, implies_argin2 = implies.reverse(implies_argout1)</rule>
-      <!-- §27.1: <rule>generic_argin1 = generic.reverse(generic_argout1)</rule> -->
+      <rule>I1, I2 = part(O1)</rule>
+      <rule family="part" permutation="I2,I1">I1, I2 = whole(O1)</rule>
+      <!-- §27.1: <rule>I1, I2 = equal(O1)</rule> -->
+      <rule>I1, I2 = implies(O1)</rule>
+      <!-- §27.1: <rule>I1 = generic(O1)</rule> -->
 
 
-      <rule>ask_argin1 = ask.reverse(ask_argout1)</rule>
+      <rule>I1 = ask(O1)</rule>
 
-      <rule>not_argin1 = not.reverse(not_argout1)</rule>
-      <rule>non_argin1 = non.reverse(non_argout1)</rule>
+      <rule>I1 = not(O1)</rule>
+      <rule>I1 = non(O1)</rule>
 
-      <!-- §27.1: <rule>conjunction_argin1, conjunction_argin2 = conjunction.reverse(conjunction_argout1)</rule> -->
-      <!-- §27.1: <rule>disjunction_argin1, disjunction_argin2 = disjunction.reverse(disjunction_argout1)</rule> -->
-      <rule>intersection_argin1, intersection_argin2 = intersection.reverse(intersection_argout1)</rule>
-      <rule>union_argin1, union_argin2 = union.reverse(union_argout1)</rule>
+      <!-- §27.1: <rule>I1, I2 = conjunction(O1)</rule> -->
+      <!-- §27.1: <rule>I1, I2 = disjunction(O1)</rule> -->
+      <rule>I1, I2 = intersection(O1)</rule>
+      <rule>I1, I2 = union(O1)</rule>
 
-      <!-- §27.1: <rule>sum_argin1, sum_argin2 = sum.reverse(sum_argout1)</rule> -->
-      <!-- §27.1: <rule>product_argin1, product_argin2 = product.reverse(product_argout1)</rule> -->
+      <!-- §27.1: <rule>I1, I2 = sum(O1)</rule> -->
+      <!-- §27.1: <rule>I1, I2 = product(O1)</rule> -->
 
-      <!-- Retired: <rule>change_argin1, change_argin2 = change.reverse(change_argout1)</rule> -->
-      <rule>lift_argin1 = lift.reverse(lift_argout1)</rule>
-      <rule>add_argin1, add_argin2 = add.reverse(add_argout1)</rule>
-      <rule>subtract_argin1, subtract_argin2 = subtract.reverse(subtract_argout1)</rule>
-      <rule>multiply_argin1, multiply_argin2 = multiply.reverse(multiply_argout1)</rule>
-      <rule>divide_argin1, divide_argin2 = divide.reverse(divide_argout1)</rule>
-      <!-- Retired: <rule>verb_argin1, verb_argin2 = verb.reverse(verb_argout1)</rule> -->
-      <rule>compound_argin1, compound_argin2 = compound.reverse(compound_argout1)</rule>
-      <rule>marker_argin1 = marker.reverse(marker_argout1)</rule>
-      <!-- Retired: <rule>modifier_argin1, modifier_argin2 = modifier.reverse(modifier_argout1)</rule> -->
-      <!-- §27.1: <rule>lower_argin1, lower_argin2 = lower.reverse(lower_argout1)</rule> -->
-      <!-- §27.1: <rule implementation="lower">definite_argin1, definite_argin2 = definite.reverse(definite_argout1)</rule> -->
-      <!-- §27.1: <rule implementation="lower">universal_argin1, universal_argin2 = universal.reverse(universal_argout1)</rule> -->
-      <!-- §27.1: <rule implementation="lower">some_argin1, some_argin2 = some.reverse(some_argout1)</rule> -->
+      <!-- Retired: <rule>I1, I2 = change(O1)</rule> -->
+      <rule>I1 = lift(O1)</rule>
+      <rule>I1, I2 = add(O1)</rule>
+      <rule>I1, I2 = subtract(O1)</rule>
+      <rule>I1, I2 = multiply(O1)</rule>
+      <rule>I1, I2 = divide(O1)</rule>
+      <!-- Retired: <rule>I1, I2 = verb(O1)</rule> -->
+      <rule>I1, I2 = compound(O1)</rule>
+      <rule>I1 = marker(O1)</rule>
+      <!-- Retired: <rule>I1, I2 = modifier(O1)</rule> -->
+      <!-- §27.1: <rule>I1, I2 = lower(O1)</rule> -->
+      <!-- §27.1: <rule implementation="lower">I1, I2 = definite(O1)</rule> -->
+      <!-- §27.1: <rule implementation="lower">I1, I2 = universal(O1)</rule> -->
+      <!-- §27.1: <rule implementation="lower">I1, I2 = some(O1)</rule> -->
 
-      <!-- Retired: <rule>preposition_argin1, preposition_argin2 = preposition.reverse(preposition_argout1)</rule> -->
+      <!-- Retired: <rule>I1, I2 = preposition(O1)</rule> -->
 
-      <rule>surface_argin1, surface_argin2 = surface.reverse(surface_argout1)</rule>
-      <rule>swap_argin1, swap_argin2 = swap.reverse(swap_argout1, swap_argout2)</rule>
-      <rule implementation="lower_unary">lower_argin1 = lower.reverse(lower_argout1)</rule>
-      <!-- §27.1: <rule>definite_unary_argin1 = definite_unary.reverse(definite_unary_argout1)</rule> -->
-      <!-- §27.1: <rule>preposition_unary_argin1 = preposition_unary.reverse(preposition_unary_argout1)</rule> -->
-      <!-- §27.1: <rule>surface_unary_argin1 = surface_unary.reverse(surface_unary_argout1)</rule> -->
+      <rule>I1, I2 = surface(O1)</rule>
+      <rule>I1, I2 = swap(O1, O2)</rule>
+      <rule implementation="lower_unary">I1 = lower(O1)</rule>
+      <!-- §27.1: <rule>I1 = definite_unary(O1)</rule> -->
+      <!-- §27.1: <rule>I1 = preposition_unary(O1)</rule> -->
+      <!-- §27.1: <rule>I1 = surface_unary(O1)</rule> -->
     </generate>
   </Symbolic>
 

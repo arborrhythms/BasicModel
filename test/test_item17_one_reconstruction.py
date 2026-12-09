@@ -38,7 +38,7 @@ def _grammar_free_text_model(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     grammar = tmp_path / 'none.grammar'
-    grammar.write_text('<?xml version="1.0"?>\n<grammar name="none">\n  <compose>\n  </compose>\n</grammar>\n')
+    grammar.write_text('<?xml version="1.0"?>\n<grammar name="none">\n  <Symbolic>\n    <compose>\n    </compose>\n  </Symbolic>\n</grammar>\n')
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32, concept_rows=64,
                                   training_overrides={'reconstructionPlacement': 'eager'}, grammar=grammar)

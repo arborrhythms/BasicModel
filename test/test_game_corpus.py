@@ -115,7 +115,7 @@ def test_inventory_names_live_implementations_and_every_game_has_a_test_probe():
     import xml.etree.ElementTree as ET
     inventory=json.loads((GAMES/'inventory.json').read_text())
     assert set(inventory['rules'].values()) <= set(GRAMMAR_LAYER_CLASSES)
-    live={node.text.split('=')[1].split('.')[0].strip() for node in
+    live={node.text.split('=')[1].split('(')[0].strip() for node in
           ET.parse(ROOT/'data/complete.grammar').findall('./Symbolic/compose/rule')}
     declared = set()
     for path in [*(ROOT/'data').glob('*.grammar'), *(ROOT/'test/fixtures').rglob('*.grammar')]:

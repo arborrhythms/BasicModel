@@ -77,12 +77,15 @@ def test_compose_audit_uses_held_rule_ids_and_names_with_positions():
 def test_fixture_rules_select_probabilistic_disjunction(filename):
     from pathlib import Path
     import xml.etree.ElementTree as ET
-    from Language import Grammar, GRAMMAR_LAYER_CLASSES
+    from Language import Grammar, GRAMMAR_LAYER_CLASSES, load_grammar
     root = ET.parse(Path(__file__).resolve().parents[1] / 'data' / filename).getroot()
     reference = root.find('./SymbolSpace/language/grammar')
     if reference is not None and not len(reference) and (reference.text or '').strip():
-        root = ET.parse(Path(__file__).resolve().parents[1] / 'data' / reference.text.strip()).getroot()
-    declarations = [r.text for r in root.findall('.//compose//rule') if 'disjunction.forward' in (r.text or '')]
+        # A grammar file, compiled to the spelling Grammar reads.
+        compose = load_grammar(reference.text.strip())['Symbolic']['compose']['rule']
+        declarations = [r for r in compose if isinstance(r, str) and 'disjunction.forward' in r]
+    else:
+        declarations = [r.text for r in root.findall('.//compose//rule') if 'disjunction.forward' in (r.text or '')]
     assert len(declarations) == 1
     grammar = Grammar()
     rules = []

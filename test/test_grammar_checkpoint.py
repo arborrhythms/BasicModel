@@ -72,7 +72,7 @@ def test_added_declaration_preserves_concept_identity_and_checkpoint_rows(tmp_pa
     source = Path(__file__).resolve().parents[1]/'data/complete.grammar'
     previous_grammar = tmp_path/'previous.grammar'
     previous_grammar.write_text('\n'.join(line for line in source.read_text().splitlines()
-                                         if 'some.' not in line)+'\n')
+                                         if 'some(' not in line)+'\n')
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
         word_buckets='8', input_width=32, concept_rows=32, grammar=previous_grammar)
     restored = None

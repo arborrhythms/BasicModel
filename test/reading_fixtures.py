@@ -155,7 +155,7 @@ def field_text_config():
         symbolic.clear()
         compose = ET.SubElement(symbolic, 'compose')
         for name in ('intersection', 'union', 'not'):
-            ET.SubElement(compose, 'rule', operands='field').text = f'F = {name}.forward(F)'
+            ET.SubElement(compose, 'rule', operands='field').text = f'F = {name}(F)'
         grammar_path = Path(directory) / 'field.grammar'
         grammar.write(grammar_path)
         config = ET.parse(root / 'data/MM_text.xml')

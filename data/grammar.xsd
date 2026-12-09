@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+
+  <!-- Schema of the .grammar files (data/*.grammar, test/fixtures/*.grammar).
+       bin/Language.py load_grammar validates every grammar file against it
+       before compiling, and a violation is a load error, as data/model.xsd is
+       for model XML (util.XMLConfig._validate_against_schema).
+
+       One parent, <Symbolic>, holds the three lists as siblings, in this
+       order: <compose>, <thought>, <generate>. The list says which face of an
+       operator runs: compose runs forward, thought runs the thought face,
+       generate runs reverse. A rule never writes .forward, .thought or
+       .reverse. An operator's formal arguments are written I1, I2, ...
+       (inputs) and O1, O2, ... (outputs); the compiler renames them per
+       operator. What this schema cannot express (I and O numbered 1, 2, ...
+       in order, the number of inputs and outputs the operator takes) the
+       compiler checks (Language.compile_grammar). -->
+
+  <xs:element name="grammar">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="PartSpace" type="partSpaceType" minOccurs="0"/>
+        <xs:element name="Symbolic" type="symbolicType"/>
+        <xs:element name="Anchors" type="anchorsType" minOccurs="0"/>
+      </xs:sequence>
+      <xs:attribute name="name" type="xs:token" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ═══ Rule text (patterns are anchored; xs:token collapses spaces) ═══
+       In the patterns below an operator name is letters, digits and _, with
+       -joined parts (is-a); a formal argument is I or O and a position 1..9;
+       a category is any other name, so a category never reads as a formal.
+       A name has no ".", so no face is written. -->
+
+  <!-- <start>: a category, or an operator's output written name.O1. -->
+  <xs:complexType name="startType">
+    <xs:simpleContent>
+      <xs:extension base="startText">
+        <xs:attribute name="name" type="xs:token" use="optional"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+  <xs:simpleType name="startText">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="([A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*\.O[1-9]|[A-Za-z_][A-Za-z0-9_]*)( [A-Za-z_][A-Za-z0-9_]*)*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- A rule that runs forward (compose, Synthesize):
+         O1[, O2] = op(I1[, I2])                      formal arguments
+         CAT = op(CAT[, CAT])  |  CAT = CAT [CAT ...]  categories -->
+  <xs:simpleType name="forwardText">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="O[1-9]( ?, ?O[1-9])* ?= ?[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)* ?\( ?I[1-9]( ?, ?I[1-9])* ?\)"/>
+      <xs:pattern value="([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+) ?= ?[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)* ?\( ?([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+)( ?, ?([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+))* ?\)"/>
+      <xs:pattern value="([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+) ?= ?([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+)( ([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+))*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- A rule that runs reverse (generate, Analyze):
+         I1[, I2] = op(O1[, O2])                       formal arguments
+         CAT[, CAT] = op(CAT)  |  CAT[, CAT] = CAT [CAT ...]  categories -->
+  <xs:simpleType name="reverseText">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="I[1-9]( ?, ?I[1-9])* ?= ?[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)* ?\( ?O[1-9]( ?, ?O[1-9])* ?\)"/>
+      <xs:pattern value="([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+)( ?, ?([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+))* ?= ?[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)* ?\( ?([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+) ?\)"/>
+      <xs:pattern value="([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+)( ?, ?([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+))* ?= ?([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+)( ([A-HJ-NP-Za-z_][A-Za-z0-9_]*|[IO]|[IO][A-Za-z_0][A-Za-z0-9_]*|[IO][1-9][A-Za-z0-9_]+))*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- A thought rule: one result from formal inputs, O1 = op(I1[, I2]). -->
+  <xs:simpleType name="thoughtText">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="O1 ?= ?[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)* ?\( ?I[1-9]( ?, ?I[1-9])* ?\)"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Attributes naming input formals: one (head), or a comma list
+       (reference, permutation). -->
+  <xs:simpleType name="inputFormal">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="I[1-9]"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="inputFormals">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="I[1-9]( ?, ?I[1-9])*"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="operatorName">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="nameList">
+    <xs:restriction base="xs:token">
+      <xs:pattern value="[A-Za-z_][A-Za-z0-9_]*( ?, ?[A-Za-z_][A-Za-z0-9_]*)*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- ═══ PartSpace: percept synthesis (forward) and analysis (reverse) ═══ -->
+  <xs:complexType name="partSpaceType">
+    <xs:sequence>
+      <xs:element name="start" type="startType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="Synthesize" type="synthesizeType" minOccurs="0"/>
+      <xs:element name="Analyze" type="analyzeType" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="synthesizeType">
+    <xs:sequence>
+      <xs:element name="rule" type="forwardText" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="analyzeType">
+    <xs:sequence>
+      <xs:element name="rule" type="reverseText" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- ═══ Symbolic: the one parent of the three lists ═══ -->
+  <xs:complexType name="symbolicType">
+    <xs:sequence>
+      <xs:element name="start" type="startType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="compose" type="composeType" minOccurs="0"/>
+      <xs:element name="thought" type="thoughtType" minOccurs="0"/>
+      <xs:element name="generate" type="generateType" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- Attributes a structural (compose or generate) rule may carry; each is
+       read by Grammar._fill_rule_list. -->
+  <xs:attributeGroup name="structuralRuleAttributes">
+    <xs:attribute name="family" type="operatorName"/>
+    <xs:attribute name="permutation" type="inputFormals"/>
+    <xs:attribute name="head" type="inputFormal"/>
+    <xs:attribute name="reference" type="inputFormals"/>
+    <xs:attribute name="implementation" type="operatorName"/>
+    <xs:attribute name="operands" type="nameList"/>
+    <xs:attribute name="clause">
+      <xs:simpleType>
+        <xs:restriction base="xs:token">
+          <xs:enumeration value="S"/>
+          <xs:enumeration value="VP"/>
+          <xs:enumeration value="implies"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="referent">
+      <xs:simpleType>
+        <xs:restriction base="xs:token">
+          <xs:enumeration value="mint"/>
+          <xs:enumeration value="bind"/>
+          <xs:enumeration value="kind"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="relation">
+      <xs:simpleType>
+        <xs:restriction base="xs:token">
+          <xs:enumeration value="part"/>
+          <xs:enumeration value="whole"/>
+          <xs:enumeration value="equal"/>
+          <xs:enumeration value="implies"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="predicate" type="xs:token"/>
+    <xs:attribute name="writes" type="nameList"/>
+    <xs:attribute name="footprintReads" type="nameList"/>
+    <xs:attribute name="footprintWrites" type="nameList"/>
+    <xs:attribute name="width" type="xs:token"/>
+  </xs:attributeGroup>
+
+  <xs:complexType name="composeRuleType">
+    <xs:simpleContent>
+      <xs:extension base="forwardText">
+        <xs:attributeGroup ref="structuralRuleAttributes"/>
+        <!-- Only a binary compose field operator joins the STM menu. -->
+        <xs:attribute name="stm">
+          <xs:simpleType>
+            <xs:restriction base="xs:token">
+              <xs:enumeration value="field"/>
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:attribute>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+  <xs:complexType name="generateRuleType">
+    <xs:simpleContent>
+      <xs:extension base="reverseText">
+        <xs:attributeGroup ref="structuralRuleAttributes"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+  <xs:complexType name="thoughtRuleType">
+    <xs:simpleContent>
+      <xs:extension base="thoughtText">
+        <xs:attribute name="family" type="operatorName"/>
+        <xs:attribute name="permutation" type="inputFormals"/>
+        <xs:attribute name="predicate" type="xs:token"/>
+        <xs:attribute name="implementation" type="operatorName"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <!-- <operator> lists an operator of the one loop (attend, enqueue, the
+       tree operators, done, the delimiters) that is not a rule. -->
+  <xs:complexType name="composeType">
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="rule" type="composeRuleType"/>
+      <xs:element name="operator" type="operatorName"/>
+    </xs:choice>
+  </xs:complexType>
+  <xs:complexType name="thoughtType">
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="rule" type="thoughtRuleType"/>
+      <xs:element name="operator" type="operatorName"/>
+    </xs:choice>
+  </xs:complexType>
+  <xs:complexType name="generateType">
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="rule" type="generateRuleType"/>
+      <xs:element name="operator" type="operatorName"/>
+    </xs:choice>
+  </xs:complexType>
+
+  <!-- ═══ Anchors: closed-class surface spellings per operator ═══ -->
+  <xs:complexType name="anchorsType">
+    <xs:sequence>
+      <xs:any processContents="skip" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+</xs:schema>

@@ -714,10 +714,10 @@ def _generate_variant(tmp_path, names, remove_compose=()):
     compose = grammar.find(".//Symbolic/compose")
     assert generate is not None and compose is not None
     for rule in list(generate):
-        if not any(name + ".reverse(" in (rule.text or "") for name in names):
+        if not any(f"= {name}(" in (rule.text or "") for name in names):
             generate.remove(rule)
     for rule in list(compose):
-        if any(name + ".forward(" in (rule.text or "") for name in remove_compose):
+        if any(f"= {name}(" in (rule.text or "") for name in remove_compose):
             compose.remove(rule)
     path = tmp_path / "independent.grammar"
     grammar.write(path, encoding="unicode")

@@ -288,7 +288,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
             table[label.strip()] = set(re.findall(r'`([^`]+)`', operators))
 
     def rules(phase):
-        return {rule.text.partition('=')[2].strip().partition('.')[0]
+        return {rule.text.partition('=')[2].strip().partition('(')[0]
                 for rule in grammar.findall(f'.//{phase}/rule')}
 
     shared = table['Compose and generate']
@@ -305,11 +305,14 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
     assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
-    assert {op.text for op in grammar.findall('.//compose/operator')} == controls | delimiters
+    listed = [op.text for op in grammar.findall('.//compose/operator')]
+    listed += [op.text for op in grammar.findall('.//thought/operator')]
+    assert sorted(listed) == sorted(controls | delimiters)
+    assert [op.text for op in grammar.findall('.//thought/operator')] == ['parts']
     assert [op.text for op in grammar.findall('.//generate/operator')] == ['act']
 
 
-@pytest.mark.parametrize('name,arity', [('stop', 1), ('boundary', 2), ('uniform', 2)])
+@pytest.mark.parametrize('name,arity', [('boundary', 2)])
 def test_percept_cover_rule_has_directional_operands(name, arity):
     from Language import Grammar
     grammar = Grammar()
@@ -350,7 +353,7 @@ def test_model_loop_contracts_cover_every_active_name_and_link_a_test():
 
     root = Path(__file__).resolve().parents[1]
     grammar = ElementTree.parse(root / 'data/complete.grammar')
-    expected = {r.text.partition('=')[2].strip().partition('.')[0] for r in grammar.iter('rule')}
+    expected = {r.text.partition('=')[2].strip().partition('(')[0] for r in grammar.iter('rule')}
     expected.update(op.text for op in grammar.iter('operator'))
     document = (root / 'doc/ModelLoop.md').read_text()
     contract = document.split('| Accepted spelling |', 1)[1].split('\n\n', 1)[0]

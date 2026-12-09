@@ -9,8 +9,8 @@ def test_shared_stack_contract_allows_unary_until_the_deadline(tmp_path, monkeyp
     # NOT became field-only in §3.1. The vector nominal marker preserves
     # these operands while testing the same unary deadline at the same size.
     grammar = tmp_path / 'deadline.grammar'
-    grammar.write_text(Path('data/xor.grammar').read_text().replace('not_', 'generic_')
-                       .replace('not.forward', 'generic.forward').replace('not.reverse', 'generic.reverse'))
+    grammar.write_text(Path('data/xor.grammar').read_text().replace('not(', 'generic(')
+                       .replace('not.O1', 'generic.O1'))
     config = ET.parse('data/MM_text.xml')
     config.getroot().find('SymbolSpace/language/grammar').text = str(grammar)
     path = tmp_path / 'deadline.xml'

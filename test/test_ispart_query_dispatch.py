@@ -21,12 +21,12 @@ def _part_grammar(query_attr=None):
         <?xml version="1.0"?>
         <grammar name="part_probe">
           <Symbolic>
-            <start name="relative_truth">part_argout1</start>
+            <start name="relative_truth">part.O1</start>
             <compose>
-              <rule%s>part_argout1 = part.forward(part_argin1, part_argin2)</rule>
+              <rule%s>O1 = part(I1, I2)</rule>
             </compose>
             <generate>
-              <rule%s>part_argin1, part_argin2 = part.reverse(part_argout1)</rule>
+              <rule%s>I1, I2 = part(O1)</rule>
             </generate>
           </Symbolic>
         </grammar>
@@ -76,5 +76,5 @@ def test_part_dispatches_its_declared_pure_structural_face(monkeypatch, tmp_path
 
 def test_retired_rule_query_attribute_fails_loudly(monkeypatch, tmp_path):
     import pytest
-    with pytest.raises(ValueError, match="query attribute|retired"):
+    with pytest.raises(ValueError, match="'query'"):
         _load(_part_grammar("true"), monkeypatch, tmp_path)

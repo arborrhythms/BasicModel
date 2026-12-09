@@ -277,9 +277,8 @@ def test_kept_close_leaves_one_node():
 def test_next_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
     from Language import Grammar, LanguageSpace
     from test_item17_places import model_for
-    holder = SimpleNamespace(compose_operators=())
-    Grammar._read_compose_operators(holder, {'operator': ['attend', 'done', 'next']})
-    assert holder.compose_operators == ('attend', 'done', 'next')
+    listed = Grammar._read_loop_operators(SimpleNamespace(), {'operator': ['attend', 'done', 'next']}, 'compose')
+    assert listed == ('attend', 'done', 'next')
     assert 'next' in LanguageSpace.TREE_OPERATORS
     model = model_for(tmp_path, monkeypatch)
     try:

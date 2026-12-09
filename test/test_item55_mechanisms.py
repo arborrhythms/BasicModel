@@ -563,4 +563,4 @@ def test_absences():
     for name in grammars:
         import xml.etree.ElementTree as ET
         for rule in ET.parse(ROOT/name).iter('rule'):
-            assert not any(f'{op}.' in (rule.text or '') for op in ('tense','aspect','morphology'))
+            assert not any(f'{op}(' in (rule.text or '') for op in ('tense','aspect','morphology'))

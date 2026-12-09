@@ -1,9 +1,8 @@
-"""Loader support for <PartSpace>/<WholeSpace> grammar sections.
+"""Loader support for <PartSpace>/<Symbolic> grammar sections.
 
 doc/plans/2026-05-30-subsymbolic-analyzer-terminal-emitter.md
 (Phase 8b / execution-manifest step 3): ``Grammar.load_from_grammar_file``
-parses the two sections into separate PS/SS rule tables. Backward-compat:
-a file with bare ``<compose>``/``<generate>`` loads as ``<WholeSpace>``.
+parses the two sections into separate PS/SS rule tables.
 """
 
 import os
@@ -22,39 +21,25 @@ if _BIN not in sys.path:
 _PS_SS_GRAMMAR = textwrap.dedent("""\
     <?xml version="1.0"?>
     <grammar name="ps_ws_probe">
-      <start>S</start>
       <PartSpace>
         <Synthesize>
-          <rule>WORD = boundary.forward(WORD, WORD)</rule>
+          <rule>WORD = boundary(WORD, WORD)</rule>
         </Synthesize>
         <Analyze>
-          <rule>WORD, WORD = boundary.reverse(WORD)</rule>
+          <rule>WORD, WORD = boundary(WORD)</rule>
         </Analyze>
       </PartSpace>
       <Symbolic>
+        <start>S</start>
         <compose>
-          <rule>S = conjunction.forward(CONJ_L, CONJ_R)</rule>
+          <rule>S = conjunction(CONJ_L, CONJ_R)</rule>
         </compose>
         <generate>
-          <rule>CONJ_L, CONJ_R = conjunction.reverse(S)</rule>
+          <rule>CONJ_L, CONJ_R = conjunction(S)</rule>
         </generate>
       </Symbolic>
     </grammar>
 """)
-
-_BARE_GRAMMAR = textwrap.dedent("""\
-    <?xml version="1.0"?>
-    <grammar name="bare_probe">
-      <start>S</start>
-      <compose>
-        <rule>S = conjunction.forward(S, S)</rule>
-      </compose>
-      <generate>
-        <rule>S, S = conjunction.reverse(S)</rule>
-      </generate>
-    </grammar>
-""")
-
 
 def _load_grammar_text(text, monkeypatch, tmp_path):
     """Write ``text`` to a temp ``.grammar`` file and load it through the
@@ -90,19 +75,3 @@ def test_grammar_loads_ps_and_ws_sections(monkeypatch, tmp_path):
     # Both directions of the PS section land (compose + generate).
     assert len(g.ps_rules_upward) > 0
     assert len(g.ps_rules_downward) > 0
-
-
-_DATA_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-
-
-
-
-def test_bare_compose_generate_loads_as_symbolic_space(monkeypatch, tmp_path):
-    """Backward-compat: a bare <compose>/<generate> file == WholeSpace."""
-    g = _load_grammar_text(_BARE_GRAMMAR, monkeypatch, tmp_path)
-    assert len(g.ps_rules) == 0
-    ws_methods = {r.method_name for r in g.ws_rules if r.method_name}
-    assert "conjunction" in ws_methods
-    # ws_rules is the same table the existing parser reads.
-    assert list(g.ws_rules) == list(g.rules)

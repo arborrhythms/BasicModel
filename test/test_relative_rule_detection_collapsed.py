@@ -28,17 +28,17 @@ _COLLAPSED_GRAMMAR = textwrap.dedent("""\
     <?xml version="1.0"?>
     <grammar name="rel_collapse_probe">
       <Symbolic>
-        <start name="relative_truth">equal_argout1</start>
-        <start name="relative_truth">part_argout1</start>
+        <start name="relative_truth">equal.O1</start>
+        <start name="relative_truth">part.O1</start>
         <start name="absolute_truth">S</start>
         <compose>
-          <rule>equal_argout1 = equal.forward(equal_argin1, equal_argin2)</rule>
-          <rule>part_argout1 = part.forward(part_argin1, part_argin2)</rule>
+          <rule>O1 = equal(I1, I2)</rule>
+          <rule>O1 = part(I1, I2)</rule>
           <rule>S = S</rule>
         </compose>
         <generate>
-          <rule>equal_argin1, equal_argin2 = equal.reverse(equal_argout1)</rule>
-          <rule>part_argin1, part_argin2 = part.reverse(part_argout1)</rule>
+          <rule>I1, I2 = equal(O1)</rule>
+          <rule>I1, I2 = part(O1)</rule>
           <rule>S = S</rule>
         </generate>
       </Symbolic>

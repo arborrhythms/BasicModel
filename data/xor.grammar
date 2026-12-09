@@ -1,58 +1,52 @@
 <?xml version="1.0"?>
 <!--
   XOR grammar, role-only format. Declares ONLY operator roles: each operand's
-  input role (op_argin[n]) and the operator's output role (op_argout1). Forward maps inputs to output
-  (argout1 = op.forward(argin1, argin2)); reverse maps output back to inputs
-  (argin1, argin2 = op.reverse(argout1)).
+  input (I1, I2, ...) and the operator's output (O1). A compose rule maps
+  inputs to output (O1 = op(I1, I2)); a generate rule maps output back to
+  inputs (I1, I2 = op(O1)).
 -->
 <grammar name="xor">
 
   <PartSpace>
     <!-- The analyzer root: U is "everything currently visible to the
          analyzer", recursively decomposable into U-typed sub-surfaces.
-         The marker-free structural cover (stop / boundary / uniform) is
-         the compatibility analyzer mode. compose = parts to whole
-         (PS reverse / synthesis); generate = whole to parts (PS forward
-         / analysis). -->
+         boundary is the marker-free structural cover. Synthesize = parts
+         to whole; Analyze = whole to parts. -->
     <start name="everything">U</start>
     <Synthesize>
-      <rule>U = stop.forward(U)</rule>
-      <rule>U = boundary.forward(U, U)</rule>
-      <rule>U = uniform.forward(U, U)</rule>
+      <rule>U = boundary(U, U)</rule>
     </Synthesize>
     <Analyze>
-      <rule>U = stop.reverse(U)</rule>
-      <rule>U, U = boundary.reverse(U)</rule>
-      <rule>U, U = uniform.reverse(U)</rule>
+      <rule>U, U = boundary(U)</rule>
     </Analyze>
   </PartSpace>
 
   <Symbolic>
     <!-- Minimal XOR symbolic grammar: each connective declares its input
-         roles (op_argin[n]) and output role (op_argout1); the operator outputs are
+         roles (I1, I2) and output role (O1); the operator outputs are
          the start states. Tier / arity / invertibility derive from each
          operator's GrammarLayer subclass. -->
-    <start name="connective">not_argout1</start>
-    <start name="connective">conjunction_argout1</start>
-    <start name="connective">disjunction_argout1</start>
+    <start name="connective">not.O1</start>
+    <start name="connective">conjunction.O1</start>
+    <start name="connective">disjunction.O1</start>
 
     <compose>
       <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
+      <rule operands="field">F = intersection(F)</rule>
+      <rule operands="field">F = union(F)</rule>
 
-      <rule>not_argout1 = not.forward(not_argin1)</rule>
-      <rule>conjunction_argout1 = conjunction.forward(conjunction_argin1, conjunction_argin2)</rule>
-      <rule>disjunction_argout1 = disjunction.forward(disjunction_argin1, disjunction_argin2)</rule>
-      <rule head="argin1">symbolize_argout1 = symbolize.forward(symbolize_argin1)</rule>
-      <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
+      <rule>O1 = not(I1)</rule>
+      <rule>O1 = conjunction(I1, I2)</rule>
+      <rule>O1 = disjunction(I1, I2)</rule>
+      <rule head="I1">O1 = symbolize(I1)</rule>
+      <rule>O1 = interpret(I1)</rule>
     </compose>
 
     <generate>
       <!-- Mirror of compose: output role back to input roles. -->
-      <rule>not_argin1 = not.reverse(not_argout1)</rule>
-      <rule>conjunction_argin1, conjunction_argin2 = conjunction.reverse(conjunction_argout1)</rule>
-      <rule>disjunction_argin1, disjunction_argin2 = disjunction.reverse(disjunction_argout1)</rule>
+      <rule>I1 = not(O1)</rule>
+      <rule>I1, I2 = conjunction(O1)</rule>
+      <rule>I1, I2 = disjunction(O1)</rule>
     </generate>
   </Symbolic>
 

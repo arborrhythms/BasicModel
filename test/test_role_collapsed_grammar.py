@@ -193,7 +193,7 @@ _RETIRED_METHOD_NAMES = {"queryPart", "assertPart", "isPart", "isEqual",
                          "queryEqual", "query"}
 
 # Relation families whose rules must carry no retired query attribute.
-_RELATION_DOTTED = ("isEqual.", "isPart.", "part.", "whole.", "equal.")
+_RELATION_CALLS = ("isEqual(", "isPart(", "part(", "whole(", "equal(")
 
 
 def test_sweep_covers_data_grammars():
@@ -228,7 +228,7 @@ def test_grammar_file_conforms_to_role_collapsed_format(fname):
     # Relation rules are structural; their completed ideas own mode.
     for rule in root.iter("rule"):
         body = (rule.text or "")
-        if any(tag in body for tag in _RELATION_DOTTED):
+        if any(tag in body for tag in _RELATION_CALLS):
             assert rule.get("query") is None, (
                 f"{fname}: relation rule retains retired query attribute: "
                 f"{body.strip()!r}")

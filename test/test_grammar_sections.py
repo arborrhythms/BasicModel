@@ -1,13 +1,12 @@
 """The grammar's canonical section vocabulary (single name per concept -- no
 aliases / no namespace pollution):
 
-  <PartSpace> { <Synthesize>, <Analyze> }  -- mereological parts<->whole
-  <Symbolic>  { <compose>, <generate> }    -- structural and thought rules
+  <PartSpace> { <Synthesize>, <Analyze> }             -- mereological parts<->whole
+  <Symbolic>  { <compose>, <thought>, <generate> }    -- the one parent of the lists
 
-Every .grammar file uses these names; the parser reads ONLY these (the old
-<WholeSpace> / PartSpace-<compose> section aliases and the normalization layer
-were removed). Inline config <grammar> blocks remain the legacy flat
-<compose>/<generate> form.
+Every .grammar file uses these names (data/grammar.xsd; test_grammar_schema.py
+pins the file format). Inline config <grammar> blocks are read by
+Grammar.configure in the compiled spelling, flat <compose>/<generate> included.
 """
 
 import sys
@@ -37,9 +36,9 @@ def test_all_shipped_grammars_load_with_rules():
         G = _fresh(g)
         assert len(G.rules_upward) > 0, g
         assert len(G.rules_downward) > 0, g
-        # stop/boundary/uniform structural cover (>= 3); complete.grammar adds
-        # the additive 'chunk' (the ex-"union" PartSpace sum).
-        expected = 4 if g == 'complete.grammar' else 3
+        # the boundary structural cover; complete.grammar adds the additive
+        # synthesize (the ex-"union" PartSpace sum).
+        expected = 2 if g == 'complete.grammar' else 1
         assert len(G.ps_rules_upward) == expected, g
         assert len(G.ps_rules_downward) == expected, g
 

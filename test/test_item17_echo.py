@@ -48,7 +48,7 @@ def echo_model(tmp_path, monkeypatch, *, architecture_overrides=None, rules=None
     # Both compete with emitting a terminal in the ordinary walk.
     for section in grammar.iter('generate'):
         for rule in section.findall('rule'):
-            inverse = rule.text.split('=', 1)[1].strip().split('.', 1)[0]
+            inverse = rule.text.split('=', 1)[1].strip().split('(', 1)[0]
             if inverse not in ('symbolize', 'interpret', 'verb'):
                 section.remove(rule)
     path = tmp_path / 'echo.grammar'

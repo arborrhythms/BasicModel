@@ -30,38 +30,38 @@ _SCOPED_STARTS_GRAMMAR = textwrap.dedent("""\
       <PartSpace>
         <start name="everything">U</start>
         <Synthesize>
-          <rule>U = boundary.forward(U, U)</rule>
+          <rule>U = boundary(U, U)</rule>
         </Synthesize>
         <Analyze>
-          <rule>U, U = boundary.reverse(U)</rule>
+          <rule>U, U = boundary(U)</rule>
         </Analyze>
       </PartSpace>
       <Symbolic>
-        <start name="relative_truth">isEqual_argout1</start>
+        <start name="relative_truth">isEqual.O1</start>
         <start name="absolute_truth">S</start>
         <compose>
-          <rule>isEqual_argout1 = isEqual.forward(isEqual_argin1, isEqual_argin2)</rule>
+          <rule>O1 = isEqual(I1, I2)</rule>
           <rule>S = S</rule>
         </compose>
         <generate>
-          <rule>isEqual_argin1, isEqual_argin2 = isEqual.reverse(isEqual_argout1)</rule>
+          <rule>I1, I2 = isEqual(O1)</rule>
           <rule>S = S</rule>
         </generate>
       </Symbolic>
     </grammar>
 """)
 
-# A legacy grammar with only a top-level <start> (no PS/SS-nested start).
-_TOP_LEVEL_START_GRAMMAR = textwrap.dedent("""\
+# A grammar with no <PartSpace>.
+_SYMBOLIC_ONLY_GRAMMAR = textwrap.dedent("""\
     <?xml version="1.0"?>
-    <grammar name="top_start_probe">
-      <start>S</start>
+    <grammar name="symbolic_only_probe">
       <Symbolic>
+        <start>S</start>
         <compose>
-          <rule>S = conjunction.forward(S, S)</rule>
+          <rule>S = conjunction(S, S)</rule>
         </compose>
         <generate>
-          <rule>S, S = conjunction.reverse(S)</rule>
+          <rule>S, S = conjunction(S)</rule>
         </generate>
       </Symbolic>
     </grammar>
@@ -125,10 +125,10 @@ def test_identity_rule_uses_symbolic_start(monkeypatch, tmp_path):
     assert rd.method_name is None
 
 
-def test_top_level_start_back_compat(monkeypatch, tmp_path):
-    """A grammar with only a top-level ``<start>`` still configures the SS
-    (and global alias) start; PS starts stay empty."""
-    g = _load_grammar_text(_TOP_LEVEL_START_GRAMMAR, monkeypatch, tmp_path)
+def test_without_partspace_the_ps_starts_stay_empty(monkeypatch, tmp_path):
+    """A grammar with no ``<PartSpace>`` configures the SS (and global
+    alias) start; PS starts stay empty."""
+    g = _load_grammar_text(_SYMBOLIC_ONLY_GRAMMAR, monkeypatch, tmp_path)
     assert g.ws_start_symbol == "S"
     assert g.start_symbol == "S"
     assert g.ps_start_symbol is None

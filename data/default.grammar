@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
   default grammar, role-only format. Declares ONLY operator roles: each operand's
-  input role (op_argin[n]) and the operator's output role (op_argout1). POS /
+  input (I1, I2, ...) and the operator's output (O1). POS /
   construction membership is LEARNED from participation, not declared here.
 
   RELOCATED 2026-07-12 to complete.grammar's operator form: the relation
@@ -14,95 +14,90 @@
 <grammar name="default">
 
   <PartSpace>
-    <!-- Analyzer root U; marker-free structural cover (stop / boundary /
-         uniform). compose = parts to whole (PS reverse); generate = whole
-         to parts (PS forward). -->
+    <!-- Analyzer root U; marker-free structural cover (boundary).
+         Synthesize = parts to whole; Analyze = whole to parts. -->
     <start name="everything">U</start>
     <Synthesize>
-      <rule>U = stop.forward(U)</rule>
-      <rule>U = boundary.forward(U, U)</rule>
-      <rule>U = uniform.forward(U, U)</rule>
+      <rule>U = boundary(U, U)</rule>
     </Synthesize>
     <Analyze>
-      <rule>U = stop.reverse(U)</rule>
-      <rule>U, U = boundary.reverse(U)</rule>
-      <rule>U, U = uniform.reverse(U)</rule>
+      <rule>U, U = boundary(U)</rule>
     </Analyze>
   </PartSpace>
 
   <Symbolic>
     <!-- The truth-producing relations are the start states; the connective
          / composition outputs are intermediate ideas. -->
-    <start name="relative_truth">equal_argout1</start>
-    <start name="relative_truth">part_argout1</start>
+    <start name="relative_truth">equal.O1</start>
+    <start name="relative_truth">part.O1</start>
 
     <compose>
       <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection.forward(F)</rule>
-      <rule operands="field">F = union.forward(F)</rule>
+      <rule operands="field">F = intersection(F)</rule>
+      <rule operands="field">F = union(F)</rule>
 
-      <rule head="argin1">symbolize_argout1 = symbolize.forward(symbolize_argin1)</rule>
+      <rule head="I1">O1 = symbolize(I1)</rule>
 
-      <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
-      <rule>sign_argout1 = sign.forward(sign_argin1)</rule>
+      <rule>O1 = interpret(I1)</rule>
+      <rule>O1 = sign(I1)</rule>
       <!-- Subsymbolic tier (C): continuous activations. -->
-      <rule>union_argout1 = union.forward(union_argin1, union_argin2)</rule>
-      <rule>intersection_argout1 = intersection.forward(intersection_argin1, intersection_argin2)</rule>
-      <rule>verb_argout1 = verb.forward(verb_argin1, verb_argin2)</rule>
-      <rule>modifier_argout1 = modifier.forward(modifier_argin1, modifier_argin2)</rule>
-      <rule>lower_argout1 = lower.forward(lower_argin1, lower_argin2)</rule>
+      <rule>O1 = union(I1, I2)</rule>
+      <rule>O1 = intersection(I1, I2)</rule>
+      <rule>O1 = verb(I1, I2)</rule>
+      <rule>O1 = modifier(I1, I2)</rule>
+      <rule>O1 = lower(I1, I2)</rule>
 
       <!-- Symbolic tier (S): resolved codebook activations. -->
-      <rule>not_argout1 = not.forward(not_argin1)</rule>
-      <rule>conjunction_argout1 = conjunction.forward(conjunction_argin1, conjunction_argin2)</rule>
-      <rule>disjunction_argout1 = disjunction.forward(disjunction_argin1, disjunction_argin2)</rule>
+      <rule>O1 = not(I1)</rule>
+      <rule>O1 = conjunction(I1, I2)</rule>
+      <rule>O1 = disjunction(I1, I2)</rule>
 
       <!-- Relational structural forms. Interrogative mode belongs to a
            completed meaning; checked thought execution is boundary-only. -->
-      <rule>part_argout1 = part.forward(part_argin1, part_argin2)</rule>
-      <rule>equal_argout1 = equal.forward(equal_argin1, equal_argin2)</rule>
-      <rule head="argin1">bind_argout1 = bind.forward(bind_argin1, bind_argin2)</rule>
-      <rule>measure_argout1 = measure.forward(measure_argin1)</rule>
+      <rule>O1 = part(I1, I2)</rule>
+      <rule>O1 = equal(I1, I2)</rule>
+      <rule head="I1">O1 = bind(I1, I2)</rule>
+      <rule>O1 = measure(I1)</rule>
     </compose>
 
     <!-- This model may execute only these explicitly selected relation
          operators after composition; its other structural rules stay pure. -->
-<thought>
-      <rule>ask_argout1 = ask.thought(ask_argin1)</rule>
-      <rule>query_argout1 = query.thought(query_argin1)</rule>
-      <rule>part_argout1 = part.thought(part_argin1, part_argin2)</rule>
-      <rule family="part" permutation="argin2,argin1">whole_argout1 = whole.thought(whole_argin1, whole_argin2)</rule>
-      <rule>equal_argout1 = equal.thought(equal_argin1, equal_argin2)</rule>
-      <rule>not_argout1 = not.thought(not_argin1)</rule>
-      <rule>bind_argout1 = bind.thought(bind_argin1)</rule>
-      <rule>isTrue_argout1 = isTrue.thought(isTrue_argin1)</rule>
-      <rule>exist_argout1 = exist.thought(exist_argin1)</rule>
-      <rule>isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)</rule>
-      <rule>isEqual_argout1 = isEqual.thought(isEqual_argin1, isEqual_argin2)</rule>
-      <rule>infer_argout1 = infer.thought(infer_argin1, infer_argin2)</rule>
-      <rule family="infer" permutation="argin2,argin1">inferBackward_argout1 = inferBackward.thought(inferBackward_argin1, inferBackward_argin2)</rule>
-      <rule>intuit_argout1 = intuit.thought(intuit_argin1)</rule>
-      <rule>implies_argout1 = implies.thought(implies_argin1, implies_argin2)</rule>
-      <rule>gain_argout1 = gain.thought(gain_argin1)</rule>
-      <rule>measure_argout1 = measure.thought(measure_argin1)</rule>
+    <thought>
+      <rule>O1 = ask(I1)</rule>
+      <rule>O1 = query(I1)</rule>
+      <rule>O1 = part(I1, I2)</rule>
+      <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
+      <rule>O1 = equal(I1, I2)</rule>
+      <rule>O1 = not(I1)</rule>
+      <rule>O1 = bind(I1)</rule>
+      <rule>O1 = isTrue(I1)</rule>
+      <rule>O1 = exist(I1)</rule>
+      <rule>O1 = isPart(I1, I2)</rule>
+      <rule>O1 = isEqual(I1, I2)</rule>
+      <rule>O1 = infer(I1, I2)</rule>
+      <rule family="infer" permutation="I2,I1">O1 = inferBackward(I1, I2)</rule>
+      <rule>O1 = intuit(I1)</rule>
+      <rule>O1 = implies(I1, I2)</rule>
+      <rule>O1 = gain(I1)</rule>
+      <rule>O1 = measure(I1)</rule>
     </thought>
 
     <generate>
-      <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
-      <rule>sign_argin1 = sign.reverse(sign_argout1)</rule>
+      <rule>I1 = interpret(O1)</rule>
+      <rule>I1 = sign(O1)</rule>
       <!-- Mirror of compose: output role back to input roles. -->
-      <rule>union_argin1, union_argin2 = union.reverse(union_argout1)</rule>
-      <rule>intersection_argin1, intersection_argin2 = intersection.reverse(intersection_argout1)</rule>
-      <rule>verb_argin1, verb_argin2 = verb.reverse(verb_argout1)</rule>
-      <rule>modifier_argin1, modifier_argin2 = modifier.reverse(modifier_argout1)</rule>
-      <rule>lower_argin1, lower_argin2 = lower.reverse(lower_argout1)</rule>
+      <rule>I1, I2 = union(O1)</rule>
+      <rule>I1, I2 = intersection(O1)</rule>
+      <rule>I1, I2 = verb(O1)</rule>
+      <rule>I1, I2 = modifier(O1)</rule>
+      <rule>I1, I2 = lower(O1)</rule>
 
-      <rule>not_argin1 = not.reverse(not_argout1)</rule>
-      <rule>conjunction_argin1, conjunction_argin2 = conjunction.reverse(conjunction_argout1)</rule>
-      <rule>disjunction_argin1, disjunction_argin2 = disjunction.reverse(disjunction_argout1)</rule>
+      <rule>I1 = not(O1)</rule>
+      <rule>I1, I2 = conjunction(O1)</rule>
+      <rule>I1, I2 = disjunction(O1)</rule>
 
-      <rule>equal_argin1, equal_argin2 = equal.reverse(equal_argout1)</rule>
-      <rule>part_argin1, part_argin2 = part.reverse(part_argout1)</rule>
+      <rule>I1, I2 = equal(O1)</rule>
+      <rule>I1, I2 = part(O1)</rule>
     </generate>
   </Symbolic>
 

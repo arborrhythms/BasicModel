@@ -385,7 +385,7 @@ def _tiny_canonical_model(
         removed = False
         for section in rules.getroot().iter():
             for rule in list(section):
-                if rule.tag == 'rule' and 'marker.' in (rule.text or ''):
+                if rule.tag == 'rule' and '= marker(' in (rule.text or ''):
                     section.remove(rule)
                     removed = True
         if removed:

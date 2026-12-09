@@ -733,7 +733,7 @@ GO_OPERATORS = [
         ("gain", "– T –", "S", "concept→gain", {"2": "R", "3": "R", "4": "RW", "5": "R", "6": "RW", "8": "RW"}, "set expectation's gain from the concept's magnitude; replaces arma / expect"),
     ]),
     ("perceptual cover — <PartSpace>: Synthesize is compose, Analyze is generate (tier P)", [
-        ("stop / boundary / uniform", "C – G", "—", "U→U | U,U→U", {}, "the marker-free structural cover of the PartSpace analyzer; no OperatorEffects declaration, so no cells"),
+        ("boundary", "C – G", "—", "U,U→U", {}, "the marker-free structural cover of the PartSpace analyzer; no OperatorEffects declaration, so no cells"),
         ("synthesize", "C – G", "—", "U,U→U", {}, "complete.grammar only: the residual-bearing additive sum, ex-chunk (catalogue §3.1); no OperatorEffects declaration"),
     ]),
     ("retired, registered only, and not operators", [

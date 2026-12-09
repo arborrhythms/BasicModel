@@ -280,15 +280,89 @@ polarity effect, reference modes and the rest).
 (for example, `whole` as the `(argin2, argin1)` converse spelling of `part`), never a
 second executable catalogue.
 
-The grammar file has three peer sections in this order: `<compose>`,
-`<thought>`, `<generate>`. Compose holds forward rules
-(`op_argout1 = op.forward(op_argin1, op_argin2)`), thought holds the per-model boundary
-allow-list (`op_argout1 = op.thought(op_argin1, op_argin2)`), and generate holds reverse
-rules (`op_argin1, op_argin2 = op.reverse(op_argout1)`). Only `<thought>` creates
-`Grammar.thought_operations`; compose/generate membership does not imply
-thought permission. Matching faces share one identity and role contract but
-receive their phase-specific context. The capitalized `<Queries>` section is
-rejected, not treated as a parallel catalogue.
+### Grammar files
+
+A `.grammar` file (`data/*.grammar`, `test/fixtures/*.grammar`) is read by
+`load_grammar` (`bin/Language.py:152`). It is validated against
+`data/grammar.xsd`, and a violation is a load error, as `data/model.xsd` is for
+model XML (both run `util.XMLConfig._run_schema_validation`,
+`bin/util.py:2374`). It is then compiled by `compile_grammar`
+(`bin/Language.py:319`) to the form `Grammar.configure` reads.
+
+```text
+<grammar name="...">
+  <PartSpace>          optional: <start>*, <Synthesize>, <Analyze>
+  <Symbolic>           required: <start>*, <compose>, <thought>, <generate>
+  <Anchors>            optional
+</grammar>
+```
+
+`<Symbolic>` is the one parent of the three lists. Alec (2026-12-08): "we
+might list the operators allowed in compose/think/generate, but they should
+not be run in separate loops, and they should exist as children of the same
+XML parent." The lists appear in that order, each at most once, and no list
+may sit inside another or outside `<Symbolic>`.
+
+**The list names the face.** A rule writes the operator name alone; the list
+it sits in says which face runs. Compose and `<Synthesize>` run forward,
+`<thought>` runs the thought face, generate and `<Analyze>` run reverse. A
+rule that writes `.forward`, `.thought` or `.reverse` is refused.
+
+**Formal arguments.** An operator's inputs are written `I1`, `I2`, ... and its
+outputs `O1`, `O2`, .... In a forward or thought list the outputs are on the
+left and the inputs in the call; in a reverse list the inputs are on the left
+and the outputs in the call. Each side is numbered 1, 2, ... in order and
+holds as many as the operator takes (its layer's `arity`; two outputs only for
+a pair rewrite such as `swap`); a thought rule gives one output. The compiler
+renames the formals per operator to `<op>_argin<n>` and `<op>_argout<n>`, so
+the formal roles of different operators stay distinct.
+
+| List | Written | Compiled |
+|---|---|---|
+| `<compose>` | `O1 = part(I1, I2)` | `part_argout1 = part.forward(part_argin1, part_argin2)` |
+| `<compose>` | `F = intersection(F)` | `F = intersection.forward(F)` |
+| `<thought>` | `O1 = bind(I1)` | `bind_argout1 = bind.thought(bind_argin1)` |
+| `<thought>` | `O1 = is-a(I1, I2)` | `is-a_argout1 = is-a.thought(is-a_argin1, is-a_argin2)` |
+| `<generate>` | `I1, I2 = part(O1)` | `part_argin1, part_argin2 = part.reverse(part_argout1)` |
+| `<generate>` | `I1, I2 = swap(O1, O2)` | `swap_argin1, swap_argin2 = swap.reverse(swap_argout1, swap_argout2)` |
+| `<Synthesize>` | `U = synthesize(U, U)` | `U = synthesize.forward(U, U)` |
+| `<Analyze>` | `U, U = synthesize(U)` | `U, U = synthesize.analyze(U)` |
+
+`synthesize` is undone by `analyze`, so its reverse face compiles to that name
+(`Grammar.REVERSE_FACE_NAMES`). The compiled spelling is the one the files
+used before 2026-12-08, so rule names, operands, rule order and the
+checkpoint keys (`rule_keys`, the compiled `canonical` strings,
+`bin/GrammarCheckpoint.py:28`) are unchanged;
+`test/test_grammar_schema.py` pins each data grammar's compiled tables.
+
+**Categories.** A rule over categories (`F`, `U`, `S`, or the order-typed
+`NP3` of `test/fixtures/transitional_pos.grammar`) keeps its categories. A
+forward category rule writes one result; a reverse one reads one category. A
+rule uses formals or categories, never both; `I<n>` and `O<n>` are not
+category names, and `<op>_argin<n>` / `<op>_argout<n>` are reserved for the
+compiler. Rules without a call (`ABS_T = S345`, `MP1 = ADV MP1`) are category
+rules.
+
+**Starts and attributes.** A `<start>` names a category or an operator's
+output, written `part.O1` (compiled `part_argout1`). The attributes that name
+input roles name formals: `head="I1"`, `reference="I2"`,
+`permutation="I2,I1"`.
+
+**Loop operators.** `<operator>name</operator>` lists a loop operator
+(`attend`, `enqueue`, the tree operators, `done`, the delimiters) in a list
+(`Grammar._read_loop_operators`, `bin/Language.py:1441`). The listing does
+not start a loop: the one loop holds every operator the model has.
+`complete.grammar` lists `parts` in `<thought>` ("parts(x) does not return an
+intension, so it belongs in thought") and the rest in `<compose>`; `<generate>`
+lists `act`, its walk's terminal.
+
+Only `<thought>` creates `Grammar.thought_operations`; compose/generate
+membership does not imply thought permission. Matching faces share one
+identity and role contract but receive their phase-specific context. The
+capitalized `<Queries>` section is rejected, not treated as a parallel
+catalogue. An inline model-XML `<grammar>` block (for example in
+`data/XOR_grammar.xml`) is not a grammar file: `Grammar.configure` reads it as
+written, in the compiled spelling.
 
 ### The looks
 
@@ -463,8 +537,8 @@ whether an idea is true is read from the evidence pair of that content.
 
 Compose/generate rules are parsed into `rules_upward` / `rules_downward` and
 concatenated into the one flat `TheGrammar.rules` table. Both structural
-directions carry the BARE `method_name` (the `.forward`/`.reverse` suffix is
-stripped and survives only in `canonical`), so a generate rule resolves the
+directions carry the BARE `method_name` (the compiled `.forward`/`.reverse`
+face name is stripped and survives only in `canonical`), so a generate rule resolves the
 SAME host layer compose uses. Note the arity asymmetry: a generate rule's
 `RuleDef.arity` counts its RHS *call* arguments (1 for
 `op.reverse(op_argout1)`); its two-output nature is implicit in the LHS
@@ -487,13 +561,13 @@ choosing a declaration-order form.
 
 The live grammar style is **operator-role categories**, not a declared
 part-of-speech taxonomy: every operator contributes its own
-`<op>_argin1`, `<op>_argin2` (inputs) and `<op>_argout1` (output) categories. For
-example, from `data/complete.grammar`:
+`<op>_argin1`, `<op>_argin2` (inputs) and `<op>_argout1` (output) categories,
+the compiled names of its formals `I1`, `I2` and `O1`. For example, from
+`data/complete.grammar`'s `<compose>`:
 
 ```text
-part_argout1 = part.forward(part_argin1, part_argin2)
-change_argout1 = change.forward(change_argin1, change_argin2)
-lift_argout1 = lift.forward(lift_argin1)
+O1 = part(I1, I2)        compiles to  part_argout1 = part.forward(part_argin1, part_argin2)
+O1 = lift(I1)            compiles to  lift_argout1 = lift.forward(lift_argin1)
 ```
 
 The shipped `.grammar` files declare their symbolic rules in this role-only
@@ -586,8 +660,8 @@ The resolution the section above describes, a word resolved to its object
 concept, is a declared `<compose>` operator:
 
 ```text
-interpret_argout1 = interpret.forward(interpret_argin1)
-interpret_argin1 = interpret.reverse(interpret_argout1)     # generate face: lexicalization
+O1 = interpret(I1)     # in <compose>: interpret_argout1 = interpret.forward(interpret_argin1)
+I1 = interpret(O1)     # in <generate>, lexicalization: interpret_argin1 = interpret.reverse(interpret_argout1)
 ```
 
 Unary, like `not`; its second argument is implicit, the current attentive

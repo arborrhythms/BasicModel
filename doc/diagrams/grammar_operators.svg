@@ -458,10 +458,10 @@
 <rect x='40' y='1320' width='2014' height='24' fill='#f7f7f7' fill-opacity='1.0' rx='0' stroke='#333' stroke-width='0.8'/>
 <text x='46' y='1336' text-anchor='start' font-size='11.5' fill='#333' font-weight='bold' font-style='italic' font-family='Helvetica, Arial, sans-serif'>perceptual cover — &lt;PartSpace&gt;: Synthesize is compose, Analyze is generate (tier P)</text>
 <rect x='40' y='1344' width='2014' height='24' fill='#fff' fill-opacity='1.0' rx='0' stroke='#999' stroke-width='0.6'/>
-<text x='46' y='1360' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>stop / boundary / uniform</text>
+<text x='46' y='1360' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>boundary</text>
 <text x='316' y='1360' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>C – G</text>
 <text x='374' y='1360' text-anchor='start' font-size='11.5' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>—</text>
-<text x='420' y='1360' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>U→U | U,U→U</text>
+<text x='420' y='1360' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>U,U→U</text>
 <text x='1090' y='1360' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>the marker-free structural cover of the PartSpace analyzer; no OperatorEffects declaration, so no cells</text>
 <rect x='40' y='1368' width='2014' height='24' fill='#fff' fill-opacity='1.0' rx='0' stroke='#999' stroke-width='0.6'/>
 <text x='46' y='1384' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>synthesize</text>

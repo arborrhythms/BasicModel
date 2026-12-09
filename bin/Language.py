@@ -150,28 +150,29 @@ class RoutingState:
 
 
 def load_grammar(filename):
-    """Load a ``.grammar`` XML file from ``data/`` and return a
-    ``Grammar.configure()``-compatible dict.
+    """Load a ``.grammar`` XML file and return a ``Grammar.configure()``
+    dict. A relative ``filename`` is read from ``data/``.
 
-    The .grammar format reuses the same inline rule syntax as the
-    legacy ``<grammar>...</grammar>`` block:
+    The file is validated against ``data/grammar.xsd`` (a violation is a
+    load error) and then compiled by :func:`compile_grammar`:
 
         <?xml version="1.0"?>
-        <grammar name="default">
-          <compose>
-            <rule>S = lift(NP, VP)</rule>
-            <rule>S = intersection(S, S)</rule>
-            ...
-          </compose>
-          <generate>
-            <rule>S = not.reverse(S)</rule>
-            ...
-          </generate>
+        <grammar name="example">
+          <Symbolic>
+            <start name="relative_truth">part.O1</start>
+            <compose>
+              <rule>O1 = part(I1, I2)</rule>
+            </compose>
+            <thought>
+              <rule>O1 = part(I1, I2)</rule>
+            </thought>
+            <generate>
+              <rule>I1, I2 = part(O1)</rule>
+            </generate>
+          </Symbolic>
         </grammar>
 
-    Each rule's category (head / argument labels), arity (argument
-    count), function name, and return-value count are inferred from the
-    body. Space-role, invertibility, and any other class-level metadata come
+    Space-role, invertibility, and any other class-level metadata come
     from the rule's ``GrammarLayer`` subclass via ``GRAMMAR_LAYER_CLASSES``
     (set later in ``Grammar.load_from_grammar_file``).
 
@@ -182,8 +183,181 @@ def load_grammar(filename):
     path = _GRAMMAR_DIR / filename
     if not path.exists():
         raise FileNotFoundError(f"Grammar file not found: {path}")
+    errors = util.XMLConfig._run_schema_validation(str(_GRAMMAR_SCHEMA), str(path))
+    if errors:
+        raise ValueError(
+            f"grammar schema validation failed for {path}\n"
+            f"  (schema: {_GRAMMAR_SCHEMA})\n{errors}")
     root = _ET.parse(path).getroot()
-    return _grammar_xml_to_dict(root)
+    return compile_grammar(_grammar_xml_to_dict(root))
+
+
+_GRAMMAR_SCHEMA = _GRAMMAR_DIR / "grammar.xsd"
+
+# The face each list runs, by its parent and its own element name.
+_GRAMMAR_LIST_FACES = {
+    ('Symbolic', 'compose'): 'forward',
+    ('Symbolic', 'thought'): 'thought',
+    ('Symbolic', 'generate'): 'reverse',
+    ('PartSpace', 'Synthesize'): 'forward',
+    ('PartSpace', 'Analyze'): 'reverse',
+}
+_GRAMMAR_FORMAL = re.compile(r'([IO])([1-9])')
+_GRAMMAR_RULE = re.compile(
+    r'\s*(?P<lhs>[^=()]+?)\s*=\s*(?:(?P<name>[^\s(]+)\s*\((?P<args>[^()]*)\)|(?P<body>[^()]+?))\s*')
+_GRAMMAR_RENAMED = re.compile(r'_arg(?:in|out)[0-9]')
+_GRAMMAR_START_OUTPUT = re.compile(r'([A-Za-z_]\w*(?:-\w+)*)\.O([1-9])', re.ASCII)
+
+
+def _compile_grammar_rule(text, face, attributes):
+    """Compile one rule of a grammar file to the form ``Grammar`` reads.
+
+    The list a rule sits in says which face runs (``face``), so the rule
+    writes the operator name alone. Formal arguments ``I<n>`` / ``O<n>``
+    are renamed per operator to ``<op>_argin<n>`` / ``<op>_argout<n>``.
+    A rule with formals uses formals only: inputs on the right and outputs
+    on the left in a forward or thought list, the reverse in a reverse list,
+    numbered 1, 2, ... in order, as many as the operator takes. A rule
+    over categories (``F = intersection(F)``) keeps its categories.
+    """
+    match = _GRAMMAR_RULE.fullmatch(text)
+    if match is None:
+        raise ValueError(f"grammar rule {text!r} is not 'head = op(args)' or 'head = categories'")
+    lhs = tuple(token.strip() for token in match['lhs'].split(','))
+    name = match['name']
+    if _GRAMMAR_RENAMED.search(text):
+        raise ValueError(
+            f'grammar rule {text!r}: <op>_argin<n> and <op>_argout<n> are the names the '
+            'compiler gives formal arguments; write I<n> and O<n>')
+    if name is None:
+        tokens = lhs + tuple(match['body'].split())
+        if any(_GRAMMAR_FORMAL.fullmatch(token) for token in tokens):
+            raise ValueError(f'grammar rule {text!r}: formal arguments need an operator call')
+        if face == 'thought':
+            raise ValueError(f'<thought> rule {text!r} needs an operator call on formal arguments')
+        return text.strip()
+    if '.' in name:
+        raise ValueError(
+            f'grammar rule {text!r}: write the operator name alone; the list it sits in '
+            'says which face runs (.forward, .thought and .reverse are not written)')
+    args = tuple(token.strip() for token in match['args'].split(','))
+    formal = [_GRAMMAR_FORMAL.fullmatch(token) for token in lhs + args]
+    if any(formal) and not all(formal):
+        raise ValueError(f'grammar rule {text!r} mixes formal arguments and categories')
+    reverse = face == 'reverse'
+    suffix = Grammar.REVERSE_FACE_NAMES.get(name, 'reverse') if reverse else face
+    if not any(formal):
+        if face == 'thought':
+            raise ValueError(f'<thought> rule {text!r} must name formal arguments I1, ... and O1')
+        if not reverse and len(lhs) != 1:
+            raise ValueError(f'forward rule {text!r} writes one result category')
+        if reverse and len(args) != 1:
+            raise ValueError(f'reverse rule {text!r} reads one category')
+        return f"{', '.join(lhs)} = {name}.{suffix}({', '.join(args)})"
+    outputs, inputs = (args, lhs) if reverse else (lhs, args)
+    for letter, side, where in (('O', outputs, 'outputs'), ('I', inputs, 'inputs')):
+        expected = tuple(f'{letter}{index}' for index in range(1, len(side) + 1))
+        if side != expected:
+            raise ValueError(
+                f'grammar rule {text!r} in a {face} list must write its {where} as '
+                f"{', '.join(expected)}")
+    implementation = attributes.get('implementation', name)
+    layer = GRAMMAR_LAYER_CLASSES.get(implementation)
+    arity = getattr(layer, 'arity', None)
+    if face != 'thought' and arity is not None:
+        if len(inputs) != arity:
+            raise ValueError(
+                f'grammar rule {text!r}: {implementation} takes {arity} inputs, '
+                f'the rule writes {len(inputs)}')
+        results = 2 if getattr(layer, 'preserves_pair', False) else 1
+        if len(outputs) != results:
+            raise ValueError(
+                f'grammar rule {text!r}: {implementation} gives {results} outputs, '
+                f'the rule writes {len(outputs)}')
+    elif len(outputs) != 1:
+        raise ValueError(f'grammar rule {text!r} gives one output')
+
+    def rename(token):
+        letter, index = _GRAMMAR_FORMAL.fullmatch(token).groups()
+        return f"{name}_{'argin' if letter == 'I' else 'argout'}{index}"
+    return (f"{', '.join(map(rename, lhs))} = "
+            f"{name}.{suffix}({', '.join(map(rename, args))})")
+
+
+def _compile_grammar_list(section, face):
+    """Compile the ``<rule>`` entries of one list; ``<operator>`` entries
+    are names and pass through."""
+    out = dict(section)
+    entries = section.get('rule')
+    if entries is None:
+        return out
+    compiled = []
+    for entry in (entries if isinstance(entries, list) else [entries]):
+        attributes = dict(entry) if isinstance(entry, dict) else {'_': entry}
+        attributes['_'] = _compile_grammar_rule(str(attributes['_']), face, attributes)
+        for key in ('head', 'reference', 'permutation'):
+            if key in attributes:
+                values = [value.strip() for value in str(attributes[key]).split(',')]
+                if not all(re.fullmatch(r'I[1-9]', value) for value in values):
+                    raise ValueError(f'{key} names input formals I1, I2, ...: {attributes[key]!r}')
+                attributes[key] = ','.join('argin' + value[1:] for value in values)
+        compiled.append(attributes if isinstance(entry, dict) else attributes['_'])
+    out['rule'] = compiled
+    return out
+
+
+def _compile_grammar_starts(starts):
+    """Rename ``op.O<n>`` in ``<start>`` entries to the operator's output."""
+    def rename(text):
+        return _GRAMMAR_START_OUTPUT.sub(lambda m: f'{m[1]}_argout{m[2]}', str(text))
+    out = []
+    for item in (starts if isinstance(starts, list) else [starts]):
+        out.append({**item, '_': rename(item.get('_', ''))} if isinstance(item, dict) else rename(item))
+    return out if isinstance(starts, list) else out[0]
+
+
+def compile_grammar(cfg):
+    """Compile a grammar file's dict (``_grammar_xml_to_dict``) to the
+    ``Grammar.configure()`` form.
+
+    The file has one parent of the three lists, ``<Symbolic>``, holding
+    ``<compose>``, ``<thought>`` and ``<generate>`` as siblings, and an
+    optional ``<PartSpace>`` with ``<Synthesize>`` and ``<Analyze>``. The
+    schema (``data/grammar.xsd``) checks the shape; this checks it again so
+    the error names the misplaced list, and checks what the schema cannot:
+    formals numbered in order and as many as the operator takes."""
+    allowed = {
+        None: {'PartSpace', 'Symbolic', 'Anchors'},
+        'Symbolic': {'start', 'compose', 'thought', 'generate'},
+        'PartSpace': {'start', 'Synthesize', 'Analyze'},
+    }
+    lists = {name for _, name in _GRAMMAR_LIST_FACES}
+    if 'Symbolic' not in cfg:
+        raise ValueError('a grammar file holds its rule lists under <Symbolic>')
+    out = {}
+    for key, value in cfg.items():
+        if key not in allowed[None]:
+            raise ValueError(f'<{key}> is not a child of <grammar>: the rule lists sit under <Symbolic>')
+        if key == 'Anchors':
+            out[key] = value
+            continue
+        block = value if isinstance(value, dict) else {}
+        compiled = {}
+        for name, section in block.items():
+            if name not in allowed[key]:
+                raise ValueError(f'<{name}> is not a child of <{key}>')
+            if name == 'start':
+                compiled[name] = _compile_grammar_starts(section)
+                continue
+            section = section if isinstance(section, dict) else {}
+            misplaced = lists.intersection(section)
+            if misplaced:
+                raise ValueError(
+                    f'<{sorted(misplaced)[0]}> is nested in <{name}>: the lists are siblings '
+                    f'under <Symbolic>')
+            compiled[name] = _compile_grammar_list(section, _GRAMMAR_LIST_FACES[(key, name)])
+        out[key] = compiled
+    return out
 
 
 _COMPACT_ORDER_SET_RE = re.compile(r'\b([A-Z][A-Z_]*)([0-9]{2,})\b')
@@ -650,6 +824,7 @@ class Grammar:
         self.thought_rules = []
         self.thought_operations = ()
         self.compose_operators = ()
+        self.thought_operators = ()
         self.generate_operators = ()
         # PartSpace meronymic rule tables. Populated only when a
         # grammar file carries a ``<PartSpace>`` section (Phase 8b,
@@ -846,6 +1021,11 @@ class Grammar:
     # field. Each space space_role (PartSpace, ConceptualSpace,
     # WholeSpace) reads its own subset by space_role when filtering for
     # which rules are licensed in its forward path.
+    # The reverse face of an operator whose inverse has its own name
+    # (``synthesize`` is undone by ``analyze``); every other reverse face is
+    # ``.reverse``. Read by ``compile_grammar`` and ``_parse_rule``.
+    REVERSE_FACE_NAMES = {'synthesize': 'analyze'}
+
     _SPACE_ROLE_SECTIONS = {
         'percepts': 'subsymbolic',
         'concepts': 'CS',
@@ -854,6 +1034,12 @@ class Grammar:
 
     def configure(self, grammar_dict):
         """Configure rules from an XML-derived dict.
+
+        This reads the compiled rule form, with face-suffixed operator names
+        and per-operator formals (``op_argout1 = op.forward(op_argin1)``).
+        A grammar file is written without them and reaches here through
+        ``load_grammar`` / ``compile_grammar``; an inline model-XML
+        ``<grammar>`` block is read as written.
 
         Accepts these shapes:
           (a) flat: {'S': ['not(S)'], ...}  — legacy compose-only.
@@ -885,6 +1071,7 @@ class Grammar:
         self.thought_rules = []
         self.thought_operations = ()
         self.compose_operators = ()
+        self.thought_operators = ()
         self.generate_operators = ()
         self._configured = True
 
@@ -894,13 +1081,16 @@ class Grammar:
         # <compose>/<generate> under <Symbolic>. PartSpace rules go to the
         # separate ps_* tables tagged space_role 'subsymbolic'; Symbolic rules
         # go to the canonical symbolic tables (so symbolic rule ids are
-        # unperturbed by the presence of a PS section). A file with neither
-        # wrapper is the legacy form and loads as the symbolic table.
+        # unperturbed by the presence of a PS section). A grammar file always
+        # has the <Symbolic> wrapper (load_grammar, data/grammar.xsd); a dict
+        # with neither wrapper is an inline model-XML <grammar> block and
+        # loads as the symbolic table.
         #
         # Section vocabulary: <PartSpace> nests <Synthesize> (parts -> whole)
         # and <Analyze> (whole -> parts) -- the mereological framing; <Symbolic>
-        # nests <compose> / <generate> (the symbolic rules); role-labelled
-        # faces in those sections derive the one thought-operation catalogue.
+        # is the one parent of the three sibling lists <compose> / <thought> /
+        # <generate>; role-labelled faces in those lists derive the one
+        # thought-operation catalogue.
         ps_block = grammar_dict.get('PartSpace')
         ws_block = grammar_dict.get('Symbolic')
         self.generate_declared = 'generate' in (ws_block if isinstance(ws_block, dict) else grammar_dict)
@@ -913,7 +1103,8 @@ class Grammar:
                                    ps_block.get('Analyze') or {},
                                    default_space_role='subsymbolic')
             if isinstance(ws_block, dict):
-                self._read_compose_operators(ws_block.get('compose') or {})
+                self.compose_operators = self._read_loop_operators(ws_block.get('compose') or {}, 'compose')
+                self.thought_operators = self._read_loop_operators(ws_block.get('thought') or {}, 'thought')
                 self._read_generate_operators(ws_block.get('generate') or {})
                 self._fill_section(self.rules_upward,
                                    ws_block.get('compose') or {})
@@ -945,7 +1136,8 @@ class Grammar:
                 up = grammar_dict.get('compose') or {}
                 thought = grammar_dict.get('thought') or {}
                 dn = grammar_dict.get('generate') or {}
-                self._read_compose_operators(up)
+                self.compose_operators = self._read_loop_operators(up, 'compose')
+                self.thought_operators = self._read_loop_operators(thought, 'thought')
                 self._read_generate_operators(dn)
                 self._fill_section(self.rules_upward, up)
                 self._fill_thought_section(thought)
@@ -1246,22 +1438,23 @@ class Grammar:
             direct = {k: section_dict[k] for k in direct_keys}
             self._fill_rule_list(target, direct, space_role=default_space_role)
 
-    def _read_compose_operators(self, section_dict):
-        """The compose loop's operators declared in ``<compose>`` by
-        ``<operator>name</operator>``: ``attend``, ``done`` and ``next``, one
-        taken at each round. They are not rules of the chart; the model holds
-        each whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``,
-        ``LanguageSpace.TREE_OPERATORS``)."""
+    def _read_loop_operators(self, section_dict, list_name):
+        """The loop operators a list declares by ``<operator>name</operator>``:
+        ``attend``, ``enqueue``, the tree operators, ``done`` and the
+        delimiters. They are not rules of the chart; the one loop holds each
+        whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``,
+        ``LanguageSpace.TREE_OPERATORS``), so a list only says where an
+        operator is listed."""
         if not isinstance(section_dict, dict):
-            return
+            return ()
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
         unknown = [name for name in names if name not in ('attend', 'done', 'enqueue', *LanguageSpace.TREE_OPERATORS)
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
-            raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
-        self.compose_operators = names
+            raise ValueError(f'<{list_name}> declares operators the loop does not have: {unknown}')
+        return names
 
     def _read_generate_operators(self, section_dict):
         """Terminal actions offered by this generate grammar."""
@@ -1272,20 +1465,22 @@ class Grammar:
         self.generate_operators = names
 
     def _fill_thought_section(self, section_dict):
-        """Read the declarative `<thought>` allow-list without runtime rules.
+        """Read the `<thought>` list: the thought rules and loop operators
+        this model lists for thinking.
 
-        Thought declarations use the ordinary role-labelled `<rule>` syntax
-        but are not inserted into either structural rule table. They have no
-        chart rule IDs and cannot fire during compose/generate; their source
-        order is the model-owned boundary action order after contract joins.
+        Thought rules use the ordinary role-labelled `<rule>` syntax but are
+        not inserted into either structural rule table, so they have no chart
+        rule IDs; their source order is the model-owned thought action order
+        after contract joins. Its `<operator>` entries are read by
+        `_read_loop_operators`.
         """
         if not isinstance(section_dict, dict):
             return
-        unexpected = set(section_dict).difference({'rule'})
+        unexpected = set(section_dict).difference({'rule', 'operator'})
         if unexpected:
             names = ', '.join(sorted(str(name) for name in unexpected))
             raise ValueError(
-                f'<thought> accepts only role-labelled <rule> declarations, got {names}')
+                f'<thought> accepts only role-labelled <rule> and <operator> entries, got {names}')
         self._fill_rule_list(self.thought_rules, section_dict, face='thought')
 
     def _fill_rule_list(self, target, rules_dict, space_role='SS', face=None):
@@ -1362,7 +1557,7 @@ class Grammar:
                             raise ValueError(f'grammar operator {implementation} lacks {method}')
                 if 'implementation' in attributes:
                     from Queries import THOUGHT_EXECUTORS
-                    available = set(GRAMMAR_LAYER_CLASSES) | {'sigma', 'pi', 'merge', 'emit_head', 'stop', 'boundary', 'uniform'}
+                    available = set(GRAMMAR_LAYER_CLASSES) | {'sigma', 'pi', 'merge', 'emit_head', 'boundary'}
                     if face == 'thought':
                         available.update(THOUGHT_EXECUTORS)
                     if implementation not in available:
@@ -1445,8 +1640,8 @@ class Grammar:
         # Legacy syntax: <S>body</S> with nonterminal as tag. Kept for
         # backward compat with tests and older XMLs. 'S' stays implicitly
         # first so existing rule-id ordering is stable.
-        # <operator> declares a compose loop operator, not a rule
-        # (Grammar._read_compose_operators).
+        # <operator> declares a loop operator, not a rule
+        # (Grammar._read_loop_operators).
         keys = [k for k in rules_dict.keys() if k not in ('rule', 'operator')]
         if 'S' in keys:
             keys = ['S'] + [k for k in keys if k != 'S']
@@ -1696,8 +1891,8 @@ class Grammar:
                 func_name = func_name[:-len('.forward')]
             elif func_name.endswith('.thought'):
                 func_name = func_name[:-len('.thought')]
-            elif func_name == 'synthesize.analyze':
-                func_name = 'synthesize'
+            elif func_name in {f'{op}.{face}' for op, face in self.REVERSE_FACE_NAMES.items()}:
+                func_name = func_name.partition('.')[0]
             elif func_name.endswith('.reverse'):
                 func_name = func_name[:-len('.reverse')]
             # Note: `pi` / `sigma` and other layer-name forms remain
@@ -1838,14 +2033,15 @@ class Grammar:
         self._fired_bodies = set()
 
     def load_from_grammar_file(self, filename):
-        """Configure rules from a ``data/<filename>.grammar`` XML file.
+        """Configure rules from a ``.grammar`` XML file (``data/`` for a
+        relative name).
 
         Delegates parsing to the module-level :func:`load_grammar` (which
         returns a ``configure()``-compatible nested-dict) and then runs
         the standard ``configure()`` path. Once that's done, each
         ``RuleDef``'s space_role is overwritten with the space_role declared on its
         rule's ``GrammarLayer`` subclass -- the .grammar file lists the
-        rule body only (``<rule>S = lift(NP, VP)</rule>``); category,
+        rule body only (``<rule>O1 = lift(I1)</rule>``); category,
         arity, function name, and return-value count come from the body
         and space_role / invertibility come from the layer class.
 
@@ -1860,18 +2056,13 @@ class Grammar:
         if isinstance(cfg, dict):
             # Space-scoped starts: <start> nested under <PartSpace>
             # configures the analyzer root; nested under <Symbolic>
-            # configures the symbolic parse. A top-level <start> (legacy /
-            # unsectioned form) configures the symbolic start unless the
-            # Symbolic section declares its own.
+            # configures the symbolic parse.
             ps_block = cfg.get('PartSpace')
             ws_block = cfg.get('Symbolic')
             ps_start_raw = (ps_block.get('start')
                             if isinstance(ps_block, dict) else None)
             ws_start_raw = (ws_block.get('start')
                             if isinstance(ws_block, dict) else None)
-            top_start_raw = cfg.pop('start', None)
-            if ws_start_raw is None:
-                ws_start_raw = top_start_raw
             self._configure_starts(ps_start_raw, ws_start_raw)
             # Strip the nested start keys so they can't be mistaken for
             # rules downstream (configure() reads compose/generate only).

@@ -42,7 +42,7 @@ def clause_built(tmp_path_factory):
     text = (Path(__file__).resolve().parents[1] / 'data' / 'complete.grammar').read_text()
     declared = 0
     for name in ('change', 'verb', 'modifier'):
-        text, n = re.subn(r'<!-- Retired: (<rule[^>]*>[^<]*\b%s\.(?:forward|reverse)\([^<]*</rule>) -->' % name,
+        text, n = re.subn(r'<!-- Retired: (<rule[^>]*>[^<]*\b%s\([^<]*</rule>) -->' % name,
                           r'\1', text)
         declared += n
     assert declared == 6
