@@ -143,6 +143,29 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     - Curriculum names: "all generate are reverse() , all compose are forward() , so we need
       not list those." Reading: one operator name, no `.forward`/`.reverse` written in the
       files; the section says which face runs.
+  - *Alec on the split and on `act` speaking a value (2026-12-08).*
+    - Told that under compile `act` speaks only kept percepts because the word lookup reads
+      the vocabulary eagerly: "We should add compile and decompile to the grammar, under
+      better names". Claude's reading, not confirmed: finding the known word for a value, and
+      the value for a word, are grammatical operators the model chooses, not a lookup hidden
+      inside `act`; the grammar already lists `symbolize` and `interpret` in `<compose>` and
+      `<generate>` ("symbolize finds the symbol that holds a concept", `data/complete.grammar`
+      header). Asked of Alec whether those are the two.
+    - Told that the search-based inverses (`part`, `whole`) give zeros on one side without a
+      reference bank: "We might be able to do inversion by relying only on reverse() within
+      the network".
+    - Told that item 1.3's currying is only a proposal with no inverse network: "the currying
+      work entails apply() and process(), where processis just calling .forward() on the
+      graph. so we need to call .reverse() on the graph." Today `Extension.apply`
+      (`bin/Extension.py:204`) holds the first operand and produces the result on the second;
+      `split_entry` calls the generate walk's inverse (`Generative.selected_inverse`), which
+      searches a bank for `part` and `whole`. Reading: the split presents the entry and calls
+      the graph's `.reverse()`, with no bank and no search. Not built.
+    - `boundary` is still listed under `<PartSpace>`; it has no executor, so listing it under
+      `<thought>` needs a thought operation written for it. Asked of Alec, not answered.
+    - Grammars written inside model XML (`data/model.xml`, `data/XOR_grammar.xml`, `MM_*.xml`)
+      still write `.forward`; the old form is still accepted for them. To convert, then
+      delete that branch of `configure()`.
   - *Naming.* Alec: "please stop saying "look", use "attend". attend() reads sensory cortex
     from input, imagine() writes sensory cortex from concepts." Code and docs still carry
     `Looks`, `LookBuffer`, `SentenceLooks.py`, `LOOK_OPERATORS`, `test_open_look.py`; a rename
@@ -1273,6 +1296,12 @@ Standing rules:
    (`0584c3e56c`, 2026-11-29) is already contained in `item1-4-single-stage`; nothing of item
    1.3 was built or changed in the item 1.4 work of 2026-12-05 and 2026-12-06. Item 1.3 tests
    its own integration.
+   **From item 1.4, 2026-12-08** (Alec: "Please add to 1.3"). When `act` speaks an entry
+   whose subtree holds both leaves with kept percepts and leaves that hold only a value, the
+   value-only leaves are painted after the percept leaves, not in surface order
+   (`Looks._act`, `bin/SentenceLooks.py`). To fix before reverse rules go on the menu: paint
+   in preorder. Test: an entry with a value-only leaf between two percept leaves speaks its
+   three words in order.
    **Item 1.3 handoff.** The [ModelLoop contract](doc/ModelLoop.md#one-open-attention-round)
    is the specification for this work. The philosophical motivation is beginner’s mind:
    an intention can direct a look, and what is found can count against the expectation
