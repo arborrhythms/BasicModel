@@ -280,7 +280,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
 
     root = Path(__file__).resolve().parents[1]
     grammar = ElementTree.parse(root / 'data/complete.grammar')
-    doc = (root / 'doc/ModelLoop.md').read_text()
+    doc = (root / 'doc/OperatorCatalogue.md').read_text()
     table = {}
     for line in doc.splitlines():
         if line.startswith('| '):
@@ -405,7 +405,7 @@ def linked_operator_cases():
     grammar = ElementTree.parse(root / 'data/complete.grammar')
     expected = {r.text.partition('=')[2].strip().partition('(')[0] for r in grammar.iter('rule')}
     expected.update(op.text for op in grammar.iter('operator'))
-    document = (root / 'doc/ModelLoop.md').read_text()
+    document = (root / 'doc/OperatorCatalogue.md').read_text()
     contract = document.split('| Accepted spelling |', 1)[1].split('\n\n', 1)[0]
     covered = []
     cases = []
