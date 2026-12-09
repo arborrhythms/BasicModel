@@ -881,6 +881,48 @@ def test_the_delay_is_saved_and_restored_with_a_checkpoint(tmp_path, monkeypatch
             assert float(value.abs().sum()) == 0., name
 
 
+def test_order_zero_opening_is_invariant_to_prior_step(monkeypatch):
+    """Order-0 instantaneous opening reads stay identical across varying t-1
+    while Order-1 delayed edges still distinguish prior step during cognition."""
+    import IntensionProcess
+    from basic_fixtures import feature, with_own_codes
+    from order_fixtures import force_order
+    from symbol_fixtures import only_stated, weigh
+    from test_cs_sparse_weights import _cs
+
+    _keyed(monkeypatch)
+    cs = with_own_codes(_cs(nS=64, order=2), (100, 101))
+    x_cid, before_cid = cs.new_concept(), cs.new_concept()
+    force_order(cs, x_cid, 0)
+    force_order(cs, before_cid, 1)
+    x = cs._csw_concept_row(0, x_cid)
+    before = cs._csw_concept_row(1, before_cid)
+    feature(cs, x, 'ps', 100, size=1.0)
+    weigh(cs, cs.link_delayed_concept(before, x), 1.0)
+    only_stated(cs._concept_allocator.layer(0), before)
+    extent = torch.tensor([[[0, 1]]])
+
+    def probe_after(prev_code: int, prev_scale: float):
+        cs.clear_delay()
+        a_prev = cs.cs_read_memberships((torch.tensor([[prev_code]]), extent, None, torch.tensor([[65]]), extent), extent)
+        a_prev = a_prev * prev_scale
+        cs.cs_forward_content(a_prev, publish=True)
+        prev_open = cs._concept_delay_opening.detach().clone()
+        cs.step_percept_delay()
+        a0 = cs.cs_read_memberships((torch.tensor([[100]]), extent, None, torch.tensor([[65]]), extent), extent)
+        opening = cs.cs_forward_content(a0, publish=True)
+        cur_open = cs._concept_delay_opening[:, :, None, :].detach().clone()
+        post = IntensionProcess.process(cs, cur_open, previous=prev_open,
+                                        include_wholes=True, include_parts=True)
+        return a0[x].detach().clone(), opening[x].detach().clone(), post[before].detach().clone()
+
+    o0_low, open_low, post_low = probe_after(101, 0.0)
+    o0_high, open_high, post_high = probe_after(100, 1.0)
+    torch.testing.assert_close(o0_low, o0_high, atol=0.0, rtol=0.0)
+    torch.testing.assert_close(open_low, open_high, atol=0.0, rtol=0.0)
+    assert float(post_high.abs().max()) > float(post_low.abs().max()) + 0.1
+
+
 def _made(path):
     path.mkdir(parents=True, exist_ok=True)
     return path

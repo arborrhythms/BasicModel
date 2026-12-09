@@ -14765,6 +14765,14 @@ class SymbolExpectation(Layer, ExpectationBase):
             prior_weight = previous.amax(-1)[:, None] * by_order[None]
             mass = prior_weight.sum(-1, keepdim=True)
             prior = (prior_weight @ keys) / mass.clamp_min(torch.finfo(source.dtype).eps)
+            if self._bank_order_count > 1:
+                higher_active = (mass[:, 1:] > 0).to(prior)
+                higher_count = higher_active.sum(dim=1, keepdim=True)
+                higher_prior = (prior[:, 1:] * higher_active).sum(dim=1, keepdim=True) / higher_count.clamp_min(1.0)
+                has_higher = higher_count > 0
+                lower_prior = torch.where(has_higher, (prior[:, :1] + higher_prior) * 0.5, prior[:, :1])
+                prior = torch.cat((lower_prior, prior[:, 1:]), dim=1)
+                mass = torch.cat((torch.where(has_higher, mass[:, :1] + higher_count, mass[:, :1]), mass[:, 1:]), dim=1)
             mean = torch.where(mass > 0, (prior + point) * .5, point)
         # Same mean/recent layout as STM, here over two successive openings.
         context = torch.cat((mean, point), -1)

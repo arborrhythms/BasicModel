@@ -50,7 +50,7 @@ DETERMINERS = frozenset(('definite', 'definite_unary', 'lower', 'lower_unary', '
 CONTENT = frozenset(('pending', 'preposition_unary', 'surface', 'surface_unary', 'sign',
     'symbolize', 'interpret', 'bind', 'lift', 'swap', 'generic', 'ask', 'equal',
     'implies', 'focus', 'add', 'subtract', 'multiply', 'divide',
-    'sum', 'product', 'synthesize', 'assertPart'))
+    'sum', 'product', 'synthesize', 'assertPart', 'verb'))
 
 
 def scope_evidence(source, operation):

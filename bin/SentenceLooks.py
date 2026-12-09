@@ -878,7 +878,14 @@ class Looks:
                 percepts=torch.where(selected[:, None], lit.to(buffer.percepts), buffer.percepts),
                 activity=torch.where(selected[:, None], strength.to(buffer.activity), buffer.activity))
         else:
-            previous = current.transpose(0, 1) if name == 'cognize' else None
+            if name == 'cognize':
+                if inputs.previous is not None:
+                    has_prev = inputs.previous.abs().amax((-2, -1), keepdim=True) > 0
+                    previous = torch.where(has_prev, inputs.previous, current).transpose(0, 1)
+                else:
+                    previous = current.transpose(0, 1)
+            else:
+                previous = None
             if name == 'cognize' and buffer is not None:
                 # Principal pass-through symbols share their concept row addresses.
                 # Keep their entering values for temporal edges throughout this pump.
@@ -2074,7 +2081,7 @@ class Looks:
                 s.observation.look_costs = history.errors, history.active
             s.observation.look_history = None
         if s is not None and self._look_inputs.observed is not None:
-            Looks._commit(s.owner, self.final)
+            Looks._commit(s.owner, self.final, post=self._look_inputs.current.detach())
         self.done_field = None
         self._node_rows_cache = None
         if s is not None and self._stack is not None:
@@ -2109,13 +2116,17 @@ class Looks:
 
     @staticmethod
     @torch.no_grad()
-    def _commit(owner, final):
+    def _commit(owner, final, post=None):
         """Write a path's kept field into the unit delay: what is one step
         back, what the last look observed, and the trace."""
         before, observed, trace = final
         owner._concept_delay_previous.copy_(before.transpose(0, 1))
         owner._concept_delay_current.copy_(observed.transpose(0, 1))
         owner._concept_trace.copy_(trace.transpose(0, 1))
+        post_buf = getattr(owner, '_concept_delay_post', None)
+        if post_buf is not None:
+            src = observed if post is None else post
+            post_buf.copy_(src.transpose(0, 1))
 
     @staticmethod
     def keep(paths, winners):
@@ -2128,9 +2139,13 @@ class Looks:
             return
         owner = next(path for path in paths if getattr(path, 'final', None) is not None).model._concept_owner()
         held = [first if value is None else value for value in held]
+        posts = [getattr(getattr(path, '_look_inputs', None), 'current', None) for path in paths]
+        first_post = next((p for p in posts if p is not None), None)
+        posts = [first_post if p is None else p for p in posts]
         streams = torch.arange(len(winners), device=winners.device)
+        post = None if first_post is None else torch.stack(posts, 1)[streams, winners]
         Looks._commit(owner, tuple(torch.stack([value[part] for value in held], 1)[streams, winners]
-                                   for part in range(3)))
+                                   for part in range(3)), post=post)
 
 
 def aligned(to, ids, evidence):

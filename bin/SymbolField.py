@@ -221,7 +221,7 @@ def opening_symbol_reading(space, concepts):
     return torch.zeros_like(concepts).index_copy_(0, seats, thing_lanes(view, concepts))
 
 
-def opening_transition_loss(predictor, previous, current, present):
+def opening_transition_loss(predictor, previous, current, present, *, prior=None):
     """Teach the shared predictor successive perceived fields at native symbol addresses.
 
     The symbol readings are indexed by native seat, while the predictor is indexed by
@@ -237,7 +237,8 @@ def opening_transition_loss(predictor, previous, current, present):
                 * valid[None, :, None]).clamp(0., 1.)
     before, after = reading(previous), reading(current)
     active = present & before.ne(0).any((1, 2)) & after.ne(0).any((1, 2))
-    logits = predictor.sequence_logits(before)
+    prior_reading = None if prior is None else reading(prior)
+    logits = predictor.sequence_logits(before, previous=prior_reading)
     # Score each pole independently, including conflicting evidence.
     loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, after, reduction='none')
     return (loss * valid[None, :, None]).sum((1, 2)) / (2 * valid.sum().clamp_min(1)), active

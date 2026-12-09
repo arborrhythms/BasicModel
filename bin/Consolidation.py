@@ -74,18 +74,113 @@ class Consolidation:
     _SIGMA_LR = 2.0 ** -3
     _PI_LR = 4.0
 
-    def __init__(self, repeats: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        repeats: Optional[int] = None,
+        *,
+        truth_layer=None,
+        ltm_store=None,
+        basis=None,
+        conflict_threshold: float = 0.5,
+    ) -> None:
         if repeats is None:
             repeats = int(TheXMLConfig.get("architecture.consolidationRepeats", default=16))
         self.repeats = max(1, int(repeats))
+        self._truth_layer = truth_layer
+        self._ltm_store = ltm_store
+        self._basis = basis
+        self.conflict_threshold = float(conflict_threshold)
+        self.last_clarifications: list[str] = []
+
+    def set_verification_context(self, truth_layer=None, ltm_store=None, basis=None) -> None:
+        """Bind optional ``TruthLayer`` / ``LTM0`` / codebook context for luminosity checks."""
+        self._truth_layer = truth_layer
+        self._ltm_store = ltm_store
+        self._basis = basis
 
     def verified(self, row_handle: int) -> bool:
         """Truth-maintenance / luminosity check for a queued concept handle.
 
-        Stub until luminosity verification in ``doc/FutureWork.md`` is connected;
-        currently admits every handle unless an explicit ``evidence_fn`` overrides it.
+        When no ``truth_layer`` or ``ltm_store`` is attached, admits every handle
+        (unless an explicit ``evidence_fn`` overrides it). When attached, enforces
+        positive net trust and rejects candidates involved in contradictory
+        ``TruthLayer`` evidence or violating ``admissible()``.
         """
-        _ = row_handle
+        handle = int(row_handle)
+        ltm = self._ltm_store
+        truth_layer = self._truth_layer
+        if ltm is None and truth_layer is None:
+            return True
+
+        trust_val = None
+        idea_vec = None
+        if ltm is not None:
+            row_idx = None
+            n_ltm = len(ltm)
+            if hasattr(ltm, "row_names"):
+                hits = (ltm.row_names[:n_ltm] == handle).nonzero(as_tuple=False).flatten()
+                if hits.numel():
+                    row_idx = int(hits[0].item())
+            if row_idx is None and hasattr(ltm, "location"):
+                try:
+                    found = ltm.location(handle)
+                    if found is not None:
+                        row_idx = int(found)
+                except (KeyError, ValueError, TypeError):
+                    row_idx = None
+            if row_idx is None and 0 <= handle < n_ltm:
+                row_idx = handle
+            if row_idx is not None and 0 <= int(row_idx) < n_ltm and hasattr(ltm, "trust"):
+                trust_val = float(ltm.trust[int(row_idx)].item())
+                if trust_val <= 0.0:
+                    msg = f"Clarification: LTM row {int(row_idx)} (handle {handle}) rejected due to non-positive trust ({trust_val:.2f})."
+                    if msg not in self.last_clarifications:
+                        self.last_clarifications.append(msg)
+                    return False
+                if hasattr(ltm, "slots"):
+                    idea_vec = ltm.slots[int(row_idx)].detach()
+                    n_dim = getattr(truth_layer, "nDim", None)
+                    if n_dim is not None and idea_vec.shape[-1] >= int(n_dim):
+                        idea_vec = idea_vec[: int(n_dim)]
+            parts = getattr(ltm, "parts", None)
+            if parts is not None and handle > 0 and parts.contains(handle):
+                plus, minus = parts.evidence(handle)
+                if float(minus) > float(plus) or max(float(plus), float(minus)) <= 0.0:
+                    msg = f"Clarification: LTM1 handle {handle} rejected by evidence (+{float(plus):.2f}/-{float(minus):.2f})."
+                    if msg not in self.last_clarifications:
+                        self.last_clarifications.append(msg)
+                    return False
+
+        if truth_layer is not None:
+            _score, contradictions = truth_layer.consistency(basis=self._basis, return_report=True)
+            clarifications = truth_layer.suggest_clarifications(basis=self._basis)
+            if contradictions:
+                sources = list(getattr(truth_layer, "_sources", ()))
+                trusts = list(getattr(truth_layer, "_trusts", ()))
+                for c_idx, (i, j, desc) in enumerate(contradictions):
+                    src_i = sources[i] if i < len(sources) else None
+                    src_j = sources[j] if j < len(sources) else None
+                    t_i = float(trusts[i]) if i < len(trusts) else 1.0
+                    t_j = float(trusts[j]) if j < len(trusts) else 1.0
+                    involved = (handle in (src_i, src_j)) or (
+                        trust_val is not None and min(t_i, t_j) <= 0.0 and handle < 0
+                    )
+                    matches_low_trust = (
+                        (src_i == handle and (t_i <= 0.0 or abs(t_i) < abs(t_j)))
+                        or (src_j == handle and (t_j <= 0.0 or abs(t_j) < abs(t_i)))
+                    )
+                    if involved and matches_low_trust:
+                        note = clarifications[c_idx] if c_idx < len(clarifications) else f"Clarification: contradiction ({desc}) on handle {handle}."
+                        if note not in self.last_clarifications:
+                            self.last_clarifications.append(note)
+                        return False
+            if idea_vec is not None and trust_val is not None:
+                signed_cand = idea_vec * trust_val
+                if not truth_layer.admissible(signed_cand, threshold=self.conflict_threshold):
+                    msg = f"Clarification: handle {handle} exceeds conflict mass threshold ({self.conflict_threshold:.2f})."
+                    if msg not in self.last_clarifications:
+                        self.last_clarifications.append(msg)
+                    return False
         return True
 
     def _forget_and_refresh(self, layer, dirty: bool) -> int:
@@ -224,8 +319,33 @@ class Consolidation:
         optimizer=None,
         evidence_fn: Optional[Callable[[int], bool]] = None,
         max_repeats: Optional[int] = None,
+        truth_layer=None,
+        ltm_store=None,
+        basis=None,
     ) -> dict[str, int]:
         """Drain and replay ``cs.pending_relations()`` against LTM1 evidence and concept stores."""
+        self.last_clarifications = []
+        prev_ctx = (self._truth_layer, self._ltm_store, self._basis)
+        if truth_layer is not None or ltm_store is not None or basis is not None:
+            self.set_verification_context(
+                self._truth_layer if truth_layer is None else truth_layer,
+                self._ltm_store if ltm_store is None else ltm_store,
+                self._basis if basis is None else basis,
+            )
+        try:
+            return self._run_on_space_body(cs, optimizer=optimizer, evidence_fn=evidence_fn, max_repeats=max_repeats)
+        finally:
+            if truth_layer is not None or ltm_store is not None or basis is not None:
+                self.set_verification_context(*prev_ctx)
+
+    def _run_on_space_body(
+        self,
+        cs,
+        *,
+        optimizer=None,
+        evidence_fn: Optional[Callable[[int], bool]] = None,
+        max_repeats: Optional[int] = None,
+    ) -> dict[str, int]:
         pending = cs.clear_pending_relations()
         stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
         if getattr(cs, "_online_learning_frozen", False):

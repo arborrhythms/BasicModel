@@ -7424,6 +7424,11 @@ class BasicModel(BaseModel):
         except Exception:
             self._last_truth_assessment = None
 
+    def sleep(self, **kwargs) -> dict:
+        """Run offline sleep consolidation, luminosity check, and explicit rehearsal."""
+        from Sleep import sleep as run_sleep
+        return run_sleep(self, **kwargs)
+
     @torch.no_grad()
     def _store_truths_into_ltm(self, store, truth_layer, texts, trusts):
         """Append supplied claims, preserving their stated trust."""

@@ -15043,6 +15043,7 @@ class ConceptualSpace(Space):
     #: as the kept path left it at the end of its sentence, which carries on
     #: into the next. Both ``[rows, B, 2]`` at the concepts' inventory rows.
     _DELAY_KEPT = ('_concept_delay_opening', '_concept_trace')
+    _DELAY_POST = ('_concept_delay_post', '_concept_delay_post_prev')
 
     def _percept_delay_host(self):
         ps = self.perceptualSpace_ref
@@ -15101,7 +15102,7 @@ class ConceptualSpace(Space):
         host.register_buffer(cur_key, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         host.register_buffer(prev_key, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         if kind == 'concept':
-            for name in self._DELAY_KEPT:
+            for name in (*self._DELAY_KEPT, *self._DELAY_POST):
                 self.register_buffer(name, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         if kind == 'percept':
             model = getattr(self, '_model', None)
@@ -15133,7 +15134,8 @@ class ConceptualSpace(Space):
             if state is None:
                 continue
             if kind == 'concept':
-                state = (*state, *(getattr(self, name) for name in self._DELAY_KEPT))
+                state = (*state, *(buf for name in (*self._DELAY_KEPT, *self._DELAY_POST)
+                                   if (buf := getattr(self, name, None)) is not None))
             for held in state:
                 if batch is None:
                     held.zero_()
@@ -15164,13 +15166,14 @@ class ConceptualSpace(Space):
             return
         width, rows = int(self.nStreams), self._delay_rows()
         saved = dict(percept=torch.zeros(2, rows['percept'], width, 2),
-                     concept=torch.zeros(2 + len(self._DELAY_KEPT), rows['concept'], width, 2))
+                     concept=torch.zeros(2 + len(self._DELAY_KEPT) + len(self._DELAY_POST), rows['concept'], width, 2))
         streams = torch.zeros(2, dtype=torch.long)
         for index, kind in enumerate(('percept', 'concept')):
             state = self._delay_state(kind)
             if state is None:
                 continue
-            held = (*state, *(getattr(self, name) for name in self._DELAY_KEPT)) if kind == 'concept' else state
+            held = ((*state, *(getattr(self, name) for name in (*self._DELAY_KEPT, *self._DELAY_POST)))
+                    if kind == 'concept' else state)
             B = int(held[0].shape[1])
             if B > width or int(held[0].shape[0]) != rows[kind]:
                 continue
@@ -15205,9 +15208,14 @@ class ConceptualSpace(Space):
             if not B or values is None or int(values.shape[1]) != rows[kind] or B > int(values.shape[2]):
                 continue
             state, _ = self._make_delay(kind, rows[kind], B, device)
-            targets = (*state, *(getattr(self, name) for name in self._DELAY_KEPT)) if kind == 'concept' else state
+            targets = ((*state, *(getattr(self, name) for name in (*self._DELAY_KEPT, *self._DELAY_POST)))
+                       if kind == 'concept' else state)
+            n_saved = int(values.shape[0])
             for slot, target in enumerate(targets):
-                target.copy_(values[slot, :, :B].to(target))
+                if slot < n_saved:
+                    target.copy_(values[slot, :, :B].to(target))
+                else:
+                    target.zero_()
         tick = getattr(self, '_percept_delay_tick', None)
         if tick is not None and saved['unit_delay_tick'] is not None:
             tick.fill_(int(saved['unit_delay_tick']))
@@ -16663,6 +16671,10 @@ class ConceptualSpace(Space):
         (current, previous), _ = self._make_delay('concept', int(self.nVectors), int(B), device)
         previous.copy_(self._concept_delay_opening)
         current.zero_()
+        post = getattr(self, '_concept_delay_post', None)
+        post_prev = getattr(self, '_concept_delay_post_prev', None)
+        if post is not None and post_prev is not None:
+            post_prev.copy_(post)
 
     def cs_reverse_presence(self, field, *, observed=None, inventory_rows=None):
         return self._reverse_presence(field, observed, inventory_rows)

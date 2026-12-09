@@ -1,0 +1,153 @@
+"""Offline sleep consolidation, luminosity truth check, and explicit rehearsal."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+import torch
+
+
+def _rehearse_transitions(predictor, ltm, steps: int, batch_size: int, optimizer=None) -> int:
+    """Replay explicit LTM1 transitions without mutating stored LTM trust."""
+    from SymbolField import replay_transitions
+
+    if predictor is None or ltm is None or steps <= 0:
+        return 0
+    parts = getattr(ltm, "parts", None)
+    if parts is None or not hasattr(parts, "transition_rows") or not parts.transition_rows():
+        return 0
+    if not getattr(predictor, "expectation_enabled", True) or not len(getattr(predictor, "_bank_keys", ())):
+        return 0
+
+    own_opt = optimizer is None
+    if own_opt:
+        params = [p for p in predictor.parameters() if p.requires_grad]
+        if not params:
+            return 0
+        optimizer = torch.optim.Adam(params, lr=0.01)
+
+    replayed = 0
+    for _ in range(int(steps)):
+        with torch.enable_grad():
+            loss = replay_transitions(predictor, ltm, int(batch_size))
+            if loss is None:
+                break
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            replayed += 1
+    return replayed
+
+
+def _rehearse_temporal_verbs(model, cs, steps: int, optimizer=None) -> int:
+    """Replay explicitly recorded ``(before, after, verb)`` temporal pairs if present."""
+    from VerbLearning import observe_temporal_verb
+
+    if steps <= 0:
+        return 0
+    ls = getattr(model, "languageSpace", None)
+    verb_model = getattr(model, "temporal_verb_model", None) or (
+        None if ls is None else getattr(ls, "_temporal_verb_model", None)
+    )
+    records = getattr(model, "_recorded_temporal_verbs", None) or getattr(
+        cs, "_recorded_temporal_verbs", ()
+    )
+    if verb_model is None or not records:
+        return 0
+
+    replayed = 0
+    for _ in range(int(steps)):
+        for rec in records:
+            before, after = rec[0], rec[1]
+            verb = rec[2] if len(rec) > 2 else None
+            mask = rec[3] if len(rec) > 3 else None
+            with torch.enable_grad():
+                observe_temporal_verb(verb_model, before, after, verb=verb, mask=mask, optimizer=optimizer)
+            replayed += 1
+    return replayed
+
+
+def sleep(
+    model,
+    *,
+    max_repeats: Optional[int] = None,
+    transition_steps: int = 0,
+    verb_steps: int = 0,
+    batch_size: int = 8,
+    optimizer=None,
+    conflict_threshold: float = 0.5,
+    basis=None,
+) -> dict:
+    """Run offline Sleep consolidation, luminosity truth verification, and rehearsal.
+
+    Preserves ``LTM0.trust`` read-only across repeated invocations, updates
+    ``model._last_truth_score``, ``model._last_clarifications``, and
+    ``model._last_truth_assessment`` for ``serve.py``, and never mutates live perception.
+    """
+    was_training = bool(getattr(model, "training", False))
+    if hasattr(model, "eval"):
+        model.eval()
+    try:
+        cs = model._concept_owner() if hasattr(model, "_concept_owner") else getattr(model, "conceptualSpace", None)
+        ss = getattr(model, "symbolSpace", None)
+        ltm = None if ss is None else getattr(ss, "ltm_store", None)
+        truth_layer = None if ss is None else getattr(ss, "truth_layer", None)
+        if basis is None:
+            basis = getattr(getattr(getattr(model, "wholeSpace", None), "subspace", None), "basis", None)
+
+        contradictions = []
+        clarifications: list[str] = []
+        consistency = 1.0
+        luminosity = 0.0
+        truth_assessment = None
+
+        if truth_layer is not None:
+            if ltm is not None and hasattr(truth_layer, "sync_from_ltm"):
+                truth_layer.sync_from_ltm()
+            luminosity = float(truth_layer.luminosity())
+            score, contradictions = truth_layer.consistency(basis=basis, return_report=True)
+            consistency = float(score)
+            if contradictions:
+                for note in truth_layer.suggest_clarifications(basis=basis):
+                    if note not in clarifications:
+                        clarifications.append(note)
+            if hasattr(truth_layer, "assess"):
+                truth_assessment = truth_layer.assess(basis=basis)
+
+        cons_stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
+        if cs is not None and hasattr(cs, "consolidation"):
+            cons = cs.consolidation
+            cons.conflict_threshold = float(conflict_threshold)
+            cons.set_verification_context(truth_layer=truth_layer, ltm_store=ltm, basis=basis)
+            cons_stats = cons.run_on_space(
+                cs,
+                optimizer=optimizer,
+                max_repeats=max_repeats,
+            )
+            for note in getattr(cons, "last_clarifications", ()):
+                if note not in clarifications:
+                    clarifications.append(note)
+
+        predictor = None if ss is None else getattr(ss, "expectation", None)
+        transitions_replayed = _rehearse_transitions(
+            predictor, ltm, transition_steps, batch_size, optimizer=optimizer
+        )
+        verbs_replayed = _rehearse_temporal_verbs(model, cs, verb_steps, optimizer=optimizer)
+
+        model._last_truth_score = consistency
+        model._last_clarifications = list(clarifications)
+        model._last_truth_assessment = truth_assessment
+
+        return {
+            "consolidation": cons_stats,
+            "luminosity": luminosity,
+            "consistency": consistency,
+            "contradictions": contradictions,
+            "clarifications": clarifications,
+            "truth_assessment": truth_assessment,
+            "transitions_replayed": transitions_replayed,
+            "verbs_replayed": verbs_replayed,
+        }
+    finally:
+        if was_training and hasattr(model, "train"):
+            model.train()

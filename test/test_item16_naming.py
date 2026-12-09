@@ -61,7 +61,7 @@ def scene_key(name):
 
 
 def naming_model(tmp_path, monkeypatch, *, concept_rows=None, word_buckets=None,
-                 ltm_capacity=None, form_capacity=None):
+                 ltm_capacity=None, form_capacity=None, concept_meaning_width=None):
     """The echo test's text model with the scene's box, MTM's promotion from
     the opened field, and
     ``concept_rows`` concept rows and ``word_buckets`` (the serial word
@@ -84,6 +84,8 @@ def naming_model(tmp_path, monkeypatch, *, concept_rows=None, word_buckets=None,
             kwargs['ltm_capacity'] = ltm_capacity
         if form_capacity is not None:
             kwargs['form_capacity'] = form_capacity
+        if concept_meaning_width is not None:
+            kwargs['concept_meaning_width'] = concept_meaning_width
         return tiny(*args, **kwargs)
     monkeypatch.setattr(built, '_tiny_canonical_model', configured)
     try:
