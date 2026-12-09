@@ -345,7 +345,55 @@ def test_measure_cancels_shared_evidence_in_scope():
                                torch.tensor([[.5, 0.], [0., .5], [0., 0.]]))
 
 
-def test_model_loop_contracts_cover_every_active_name_and_link_a_test():
+def test_pending_preserves_the_operator_cue():
+    from Language import PendingLayer
+    cue = torch.rand(2, 8, requires_grad=True)
+    result = PendingLayer().compose(cue)
+    torch.testing.assert_close(result, cue)
+    torch.testing.assert_close(torch.autograd.grad(result.sum(), cue)[0], torch.ones_like(cue))
+
+
+LINKED_BEHAVIOR = {
+    'boundary': 'test_percept_cover_rule_has_directional_operands',
+    'synthesize': 'test_synthesis_analysis_recomposes_the_percept',
+    'symbolize interpret': 'test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word',
+    'intersection union not non': 'test_35_operator_sets_use_the_common_two_lane_logic',
+    'part whole': 'test_geometric_part_and_whole_restrict_the_first_operands_domain',
+    'internaIdentity': 'test_internal_identity_compares_all_represented_parts_in_both_directions',
+    'overlap underlap complement connected': 'test_book_relations_return_their_witness_fields',
+    'implies': 'test_closing_part_and_implies_never_ask_thought_authorization',
+    'ask': 'test_ask_preserves_the_complete_open_question_and_schedules_same_controller',
+    'lift lower': 'test_72_lift_and_lower_have_opposite_orders_and_kernels',
+    'add subtract multiply divide': 'test_71_arithmetic_is_in_the_chart_on_each_lane',
+    'compound': 'test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols',
+    'surface': 'test_surface_content_chart_and_witness_inverse',
+    'swap': 'test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps',
+    'marker': 'test_86_marker_preserves_form_and_has_an_exact_selected_inverse',
+    'sign': 'test_sign_keeps_the_lexical_carrier',
+    'bind': 'test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents',
+    'measure': 'test_measure_cancels_shared_evidence_in_scope',
+    'pending': 'test_pending_preserves_the_operator_cue',
+    'query': 'test_content_query_keeps_all_roles_and_conflicting_fact_sources',
+    'exist': 'test_40_signed_existence_is_maximum_and_analogy_is_separate',
+    'define': 'test_74_define_writes_two_parts_and_counts_their_witnesses',
+    'infer inferBackward': 'test_backward_writes_unknown_question_then_forward_uses_filled_premise',
+    'intuit': 'test_intuit_deposits_its_intuited_basic_block_then_closes',
+    'attend': 'test_each_look_records_its_request_and_the_where_and_code_of_its_word',
+    'enqueue': 'test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts',
+    'dequeue': 'test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing',
+    'think': 'test_think_presents_the_oldest_entry_and_removes_it',
+    'conceptualize visualize': 'test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows',
+    'parts wholes cognize': 'test_field_directions_and_one_pump_delay',
+    'is-a has-a': 'test_directed_definition_queues_one_bridge',
+    'imagine': 'test_imagine_is_the_way_back_from_the_root_to_every_basic_percept',
+    'act': 'test_act_speaks_the_oldest_entry_and_removes_it',
+    'next': 'test_next_carries_the_root_with_what_is_under_it',
+    'done': 'test_done_without_act_leaves_motor_output_empty',
+    'Delimiter1–Delimiter16': 'test_each_delimiter_can_supply_its_own_context',
+}
+
+
+def linked_operator_cases():
     import ast
     import re
     from pathlib import Path
@@ -358,9 +406,11 @@ def test_model_loop_contracts_cover_every_active_name_and_link_a_test():
     document = (root / 'doc/ModelLoop.md').read_text()
     contract = document.split('| Accepted spelling |', 1)[1].split('\n\n', 1)[0]
     covered = []
+    cases = []
     for row in contract.splitlines()[2:]:
         names, definition, link = row.strip('|').split('|')
         names = re.findall(r'`([^`]+)`', names)
+        group = ' '.join(names)
         if names == ['Delimiter1–Delimiter16']:
             names = [f'Delimiter{i}' for i in range(1, 17)]
         covered.extend(names)
@@ -368,9 +418,16 @@ def test_model_loop_contracts_cover_every_active_name_and_link_a_test():
         match = re.fullmatch(r'\s*\[(test_\w+)\]\(\.\./(test/test_\w+\.py)\)\s*', link)
         assert match, names
         function, filename = match.groups()
+        assert function == LINKED_BEHAVIOR[group], (group, function)
+        cases.append(f"{filename}::{function}")
         assert function in {node.name for node in ast.parse((root / filename).read_text()).body
                             if isinstance(node, ast.FunctionDef)}, link
     assert sorted(covered) == sorted(expected)
+    return cases
+
+
+def test_model_loop_contracts_cover_every_active_name_and_link_a_test():
+    linked_operator_cases()
 
 
 def test_part_and_converse_keep_the_encompassing_chart_operand():
@@ -378,3 +435,8 @@ def test_part_and_converse_keep_the_encompassing_chart_operand():
     part, whole = torch.eye(2).unbind()
     torch.testing.assert_close(PartLayer()(part, whole), whole)
     torch.testing.assert_close(WholeLayer()(whole, part), whole)
+
+
+if __name__ == '__main__':
+    # Run the documented cases through pytest's normal fixture and parameter machinery.
+    raise SystemExit(pytest.main(['-q', '--tb=short', *linked_operator_cases()]))

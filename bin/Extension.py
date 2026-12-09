@@ -101,15 +101,19 @@ def boundary_witnesses(owner, left, right):
         return empty
     # A place percept whose two wires locate one cell grounds its concept.
     # Text positions and other one-dimensional domains have point boundaries.
-    cells = [(owner.concept_id_at_row(basic_row), plus, minus)
-             for percept, (plus, minus) in basic.place_rows.items()
-             if (basic_row := owner._concept_allocator.brought.get(percept)) is not None]
-    if not cells:
-        return empty
-    names, plus, minus = zip(*cells)
-    names = left.ids.new_tensor(names)
-    plus, minus = torch.stack(plus), torch.stack(minus)
-    grounded = torch.isclose(plus + minus, torch.ones_like(plus)).all(-1)
+    from FieldProjection import seated_names
+    places = basic.place_rows
+    allocator = owner._concept_allocator
+    # PlaceRows stores every nominated cell in one dense table. Only the
+    # percept-to-seat mapping is host metadata.
+    size = owner.similarity_codebook.W.shape[0]
+    entries = [(seat, allocator.brought.get(percept, size)) for percept, seat in places.seats.items()]
+    place_seats, concept_seats = left.ids.new_tensor(entries).T
+    names_at, _ = seated_names(allocator, size, concept_seats)
+    safe_seats = torch.where((concept_seats >= 0) & (concept_seats < size), concept_seats, size)
+    names = names_at.index_select(0, safe_seats)
+    plus, minus = places.bits.index_select(0, place_seats).view(torch.float32).chunk(2, -1)
+    grounded = (names >= 0) & torch.isclose(plus + minus, torch.ones_like(plus)).all(-1)
     addresses = registry.decode(plus)
     # Advance one cell along each axis, rejecting wraparound and crossings
     # between registry domains. Equal addresses can name several concepts.
