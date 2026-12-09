@@ -84,6 +84,23 @@ def _intrinsic_manifest(manifest: Mapping[str, Any] | None):
 
 
 @dataclass(frozen=True)
+class SymbolProbe:
+    """Mapping from one word to its isolated student concept/symbol row."""
+
+    word: str
+    symbol_id: int | None
+    row: int
+    order: int
+    activation: float
+    runner_up: float
+    l1_mass: float
+    purity: float
+    isolated: bool
+    code: torch.Tensor | None = None
+    source: str = "none"
+
+
+@dataclass(frozen=True)
 class ContextWhole:
     """An explicitly named discourse whole beneath ``EVERYTHING``.
 
@@ -204,6 +221,7 @@ class Teacher:
         self.lesson: ReconstructionLesson | None = None
         self._staged_split: str | None = None
         self._staged_source_rows = None
+        self.symbol_lexicon: dict[str, "SymbolProbe"] = {}
         self._install_context(self.context)
 
     def teach_math(self, model, **options):
@@ -340,6 +358,22 @@ class Teacher:
         copied.lesson = None
         copied._staged_split = None
         copied._staged_source_rows = None
+        copied.symbol_lexicon = {
+            word: SymbolProbe(
+                word=probe.word,
+                symbol_id=probe.symbol_id,
+                row=probe.row,
+                order=probe.order,
+                activation=probe.activation,
+                runner_up=probe.runner_up,
+                l1_mass=probe.l1_mass,
+                purity=probe.purity,
+                isolated=probe.isolated,
+                code=None if probe.code is None else probe.code.detach().cpu().clone(),
+                source=probe.source,
+            )
+            for word, probe in getattr(self, "symbol_lexicon", {}).items()
+        }
         copied._install_context(copied.context)
         return copied
 
@@ -666,3 +700,345 @@ class Teacher:
         finally:
             self.context = previous
             self._install_context(previous)
+
+    @staticmethod
+    def _row_order(owner, row: int) -> int:
+        if row < 0:
+            return -1
+        order_fn = getattr(owner, "_row_order", None)
+        if callable(order_fn):
+            try:
+                return int(order_fn(int(row)))
+            except Exception:
+                pass
+        order_slice = getattr(owner, "_field_order_slice", None)
+        field_caps = getattr(owner, "_field_caps", None)
+        if callable(order_slice) and callable(field_caps):
+            for order in range(len(field_caps())):
+                start, stop = order_slice(order)
+                if start <= row < stop:
+                    return int(order)
+        return -1
+
+    @staticmethod
+    def _aggregate_row_scores(pairs) -> tuple[int, float, float, float]:
+        totals: dict[int, float] = {}
+        for row, score in pairs:
+            r = int(row)
+            s = float(score)
+            if r >= 0 and s > 0.0:
+                totals[r] = totals.get(r, 0.0) + s
+        if not totals:
+            return -1, 0.0, 0.0, 0.0
+        ranked = sorted(totals.items(), key=lambda item: (-item[1], item[0]))
+        top_row, top_act = ranked[0]
+        runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
+        l1_mass = sum(totals.values())
+        return top_row, top_act, runner_up, l1_mass
+
+    def _extract_student_word_activation(
+        self, student, word: str
+    ) -> tuple[int, int | None, int, float, float, float, torch.Tensor | None, str]:
+        owner = student._concept_owner() if hasattr(student, "_concept_owner") else student.conceptualSpace
+        if owner is None:
+            return -1, None, -1, 0.0, 0.0, 0.0, None, "none"
+
+        row, activation, runner_up, l1_mass, source = -1, 0.0, 0.0, 0.0, "none"
+
+        opened = (getattr(student, "_sentence_open_fields", None) or {}).get(0)
+        if opened is None:
+            try:
+                from SentenceField import knowing
+                candidate_field = knowing(student)
+                if getattr(candidate_field, "evidence", None) is not None:
+                    opened = candidate_field
+            except Exception:
+                opened = None
+
+        if opened is not None and getattr(opened, "evidence", None) is not None:
+            try:
+                from SentenceField import field_concepts, inventory
+                fc = field_concepts(owner, opened)
+                if torch.is_tensor(fc) and fc.numel() > 0:
+                    if fc.ndim == 4:
+                        scores = fc[:, 0, :, 0].clamp_min(0).amax(-1)
+                    elif fc.ndim == 3:
+                        scores = fc[:, 0, 0].clamp_min(0)
+                    elif fc.ndim == 2:
+                        scores = fc[:, 0].clamp_min(0)
+                    else:
+                        scores = fc.reshape(-1).clamp_min(0)
+                    if scores.numel() > 0:
+                        max_val = float(scores.max().item())
+                        if max_val > 0.0:
+                            k = min(2, int(scores.numel()))
+                            vals, idxs = scores.topk(k)
+                            row = int(idxs[0].item())
+                            activation = float(vals[0].item())
+                            runner_up = float(vals[1].item()) if vals.numel() > 1 else 0.0
+                            l1_mass = float(scores.sum().item())
+                            source = "field_concepts"
+                if source == "none" and hasattr(owner, "symbol_lanes"):
+                    inv_rows = inventory(owner, opened)
+                    lanes, ids = owner.symbol_lanes(opened.evidence, inventory_rows=inv_rows)
+                    if torch.is_tensor(lanes) and lanes.numel() > 0 and torch.is_tensor(ids):
+                        pos = lanes[0, :, 0].clamp_min(0).tolist()
+                        cid_list = ids[0].tolist()
+                        pairs = []
+                        for cid, val in zip(cid_list, pos):
+                            if int(cid) >= 0 and float(val) > 0.0:
+                                mapped = owner._concept_row_of(int(cid))
+                                if mapped is not None and int(mapped) >= 0:
+                                    pairs.append((int(mapped), float(val)))
+                        row, activation, runner_up, l1_mass = self._aggregate_row_scores(pairs)
+                        if row >= 0:
+                            source = "symbol_lanes"
+            except Exception:
+                pass
+
+        if source == "none" and getattr(student, "conceptualSpaces", None):
+            last_cs = student.conceptualSpaces[-1]
+            acts = getattr(last_cs, "_concept_activations", None)
+            inv = getattr(last_cs, "_concept_inventory_rows", None)
+            if torch.is_tensor(acts) and torch.is_tensor(inv) and acts.numel() > 0:
+                if acts.ndim == 4:
+                    per_seat = acts[:, 0, :, 0].clamp_min(0).amax(-1)
+                elif acts.ndim == 3:
+                    per_seat = acts[:, 0, 0].clamp_min(0)
+                else:
+                    per_seat = acts.reshape(-1).clamp_min(0)
+                flat_inv = inv[:, 0] if inv.ndim > 1 else inv.reshape(-1)
+                pairs = [
+                    (int(r), float(s))
+                    for r, s in zip(flat_inv.tolist(), per_seat.tolist())
+                    if int(r) >= 0 and float(s) > 0.0
+                ]
+                row, activation, runner_up, l1_mass = self._aggregate_row_scores(pairs)
+                if row >= 0:
+                    source = "conceptual_field"
+
+        if source == "none" and hasattr(owner, "word_concepts"):
+            try:
+                cids = owner.word_concepts(word)
+            except Exception:
+                cids = ()
+            rows: list[int] = []
+            seen_rows: set[int] = set()
+            for cid in cids:
+                mapped = owner._concept_row_of(int(cid))
+                if mapped is not None and int(mapped) >= 0 and int(mapped) not in seen_rows:
+                    seen_rows.add(int(mapped))
+                    rows.append(int(mapped))
+            if rows:
+                k = len(rows)
+                row = rows[0]
+                activation = 1.0 / k
+                runner_up = (1.0 / k) if k > 1 else 0.0
+                l1_mass = 1.0
+                source = "word_concepts"
+
+        symbol_id = None
+        if row >= 0 and hasattr(owner, "concept_id_at_row"):
+            try:
+                symbol_id = owner.concept_id_at_row(int(row))
+            except Exception:
+                symbol_id = None
+        order = self._row_order(owner, row)
+        code = None
+        cb = getattr(owner, "similarity_codebook", None)
+        if row >= 0 and cb is not None and getattr(cb, "W", None) is not None and row < int(cb.W.shape[0]):
+            try:
+                idx = torch.tensor([row], device=cb.W.device, dtype=torch.long)
+                code = cb.lookup_rows(idx, streams=True)[0].detach().cpu().clone()
+            except Exception:
+                code = None
+        return row, symbol_id, order, activation, runner_up, l1_mass, code, source
+
+    def probe_word_symbol(
+        self,
+        student,
+        word: str,
+        *,
+        min_purity: float = 0.5,
+        min_activation: float = 1e-3,
+        min_margin_ratio: float = 1.5,
+        learn: bool = True,
+    ) -> SymbolProbe:
+        """Probe which student symbol/concept row isolates for ``word`` without mutating state."""
+        key = str(word).strip()
+        if not key:
+            raise ValueError("probe_word_symbol requires a non-empty word")
+        from Assessment import preserved
+
+        with preserved(student), torch.no_grad():
+            student.eval()
+            source = student.inputSpace.prepInput([key])
+            student.understand(source)
+            row, symbol_id, order, activation, runner_up, l1_mass, code, origin = (
+                self._extract_student_word_activation(student, key)
+            )
+        purity = (activation / l1_mass) if l1_mass > 0.0 else 0.0
+        isolated = (
+            row >= 0
+            and activation >= float(min_activation)
+            and purity >= float(min_purity)
+            and (runner_up <= 0.0 or activation >= runner_up * float(min_margin_ratio))
+        )
+        probe = SymbolProbe(
+            word=key,
+            symbol_id=None if symbol_id is None else int(symbol_id),
+            row=int(row),
+            order=int(order),
+            activation=float(activation),
+            runner_up=float(runner_up),
+            l1_mass=float(l1_mass),
+            purity=float(purity),
+            isolated=bool(isolated),
+            code=code,
+            source=origin,
+        )
+        if learn and probe.isolated:
+            self.symbol_lexicon[key] = probe
+        return probe
+
+    def probe_vocabulary(
+        self,
+        student,
+        words,
+        *,
+        min_purity: float = 0.5,
+        min_activation: float = 1e-3,
+        min_margin_ratio: float = 1.5,
+        learn: bool = True,
+    ) -> dict[str, Any]:
+        """Probe a vocabulary for ``1 symbol = 1 word`` L1 isolation and collisions."""
+        seen: set[str] = set()
+        ordered: list[str] = []
+        for raw in words:
+            key = str(raw).strip()
+            if key and key not in seen:
+                seen.add(key)
+                ordered.append(key)
+
+        probes: dict[str, SymbolProbe] = {}
+        isolated: list[str] = []
+        unisolated: list[str] = []
+        by_row: dict[int, list[str]] = {}
+        for word in ordered:
+            probe = self.probe_word_symbol(
+                student,
+                word,
+                min_purity=min_purity,
+                min_activation=min_activation,
+                min_margin_ratio=min_margin_ratio,
+                learn=learn,
+            )
+            probes[word] = probe
+            if probe.isolated:
+                isolated.append(word)
+                by_row.setdefault(probe.row, []).append(word)
+            else:
+                unisolated.append(word)
+
+        collisions = {
+            row: list(group)
+            for row, group in by_row.items()
+            if len(group) > 1
+        }
+        mean_purity = (
+            sum(p.purity for p in probes.values()) / len(probes)
+            if probes else 0.0
+        )
+        return {
+            "probes": probes,
+            "isolated": isolated,
+            "unisolated": unisolated,
+            "collisions": collisions,
+            "one_to_one": bool(probes) and not unisolated and not collisions,
+            "mean_purity": mean_purity,
+            "basic_full_l1": float(getattr(student, "basic_full_l1", 0.0) or 0.0),
+        }
+
+    def transmit_symbols(
+        self,
+        student,
+        words,
+        *,
+        probe_missing: bool = True,
+        require_isolated: bool = True,
+        min_purity: float = 0.5,
+        min_activation: float = 1e-3,
+        min_margin_ratio: float = 1.5,
+        **parse_kwargs,
+    ) -> dict[str, Any]:
+        """Transmit word symbols directly into ``student`` bypassing sensory spelling."""
+        if isinstance(words, str):
+            tokens: list[Any] = [tok for tok in words.split() if tok]
+        else:
+            tokens = list(words)
+        if not tokens:
+            raise ValueError("transmit_symbols requires at least one word or symbol")
+
+        rows: list[int] = []
+        symbol_ids: list[int] = []
+        orders: list[int] = []
+        resolved_words: list[str] = []
+        resolved_probes: list[SymbolProbe | None] = []
+        for item in tokens:
+            if isinstance(item, SymbolProbe):
+                probe = item
+                if probe.row < 0 or (require_isolated and not probe.isolated):
+                    raise ValueError(
+                        f"word {probe.word!r} is not isolated "
+                        f"(row={probe.row}, purity={probe.purity:.3f}, isolated={probe.isolated})"
+                    )
+                rows.append(probe.row)
+                symbol_ids.append(probe.row if probe.symbol_id is None else int(probe.symbol_id))
+                orders.append(int(probe.order))
+                resolved_words.append(probe.word)
+                resolved_probes.append(probe)
+            elif isinstance(item, int):
+                row = int(item)
+                if row < 0:
+                    raise ValueError(f"symbol row must be non-negative (got {row})")
+                rows.append(row)
+                symbol_ids.append(row)
+                orders.append(-1)
+                resolved_words.append(str(row))
+                resolved_probes.append(None)
+            else:
+                key = str(item).strip()
+                if not key:
+                    raise ValueError("transmit_symbols cannot resolve an empty word")
+                probe = self.symbol_lexicon.get(key)
+                if probe is None and probe_missing:
+                    probe = self.probe_word_symbol(
+                        student,
+                        key,
+                        min_purity=min_purity,
+                        min_activation=min_activation,
+                        min_margin_ratio=min_margin_ratio,
+                        learn=True,
+                    )
+                if probe is None or probe.row < 0 or (require_isolated and not probe.isolated):
+                    if probe is None:
+                        raise ValueError(f"no isolated symbol mapping for word {key!r}")
+                    raise ValueError(
+                        f"word {key!r} is not isolated "
+                        f"(row={probe.row}, purity={probe.purity:.3f}, isolated={probe.isolated})"
+                    )
+                rows.append(probe.row)
+                symbol_ids.append(probe.row if probe.symbol_id is None else int(probe.symbol_id))
+                orders.append(int(probe.order))
+                resolved_words.append(key)
+                resolved_probes.append(probe)
+
+        receipt = student.transmit_symbols(
+            rows,
+            symbol_ids=symbol_ids,
+            orders=orders,
+            **parse_kwargs,
+        )
+        receipt["words"] = tuple(resolved_words)
+        receipt["probes"] = tuple(resolved_probes)
+        return receipt

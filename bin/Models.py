@@ -9291,6 +9291,272 @@ class BasicModel(BaseModel):
         self._last_understanding = understanding
         return understanding
 
+    def transmit_symbols(
+        self,
+        symbol_rows,
+        *,
+        symbol_ids=None,
+        orders=None,
+        codes=None,
+        max_rounds_per_symbol=None,
+        commit_ltm=False,
+        sample=False,
+    ):
+        """Inject isolated symbols straight into STM and parse in ``LanguageSpace``.
+
+        Bypasses sensory spelling (``inputSpace`` / ``perceptualSpace``) while
+        running ``STMChunks`` deposits and ``OperationSelectionLayer`` compose
+        and close rounds over the student's own grammar weights.
+        """
+        from types import SimpleNamespace
+        from Memory import STMChunks
+
+        rows_list = [int(r) for r in symbol_rows]
+        if not rows_list:
+            raise ValueError("transmit_symbols requires at least one symbol row")
+
+        owner = self._concept_owner() if hasattr(self, "_concept_owner") else self.conceptualSpace
+        if owner is None:
+            raise RuntimeError("transmit_symbols requires a concept owner")
+        cb = getattr(owner, "similarity_codebook", None)
+        if codes is None and (cb is None or getattr(cb, "W", None) is None):
+            raise RuntimeError("transmit_symbols requires a similarity_codebook")
+        stm_mod = getattr(owner, "stm", None)
+        if stm_mod is None or getattr(stm_mod, "_live_buffer", None) is None:
+            raise RuntimeError("transmit_symbols requires an initialized STM")
+        lang = getattr(self, "languageSpace", None)
+        lang_layer = None if lang is None else getattr(lang, "language_layer", None)
+        op_layer = None if lang_layer is None else getattr(lang_layer, "operation_layer", None)
+        if lang is None or op_layer is None:
+            raise RuntimeError("transmit_symbols requires LanguageSpace.operation_layer")
+
+        dev = stm_mod._live_buffer.device
+        dtype = stm_mod._live_buffer.dtype
+        stm_width = int(stm_mod._live_buffer.shape[-1])
+
+        if codes is None:
+            total_rows = int(cb.W.shape[0])
+            for row_i in rows_list:
+                if row_i < 0 or row_i >= total_rows:
+                    raise IndexError(
+                        f"symbol row {row_i} out of range for similarity_codebook (0..{total_rows - 1})"
+                    )
+            rows_t = torch.tensor(rows_list, dtype=torch.long, device=cb.W.device)
+            vecs = cb.lookup_rows(rows_t, streams=True)
+        else:
+            vecs = torch.as_tensor(codes, device=dev, dtype=dtype)
+            if vecs.ndim == 1:
+                vecs = vecs.unsqueeze(0)
+            if int(vecs.shape[0]) != len(rows_list):
+                raise ValueError("codes batch length must match symbol_rows")
+
+        def _fit_width(tensor, target_width):
+            if tensor.shape[-1] == target_width:
+                return tensor.to(device=dev, dtype=dtype)
+            if tensor.shape[-1] > target_width:
+                return tensor[..., :target_width].to(device=dev, dtype=dtype)
+            return torch.nn.functional.pad(
+                tensor.to(device=dev, dtype=dtype), (0, target_width - tensor.shape[-1])
+            )
+
+        vecs = _fit_width(vecs, stm_width)
+
+        if symbol_ids is None:
+            ids_list = []
+            for row_i in rows_list:
+                cid = owner.concept_id_at_row(row_i) if hasattr(owner, "concept_id_at_row") else None
+                ids_list.append(row_i if cid is None else int(cid))
+        else:
+            ids_list = [int(cid) for cid in symbol_ids]
+            if len(ids_list) != len(rows_list):
+                raise ValueError("symbol_ids length must match symbol_rows")
+
+        if orders is None:
+            orders_list = [-1] * len(rows_list)
+        else:
+            orders_list = [int(o) for o in orders]
+            if len(orders_list) != len(rows_list):
+                raise ValueError("orders length must match symbol_rows")
+
+        capacity = max(2, int(getattr(stm_mod, "_init_capacity", getattr(stm_mod, "capacity", 8))), len(rows_list))
+        stm_state = STMChunks.empty(1, capacity, stm_width, device=dev, dtype=dtype)
+        previous_unary = torch.full((1, capacity), -1, dtype=torch.long, device=dev)
+        step_budget = (
+            max(2, len(rows_list))
+            if max_rounds_per_symbol is None
+            else max(0, int(max_rounds_per_symbol))
+        )
+
+        journal = getattr(lang, "chunk_journal", None)
+        binary_rules = getattr(lang, "_compose_binary_rules", ())
+        unary_rules = getattr(lang, "_compose_unary_rules", ())
+        operator_concept = getattr(lang, "operator_concept", None)
+        d_op = int(op_layer.d_model)
+        applied_ops = []
+        round_count = 0
+
+        def _rule_head_role(kind_i, local_i):
+            if journal is None:
+                return None
+            if kind_i == 1 and getattr(journal, "binary", None) is not None and len(journal.binary):
+                idx = max(0, min(local_i, len(journal.binary) - 1))
+                return torch.tensor([int(journal.binary[idx, 0].item())], dtype=torch.long, device=dev)
+            if kind_i == 2 and getattr(journal, "unary", None) is not None and len(journal.unary):
+                idx = max(0, min(local_i, len(journal.unary) - 1))
+                return torch.tensor([int(journal.unary[idx, 0].item())], dtype=torch.long, device=dev)
+            return None
+
+        def _rule_name(kind_i, local_i):
+            if kind_i == 3:
+                if 0 <= local_i < len(binary_rules):
+                    return getattr(binary_rules[local_i], "method_name", f"swap_{local_i}")
+                return f"swap_{local_i}"
+            if kind_i == 1:
+                if 0 <= local_i < len(binary_rules):
+                    return getattr(binary_rules[local_i], "method_name", f"binary_{local_i}")
+                return f"binary_{local_i}"
+            if kind_i == 2:
+                if 0 <= local_i < len(unary_rules):
+                    return getattr(unary_rules[local_i], "method_name", f"unary_{local_i}")
+                return f"unary_{local_i}"
+            return "stop"
+
+        def _run_parse_rounds(cur_stm, cur_unary, *, closing, budget, step_idx):
+            nonlocal round_count
+            for _ in range(budget):
+                depth = cur_stm[STMChunks.DEPTH]
+                d_val = int(depth[0].item())
+                if d_val <= 0 or (closing and d_val <= 1):
+                    break
+                # Convert newest-first buffer_stack_view to oldest-first order for OperationSelectionLayer.
+                stack_buf = STMChunks.buffer_stack_view(cur_stm)
+                n_slots = int(stack_buf.shape[1])
+                pos = torch.arange(n_slots, device=dev)[None, :]
+                rev_idx = (depth[:, None] - 1 - pos).clamp_min(0)
+                live_mask = (pos < depth[:, None])[..., None]
+                x = torch.where(
+                    live_mask,
+                    stack_buf.gather(1, rev_idx[..., None].expand(1, n_slots, stm_width)),
+                    0.0,
+                )
+                if x.shape[-1] < d_op:
+                    x = torch.nn.functional.pad(x, (0, d_op - x.shape[-1]))
+                swap_ready = (STMChunks.held(cur_stm) & (cur_stm[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+                grammar_ctx = None
+                if hasattr(lang, "_structural_context"):
+                    try:
+                        grammar_ctx = lang._structural_context(phase="compose", input_stream=stack_buf)
+                    except Exception:
+                        grammar_ctx = None
+                slots_limit = 1 if closing else capacity
+                _, _, routing = op_layer(
+                    x,
+                    depth=depth,
+                    slots=slots_limit,
+                    active=(depth > 0),
+                    sample=sample,
+                    grammar_context=grammar_ctx,
+                    previous_unary=cur_unary,
+                    closing=closing,
+                    swap_ready=swap_ready,
+                )
+                round_count += 1
+                if not bool(routing["valid"][0].item()) or bool(routing["stopped"][0].item()):
+                    break
+                kind_t = routing["kind"].to(device=dev, dtype=torch.long)
+                local_op_t = routing["op"].to(device=dev, dtype=torch.long)
+                kind_i = int(kind_t[0].item())
+                local_i = int(local_op_t[0].item())
+                if kind_i == 0:
+                    break
+                pos_from_top = (depth - 1 - routing["position"].to(device=dev, dtype=torch.long)).clamp_min(0)
+                is_bind = routing.get("bind", torch.zeros_like(kind_t, dtype=torch.bool)).to(device=dev, dtype=torch.bool)
+                stack_arity = torch.where(
+                    (kind_t == 1) & is_bind,
+                    1,
+                    torch.where(kind_t == 1, 2, 1),
+                )
+                candidate = _fit_width(routing["candidate"], stm_width)
+                op_concept = None
+                if callable(operator_concept):
+                    try:
+                        op_concept = operator_concept(kind_t, local_op_t)
+                    except Exception:
+                        op_concept = None
+                choice = SimpleNamespace(
+                    applied=routing["valid"].to(device=dev, dtype=torch.bool),
+                    kind=kind_t,
+                    position=pos_from_top,
+                    order=None,
+                    candidate=candidate,
+                    head_role=_rule_head_role(kind_i, local_i),
+                    stack_arity=stack_arity,
+                    identity=None,
+                    chunk=None,
+                    operator=op_concept,
+                )
+                cur_stm = STMChunks.apply_choice(cur_stm, choice)
+                cur_unary = routing.get("previous_unary", cur_unary)
+                applied_ops.append(
+                    dict(
+                        step=step_idx,
+                        closing=closing,
+                        kind=kind_i,
+                        local_op=local_i,
+                        op_name=_rule_name(kind_i, local_i),
+                        position=int(pos_from_top[0].item()),
+                        bind=bool(is_bind[0].item()),
+                    )
+                )
+            return cur_stm, cur_unary
+
+        with torch.no_grad():
+            for t, (row_i, cid_i, ord_i) in enumerate(zip(rows_list, ids_list, orders_list)):
+                gate = torch.ones(1, dtype=torch.bool, device=dev)
+                stm_state, _ = STMChunks.deposit(
+                    stm_state,
+                    vecs[t:t + 1],
+                    gate,
+                    order=torch.tensor([ord_i], dtype=torch.long, device=dev),
+                    row=torch.tensor([row_i], dtype=torch.long, device=dev),
+                    activation=torch.ones(1, dtype=dtype, device=dev),
+                    identity=torch.tensor([cid_i], dtype=torch.long, device=dev),
+                    named=True,
+                )
+                stm_state, previous_unary = _run_parse_rounds(
+                    stm_state, previous_unary, closing=False, budget=step_budget, step_idx=t
+                )
+
+            close_budget = max(2, int(stm_state[STMChunks.DEPTH][0].item()) * 2)
+            stm_state, previous_unary = _run_parse_rounds(
+                stm_state, previous_unary, closing=True, budget=close_budget, step_idx=len(rows_list)
+            )
+
+            root_slot = int(STMChunks.root(stm_state)[0].item())
+            root = (
+                stm_state[STMChunks.BUFFER][0, root_slot].detach().clone()
+                if root_slot >= 0
+                else torch.zeros(stm_width, device=dev, dtype=dtype)
+            )
+            ltm_row = None
+            if commit_ltm and root_slot >= 0 and getattr(self, "ltm", None) is not None:
+                ltm_row = self.ltm.append_idea(root.detach(), trust=1.0)
+
+        return dict(
+            root=root,
+            root_slot=root_slot,
+            stm_state=stm_state,
+            depth=int(stm_state[STMChunks.DEPTH][0].item()),
+            symbol_rows=tuple(rows_list),
+            symbol_ids=tuple(ids_list),
+            orders=tuple(orders_list),
+            applied_ops=tuple(applied_ops),
+            round_count=round_count,
+            ltm_row=ltm_row,
+            sensory_bypassed=True,
+            parsed=True,
+        )
+
     def reconstructModalities(self, understanding):
         """Return the common input inverse, its optional scalar modality, and
         the image read from the field the image was read into
