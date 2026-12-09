@@ -4762,6 +4762,13 @@ class NameReference:
             interpret = self._interpret_layer()
             if interpret is not None and all(k in kwargs for k in ('word_atoms', 'presence', 'evidence')):
                 return interpret.reverse(parent, **kwargs)
+            if interpret is not None:
+                rows = kwargs.get('reference_rows')
+                if rows is None:
+                    rows = parent.new_full(parent.shape[:-1], -1, dtype=torch.long)
+                # Unshared stages resolve word definitions on the grammar's identity owner.
+                owner = interpret.owner._model._concept_owner()
+                return owner.interpret.reverse(parent, reference_rows=rows)
             from Interpret import SymbolizeLayer
             return SymbolizeLayer().forward(parent)
         interpret = self._interpret_layer()

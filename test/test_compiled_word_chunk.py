@@ -1017,6 +1017,11 @@ def test_no_grad_fallback_retains_eager_stm_depth_semantics(
     chunked = copy.deepcopy(legacy)
     legacy._chart_compose_per_word = lambda: None
     chunked._chart_compose_per_word = lambda: None
+    # The model's loop forces no enqueue (item 1.4): the words reach each
+    # model's own tree by the enqueue supplied after each look.
+    from reading_fixtures import push_where_offered
+    for model in (legacy, chunked):
+        push_where_offered(model, monkeypatch)
 
     samples = ["a b c", "d"]
     legacy_input = legacy.inputSpace.prepInput(samples)

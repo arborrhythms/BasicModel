@@ -137,7 +137,7 @@ def test_language_plan_snapshots_routing_before_latch():
     )
     coordinator = SimpleNamespace(
         current_rules=rules, routing_state=routing, _compose_generation=7,
-        languageLayer=SimpleNamespace(operation_layer=SimpleNamespace(ops=(), unary_ops=())))
+        languageLayer=SimpleNamespace(operation_layer=SimpleNamespace(ops=(), unary_ops=(), d_model=8)))
     language = LanguageSpace(SimpleNamespace(subspace=coordinator))
     plan = language.reduction_plan()
     # A later Language C-stage may replace its mutable coordinator state; the
@@ -628,7 +628,7 @@ def test_functional_stm_push_matches_owner_commit_and_preserves_masked_rows():
     orders = torch.arange(B * capacity).reshape(B, capacity)
     from chunk_fixtures import from_stack
     stm.set_state(from_stack(buffer, torch.tensor([1, 3, 4]), orders,
-        orders + 20, orders + 40, orders.to(torch.float32) + 0.5))
+        orders + 20, orders + 40, orders.to(torch.float32) + 0.5, nodes=stm.nodes))
     before = tuple(t.clone() for t in stm.state)
 
     ideas = torch.randn(B, D)

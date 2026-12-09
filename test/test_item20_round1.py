@@ -44,8 +44,9 @@ def test_thought_with_a_full_tree_is_dropped_and_a_cleared_idea_is_absent_by_whe
     from clock_fixtures import for_stm
     for_stm(stm)
     old = bindings(put(stm, idea(), row=0))['_chunk_when']
-    dropped = put(stm, idea(), row=0)
-    assert '_chunk_when' not in bindings(dropped)
+    # The vine's one entry is held: a second focus is refused, not dropped.
+    with pytest.raises(OverflowError, match='constructed STM capacity'):
+        put(stm, idea(), row=0)
     torch.testing.assert_close(read(stm, old, 0).roles, idea().roles)
     stm.clear(hard=False)
     with pytest.raises(ValueError, match=r'absent at its .when'):
@@ -59,8 +60,9 @@ def test_thought_clock_restores_with_the_trial_and_advances_only_on_deposit():
     model = for_stm(stm)
     trial = ThoughtTrialState(model)
     key = bindings(put(stm, idea(), row=0))['_chunk_when']
-    # With the tree full the new idea is dropped and takes no time.
-    assert '_chunk_when' not in bindings(put(stm, idea(), row=0))
+    # With the vine full the new idea is refused and takes no time.
+    with pytest.raises(OverflowError, match='constructed STM capacity'):
+        put(stm, idea(), row=0)
     assert model.present() == 1
     trial.restore()
     assert model.present() == 0

@@ -57,11 +57,16 @@ def test_chunk_truth_exact_address_clear_and_episode_focus_on_the_tree():
     index = int(chunks.locate(stm.state, focus, band=chunks.WHEN)[0])
     assert int(stm.state[chunks.STACK][0, index]) >= 0
     deposited = []
-    for number in range(10, 35):
+    entries = chunks.entries(stm.state)
+    for number in range(entries - 1):
         deposited.append(put(stm, idea(registry, refs[0], (.6, .2)), row=0))
-    # The tree holds eight nodes; the ideas past them are dropped.
+    # The vine holds eight entries, the focus among them; an idea past them
+    # is refused.
     held = [value for value in deposited if '_chunk_when' in bindings(value)]
     assert len(held) == 7 and int(chunks.held(stm.state).sum()) == 8
+    with pytest.raises(OverflowError, match='constructed STM capacity'):
+        put(stm, idea(registry, refs[0], (.6, .2)), row=0)
+    assert int(chunks.held(stm.state).sum()) == 8
     assert int(chunks.locate(stm.state, focus, band=chunks.WHEN)[0]) == index
     assert int(chunks.locate(stm.state, bindings(held[0])['_chunk_when'], band=chunks.WHEN)[0]) >= 0
     memory.finish_thought(memory.thought_state().contexts[0].meaning)
@@ -71,7 +76,7 @@ def test_chunk_truth_exact_address_clear_and_episode_focus_on_the_tree():
     assert int(chunks.locate(stm.state, focus, band=chunks.WHEN)[0]) == -1
     state = chunks.clear(stm.state, torch.ones_like(stm.state[chunks.READ], dtype=torch.bool))
     assert not state[chunks.TRUTH].any()
-    assert state[chunks.TRUTH].shape == (1, 8, 2)
+    assert state[chunks.TRUTH].shape == (1, stm.nodes, 2)
     assert stm._live_chunk_truth.data_ptr() == pointer
 
 
@@ -91,7 +96,7 @@ def test_trial_restore_keeps_active_streams_inside_the_constructed_batch():
     put(stm, value, row=1)
     trial.restore()
     assert stm._active_batch == 1 and stm.snapshot().shape == (1, 1, 8)
-    assert stm._live_buffer.shape == (3, 8, 8)
+    assert stm._live_buffer.shape == (3, stm.nodes, 8)
     assert stm._live_chunk_truth.data_ptr() == pointer
     for original, restored in zip(before, stm.state):
         torch.testing.assert_close(original, restored)
@@ -425,8 +430,9 @@ def test_opening_episode_preserves_its_selected_resident_premise(monkeypatch):
     model, registry, store, refs = world()
     stm = model.conceptualSpace.stm
     attach(model._what_memory(), stm)
+    # The vine is filled but for one entry, which the opened episode's focus takes.
     premises = [put(stm, idea(registry, refs[0]), row=0)
-                for _ in range(stm.state[chunks.READ].shape[1])]
+                for _ in range(chunks.entries(stm.state) - 1)]
     first = bindings(premises[0])['_chunk_when']
     chosen = []
     def choose(root, active, actions, **kwargs):
@@ -481,15 +487,16 @@ def test_opening_a_request_preserves_its_owned_resident_operand():
     model, registry, store, refs = world()
     memory, stm = model._what_memory(), model.conceptualSpace.stm
     attach(memory, stm)
+    # The vine is filled but for one entry, which the opened episode's focus takes.
     premises = [put(stm, idea(registry, refs[0]), row=0)
-                for _ in range(stm.state[chunks.READ].shape[1])]
+                for _ in range(chunks.entries(stm.state) - 1)]
     first = bindings(premises[0])['_chunk_when']
     request = registry.form('infer', premises[0], open_roles=('argin2',))
     memory.begin_thought_episode(request, b=0, work_budget=32)
     value = read(stm, first, 0)
     assert value.role_refs == premises[0].role_refs
     assert memory.thought_state(b=0).focus_when != first
-    assert len(held(stm,0)) == len(premises)
+    assert len(held(stm,0)) == len(premises) + 1
 
 
 def test_chain_integration_reads_the_execution_workspace_in_an_unshared_model():

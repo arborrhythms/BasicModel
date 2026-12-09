@@ -49,3 +49,27 @@ def test_item125_exit_experiment_within_wordline_vs_collapse_ab(tmp_path, monkey
         assert len(res) == 1 and res[0]['value'] == 'reading_B'
     finally:
         collapse_model.End()
+
+
+def test_personality_eval_separates_prefix_ties_early_selection_and_late_evidence(tmp_path, monkeypatch):
+    from item125_personality_eval import compare
+
+    model = model_for(tmp_path, monkeypatch)
+    try:
+        prefix = [dict(state=float(i), value=v, support_true=.75, support_false=.75)
+                  for i, v in enumerate(("Alec helps Bea", "Bea helps Alec"))]
+        for winner in (0, 1):
+            continuation = [dict(row, support_false=1.) if i == winner else dict(row)
+                            for i, row in enumerate(prefix)]
+            report = compare(model, prefix, continuation)
+            assert report["decisive_winner"] == winner
+            assert len(report["prefix"]) == len(report["within"]) == 2
+            assert report["late_select"][0]["support_false"] == 1.
+            assert report["early_select"][0]["state"] == report["one_ordinate"][0]["state"] == 0.
+        compatible = [dict(row, support_true=.9, support_false=0.) for row in prefix]
+        report = compare(model, compatible, compatible)
+        assert report["decisive_winner"] is None
+        assert [row["support_true"] for row in report["within"]] == [.9, .9]
+        assert len(report["late_select"]) == 1
+    finally:
+        model.End()

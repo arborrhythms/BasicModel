@@ -11,6 +11,43 @@ from torch import nn
 from torch.nn import functional as F
 
 
+# At the BasicModel width this bounds a converted codebook tile to ~2 MiB.
+_PROJECTION_TILE_ELEMENTS = 1 << 20
+
+
+class _TiledCentroid(torch.autograd.Function):
+    """Read native codebook rows without saving a second, bf16 codebook."""
+
+    @staticmethod
+    def forward(ctx, evidence, weights):
+        ctx.save_for_backward(weights)
+        ctx.input_dtype = evidence.dtype
+        tile = max(1, _PROJECTION_TILE_ELEMENTS // weights.shape[1])
+        scaled = evidence.to(torch.bfloat16)
+        total = evidence.new_zeros((evidence.shape[0], weights.shape[1]), dtype=torch.float32)
+        for start in range(0, weights.shape[0], tile):
+            bank = weights[start:start + tile].to(torch.bfloat16)
+            total = total + (scaled[:, start:start + tile] @ bank).float()
+            del bank  # release before casting the next tile
+        return total.to(torch.bfloat16)
+
+    @staticmethod
+    def backward(ctx, grad):
+        weights, = ctx.saved_tensors
+        tile = max(1, _PROJECTION_TILE_ELEMENTS // weights.shape[1])
+        pieces = [grad @ rows.to(torch.bfloat16).T for rows in weights.split(tile)]
+        return torch.cat(pieces, dim=1).to(ctx.input_dtype), None
+
+
+def _centroid(evidence, weights):
+    device = evidence.device.type
+    bf16 = (torch.get_autocast_dtype(device) == torch.bfloat16
+            if torch.is_autocast_enabled(device) else evidence.dtype == torch.bfloat16)
+    if bf16 and weights.numel() > _PROJECTION_TILE_ELEMENTS:
+        return _TiledCentroid.apply(evidence, weights)
+    return torch.matmul(evidence, weights.to(evidence.dtype))
+
+
 class _CodebookNormalizedLinear(torch.autograd.Function):
     """Normalized codebook projection without pinning a large `W` snapshot in autograd."""
 
@@ -105,19 +142,23 @@ class RequestRead(nn.Module):
         if cb is None or getattr(cb, 'W', None) is None:
             raise RuntimeError('RequestRead geometry mode requires an active codebook')
         raw_W = cb.W[:self.rows].detach()
+        # Keep large banks native. The mixed-precision centroid casts only the
+        # active tile, and the request projection owns its own operand dtype.
+        bank_dtype = (raw_W.dtype if dtype == torch.bfloat16
+                      and raw_W.numel() > _PROJECTION_TILE_ELEMENTS else dtype)
         if torch.compiler.is_compiling():
-            W = raw_W.to(device=device, dtype=dtype) if (raw_W.device != device or raw_W.dtype != dtype) else raw_W
+            W = raw_W.to(device=device, dtype=bank_dtype)
             inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
             return W, inv_norm
         key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
         cached = self._inv_norm_cache
         if cached is not None and cached[0] == key:
             return cached[1], cached[2]
-        W = raw_W.to(device=device, dtype=dtype) if (raw_W.device != device or raw_W.dtype != dtype) else raw_W
+        W = raw_W.to(device=device, dtype=bank_dtype)
         inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
         # Snapshot small codebooks so in-place writes never bump the saved tensor version;
         # large codebooks avoid the ~500 MiB duplicate via _CodebookNormalizedLinear.
-        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W) else W
+        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W and bank_dtype == dtype) else W
         self._inv_norm_cache = (key, cached_W, inv_norm)
         return cached_W, inv_norm
 
@@ -129,7 +170,8 @@ class RequestRead(nn.Module):
             w_ver = getattr(W, '_version', None)
             if not torch.compiler.is_compiling() and not opened.requires_grad:
                 op_ver = getattr(opened, '_version', None)
-                okey = (id(opened), op_ver, W.data_ptr(), w_ver, W.device, W.dtype, B, V)
+                okey = (id(opened), op_ver, W.data_ptr(), w_ver, W.device, W.dtype, B, V, opened.dtype,
+                        torch.get_autocast_dtype(W.device.type) if torch.is_autocast_enabled(W.device.type) else None)
                 cached = getattr(self, '_opened_given_cache', None)
                 if cached is not None and cached[0] == okey:
                     opened_centroids, opened_masses = cached[2], cached[3]
@@ -137,14 +179,14 @@ class RequestRead(nn.Module):
                     w_op = opened[:, :V].permute(2, 0, 1)
                     m_op = w_op.sum(-1)
                     s_op = (w_op / m_op.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-                    c_op = torch.matmul(s_op.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+                    c_op = _centroid(s_op.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
                     opened_centroids = c_op.permute(1, 0, 2).flatten(1)
                     opened_masses = torch.log1p(m_op.clamp_min(0.).T)
                     self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
                 w_mem = memory[:, :V].permute(2, 0, 1)
                 m_mem = w_mem.sum(-1)
                 s_mem = (w_mem / m_mem.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-                c_mem = torch.matmul(s_mem.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+                c_mem = _centroid(s_mem.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
                 mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
                 mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
                 return torch.cat((opened_centroids, mem_centroids, opened_masses, mem_masses,
@@ -152,7 +194,7 @@ class RequestRead(nn.Module):
             w4 = torch.cat((opened[:, :V].permute(2, 0, 1), memory[:, :V].permute(2, 0, 1)), dim=0)
             mass = w4.sum(-1)
             scaled = (w4 / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-            centroids = torch.matmul(scaled.reshape(4 * B, V), W[:V]).reshape(4, B, self.concept_dim)
+            centroids = _centroid(scaled.reshape(4 * B, V), W[:V]).reshape(4, B, self.concept_dim)
             centroids = centroids.permute(1, 0, 2).flatten(1)
             masses = torch.log1p(mass.clamp_min(0.).T)
             return torch.cat((centroids, masses, found[:, None].to(opened)), dim=-1)
@@ -217,7 +259,7 @@ class RequestRead(nn.Module):
                 cb = self._codebook_ref()
                 logits = _CodebookNormalizedLinear.apply(q, cb, self.rows, inv_norm) + self.ask_bias
             else:
-                logits = F.linear(q, W) * inv_norm[None, :] + self.ask_bias
+                logits = F.linear(q, W.to(q.dtype)) * inv_norm[None, :] + self.ask_bias
             asked = torch.sigmoid(logits).transpose(0, 1)
         else:
             asked = torch.sigmoid(self.ask(h)).transpose(0, 1)

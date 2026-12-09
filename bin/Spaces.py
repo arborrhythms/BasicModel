@@ -13545,27 +13545,16 @@ class ConceptualSpace(Space):
         # computation has been modified by an inplace operation". Reassignment
         # leaves the captured tensor untouched (an in-graph push would be
         # functionalized and safe -- the hazard is only the eager-island write).
-        if cap > 1:
-            stm._buffer = torch.cat(
-                [idea.unsqueeze(1), buf[:, 0 : cap - 1, :]], dim=1)
-        else:
-            stm._buffer = idea.unsqueeze(1)
-        if cap > 1:
-            stm._orders = torch.cat(
-                [order_rows.unsqueeze(1), order_slab[:, :cap - 1]], dim=1)
-            stm._grammar_orders = torch.cat(
-                [grammar_rows.unsqueeze(1), grammar_slab[:, :cap - 1]], dim=1)
-            stm._concept_rows = torch.cat(
-                [concept_rows.unsqueeze(1), concept_slab[:, :cap - 1]],
-                dim=1)
-            stm._concept_activations = torch.cat(
-                [concept_activations.unsqueeze(1),
-                 activation_slab[:, :cap - 1]], dim=1)
-        else:
-            stm._orders = order_rows.unsqueeze(1)
-            stm._grammar_orders = grammar_rows.unsqueeze(1)
-            stm._concept_rows = concept_rows.unsqueeze(1)
-            stm._concept_activations = concept_activations.unsqueeze(1)
+        # The slabs hold one place for each node of the row's tree
+        # (``stm.nodes``); the rolling window is their first ``cap`` places.
+        # The places past it keep what they hold.
+        def rolled(row, slab):
+            return torch.cat([row.unsqueeze(1), slab[:, :cap - 1], slab[:, cap:]], dim=1)
+        stm._buffer = rolled(idea, buf)
+        stm._orders = rolled(order_rows, order_slab)
+        stm._grammar_orders = rolled(grammar_rows, grammar_slab)
+        stm._concept_rows = rolled(concept_rows, concept_slab)
+        stm._concept_activations = rolled(concept_activations, activation_slab)
         # depth_b -> min(depth_b + 1, cap): clamp reproduces the old
         # per-row ``new_depth[b] = d + 1`` (below cap) / ``d`` (at cap).
         stm._depth = torch.clamp(depth + 1, max=cap)
@@ -18696,11 +18685,15 @@ class ConceptualSpace(Space):
         """
         if stm is None or not torch.is_tensor(getattr(stm, "_buffer", None)):
             raise ValueError("prior-tick SS decode requires a live STM")
-        buffer = stm._buffer
-        if buffer.dim() != 3:
+        if stm._buffer.dim() != 3:
             raise ValueError(
                 "prior-tick SS decode requires STM payload [B,K,D]")
-        B, K = int(buffer.shape[0]), int(buffer.shape[1])
+        # The slabs hold one place for each node of the row's tree; the
+        # locations are the vine's entries, counted from its head.
+        from Memory import STMChunks
+        state = stm.state
+        vine = STMChunks.vine(state)
+        B, K = int(vine.shape[0]), int(vine.shape[1])
         n_locations = int(self.outputShape[0])
         if K != n_locations:
             raise RuntimeError(
@@ -18713,9 +18706,12 @@ class ConceptualSpace(Space):
                 "prior-tick SS active mask must contain one value per "
                 f"batch row ({B})")
 
+        on_vine, node = vine >= 0, vine.clamp_min(0)
         prior_rows, prior_activations = stm.ensure_reference_state()
         return self.decode_prior_stm_tensors(
-            buffer, stm._depth, prior_rows, prior_activations,
+            STMChunks.gather(state[STMChunks.BUFFER], node), state[STMChunks.DEPTH],
+            torch.where(on_vine, prior_rows.gather(1, node), -1),
+            prior_activations.gather(1, node) * on_vine,
             active_rows, staged_rows=staged_rows,
             staged_atoms=staged_atoms)
 

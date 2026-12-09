@@ -2203,9 +2203,9 @@ class Memory(MemoryStore, nn.Module):
             if transitions and row in transitions:
                 transitions.discard(row)
                 is_transition = True
-            handles = self.__dict__.get('_sentence_handles')
-            if handles is not None:
-                handles.discard(row)
+            # The presentation's handles keep the row: retention can leave an
+            # extra candidate (:meth:`sentence_handles`), as it does where
+            # the index is rebuilt.
             if not is_transition:
                 held = self._parts.get(right)
                 if held is not None and left in held:
@@ -5216,11 +5216,21 @@ class MediumTermMemory(Memory):
         self.objects = ObjectStore(
             streams=streams, capacity=self.capacity, width=concept_dim,
             timeline_capacity=timeline_capacity)
+        self._ledger_views()
+
+    def _ledger_views(self):
         self._entries_view = _TokenLedgerView(self)
         self._names_view = _NameLedgerView(self)
         self._pending_view = _PendingLedgerView(self)
         self._sightings_view = _SightingLedgerView(self)
         self._placement_view = _PlacementLedgerView(self)
+
+    def __deepcopy__(self, memo):
+        # A ledger is a view of its pool and copies as plain data; the
+        # copied pool reads its own ledgers.
+        result = super().__deepcopy__(memo)
+        result._ledger_views()
+        return result
 
     @property
     def entries(self):
@@ -6807,6 +6817,10 @@ class StagedIdeas(LTM0):
             durable.names_issued.add_(1)
             if hasattr(durable, '_record_names_issued'):
                 durable._record_names_issued(name + 1)
+            # STM also keeps its next name on the host; a name issued here
+            # is not that store's to issue again.
+            if durable.__dict__.get('_next_row_name') is not None:
+                durable._next_row_name = max(durable._next_row_name, name + 1)
         else:
             name = name_row(durable)
         self._write_name(row, name)

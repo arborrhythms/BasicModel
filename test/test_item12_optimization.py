@@ -1361,6 +1361,12 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()
     model.inputSpace.data.has_supervised_outputs = False
+    # Every word of both bricks is read. Omission draws nothing at Brick 1
+    # (its rates start at zero) and may hide words of Brick 2 once Brick 1 has
+    # been observed: the supplied reading has no unit to take at a hidden
+    # word, the sentence closes with no tree and nothing is admitted to
+    # discourse. ``omissionTarget`` 1 is the no-omission setting.
+    monkeypatch.setattr(model.omission, 'target', 1)
     read_in_source_order(model, monkeypatch)
     # The loop takes the grammar's rounds (item 1.4, step 4 iii): each is
     # supplied, one rule after each look and one at the close, so that the

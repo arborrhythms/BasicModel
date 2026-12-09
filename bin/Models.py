@@ -1615,7 +1615,8 @@ class BaseModel(Mereology, nn.Module):
         for key, value in self.__dict__.items():
             object.__setattr__(result, key, _copy.deepcopy(value, memo))
         seen_objs = set()
-        stack = [result]
+        keep_alive_key = id(memo)
+        stack = [result] + [v for k, v in memo.items() if k != keep_alive_key]
         while stack:
             cur = stack.pop()
             if id(cur) in seen_objs:

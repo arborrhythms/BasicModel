@@ -933,7 +933,19 @@ class InterpretLayer(GrammarLayer):
         word = int(word)
         return word, self.owner._concept_row_of(word), self.owner._concept_source_order(word)
 
-    def reverse(self, obj, *, word_atoms=None, presence=None, evidence=None):
+    def reverse(self, obj, *, word_atoms=None, presence=None, evidence=None, reference_rows=None):
+        if reference_rows is not None:
+            # Resolve a seated object against its actual definitions. A free
+            # reference with several names carries no witness choosing one.
+            owner = self.owner
+            words, objects = owner.definitions.word_objects(obj.device)
+            if not len(words):
+                return obj
+            object_rows = owner._concept_allocator.layer(0).concept_rows(objects[:-1])
+            hits = ((reference_rows[:, None, None] == object_rows) &
+                    (reference_rows[:, None, None] >= 0) & (objects[:-1] >= 0)).any(-1)
+            selected = torch.where(hits.sum(-1) == 1, words[hits.long().argmax(-1)], -1)
+            return self.lexical_atoms(reference_rows, obj, word_ids=selected)
         if torch.is_tensor(obj):
             if word_atoms is None or presence is None or evidence is None:
                 raise ValueError('interpret reverse requires the owned word bank')

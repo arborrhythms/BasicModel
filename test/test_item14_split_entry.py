@@ -299,8 +299,7 @@ def test_a_face_with_no_reverse_leaves_the_row_unchanged(tmp_path, monkeypatch):
 
 def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
     """A unary face with a reverse leaves one part, its module's reverse of
-    the entry's value; one with none (``non`` discards the evidence; the
-    reference faces ``interpret`` and ``symbolize`` have no ``.reverse()``)
+    the entry's value; one with none (``non`` discards the evidence)
     leaves the row unchanged."""
     from SentenceAttends import split_entry
     from test_item18_expect import lesson
@@ -317,7 +316,7 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
                 state = C.deposit(state, value, gate)[0]
             later = state[C.BUFFER][0, C.vine(state)[0, 1]].clone()
             split = split_entry(language, state, gate, torch.full((2,), rule))
-            if name in ('non',):
+            if name == 'non':
                 unchanged(state, split, 0)
                 unchanged(state, split, 1)
                 continue
@@ -326,6 +325,57 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
             assert torch.equal(values[1], later)
             expected = reversed_by(op, state[C.BUFFER][:, C.root(state)[0]])
             assert torch.allclose(values[0], expected[0]), name
+    finally:
+        model.End()
+
+
+def test_reference_faces_split_composed_root_into_one_leaf(tmp_path, monkeypatch):
+    from SentenceAttends import split_entry
+    from test_item18_expect import lesson
+    model = lesson(tmp_path, monkeypatch)
+    try:
+        language = model.languageSpace
+        state, _, _, _, _ = composed(model, 'surface')
+        gate = torch.tensor([True, False])
+        for name in ('symbolize', 'interpret'):
+            _, index = module(language, name)
+            split = split_entry(language, state, gate, torch.full((2,), index))
+            root = C.root(split)[0]
+            assert (split[C.CHILDREN][0, root] == -1).all()
+            torch.testing.assert_close(split[C.BUFFER][0, root], entries(state)[0])
+            unchanged(state, split, 1)
+    finally:
+        model.End()
+
+
+def test_interpret_split_recovers_the_unique_word_of_a_seated_object(tmp_path, monkeypatch):
+    from order_fixtures import force_order
+    from SentenceAttends import split_entry
+    from test_item17_places import nominate
+    from test_item18_expect import lesson
+    model = lesson(tmp_path, monkeypatch, 'attend enqueue symbolize interpret')
+    try:
+        nominate(model, ('a',))
+        owner = model._concept_owner()
+        word_id = owner.interpret.word_for_form('a')
+        assert word_id is not None
+        obj = owner.new_concept()
+        force_order(owner, obj, 2)
+        assert owner.interpret.define(word_id, obj)
+        store = owner._concept_allocator.layer(0)
+        word_row, object_row = store.concept_rows(torch.tensor([word_id, obj]))
+        form_width = owner.similarity_codebook.mereology.percept_event_width
+        expected = owner.similarity_codebook.lookup_rows(word_row)[..., :form_width].reshape(-1)
+        width = int(model.languageSpace._generate_policy_width)
+        parent = torch.rand(1, width)
+        assert not torch.allclose(parent[0, :form_width], expected)
+        gate = torch.tensor([True])
+        state, _ = C.deposit(C.empty(1, 8, width), parent, gate, row=object_row)
+        _, choice = module(model.languageSpace, 'interpret')
+        split = split_entry(model.languageSpace, state, gate, torch.tensor([choice]))
+        recovered, = entries(split)
+        torch.testing.assert_close(recovered[:form_width], expected)
+        torch.testing.assert_close(recovered[form_width:], parent[0, form_width:])
     finally:
         model.End()
 

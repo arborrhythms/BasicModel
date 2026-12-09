@@ -89,6 +89,55 @@ def run():
           'minimizers', int((replay_cost == replay_cost.min()).sum()))
 
 
+@torch.no_grad()
+def wording_probe():
+    """Voice is the only retained surface cue. Decode both participants from the event."""
+    from ExtendPrototype import RoleSubspaces, TransitiveVerbOp
+
+    names = ('Alec', 'Bea')
+    # Distinct two-lane intensions; the same lexicon is used for both roles.
+    lexicon = torch.tensor([[[.8, .2], [.2, .8]], [[.2, .8], [.8, .2]]])
+    helps = TransitiveVerbOp(2, RoleSubspaces(2))
+
+    def parse(text):
+        words = text.split()
+        if len(words) == 3 and words[1] == 'helps':
+            agent, patient, passive = words[0], words[2], False
+        elif len(words) == 5 and words[1:4] == ['is', 'helped', 'by']:
+            patient, agent, passive = words[0], words[4], True
+        else:
+            raise ValueError(text)
+        return helps.compose(lexicon[names.index(agent)], lexicon[names.index(patient)]), passive
+
+    def name_of(point):
+        distance = (lexicon - point).square().mean((1, 2))
+        return names[int(distance.argmin())]
+
+    def render(event, passive):
+        agent, patient = map(name_of, helps.generate(event))
+        return f'{patient} is helped by {agent}' if passive else f'{agent} helps {patient}'
+
+    inputs = ('Alec helps Bea', 'Bea is helped by Alec', 'Bea helps Alec')
+    events = [parse(text)[0] for text in inputs]
+    # Replay error is directional: swapping the participants changes the event.
+    reversal_error = (events[0] - events[2]).square().mean().item()
+    torch.testing.assert_close(events[0], events[1], rtol=0, atol=0)
+    assert reversal_error > 0
+    print('role reversal event MSE', reversal_error)
+    for retain_voice in (False, True):
+        exact = 0
+        for text in inputs:
+            event, passive = parse(text)
+            generated = render(event, retain_voice and passive)
+            replay, _ = parse(generated)
+            error = (replay - event).square().mean().item()
+            print(dict(input=text, retain_voice=retain_voice, generated=generated,
+                       event_replay_mse=error, exact=generated == text))
+            assert error == 0.
+            exact += generated == text
+        assert exact == (3 if retain_voice else 2)
+
+
 def learned_probe():
     """Read a held-out participant and a change from the prototype's learned descent."""
     from ExtendPrototype import (
@@ -136,8 +185,8 @@ if __name__ == '__main__':
     with MonkeyPatch.context() as monkeypatch:
         _keyed(monkeypatch)
         run()
+    wording_probe()
     torch.set_num_threads(1)
-    for seed in range(3):
-        torch.manual_seed(seed)
-        print('learned probe seed', seed, flush=True)
+    for trial in range(3):
+        print('learned probe trial', trial, flush=True)
         learned_probe()
