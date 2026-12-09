@@ -187,15 +187,27 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
         scan = ReadingMemory._memory_looks
 
         def capture(*args):
+            from dataclasses import replace
             # The captured loop reads each Sigma's compact layout, found on
             # the host before the loop as ``_refresh_compiled_host_stage``
             # does for a compiled forward (36fe9fcdde).
             store = model._concept_owner()._concept_allocator.layer(0)
             for sigma in store.orders:
                 sigma._compact_layout(args[2].device)
+            span_len = args[1].span[..., 1] - args[1].span[..., 0]
+            whole_span = span_len >= span_len.amax(-1, keepdim=True)
+            sub_bank = replace(args[1], activity=args[1].activity.masked_fill(whole_span, 0.0))
+
+            chooser = model._stm_reducer()
+            orig_choose = chooser.choose_look
+
+            def keep_looking(key, can, **kwargs):
+                return orig_choose(key, can, replay_action=torch.where(can, 0, 1), **kwargs)
+
             with monkeypatch.context() as patch:
                 patch.setattr(Models, '_reconstruction_while_loop', native_loop)
-                result = scan(*args)
+                patch.setattr(chooser, 'choose_look', keep_looking)
+                result = scan(args[0], sub_bank, *args[2:])
             # The credit is made on every read since c85a380887; its
             # gradient exists where the read keeps one.
             if args[-1] is not None and torch.is_grad_enabled():

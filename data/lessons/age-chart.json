@@ -10,7 +10,7 @@
   {"age": 2.25, "measure": "not", "cases": [{"text": "not true", "answer": "false"}, {"text": "not false", "answer": "true"}]},
   {"age": 2.5, "measure": "three-word lesson sentences", "corpus": "sentences"},
   {"age": 2.5, "measure": "reading_two", "opens": ["part", "whole"], "cases": ["red blue", "blue red", "green gold", "gold green"]},
-  {"age": 2.75, "measure": "This is Felix.", "opens": ["add", "intersection", "union", "next", "dequeue", "imagine", "think", "cognize", "conceptualize", "visualize", "parts", "wholes"], "cases": [{"text": "This is Felix.", "answer": "Felix", "prompt": "What is this?"}, {"text": "That is Ciao.", "answer": "Ciao", "prompt": "What is that?"}]},
+  {"age": 2.75, "measure": "This is Felix.", "opens": ["add", "intersection", "union", "next", "dequeue", "remember", "imagine", "think", "cognize", "conceptualize", "visualize", "parts", "wholes"], "cases": [{"text": "This is Felix.", "answer": "Felix", "prompt": "What is this?"}, {"text": "That is Ciao.", "answer": "Ciao", "prompt": "What is that?"}]},
   {"age": 2.75, "measure": "cat is on mat", "cases": [{"text": "cat is on mat", "answer": "cat", "prompt": "what is on mat ?"}, {"text": "dog is on rug", "answer": "dog", "prompt": "what is on rug ?"}]},
   {"age": 3.0, "measure": "the cat ran", "cases": [{"text": "the cat ran", "answer": "cat", "prompt": "what ran ?"}, {"text": "the dog ran", "answer": "dog", "prompt": "what ran ?"}]},
   {"age": 3.0, "measure": "four-word lesson sentences", "corpus": "four"},

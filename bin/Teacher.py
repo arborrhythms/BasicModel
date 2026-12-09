@@ -784,12 +784,7 @@ class Teacher:
                     if torch.is_tensor(lanes) and lanes.numel() > 0 and torch.is_tensor(ids):
                         pos = lanes[0, :, 0].clamp_min(0).tolist()
                         cid_list = ids[0].tolist()
-                        pairs = []
-                        for cid, val in zip(cid_list, pos):
-                            if int(cid) >= 0 and float(val) > 0.0:
-                                mapped = owner._concept_row_of(int(cid))
-                                if mapped is not None and int(mapped) >= 0:
-                                    pairs.append((int(mapped), float(val)))
+                        pairs = owner.symbol_lane_row_scores(cid_list, pos)
                         row, activation, runner_up, l1_mass = self._aggregate_row_scores(pairs)
                         if row >= 0:
                             source = "symbol_lanes"
@@ -822,13 +817,7 @@ class Teacher:
                 cids = owner.word_concepts(word)
             except Exception:
                 cids = ()
-            rows: list[int] = []
-            seen_rows: set[int] = set()
-            for cid in cids:
-                mapped = owner._concept_row_of(int(cid))
-                if mapped is not None and int(mapped) >= 0 and int(mapped) not in seen_rows:
-                    seen_rows.add(int(mapped))
-                    rows.append(int(mapped))
+            rows = owner.concept_rows_for_ids(cids)
             if rows:
                 k = len(rows)
                 row = rows[0]

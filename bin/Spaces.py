@@ -17484,6 +17484,28 @@ class ConceptualSpace(Space):
         concept's alone: a symbol has no row here and no dimensions."""
         return _concept_alloc_of(self).layer(0).row_of(('concept', int(concept_id)))
 
+    def concept_rows_for_ids(self, concept_ids):
+        """Return unique non-negative conceptual rows for ``concept_ids`` in order."""
+        rows = []
+        seen = set()
+        for cid in concept_ids:
+            mapped = self._concept_row_of(int(cid))
+            if mapped is not None and int(mapped) >= 0 and int(mapped) not in seen:
+                row = int(mapped)
+                seen.add(row)
+                rows.append(row)
+        return rows
+
+    def symbol_lane_row_scores(self, concept_ids, values):
+        """Pair positive symbol-lane activations with their mapped conceptual rows."""
+        pairs = []
+        for cid, val in zip(concept_ids, values):
+            if int(cid) >= 0 and float(val) > 0.0:
+                mapped = self._concept_row_of(int(cid))
+                if mapped is not None and int(mapped) >= 0:
+                    pairs.append((int(mapped), float(val)))
+        return pairs
+
     def _bias_col(self):
         """The EVERYTHING bias column of the store."""
         return int(_concept_alloc_of(self).layer(0).bias_column())

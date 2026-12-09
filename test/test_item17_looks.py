@@ -613,7 +613,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     import SentenceAttends
     import Spaces
     from test_item18_expect import read
-    from reading_fixtures import SourceOrder
+    from reading_fixtures import SourceOrder, take_no_rule
     from taught_cut import taught_cut
     # Repeated bind left no turn for the supplied unknown word.
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend enqueue symbolize interpret')
@@ -650,8 +650,10 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
             result = run(self, **kwargs)
             looks.append(int(result.looks[0]))
             return result
-        monkeypatch.setattr(SentenceAttends.Attends, 'run', observed)
-        read(model, 'alpha gamma')
+        with monkeypatch.context() as patch:
+            take_no_rule(model, patch)
+            patch.setattr(SentenceAttends.Attends, 'run', observed)
+            read(model, 'alpha gamma')
         assert looks and looks[0] >= 2
         assert calls[0] == 0
         monkeypatch.setattr(SentenceAttends, 'mapped_look', look)

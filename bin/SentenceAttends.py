@@ -22,6 +22,50 @@ from BasicPercepts import reading_scope
 from RequestRead import at_rows, spread_once
 
 
+def _stage_lexical_vocabulary(owner, batch, device, dtype):
+    """Stage known lexical rows, codes, weights, and meaning offset once per walk."""
+    if not (hasattr(owner, 'interpret') and hasattr(owner, 'similarity_codebook')):
+        empty_rows = torch.empty(0, dtype=torch.long, device=device)
+        return empty_rows, torch.empty((0, 0), dtype=dtype, device=device), None, None
+    rows = sorted({
+        int(row)
+        for row in owner.concept_rows_for_ids(owner.interpret.lexical_identities())
+        if owner.word_surface_for_row(row)
+    })
+    width = getattr(getattr(owner.similarity_codebook, 'mereology', None), 'percept_event_width', None)
+    if not rows:
+        d_model = int(getattr(owner, 'concept_dim', 0) or getattr(owner.similarity_codebook, 'dim', 0) or 0)
+        return (
+            torch.empty(0, dtype=torch.long, device=device),
+            torch.empty((0, d_model), dtype=dtype, device=device),
+            None,
+            width,
+        )
+    ids = torch.tensor(rows, dtype=torch.long, device=device)
+    codes = owner.similarity_codebook.lookup_rows(ids[None], streams=True).detach()
+    codes = owner.interpret.lexical_atoms(ids[None], codes)[0].to(device=device, dtype=dtype).detach()
+    heat = owner.relevance_weights(batch=batch) if hasattr(owner, 'relevance_weights') else None
+    weights = None if heat is None else heat.gather(1, ids[None].expand(batch, -1)).to(device=device, dtype=dtype).detach()
+    return ids, codes, weights, width
+
+
+def _readback_scores_bank(flat_values, codes, *, meaning_start=None):
+    """Batched scale-free readback scores ``[N, L]`` matching :func:`SentenceUnderstanding.readback_scores`."""
+    if meaning_start is not None:
+        return F.cosine_similarity(
+            flat_values[:, None, :meaning_start],
+            codes[None, :, :meaning_start].to(flat_values),
+            dim=-1,
+        ).abs()
+    codes_f = codes.to(flat_values)
+    square = codes_f.square().sum(-1)
+    nonzero = square > 0
+    denom = torch.where(nonzero, square, torch.ones_like(square))
+    activation = (flat_values[:, None] * codes_f[None]).sum(-1) / denom[None]
+    cosine = F.cosine_similarity(flat_values[:, None], codes_f[None], dim=-1)
+    return torch.where(nonzero[None], activation * cosine, 0.)
+
+
 def _buffer_concepts(owner, buffer, rows, current, *, include_delay):
     """Read the held basic percepts through Sigma without publishing another look."""
     count = len(owner.basic_percepts.index)
@@ -822,12 +866,17 @@ class Attends:
         them. A node with children is spoken by its leaves and never painted
         itself (Alec, 2026-12-08: "Raw values are allowed at intermediate
         notes, but not at leaf nodes, because we share the langauge
-        corpus"). A captured loop speaks the kept percepts alone: the word
-        lookup reads the vocabulary eagerly. Returns what is painted."""
+        corpus"). Uses the vocabulary staged in :meth:`begin` so both eager
+        and compiled ``while_loop`` captures speak value-only leaves."""
         emitted = self._generate(STMChunks.act(stm, acting))
-        if not torch.compiler.is_compiling():
+        s = self._walk_state
+        lex_rows = None if s is None else getattr(s, 'lex_rows', None)
+        can_say = (lex_rows is None and not torch.compiler.is_compiling()) or (
+            lex_rows is not None and lex_rows.numel() > 0
+        )
+        if can_say:
             unspoken = STMChunks.unspoken(stm, acting)
-            if bool(unspoken[2].any()):
+            if torch.compiler.is_compiling() or bool(unspoken[2].any()):
                 alone = unspoken[2]
                 emitted = tuple(torch.where(alone.reshape(*alone.shape, *([1] * (old.ndim - 2))), new.to(old), old)
                                 for old, new in zip(emitted, self._say(unspoken)))
@@ -837,36 +886,49 @@ class Attends:
         """Leaves that hold a value alone (:meth:`Memory.STMChunks.unspoken`:
         values ``[B, K, D]``, ``.where`` bands, present ``[B, K]``) said as
         words of the shared language: each value is read as the known word
-        nearest it, by the generate walk's lexical retrieval
-        (:func:`Generative.lexical_candidates`: the readback score of every
-        word that has a surface, primed by relevance), and that word's
+        nearest it from the staged lexical vocabulary (matching
+        :func:`Generative.lexical_candidates` readback scores), and that word's
         concept alone is taken down the way back (:func:`Salience.reverse`)
         to the basic percepts, the strongest of them, as :meth:`_generate`
         takes a leaf's concepts. The word is a hard choice; its presence is
         one with the straight-through gradient of its readback score, so the
         value is taught by what was said. Returns readings as
         :meth:`_generate` gives them, ``[B, K, A]`` each."""
-        from Generative import lexical_candidates
         from Salience import reverse
-        from SentenceUnderstanding import readback_scores
         owner = self._walk_state.owner
+        s = self._walk_state
         values, where, present = unspoken
-        B, K, _ = values.shape
+        B, K, D = values.shape
         V = int(owner.nVectors)
-        concepts = values.new_zeros(V + 1, B, K, 2)
-        for k in range(K):
-            if not bool(present[:, k].any()):
-                continue
-            bank, _ = lexical_candidates(owner, values[:, k].detach(), limit=1)
-            row = torch.where(present[:, k] & (bank.rows[:, 0] >= 0), bank.rows[:, 0], V)
-            score = readback_scores(values[:, k], bank.codes[:, :1], torch.ones_like(bank.weights[:, :1]),
-                                    meaning_start=bank.meaning_start)[:, 0]
-            presence = 1 + score - score.detach()
-            column = concepts.new_zeros(V + 1, B, 2)
-            column = column.scatter(0, row[None, :, None].expand(1, B, 2),
-                                    torch.stack((presence, torch.zeros_like(presence)), -1)[None])
-            concepts = concepts.index_copy(2, torch.tensor([k], device=values.device), column[:, :, None])
+        lex_rows = getattr(s, 'lex_rows', None)
+        if lex_rows is None:
+            lex_rows, lex_codes, lex_weights, meaning_start = _stage_lexical_vocabulary(
+                owner, B, values.device, values.dtype)
+        else:
+            lex_codes = s.lex_codes
+            lex_weights = s.lex_weights
+            meaning_start = s.lex_meaning_start
         rows = range(len(owner.basic_percepts.index))
+        concepts = values.new_zeros(V + 1, B * K, 2)
+        if lex_rows.numel() > 0:
+            raw_scores = _readback_scores_bank(
+                values.reshape(B * K, D), lex_codes, meaning_start=meaning_start
+            ).reshape(B, K, -1)
+            rank_scores = raw_scores.detach()
+            if lex_weights is not None:
+                rank_scores = rank_scores * lex_weights[:, None, :].to(rank_scores)
+            best_idx = rank_scores.argmax(dim=-1)
+            best_row = lex_rows.index_select(0, best_idx.reshape(-1)).reshape(B, K)
+            best_score = raw_scores.gather(-1, best_idx[..., None])[..., 0]
+            row = torch.where(present & (best_row >= 0), best_row, V)
+            presence = 1 + best_score - best_score.detach()
+            flat_presence = torch.stack(
+                (presence.reshape(-1), torch.zeros(B * K, device=values.device, dtype=presence.dtype)), -1
+            )
+            concepts = concepts.scatter(
+                0, row.reshape(1, B * K, 1).expand(1, B * K, 2), flat_presence[None].to(concepts)
+            )
+        concepts = concepts.reshape(V + 1, B, K, 2)
         lit = reverse(owner, concepts[:V], rows, charted=True)                       # [R, B, K]
         said, strength = strongest(rows, lit.reshape(len(rows), B * K))
         A = said.shape[-1]
@@ -1639,6 +1701,17 @@ class Attends:
             lang is not None and hasattr(lang, 'enabled_tree_operators')
             and 'remember' in lang.enabled_tree_operators()
         )
+        has_act = (
+            lang is not None and (
+                getattr(lang, 'motor_output_enabled', lambda: False)()
+                or (hasattr(lang, 'enabled_tree_operators') and 'act' in lang.enabled_tree_operators())
+            )
+        )
+        lex_rows, lex_codes, lex_weights, lex_meaning_start = (
+            _stage_lexical_vocabulary(owner, B, own.device, own.dtype)
+            if has_act
+            else (torch.empty(0, dtype=torch.long, device=own.device), None, None, None)
+        )
         state_table = MTMRememberedBuffer.state_table(max_states, device=own.device, dtype=own.dtype)
         mtm_store = getattr(owner, 'mtm', None)
         mtm_objs = getattr(mtm_store, 'objects', None)
@@ -1659,6 +1732,10 @@ class Attends:
             attention_proj_active=attention_proj_active,
             max_states=max_states,
             has_remember=has_remember,
+            lex_rows=lex_rows,
+            lex_codes=lex_codes,
+            lex_weights=lex_weights,
+            lex_meaning_start=lex_meaning_start,
             state_table=state_table,
             mtm_objects=mtm_objects,
             present_any=present_any,

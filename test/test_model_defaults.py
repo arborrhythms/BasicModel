@@ -10,7 +10,7 @@ SPACES = ('InputSpace', 'PartSpace', 'ModalSpace', 'ConceptualSpace',
 
 # A read of these refuses a retired key; a default would refuse every model.
 RETIRED = {'architecture.prediction', 'architecture.sparseReplace',
-           'architecture.whatThinkingPrimitives', 'SymbolSpace.language.useGrammar',
+           'architecture.whatThinkingPrimitives',
            'architecture.training.answerLossWeight', 'architecture.training.predictNextLossWeight',
            'conceptIds', 'lexer', 'chunking'}
 # Absent, these are made from another key or from the codebook as built.

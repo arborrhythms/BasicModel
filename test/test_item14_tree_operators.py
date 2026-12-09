@@ -753,3 +753,30 @@ def test_a_value_leaf_between_two_word_leaves_is_spoken_in_the_trees_order(tmp_p
         assert int(painted[3][0]) == 3
     finally:
         model.End()
+
+
+def test_staged_act_speaks_value_leaves_without_lexical_candidates(tmp_path, monkeypatch):
+    """Staged vocabulary allows ``_act`` to speak value-only leaves without
+    calling ``Generative.lexical_candidates`` and under compile simulation."""
+    import Generative
+    model, looks, _tree = acting(tmp_path, monkeypatch)
+    try:
+        gate = torch.tensor([True])
+        rows, codes = vocabulary(looks)
+        assert looks._walk_state.lex_rows.numel() == len(rows)
+
+        def fail_lexical(*args, **kwargs):
+            raise AssertionError("Generative.lexical_candidates should not be called with staged vocab")
+
+        monkeypatch.setattr(Generative, 'lexical_candidates', fail_lexical)
+        value = codes[1] + 0.02 * torch.rand_like(codes[1])
+        entry = valued(value)
+        painted = looks._act(entry, gate, unpainted(entry))
+        assert filled(painted) == [said(looks, rows[1])]
+        assert int(painted[3][0]) == 1
+
+        monkeypatch.setattr(torch.compiler, 'is_compiling', lambda: True)
+        painted_compiled = looks._act(entry, gate, unpainted(entry))
+        assert filled(painted_compiled) == filled(painted)
+    finally:
+        model.End()

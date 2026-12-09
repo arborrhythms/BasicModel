@@ -19,9 +19,10 @@ def recorded(model, monkeypatch):
     reads, arrivals, choices, opened = [], [], [], []
     units, run, choose, attend = RequestRead.units, Attends.run, Attends._choose_round, SentenceAttends.attend
 
-    def chosen(self, state, rounds, inputs, held_stack, *slots):
-        result = choose(self, state, rounds, inputs, held_stack, *slots)
-        choices.append(dict(reads=len(reads), arrivals=len(arrivals), rows=result[3].detach().clone(),
+    def chosen(self, state, rounds, inputs, held_stack, *slots, **kwargs):
+        read_idx = len(reads)
+        result = choose(self, state, rounds, inputs, held_stack, *slots, **kwargs)
+        choices.append(dict(reads=read_idx, arrivals=len(arrivals), rows=result[3].detach().clone(),
                             rule=result[4].detach().clone(), push=result[5].detach().clone(),
                             stack=None if held_stack is None else tuple(v.detach().clone() for v in held_stack)))
         return result
@@ -117,8 +118,12 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             looks = [c for c in choices if bool(c['rows'].any())]
             executed = [c for c in choices if bool((c['rows'] | c['push'] | (c['rule'] >= 0)).any())]
             assert len(looks) >= 2
-            assert [c['reads'] for c in looks] == list(range(len(reads)))
-            assert len(reads) == len(looks)
+            if getattr(model, 'attention_network', None) is not None:
+                assert [c['reads'] for c in choices] == list(range(len(reads)))
+                assert len(reads) == len(choices)
+            else:
+                assert [c['reads'] for c in looks] == list(range(len(reads)))
+                assert len(reads) == len(looks)
             assert len(choices) == len(executed) + 1
             assert all(entry['stack'] is not None for entry in reads)
             # The stack read at each look is the last one an arrival or a

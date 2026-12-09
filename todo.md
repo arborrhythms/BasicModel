@@ -176,13 +176,17 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   compiled_word_chunk's two, one of item14_text_and_intensity's.
 
 - **Open acceptance gates (2026-12-09):**
+  - Open learning/convergence gates remaining outside structural Item 1.4/1.35 verification:
+    - `test/test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other` (unconditioned `act` choice before conditioning).
+    - Grammar-free echo convergence (`test/test_item17_echo.py`, tracked above).
+    - `test/test_item17_looks.py::test_32b` (`xfail(strict=False)`, pre-consolidation `OrderZero` floor).
   - On `origin/codex/sequence-and-imagine-tests` (`24e9a8bb63`):
     `test_ordinary_chooser_answers_held_out_parthood_through_act` (three `imagine` arms) and
     the untaught-model variant of `test_exchange_order_one_after_b_swaps_the_exit_from_a` remain
     blocked on ordinary-chooser `act` selection and Order-1 sequence training, so `main` keeps
     Phase 3's distributed Order-1 `sequence_exchange` test while keeping `24e9a8bb63` tracked here.
   - Pre-existing unseeded Phase 1b flake in `test/test_verb_learning.py::test_complete_grammar_householder_temporal_verb_learns_without_solve` (`reflections=4`, `Adam(lr=0.03)` landed at `0.000176` / `0.000755` vs `< 1e-4`).
-  - Full `make test` suite reconciliation remains after the post-Phase-5 + 1.4/1.3/1.25 completion pass (recent targeted sweeps: `159 passed, 4 skipped` + `5/5` selected in `test_verb_learning.py` on `ArborStudio.local`, `test_doc_links.py` `101/101` local, `test_item14_*` `72 passed, 3 skipped`).
+  - Full `make test` suite reconciliation remains after the Item 1.4 & 1.35 completion pass (`ArborStudio.local` targeted sweeps: `124 passed` across all 19 `test_item135_*.py`, `38 passed` on `test_model_defaults.py` + `test_item14_tree_operators.py`, `316 passed, 1 xfailed` across the 30-file Item 1.4 + looks + core/contract sweep excluding `test_b_alternation_makes_the_word_and_the_intensity_read_each_other`).
 
 - **Legacy single-loop & output answer-path status (closed 2026-12-09 for motor output; generate-rule reverse menu open behind flag):**
   - Retired the `act.thought` (`emitted_meanings`) fallback bypass in `Models.reverseOutput` (`bin/Models.py`) and replaced `FieldReverse.answer_pyramid_cost` in `Models._output_target_cost` with `SentenceField.answer_charge` (removing `answer_pyramid_cost` from `bin/FieldReverse.py`), so all sentence runs emit through `MotorField` + `Output.single_output`. (`bin/Generative.py` utility helpers such as `walk_bank` and `LiveConstituents` stay for existing callers.)
@@ -1077,12 +1081,17 @@ Standing rules:
   Restore this contract incrementally as code is touched and test new storage against it
   ([Componentization](doc/Componentization.md#data-ownership-and-preallocated-tensor-contract)).
 
-- **1.4. Verbs in the field of concepts** ([the item 1.4
+- **1.4. Verbs in the field of concepts — Complete (2026-12-09)** ([the item 1.4
    plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md); §9 to §9.9 hold Alec's decisions of
-   2026-11-27 in his words, §15 the meta-concept, §16 the defects fixed). On `main` since
-   2026-11-27 (`bd766c1596`), merged with item 1.5 and its compiler work (`4664cd0563`).
-   Submitted complete on 2026-12-02 (Alec: "please complete and submit 1.4"); what is left of
-   it is item 1.35's.
+   2026-11-27 in his words, §15 the meta-concept, §16 the defects fixed). Merged into `main`
+   (`bd766c1596`, `4664cd0563`, single-loop cutover `5c31d8ea2b`/`ab7adc88c9`) and finished in the
+   2026-12-09 completion pass: staged lexical vocabulary once per compose walk for compiled `while_loop`
+   `act` (`_stage_lexical_vocabulary`, vectorized `_say` + `_readback_scores_bank` in
+   [SentenceAttends.py](bin/SentenceAttends.py)), removed the deprecated `<useGrammar>` fallback
+   ([Language.py](bin/Language.py), [test_model_defaults.py](test/test_model_defaults.py)), set
+   `<requestReadStart>-5</requestReadStart>` ([model.xml](data/model.xml)), and repaired the Item 1.4
+   + looks suites ([Testing](doc/Testing.md); open `act`-learning gate `test_item14_meta_concept.py::test_b`
+   tracked under Open issues).
    - **In progress, 2026-12-08: one loop of reading, thinking and writing** (Claude, with Opus
      implementers; [plan](doc/plans/2026-12-08-single-loop-read-think-write.md); Alec's
      rulings are quoted under Open issues, "`act`, `think`, `dequeue` rebuilt as ruled").
@@ -1347,7 +1356,7 @@ Standing rules:
    before it is combined. The design and Alec's words are in the
    [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
    terms are in the [Glossary](doc/Glossary.md).
-   **Complete (2026-12-08).** All item 1.35 admission-by-consolidation, sparse positive SVD, competitive candidate, forgetting, text/intensity, and parthood-loop components are built and verified across all 19 `test/test_item135_*.py` suites (with the grammar-free echo convergence tracked separately under Open issues and the luminosity hook in `doc/FutureWork.md`).
+   **Complete (2026-12-09).** All item 1.35 admission-by-consolidation, sparse positive SVD, competitive candidate, forgetting, text/intensity, and parthood-loop components are built and verified across all 19 `test/test_item135_*.py` suites (**`124 passed, 0 failed`** on `ArborStudio.local`, after adding `"remember"` to `age-chart.json`, moving `concept_rows_for_ids` / `symbol_lane_row_scores` onto `ConceptualSpace` in `bin/Spaces.py` so `bin/Teacher.py` has zero `_concept_row_of(` calls, and fixing `test_item135_look_history.py`; grammar-free echo convergence tracked separately under Open issues and the luminosity hook in `doc/FutureWork.md`).
    - *1. Members admitted by consolidation* (Alec, 2026-12-07; the spec is
      [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07),
      the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md)). Built:
@@ -2185,6 +2194,8 @@ Standing rules:
 
 ### Done
 
-Items 1.6 and above are done and integrated (Alec, 2026-11-26). Their entries, and the full text of
+- **Item 1.4 (`Verbs in the field of concepts`)** (2026-12-09): Single-loop `attend`/`enqueue`/`remember`/tree/motor `act` pipeline with compiled staged lexical vocabulary ([SentenceAttends.py](bin/SentenceAttends.py)), `<useGrammar>` removal ([Language.py](bin/Language.py)), `<requestReadStart>-5</requestReadStart>` ([model.xml](data/model.xml)), MTM+STM [Attention](doc/Attention.md), [ModelLoop](doc/ModelLoop.md), [OperatorCatalogue](doc/OperatorCatalogue.md), and [Testing](doc/Testing.md) (`316 passed, 1 xfailed` across 30 Item 1.4/looks/contract files + `38 passed` on `test_model_defaults.py` + `test_item14_tree_operators.py`, `B=8` `fp32` MPS Inductor `0` breaks / `0` OOM).
+- **Item 1.35 (`Admission by consolidation, Sigma4/Pi4 & 1.4a/1.4b`)** (2026-12-09): All 19 `test/test_item135_*.py` suites (**`124 passed, 0 failed`** on `ArborStudio.local`), including age `2.75` `remember` in [age-chart.json](data/lessons/age-chart.json), standing-order `Spaces.concept_rows_for_ids` / `symbol_lane_row_scores` cleanup in [Spaces.py](bin/Spaces.py) + [Teacher.py](bin/Teacher.py), and multi-fixation [test_item135_look_history.py](test/test_item135_look_history.py) ([Testing](doc/Testing.md)).
+- Items 1.6 and above are done and integrated (Alec, 2026-11-26). Their entries, and the full text of
 what this file held before it was trimmed, are in
 [DevelopmentHistory](doc/DevelopmentHistory.md#work-recorded-in-todomd-until-2026-11-26).

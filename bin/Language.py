@@ -2160,28 +2160,6 @@ class Grammar:
         self.ws_absolute_starts = frozenset(
             s for s, n in names.items() if n == 'absolute_truth')
 
-        # Defensive: warn loudly if a deprecated <useGrammar> tag still
-        # sits in the XML (the knob was retired 2026-05-13 but configs
-        # that survived from before that may still carry it).
-        try:
-            legacy_use = TheXMLConfig.get("SymbolSpace.language.useGrammar")
-            if legacy_use is not None:
-                warnings.warn(
-                    "<useGrammar> is deprecated; use "
-                    "<grammar>NAME.grammar</grammar> instead. Falling "
-                    "back to default.grammar.",
-                    DeprecationWarning, stacklevel=2)
-                self.load_from_grammar_file("default.grammar")
-                try:
-                    interp = TheXMLConfig.get(
-                        "SymbolSpace.language.interpretation")
-                    self.interpretation = float(interp)
-                except (KeyError, AttributeError, TypeError, ValueError):
-                    pass
-                return
-        except (KeyError, AttributeError):
-            pass
-
         candidate = None
         try:
             candidate = TheXMLConfig.get("SymbolSpace.language.grammar")
