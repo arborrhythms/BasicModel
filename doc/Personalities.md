@@ -1,12 +1,13 @@
 # Personalities
 
-*Four settings of one architecture, selected by name: Basic, Animus, Erasmus and Basho. Select a named model file from `data/`. The final transfer assessment
+*Basic, Animus, Erasmus and Basho have named model files in `data/`.
+Item 1.25 specifies three additional personas: Heraclitus, Cloud and Shankar. The final transfer assessment
 uses the same held-out questions for each model. The comparisons are part of item 1.3 of
 [todo](../todo.md). The ethical reading is in
 [Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30), and
 the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation-alec-2026-11-30).*
 
-## The four, and how each is made
+## Personalities and their construction
 
 **Which mind each has (Alec, 2026-12-01).** "I would like to have [Basic] use
 the mind with Not. Erasmus would use the mind without not, permitting him to
@@ -88,6 +89,18 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   "also speaks in abstract relative truths" (Alec, 2026-11-30;
   [Philosophy](Philosophy.md#why-haiku-is-scene-description-alec-2026-11-30)). **Buson** is the name kept for the
   same model with more than one modality, "if we ever make one".
+  Under item 1.25, Basho calls `lower()` on a generated high-order sentence until it
+  reaches order zero. Its speech describes the present scene in concrete terms. Given
+  the corresponding percepts, “The tree was green” becomes “The fir tree in the yard is green.”
+- **Heraclitus** retains an intact parse and working STM throughout each sentence. The
+  break in STM continuity across sentences leaves Heraclitus without a continuing self.
+- **Cloud** runs multiple explore rounds even at inference. Each occupies a separate
+  `.state` wordline, allowing Cloud to entertain several accurate stories about one
+  event. The other personas default to one understanding of a single state of affairs.
+- **Shankar**, named for the Advaita scholar, takes the Golden Rule perspective by
+  exchanging the subject and object of an action. On perceiving “Alec helps Bea,”
+  Shankar can consider “Bea helps Alec.” The first describes the observation; the
+  second lets Shankar consider the same action from the other participant's position.
 
 **The first comparison: the math corpus (Alec, 2026-11-30).** "creat and
 test the models in conjunction with the math corpus, on the basis of what you
