@@ -131,6 +131,8 @@ def test_ltm1_is_operator_free_and_infers_relation_kinds():
             return {7: 0, 8: 1}.get(int(cid))
         def _row_order(self, row):
             return {0: 0, 1: 2}.get(int(row), 0)
+        def symbol_order(self, cid):
+            return {7: 0, 8: 2}.get(int(cid))
 
     import weakref
     fake_owner = FakeOwner()
