@@ -68,7 +68,10 @@ def combine(operands, operation):
     return ConceptSet(ids, reduce(values, operation=operation, dim=1))
 
 
-DERIVED_RELATIONS = ('overlap', 'underlap', 'complement', 'connected', 'internaIdentity')
+DERIVED_RELATIONS = (
+    'overlap', 'underlap', 'complement', 'connected',
+    'internaIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity',
+)
 MEREOLOGICAL = frozenset(('part', 'whole', *DERIVED_RELATIONS))
 
 
@@ -146,6 +149,58 @@ def boundary_witnesses(owner, left, right):
     return ConceptSet(ids, torch.stack(lanes, -1))
 
 
+def _profile_identity(owner, lhs, rhs, candidate, reference, *, upward=False):
+    """Compare projected part (``upward=False``) or containing whole profiles."""
+    native = owner._concept_allocator.layer(0).concept_rows(lhs.ids)
+    threshold = owner._order_caps()[0]
+    higher = native >= threshold
+    def constituents(projected, operand):
+        self_seat = operand.aligned(projected.ids).ne(0).any(-1)
+        if not upward:
+            self_seat = higher & self_seat
+        return projected.values.masked_fill(self_seat[:, None], 0.)
+    left = constituents(lhs, candidate)
+    right = constituents(rhs, reference)
+    # A differing represented witness is a counterexample; unread profiles withhold.
+    opposition = (left - right).abs().amax().clamp(0., 1.) if len(left) else lhs.values.new_zeros(())
+    known = left.ne(0).any() & right.ne(0).any()
+    poles = torch.stack((1. - opposition, opposition)) * known
+    ids = torch.cat((candidate.ids, reference.ids)).unique(sorted=True)
+    strength = torch.maximum(candidate.aligned(ids), reference.aligned(ids)).amax(-1, keepdim=True)
+    return ConceptSet(ids, strength * poles)
+
+
+def _referent_profile(owner, start_set, rows, max_depth=8):
+    """Resolve an identity set's referent through symbolic/LTM links (Eq. 3.14)."""
+    current = start_set
+    visited = set()
+    for _ in range(max_depth):
+        ids_list = [int(cid) for cid in current.ids[current.values.ne(0).any(-1)].tolist()]
+        if not ids_list or tuple(ids_list) in visited:
+            break
+        visited.add(tuple(ids_list))
+        next_ids = []
+        changed = False
+        for cid in ids_list:
+            pair = owner.symbol_identity(cid) if hasattr(owner, 'symbol_identity') else None
+            if pair is not None:
+                target = pair[0] if isinstance(pair[0], int) else (pair[1] if isinstance(pair[1], int) else cid)
+                if target != cid:
+                    changed = True
+                next_ids.append(target)
+                continue
+            next_ids.append(cid)
+        if not changed:
+            break
+        resolved = current.ids.new_tensor(next_ids)
+        unique_ids, inverse = resolved.unique(sorted=True, return_inverse=True)
+        active_vals = current.aligned(current.ids.new_tensor(ids_list))
+        vals = current.values.new_zeros(len(unique_ids), 2).scatter_reduce(
+            0, inverse[:, None].expand_as(active_vals), active_vals, 'amax', include_self=False)
+        current = ConceptSet(unique_ids, vals)
+    return project_reference(owner, current, rows, downward=True)
+
+
 def restrict(owner, candidate, reference, operation):
     if owner is None or candidate.missing or reference.missing:
         return ConceptSet(candidate.ids, torch.zeros_like(candidate.values), True)
@@ -153,30 +208,29 @@ def restrict(owner, candidate, reference, operation):
     rows = inventory(owner)
     if not rows:
         return candidate.withheld()
-    downward = operation not in ('whole', 'underlap')
+    downward = operation not in ('whole', 'underlap', 'externalIdentity')
     rhs = project_reference(owner, reference, rows, downward=downward)
     if operation in ('part', 'whole'):
         values = torch.stack((candidate.values, rhs.aligned(candidate.ids)), 1)
         return ConceptSet(candidate.ids, reduce(values, operation='intersection', dim=1))
     lhs = project_reference(owner, candidate, rows, downward=downward)
     if operation == 'internaIdentity':
-        # A downward projection also contains its starting whole. Compare
-        # constituent seats, retaining the atom itself at the basic level.
-        native = owner._concept_allocator.layer(0).concept_rows(lhs.ids)
-        higher = native >= owner._order_caps()[0]
-        def constituents(projected, operand):
-            root = higher & operand.aligned(projected.ids).ne(0).any(-1)
-            return projected.values.masked_fill(root[:, None], 0.)
-        left = constituents(lhs, candidate)
-        right = constituents(rhs, reference)
-        # A differing represented part is a counterexample. Two unread
-        # profiles supply no evidence about identity in either direction.
-        opposition = (left - right).abs().amax().clamp(0., 1.)
-        known = left.ne(0).any() & right.ne(0).any()
-        poles = torch.stack((1. - opposition, opposition)) * known
-        ids = torch.cat((candidate.ids, reference.ids)).unique(sorted=True)
-        strength = torch.maximum(candidate.aligned(ids), reference.aligned(ids)).amax(-1, keepdim=True)
-        return ConceptSet(ids, strength * poles)
+        return _profile_identity(owner, lhs, rhs, candidate, reference, upward=False)
+    if operation == 'externalIdentity':
+        return _profile_identity(owner, lhs, rhs, candidate, reference, upward=True)
+    if operation == 'isomorphicIdentity':
+        internal = _profile_identity(owner, lhs, rhs, candidate, reference, upward=False)
+        lhs_up = project_reference(owner, candidate, rows, downward=False)
+        rhs_up = project_reference(owner, reference, rows, downward=False)
+        external = _profile_identity(owner, lhs_up, rhs_up, candidate, reference, upward=True)
+        ids = internal.ids
+        joined = reduce(torch.stack((internal.values, external.aligned(ids)), 1),
+                        operation='intersection', dim=1)
+        return ConceptSet(ids, joined)
+    if operation == 'referentialIdentity':
+        ref_lhs = _referent_profile(owner, candidate, rows)
+        ref_rhs = _referent_profile(owner, reference, rows)
+        return _profile_identity(owner, ref_lhs, ref_rhs, candidate, reference, upward=False)
     if operation == 'complement':
         # A relative difference is read on the basic constituents. Keeping
         # the enclosing whole itself would reintroduce every removed part.

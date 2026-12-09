@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from Attention import LookHistory
 
 import torch
-from architecture import WHERE_WIRES
+from architecture import STATE_WIRES, WHERE_WIRES
 from torch import nn
 
 OCCURRENCE, SYMBOL, RELATION, IDENTITY = 1, 2, 3, 4
@@ -77,6 +77,7 @@ class STMFlatView(NamedTuple):
     op: torch.Tensor
     vine: torch.Tensor
     depth: torch.Tensor
+    state: torch.Tensor = None
 
 
 class STMChunks:
@@ -122,6 +123,8 @@ class STMChunks:
     # The operator that made a rule's node: its concept (``-1`` for a leaf).
     # The operator is a node of the tree; no trace beside the tree names it.
     OPERATOR = 20
+    # Wordline state quadrature coordinate (``[B, C, 2]``).
+    STATE = 21
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
@@ -129,13 +132,14 @@ class STMChunks:
               'chunk_stack', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_named', 'chunk_vine',
-              'chunk_operator')
+              'chunk_operator', 'chunk_state')
     # Partition of batched STM fields into M0 (idea content/metadata) and
     # M1 (tree topology, vine stack, and relational structure).
     M0_FIELDS = ('buffer', 'orders', 'grammar_orders', 'concept_rows',
                  'concept_activations', 'chunk_identity', 'chunk_timeline',
                  'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
-                 'chunk_percept_activity', 'chunk_named', 'chunk_operator')
+                 'chunk_percept_activity', 'chunk_named', 'chunk_operator',
+                 'chunk_state')
     M1_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'chunk_stack',
                  'chunk_read', 'chunk_vine', 'depth')
     # Fields whose empty value is -1; the rest are zero.
@@ -172,7 +176,8 @@ class STMChunks:
                 torch.full((*shape, int(percepts)), -1, dtype=torch.int32, device=device), floats((int(percepts),)),
                 longs((2,), fill=-1), longs(),
                 torch.full((shape[0], int(capacity)), -1, dtype=torch.long, device=device),
-                longs(fill=-1))
+                longs(fill=-1),
+                floats((STATE_WIRES,)))
 
     @staticmethod
     def nodes(capacity):
@@ -250,6 +255,7 @@ class STMChunks:
         )
         refs = torch.where(valid[..., None, None], gather(state[STMChunks.REFS], safe), 0)
         op = torch.where(valid, gather(state[STMChunks.OPERATOR], safe), -1)
+        chunk_state = gather(state[STMChunks.STATE], safe) * valid[..., None]
         raw_vine = STMChunks.vine(state)
         vine = torch.where(raw_vine >= 0, inv.gather(1, raw_vine.clamp(0, C - 1)), -1)
         return STMFlatView(
@@ -267,7 +273,26 @@ class STMChunks:
             op=op,
             vine=vine,
             depth=state[STMChunks.DEPTH],
+            state=chunk_state,
         )
+
+    @staticmethod
+    def set_state(state, code):
+        """Stamp ``.state`` quadrature coordinates ``[B, 2]`` or ``[2]`` onto held nodes."""
+        if len(state) <= STMChunks.STATE:
+            return state
+        cur = state[STMChunks.STATE]
+        if not torch.is_tensor(code):
+            code = torch.as_tensor(code, device=cur.device, dtype=cur.dtype)
+        else:
+            code = code.to(device=cur.device, dtype=cur.dtype)
+        if code.ndim == 1:
+            code = code[None, :].expand(cur.shape[0], -1)
+        held = STMChunks.held(state)[..., None]
+        updated = torch.where(held, code[:, None, :].expand_as(cur), cur)
+        result = list(state)
+        result[STMChunks.STATE] = updated
+        return tuple(result)
 
     @staticmethod
     def named(state):
@@ -1172,7 +1197,7 @@ class STMLookHistory(NamedTuple):
                     and before.dtype == value.dtype):
                 written[name] = before.index_copy_(0, slot, value.unsqueeze(0))
             else:
-                written[name] = before.index_copy(0, slot, value.unsqueeze(0))
+                written[name] = before.index_copy(0, slot, value.unsqueeze(0).to(before.dtype))
         return written
 
     def record(self, turn, budget, field, extent, active, surprise, choice, costs, *, measurements=None, in_place=False):
@@ -1861,7 +1886,26 @@ class Memory(MemoryStore, nn.Module):
             top_idx = torch.where(valid, top_idx, -1)
             return (top_scores[0], top_idx[0]) if squeezed else (top_scores, top_idx)
 
-        def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None,order=-1):
+        def _dedup_state_row(self, point, state_code=None, tol=1e-4):
+            """Find an existing live row at matching (what/where/when, state) address."""
+            n = len(self)
+            if n == 0:
+                return None
+            point_f = self._fit(point)
+            slots = self.slots[:n]
+            diffs = (slots - point_f[None]).abs().amax(-1)
+            mask = (self.row_names[:n] >= 0) & (diffs <= tol)
+            if state_code is not None:
+                states = getattr(self, '_state_codes', None)
+                if states is not None and len(states) >= n:
+                    sc = torch.as_tensor(state_code, device=states.device, dtype=states.dtype).reshape(-1)
+                    if sc.numel() >= 2:
+                        mask = mask & ((states[:n] - sc[:2][None]).abs().amax(-1) <= tol)
+            hits = mask.nonzero(as_tuple=False).flatten()
+            return int(hits[0].item()) if hits.numel() else None
+
+        def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None,order=-1,
+                           state_code=None,dedup_state=False):
             if self._defer_ltm0_op(
                 'append_meaning', meaning, trust=trust, evidence=evidence,
                 surprise=surprise, referent=referent, entry=entry, order=order,
@@ -1879,14 +1923,27 @@ class Memory(MemoryStore, nn.Module):
                 trust = max(-1., min(1., float(trust)))
             pair=(max(float(trust),0.),max(-float(trust),0.)) if evidence is None else tuple(map(float,evidence))
             slot_idx = occupied[0]
+            if dedup_state:
+                existing = self._dedup_state_row(meaning.roles[slot_idx], state_code=state_code)
+                if existing is not None:
+                    return existing
             if referent is None:
                 referent=meaning.role_refs[slot_idx] or dict(meaning.bindings).get('_identity')
             reference=self._reference_value(referent)
             if entry is None and isinstance(self,LTM0) and meaning.extension:
                 from EpisodicMemory import for_meaning
                 entry=for_meaning(self,meaning)
-            return self._append_point(meaning.roles[slot_idx], pair, reference, entry,
-                                      surprise, meaning, order=order)
+            row = self._append_point(meaning.roles[slot_idx], pair, reference, entry,
+                                     surprise, meaning, order=order)
+            if state_code is not None and row is not None:
+                states = getattr(self, '_state_codes', None)
+                if states is None or len(states) < self.capacity:
+                    states = torch.zeros((self.capacity, 2), device=self.slots.device, dtype=self.slots.dtype)
+                    object.__setattr__(self, '_state_codes', states)
+                sc = torch.as_tensor(state_code, device=states.device, dtype=states.dtype).reshape(-1)[:2]
+                for r in range(row, len(self)):
+                    states[r].copy_(sc)
+            return row
 
         def _append_point(self, point, pair, reference, entry, surprise, meaning, *, order=-1):
             if len(pair) != 2 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in pair):

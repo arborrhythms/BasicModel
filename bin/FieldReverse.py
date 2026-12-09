@@ -560,21 +560,21 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         at = (place[..., None] + position).reshape(B, -1)                       # [B, E * L]
         pasted = q.gather(-1, place[..., None])[..., None] * offsets             # [B, E, L, 256]
         amounts = amounts.scatter_reduce(1, at[..., None].expand(-1, -1, 256),
-                                         pasted.reshape(B, -1, 256), 'amax', include_self=True)
+                                         pasted.reshape(B, -1, 256).to(amounts.dtype), 'amax', include_self=True)
         if when is not None:
             strength = pasted.sum(-1)[..., None] * when_code[:, :, None]         # [B, E, L, D]
             when = when.scatter_reduce(1, at[..., None].expand(-1, -1, when.shape[-1]),
-                                       strength.reshape(B, -1, when.shape[-1]), 'amax', include_self=True)
+                                       strength.reshape(B, -1, when.shape[-1]).to(when.dtype), 'amax', include_self=True)
     else:
         if L:
             q_t = q.transpose(-2, -1)
             pasted_all = torch.matmul(q_t[:, None], offsets.permute(0, 2, 1, 3))
             paste_idx = (position[:, None] + torch.arange(A, device=value.device)[None, :]).reshape(-1)
-            amounts = amounts.index_add(1, paste_idx, pasted_all.reshape(B, L * A, 256))
+            amounts = amounts.index_add(1, paste_idx, pasted_all.reshape(B, L * A, 256).to(amounts.dtype))
             if when is not None:
                 when_rhs = offsets.sum(-1).transpose(1, 2).unsqueeze(-1) * when_code[:, None, :, :]
                 when_all = torch.matmul(q_t[:, None], when_rhs)
-                when = when.index_add(1, paste_idx, when_all.reshape(B, L * A, when.shape[-1]))
+                when = when.index_add(1, paste_idx, when_all.reshape(B, L * A, when.shape[-1]).to(when.dtype))
     # A percept said with no concept row (a delimiter held between two
     # readings) is pasted whole at its own start: each byte of its spelling.
     said = getattr(field, 'said', None)
@@ -634,9 +634,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     where_indices = ps._radix_where_indices
     if where_indices and where_indices[0] >= radix.dim:
         # A byte pasted at a place is at that place: the grid's row there.
-        code[..., where_indices] = grid[t0:t0 + span].to(code) * amounts.sum(-1)[..., None]
+        code[..., where_indices] = (grid[t0:t0 + span] * amounts.sum(-1)[..., None]).to(code)
     if when is not None:
-        code[..., -ps.subspace.nWhen:] = when[:, :span]
+        code[..., -ps.subspace.nWhen:] = when[:, :span].to(code)
     recovered = sub.carrier_like()
     recovered._radix_activity = NativeActivity(selected, strength, code, amounts)
     return recovered

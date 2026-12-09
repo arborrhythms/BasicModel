@@ -1966,6 +1966,12 @@ class BaseModel(Mereology, nn.Module):
         self.explore_paths = int(arch['explorePaths'])
         if self.explore_paths < 0:
             raise ValueError('explorePaths must be nonnegative')
+        self.measure_collapse_wordlines = bool(TheXMLConfig.get('architecture.measureCollapseWordlines', default=False))
+        self.stm_sentence_reset = bool(TheXMLConfig.get('architecture.stmSentenceReset', default=False))
+        self.inference_explore_paths = int(TheXMLConfig.get('architecture.inferenceExplorePaths', default=0) or 0)
+        if self.inference_explore_paths < 0:
+            raise ValueError('inferenceExplorePaths must be nonnegative')
+        self.perspective_exchange = bool(TheXMLConfig.get('architecture.perspectiveExchange', default=False))
         from Omission import Omission
         self.omission = Omission(float(arch['omissionTarget']), float(arch['omissionLimit']),
                                  int(arch['omissionHorizon']))
@@ -2474,7 +2480,7 @@ class BaseModel(Mereology, nn.Module):
                 self.conceptualSpace.stm.concept_dim,
                 self.symbolSpace.ltm_store.percept_width,
                 relation_capacity=self._concept_owner()._concept_allocator.parts.capacity,
-                paths=1 + self.explore_paths, operators=self._compose_trace_width(),
+                paths=1 + max(self.explore_paths, self.inference_explore_paths), operators=self._compose_trace_width(),
                 episodic_concepts=self.symbolSpace.ltm_store.episodic_capacity))
             self._concept_owner().reserve_candidate_pools()
             from ThoughtStrata import bound_to_sentence
@@ -6988,7 +6994,7 @@ class BasicModel(BaseModel):
                 cs.stm.concept_dim,
                 ss.ltm_store.percept_width,
                 relation_capacity=owner._concept_allocator.parts.capacity,
-                paths=1 + self.explore_paths, operators=self._compose_trace_width(),
+                paths=1 + max(self.explore_paths, self.inference_explore_paths), operators=self._compose_trace_width(),
                 episodic_concepts=ss.ltm_store.episodic_capacity,
             )
             if hasattr(strata, 'to'):
@@ -7428,6 +7434,37 @@ class BasicModel(BaseModel):
         """Run offline sleep consolidation, luminosity check, and explicit rehearsal."""
         from Sleep import sleep as run_sleep
         return run_sleep(self, **kwargs)
+
+    def counterfactual_perspectives(self, meaning):
+        """Return observed plus Shankar S/O-swapped `.state` wordlines when enabled."""
+        from dataclasses import replace
+        from Spaces import StateEncoding
+        enc = StateEncoding()
+        observed = (0.0, enc.encode(0.0), meaning)
+        if not getattr(self, 'perspective_exchange', False):
+            return (observed,)
+        roles = meaning.roles
+        role_refs = tuple(meaning.role_refs)
+        if roles.shape[0] < 3:
+            return (observed,)
+        perm = list(range(roles.shape[0]))
+        perm[0], perm[2] = perm[2], perm[0]
+        swapped_refs = (role_refs[2], role_refs[1], role_refs[0], *role_refs[3:])
+        swapped_bindings = dict(meaning.bindings)
+        swapped_bindings['_perspective_exchanged'] = True
+        swapped_meaning = replace(
+            meaning,
+            roles=roles[perm].clone(),
+            role_refs=swapped_refs,
+            bindings=swapped_bindings,
+        )
+        return (observed, (1.0, enc.encode(1.0), swapped_meaning))
+
+    def measure_wordlines(self, wordlines, *, collapse=None):
+        """Measure wordlines within each wordline by default; collapse if opted in."""
+        from ThoughtFaces import measure_select
+        flag = self.measure_collapse_wordlines if collapse is None else bool(collapse)
+        return measure_select(wordlines, collapse=flag)
 
     @torch.no_grad()
     def _store_truths_into_ltm(self, store, truth_layer, texts, trusts):
@@ -22131,7 +22168,9 @@ class BasicModel(BaseModel):
             from Generative import LiveConstituents
             from SymbolField import SymbolField
             from Memory import STMChunks
-            fork = (SentenceFork(present, live=single, capacity=self.explore_paths) if single and self.explore_paths
+            _active_explore = (self.explore_paths if (self.training or not self.inference_explore_paths)
+                               else max(self.explore_paths, self.inference_explore_paths))
+            fork = (SentenceFork(present, live=single, capacity=_active_explore) if single and _active_explore
                     else None)
             self._compose_fork = fork
             discourse = getattr(self.symbolSpace, 'expectation', None)
@@ -22162,7 +22201,7 @@ class BasicModel(BaseModel):
                 # their leaves closed until their own walk publishes them.
                 source_leaf_mask = torch.zeros_like(active)
             from ModelAttention import NativeReading
-            speculative = single and self.explore_paths and self.grammar_phases.vector
+            speculative = single and _active_explore and self.grammar_phases.vector
             shared_sources = (self.conceptualSpace.stm.reserve_word_sources(W, sub[3], sub[4])
                               if speculative and word_sources is not None else None)
             if shared_sources is not None:
@@ -22705,16 +22744,16 @@ class BasicModel(BaseModel):
                 supervised_sentence = bool(self.inputSpace.data.has_supervised_outputs)
                 with trial_scope():
                     first = compose(None)
-                    if supervised_sentence and single and self.explore_paths:
+                    if supervised_sentence and single and _active_explore:
                         from WalkTrials import ThoughtTrialState
                         entry_state = ThoughtTrialState(self)
                     score(first, False)
                 fork_choices = []
-                if single and self.explore_paths:
+                if single and _active_explore:
                     from SentenceCredit import departure
                     eligible, menus = greedy_departures()
                     compose_slots = torch.arange(eligible.shape[1], device=words.device)
-                    for _ in range(self.explore_paths):
+                    for _ in range(_active_explore):
                         compose_round = fork.choose(draws)
                         draws.append(departure(greedy_attention, eligible, active=present,
                             sentence_ids=sentence_ids, sentence=sid, compose_round=compose_round,
@@ -22822,7 +22861,21 @@ class BasicModel(BaseModel):
                     self._sentence_reader_updates += int(any(p.construction is not None or
                         p.registry.total(objective='output') is not None for p in complete_paths))
                 from SentenceCompose import select_paths
-                chosen = select_paths([path.state for path in complete_paths], selected)
+                from Spaces import StateEncoding, state_ordinates
+                _state_enc = StateEncoding()
+                _ordinates = state_ordinates(len(complete_paths), device=words.device, dtype=words.dtype)
+                _stamped_states = []
+                for _w_idx, _w_path in enumerate(complete_paths):
+                    _sc = _state_enc.encode(_ordinates[_w_idx])
+                    _stamped = STMChunks.set_state(_w_path.state[0], _sc)
+                    _stamped_states.append((_stamped, _w_path.state[1], _w_path.state[2]))
+                if not torch.compiler.is_compiling():
+                    self._wordline_states = tuple(
+                        dict(state=float(_ordinates[_w_idx]),
+                             cost=float(cost_parts[_w_idx].mean().item()),
+                             stm_state=_stamped_states[_w_idx][0])
+                        for _w_idx in range(len(complete_paths)))
+                chosen = select_paths(_stamped_states, selected)
                 reconstruction = select_paths([path.reconstruction for path in complete_paths], selected)
             finally:
                 if look_trials and look_trials[0] is not None:
@@ -23063,6 +23116,8 @@ class BasicModel(BaseModel):
                 from SentenceBoundary import finish
                 sub, sym = finish(self, sub, sym, perception_sub, perception_sym, active, perception_presences)
             reset = present & (lang[11][:, 0] <= 0)
+            if self.stm_sentence_reset:
+                reset = reset | present
             stm = FunctionalPeerSTM.soft_reset_rows(stm, reset)
             lang = (*lang[:7], ShortTermMemory.functional_wholes_reset(lang[7], reset),
                     *lang[8:17], self.languageSpace.clause_scope.reset(lang[17], reset), *lang[18:31],

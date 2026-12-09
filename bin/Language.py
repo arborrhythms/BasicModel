@@ -4599,6 +4599,18 @@ class InternalIdentityLayer(WitnessFieldLayer):
     rule_name = 'internaIdentity'
 
 
+class ExternalIdentityLayer(WitnessFieldLayer):
+    rule_name = 'externalIdentity'
+
+
+class IsomorphicIdentityLayer(WitnessFieldLayer):
+    rule_name = 'isomorphicIdentity'
+
+
+class ReferentialIdentityLayer(WitnessFieldLayer):
+    rule_name = 'referentialIdentity'
+
+
 class OverlapLayer(WitnessFieldLayer):
     rule_name = 'overlap'
 
@@ -5014,6 +5026,9 @@ GRAMMAR_LAYER_CLASSES = {
     'overlap': OverlapLayer, 'underlap': UnderlapLayer,
     'complement': ComplementLayer, 'connected': ConnectedLayer,
     'internaIdentity': InternalIdentityLayer,
+    'externalIdentity': ExternalIdentityLayer,
+    'isomorphicIdentity': IsomorphicIdentityLayer,
+    'referentialIdentity': ReferentialIdentityLayer,
     'assertPart':   AssertPartLayer,
     'ask':          AskLayer,
     'generic':      GenericLayer,

@@ -219,6 +219,9 @@
       <rule stm="field">O1 = complement(I1, I2)</rule>
       <rule stm="field">O1 = connected(I1, I2)</rule>
       <rule stm="field">O1 = internaIdentity(I1, I2)</rule>
+      <rule stm="field">O1 = externalIdentity(I1, I2)</rule>
+      <rule stm="field">O1 = isomorphicIdentity(I1, I2)</rule>
+      <rule stm="field">O1 = referentialIdentity(I1, I2)</rule>
     </compose>
 
     <!-- The thought list: the thought rules and loop operators this model
@@ -250,6 +253,10 @@
       <!-- §27.1: <rule>O1 = gain(I1)</rule> -->
       <rule>O1 = act(I1)</rule>
       <rule>O1 = measure(I1)</rule>
+      <rule>O1 = boundary(I1, I2)</rule>
+      <rule>O1 = externalIdentity(I1, I2)</rule>
+      <rule>O1 = isomorphicIdentity(I1, I2)</rule>
+      <rule>O1 = referentialIdentity(I1, I2)</rule>
     </thought>
 
     <generate>

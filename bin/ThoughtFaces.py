@@ -221,6 +221,47 @@ def measure(context, arguments):
     return pair(None if isinstance(value, tuple) else value, positive, negative, evidence_kind='inference')
 
 
+def measure_select(wordlines, *, collapse=False):
+    """Measure wordlines independently by default (``collapse=False``).
+
+    When ``collapse=True`` (opt-in Exit Experiment flag ``measureCollapseWordlines``),
+    select the single winning wordline with largest decisive ``|p - n|`` margin
+    and suppress competing wordlines.
+    """
+    from FieldLogic import measured_difference
+    measured = []
+    for item in wordlines:
+        if isinstance(item, dict):
+            p = float(item.get('support_true', item.get('positive', 0.0)))
+            n = float(item.get('support_false', item.get('negative', 0.0)))
+            state_ord = float(item.get('state', 0.0))
+            payload = item.get('value')
+        elif isinstance(item, tuple) and len(item) >= 2:
+            if len(item) == 3 and isinstance(item[1], (tuple, list)):
+                state_ord = float(item[0])
+                p, n = float(item[1][0]), float(item[1][1])
+                payload = item[2]
+            else:
+                state_ord = 0.0
+                p, n = float(item[0]), float(item[1])
+                payload = item[2] if len(item) > 2 else None
+        else:
+            raise ValueError('measure_select expects (pos, neg) or wordline dicts')
+        signed = float(measured_difference(p, n))
+        measured.append(dict(
+            state=state_ord,
+            support_true=max(0.0, signed),
+            support_false=max(0.0, -signed),
+            margin=abs(signed),
+            value=payload,
+        ))
+    if not measured or not collapse:
+        return tuple(measured)
+    best_idx = max(range(len(measured)), key=lambda i: measured[i]['margin'])
+    winner = dict(measured[best_idx], collapsed=True, surviving_index=best_idx)
+    return (winner,)
+
+
 def withhold(context, arguments):
     from dataclasses import replace
     from Meaning import ConceptualMeaning
@@ -246,3 +287,66 @@ def gain(context, arguments):
     magnitude = value.norm().clamp(0, 1)
     return pair(value, float(magnitude), gain=float(magnitude),
                 evidence_kind='gain', result_kind='concept')
+
+
+def boundary(context, arguments):
+    """The Whole Part §2.3.2 / Eq. 3.16: contiguous whole containing both parts and no other."""
+    from Queries import _vector
+    left, right = (_vector(context, arguments[role]) for role in ('argin1', 'argin2'))
+    finder = getattr(context.conceptual_space, 'boundary_whole', None)
+    if callable(finder):
+        whole, pos, neg, witnesses = finder(left, right)
+        return pair(whole, pos, neg, witnesses=witnesses,
+                    operands=(left, right), result_kind='concept', evidence_kind='meronymy')
+    from Layers import Ops
+    pos = float(Ops.part(left, right, scalar=True))
+    neg = float(Ops.boundary(left, right, scalar=True))
+    return pair(torch.maximum(left, right).detach().clone(), pos, neg,
+                operands=(left, right), result_kind='concept', evidence_kind='meronymy')
+
+
+def _identity_face(context, arguments, operation):
+    from Extension import ConceptSet, restrict
+    from Queries import _vector
+    owner = getattr(context.conceptual_space, 'raw_space', lambda: None)()
+    left = _vector(context, arguments['argin1'])
+    right = _vector(context, arguments['argin2'])
+    if owner is None:
+        score = float(context.conceptual_space.equal(left, right))
+        return pair(left.detach().clone(), score, 1.0 - score,
+                    operands=(left, right), result_kind='concept', evidence_kind='conceptual-identity')
+    # Map operands onto their nearest active concept ids when ConceptSets are unavailable.
+    refs = dict(getattr(context, 'operand_references', ()))
+    def _as_set(role, raw_arg, vec):
+        ref = raw_arg if (isinstance(raw_arg, tuple) and len(raw_arg) == 2 and isinstance(raw_arg[1], int)) else refs.get(role)
+        if isinstance(ref, tuple) and len(ref) == 2 and isinstance(ref[1], int):
+            cid = int(ref[1])
+            return ConceptSet(vec.new_tensor([cid], dtype=torch.long), vec.new_tensor([[1.0, 0.0]]))
+        score = owner.similarity_codebook(vec[None])[0]
+        top = int(score.argmax().item()) if score.numel() else -1
+        cid = owner.concept_id_at_row(top) if top >= 0 and hasattr(owner, 'concept_id_at_row') else None
+        if cid is None:
+            return ConceptSet(vec.new_zeros((0,), dtype=torch.long), vec.new_zeros((0, 2)))
+        return ConceptSet(vec.new_tensor([int(cid)], dtype=torch.long), vec.new_tensor([[1.0, 0.0]]))
+    cand = _as_set('argin1', arguments['argin1'], left)
+    ref = _as_set('argin2', arguments['argin2'], right)
+    res = restrict(owner, cand, ref, operation)
+    if len(res.values):
+        pos = float(res.values[:, 0].amax().clamp(0.0, 1.0).item())
+        neg = float(res.values[:, 1].amax().clamp(0.0, 1.0).item())
+    else:
+        pos, neg = 0.0, 0.0
+    return pair(left.detach().clone(), pos, neg,
+                operands=(left, right), result_kind='concept', evidence_kind='conceptual-identity')
+
+
+def external_identity(context, arguments):
+    return _identity_face(context, arguments, 'externalIdentity')
+
+
+def isomorphic_identity(context, arguments):
+    return _identity_face(context, arguments, 'isomorphicIdentity')
+
+
+def referential_identity(context, arguments):
+    return _identity_face(context, arguments, 'referentialIdentity')

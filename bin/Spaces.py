@@ -401,6 +401,44 @@ class QuadratureEncoding(Encoding):
             angle = float(offset) * self.div_term
             buf[batch_idx, pos_idx, idx[0]] = unsigned_phase(math.sin(angle))
             buf[batch_idx, pos_idx, idx[1]] = unsigned_phase(math.cos(angle))
+
+
+class StateEncoding(QuadratureEncoding):
+    """Half-circle quadrature encoding for discrete wordline `.state` in ``[0, 1]``."""
+
+    def __init__(self, index=0):
+        super().__init__(index, 2)
+        self.div_term = math.pi
+
+    def encode(self, offsets):
+        if not isinstance(offsets, torch.Tensor):
+            offsets = torch.tensor(float(offsets), device=TheDevice.get())
+        angle = offsets.clamp(0.0, 1.0) * math.pi
+        return unsigned_phase(torch.stack((torch.sin(angle), torch.cos(angle)), dim=-1))
+
+    def decode(self, encoded):
+        if isinstance(encoded, torch.Tensor):
+            sin_val = signed_phase(encoded[..., 0])
+            cos_val = signed_phase(encoded[..., 1])
+            angle = torch.atan2(sin_val, cos_val)
+            angle = torch.where(angle < -math.pi * 0.5, angle + 2 * math.pi, angle).clamp(0.0, math.pi)
+            return angle / math.pi
+        sin_val, cos_val = (signed_phase(float(v)) for v in encoded)
+        angle = math.atan2(float(sin_val), float(cos_val))
+        if angle < -math.pi * 0.5:
+            angle += 2 * math.pi
+        angle = min(math.pi, max(0.0, angle))
+        return angle / math.pi
+
+
+def state_ordinates(width, device=None, dtype=torch.float32):
+    """Return equally spaced discrete `.state` ordinates ``i / (W - 1)`` in ``[0, 1]``."""
+    w = int(width)
+    if w <= 1:
+        return torch.zeros((max(w, 1),), device=device, dtype=dtype)
+    return torch.linspace(0.0, 1.0, w, device=device, dtype=dtype)
+
+
 class ActiveEncoding(Encoding):
     """Per-slot signed Degree-of-Truth activation (scalar carrier).
 
@@ -1266,23 +1304,17 @@ class EventEncoding(Encoding):
 
     nDim = 0  # EventEncoding does not occupy fixed index slots
 
-    def __init__(self, inputShape=None, outputShape=None, section=None):
+    def __init__(self, inputShape=None, outputShape=None, section=None, nState=0):
         """Record the shapes and derive the event-vector modality split.
 
         This is the SINGLE source of the ``[ .what | .where | .when ]``
-        decomposition. The event vector's total width is the configured dim
-        (``outputShape[1]``); the ``.where``/``.when`` band is an architectural
-        constant per space_role (``canonical_shape(section)``); ``nWhat`` is the
-        remaining content. ``SubSpace`` and ``Space`` both READ
-        ``nWhat``/``nWhere``/``nWhen``/``muxedSize`` from here rather than
-        re-deriving the split, so widening ``.where`` (e.g. 3D) only changes
-        ``canonical_shape``. ``section=None`` (standalone / test SubSpaces with
-        no space_role) means a zero band: ``nWhat == total``.
+        decomposition (plus optional ``.state`` wires when enabled).
         """
         super().__init__([], 0)
         self.inputShape = inputShape
         self.outputShape = outputShape
         self.section = section
+        self.nState = int(nState)
         if section is not None:
             try:
                 self.nWhere, self.nWhen = canonical_shape(section)
@@ -1293,7 +1325,7 @@ class EventEncoding(Encoding):
         total = int(outputShape[1]) if (outputShape is not None
                                         and len(outputShape) > 1) else 0
         self._total = total
-        self.nWhat = max(0, total - self.nWhere - self.nWhen)
+        self.nWhat = max(0, total - self.nWhere - self.nWhen - self.nState)
         # Warn loud (2026-07-09 multi-rung pass): a sectioned event with no
         # CONTENT width means the config's nDim cannot fit the canonical
         # .where/.when band. Degenerate fixtures that never build a real
@@ -1307,9 +1339,9 @@ class EventEncoding(Encoding):
                 f"nWhen={self.nWhen}); raise <nDim> to at least "
                 f"{self.nWhere + self.nWhen + 1} if this space builds a "
                 f"what-basis.", RuntimeWarning)
-        self.muxedSize = self.nWhat + self.nWhere + self.nWhen
+        self.muxedSize = self.nWhat + self.nWhere + self.nWhen + self.nState
 
-    def set_band(self, nWhere, nWhen, total=None):
+    def set_band(self, nWhere, nWhen, total=None, nState=None):
         """Re-derive the split from the actual resolved .where/.when encoders.
 
         The owning SubSpace calls this once its where/when encoders are
@@ -1319,10 +1351,12 @@ class EventEncoding(Encoding):
         """
         self.nWhere = int(nWhere)
         self.nWhen = int(nWhen)
+        if nState is not None:
+            self.nState = int(nState)
         if total is not None:
             self._total = int(total)
-        self.nWhat = max(0, int(self._total) - self.nWhere - self.nWhen)
-        self.muxedSize = self.nWhat + self.nWhere + self.nWhen
+        self.nWhat = max(0, int(self._total) - self.nWhere - self.nWhen - self.nState)
+        self.muxedSize = self.nWhat + self.nWhere + self.nWhen + self.nState
 
     def forward(self, objects, **kwargs):
         """Identity content pass-through.
@@ -17380,6 +17414,86 @@ class ConceptualSpace(Space):
                 return False
             frontier = nxt
         return False
+
+    def luminous_read(self, field=None):
+        """Read resolved clarity, contradiction, silence, and luminosity of a field."""
+        from FieldLogic import field_luminosity
+        if field is None:
+            field = getattr(self, '_cs_order0_raw', None)
+        elif hasattr(field, 'values') and not torch.is_tensor(field):
+            field = field.values
+        elif hasattr(field, 'evidence') and not torch.is_tensor(field):
+            field = field.evidence
+        return field_luminosity(field)
+
+    def boundary_whole(self, left, right):
+        """The Whole Part §2.3.2 / Eq. 3.16: minimal contiguous whole containing both
+        ``left`` and ``right`` without containing any distinct third part."""
+        from Layers import Ops
+        W = getattr(getattr(self, 'similarity_codebook', None), 'getW', None)
+        if not callable(W):
+            return None, 0.0, 0.0, ()
+        codes = W().detach()
+        if codes.ndim != 2 or codes.shape[0] == 0:
+            return None, 0.0, 0.0, ()
+        width = min(int(left.shape[-1]), int(codes.shape[-1]))
+        left_w, right_w = left[..., :width].detach(), right[..., :width].detach()
+        row_to_cid = self._row_to_concept()
+        if row_to_cid:
+            row_indices = sorted(r for r in row_to_cid if 0 <= r < codes.shape[0])
+        else:
+            nz = (codes[:, :width].abs().sum(-1) > 1e-6).nonzero(as_tuple=False).flatten()
+            row_indices = [int(r) for r in nz.tolist()]
+        if not row_indices:
+            return None, 0.0, 0.0, ()
+        vecs = codes[row_indices, :width].to(device=left_w.device, dtype=left_w.dtype)
+        pa = Ops._part_kernel(left_w[None, :], vecs, scalar=True)
+        pb = Ops._part_kernel(right_w[None, :], vecs, scalar=True)
+        contain = torch.minimum(pa, pb).clamp(0.0, 1.0)
+        eq_a = Ops._equal_kernel(vecs, left_w[None, :], scalar=True)
+        eq_b = Ops._equal_kernel(vecs, right_w[None, :], scalar=True)
+        in_a = Ops._part_kernel(vecs, left_w[None, :], scalar=True)
+        in_b = Ops._part_kernel(vecs, right_w[None, :], scalar=True)
+        covered_by_operands = torch.maximum(in_a, in_b).clamp(0.0, 1.0)
+        cand_pos = ((contain > 0.25) & (eq_a < 0.99) & (eq_b < 0.99)).nonzero(as_tuple=False).flatten()
+        if cand_pos.numel() == 0:
+            cand_pos = (contain > 0.25).nonzero(as_tuple=False).flatten()
+        if cand_pos.numel() == 0:
+            return None, 0.0, 0.0, ()
+        cands = vecs[cand_pos]
+        cand_in = Ops._part_kernel(vecs[:, None, :], cands[None, :, :], scalar=True)
+        self_eq = Ops._equal_kernel(vecs[:, None, :], cands[None, :, :], scalar=True)
+        third_mask = (eq_a < 0.95) & (eq_b < 0.95)
+        intrusion_mat = torch.minimum(cand_in, (1.0 - covered_by_operands)[:, None])
+        intrusion_mat = torch.where(
+            third_mask[:, None] & (self_eq < 0.95), intrusion_mat, torch.zeros_like(intrusion_mat))
+        max_intruder = intrusion_mat.amax(0).clamp(0.0, 1.0)
+        cand_contain = contain[cand_pos]
+        scores = (cand_contain * (1.0 - max_intruder)).clamp(0.0, 1.0)
+        best_idx = int(scores.argmax().item())
+        best_pos = int(cand_pos[best_idx].item())
+        best_row = row_indices[best_pos]
+        best_vec = codes[best_row, :left.shape[-1]].detach().clone()
+        pos_score = float(scores[best_idx].item())
+        neg_score = float((cand_contain[best_idx] * max_intruder[best_idx]).clamp(0.0, 1.0).item())
+        witness = row_to_cid.get(best_row, best_row)
+        return best_vec, pos_score, neg_score, (witness,)
+
+    def reconstruct_discontiguous_regions(self, whole_id):
+        """Descend from a higher-order concept to its Basic-Space (order-0) regions,
+        preserving disconnected constituent seats without smearing across gaps."""
+        from FieldProjection import extend
+        field = extend(self, int(whole_id), with_wholes=False)
+        alloc = _concept_alloc_of(self)
+        active = field.evidence.reshape(len(field.concept_ids), -1, 2)
+        pos_active = active[..., 0].amax(-1) > 0
+        neg_active = active[..., 1].amax(-1) > 0
+        any_active = pos_active | neg_active
+        basic_ids = tuple(
+            int(cid) for cid, lit in zip(field.concept_ids.tolist(), any_active.tolist())
+            if lit and alloc.order_of(int(cid)) == 0
+        )
+        return basic_ids, field
 
     def typed_definition(self, idea, max_parts=None, eps=None):
         """Decode ``idea`` into the TYPED conceptual definition (snap contract

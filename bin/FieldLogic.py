@@ -1,5 +1,42 @@
 """Weighted least/greatest on evidence, shared by definitions and fields."""
+from typing import NamedTuple
 import torch
+
+
+class LuminosityReading(NamedTuple):
+    """Summary of resolved polarity vs. contradiction/silence on a paired field."""
+    for_mass: float
+    against_mass: float
+    luminosity: float
+    clarity: float
+    contradiction: float
+    neither: float
+
+
+def field_luminosity(field) -> LuminosityReading:
+    """Measure decisive resolved evidence against contradiction and silence.
+
+    Expects a paired-lane tensor ``[..., 2]`` carrying ``[For, Against]``.
+    """
+    if field is None or not torch.is_tensor(field) or field.numel() == 0:
+        return LuminosityReading(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    if field.shape[-1] != 2:
+        raise ValueError('field_luminosity expects a [..., 2] paired-lane tensor')
+    poles = field.detach().float()
+    pos = poles[..., 0].clamp(0.0, 1.0)
+    neg = poles[..., 1].clamp(0.0, 1.0)
+    clarity = (pos - neg).abs()
+    contradiction = torch.minimum(pos, neg)
+    neither = (1.0 - torch.maximum(pos, neg)).clamp(0.0, 1.0)
+    luminosity = (clarity - contradiction).clamp(-1.0, 1.0)
+    return LuminosityReading(
+        for_mass=float(pos.mean()),
+        against_mass=float(neg.mean()),
+        luminosity=float(luminosity.mean()),
+        clarity=float(clarity.mean()),
+        contradiction=float(contradiction.mean()),
+        neither=float(neither.mean()),
+    )
 
 
 # Dispatch shared by the tensor journal and direct grammatical reductions.

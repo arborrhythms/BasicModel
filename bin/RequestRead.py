@@ -104,20 +104,20 @@ class RequestRead(nn.Module):
         cb = self._codebook_ref() if self._codebook_ref is not None else None
         if cb is None or getattr(cb, 'W', None) is None:
             raise RuntimeError('RequestRead geometry mode requires an active codebook')
-        W = cb.W[:self.rows].detach()
-        if W.device != device or W.dtype != dtype:
-            W = W.to(device=device, dtype=dtype)
+        raw_W = cb.W[:self.rows].detach()
         if torch.compiler.is_compiling():
-            inv_norm = W.square().sum(-1).sqrt().clamp_min(1e-12).reciprocal()
+            W = raw_W.to(device=device, dtype=dtype) if (raw_W.device != device or raw_W.dtype != dtype) else raw_W
+            inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
             return W, inv_norm
-        key = (W.data_ptr(), getattr(W, '_version', None), W.device, W.dtype)
+        key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
         cached = self._inv_norm_cache
         if cached is not None and cached[0] == key:
             return cached[1], cached[2]
-        inv_norm = W.square().sum(-1).sqrt().clamp_min(1e-12).reciprocal()
+        W = raw_W.to(device=device, dtype=dtype) if (raw_W.device != device or raw_W.dtype != dtype) else raw_W
+        inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
         # Snapshot small codebooks so in-place writes never bump the saved tensor version;
         # large codebooks avoid the ~500 MiB duplicate via _CodebookNormalizedLinear.
-        cached_W = W.clone() if W.numel() <= 4_000_000 else W
+        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W) else W
         self._inv_norm_cache = (key, cached_W, inv_norm)
         return cached_W, inv_norm
 

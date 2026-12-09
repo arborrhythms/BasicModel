@@ -772,6 +772,13 @@ class ThoughtConceptualCapability:
             raise ValueError('thought equality capability returned an invalid score')
         return value
 
+    def boundary_whole(self, left, right):
+        space = object.__getattribute__(self, '_ThoughtConceptualCapability__space')
+        return space.boundary_whole(left, right)
+
+    def raw_space(self):
+        return object.__getattribute__(self, '_ThoughtConceptualCapability__space')
+
     def quantize(self, *args, **kwargs):
         raise ValueError('quantize thought is retired; all-concept symbolization is future work')
 
@@ -1770,7 +1777,9 @@ from ThoughtFaces import (act as _act, part as _conceptual_part, is_part as _sym
     equal as _conceptual_equal, is_equal as _symbolic_equal, implies as _implies,
     infer as _infer, intuit as _intuit, is_true as _is_true, exist as _exist,
     query as _query, ask as _ask, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
-    reverse_bind as _reverse_bind, define as _define, withhold as _withhold)
+    reverse_bind as _reverse_bind, define as _define, withhold as _withhold,
+    boundary as _boundary, external_identity as _external_identity,
+    isomorphic_identity as _isomorphic_identity, referential_identity as _referential_identity)
 
 
 _thought_executors = (
@@ -1814,6 +1823,18 @@ _thought_executors = (
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _conceptual_equal,
         evidence_pair=True, predicate_name='operation:equal', relation_directions=((0, 2), (2, 0)),
         method_grants=(('conceptual_space', ('payload', 'equal')),)),
+    ThoughtExecutorDescriptor('boundary', 'conceptual-boundary', ('concept', 'concept'), Mind.SERIAL,
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'meronymy', _boundary,
+        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'boundary_whole')),)),
+    ThoughtExecutorDescriptor('externalIdentity', 'external-identity', ('concept', 'concept'), Mind.SERIAL,
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _external_identity,
+        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),
+    ThoughtExecutorDescriptor('isomorphicIdentity', 'isomorphic-identity', ('concept', 'concept'), Mind.SERIAL,
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _isomorphic_identity,
+        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),
+    ThoughtExecutorDescriptor('referentialIdentity', 'referential-identity', ('concept', 'concept'), Mind.SERIAL,
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _referential_identity,
+        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),
     ThoughtExecutorDescriptor('isEqual', 'symbolic-definition', ('reference', 'reference'), Mind.SERIAL,
         (Mind.SERIAL, Mind.SYMBOLIC, Mind.LTM, Mind.BUDGET), (Mind.SERIAL,), 'definition', _symbolic_equal,
         evidence_pair=True, method_grants=(('ltm', ('relation_evidence',)),)),
@@ -1870,8 +1891,8 @@ def _descriptor_context(context, descriptor):
         Mind.SERIAL: ('ltm', ('query', 'resolve_held_description')),
         Mind.LTM: ('ltm', ('retrieve', 'resolve_description', 'best_match', 'end_evidence', 'truth_evidence', 'relation_evidence', 'premise_evidence', 'bind_reference', 'implication_rules')),
         Mind.EXPECTATION: ('ltm', ('expectation',)),
-        Mind.KNOWING: ('conceptual_space', ('payload', 'equal', 'extent', 'negate', 'order', 'intuition', 'implication', 'intuition_selection')),
-        Mind.SYMBOLIC: ('conceptual_space', ('payload', 'equal', 'extent', 'negate', 'order')),
+        Mind.KNOWING: ('conceptual_space', ('payload', 'equal', 'extent', 'negate', 'order', 'intuition', 'implication', 'intuition_selection', 'boundary_whole', 'raw_space')),
+        Mind.SYMBOLIC: ('conceptual_space', ('payload', 'equal', 'extent', 'negate', 'order', 'boundary_whole', 'raw_space')),
         Mind.TAXONOMY: ('taxonomy', ('evidence', 'neighbors')),
     }
     for scope in descriptor.read_scope:
