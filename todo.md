@@ -146,11 +146,13 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   - *Alec on the split and on `act` speaking a value (2026-12-08).*
     - Told that under compile `act` speaks only kept percepts because the word lookup reads
       the vocabulary eagerly: "We should add compile and decompile to the grammar, under
-      better names". Claude's reading, not confirmed: finding the known word for a value, and
-      the value for a word, are grammatical operators the model chooses, not a lookup hidden
-      inside `act`; the grammar already lists `symbolize` and `interpret` in `<compose>` and
-      `<generate>` ("symbolize finds the symbol that holds a concept", `data/complete.grammar`
-      header). Asked of Alec whether those are the two.
+      better names". Asked whether `symbolize` and `interpret` were meant: "no. compile and
+      decompile can be called compose() and generate()." Claude's note: the bullet he was
+      answering used "compile" for torch.compile capture, a speed matter, not for an
+      operation of the model. Claude's reading of the ruling, not confirmed: two grammatical
+      operators on the one menu, `compose()` running the graph forward over STM entries to
+      make an idea and `generate()` running it in reverse on an idea toward its surface.
+      How these two relate to the listed compose and generate rules is not ruled.
     - Told that the search-based inverses (`part`, `whole`) give zeros on one side without a
       reference bank: "We might be able to do inversion by relying only on reverse() within
       the network".
