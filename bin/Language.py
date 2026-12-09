@@ -11207,7 +11207,7 @@ class SymbolSubSpace(SubSpace):
                              luminosity_weight=0.1, universality_weight=0.1,
                              truth_loss_weight=0.0,
                              allow_excluded_middle=1,
-                             allow_contradiction=0,
+                             allow_contradiction=1,
                              balance_weight=0.1,
                              model=None, gradient_objectives=None):
         """Apply the SymbolSpace-owned TruthLayer modulation to a loss.
@@ -12181,8 +12181,7 @@ class LanguageSpace(nn.Module):
                             default_interfaces[rule_id] = (identity, hosts[identity])
                             resolved[identity] = hosts[identity]
         # A zero-width scheduling harness has no numerical dispatcher. Every
-        # real model snapshots its declarations, including non-loop output;
-        # only the learned walk chooser is gated by outputInLoop.
+        # real model snapshots its declarations, including non-loop output.
         for offset, rule in enumerate(TheGrammar.rules_downward if width else ()):
             arity = len(str(rule.lhs).split(','))
             if is_reference_rule(TheGrammar, rule):

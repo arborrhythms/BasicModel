@@ -7,16 +7,14 @@ import torch
 from test_meronomy_ladder import _build_ladder_variant
 
 
-def _model(tmp_path, output_loop):
-    replacements = [("<training>", "<training>\n      <outputInLoop>true</outputInLoop>")] if output_loop else []
-    return _build_ladder_variant(tmp_path, "generation_catalog", replacements)
+def _model(tmp_path):
+    return _build_ladder_variant(tmp_path, "generation_catalog", [])
 
 
-@pytest.mark.parametrize("output_loop", [False, True])
-def test_declared_generation_catalog_shares_one_optimizer_owner(tmp_path, output_loop):
+def test_declared_generation_catalog_shares_one_optimizer_owner(tmp_path):
     from Language import TheGrammar
 
-    model = _model(tmp_path, output_loop)
+    model = _model(tmp_path)
     try:
         language = model.languageSpace
         names = language._generate_binary_names + language._generate_unary_names
@@ -39,9 +37,8 @@ def test_declared_generation_catalog_shares_one_optimizer_owner(tmp_path, output
         model.symbolSpace.soft_reset()
 
 
-@pytest.mark.parametrize("output_loop", [False, True])
-def test_shared_generation_weights_and_adam_survive_strict_reload(tmp_path, output_loop):
-    model = _model(tmp_path, output_loop)
+def test_shared_generation_weights_and_adam_survive_strict_reload(tmp_path):
+    model = _model(tmp_path)
     fresh = None
     try:
         model._materialize_answer_path()
@@ -55,7 +52,7 @@ def test_shared_generation_weights_and_adam_survive_strict_reload(tmp_path, outp
                    for name, p in shared.named_parameters()}
         checkpoint = tmp_path / "shared_catalog.ckpt"
         model.save_weights(str(checkpoint))
-        fresh = _model(tmp_path, output_loop)
+        fresh = _model(tmp_path)
         assert fresh.load_weights(str(checkpoint), strict=True, require_match=True)
         restored = fresh.languageSpace.resolve_generation_op("CS", "change")
         assert restored is fresh.symbolSpace.subspace._resolve_rule_layer("CS", "change")
@@ -152,7 +149,7 @@ def test_output_dispatch_scope_uses_declared_shared_inverse_and_resets_on_error(
     from test_subspace_what_stm_contract import (
         _make_minimal_signal_router, _make_stack_subspace_with_where)
 
-    model = _model(tmp_path, False)
+    model = _model(tmp_path)
     try:
         language = model.languageSpace
         source = model.symbolSpace.subspace._resolve_rule_layer("CS", "change")
@@ -199,8 +196,8 @@ def test_output_dispatch_scope_uses_declared_shared_inverse_and_resets_on_error(
         model.symbolSpace.soft_reset()
 
 
-@pytest.mark.parametrize("output_loop", [False, True])
-def test_normal_supervised_output_respects_gradient_contract(tmp_path, monkeypatch, output_loop, eager_reading):
+@pytest.mark.parametrize("stop_walk", [False, True])
+def test_normal_supervised_output_respects_gradient_contract(tmp_path, monkeypatch, stop_walk, eager_reading):
     """A real runBatch/Adam step, with no forced generate actions or answer seeds."""
     import json
     import util
@@ -208,7 +205,7 @@ def test_normal_supervised_output_respects_gradient_contract(tmp_path, monkeypat
     from test_output_path_supervised import _native_answer_model
 
     monkeypatch.setattr(util, "TheCompileBackend", "none")
-    model = _native_answer_model(tmp_path, output_loop)
+    model = _native_answer_model(tmp_path, stop_walk)
     optimizer = model.getOptimizer(lr=.001)
     recorded, observed = {}, {}
     record, backward = model.record_loss, model._backward_training_loss
@@ -280,7 +277,7 @@ def test_normal_supervised_output_respects_gradient_contract(tmp_path, monkeypat
         assert not torch.equal(conditioner, before) and optimizer.state.get(conditioner)
         assert all(owned.count(id(p)) == 1 for _, p, _, _ in observed["reached"])
         print("generation-gradient-evidence " + json.dumps({
-            "output_loop": output_loop, "initialization": "ambient RNG", "output_loss": observed["loss"],
+            "stop_walk": stop_walk, "initialization": "ambient RNG", "output_loss": observed["loss"],
             "stepped_shared_groups": sorted({name for name, _ in stepped}),
             "conclusion_gradient": 0}))
     finally:

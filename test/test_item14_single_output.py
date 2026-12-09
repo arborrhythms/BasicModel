@@ -577,7 +577,7 @@ def _one_look(tmp_path, monkeypatch, *, push):
         model.End()
 
 
-def test_j_a_look_and_then_push_leave_one_leaf_at_the_end_of_the_vine(tmp_path, monkeypatch, eager_reading):
+def test_j_a_look_and_then_enqueue_leave_one_leaf_at_the_end_of_the_vine(tmp_path, monkeypatch, eager_reading):
     """A look and the ``enqueue`` after it leave one leaf, at the end of the
     vine, that holds the word's value, with the percepts the look returned
     in its chunk; the word is read."""
@@ -602,7 +602,7 @@ def test_j_a_look_and_then_push_leave_one_leaf_at_the_end_of_the_vine(tmp_path, 
     assert int((stack[STMChunks.PERCEPTS][0] >= 0).any(-1).sum()) == 1
 
 
-def test_k_a_look_with_no_push_leaves_the_vine_as_it_was(tmp_path, monkeypatch, eager_reading):
+def test_k_a_look_with_no_enqueue_leaves_the_vine_as_it_was(tmp_path, monkeypatch, eager_reading):
     """A look no ``enqueue`` follows writes nothing to STM: no node on the
     tree, no percepts held, and the unit it took unread."""
     from Memory import STMChunks

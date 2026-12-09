@@ -214,10 +214,10 @@
 
     <!-- Quaternary-corner balance (catuskoti / tetralemma).
          allowExcludedMiddle:  1=permit NEITHER (default), -1=classical LEM
-         allowContradiction:   0=forbid BOTH (default), 1=paraconsistent
+         allowContradiction:   0=forbid BOTH, 1=paraconsistent (default)
          See Philosophy.md for the 4-valued truth semantics. -->
     <allowExcludedMiddle>1</allowExcludedMiddle>
-    <allowContradiction>0</allowContradiction>
+    <allowContradiction>1</allowContradiction>
 
     <!-- L1 sparsity penalty on lift / lower gates.  Opt-in; 0 disables. -->
     <gateL1Lambda>0.0</gateL1Lambda>
@@ -485,7 +485,6 @@
       <!-- graph | compiled | eager. -->
       <reconstructionPlacement>graph</reconstructionPlacement>
       <reconstructInLoop>false</reconstructInLoop>
-      <outputInLoop>false</outputInLoop>
       <equalityLossWeight>0.0</equalityLossWeight>
       <thinkingLossWeight>0.0</thinkingLossWeight>
       <whatThinkingPolicyWeight>0.0</whatThinkingPolicyWeight>

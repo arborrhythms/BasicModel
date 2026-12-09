@@ -99,9 +99,10 @@ first). His words are the specification; the lines marked "Claude's reading" are
    OpenAttention loop, without any grammar. however, attention() also conditions its
    expectation over input." Recall and claim description also call the walk; those callers
    move to `generate()` (item 7).
-4. **Remove the phase gates**: `answers_once`, `motor_output_enabled` (false under compile),
-   the dead `outputInLoop` setting (14 data files), `rulesAvailable` with its `rule_available`
-   mask (Alec: "the chooser can choose any rule, and the reward/punishment will teach it").
+4. **Remove the remaining phase gates**: `answers_once`, `motor_output_enabled` (false under
+   compile), `rulesAvailable` with its `rule_available` mask (Alec: "the chooser can choose any
+   rule, and the reward/punishment will teach it"). *Done (2026-12-08):* dead `outputInLoop`
+   removed from `bin/Models.py`, `data/*.xml`, `data/model.xsd`, `doc/Params.md`, and tests.
 5. **The STM tree lives until `done`.** Alec: "done() is the end of turn. It need not write
    before finishing the read". Today the tree is cleared at sentence end.
 6. **`act` under compile.** The word lookup for a value-only leaf reads the vocabulary
@@ -115,21 +116,22 @@ first). His words are the specification; the lines marked "Claude's reading" are
 9. **`boundary`**: Alec, "boundary is a mereological operation, and belongs in thought". It
    has no executor; listing it under `<thought>` needs a thought operation written. What it
    computes is not ruled: ask.
-10. **`test_output_percept_pyramid.py`** restated to vary the answer, not the wanted text
-    (Alec: "OK"). **Silence**: Alec, "always /compute/ the output error, and backpropagate
-    it. But lets have an unitialized motor cortex which has a big error, so a model learns
-    to generate a lot of spaces (thus it emits silence, which is still trainable in virtue
-    of emitting something)." Today an unpainted motor field is zeros (`MotorField.silent`). Then: "Just to be clear:
-    outputting an unitialized motor cortex results in a penalty greater than outputting
-    silence. So maybe initialize motor cortex with noise?" Pin with a test: right answer <
-    emitted silence < motor cortex left as it started.
+10. **Silence, uninitialized motor cortex, and `test_output_percept_pyramid.py` — Done (2026-12-08).**
+    `SentenceField.answer_charge` uses symmetric pyramid error including unseen byte channels
+    and a non-zero baseline when `""` is wanted; `Models._output_target_cost` scores an
+    untouched `MotorField` as uniform random noise (`right answer < emitted spaces < untouched
+    motor cortex` pinned in `test_item14_silence_cost.py`); `test_output_percept_pyramid.py`
+    is restated to vary the answer at fixed wanted text.
 11. **The rename.** Alec: "please stop saying "look", use "attend"." `Looks`, `LookBuffer`,
     `SentenceLooks.py`, `LOOK_OPERATORS`, `STMLookHistory`, `test_open_look.py` and the docs.
-    Its own commit, after the above, since it touches every file the above touch.
-12. **The audit's findings** (`doc/plans/2026-12-08-intrusive-logic-audit.md`): the four
-    answered questions, then its "ten to remove first".
+    Its own commit, after the joint 1.3 + 1.25 operator/memory work, since it touches every file.
+12. **The audit's findings** (`doc/plans/2026-12-08-intrusive-logic-audit.md`): `allowContradiction=1`
+    default is done (2026-12-08); the remaining three answered questions (`raiseCount`,
+    `FragmentRead` self-targets, `rulesAvailable`) and the "ten to remove first" are folded into
+    the joint Item 1.3 + 1.25 pass.
 13. Everything still open in §4 below (the spec's 3.6 lessons and 3.7 measures, the loop for
-    non-sentence input, the small leftovers).
+    non-sentence input, the remaining §4.1 legacy items). Note that §0.4 items 1–9 are
+    sequenced with the joint Item 1.3 + 1.25 operator/memory pass.
 
 Item 1.3's own list is in `todo.md` under "1.3."; item 1.4 added one line there on
 2026-12-08.
@@ -244,19 +246,20 @@ of the memories and MTM is underway in another session (see §6). The failing te
 catalogued in `todo.md`, "Open issues"; they are not copied here.
 
 **4.1 Small legacy left by the removals.** Open.
-- `_peer_stage_c` (`bin/Models.py`) still reads a word's rounds as trace columns
+- **Closed in the 2026-12-08 cleanup pass:** deleted unused `OccurrenceCredit.observe`
+  (`bin/LookForecast.py`), renamed `test_j`/`test_k` in `test_item14_single_output.py` from
+  `push` to `enqueue`, fixed `test_doc_links.py` + benchmark links (101/101 clean), fixed
+  `compose.silence` and `word_activity` zero-evidence fallback (`test_item14_text_and_intensity.py`
+  5/5 passing), and updated `doc/ModelLoop.md` for `think()` removing its STM entry.
+- Still open: `_peer_stage_c` (`bin/Models.py`) still reads a word's rounds as trace columns
   `3 * p + 0..2`, the layout `83c0b850c2` removed. It belongs to `_run_peer_word_pipeline`,
   one of the word carriers that take no loop. Whether those carriers go is question 2 of
   `doc/plans/2026-12-05-item1-4-loop-for-non-sentence-input.md`; until then the code reads
   columns that no longer mean a word's rounds.
-- `OccurrenceCredit.observe` (`bin/LookForecast.py`) has no caller under `bin/` or `test/`;
-  the loop calls `OccurrenceCredit.measure`. Verify and delete.
-- The docstring of `test_item14_loop_takes_rules::test_outside_a_sentence_no_compose_rule_is_taken`
+- Still open: the docstring of `test_item14_loop_takes_rules::test_outside_a_sentence_no_compose_rule_is_taken`
   says the closing sweep that once ran outside a sentence is gone; `_stm_reduce_to_single_S`
   still exists (`bin/Models.py`) but takes no rule. Correct it when step 1 of the non-sentence
   plan changes that test.
-- Test names in `test_item14_single_output.py` still say `push`
-  (`test_j_a_look_and_then_push_…`, `test_k_a_look_with_no_push_…`); the operator is `enqueue`.
 
 **4.2 The lessons of spec 3.6, starting with single-word echo.** Open. This is the measure of
 the trial and answers the earlier question "what teaches `done` to an untaught model". On a

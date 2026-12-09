@@ -122,7 +122,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `LuminosityWeight` | decimal | `0.1` | Multiplicative loss penalty for incoherent truths. |
 | `UniversalityWeight` | decimal | `0.1` | Multiplicative loss penalty for unkind propositions. |
 | `allowExcludedMiddle` | int | `1` | Catuskoti policy: `1` permits NEITHER, `-1` enforces classical LEM. |
-| `allowContradiction` | int | `0` | Catuskoti policy: `0` forbids BOTH (non-contradiction), `1` permits paraconsistent BOTH. |
+| `allowContradiction` | int | `1` | Catuskoti policy: `0` forbids BOTH (non-contradiction), `1` permits paraconsistent BOTH. |
 | `gateL1Lambda` | float | `0.0` | L1 sparsity penalty on lift / lower gates. `0` disables. |
 | `loadBalanceWeight` | float | `0.0` | Unread in effect: the value is parsed and nothing consumes it. |
 | `discontinuityLambda` | decimal | `0.0` | Read by the configuration diagnostic in `test_smoothing_regularizer.py`. |
@@ -187,7 +187,6 @@ Training loop and I/O.
 | `reconstructInLoop` | bool | -- | Unread; four configurations still declare it. Word-major sentence training always runs the one tied reconstruction traversal. |
 | `reconstructionBasisLimit` | positive int | `16` | Maximum candidate prototypes per side for approximate reconstruction through the selected compose operator: at most `K*K` pairs. Independent of word, STM and field capacity. The invocation owns detached values and masks; missing candidates or inverses report incompleteness ([Language.py](../bin/Language.py)). It also bounds the lexical shortlist obtained once per generate walk from the admitted training forms; structural candidates remain separate. |
 | `reconstructionPlacement` | `graph` / `compiled` / `eager` | `graph`; BasicModel `compiled` | Run the traversal inside the forward graph, as a separate fullgraph call, or eagerly. The separate call promotes the `eager` backend to `aot_eager` to cache backward too. The `auto` policy resolves to its first configured backend before PyTorch lookup. `BASICMODEL_RECON_PLACEMENT` remains a diagnostic override. Placement changes execution, not the tied objective or 21-value forward state ([Models.py](../bin/Models.py)). |
-| `outputInLoop` | bool | `false`; BasicModel `true` | Where a generate rule or a thought operator runs, `reverseOutput` unfolds owned answer concepts with its bounded generate walk; where none runs (`LanguageSpace.answers_once`), the answer is one output, the conceptual field at `done` reversed once through the percept pyramid (`Output.single_output`), with no walk. The chooser uses the declared `<generate>` rules and stop: training samples actions; evaluation selects the highest-scoring action. It ignores input compose traces, teacher targets and reconstruction witnesses. Unavailable requested operations remain pending and report bounded truncation ([Models.py](../bin/Models.py)). |
 | `outputPolicyWeight` | float | -- | Unread; three configurations still declare it. |
 | `grammarLessonWeight` | float | `1.0` | Weight of supplied grammar annotations: compose-choice cross entropy plus separately annotated generate-choice/child-value loss. Added to the actual `runBatch` total after student output; no term without annotations, on evaluation splits, or on prediction-only trials. `0` disables it. Shared parameters obey reconstruction priority. |
 | `whatScale` | float | `0.7` | Loss weight on the `.what` (content) channel. |
@@ -602,7 +601,7 @@ configuration and is set only by a runtime override.
 | `continuityNorm` | `Mereology.py` (contemplative mixin) | `'inf'` | Norm for the continuity measure (`'l2'` available). Not in the schema, like the two knobs below. |
 | `continuityRatioTarget` | `Mereology.py` | `1.0` | Target ratio for the continuity measure. |
 | `continuitySharpness` | `Mereology.py` | `1.0` | Sharpness of the continuity squash. |
-| `TetralemmaPolicy` block (+ per-space `tetralemmaOverride`) | `util.py` (`tetralemma_policy`) | `allowExcludedMiddle=1`, `allowContradiction=0`, `neitherThreshold=0.1` | Shared catuskoti policy under `<architecture>`; a space sets `<tetralemmaOverride enabled="true">` + its own `<TetralemmaPolicy>` to override. Legacy top-level `<TetralemmaPolicy>` still read as fallback. |
+| `TetralemmaPolicy` block (+ per-space `tetralemmaOverride`) | `util.py` (`tetralemma_policy`) | `allowExcludedMiddle=1`, `allowContradiction=1`, `neitherThreshold=0.1` | Shared catuskoti policy under `<architecture>`; a space sets `<tetralemmaOverride enabled="true">` + its own `<TetralemmaPolicy>` to override. Legacy top-level `<TetralemmaPolicy>` still read as fallback. |
 | `hetTolerance` | `AttentionContext.install`, `SentenceField.arrive` | `1.0` | The fraction of overlapping evidence retained on both lanes of an arrival. Zero removes the shared overlap, and one preserves both lanes. |
 | `device` | `Models.py` (run entry) | unset | Runtime device (`cpu`, `gpu`, `cuda`, `mps`), used only when `BASICMODEL_DEVICE` is unset. |
 

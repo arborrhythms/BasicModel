@@ -32,7 +32,11 @@ def _markdown_files():
 
 
 def _relative_targets(text):
-    for match in _LINK.finditer(text):
+    # Strip fenced code blocks and inline code spans so math/code expressions
+    # such as ``g[k](v)`` are not misparsed as Markdown links.
+    stripped = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+    stripped = re.sub(r"`[^`\n]+`", "", stripped)
+    for match in _LINK.finditer(stripped):
         target = match.group(1)
         if target.startswith(("http://", "https://", "mailto:", "#")):
             continue

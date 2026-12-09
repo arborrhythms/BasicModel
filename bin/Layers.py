@@ -13109,7 +13109,7 @@ class TruthLayer(Layer):
 
     def tetralemma_balance_penalty(self, bivector_activation: torch.Tensor,
                                allow_excluded_middle: int = 1,
-                               allow_contradiction: int = 0,
+                               allow_contradiction: int = 1,
                                neither_threshold: float = 0.1) -> torch.Tensor:
         """Penalize forbidden corners of the quaternary truth lattice (tetralemma).
 

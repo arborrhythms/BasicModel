@@ -25,7 +25,6 @@
     <training>
       <numEpochs>17</numEpochs>
       <batchSize>8</batchSize>
-      <outputInLoop>true</outputInLoop>
       <numWorkers>0</numWorkers>
       <learningRate>0.001</learningRate>
       <autoload>false</autoload>

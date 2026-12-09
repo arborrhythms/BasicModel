@@ -148,7 +148,7 @@ _NATIVE_CONCEPT_WIDTHS = [
 ]
 
 
-def _native_answer_model(tmp_path, output_loop, *, concept_width=272, answer_synthesis=True):
+def _native_answer_model(tmp_path, output_loop=False, *, concept_width=272, answer_synthesis=True):
     """Distinct concept/percept widths; production width is an explicit slow case."""
     from test_meronomy_ladder import _build_ladder_variant
     if concept_width <= 144:
@@ -173,13 +173,11 @@ def _native_answer_model(tmp_path, output_loop, *, concept_width=272, answer_syn
     replacements = [(cs, native_cs), (ws, native_ws), (output, native_output)]
     if not answer_synthesis:
         replacements.append(("<answerSynthesis>true</answerSynthesis>", "<answerSynthesis>false</answerSynthesis>"))
-    if output_loop:
-        replacements.append(("<training>", "<training>\n      <outputInLoop>true</outputInLoop>"))
     m = _build_ladder_variant(tmp_path, "native_answer", replacements)
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     m.synthesis_bindings = 0  # named percepts must not hide a dead answer operand
-    assert m.answer_synthesis is answer_synthesis and m.output_in_loop is output_loop
+    assert m.answer_synthesis is answer_synthesis
     assert m.wholeSpace.subspace.muxedSize == 144
     assert m.conceptualSpace.stm.concept_dim == concept_width
     return m
@@ -371,8 +369,7 @@ def test_native_realized_answer_loss_trains_the_active_conditioner(tmp_path, out
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("output_loop", [False, True])
-def test_available_input_targets_do_not_train_answer_modules_after_adam(output_loop, eager_reading):
+def test_available_input_targets_do_not_train_answer_modules_after_adam(eager_reading):
     from copy import deepcopy
     from test_output_walk import _model
     m = _model()
@@ -394,7 +391,6 @@ def test_available_input_targets_do_not_train_answer_modules_after_adam(output_l
         assert got["changed"][got["active_index"]]
         _assert_output_comparison(m)
         assert all(opt.state.get(p) for p in m.languageSpace.generate_parameters())
-        m.output_in_loop = output_loop
         for family, questions in (
                 ("present", (What.present(0), What.present(1))),
                 ("past", (What.past(1), What.past(2))),

@@ -3,7 +3,7 @@
 The goal is training at 20 sentences per second on the Apple M4 Max (32-core GPU, 36 GiB).
 On the actual `data/BasicModel.xml` + `math_chain` target (`B=8`, MPS), Fix #1 currently runs
 at **0.282 sentences/s** eager and **0.249 sentences/s** with `MODEL_COMPILE=inductor` across
-8 compiled sub-regions (see [the benchmark log](../benchmarks/2026-12-03-sentence-speed-baseline.md)).
+8 compiled sub-regions (see `doc/benchmarks/2026-12-03-sentence-speed-baseline.md`).
 The arithmetic is not what limits it: the work per word is about that of a depth-4 NanoChat,
 roughly 40M parameters touched ([FutureWork](../FutureWork.md#throughput-levers-for-the-serial-loop)),
 and ~90% of brick wall time goes to CPU-side Python orchestration and GPU→CPU host reads
@@ -106,7 +106,7 @@ and ~90% of brick wall time goes to CPU-side Python orchestration and GPU→CPU 
 0. **Measure first (ongoing per step).** Record throughput, Python/Torch call counts, host
    reads (`.tolist()`, `.item()`, `bool()`, `int()`), graph breaks (`TORCH_LOGS=graph_breaks`),
    and peak MPS allocated/driver memory in
-   [the benchmark log](../benchmarks/2026-12-03-sentence-speed-baseline.md) on `data/BasicModel.xml`
+   `doc/benchmarks/2026-12-03-sentence-speed-baseline.md` on `data/BasicModel.xml`
    + `math_chain` (`B=8`, `MODEL_COMPILE=inductor` on `ArborStudio.local`).
 
 1. **Canonical GPU-resident data structures only, zero data copies.**

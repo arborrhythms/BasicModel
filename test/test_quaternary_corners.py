@@ -111,14 +111,15 @@ class TestConfigScoping(unittest.TestCase):
     """Verifies XML knob parsing hits the expected defaults."""
 
     def test_default_values(self):
-        """Without explicit XML, Models.py parse should yield (+1, 0)."""
-        # This is a module-level smoke test: the parse lives at
-        # BasicModel.__init__ and requires a full model to exercise. Here
-        # we validate the *default fallback* used in the getattr calls.
-        default_em = 1
-        default_contra = 0
-        self.assertEqual(default_em, 1)
-        self.assertEqual(default_contra, 0)
+        """Without explicit XML, Models.py parse should yield (+1, +1)."""
+        import inspect
+        import util
+        from Layers import TruthLayer
+        from Language import SymbolSubSpace
+        assert inspect.signature(TruthLayer.tetralemma_balance_penalty).parameters['allow_contradiction'].default == 1
+        assert inspect.signature(SymbolSubSpace.truth_modulated_loss).parameters['allow_contradiction'].default == 1
+        cfg = util.XMLConfig()
+        assert cfg.tetralemma_policy('architecture')[:2] == (1, 1)
 
 
 class TestTruthFusion(unittest.TestCase):

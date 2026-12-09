@@ -1,5 +1,8 @@
-"""Read the normal writer's result, then change only what the scorer expects."""
+"""Read the normal writer's result, hold the wanted text fixed, and vary only the answer."""
+from dataclasses import replace
+
 import torch
+import torch.nn.functional as F
 
 from test_item17_echo import echo, echo_model
 from test_item17_places import nominate
@@ -10,7 +13,21 @@ from test_item14_tree_operators import supplied
 SPOKEN = '* done enqueue act'
 
 
+def _variant_answer(template, text):
+    """Build an AnswerConstruction whose bytes spell ``text`` at the peak
+    per-position strength of ``template.byte_amounts``."""
+    raw = torch.tensor(list(text.encode('utf8')), dtype=torch.long, device=template.byte_amounts.device)
+    grade = template.byte_amounts[0, :len(raw)].detach().amax(-1)
+    if len(grade) < len(raw):
+        fill = template.byte_amounts[0].detach().amax()
+        grade = F.pad(grade, (0, len(raw) - len(grade)), value=float(fill))
+    amounts = (F.one_hot(raw, 256).to(template.byte_amounts.dtype) * grade[:, None])[None]
+    surface = raw[None, None]
+    return replace(template, actual=surface, surface=surface, byte_amounts=amounts, texts=(text,))
+
+
 def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch, eager_reading):
+    from Understanding import MotorField
     model = echo_model(tmp_path, monkeypatch, rules=SPOKEN)
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
     # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
@@ -47,19 +64,36 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     def scored(output, targets):
         result = score(output, targets)
         if output.texts == ('Felix.',):
-            costs = [score(output, [wanted])[0] for wanted in ('Felix.', 'Fylix.', '.Felix', ' Felix.', 'Felix', '')]
+            untouched_motor = MotorField(
+                output.answer_field.concept_ids,
+                torch.zeros_like(output.answer_field.evidence),
+                torch.full_like(output.answer_field.where, -1),
+                torch.full_like(output.answer_field.when, -1),
+                None,
+                motor_activity=output.answer_field.motor_activity[:0],
+            )
+            variants = (
+                output,
+                _variant_answer(output, 'Fylix.'),
+                _variant_answer(output, '.Felix'),
+                _variant_answer(output, ' Felix.'),
+                _variant_answer(output, 'Felix'),
+                _variant_answer(output, '      '),
+                replace(output, answer_field=untouched_motor),
+            )
+            costs = [result[0]] + [score(variant, ['Felix.'])[0] for variant in variants[1:]]
             comparisons.append([float(cost.detach()) for cost in costs])
             if output.byte_amounts.requires_grad:
-                (gradient,) = torch.autograd.grad(costs[1], output.byte_amounts, retain_graph=True)
+                (gradient,) = torch.autograd.grad(costs[0], output.byte_amounts, retain_graph=True)
                 gradients.append(float(gradient.abs().sum()))
                 # A selected reference can own a fixed spelling. Measure which
                 # continuous paths the returned answer actually trains.
                 sigma = model._concept_owner().install_order_zero()
-                (update,) = torch.autograd.grad(costs[1], sigma.value, retain_graph=True, allow_unused=True)
+                (update,) = torch.autograd.grad(costs[0], sigma.value, retain_graph=True, allow_unused=True)
                 if update is not None:
                     sigma_gradients.append(float(update.abs().sum()))
                 if output.concepts.requires_grad:
-                    (walk,) = torch.autograd.grad(costs[1], output.concepts, retain_graph=True, allow_unused=True)
+                    (walk,) = torch.autograd.grad(costs[0], output.concepts, retain_graph=True, allow_unused=True)
                     if walk is not None:
                         walk_gradients.append(float(walk.abs().sum()))
         return result
@@ -75,10 +109,11 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         batch = echo(model, 0, 'Felix.', train=True, optimizer=model.getOptimizer())
         assert bytes(batch.outputPred.detach().flatten().tolist()).rstrip(b'\0') == b'Felix.'
         assert comparisons and all(correct < min(errors) for correct, *errors in comparisons)
+        assert all(spaces < untouched for *_, spaces, untouched in comparisons)
         assert gradients and max(gradients) > 0
         assert sigma_gradients and max(sigma_gradients) > 0
         assert any(bool((extent[:, 0] >= 0).any()) for extent in requests)
-        print('Felix. exact, substituted, reordered, shifted, missing mark, silence:', comparisons[-1])
+        print('Felix. exact, substituted, reordered, shifted, missing mark, spaces, untouched:', comparisons[-1])
         print('Gradient L1 at emitted bytes, order-zero sigma and walk leaves:',
               max(gradients), max(sigma_gradients), max(walk_gradients, default=0.))
     finally:
@@ -86,31 +121,32 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
 
 
 def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_path, monkeypatch, eager_reading):
+    from taught_cut import install, taught_cut
     from test_item17_echo import answer_text
     texts = ('This That', 'That This')
-    model = echo_model(tmp_path, monkeypatch, rules=SPOKEN)
+    model = install(echo_model(tmp_path, monkeypatch, rules=SPOKEN), taught_cut())
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
     # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
     # not voluntary chosen, no action happens"), so the test supplies the
-    # reading in source order, each unit's enqueue, then act
-    # (once the words are nominated).
+    # reading in source order, each unit's enqueue, then two acts
+    # (once the individual words are nominated).
     from reading_fixtures import SourceOrder
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     try:
-        nominate(model, ('This', 'That', *texts))
+        nominate(model, ('This', 'That'))
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
         for index, text in enumerate(texts):
-            # Each reading is supplied its own act.
+            # Each reading is supplied an act for each of the two words.
             with monkeypatch.context() as reading:
-                supplied(model, reading, ['act'])
+                supplied(model, reading, ['act', 'act'])
                 batch = echo(model, index, text, train=False, optimizer=None)
-            assert answer_text(batch.outputPred) == text
+            assert answer_text(batch.outputPred).replace('\x00', ' ') == text
             answer = model._last_answer_construction
             with torch.no_grad():
                 exact = model._output_target_cost(answer, [text])
-                transposed = model._output_target_cost(answer, [texts[1 - index]])
+                transposed = model._output_target_cost(_variant_answer(answer, texts[1 - index]), [text])
             assert exact.item() < transposed.item()
             model.End()
     finally:

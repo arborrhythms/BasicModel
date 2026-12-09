@@ -2498,10 +2498,6 @@ class BaseModel(Mereology, nn.Module):
         self.action_rate_ratio = float(TheXMLConfig.training('actionRateRatio', 1.))
         if not math.isfinite(self.action_rate_ratio) or not 0 < self.action_rate_ratio <= 1:
             raise ValueError('actionRateRatio must be finite and in (0, 1]')
-        # Slice 3: the answer realisation's generate walk as the second
-        # compiled loop (its own state, policy and termination).
-        self.output_in_loop = bool(
-            TheXMLConfig.training("outputInLoop"))
         # The global projection is retired. Reject stale configuration rather
         # than silently promising a training policy that no longer exists.
         for retired in ("reconstructionPriority", "outputGradientRatio",
@@ -10576,9 +10572,23 @@ class BasicModel(BaseModel):
             elif isinstance(value,str) and single:
                 # The single output is the reconstruction's own reversal, so
                 # it is charged as the reconstruction is, at the requested byte place.
+                # An untouched MotorField represents an uninitialized motor
+                # cortex and pays the noise penalty (> emitted silence).
                 from SentenceField import answer_charge
-                costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
-                                           place=getattr(value, 'place', 0)).squeeze(0))
+                from Understanding import MotorField
+                field = construction.answer_field
+                if isinstance(field, MotorField):
+                    ma = field.motor_activity
+                    painted = ma is not None and ma.shape[1] > row and bool(ma[:, row].any())
+                else:
+                    painted = True
+                if not painted:
+                    width = max(len(value.encode('utf8')), 1)
+                    noise = torch.rand((1, width, 256), device=actual.device, dtype=torch.get_default_dtype())
+                    costs.append(answer_charge(self, noise, value, place=getattr(value, 'place', 0)).squeeze(0))
+                else:
+                    costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
+                                               place=getattr(value, 'place', 0)).squeeze(0))
             elif isinstance(value,str):
                 from FieldReverse import answer_pyramid_cost
                 costs.append(answer_pyramid_cost(self.perceptualSpace.percept_store,
@@ -15898,7 +15908,7 @@ class BasicModel(BaseModel):
                     universality_weight=getattr(self, 'universality_weight', 0.1),
                     truth_loss_weight=getattr(self, 'truth_loss_weight', 0.0),
                     allow_excluded_middle=getattr(self, 'allow_excluded_middle', 1),
-                    allow_contradiction=getattr(self, 'allow_contradiction', 0),
+                    allow_contradiction=getattr(self, 'allow_contradiction', 1),
                     model=self,
                     gradient_objectives=gradient_objectives,
                 )
@@ -17262,11 +17272,11 @@ class BasicModel(BaseModel):
         # (epistemic uncertainty) but forbid BOTH (classical
         # non-contradiction):
         #   allowExcludedMiddle=1  permit NEITHER
-        #   allowContradiction=0   forbid BOTH
-        self.allow_excluded_middle = int(
-            TheXMLConfig.get("architecture.allowExcludedMiddle", default=1) or 1)
-        self.allow_contradiction = int(
-            TheXMLConfig.get("architecture.allowContradiction", default=0) or 0)
+        #   allowContradiction=1   permit BOTH (default; Alec, 2026-12-08)
+        raw_em = TheXMLConfig.get("architecture.allowExcludedMiddle", default=1)
+        self.allow_excluded_middle = 1 if raw_em is None else int(raw_em)
+        raw_contra = TheXMLConfig.get("architecture.allowContradiction", default=1)
+        self.allow_contradiction = 1 if raw_contra is None else int(raw_contra)
         self.truth_loss_weight = float(TheXMLConfig.training("TruthLoss", default=0.0) or 0.0)
         self.equality_loss_weight = float(TheXMLConfig.training("equalityLossWeight"))
         if float(TheXMLConfig.training("answerLossWeight", default=0.0) or 0.0):
@@ -21017,7 +21027,13 @@ class BasicModel(BaseModel):
         # operators, or, where it took none, the cost of not trying
         # (WholePaths.not_trying).
         from Interpret import SilenceLayer
-        silent = SilenceLayer.silent(lang[11][:, sid], active) & (observation['arrival_count'] > 0)
+        loop_ops = getattr(self, '_sentence_operators', None)
+        ans = None if loop_ops is None else getattr(loop_ops, 'answer', None)
+        if ans is None:
+            spoke = torch.zeros_like(active)
+        else:
+            spoke = ((ans[0] if isinstance(ans, tuple) else ans) > 0).to(active.device, dtype=torch.bool)
+        silent = SilenceLayer.silent(lang[11][:, sid], active) & (observation['arrival_count'] > 0) & (~spoke)
         if torch.compiler.is_compiling() or bool(silent.any()):
             errors.add('compose.silence', silent.to(root), category='reconstruction',
                        objective='reconstruction', side='R', kind='relative')

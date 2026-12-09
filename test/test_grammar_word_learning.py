@@ -169,7 +169,7 @@ def test_normal_text_reconstruction_updates_the_grammar_chooser(tmp_path, monkey
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model.symbol_field_loss_weight = 0.0
-    assert model.output_in_loop and model.languageSpace._generate_choices > 0
+    assert model.languageSpace._generate_choices > 0
     assert model.loss.reconstruction_scale == 1.0
     chooser = model.languageSpace._tree_layer(2).chooser
     before = {name: value.detach().clone() for name, value in chooser.named_parameters()}

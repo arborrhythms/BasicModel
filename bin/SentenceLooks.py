@@ -150,6 +150,12 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     width = min(W, extent.shape[1])
     inside = F.pad(extent[:, :width], (0, W - width))
     word = torch.where(known & inside & has_match & (concept > 0), concept, -torch.inf)
+    # If unsupervised updates drove every known word's concept evidence down to
+    # zero while it still lies inside the look's extent with perceptual presence,
+    # fall back to perceptual presence so attend() does not spin out the budget.
+    fallback = torch.where(known & inside & has_match & (presence > 0) & (concept >= 0),
+                           presence.to(torch.float32), -torch.inf)
+    word = torch.where(torch.isfinite(word).any(-1, keepdim=True), word, fallback)
     unknown = torch.where(~known & (presence > 0), presence.to(torch.float32), -torch.inf)
     if general:
         return torch.where(known, word, unknown)

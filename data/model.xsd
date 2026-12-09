@@ -529,8 +529,8 @@
            truth semantics.
              allowExcludedMiddle:  1  = permit NEITHER (default)
                                   -1  = forbid NEITHER (classical LEM)
-             allowContradiction:   0  = forbid BOTH (default, non-contradiction)
-                                   1  = permit BOTH (paraconsistent / LP)
+             allowContradiction:   0  = forbid BOTH (non-contradiction)
+                                   1  = permit BOTH (default, paraconsistent / LP)
        -->
       <xs:element name="allowExcludedMiddle" type="xs:integer" minOccurs="0"/>
       <xs:element name="allowContradiction" type="xs:integer" minOccurs="0"/>
@@ -916,7 +916,6 @@
       <!-- Fixed power-of-two capacity for a sentence's primed symbol bank
            (all sentence words plus the strongest opened concepts by evidence). -->
       <xs:element name="primedSeenCapacity" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="outputInLoop" type="xs:boolean" minOccurs="0"/>
       <!-- Weight of sampled output-action credit from supplied supervised
            answer error. Input compose choices are not answer supervision;
            unavailable targets and zero weight give no policy update. -->

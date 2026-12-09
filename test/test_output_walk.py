@@ -18,9 +18,7 @@ def _model():
     import tempfile
     from pathlib import Path as _P
     from test_meronomy_ladder import _build_ladder_variant
-    m = _build_ladder_variant(_P(tempfile.mkdtemp()), "walk", [
-        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>")])
-    m.output_in_loop = True
+    m = _build_ladder_variant(_P(tempfile.mkdtemp()), "walk", [])
     return m
 
 
@@ -239,8 +237,7 @@ def test_answer_materialises_as_its_own_conceptual_idea_and_realises_through_the
     from test_meronomy_ladder import _build_ladder_variant
     from test_compiled_word_chunk import _stage_fullgraph_tensor_peer
     from What import What
-    m = _build_ladder_variant(_P(tempfile.mkdtemp()), "walk_e2e", [
-        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>")])
+    m = _build_ladder_variant(_P(tempfile.mkdtemp()), "walk_e2e", [])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     m.reconstruct_in_loop = False
@@ -722,7 +719,6 @@ def _generate_variant(tmp_path, names, remove_compose=()):
     path = tmp_path / "independent.grammar"
     grammar.write(path, encoding="unicode")
     return _build_ladder_variant(tmp_path, "independent_generate", [
-        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>"),
         ("<grammar>ladder.grammar</grammar>", f"<grammar>{path}</grammar>")])
 
 
@@ -912,7 +908,6 @@ def test_resolved_recall_keeps_its_program_after_memory_advances(tmp_path, monke
     from What import What
     from test_meronomy_ladder import _build_ladder_variant
     m = _build_ladder_variant(tmp_path, "owned_recall", [
-        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>")])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
@@ -1001,7 +996,6 @@ def test_packed_recall_observes_captured_sentence_programs(tmp_path, eager_readi
     from test_meronomy_ladder import _build_ladder_variant
     m = _build_ladder_variant(tmp_path, "owned_packed", [
         ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
-        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>")])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None

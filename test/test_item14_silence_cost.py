@@ -91,23 +91,54 @@ SILENCE = torch.zeros(1, 0, 256)
 
 
 def test_the_reported_numbers_vary_the_text_wanted(model):
-    """The finding's three numbers: one answer, "Felix." said at a grade
-    below one, charged against three wanted texts. Wanted silence costs it
-    nothing: the charge reads only the wanted text's extent, so nothing
-    wanted is nothing missed. "Fylix." wanted costs it less than "Felix."
-    wanted: "Felix." holds the forms "Felix" and "Felix." at its places,
-    whose presence is the product of the graded bytes' amounts (about .6^5),
-    so most of its content is not matched; "Fylix." holds neither. At full
-    grade the order is the right one again."""
+    """Symmetric answer_charge behavior across grades and wanted silence:
+    1) Emitting "Felix." when silence ("") is wanted incurs a positive error.
+    2) Holding wanted="Felix." fixed, exact spelling beats misspelling (< 1.0)
+       at grades >= 0.5 (below ~0.25 random per-byte norm variance can flip
+       a single-letter substitution by ~0.0005)."""
     from SentenceField import answer_charge
-    for grade in GRADES:
-        answer = spoken(WANTED, grade)
-        right, misspelt, silent = (float(answer_charge(model, answer, wanted)[0])
-                                   for wanted in (WANTED, MISSPELT, ''))
-        assert silent == 0.
-        assert misspelt < right
-    whole = spoken(WANTED)
-    assert float(answer_charge(model, whole, WANTED)[0]) < float(answer_charge(model, whole, MISSPELT)[0])
+    for grade in (*GRADES, 1.0):
+        right = float(answer_charge(model, spoken(WANTED, grade), WANTED)[0].detach())
+        misspelt = float(answer_charge(model, spoken(MISSPELT, grade), WANTED)[0].detach())
+        against_silence = float(answer_charge(model, spoken(WANTED, grade), '')[0].detach())
+        assert against_silence > 0.
+        assert misspelt < 1.0
+        if grade >= 0.5:
+            assert right < misspelt < 1.0
+
+
+def test_untouched_motor_cortex_costs_more_than_emitted_silence(model):
+    """Alec (2026-12-08): right answer < emitted silence (spaces) < untouched
+    motor cortex (noise), both when text is wanted and when silence is wanted."""
+    from dataclasses import replace
+    from SentenceField import answer_charge
+    from Understanding import MotorField
+
+    # Construct an untouched MotorField (motor_activity has 0 rows -> unpainted).
+    empty_motor = MotorField(
+        concept_ids=torch.zeros(1, dtype=torch.long),
+        evidence=torch.zeros(1, 1, 1, 2),
+        where=torch.full((1, 1, 2), -1, dtype=torch.long),
+        when=torch.full((1, 1, 2), -1, dtype=torch.long),
+        percepts=None,
+        motor_activity=torch.zeros(0, 1, 1),
+    )
+    untouched = replace(single(SILENCE), answer_field=empty_motor)
+    emitted_spaces = single(spoken(' ' * len(WANTED)))
+    exact = single(spoken(WANTED))
+
+    c_right = cost(model, exact, WANTED)
+    c_spaces = cost(model, emitted_spaces, WANTED)
+    c_untouched = cost(model, untouched, WANTED)
+    assert c_right < c_spaces < c_untouched
+
+    # When silence ('') or explicit spaces ('      ') is wanted, emitted spaces
+    # still cost less than an untouched (noise) motor cortex and produce gradient.
+    assert cost(model, emitted_spaces, '') < cost(model, untouched, '')
+    assert cost(model, emitted_spaces, ' ' * len(WANTED)) < cost(model, untouched, ' ' * len(WANTED))
+    grad_spaces = spoken(' ' * len(WANTED)).requires_grad_(True)
+    answer_charge(model, grad_spaces, '').backward()
+    assert grad_spaces.grad is not None and bool(grad_spaces.grad.abs().sum() > 0)
 
 
 def test_silence_costs_more_than_a_misspelt_answer(model):

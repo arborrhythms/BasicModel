@@ -732,20 +732,34 @@ def answer_charge(model, amounts, text, place=0):
     """The error of a text answer put back as graded bytes ``amounts`` ``[1,
     P, 256]``, charged as the input's reconstruction is (:func:`charge`):
     the content put back against the content of ``text``'s bytes standing
-    at byte ``place``, by the spatial pyramid match (one less the match over
-    the wanted content's total, :meth:`Layers.Error.pyramid`). Returns
-    ``[1]``."""
+    at byte ``place``, by the symmetric spatial pyramid match (missing
+    wanted content plus spurious emitted content, over the wanted content's
+    total when non-empty, or over ``width`` when silence is wanted so
+    emitted bytes still receive a differentiable charge). Includes unseen
+    byte channels so uninitialized motor noise and unadmitted bytes (such
+    as spaces) are always scored. Returns ``[1]``."""
+    from FieldReverse import byte_rows
     from Layers import Error
+    store = model.perceptualSpace.percept_store
     wanted = torch.tensor(list(text.encode('utf8')), dtype=torch.long, device=amounts.device)
     width = max(amounts.shape[1], place + len(wanted), 1)
     raw = amounts.new_zeros(1, width, dtype=torch.long)
     raw[0, place:place + len(wanted)] = wanted
     positions = torch.arange(width, device=amounts.device)[None]
     scope = (positions >= place) & (positions < place + len(wanted))
-    put, target, _ = contents(model.perceptualSpace.percept_store,
-                              F.pad(amounts, (0, 0, 0, width - amounts.shape[1])), raw, scope, scope)
+    padded = F.pad(amounts, (0, 0, 0, width - amounts.shape[1]))
+    put, target, _ = contents(store, padded, raw, scope, scope)
+    missing = byte_rows(store).to(amounts.device) < 0
+    if bool(missing.any()):
+        put = torch.cat((put, padded[..., missing]), -1)
+        wanted_amounts = F.one_hot(raw.clamp(0, 255), 256).to(padded) * scope[..., None]
+        target = torch.cat((target, wanted_amounts[..., missing]), -1)
     errors = Error()
-    return errors.pyramid('answer', put, target).reshape(1)
+    K, wanted_total = errors.pyramid_match(put, target, (1,))
+    put_total = put.clamp_min(0).flatten(1).sum(-1)
+    excess = (wanted_total - K) + (put_total - K)
+    baseline = wanted_total if len(wanted) else put_total.new_full(put_total.shape, float(width))
+    return errors.error('answer', excess, baseline).reshape(1)
 
 
 def _reconstruct_core(recon_percepts, field_where, cost, raw, decoded,

@@ -37,7 +37,7 @@
          <tetralemmaOverride enabled="true"> opts out. -->
     <TetralemmaPolicy>
       <allowExcludedMiddle>1</allowExcludedMiddle>
-      <allowContradiction>0</allowContradiction>
+      <allowContradiction>1</allowContradiction>
       <neitherThreshold>0.1</neitherThreshold>
     </TetralemmaPolicy>
 

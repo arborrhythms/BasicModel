@@ -423,11 +423,6 @@ class OccurrenceCredit:
         width = 1 << max(0, (int(self.bank.surface_width) - 1).bit_length())
         return fn(self.observed, self.bank.span, self.bank.activity, width, anticipated, span)
 
-    def observe(self, anticipated, span, *, _core_fn=None):
-        term = self.measure(anticipated, span, _core_fn=_core_fn)
-        if term is not None:
-            self.terms.append(term)
-
     def for_rows(self, rows):
         from copy import copy
         selected = copy(self)

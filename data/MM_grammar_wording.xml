@@ -44,7 +44,6 @@
       <reconstructInLoop>true</reconstructInLoop>
       <reconstructionPlacement>compiled</reconstructionPlacement>
       <reconstructionBasisLimit>16</reconstructionBasisLimit>
-      <outputInLoop>true</outputInLoop>
       <outputPolicyWeight>1.0</outputPolicyWeight>
       <leafDistillWeight>0.0</leafDistillWeight>
       <sentenceExpectation>true</sentenceExpectation>

@@ -195,39 +195,24 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
       Reading: the cost order is right answer < silence (spaces the model emitted) <
       motor cortex left as it started; starting it as noise is his suggestion for how, not
       a ruling ("maybe"). A test should pin the order on one wanted text.
-  - *Unstable, `test_item14_text_and_intensity.py` (2026-12-08).* Three runs of the file on
-    one tree gave: `test_a_text_model_answers_an_intensity` failed, both failed, only
-    `test_output_intensity` failed. The first fails with `AssertionError: act` at
-    `test/test_item14_tree_operators.py:46` (the supplied `act` was not offered, so the tree
-    had no entry at that round); the second with intensity 0.0. It also failed once at
-    `76884b7abd`, before the split and model-XML commits. Not traced.
+  - *Silence, uninitialized motor cortex, and `test_output_percept_pyramid.py` (closed, 2026-12-08).*
+    `SentenceField.answer_charge` now computes symmetric spatial pyramid error (`(wanted_total - K) + (put_total - K)`), includes unseen byte channels, and charges emitted bytes when `wanted == ""`; `Models._output_target_cost` scores an untouched `MotorField` as uniform random noise, pinning `right answer < emitted spaces < untouched motor cortex` in `test/test_item14_silence_cost.py` (with `right < misspelt` across `grade >= 0.5`; at `<= 0.25` random per-byte norm variance can flip a single substitution by `~0.0005`). `test/test_output_percept_pyramid.py` is restated to vary the answer at fixed wanted text (`'Felix.'`, `'This That'` / `'That This'`) and passes.
+  - *`test_item14_text_and_intensity.py` instability (closed, 2026-12-08).* Root causes fixed:
+    `Models._sentence_path_cost` read `observation.get('operators')` instead of `self._sentence_operators`, charging `compose.silence` on `act`-spoken single-word rows and letting a silent departure beat `act` (`test_output_intensity` 0.0 grad); and `SentenceLooks.word_activity` now falls back to perceptual presence when unsupervised training zeroes a known word's concept evidence inside the look extent (`test_a_text_model_answers_an_intensity`). Verified 5/5 consecutive passes.
+  - *Legacy cleanups and `test_doc_links.py` (closed, 2026-12-08).* Deleted unused `OccurrenceCredit.observe` (`bin/LookForecast.py`) and dead `outputInLoop` (`bin/Models.py`, `data/model.xsd`, 14 `data/*.xml`, `doc/Params.md`, tests); renamed `test_j`/`test_k` in `test_item14_single_output.py` from `push` to `enqueue`; updated `doc/ModelLoop.md` for `think()` removal; fixed `test/test_doc_links.py` to skip code spans/blocks and updated gitignored benchmark links in `todo.md` and `doc/plans/2026-12-03-item1-2-sentence-speed.md` (101/101 Markdown files clean).
   - *What `.reverse()` alone can split (2026-12-08).* Built as Alec asked; it works for
     `surface`, `implies`, `ask`, `not`, `lift`, `lower_unary` and for no other generate rule.
     `part(A, B)` returns `B`, `whole(A, B)` returns `A`, and `intersection`, `union` and the
     arithmetic operators map two codes to one, so no reverse of those modules can give back
-    two operands; they have no weights. Table and math in `doc/STM.md`. For Alec: are these
-    operators to be rebuilt as learned sigma/pi modules whose result keeps both operands?
+    two operands; they have no weights. Table and math in `doc/STM.md`. Folded into the joint
+    item 1.3 + 1.25 operator pass.
   - *Naming.* Alec: "please stop saying "look", use "attend". attend() reads sensory cortex
     from input, imagine() writes sensory cortex from concepts." Code and docs still carry
     `Looks`, `LookBuffer`, `SentenceLooks.py`, `LOOK_OPERATORS`, `test_open_look.py`; a rename
-    is not done.
-  - *Speaking when silence is wanted* costs 0 on the motor output and nearly 1 on the generate
-    walk. Asked of Alec, not answered: slight `act` penalty only, or the full output error.
-  - *Correct against misspelt at byte grades near 0.05 to 0.25*: correct can cost about 0.0003
-    more. Not asserted in `test_item14_silence_cost.py`.
-  - `test_output_percept_pyramid.py` still orders costs by varying the wanted text (silence
-    wanted costs 0, "Fylix." .38, "Felix." .88); these are on different scales. To restate by
-    varying the answer. `test_output_intensity` still reads zero intensity.
-  - The thought-level `act` has no route to intensity.
+    stays for the end of the joint 1.3 + 1.25 pass.
+  - The thought-level `act` has no route to intensity (retained for the walk retirement pass).
   - `LOOP_CONTEXT_DIM` went from 7 to 6: a checkpoint saved with the 7-wide
     `loop_context_proj.weight` does not load.
-  - `data/lessons/age-chart.json:13` opens `dequeue` at age 2.75 without `act` (now a pure
-    drop); `doc/ModelLoop.md:30` describes `think()` presenting the current STM reference
-    during a preorder traversal, written before `think` removed its entry.
-  - `test_doc_links.py` fails on three files in a real checkout (not the export artefact):
-    `doc/benchmarks/2026-12-03-sentence-speed-baseline.md` is linked from `todo.md` and
-    `doc/plans/2026-12-03-item1-2-sentence-speed.md` and is not in the tree (item 1.2), and
-    `doc/plans/2026-12-04-new-proposal-for-language.md` has two links to `v`.
   - Memory stack, for the spot check after the refactor: `test_item18_trust.py` (the fixture
     admits "hello" as word 87 and the lesson's reading nominates a second concept 133 for the
     same form, so `word_object_poles` finds neither on the native field and trust evidence is
@@ -251,11 +236,10 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     read (`bin/Language.py:12202`), `data/model.xml:640` sets `* -done`, and it fills the
     `rule_available` flags the chooser is masked by. Reading: the setting, the flags and the
     mask are to be removed, so every rule can be chosen and the outcome teaches.
-  - *`allowContradiction=0` as default.* "I think that is doing a collapse always; models will
-    be smarter if we dont force them to collapse." Today: default 0 at `bin/util.py:2193` and
-    `bin/Models.py:17245`, set 0 in `data/model.xml:220` and `data/MentalModel.xml:40`.
-    Reading: the default becomes "contradiction allowed"; whether the setting stays at all is
-    not ruled.
+  - *`allowContradiction=1` as default (closed, 2026-12-08).* "I think that is doing a collapse always; models will
+    be smarter if we dont force them to collapse." Default updated from `0` to `1` in
+    `bin/util.py`, `bin/Models.py`, `bin/Language.py`, `bin/Layers.py`, `data/model.xml`,
+    `data/MentalModel.xml`, `data/model.xsd`, `doc/Params.md`, and `test/test_quaternary_corners.py`.
 
 - **Fix pass on the known failures, `main` at `c70ec69d6e` (2026-12-08).** The 99 files of the
   table below were worked through in four groups, each file run first on the new `main`
@@ -1774,8 +1758,8 @@ Standing rules:
    the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
    item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on
    `ArborStudio.local` using `data/BasicModel.xml`; reconstruction still runs on every sentence
-   ([speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md), [1.4→1.2 handoff](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md), [benchmark
-   log](doc/benchmarks/2026-12-03-sentence-speed-baseline.md)). Ordered execution sequence:
+   ([speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md), [1.4→1.2 handoff](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md),
+   benchmark `doc/benchmarks/2026-12-03-sentence-speed-baseline.md`). Ordered execution sequence:
    1. **Step 1 — Use exclusively the canonical GPU-resident data structures (or their subfields), with zero data copies (Alec, 2026-12-04).**
       Builds on the standing data-ownership rule ([Componentization](doc/Componentization.md#data-ownership-and-preallocated-tensor-contract)):
       - *Memories:* `STM`, `MTM`, `LTM`.

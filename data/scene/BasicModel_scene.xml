@@ -95,7 +95,7 @@
     <whatThinkingHidden>16</whatThinkingHidden>
     <whatThinkingDepth>1</whatThinkingDepth>
     <!-- Resolve an owned answer before producing its words through the
-         declared generate grammar (outputInLoop below), the tied perceptual
+         declared generate grammar, the tied perceptual
          inverse and OutputSpace. The curriculum selects questions; it never
          supplies a surface interpreter or a word-to-operator dictionary. -->
     <answerSynthesis>true</answerSynthesis>
@@ -151,7 +151,6 @@
       <!-- Production wording belongs to <generate>. Its ordinary policy
            learns only when a separately supplied desired answer is present;
            unlabeled FineWeb supplies reconstruction, not fabricated answers. -->
-      <outputInLoop>true</outputInLoop>
       <outputPolicyWeight>1.0</outputPolicyWeight>
       <leafDistillWeight>0.0</leafDistillWeight>
       <!-- Keep the bounded local chooser objective available but outside this

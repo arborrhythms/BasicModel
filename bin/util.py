@@ -2190,7 +2190,7 @@ class XMLConfig:
                 section = "TetralemmaPolicy"
         return (
             int(self.get(f"{section}.allowExcludedMiddle", default=1)),
-            int(self.get(f"{section}.allowContradiction", default=0)),
+            int(self.get(f"{section}.allowContradiction", default=1)),
             float(self.get(f"{section}.neitherThreshold", default=0.1)),
         )
 
