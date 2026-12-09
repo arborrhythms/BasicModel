@@ -2046,6 +2046,18 @@ Standing rules:
        on Bricks 2–4 (`+40%` vs Stage 2C `2.413`); `B=8` `fp32` completed all 7 bricks with **ZERO OOM** (peak
        `7.75 GiB` alloc / `12.42 GiB` driver vs `16.85 GiB` cap) and **`3.5965 sent/s`** warm steady (up to
        `5.183 sent/s`; receipts in [Testing](doc/Testing.md)).
+     - **Parallel `.state` Modal Config + Post-1.4/1.3/1.25 MPS Inductor Follow-up DONE (2026-12-09):**
+       Added defaulted `<parallelState>false</parallelState>` / `<parallelStateWidth>2</parallelStateWidth>`
+       combining `.state` alongside `.what`, `.where`, and `.when` at the first `Pi` (`BasicPercepts`),
+       preserving `B` without `B * W` expansion; enabled fused MPS `Adam`, eliminated dynamic host syncs in
+       `MTM1.offer_read_pairs` / `sigma_step` / `PrependedSymbols` / `SentenceAttention` / `MemoryConsolidation`,
+       and added `DeferredLook` + preallocated pending-promotion slab (`begin_pending` / `stage_pending` /
+       `flush_pending`) + $O((M+P)\log W)$ `unpromoted_offers(..., names=names)` in `CandidateGrowth` / `Memory`.
+       Verified on `ArborStudio.local` (`B=8`, `MODEL_COMPILE=inductor`, `0` OOM, `0` conflicts): Bricks 1–2
+       steady **`4.677 sent/s`** (`host_reads` `680 -> 602`), Brick 6 `21.142s -> 9.222s` (**`2.29x` faster**),
+       `bf16` steady **`0.830 sent/s`** (`0` OOM), `<parallelState>true</parallelState>` `B=8` steady Brick 1
+       **`4.298 sent/s`**, and **`63 passed, 0 failed`** locally and remotely across the 8 targeted pytest files
+       (receipts in [Testing](doc/Testing.md)).
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

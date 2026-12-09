@@ -1923,7 +1923,7 @@ class Attends:
             torch._dynamo.maybe_mark_dynamic(unread, 1)
         narrow_field = s.narrow_fn
         ckpt_narrow = getattr(model, '_checkpoint_narrow', None)
-        use_ckpt_narrow = len(rows) > 4 if ckpt_narrow is None else bool(ckpt_narrow)
+        use_ckpt_narrow = (len(rows) > 4) if ckpt_narrow is None else bool(ckpt_narrow)
         if (use_ckpt_narrow and not s.compiling and torch.is_grad_enabled()
                 and (request.requires_grad or current.requires_grad or own.requires_grad
                      or (previous is not None and previous.requires_grad))):

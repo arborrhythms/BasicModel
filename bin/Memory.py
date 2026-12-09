@@ -6909,9 +6909,18 @@ class MTM1(LTM1):
         self.register_buffer('kinds', self.refs.new_full((inventory,), -1), persistent=False)
         self.register_buffer('orders', self.refs.new_full((inventory,), -1), persistent=False)
         self.register_buffer('names', self.refs.new_full((inventory,), -1), persistent=False)
+        self.register_buffer('_active_kind_rows', self.refs.new_empty(0), persistent=False)
+        self._active_kind_count = 0
+        self.register_buffer('_seat_arange', torch.arange(self.capacity - 1, dtype=torch.long), persistent=False)
         self._symbols_read = None
         # The most things present at one look whose offers are read.
         self.thing_width = int(things)
+        # Upper bound on held[1:][used] across observed looks to elide empty publish() syncs.
+        self._max_possible_held = 0
+
+    def _load_from_state_dict(self, state, prefix, *args, **kwargs):
+        self._max_possible_held = None
+        return super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
     def read_symbols(self, owner):
         """``kinds``: the concept on each row able to be a kind (order one
@@ -6928,6 +6937,7 @@ class MTM1(LTM1):
             return
         kinds = torch.full(self.kinds.shape, -1, dtype=torch.long)
         orders = torch.full(self.orders.shape, -1, dtype=torch.long)
+        active_kinds = []
         for row in store._tensor_row_keys:
             # A column's raised rows hold its concept; a concept made for
             # room holds none of a name.
@@ -6937,12 +6947,16 @@ class MTM1(LTM1):
             orders[row] = owner._row_order(row)
             if alloc.order_of(concept) >= 1:
                 kinds[row] = concept
+                active_kinds.append(int(row))
+        active_kinds.sort()
         named = torch.tensor(table.brought[:len(self.names)], dtype=torch.long)
         names = torch.full(self.names.shape, -1, dtype=torch.long)
         names[:len(named)] = named
         self.kinds.copy_(kinds)
         self.orders.copy_(orders)
         self.names.copy_(names)
+        self._active_kind_rows = self.kinds.new_tensor(active_kinds)
+        self._active_kind_count = len(active_kinds)
         self._symbols_read = stamp
 
     def members(self, owner):
@@ -6969,10 +6983,13 @@ class MTM1(LTM1):
         return torch.where(named, torch.where(against, -2 - concepts, concepts), -1)
 
     def publish(self, promoted):
-        """Return new edges and record the remaining extent in the same transfer."""
+        """Return new edges and record the remaining extent and held bound in one transfer."""
         live = promoted[:, 0] != -1
-        count, n_promo = torch.stack((self.count.reshape(()), live.sum())).tolist()
+        used = self.ref_kinds[1:, 0] != 0
+        peak_held = (self.held[1:] * used).amax().reshape(())
+        count, n_promo, peak = torch.stack((self.count.reshape(()), live.sum(), peak_held)).tolist()
         self._remember_count(count)
+        self._max_possible_held = 0 if count == 0 else int(peak)
         if not n_promo:
             return []
         return [tuple(pair) for pair in promoted[live].tolist()]
@@ -7012,36 +7029,59 @@ class MTM1(LTM1):
         seats in insertion order. A pool that started full reuses its weakest
         seat, including a later nomination of the occupant it just evicted.
         """
-        if not torch.compiler.is_compiling() and len(offers) > self.capacity:
-            # The field pads rejected nominations with -1. In eager mode keep
-            # just the real offers before comparing each against every seat.
+        if not torch.compiler.is_compiling() and offers.device.type == 'cpu' and len(offers) > self.capacity:
+            # The field pads rejected nominations with -1. On CPU keep just
+            # the real offers; device tensors run fixed-shape to avoid nonzero syncs.
             offers = offers[offers[:, 0] != -1]
         if not len(offers):
             return
         refs = self.refs[1:]
         used = self.ref_kinds[1:, 0] != 0
-        matches = (offers[:, None] == refs).all(-1) & used
-        absent = (offers[:, 0] != -1) & ~matches.any(-1)
+        C = len(refs)
         weight, steps, age = self.offer_magnitudes(), self.read_count[1:], self.entered_at[1:]
         weakest = weight == weight.amin()
         weakest &= steps == steps.masked_fill(~weakest, torch.iinfo(steps.dtype).max).amin()
         victim = age.masked_fill(~weakest, torch.iinfo(age.dtype).max).argmin().view(1)
         free = (~used).long().sum()
-        reenter = (free == 0) & matches.index_select(1, victim)[:, 0] & (absent.long().cumsum(0) > 0)
-        new = absent | reenter
-        rank = new.long().cumsum(0) - 1
-        assigned = rank.remainder(free.clamp_min(1))
-        seats = torch.arange(len(refs), device=refs.device)
+        seats = self._seat_arange
         seat_rank = ((~used).long().cumsum(0) - 1).clamp_min(0)
         receiving = ~used | ((free == 0) & (seats == victim))
-        write = new & receiving[:, None] & (assigned == seat_rank[:, None])
-        order = torch.arange(1, len(offers) + 1, device=refs.device)
-        last = torch.where(write, order, 0).amax(-1)
+        free_clamped = free.clamp_min(1)
+        if torch.compiler.is_compiling() or len(offers) * C <= 1 << 18:
+            matches = (offers[:, None] == refs).all(-1) & used
+            absent = (offers[:, 0] != -1) & ~matches.any(-1)
+            reenter = (free == 0) & matches.index_select(1, victim)[:, 0] & (absent.long().cumsum(0) > 0)
+            new = absent | reenter
+            rank = new.long().cumsum(0) - 1
+            assigned = rank.remainder(free_clamped)
+            write = new & receiving[:, None] & (assigned == seat_rank[:, None])
+            order = torch.arange(1, len(offers) + 1, device=refs.device)
+            last = torch.where(write, order, 0).amax(-1)
+            number = new.long().sum()
+        else:
+            chunk = max(1, (1 << 18) // max(1, C))
+            any_match_chunks, vic_match_chunks = [], []
+            victim_pair = refs.index_select(0, victim)[0]
+            vic_used = used.index_select(0, victim)[0]
+            for off in offers.split(chunk, dim=0):
+                m = (off[:, None] == refs).all(-1) & used
+                any_match_chunks.append(m.any(-1))
+                vic_match_chunks.append(((off == victim_pair).all(-1)) & vic_used)
+            absent = (offers[:, 0] != -1) & ~torch.cat(any_match_chunks, dim=0)
+            reenter = (free == 0) & torch.cat(vic_match_chunks, dim=0) & (absent.long().cumsum(0) > 0)
+            new = absent | reenter
+            rank = new.long().cumsum(0) - 1
+            assigned = rank.remainder(free_clamped)
+            number = new.long().sum()
+            last = refs.new_zeros(C)
+            order_full = torch.arange(1, len(offers) + 1, device=refs.device)
+            for new_c, asg_c, ord_c in zip(new.split(chunk), assigned.split(chunk), order_full.split(chunk)):
+                w_c = new_c & receiving[:, None] & (asg_c == seat_rank[:, None])
+                last = torch.maximum(last, torch.where(w_c, ord_c, 0).amax(-1))
         take = last > 0
         index = (last - 1).clamp_min(0)
         refs.copy_(torch.where(take[:, None], offers[index], refs))
         age.copy_(torch.where(take, self.totals[0] + rank[index] + 1, age))
-        number = new.long().sum()
         self.totals[0].add_(number)
         self.totals[2].add_((number - free).clamp_min(0))
         for column in (self.activity, self.read_count, self.held, self.gathered, self.gathered_low):
@@ -7110,6 +7150,8 @@ class MTM1(LTM1):
         used = used & ~(promote | forget)
         self.ref_kinds[1:].copy_(torch.where(used[:, None], SYMBOL, 0))
         self.count.copy_(used.sum())
+        if not torch.compiler.is_compiling() and self._max_possible_held is not None:
+            self._max_possible_held += 1
         # Promotion order is the original insertion order even after a seat
         # has been reused. Invalid entries follow all the promoted ones.
         order = self.entered_at[1:].masked_fill(~promote, torch.iinfo(steps.dtype).max).argsort(stable=True)
@@ -7152,6 +7194,60 @@ class MTMPairRows(MTM1):
         self.register_buffer('gradient_bits', self.refs.new_zeros(self.capacity - 1), persistent=False)
         self.register_buffer('value_bits', self.refs.new_zeros(self.capacity - 1), persistent=False)
         self.register_buffer('_retained_pairs', self.refs.new_empty(0, self.capacity - 1, 2), persistent=False)
+        self.register_buffer('_room_arange', torch.arange(room, dtype=torch.long), persistent=False)
+        self.register_buffer('_pending_pairs', self.refs.new_full((max(2048, room), 2), -1), persistent=False)
+        self._pending_staged = 0
+
+    def begin_pending(self, min_calls=0):
+        """Prepare the preallocated pending-promotion slab and return the call budget per flush."""
+        width = max(1, self.capacity - 1)
+        need = max(1, int(min_calls)) * width
+        if len(self._pending_pairs) < need:
+            cap = max(len(self._pending_pairs), 1 << (need - 1).bit_length())
+            self._pending_pairs = self.refs.new_full((cap, 2), -1)
+        else:
+            self._pending_pairs.fill_(-1)
+        self._pending_staged = 0
+        return max(1, len(self._pending_pairs) // width)
+
+    def pending_prior(self):
+        """Slice of pending promotions staged since the last flush, or None when empty."""
+        if self._pending_staged <= 0:
+            return None
+        return self._pending_pairs[:self._pending_staged * max(1, self.capacity - 1)]
+
+    def stage_pending(self, promoted):
+        """Copy one look's promoted slice ``[capacity - 1, 2]`` into the pending slab without host sync."""
+        width = max(1, self.capacity - 1)
+        start = self._pending_staged * width
+        end = start + len(promoted)
+        if end > len(self._pending_pairs):
+            self.flush_pending()
+            start = 0
+            end = len(promoted)
+        self._pending_pairs[start:end].copy_(promoted)
+        self._pending_staged += 1
+
+    def flush_pending(self):
+        """Flush staged promotions into ``pair_rows`` with one combined device-to-host read."""
+        if self._pending_staged <= 0:
+            return 0
+        width = max(1, self.capacity - 1)
+        staged = self._pending_pairs[:self._pending_staged * width]
+        used = self.ref_kinds[1:, 0] != 0
+        peak_held = (self.held[1:] * used).amax().reshape(())
+        count, number, peak = torch.stack((
+            self.count.reshape(()),
+            (staged[:, 0] != -1).sum(),
+            peak_held,
+        )).tolist()
+        self._remember_count(count)
+        self._max_possible_held = 0 if count == 0 else int(peak)
+        if number:
+            self.append_pairs(staged, number)
+        staged.fill_(-1)
+        self._pending_staged = 0
+        return number
 
     def reserve_publication(self, observations):
         """One promotion row per seat per retained look, in publication order."""
@@ -7232,7 +7328,7 @@ class MTMPairRows(MTM1):
         seats = torch.where(known, old_seat, new_seat)
         # Invert the assignment with a fixed shape. Inactive candidates
         # cannot overwrite a live seat even when their default seat is zero.
-        take = read[:, None] & (seats[:, None] == torch.arange(len(self.mass_bits), device=pairs.device))
+        take = read[:, None] & (seats[:, None] == self._room_arange)
         source = take.long().argmax(0)
         occupied = take.any(0)
         times = torch.empty_like(insertion).scatter(0, insertion, read[insertion].long().cumsum(0))
@@ -7286,6 +7382,8 @@ class MTMPairRows(MTM1):
         used = used & ~(promoted | forgotten)
         self.ref_kinds[1:].copy_(torch.where(used[:, None], SYMBOL, 0))
         self.count.copy_(used.sum())
+        if not torch.compiler.is_compiling() and self._max_possible_held is not None:
+            self._max_possible_held += 1
         order = self.entered_at[1:].masked_fill(~promoted, torch.iinfo(steps.dtype).max).argsort(stable=True)
         return torch.where(promoted[order, None], pairs[order], -1)
 

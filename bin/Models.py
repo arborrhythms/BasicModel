@@ -1968,6 +1968,10 @@ class BaseModel(Mereology, nn.Module):
         if self.explore_paths < 0:
             raise ValueError('explorePaths must be nonnegative')
         self.measure_collapse_wordlines = bool(TheXMLConfig.get('architecture.measureCollapseWordlines', default=False))
+        self.parallel_state = bool(TheXMLConfig.get('architecture.parallelState', default=False))
+        self.parallel_state_width = max(1, int(TheXMLConfig.get('architecture.parallelStateWidth', default=2) or 1))
+        from Spaces import StateEncoding
+        self.state_encoding = StateEncoding() if self.parallel_state else None
         self.stm_sentence_reset = bool(TheXMLConfig.get('architecture.stmSentenceReset', default=False))
         self.inference_explore_paths = int(TheXMLConfig.get('architecture.inferenceExplorePaths', default=0) or 0)
         if self.inference_explore_paths < 0:
@@ -3036,8 +3040,19 @@ class BaseModel(Mereology, nn.Module):
         optimizers = []
         # Keep Adam first so lazy answer/predictor modules join their owner.
         dense_adaptive = [p for p in adaptive if p.data_ptr() not in sparse_ptrs | row_local_ptrs]
-        optimizers.append(Adam(_dense_arg(dense_adaptive) if dense_adaptive else [{'params': []}],
-                               lr=lr, capturable=_cap))
+        def _adam_kwargs(param_arg):
+            if _cap:
+                return {'capturable': True}
+            if isinstance(param_arg, list) and param_arg and isinstance(param_arg[0], dict):
+                flat = [p for g in param_arg for p in g.get('params', ())]
+            else:
+                flat = list(param_arg)
+            if flat and all(p.device.type == 'mps' and p.dtype in (torch.float32, torch.float16, torch.bfloat16)
+                            for p in flat):
+                return {'fused': True}
+            return {}
+        adaptive_arg = _dense_arg(dense_adaptive) if dense_adaptive else [{'params': []}]
+        optimizers.append(Adam(adaptive_arg, lr=lr, **_adam_kwargs(adaptive_arg)))
         optimizers[-1].objective_owner = 'adaptive'
         row_adaptive = [p for p in adaptive if p.data_ptr() in row_local_ptrs]
         if row_adaptive:
@@ -3061,12 +3076,12 @@ class BaseModel(Mereology, nn.Module):
         # Candidate CE and paired-cost credit share their attention owner.
         # Adam uses the configured LR, as the adaptive chooser group does.
         if attention:
-            optimizers.append(Adam(attention, lr=lr, capturable=_cap))
+            optimizers.append(Adam(attention, lr=lr, **_adam_kwargs(attention)))
             optimizers[-1].objective_owner = 'attention'
         # Compose lesson weights (including load gain) use the order lesson's
         # Adam settings. Their objective ownership remains reconstruction.
         if compose_lesson:
-            optimizers.append(Adam(compose_lesson, lr=lr, capturable=_cap))
+            optimizers.append(Adam(compose_lesson, lr=lr, **_adam_kwargs(compose_lesson)))
             optimizers[-1].objective_owner = 'compose_lesson'
         if not optimizers:
             raise RuntimeError("model exposes no trainable optimizer parameters")
@@ -13358,7 +13373,8 @@ class BasicModel(BaseModel):
         else:
             key = None
         rows = self._word_symbol_rows()
-        if rows is None or (not torch.compiler.is_compiling() and not bool((rows >= 0).any())):
+        if rows is None or (not torch.is_tensor(cids) and not torch.is_tensor(oids)) or (
+                not torch.compiler.is_compiling() and not bool((rows >= 0).any())):
             out = None
         else:
             unknown = torch.full_like(rows, -1)
@@ -15014,7 +15030,8 @@ class BasicModel(BaseModel):
                 # zeros so a trailing pad run cannot become a singleton.
                 width = 1 << (delivered + 1).bit_length()
                 analysis_input = analysis_input[..., :width]
-            _spans = (_ss.stage_analysis_spans(analysis_input, padded=self.word_brackets)
+            _pad_spans = self.word_brackets or (torch.is_tensor(analysis_input) and analysis_input.device.type != 'cpu')
+            _spans = (_ss.stage_analysis_spans(analysis_input, padded=_pad_spans)
                       if hasattr(_ss, "stage_analysis_spans") else None)
             if hasattr(_ss, "observe_boundaries") and not target_only:
                 _ss.observe_boundaries(analysis_input)

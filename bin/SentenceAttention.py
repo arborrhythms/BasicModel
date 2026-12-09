@@ -242,11 +242,21 @@ class SentenceField:
 
     def ordered_reconstruction(self, recovered):
         """Compact the already inverted supports in their actual read order."""
-        compact = torch.zeros_like(recovered)
-        for b in range(len(recovered)):
-            order = self.source_order(b)
-            if order:
-                compact[b, :len(order)] = recovered[b, order]
+        cols = self.source_columns()
+        out_width = recovered.shape[1]
+        use = min(cols.shape[1], out_width)
+        if not use:
+            return torch.zeros_like(recovered), self.iterations
+        cols_use = cols[:, :use]
+        valid = cols_use >= 0
+        tail = (1,) * (recovered.ndim - 2)
+        idx = cols_use.clamp_min(0).reshape(*cols_use.shape, *tail).expand(*cols_use.shape, *recovered.shape[2:])
+        gathered = recovered.gather(1, idx) * valid.reshape(*cols_use.shape, *tail).to(recovered.dtype)
+        if use == out_width:
+            compact = gathered
+        else:
+            compact = torch.zeros_like(recovered)
+            compact[:, :use] = gathered
         return compact, self.iterations
 
     def report_snapshot(self):

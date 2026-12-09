@@ -39,6 +39,16 @@ class CandidateLook(NamedTuple):
     events: dict
 
 
+class DeferredLook(NamedTuple):
+    """Detached per-look inputs retained until intersentence GrowthTrial.commit."""
+    active: torch.Tensor
+    model: object
+    field: object
+    extent: torch.Tensor
+    forecast: object
+    omission: dict
+
+
 class GrowthTrial:
     """Observations and forecast costs of one candidate reading, retained until sentence close."""
 
@@ -122,18 +132,36 @@ class GrowthTrial:
         owner = winners[0].owner
         pool = getattr(owner.mtm, '_candidate_pairs', None)
         together = pool is not None and all(trial.owner is owner for trial in winners)
-        releases = pool.reserve_publication(turns * len(winners)) if together else None
+        max_staged_calls = pool.begin_pending(len(winners)) if together else 0
         # Closed streams supply no MTM step, even when a sibling still
         # makes looks. Transfer all winning activity flags at close.
         inactive = next(trial.looks[0].active for trial in winners if trial.looks).new_zeros(())
         active = torch.stack([torch.stack([trial.looks[turn].active[b] if turn < len(trial.looks)
                                           else inactive for b, trial in enumerate(winners)])
                               for turn in range(turns)]).tolist()
-        written = 0
         try:
             for turn in range(turns):
-                events = [(batch, trial.looks[turn].events[batch]) for batch, trial in enumerate(winners)
-                          if active[turn][batch] and batch in trial.looks[turn].events]
+                materialized = {}
+                for batch, trial in enumerate(winners):
+                    if not active[turn][batch] or turn >= len(trial.looks):
+                        continue
+                    look = trial.looks[turn]
+                    if isinstance(look, DeferredLook) and id(look) not in materialized:
+                        same_active = look.active.new_zeros(look.active.shape)
+                        for b_idx, t_item in enumerate(winners):
+                            if active[turn][b_idx] and turn < len(t_item.looks) and t_item.looks[turn] is look:
+                                same_active[b_idx] = True
+                        materialized[id(look)] = _materialize_look(
+                            look.model, look.field, look.extent, same_active,
+                            forecast=look.forecast, omission=look.omission)
+                events = []
+                for batch, trial in enumerate(winners):
+                    if not active[turn][batch] or turn >= len(trial.looks):
+                        continue
+                    look = trial.looks[turn]
+                    ev_map = materialized[id(look)] if isinstance(look, DeferredLook) else look.events
+                    if batch in ev_map:
+                        events.append((batch, ev_map[batch]))
                 if together:
                     # Wide captured readings are padded until sentence close.
                     # Discard empty seats before constructing the pair grid.
@@ -148,7 +176,7 @@ class GrowthTrial:
                     stamp = table.revision, len(store._tensor_row_keys)
                 for batch, (present, sentence, expected) in events:
                     trial = winners[batch]
-                    if releases is None:
+                    if not together:
                         pi_step(trial.owner, sentence)
                     else:
                         pending = []
@@ -157,23 +185,21 @@ class GrowthTrial:
                         if (offers or things) and stamp != (table.revision, len(store._tensor_row_keys)):
                             offers.clear()
                             things.clear()
-                        pi_step(owner, sentence, collect=pending, prior=releases[:written], offers=offers.get(batch))
+                        pi_step(owner, sentence, collect=pending, prior=pool.pending_prior(), offers=offers.get(batch))
                         if pending:
-                            releases[written].copy_(pending[0])
-                            written += 1
+                            pool.stage_pending(pending[0])
                     if batch in things:
                         sigma_step(trial.owner, present, expected, things_read=things[batch])
                     else:
                         sigma_step(trial.owner, present, expected)
+                if together and pool._pending_staged + len(winners) > max_staged_calls:
+                    pool.flush_pending()
         finally:
-            if written:
+            if together:
                 # Only the spread reads these pairs. During replay its
                 # forecasts are already fixed. Later offers in the replay
-                # still see each earlier promotion in the device slab.
-                promoted = releases[:written].flatten(0, 1)
-                count, number = torch.stack((pool.count, (promoted[:, 0] != -1).sum())).tolist()
-                pool._remember_count(count)
-                pool.append_pairs(promoted, number)
+                # still see each earlier promotion via pair_rows or pending_prior.
+                pool.flush_pending()
 
 
 def speculative(owner):
@@ -320,11 +346,21 @@ def presence(owner, field, batch):
     return presences(NominationField.read(field, not owner._concept_allocator.layer(0).negation.scale))[batch]
 
 
-def unpromoted_offers(offers, prior):
+def unpromoted_offers(offers, prior, *, names=None):
     """Remove earlier promotions from the same retained sentence's offers."""
     previous = prior.reshape(-1, 2)
     if not len(offers) or not len(previous):
         return offers
+    if names is not None:
+        width = len(names)
+        prev_seat = seat_of(names, previous)
+        off_seat = seat_of(names, offers)
+        blocked = offers.new_zeros((width + 1, width + 1), dtype=torch.bool)
+        blocked[prev_seat[:, 0], prev_seat[:, 1]] = True
+        blocked[width, :] = False
+        blocked[:, width] = False
+        used = blocked[off_seat[:, 0], off_seat[:, 1]]
+        return torch.where(used[:, None], -1, offers)
     block = max(1, (1 << 18) // len(previous))
     blocks = []
     for pairs in offers.split(block):
@@ -409,9 +445,11 @@ def pi_step(owner, present, *, collect=None, prior=None, offers=None):
     pairs = offers
     levels = levels.to(held.activity)
     if prior is not None:
-        pairs = unpromoted_offers(pairs, prior)
+        pairs = unpromoted_offers(pairs, prior, names=names)
     promoted = held.observe_pairs(pairs, names, levels)
-    if occupied == 0 and held.hold > 1:
+    if (held._max_possible_held is not None and held._max_possible_held < held.hold) or (
+        occupied == 0 and held.hold > 1
+    ):
         return []
     if collect is not None:
         collect.append(promoted)
@@ -483,11 +521,13 @@ def sigma_step(owner, present, expected, batch=None, *, things_read=None):
     elif not any(value >= PRESENT for value in present.values()):
         return []
     held = matrices(owner)['sigma']
+    symbols = owner.mtm._candidate_relations
+    symbols.read_symbols(owner)
+    if not torch.compiler.is_compiling() and symbols._active_kind_count == 0 and held._known_count() == 0:
+        return []
     if not isinstance(present, tuple):
         names, values, ranks = dict_readings(held, present, places=True)
     store = alloc.layer(0)
-    symbols = owner.mtm._candidate_relations
-    symbols.read_symbols(owner)
     if batch is not None and expected is not None:
         expected = expected[batch, :, 0]
     # The forecast is numerical. Only inventory rows above order zero can
@@ -502,9 +542,14 @@ def sigma_step(owner, present, expected, batch=None, *, things_read=None):
         levels = held.activity.new_tensor([value for _, value in entries])
     levels = levels.to(held.activity)
     if rows is None:
-        # A row of order zero holds no kind.
-        start = min(owner._order_caps()[0], len(levels))
-        rows, levels = torch.arange(start, len(levels), device=levels.device), levels[start:]
+        # A row of order zero holds no kind; evaluate only rows carrying a higher-order kind.
+        if torch.compiler.is_compiling():
+            start = min(owner._order_caps()[0], len(levels))
+            rows, levels = torch.arange(start, len(levels), device=levels.device), levels[start:]
+        else:
+            active_rows = symbols._active_kind_rows
+            rows = active_rows[active_rows < len(levels)]
+            levels = levels.index_select(0, rows) if len(rows) else levels[:0]
     kinds = symbols.kinds[rows]
     observed = F.pad(values, (0, 1))[seat_of(names, kinds)].to(held.activity)
     member = symbols.members(owner)
@@ -533,7 +578,8 @@ def sigma_step(owner, present, expected, batch=None, *, things_read=None):
     occupied = held._known_count()
     promoted = held.observe(pairs, kinds, torch.where(wanted, levels, 0.), things, presence,
         observed=torch.where(wanted, observed, 0.), read_pairs=True)
-    if occupied == 0 and held.hold > 1:
+    max_held = getattr(held, '_max_possible_held', None)
+    if (occupied == 0 and held.hold > 1) or (max_held is not None and max_held < held.hold):
         return []
     table = owner._concept_allocator.symbol_table()
     promoted = held.publish(promoted)
@@ -596,12 +642,12 @@ def omitted_levels(concepts, levels, names, active, withheld):
 
 
 @torch.no_grad()
-def withheld_words(model, extent):
+def withheld_words(model, extent, *, omission=None):
     """The concepts of the words the omission withheld inside a look's
     extent (``extent`` ``[B, W]``, the word places the look holds), each at
     one: ``[{cid: 1.}]`` for each stream. What the sentence held, though
     the stem the look read had them taken out."""
-    targets = getattr(model, '_omission_targets', None)
+    targets = getattr(model, '_omission_targets', None) if omission is None else omission
     if extent is None or targets is None or 'word_bytes' not in targets:
         return [{} for _ in range(len(extent) if extent is not None else 0)]
     owner = model._concept_owner()
@@ -678,26 +724,17 @@ def _compiled_readings(owner, field, active, binding, withheld, limit):
     return [(page, present, sentence) for page, (present, sentence) in enumerate(events)]
 
 
-def at_look(model, field, extent=None, active=None, *, forecast=None):
-    """Record the observed field and the words withheld inside its extent.
-    MTM weighs the retained reading's candidates after the sentence closes."""
-    if not (getattr(model, 'training', False) and getattr(model, '_sentence_training', True)) or field is None:
-        return
+def _materialize_look(model, field, extent=None, active=None, *, forecast=None, omission=None):
+    """Materialize sparse reading tables and forecasts for one active look."""
     owner = model._concept_owner()
-    if getattr(owner, 'mtm', None) is None:
-        return
-    field = NominationField.read(field, not owner._concept_allocator.layer(0).negation.scale)
-    omission = getattr(model, '_omission_targets', None)
-    trial = _current_trial
-    if forecast is None:
-        # The first look shares the opening already retained by its trial.
-        expected = getattr(trial, 'opening_forecast', None)
-        if expected is None:
-            expected = getattr(owner, '_expected_knowing', None)
-        kind_rows = None
-        values = None if expected is None else expected[..., 0].detach()
-    else:
+    if omission is None:
+        omission = getattr(model, '_omission_targets', None)
+    if isinstance(forecast, tuple) and len(forecast) == 2 and torch.is_tensor(forecast[0]):
         kind_rows, values = forecast
+    elif forecast is None:
+        kind_rows, values = None, None
+    else:
+        kind_rows, values = None, forecast
     events = {}
     held = None
     observed = None
@@ -721,9 +758,9 @@ def at_look(model, field, extent=None, active=None, *, forecast=None):
             if pool is not None:
                 observed = omitted_field_readings(field, withheld, activity, pool.binding_width)
             if observed is None:
-                held = withheld_words(model, extent)
+                held = withheld_words(model, extent, omission=omission)
         elif extent is not None and omission is not None and 'word_bytes' in omission:
-            held = withheld_words(model, extent)
+            held = withheld_words(model, extent, omission=omission)
         if observed is None:
             readings = (field_readings(owner, field, activity, binding)
                         if pool is not None and not any(held or ()) else None)
@@ -738,10 +775,43 @@ def at_look(model, field, extent=None, active=None, *, forecast=None):
                 observed = [(b, present, {**present, **held[b]} if held and held[b] else present)
                             for b, present in enumerate(readings) if live is None or live[b]]
     for batch, present, sentence in observed:
-        forecast = None if values is None else values[batch].detach().clone()
+        item_forecast = None if values is None else values[batch].detach().clone()
         if kind_rows is not None:
-            forecast = (kind_rows, forecast)
-        events[batch] = (present, sentence, forecast)
+            item_forecast = (kind_rows, item_forecast)
+        events[batch] = (present, sentence, item_forecast)
+    return events
+
+
+def at_look(model, field, extent=None, active=None, *, forecast=None):
+    """Record the observed field and the words withheld inside its extent.
+    When running inside a GrowthTrial, defers reading materialization to intersentence commit."""
+    if not (getattr(model, 'training', False) and getattr(model, '_sentence_training', True)) or field is None:
+        return
+    owner = model._concept_owner()
+    if getattr(owner, 'mtm', None) is None:
+        return
+    field = NominationField.read(field, not owner._concept_allocator.layer(0).negation.scale)
+    omission = getattr(model, '_omission_targets', None)
+    trial = _current_trial
+    if forecast is None:
+        # The first look shares the opening already retained by its trial.
+        expected = getattr(trial, 'opening_forecast', None)
+        if expected is None:
+            expected = getattr(owner, '_expected_knowing', None)
+        kind_rows = None
+        values = None if expected is None else expected[..., 0].detach()
+    else:
+        kind_rows, values = forecast
+    if trial is not None and not torch.compiler.is_compiling():
+        live = active if active is not None else field.levels.new_ones(field.levels.shape[1], dtype=torch.bool)
+        snap_values = None if values is None else values.detach().clone()
+        snap_forecast = None if snap_values is None else (snap_values if kind_rows is None else (kind_rows, snap_values))
+        snap_omission = dict(omission) if omission is not None else None
+        snap_extent = None if extent is None else extent.detach().clone()
+        trial.looks.append(DeferredLook(live.detach().clone(), model, field, snap_extent, snap_forecast, snap_omission))
+        return {}
+    snap_forecast = values if kind_rows is None else (kind_rows, values)
+    events = _materialize_look(model, field, extent, active, forecast=snap_forecast, omission=omission)
     if trial is not None:
         live = active if active is not None else field.levels.new_ones(field.levels.shape[1], dtype=torch.bool)
         trial.looks.append(CandidateLook(live.detach().clone(), events))

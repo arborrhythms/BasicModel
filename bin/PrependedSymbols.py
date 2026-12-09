@@ -553,8 +553,11 @@ def stage(model, state, present):
             setattr(entries, field, value)
         value[:, :entries.prepend].fill_(0 if value.is_floating_point() else -1)
     entries.timelines.zero_()
+    if not pool.entries:
+        return state
+    present_host = present.tolist()
     for b in range(state[0].shape[0]):
-        if not bool(present[b]):
+        if not present_host[b]:
             continue
         records = resolver.accessible(tuple(value[b:b+1] for value in state), stream=b, include_pool=True)
         keys = {record.get('token') for _, record in records.values()} - {None}

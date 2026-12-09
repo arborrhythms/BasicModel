@@ -369,6 +369,7 @@ class MereologicalCodes(nn.Module):
         basic = self.owner.basic_percepts
         # A row's where and when entries are learned in place.
         entries = tuple((id(e), e._version) for e in (basic.where_entries, basic.when_entries,
+                                                       getattr(basic, 'state_entries', None),
                                                        basic.entries.field_entries) if e is not None) \
             if hasattr(basic, 'entries') else ()
         return (reads,

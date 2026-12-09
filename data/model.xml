@@ -21,6 +21,8 @@
     <reconstructionJitter>0</reconstructionJitter>
     <explorePaths>1</explorePaths>
     <measureCollapseWordlines>false</measureCollapseWordlines>
+    <parallelState>false</parallelState>
+    <parallelStateWidth>2</parallelStateWidth>
     <stmSentenceReset>false</stmSentenceReset>
     <inferenceExplorePaths>0</inferenceExplorePaths>
     <perspectiveExchange>false</perspectiveExchange>

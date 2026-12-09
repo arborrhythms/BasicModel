@@ -444,3 +444,176 @@ def test_wide_captured_look_keeps_each_streams_positive_and_contrary_nominations
         expected.update({-2 - int(cid): level[0, 1] for cid, level in zip(ids[:, page], levels[:, page], strict=True)})
         assert names.tolist() == sorted(expected)
         torch.testing.assert_close(values, torch.stack([expected[key] for key in sorted(expected)]))
+
+
+def test_offer_read_pairs_device_and_chunked_match_cpu_filtered():
+    from Memory import MTM1, SYMBOL
+
+    def _seed_pool(cap=3):
+        pool = MTM1(cap, strength=0.05, hold=3)
+        return pool
+
+    # Case 1: free > 0 with -1 padding and huge padded width forcing chunked branch
+    # (cap=3 -> C=3, (1<<18)//3 + 64 = 87445 -> > 1<<18).
+    offers_small = torch.tensor([
+        [-1, -1], [10, 1], [-1, -1], [10, 1], [11, 2], [12, 3], [-1, -1], [13, 4], [14, 5],
+    ], dtype=torch.long)
+    pad_n = (1 << 18) // 3 + 64
+    padded_big = torch.full((pad_n, 2), -1, dtype=torch.long)
+    padded_big[1] = offers_small[1]
+    padded_big[3] = offers_small[3]
+    padded_big[5] = offers_small[4]
+    padded_big[pad_n // 2] = offers_small[5]
+    padded_big[pad_n - 3] = offers_small[7]
+    padded_big[pad_n - 1] = offers_small[8]
+
+    cpu_pool = _seed_pool(3)
+    cpu_pool.offer_read_pairs(offers_small)
+
+    comp_pool = _seed_pool(3)
+    orig_compiling = torch.compiler.is_compiling
+    try:
+        torch.compiler.is_compiling = lambda: True
+        comp_pool.offer_read_pairs(offers_small)
+    finally:
+        torch.compiler.is_compiling = orig_compiling
+    torch.testing.assert_close(comp_pool.refs, cpu_pool.refs)
+    torch.testing.assert_close(comp_pool.entered_at, cpu_pool.entered_at)
+    torch.testing.assert_close(comp_pool.totals, cpu_pool.totals)
+
+    if torch.backends.mps.is_available():
+        mps_free = _seed_pool(3).to('mps')
+        mps_free.offer_read_pairs(padded_big.to('mps'))
+        torch.testing.assert_close(mps_free.refs.cpu(), cpu_pool.refs)
+        torch.testing.assert_close(mps_free.entered_at.cpu(), cpu_pool.entered_at)
+        torch.testing.assert_close(mps_free.totals.cpu(), cpu_pool.totals)
+
+    # Case 2: free == 0 with eviction and re-entry of evicted victim across chunk boundary.
+    def _full_pool():
+        p = _seed_pool(3)
+        p.ref_kinds[1:].fill_(SYMBOL)
+        p.refs[1:] = torch.tensor([[1, 1], [2, 2], [3, 3]])
+        p.activity[1:] = torch.tensor([0.5, 0.1, 0.5])  # seat index 1 (pair [2,2]) is weakest -> victim
+        p.read_count[1:] = torch.tensor([2, 1, 2])
+        p.entered_at[1:] = torch.tensor([1, 2, 3])
+        p.totals[0] = 3
+        p.count.fill_(3)
+        return p
+
+    reenter_offers = torch.tensor([
+        [2, 2],    # re-read BEFORE first absent offer (kept)
+        [9, 9],    # evicts victim [2, 2]
+        [-1, -1],
+        [2, 2],    # re-enters into same victim seat after eviction
+        [8, 8],    # replaces [2, 2] in victim seat
+    ], dtype=torch.long)
+    reenter_big = torch.full((pad_n, 2), -1, dtype=torch.long)
+    reenter_big[0] = reenter_offers[0]
+    reenter_big[10] = reenter_offers[1]
+    reenter_big[pad_n // 2] = reenter_offers[3]
+    reenter_big[-1] = reenter_offers[4]
+
+    full_cpu = _full_pool()
+    full_cpu.offer_read_pairs(reenter_offers)
+
+    full_comp = _full_pool()
+    try:
+        torch.compiler.is_compiling = lambda: True
+        full_comp.offer_read_pairs(reenter_offers)
+    finally:
+        torch.compiler.is_compiling = orig_compiling
+    torch.testing.assert_close(full_comp.refs, full_cpu.refs)
+    torch.testing.assert_close(full_comp.entered_at, full_cpu.entered_at)
+    torch.testing.assert_close(full_comp.totals, full_cpu.totals)
+
+    if torch.backends.mps.is_available():
+        mps_pool = _full_pool().to('mps')
+        mps_pool.offer_read_pairs(reenter_big.to('mps'))
+        torch.testing.assert_close(mps_pool.refs.cpu(), full_cpu.refs)
+        torch.testing.assert_close(mps_pool.entered_at.cpu(), full_cpu.entered_at)
+        torch.testing.assert_close(mps_pool.totals.cpu(), full_cpu.totals)
+
+
+def test_sigma_step_elides_publish_sync_until_hold_threshold(monkeypatch):
+    from test_item17_symbols import _small_space
+    owner, _, ids, rows = _small_space()
+    _, first, second, kind, _ = ids
+    owner.kind_entry(kind, first)
+    held = growth.matrices(owner)['sigma']
+    assert held.hold >= 3
+
+    pub_calls = []
+    orig_publish = held.publish
+
+    def _spy_publish(promoted):
+        pub_calls.append(len(pub_calls))
+        return orig_publish(promoted)
+
+    monkeypatch.setattr(held, 'publish', _spy_publish)
+    trial = growth.GrowthTrial(owner)
+    with trial.active():
+        for _ in range(held.hold):
+            _look(owner, [first, second], torch.ones(2, 1), rows[3])
+    growth.GrowthTrial.commit([trial], [0])
+    # First (hold - 1) steps elide publish(), only firing once _max_possible_held >= hold.
+    assert len(pub_calls) == 1
+    assert owner.reads_concept(rows[3], rows[2])
+
+
+def test_unpromoted_offers_names_matches_chunked_path():
+    names = torch.tensor([10, 20, 35, 50, 90], dtype=torch.long)
+    offers = torch.tensor([
+        [10, 20],
+        [10, 35],
+        [-1, -1],
+        [20, 50],
+        [35, 90],
+        [50, 90],
+    ], dtype=torch.long)
+    # Include an exact match, a padded (-1, -1), a foreign pair [15, 20], and a partial foreign pair [10, 99].
+    prior = torch.tensor([
+        [-1, -1],
+        [10, 35],
+        [15, 20],
+        [10, 99],
+        [50, 90],
+    ], dtype=torch.long)
+
+    expected = growth.unpromoted_offers(offers, prior)
+    actual = growth.unpromoted_offers(offers, prior, names=names)
+    torch.testing.assert_close(actual, expected)
+
+    if torch.backends.mps.is_available():
+        actual_mps = growth.unpromoted_offers(offers.to('mps'), prior.to('mps'), names=names.to('mps'))
+        torch.testing.assert_close(actual_mps.cpu(), expected)
+
+
+def test_pending_ring_flush_boundary_preserves_multi_turn_commit():
+    from test_item17_symbols import _small_space
+    owner, _, ids, rows = _small_space()
+    _, first, second, _, _ = ids
+    pool = growth.matrices(owner)['pi']
+    width = pool.capacity - 1
+    # Force a tiny preallocated slab so commit flushes between turns.
+    pool.register_buffer('_pending_pairs', pool.refs.new_full((2 * width, 2), -1), persistent=False)
+
+    flush_counts = []
+    orig_flush = pool.flush_pending
+
+    def _spy_flush():
+        res = orig_flush()
+        flush_counts.append(res)
+        return res
+
+    pool.flush_pending = _spy_flush
+    trial = growth.GrowthTrial(owner)
+    with trial.active():
+        for _ in range(pool.hold + 4):
+            _look(owner, [first, second], torch.ones(2, 1), rows[3])
+    growth.GrowthTrial.commit([trial], [0])
+
+    # Expect mid-commit inter-turn flushes once staged count reaches slab budget,
+    # and the pair promoted exactly once.
+    assert len(flush_counts) >= 2
+    assert growth.pair_rows(owner).count((first, second)) == 1
+    assert pool._pending_staged == 0

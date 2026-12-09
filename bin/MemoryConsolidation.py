@@ -72,8 +72,12 @@ def consolidate(owner, store, *, context=None, key=None, batch=0, rows=None, wri
         return ()
     alloc = _concept_alloc_of(owner)
     if rows is None:
+        if len(store) == 0:
+            return ()
         selected = torch.arange(len(store), device=store.activity.device)
     else:
+        if len(rows) == 0:
+            return ()
         selected = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
                                    device=store.activity.device, dtype=torch.long)
     eligible = eligible_activity(store.activity[selected], store.activity_config.promotion, written_now)

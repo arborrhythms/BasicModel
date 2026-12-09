@@ -16133,7 +16133,8 @@ class ConceptualSpace(Space):
             delivered=(getattr(model.inputSpace, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             registry=getattr(model, 'where_registry', None),
-            when_encoding=getattr(model, 'when_encoding', None))
+            when_encoding=getattr(model, 'when_encoding', None),
+            state_encoding=getattr(model, 'state_encoding', None))
         # The occurrences at each place are met, and a place's row is
         # nominated on the count that nominates a form.
         from Places import meet

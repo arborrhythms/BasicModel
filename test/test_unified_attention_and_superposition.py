@@ -25,7 +25,8 @@ from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 from reading_fixtures import use_eager_reading  # noqa: E402
 
 
-def _small_model(tmp_path, monkeypatch, *, batch_size=1):
+def _small_model(tmp_path, monkeypatch, *, batch_size=1, architecture_overrides=None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     return _tiny_canonical_model(
         tmp_path,
@@ -34,6 +35,7 @@ def _small_model(tmp_path, monkeypatch, *, batch_size=1):
         concept_rows=64,
         dimension=16,
         ltm_capacity=32,
+        architecture_overrides=architecture_overrides,
     )
 
 
@@ -251,3 +253,125 @@ def test_sentence_attends_reuses_attention_units_in_single_loop(tmp_path, monkey
         assert counts["units"] <= counts["choose_look"]
     finally:
         model.End()
+
+
+def test_parallel_state_default_off_and_enabled_modal_disambiguation(tmp_path, monkeypatch):
+    default_model = _small_model(tmp_path / "off", monkeypatch, batch_size=2)
+    try:
+        owner = default_model._concept_owner()
+        basic = owner.basic_percepts
+        assert default_model.parallel_state is False
+        assert default_model.state_encoding is None
+        assert basic.parallel_state is False
+        assert basic.state_entries is None
+
+        captured_off = []
+        orig_lookup_off = owner.cs_lookup
+        monkeypatch.setattr(owner, "cs_lookup", lambda *a, **kw: captured_off.append(orig_lookup_off(*a, **kw)) or captured_off[-1])
+
+        batch = default_model.inputSpace.prepInput(["alpha beta", "gamma"])
+        with torch.no_grad():
+            default_model.understand(batch)
+        bank_off = captured_off[-1]
+        assert bank_off.table.shape[0] == 2
+        assert not BasicPercepts.has_state(bank_off.table, bank_off.width)
+    finally:
+        default_model.End()
+
+    model = _small_model(
+        tmp_path / "on",
+        monkeypatch,
+        batch_size=2,
+        architecture_overrides={"parallelState": True, "parallelStateWidth": 3},
+    )
+    try:
+        owner = model._concept_owner()
+        basic = owner.basic_percepts
+        assert model.parallel_state is True
+        assert model.parallel_state_width == 3
+        assert model.state_encoding is not None
+        assert basic.parallel_state is True
+        assert basic.state_entries is not None
+
+        captured_on = []
+        orig_lookup_on = owner.cs_lookup
+        monkeypatch.setattr(owner, "cs_lookup", lambda *a, **kw: captured_on.append(orig_lookup_on(*a, **kw)) or captured_on[-1])
+
+        # Run a real batched training step and verify B is strictly preserved at every stage.
+        batch = model.inputSpace.prepInput(["alpha beta", "gamma"])
+        opt = model.getOptimizer()
+        loss = model.runBatch(batchSize=2, train=True, optimizer=opt, batch_override=(batch, torch.empty(2, 0)))
+        assert loss is not None
+
+        bank = captured_on[-1]
+        assert bank.table.shape[0] == 2
+        assert bank.where.shape[0] == 2
+        assert BasicPercepts.has_state(bank.table, bank.width)
+        state_wires = BasicPercepts.state_of(bank.table, bank.width)
+        assert state_wires.shape[0] == 2
+        assert state_wires.shape[1] % 3 == 0
+        assert state_wires.shape[-2:] == (STATE_WIRES, 2)
+
+        # Subset via attended/table_of keeps .state wires intact.
+        att = BasicPercepts.attended(bank)
+        assert BasicPercepts.has_state(att.table, bank.width)
+        torch.testing.assert_close(BasicPercepts.state_of(att.table, bank.width), state_wires)
+    finally:
+        model.End()
+
+
+def test_parallel_state_first_pi_selectivity_grad_and_compile():
+    from types import SimpleNamespace
+
+    basis_w = torch.eye(8)
+    basis = SimpleNamespace(lookup_rows=lambda rows: basis_w[rows.long()])
+    basic = BasicPercepts.BasicPercepts(
+        SimpleNamespace(_basis=basis), 4, 4, 16, parallel_state=True, parallel_state_width=2
+    )
+    r0 = basic.reserve([0], [])
+    r1 = basic.reserve([1], [])
+    r2 = basic.reserve([2], [])
+    # Bind r0 to state=0.0, r1 to state=1.0, leave r2 unbound (all zeros -> 1.0 everywhere).
+    basic.set_state_entry(r0, 0.0)
+    basic.set_state_entry(r1, 1.0)
+    for r in (r0, r1, r2):
+        basic.promote(r)
+
+    B = 2
+    part_ids = torch.tensor([[0, 1, 2], [0, 1, 2]], dtype=torch.long)
+    part_spans = torch.tensor([[[0, 1], [1, 2], [2, 3]], [[0, 1], [1, 2], [2, 3]]], dtype=torch.long)
+    raw = torch.tensor([[ord("a"), ord("b"), ord("c"), ord(" ")], [ord("a"), ord("b"), ord("c"), ord(" ")]], dtype=torch.long)
+    brackets = torch.tensor([[[0, 3]], [[0, 3]]], dtype=torch.long)
+    whole_spans = part_spans[:, :0]
+    percepts = (part_ids, part_spans, None, raw, whole_spans)
+
+    bank = basic.lookup(percepts, brackets, [r0, r1, r2])
+    assert bank.table.shape[0] == B
+    # 4 distinct spans ([0,1],[1,2],[2,3],[0,3]) x W=2 states = 8 occurrences, B unchanged.
+    assert bank.token.shape == (B, 8)
+    assert BasicPercepts.has_state(bank.table, bank.width)
+
+    field = basic.read_bank(bank)
+    assert field.values.shape == (3, B, 1, 2)
+    # Part 0 lives at occurrences 0 (state=0.0) and 1 (state=1.0);
+    # Part 1 lives at occurrences 2 (state=0.0) and 3 (state=1.0).
+    assert field.events[r0, 0, 0, 0] > 0.99
+    assert field.events[r0, 0, 1, 0] < field.events[r0, 0, 0, 0]
+    assert field.events[r1, 0, 3, 0] > 0.99
+    assert field.events[r1, 0, 2, 0] < field.events[r1, 0, 3, 0]
+    # Unbound row r2 reads 1.0 on its matching occurrences (occ 4, 5) across all states.
+    torch.testing.assert_close(field.events[r2, :, 4:6, 0], torch.ones(B, 2))
+
+    # Gradient reaches basic.state_entries cleanly on mismatched modal states.
+    basic.zero_grad(set_to_none=True)
+    field_grad = basic.read_bank(bank)
+    field_grad.events[:, :, :4, 0].sum().backward()
+    assert basic.state_entries.grad is not None
+    assert float(basic.state_entries.grad[[r0, r1]].abs().sum()) > 0.0
+
+    # Eager vs compiled place_factor parity on table carrying .state wires.
+    row_t = torch.tensor([r0, r1, r2], dtype=torch.long)
+    eager = basic.place_factor(bank.table, row_t).detach()
+    compiled_fn = torch.compile(lambda tbl, rw: basic.place_factor(tbl, rw), fullgraph=True)
+    compiled = compiled_fn(bank.table, row_t).detach()
+    torch.testing.assert_close(compiled, eager)
