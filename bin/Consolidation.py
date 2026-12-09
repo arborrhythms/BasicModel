@@ -318,6 +318,8 @@ class Consolidation:
                         with torch.no_grad():
                             sigma.value.data[place].sub_(self._SIGMA_LR * grad_val[place])
                             sigma.value.data[place].clamp_(min=floor)
+                            if sigma.four_routes is not None:
+                                sigma.four_routes.data[place, 0, 0] = sigma.value.data[place]
             elif rel.kind == "is-a":
                 table = store.symbol_table
                 member = table.symbol_of.get(int(rel.antecedent))

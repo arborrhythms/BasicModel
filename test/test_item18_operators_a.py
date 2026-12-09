@@ -289,7 +289,8 @@ def test_directed_definition_queues_one_bridge():
         assert not owner.pending_relations()
         write(model, with_slots(proposed, (), pair=(.75, 0.)), row=0)
         relation, = owner.pending_relations()
-        assert (relation.antecedent, relation.consequent, relation.kind) == (left[1], right[1], name)
+        expected_pair = (right[1], left[1]) if name == 'has-a' else (left[1], right[1])
+        assert (relation.antecedent, relation.consequent, relation.kind) == (*expected_pair, name)
         assert relation.trust == .75
-        assert store.parts.find(left[1], right[1]) == relation.row_handle
-        assert store.parts.find(right[1], left[1]) is None
+        assert store.parts.find(*expected_pair) == relation.row_handle
+        assert store.parts.find(expected_pair[1], expected_pair[0]) is None

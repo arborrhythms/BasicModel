@@ -588,12 +588,12 @@ class PartClosing:
                 source, (kind, name) = retained
                 if kind == RELATION:
                     endpoints = source.parts.references(name)
-                    if term.operation == 'whole':
+                    if term.operation in ('whole', 'has-a'):
                         endpoints = endpoints[::-1]
                     retained_children = tuple((source, ref) for ref in endpoints)
             left, right = (self._write(child, stream=stream, retained=head)
                            for child, head in zip(children, retained_children, strict=True))
-            if term.operation == 'whole':
+            if term.operation in ('whole', 'has-a'):
                 left, right = right, left
             row = self._pair(left, right, pair, surprise)
             self.edges.append(row)

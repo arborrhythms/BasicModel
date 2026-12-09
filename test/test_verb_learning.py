@@ -175,3 +175,37 @@ def test_observed_pair_teaches_the_tied_inverse_on_a_held_out_operand():
     expected = (distance(student(held, verb), endpoint, held) +
                 distance(student(endpoint, verb, inverse=True), held, endpoint)) * .5
     torch.testing.assert_close(student.teacher(held, endpoint, verb), expected)
+
+
+def test_complete_grammar_householder_temporal_verb_learns_without_solve(monkeypatch):
+    from Language import LanguageSpace
+    from VerbLearning import observe_temporal_verb
+    from test_basicmodel import _populate_test_config
+
+    def _forbid_solve(*args, **kwargs):
+        raise AssertionError('temporal verb path must remain solve-free')
+
+    monkeypatch.setattr(torch.linalg, 'solve', _forbid_solve)
+    monkeypatch.setattr(torch.linalg, 'solve_ex', _forbid_solve)
+    _populate_test_config()
+
+    teacher_model = LanguageSpace.temporal_verb(
+        SimpleNamespace(_symbol_space=None, _generate_policy_width=4, parameters=lambda: []), dim=4, reflections=4
+    )
+    student_model = LanguageSpace.temporal_verb(
+        SimpleNamespace(_symbol_space=None, _generate_policy_width=4, parameters=lambda: []), dim=4, reflections=4
+    )
+    with torch.no_grad():
+        teacher_model.gains.copy_(torch.tensor([1.4, 0.7, 1.2, 0.8]))
+    before = torch.randn(24, 4)
+    after = teacher_model(before).detach()
+
+    opt = torch.optim.Adam(student_model.parameters(), lr=0.03)
+    for _ in range(350):
+        out = observe_temporal_verb(student_model, before, after, optimizer=opt)
+    assert float(out['forward_loss']) < 1e-4
+    assert float(out['inverse_loss']) < 1e-4
+    held = torch.randn(4, 4)
+    target = teacher_model(held).detach()
+    torch.testing.assert_close(student_model(held), target, atol=5e-2, rtol=0)
+    torch.testing.assert_close(student_model.reverse(target), held, atol=5e-2, rtol=0)

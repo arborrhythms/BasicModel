@@ -3621,7 +3621,10 @@ class CompoundLayer(GrammarLayer):
             counts=getattr(context, 'leaf_counts', None),
             whole=selected(getattr(context, 'form_context', None), 2, operands[0], self))
 
-    def reverse(self, parent, *, case_bank=None):
+    def reverse(self, parent, *, case_bank=None, owner=None, previous=None, **kwargs):
+        if case_bank is None and owner is not None:
+            from IntensionProcess import decompose_pair
+            return decompose_pair(owner, parent, previous=previous)
         if self.meaning_layout is not None and parent.shape[-1] == self.meaning_layout[1]:
             self.raise_no_inverse('a meaning fold needs its context or the candidate search')
         if case_bank is None:
@@ -4681,13 +4684,36 @@ def is_reference_rule(grammar, rule):
 
 
 class SymbolReference:
-    """``symbolize`` in a walk: the stack reference becomes its symbol and the idea is unchanged."""
+    """``symbolize`` in a walk: the stack reference becomes its symbol; ``reverse`` interprets back."""
+
+    def __init__(self, *, symbol_space=None):
+        self.symbol_space = symbol_space
+
+    def _interpret_layer(self):
+        cs = getattr(self.symbol_space, 'conceptualSpace', None)
+        return None if cs is None else getattr(cs, 'interpret', None)
 
     @staticmethod
     def generate(parent):
         return parent
 
     compose = generate
+
+    def reverse(self, parent, **kwargs):
+        """Reverse of ``symbolize`` (symbol -> concept via ``InterpretLayer`` / ``SymbolizeLayer``)."""
+        if torch.is_tensor(parent):
+            interpret = self._interpret_layer()
+            if interpret is not None and all(k in kwargs for k in ('object_atoms', 'presence', 'evidence')):
+                return interpret.forward(parent, **kwargs)
+            from Interpret import SymbolizeLayer
+            return SymbolizeLayer().reverse(parent)
+        interpret = self._interpret_layer()
+        if interpret is not None:
+            from Interpret import Symbol
+            if isinstance(parent, Symbol):
+                return interpret.interpret(parent, **kwargs)
+            return interpret.interpret(interpret.symbolize(parent), **kwargs)
+        return parent
 
     @staticmethod
     def compose_extend(concept, *, context):
@@ -4703,14 +4729,33 @@ class SymbolReference:
 
 
 class NameReference:
-    """``interpret`` in a walk: the symbol on the stack becomes the other
-    concept it holds, an object's word, and the idea is unchanged."""
+    """``interpret`` in a walk: the symbol becomes the concept it holds; ``reverse`` symbolizes back."""
+
+    def __init__(self, *, symbol_space=None):
+        self.symbol_space = symbol_space
+
+    def _interpret_layer(self):
+        cs = getattr(self.symbol_space, 'conceptualSpace', None)
+        return None if cs is None else getattr(cs, 'interpret', None)
 
     @staticmethod
     def generate(parent):
         return parent
 
     compose = generate
+
+    def reverse(self, parent, **kwargs):
+        """Reverse of ``interpret`` (concept -> symbol via ``SymbolizeLayer`` / ``InterpretLayer.reverse``)."""
+        if torch.is_tensor(parent):
+            interpret = self._interpret_layer()
+            if interpret is not None and all(k in kwargs for k in ('word_atoms', 'presence', 'evidence')):
+                return interpret.reverse(parent, **kwargs)
+            from Interpret import SymbolizeLayer
+            return SymbolizeLayer().forward(parent)
+        interpret = self._interpret_layer()
+        if interpret is not None:
+            return interpret.reverse(parent)
+        return parent
 
     @staticmethod
     def compose_extend(word, *, context):
@@ -4835,6 +4880,12 @@ class ImpliesLayer(SumLayer):
     relation_kind = 'implies'
     predicate_identity = 'implies'
     rule_name = 'implies'
+
+    def reverse(self, parent, basis=None, *, owner=None, previous=None, **kwargs):
+        if owner is not None:
+            from IntensionProcess import decompose_pair
+            return decompose_pair(owner, parent, previous=previous)
+        return super().reverse(parent, basis=basis, **kwargs)
 
 
 
@@ -12188,7 +12239,8 @@ class LanguageSpace(nn.Module):
                 # A reference becomes its symbol, and a symbol the word it
                 # holds; the idea either carries passes on unchanged.
                 catalog[1].append((rule.space_role, offset, rule,
-                    SymbolReference() if rule.method_name == 'symbolize' else NameReference()))
+                    SymbolReference(symbol_space=symbol_space) if rule.method_name == 'symbolize'
+                    else NameReference(symbol_space=symbol_space)))
                 continue
             if arity not in catalog or not rule.method_name or getattr(rule, 'mandatory', False):
                 # Lexicalization is the mandatory leaf inverse, not a chooser.
@@ -12916,6 +12968,19 @@ class LanguageSpace(nn.Module):
             if op.rule_name == 'verb':
                 return getattr(op, 'meaning_basis', None)
         return None
+
+    def temporal_verb(self, dim=None, *, reflections=None, verb_dim=None):
+        """Return a solve-free ``HouseholderTemporalVerb`` for ``complete.grammar`` verb transitions."""
+        cache = self.__dict__.setdefault('_temporal_verbs', {})
+        width = int(dim or getattr(getattr(self._symbol_space, 'conceptualSpace', None), 'nDim', 0) or self._generate_policy_width or 1)
+        if width not in cache:
+            from MeaningKernels import HouseholderTemporalVerb
+            n_ref = int(TheXMLConfig.space('ConceptualSpace', 'verbBasisReflections', default=8)
+                        if reflections is None else reflections)
+            dev = next(self.parameters()).device if any(True for _ in self.parameters()) else torch.device('cpu')
+            mod = HouseholderTemporalVerb(width, reflections=max(2, n_ref), verb_dim=verb_dim).to(dev)
+            cache[width] = mod
+        return cache[width]
 
     def stage_verb_groups(self, resolver, words, like):
         """Freeze host assignments before composition; the loop reads tensors."""

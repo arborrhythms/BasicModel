@@ -404,3 +404,18 @@ def test_space_consolidation_replays_is_a_and_forgets_zeroed_entries():
     assert stats_forget["forgotten"] >= 2
     assert sigma.find(local, store.column_of_row(a_row)) is None
     assert table.pi.find(b_row, table.symbol_of[a_id]) is None
+
+
+def test_part_closing_has_a_queues_member_first_for_consolidation():
+    from ThoughtReferences import with_slots
+    from ThoughtStream import write
+    from test_item6_2_thinking import world
+
+    model, registry, store, (bicycle, wheel, _) = world()
+    owner = model.conceptualSpace
+    proposed = registry.form('has-a', bicycle, wheel)
+    write(model, with_slots(proposed, (), pair=(0.8, 0.0)), row=0)
+    relation, = owner.pending_relations()
+    assert (relation.antecedent, relation.consequent, relation.kind) == (wheel[1], bicycle[1], 'has-a')
+    assert store.parts.find(wheel[1], bicycle[1]) == relation.row_handle
+    assert store.parts.find(bicycle[1], wheel[1]) is None

@@ -317,7 +317,7 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
                 state = C.deposit(state, value, gate)[0]
             later = state[C.BUFFER][0, C.vine(state)[0, 1]].clone()
             split = split_entry(language, state, gate, torch.full((2,), rule))
-            if name in ('non', 'interpret', 'symbolize'):
+            if name in ('non',):
                 unchanged(state, split, 0)
                 unchanged(state, split, 1)
                 continue

@@ -43,15 +43,14 @@ class Context:
     stream: int = 0
 
 
-NARROW = frozenset(('intersection', 'compound', 'marker', 'modifier', 'verb',
+NARROW = frozenset(('intersection', 'compound', 'marker',
                     'conjunction', 'pi', 'min'))
 JOIN = frozenset(('union', 'disjunction', 'sigma', 'max'))
 DETERMINERS = frozenset(('definite', 'definite_unary', 'lower', 'lower_unary', 'universal', 'some'))
-CONTENT = frozenset(('pending', 'preposition', 'preposition_unary', 'surface', 'surface_unary', 'sign',
-    'symbolize', 'interpret', 'bind', 'change', 'lift', 'swap', 'generic', 'ask', 'part', 'whole', 'equal',
+CONTENT = frozenset(('pending', 'preposition_unary', 'surface', 'surface_unary', 'sign',
+    'symbolize', 'interpret', 'bind', 'lift', 'swap', 'generic', 'ask', 'equal',
     'implies', 'focus', 'add', 'subtract', 'multiply', 'divide',
-    'sum', 'product', 'synthesize',
-    'isPart', 'isEqual', 'assertPart'))
+    'sum', 'product', 'synthesize', 'assertPart'))
 
 
 def scope_evidence(source, operation):

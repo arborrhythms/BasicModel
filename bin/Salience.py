@@ -125,7 +125,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         delayed_cur = (_get_delayed() if (has_delayed and layout['act_has_delayed'])
                        else previous)
         lanes_sub = store.column_lanes_of(cols, values, delayed_cur)
-        if not sigma.negation.scale:
+        use_four_route = (not sigma.negation.scale) or (getattr(sigma, 'four_routes', None) is not None)
+        if use_four_route:
             stand = sigma.sums(lanes_sub, cols, act_rows, piles=True)
             target = bounded_atanh(target_act, EPS_LOG) if charted else target_act
             residual = torch.where(active_act[..., None], target - stand, 0.)
@@ -140,9 +141,12 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             else:
                 difference = wanted - stand
             if not layout['held_uniq_owners'].shape[0]:
-                continue
-            changed_cols, signed = sigma.back_sparse(torch.where(active_act, difference, 0.))
-            changed_vals = signed_lanes(signed)
+                # Pivot-free Sigma without four-route parameter falls back to normalized transpose.
+                changed_cols, changed_vals = sigma.back_lanes(
+                    signed_lanes(torch.where(active_act, difference, 0.)), act_rows)
+            else:
+                changed_cols, signed = sigma.back_sparse(torch.where(active_act, difference, 0.))
+                changed_vals = signed_lanes(signed)
         if delayed_trace is not None and has_delayed:
             d_src = changed_cols - room - 1
             d_mask = (changed_cols > room) & (d_src >= 0) & (d_src < N)
@@ -170,8 +174,11 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             torch.log(given_sub.clamp_min(tiny)) - torch.log(held_sub.clamp_min(tiny)),
             0.,
         )
-        in_rows, moved_sub = pi.back_logs_at(torch.where(mask, changed_cols, -1), logs_sub,
-                                            transpose=not sigma.negation.scale)
+        in_rows, moved_sub = pi.back_logs_at(
+            torch.where(mask, changed_cols, -1),
+            logs_sub,
+            transpose=use_four_route or (not layout['held_uniq_owners'].shape[0]),
+        )
         if in_rows.shape[0]:
             if compiling:
                 valid = (in_rows >= 0) & (in_rows < room)

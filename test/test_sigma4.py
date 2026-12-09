@@ -198,3 +198,47 @@ def test_selected_sigma_keeps_nonneg_positive_reads_without_contrary_common():
     torch.testing.assert_close(sigma.sums(source, [1], [0], piles=True), torch.tensor([[[.2, 0.]]]))
     sigma.negation.scale = 1.
     torch.testing.assert_close(sigma.sums(source[..., 0], [1], [0], presence=True), torch.tensor([[.2]]))
+
+
+def test_higher_order_pivot_free_four_route_sigma4_and_round_trip():
+    from Layers import ConceptStore, SelectedSigma
+    from SigmaPi4 import SparseSigma4
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+
+    sigma = SparseSigma4(2, 2, 2, naive=False).enable_four_route()
+    assert bool((sigma.held < 0).all()) and not sigma._any_held
+    sigma.select([0, 1], [[0, 1], [1, 0]])
+    # Row 0 reads col 0 with simultaneous (w_ff=1.0, w_fa=0.8) and col 1 with (0.5, 0.2).
+    sigma.set_routes(0, [[1.0, 0.8], [0.0, 0.0]])
+    sigma.set_routes(1, [[0.5, 0.2], [0.0, 0.0]])
+    sigma.set_routes(2, [[0.0, 0.0], [0.4, 0.9]])
+    sigma.set_routes(3, [[0.0, 0.0], [0.0, 0.0]])
+    assert (sigma._pile_routes() >= 0).all()
+
+    piles = sigma.sums(torch.tensor([[[1., 0.]], [[0., 1.]]]), [0, 1], [0, 1], piles=True)
+    torch.testing.assert_close(piles, torch.tensor([[[1.0, 0.8]], [[0.4, 0.9]]]))
+    # Disputed BOTH input (0.2, 0.2) preserves both lanes through pivot-free back_lanes_4 / back_rows.
+    both_sigma = SparseSigma4(2, 2, 2, naive=False).enable_four_route()
+    both_sigma.select([0, 1], [[0, -1], [1, -1]])
+    both_sigma.set_routes(0, [[1.0, 0.0], [0.0, 1.0]])
+    both_sigma.set_routes(2, [[1.0, 0.0], [0.0, 1.0]])
+    x = torch.tensor([[[0.2, 0.2]], [[0.3, 0.1]]])
+    out = torch.tanh(both_sigma.sums(x, [0, 1], [0, 1], piles=True))
+    recovered = both_sigma.back_lanes_4(out, torch.tensor([0, 1]), charted=True)
+    torch.testing.assert_close(recovered, x, atol=1e-5, rtol=0.)
+    recovered.sum().backward()
+    assert both_sigma.four_routes.grad is not None and both_sigma.four_routes.grad.isfinite().all()
+
+    # ConceptStore higher orders support enable_four_route + orders_state round-trip without pivots.
+    store = ConceptStore(4, 4, blocks=(2, 2))
+    store.enable_four_route()
+    store.state(2, 0)
+    store.state(3, 1)
+    assert all(bool((s.held < 0).all()) for s in store.orders)
+    place = store.order_sigma(1).find(0, 0)
+    store.order_sigma(1).set_routes(place, [[0.7, 0.4], [0.1, 0.6]])
+    saved = store.orders_state()
+    again = ConceptStore(4, 4, blocks=(2, 2))
+    again.load_orders_state(saved)
+    torch.testing.assert_close(again.order_sigma(1).four_routes, store.order_sigma(1).four_routes)

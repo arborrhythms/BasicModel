@@ -180,6 +180,42 @@ def decompose_curried(owner, event, *, steps=2, percept_rows=None, charted=True,
     return tuple(results)
 
 
+def decompose_pair(owner, event, *, previous=None, charted=True, present_only=True):
+    """Decompose a composed field or STM concept vector into two distinct parts via the graph.
+
+    Accepts either a cognition-graph field ``[V, B, 2]`` / ``[V, B, R, 2]`` or a flat
+    STM concept vector ``[B, D]``; returns ``(left, right)`` matching ``event``'s rank.
+    """
+    from ConceptualMatch import match
+    from FieldProjection import seated_names
+
+    if event.ndim >= 3 and event.shape[-1] == 2:
+        steps = decompose_curried(owner, event, steps=2, charted=charted, present_only=present_only)
+        left, right = steps[0][0], steps[1][0]
+        return (left.squeeze(2), right.squeeze(2)) if event.ndim == 3 else (left, right)
+    if event.ndim != 2:
+        raise ValueError(f"decompose_pair expects [B, D] or [V, B, (R,) 2], got {tuple(event.shape)}")
+    cb = owner.similarity_codebook
+    codes = cb.W.to(event)
+    V = codes.shape[0]
+    B = event.shape[0]
+    poles = torch.stack([match(event[None], codes[:, None], codebook=cb, lane=lane)[0] for lane in (0, 1)], -1)
+    dummy = event.new_zeros(B, V, 1, 2)
+    rows = torch.arange(V, device=event.device)
+    names, live = seated_names(owner._concept_allocator, V, dummy)
+    occupied = ((names[:-1] >= 0) & live).unsqueeze(1).unsqueeze(-1)
+    field = (poles * occupied).unsqueeze(2)
+    steps = decompose_curried(owner, field, steps=2, charted=charted, present_only=present_only)
+
+    def _to_code(step_tuple):
+        weights = step_tuple[0][:, :, 0, :]
+        signed = (weights[..., 0] - weights[..., 1]).clamp_min(0.)
+        total = signed.sum(0, keepdim=True).clamp_min(1e-6)
+        return torch.einsum('vb,vd->bd', signed / total, codes.index_select(0, rows))
+
+    return _to_code(steps[0]), _to_code(steps[1])
+
+
 def dual_replay_loss(
     owner,
     target_event,

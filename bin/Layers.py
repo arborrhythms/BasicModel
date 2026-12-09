@@ -3219,7 +3219,7 @@ class GrammarLayer(Layer):
                         reflections=int(TheXMLConfig.space('ConceptualSpace', 'verbBasisReflections')))
                 elif (self.rule_name and self.meaning_rule is None and
                       self.rule_name not in ('symbolize', 'interpret', 'bind', 'swap', 'focus',
-                                             'and', 'or', 'marker')):
+                                             'and', 'or', 'marker', 'pending')):
                     from MeaningKernels import LaneKernel
                     self.meaning_kernel = LaneKernel(width)
         # -- Butterfly cascade state (Stage 5, 2026-05-27 revision) --
@@ -6922,6 +6922,7 @@ class SelectedSigma(Layer):
         bound_weights(self.contrary, 0.)
         import weakref
         bound_weights(self.value, functools.partial(SelectedSigma._held_floor, weakref.ref(self)))
+        self.register_parameter('four_routes', None)
         # Whether each place reads a not-value, flat (from the table).
         self.register_buffer('place_negated', torch.zeros(E, dtype=torch.bool), persistent=False)
         # The concept of each place of the table, flat.
@@ -6984,6 +6985,44 @@ class SelectedSigma(Layer):
         self._pending_rows = set()
         self._pending_drops = []
         return self
+
+    @torch.no_grad()
+    def enable_four_route(self, *, init_existing: bool = True):
+        """Enable pivot-free independent unsigned four-route weights ``[E, 2, 2]``.
+
+        Removes slot pivots (``held = -1``, no random not-value side draws) and
+        stores non-negative weights for ``(for->for, for->against;
+        against->for, against->against)`` independently at each place.
+        """
+        self.enable_stated(hold_pivots=False, draw_negated=False)
+        if self.four_routes is None:
+            routes = nn.Parameter(torch.zeros(self.capacity, 2, 2, device=self.value.device, dtype=self.value.dtype))
+            bound_weights(routes, 0.)
+            self.register_parameter('four_routes', routes)
+            if init_existing and self.live_places.numel():
+                direct, _, _, _, _, group, *_ = self._pile_layout()
+                if direct.shape[0]:
+                    legacy_routes = signed_lanes(self._pile_coefficients())
+                    d_grp = group[:direct.shape[0]]
+                    self.four_routes.data.index_copy_(0, direct.to(routes.device), legacy_routes[d_grp].to(routes))
+        self.held.fill_(-1)
+        self._record_cpu_buf('held', torch.full_like(self.held, -1, device='cpu'))
+        self._place()
+        return self
+
+    @torch.no_grad()
+    def set_routes(self, place, routes):
+        """Write independent non-negative ``[2, 2]`` routes ``[[w_ff, w_fa], [w_af, w_aa]]`` at ``place``."""
+        place = int(place)
+        mat = torch.as_tensor(routes, device=self.value.device, dtype=self.value.dtype).reshape(2, 2)
+        if bool((mat < 0).any()):
+            raise ValueError('a Sigma\'s four routes are all at or above zero')
+        if self.four_routes is None:
+            self.enable_four_route()
+        self.four_routes.data[place] = mat
+        self.value.data[place] = mat[0, 0]
+        self._changed()
+        return place
 
     @torch.no_grad()
     def state_input(self, row, inp, optimizer=None, *, own=False) -> bool:
@@ -7066,7 +7105,7 @@ class SelectedSigma(Layer):
     def _start(self, shape, *, diagonal, device=None, dtype=None):
         """A number's start (:meth:`Layer.random_start`): one plus the start
         for a diagonal; otherwise the start. One rule at every order."""
-        drawn = Layer.random_start(shape, inputs=self.K, device=device, dtype=dtype).abs()
+        drawn = Layer.random_start(shape, inputs=self.K, device=device, dtype=dtype).abs().clamp_min(2.0 ** -9)
         if diagonal:
             return 1. + drawn
         return drawn
@@ -7569,6 +7608,8 @@ class SelectedSigma(Layer):
         self.value[place] += (weight - float(self.w(unsigned=True)[place])) / scale
         if float(self.value[place]) < 0:
             raise ValueError('the products at that place exceed the weight: it cannot be written at or above zero')
+        if self.four_routes is not None:
+            self.four_routes.data[place, 0, 0] = self.value.data[place]
         after = self._scales(self._factors(True), False)
         moved = (after != scales) & (after != 0)
         moved[place] = False
@@ -7813,9 +7854,12 @@ class SelectedSigma(Layer):
         if not len(rows):
             return 0
         places = (rows[:, None] * self.K + torch.arange(self.K, device=device)[None]).reshape(-1)
-        at = places[(self.table.view(-1)[places] >= 0) & (self.value.detach().to(device)[places] <= 0)
-                    & (self.contrary_adjustment().detach()[places] == 0)
-                    & (places % self.K > 0)]
+        if self.four_routes is not None:
+            zero_entry = self.four_routes.detach().to(device)[places].amax(dim=(-2, -1)) <= 0
+        else:
+            zero_entry = ((self.value.detach().to(device)[places] <= 0)
+                          & (self.contrary_adjustment().detach()[places] == 0))
+        at = places[(self.table.view(-1)[places] >= 0) & zero_entry & (places % self.K > 0)]
         if not len(at):
             return 0
         at_cpu = at.detach().to('cpu')
@@ -7824,6 +7868,8 @@ class SelectedSigma(Layer):
         self.table.view(-1)[at] = -1
         self._record_cpu_buf('table', table_cpu)
         self.value.data[at.to(self.value.device)] = 0.
+        if self.four_routes is not None:
+            self.four_routes.data[at.to(self.four_routes.device)] = 0.
         self._place()
         return len(at)
 
@@ -7857,6 +7903,8 @@ class SelectedSigma(Layer):
         self.table.fill_(-1)
         self.contrary.zero_()
         self.value.data.zero_()
+        if self.four_routes is not None:
+            self.four_routes.data.zero_()
         self.held.fill_(-1)
         self._record_cpu_buf('table', torch.full_like(self.table, -1, device='cpu'))
         self._record_cpu_buf('held', torch.full_like(self.held, -1, device='cpu'))
@@ -7868,7 +7916,8 @@ class SelectedSigma(Layer):
         begins empty where ``source[k]`` is ``-1``; so does the gradient. A
         state not kept by place (L-BFGS's history over every parameter)
         starts again."""
-        for parameter in (self.value, self.contrary):
+        params = (self.value, self.contrary, self.four_routes) if self.four_routes is not None else (self.value, self.contrary)
+        for parameter in params:
             state = optimizer.state.get(parameter, {}) if optimizer is not None else {}
             tensors = [t for t in state.values() if torch.is_tensor(t) and t.shape == parameter.shape]
             if parameter.grad is not None:
@@ -7879,6 +7928,10 @@ class SelectedSigma(Layer):
                 at, src = places.to(t.device), source.to(t.device)
                 keep = (src >= 0).reshape(len(src), *([1] * (t.ndim - 1)))
                 t[at] = torch.where(keep, t[src.clamp_min(0)], t.new_zeros(()))
+        if self.four_routes is not None:
+            fresh_mask = places.to(self.four_routes.device)[source.to(self.four_routes.device) < 0]
+            if fresh_mask.numel():
+                self.four_routes.data[fresh_mask, 0, 0] = self.value.data[fresh_mask]
         if isinstance(optimizer, torch.optim.LBFGS):
             optimizer.state[optimizer._params[0]].clear()
 
@@ -7904,6 +7957,14 @@ class SelectedSigma(Layer):
         state_dict.setdefault(prefix + 'contrary', torch.zeros_like(self.contrary))
         if bool((state_dict[prefix + 'contrary'] < 0).any()) or bool((state_dict.get(prefix + 'value', torch.zeros(())) < 0).any()):
             raise ValueError(self.REFUSED)
+        if prefix + 'four_routes' in state_dict:
+            if bool((state_dict[prefix + 'four_routes'] < 0).any()):
+                raise ValueError(self.REFUSED)
+            if self.four_routes is None:
+                self.enable_four_route(init_existing=False)
+        elif self.four_routes is not None:
+            state_dict = dict(state_dict)
+            state_dict[prefix + 'four_routes'] = torch.zeros_like(self.four_routes)
         if getattr(self, '_stated_enabled', False) and prefix + 'stated' not in state_dict:
             state_dict = dict(state_dict)
             state_dict[prefix + 'stated'] = self.stated.detach().clone()
@@ -7913,7 +7974,7 @@ class SelectedSigma(Layer):
         self._place()
 
     @torch.no_grad()
-    def load_lists(self, table, value, held, contrary=None):
+    def load_lists(self, table, value, held, contrary=None, four_routes=None):
         """The lists, the numbers and the symbol each slot holds, as
         :meth:`ConceptStore.orders_state` keeps them."""
         for target, saved in ((self.table, table), (self.value, value), (self.held, held)):
@@ -7925,6 +7986,14 @@ class SelectedSigma(Layer):
         self.table.copy_(table.to(self.table))
         self.value.copy_(value.to(self.value))
         self.held.copy_(held.to(self.held))
+        if four_routes is not None:
+            if bool((four_routes < 0).any()):
+                raise ValueError(self.REFUSED)
+            if self.four_routes is None:
+                self.enable_four_route(init_existing=False)
+            self.four_routes.data.copy_(four_routes.to(self.four_routes))
+        elif self.four_routes is not None:
+            self.four_routes.data.zero_()
         self._record_cpu_buf('table', table.detach().to('cpu', dtype=self.table.dtype).clone())
         self._record_cpu_buf('held', held.detach().to('cpu', dtype=self.held.dtype).clone())
         self._place()
@@ -8480,6 +8549,13 @@ class SelectedSigma(Layer):
         return lane_coefficients(positive, adjustment)
 
     def _pile_routes(self):
+        if self.four_routes is not None:
+            direct, _, _, _, pairs, group, *_ = self._pile_layout()
+            routes = weight_read(self.four_routes, 0.)
+            zero = routes.new_zeros(len(pairs), 2, 2)
+            if not direct.shape[0]:
+                return zero
+            return zero.index_add(0, group[:direct.shape[0]], routes.index_select(0, direct.to(routes.device)))
         return signed_lanes(self._pile_coefficients())
 
     def _pile_sums(self, symbols, slots, unique):
@@ -8500,7 +8576,7 @@ class SelectedSigma(Layer):
         target = torch.searchsorted(slots, torch.where(held, nS + unique.repeat_interleave(most), none))
         return symbols.new_zeros(len(slots), *symbols.shape[1:]).index_add(0, target, (read[..., None] * coefficients).sum(-2))
 
-    def back_lanes(self, sums, active_rows):
+    def back_lanes(self, sums, active_rows, known=None):
         """Transpose a concept's two residuals onto the lower-order input lanes.
 
         Multiple floating symbols with the same owner read the same input.
@@ -8512,8 +8588,20 @@ class SelectedSigma(Layer):
         routes = self._pile_routes().to(sums)  # [pair, input lane, output lane]
         routes = torch.where(valid[:, None, None], routes, 0.)
         weights = routes.new_zeros(n_edges, 2, 2).index_add(0, edge, routes)
-        norm = sums.new_zeros(self.nOutput, 2).index_add(0, row, weights.square().sum(1))
         dense = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)
+        if known is not None and len(known[0]):
+            k_vals, k_at = known
+            k_at = torch.as_tensor(k_at, dtype=torch.long, device=sums.device).reshape(-1)
+            if k_at.shape[0]:
+                k_lanes = k_vals.to(sums)
+                if k_lanes.ndim == dense.ndim - 1:
+                    k_lanes = signed_lanes(k_lanes)
+                contrib = self.sums(k_lanes, k_at, active_rows, piles=True).to(sums)
+                dense = dense.index_add(0, active_rows, -contrib)
+                edge_cols = cols.index_select(0, compact)
+                blocked = (edge_cols[:, None] == k_at[None, :]).any(-1)
+                weights = torch.where(blocked[:, None, None], weights.new_zeros(()), weights)
+        norm = sums.new_zeros(self.nOutput, 2).index_add(0, row, weights.square().sum(1))
         norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
         normalized = dense.reshape(self.nOutput, -1, 2) / torch.where(norm > norm_floor, norm, 1.)[:, None]
         demand = torch.einsum('ebo,eio->ebi', normalized[row], weights)
@@ -8864,7 +8952,24 @@ class SelectedSigma(Layer):
         layout = self._compact_layout(device)
         u = layout['held_uniq_owners'].shape[0]
         if not u:
-            return a.new_zeros(inputs.shape[0], *a.shape[1:])
+            # Pivot-free higher-order Sigma: invert via normalized four-route transpose.
+            act_rows = layout['act_out_rows']
+            if not act_rows.shape[0]:
+                return a.new_zeros(inputs.shape[0], *a.shape[1:])
+            paired_in = (a.ndim >= 2 and a.shape[-1] == 2
+                         and (not self.negation.scale or self.four_routes is not None))
+            a_act = a.index_select(0, act_rows)
+            a_lanes = a_act if paired_in else signed_lanes(a_act)
+            cols, vals = self.back_lanes(a_lanes, act_rows, known=known)
+            if not cols.shape[0]:
+                return a.new_zeros(inputs.shape[0], *a.shape[1:])
+            out_vals = vals if paired_in else (vals[..., 0] - vals[..., 1])
+            flat = out_vals.reshape(cols.shape[0], -1)
+            pad = torch.cat((flat, flat.new_zeros(1, flat.shape[1])), dim=0)
+            pos = torch.searchsorted(cols, inputs.clamp_min(0))
+            hit = (inputs >= 0) & (pos < cols.shape[0]) & (cols.index_select(0, pos.clamp(max=cols.shape[0] - 1)) == inputs)
+            out = pad.index_select(0, torch.where(hit, pos, cols.shape[0]))
+            return out.reshape(inputs.shape[0], *a.shape[1:])
         u_out = layout['act_out_rows'].shape[0]
         a_act = a.reshape(self.nOutput, -1).index_select(0, layout['act_out_rows']).reshape(
             u_out, *a.shape[1:])
@@ -9386,6 +9491,9 @@ class ConceptStore(Layer):
                 # A frozen concept learns nothing.
                 sigma.value.register_hook(owner_hook(_zero_frozen_rows, sigma))
                 sigma.contrary.register_hook(owner_hook(_zero_frozen_rows, sigma))
+                if not self.negation.scale:
+                    sigma.enable_four_route(init_existing=False)
+                    sigma.four_routes.register_hook(owner_hook(_zero_frozen_rows, sigma))
                 sigmas.append(sigma.to(device) if device is not None else sigma)
                 starts.append(at)
                 self._order_of_sigma.append(order)
@@ -10061,6 +10169,17 @@ class ConceptStore(Layer):
         for start, end, sigma in zip(self._starts, self._ends, self.orders):
             sigma.frozen_rows = frozenset(r - start for r in rows if start <= r < end)
 
+    @torch.no_grad()
+    def enable_four_route(self):
+        """Enable pivot-free unsigned four-route matrices across all higher-order Sigmas."""
+        for sigma in self.orders:
+            had_four = sigma.four_routes is not None
+            sigma.enable_four_route()
+            if not had_four and sigma.four_routes is not None:
+                sigma.four_routes.register_hook(owner_hook(_zero_frozen_rows, sigma))
+        self._owners_changed()
+        return self
+
     #: The store's own tensors a checkpoint keeps besides each order's.
     _KEPT = ('stated',)
 
@@ -10072,6 +10191,8 @@ class ConceptStore(Layer):
                          value=sigma.value.detach().cpu().clone(),
                          contrary=sigma.contrary.detach().cpu().clone(),
                          held=sigma.held.detach().cpu().clone())
+            if sigma.four_routes is not None:
+                entry['four_routes'] = sigma.four_routes.detach().cpu().clone()
             if getattr(sigma, 'n_candidates', 0) > 0 and getattr(sigma, 'candidate_weight', None) is not None:
                 entry['candidate_weight'] = sigma.candidate_weight.detach().cpu().clone()
             orders[int(order)] = entry
@@ -10101,7 +10222,9 @@ class ConceptStore(Layer):
             if held is None:
                 sigma.clear()
                 continue
-            if set(held) - {'contrary', 'common', 'candidate_weight'} != {'table', 'value', 'held'}:
+            if set(held) - {'contrary', 'common', 'candidate_weight', 'four_routes'} != {'table', 'value', 'held'}:
+                raise ValueError(self.REFUSED)
+            if 'four_routes' in held and (held['four_routes'] < 0).any():
                 raise ValueError(self.REFUSED)
             if 'common' in held and bool((held['common'] != 0).any()):
                 raise ValueError('this checkpoint contains retired SelectedSigma.common evidence and predates item 1.35')
@@ -10122,7 +10245,10 @@ class ConceptStore(Layer):
             cw_param.data.copy_(cw_val.to(cw_param))
         self.__dict__.pop('_cpu_buf_cache', None)
         for sigma, held in lists:
-            sigma.load_lists(held['table'], held['value'], held['held'], held.get('contrary'))
+            had_four = sigma.four_routes is not None
+            sigma.load_lists(held['table'], held['value'], held['held'], held.get('contrary'), held.get('four_routes'))
+            if not had_four and sigma.four_routes is not None:
+                sigma.four_routes.register_hook(owner_hook(_zero_frozen_rows, sigma))
         self._owners_changed()
 
     def definition_matrices(self):

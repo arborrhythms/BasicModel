@@ -70,3 +70,18 @@ def observe(action, mtm, previous, observed, *, training=True, errors=None, row=
             for item in current.events))
         reports.append(report)
     return reports
+
+
+def observe_temporal_verb(verb_model, before, after, *, verb=None, mask=None, optimizer=None):
+    """Score (and optionally step) forward + tied Moore-Penrose inverse loss without linear solves."""
+    forward_pred = verb_model.forward(before, verb=verb, mask=mask)
+    inverse_pred = verb_model.reverse(after, verb=verb, mask=mask)
+    loss_fwd = (forward_pred - after).square().mean()
+    loss_rev = (inverse_pred - before).square().mean()
+    loss = 0.5 * (loss_fwd + loss_rev)
+    if optimizer is not None:
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+    return dict(loss=loss, forward_loss=loss_fwd.detach(), inverse_loss=loss_rev.detach(),
+                forward=forward_pred, inverse=inverse_pred)
