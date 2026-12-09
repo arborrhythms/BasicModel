@@ -68,7 +68,7 @@ def _at_concepts(owner, request):
     return own[:, :, None]
 
 
-def above(owner, concepts, *, charted=False, previous=None):
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -81,14 +81,18 @@ def above(owner, concepts, *, charted=False, previous=None):
     below), and the symbols' Pi's way back in the log domain
     (:meth:`Layers.SparsePiLDU.back_logs`).
     Where no concept's value differs from its read, every row keeps its
-    own value. Every weight it passes keeps its gradient."""
+    own value. Every weight it passes keeps its gradient.
+
+    When ``return_delayed`` is true, also returns ``delayed_trace``
+    ``[V, B, readings, 2]`` holding the inverse contributions targeted at
+    delayed concept columns without Python loops or host synchronization."""
     from Layers import NotLayer, bounded_atanh, signed_lanes, EPS_LOG
     store = owner._concept_allocator.layer(0)
     values = torch.where(concepts >= 0, concepts, 0.)
     if not getattr(store, '_thing_columns', False) or not len(store.orders):
-        return values
+        return (values, torch.zeros_like(values)) if return_delayed else values
     if not torch.compiler.is_compiling() and not store.nnz:
-        return values
+        return (values, torch.zeros_like(values)) if return_delayed else values
     V, B = values.shape[:2]
     device = values.device
     N = store.nOutput
@@ -106,6 +110,7 @@ def above(owner, concepts, *, charted=False, previous=None):
     pi = store.symbol_table.pi
     tiny = torch.finfo(values.dtype).tiny
     compiling = torch.compiler.is_compiling()
+    delayed_trace = values.new_zeros(N + 1, *values.shape[1:]) if return_delayed else None
     for order, sigma in reversed(list(zip(store._order_of_sigma, store.orders))):
         if not compiling and not sigma.nnz:
             continue
@@ -138,6 +143,13 @@ def above(owner, concepts, *, charted=False, previous=None):
                 continue
             changed_cols, signed = sigma.back_sparse(torch.where(active_act, difference, 0.))
             changed_vals = signed_lanes(signed)
+        if delayed_trace is not None and has_delayed:
+            d_src = changed_cols - room - 1
+            d_mask = (changed_cols > room) & (d_src >= 0) & (d_src < N)
+            d_idx = torch.where(d_mask, d_src, N)
+            d_vals = torch.where(d_mask.reshape(-1, *([1] * (changed_vals.ndim - 1))),
+                                 changed_vals, 0.)
+            delayed_trace = delayed_trace.index_add(0, d_idx, d_vals.to(delayed_trace))
         mask = changed_cols < room
         mask_cols = mask.reshape(-1, *([1] * (changed_vals.ndim - 1)))
         c_cols = torch.where(mask, changed_cols, store.bias_column())
@@ -172,6 +184,8 @@ def above(owner, concepts, *, charted=False, previous=None):
                 own_sub = values.index_select(0, in_rows)
                 upd_sub = torch.where(moved_sub == 0, own_sub, torch.exp(torch.log(own_sub.clamp_min(tiny)) + moved_sub))
                 values = values.index_put((in_rows,), upd_sub)
+    if delayed_trace is not None:
+        return values, delayed_trace[:N]
     return values
 
 
@@ -208,7 +222,8 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     return sigma.back_rows(every, rows, known)
 
 
-def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False):
+def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False,
+            return_delayed=False):
     """The model's way back from the concepts to the basic percepts, the one
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
@@ -221,9 +236,13 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     are not reconstructed. Every weight it passes keeps its gradient."""
     if present_only and getattr(owner, 'percept_delay', False):
         previous = concepts.new_zeros(*concepts.shape[:2], 2)
-    concepts = above(owner, concepts, charted=charted, previous=previous)
+    if return_delayed:
+        concepts, delayed_trace = above(owner, concepts, charted=charted, previous=previous, return_delayed=True)
+    else:
+        concepts = above(owner, concepts, charted=charted, previous=previous)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
-    return rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known)
+    percepts = rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known)
+    return (percepts, delayed_trace) if return_delayed else percepts
 
 
 def past(owner, like, *, present_only=False):

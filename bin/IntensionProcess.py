@@ -1,0 +1,219 @@
+"""First-class intension processing: apply/process and unapply/unprocess on ConceptualSpace.
+
+All operations run strictly on physical concept-row tensors ``[V, B, R, 2]``
+(or ``[V, B, 2]`` normalized to ``R = 1``) with no Python host-read loops, no
+concept-row-ID lookups outside ``Spaces``/``Layers``/``Symbols``, and
+full autograd + ``torch.compile(fullgraph=True)`` support.
+"""
+
+from __future__ import annotations
+
+import torch
+
+from Memory import STMChunks
+import Salience
+
+
+def _as_field(tensor):
+    """Normalize a concept tensor to ``[V, B, R, 2]``."""
+    if tensor.ndim == 3:
+        tensor = tensor.unsqueeze(2)
+    elif tensor.ndim != 4 or tensor.shape[-1] != 2:
+        raise ValueError(f"concept field must be [V, B, 2] or [V, B, R, 2], got {tuple(tensor.shape)}")
+    return tensor
+
+
+def _as_previous(previous, like):
+    """Normalize a delayed concept state to ``[V, B, 2]`` for column lookup."""
+    if previous is None:
+        return None
+    if previous.ndim == 4:
+        previous = previous.squeeze(2) if previous.shape[2] == 1 else previous.amax(2)
+    elif previous.ndim != 3 or previous.shape[-1] != 2:
+        raise ValueError(f"previous concept state must be [V, B, 2] or [V, B, R, 2], got {tuple(previous.shape)}")
+    return previous.to(like)
+
+
+def present_stm_root(owner, stm, current):
+    """Read the oldest STM entry as a concept-field increment ``[V, B, 1, 2]``."""
+    from ConceptualMatch import match
+    from FieldProjection import seated_names
+
+    V, B = current.shape[1], current.shape[0]
+    rows = torch.arange(V, device=current.device)
+    root = STMChunks.root(stm).clamp_min(0)
+    batch = torch.arange(len(root), device=root.device)
+    point = stm[STMChunks.BUFFER][batch, root]
+    order = stm[STMChunks.ORDERS][batch, root]
+    codes = owner.similarity_codebook.lookup_rows(rows).to(point)
+    poles = [match(point[None], codes[:, None], codebook=owner.similarity_codebook, lane=lane)[0] for lane in (0, 1)]
+    orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)
+    names, live = seated_names(owner._concept_allocator, V, current)
+    occupied = (names[:-1] >= 0) & live
+    matched = torch.stack(poles, -1) * ((orders[:, None] == order) & occupied[:, None])[..., None]
+    address = stm[STMChunks.ROWS][batch, root]
+    identified = (stm[STMChunks.NAMED][batch, root] > 0) | (stm[STMChunks.CHILDREN][batch, root, 0] < 0)
+    located = (rows[:, None] == address) & occupied[:, None] & identified
+    activation = stm[STMChunks.ACTIVATIONS][batch, root]
+    truth = stm[STMChunks.TRUTH][batch, root].to(current)
+    presence = torch.stack((activation, torch.zeros_like(activation)), -1)
+    evidence = torch.where(truth.ne(0).any(-1, keepdim=True), truth, presence)
+    named = located[..., None] * evidence
+    return torch.where(located.any(0)[None, :, None], named, matched).unsqueeze(2).to(current)
+
+
+def apply(owner, state, operand, *, combine="add"):
+    """Accumulate a concept-field operand onto ``state`` (``For``/``Against`` lanes).
+
+    Supports order-independent additive accumulation (``combine='add'``),
+    max-pooling (``combine='max'``), or replacement (``combine='replace'``).
+    """
+    del owner
+    inc = _as_field(operand)
+    if state is None or combine == "replace":
+        return inc
+    base = _as_field(state).to(inc)
+    if combine == "add":
+        return base + inc
+    if combine == "max":
+        return torch.maximum(base, inc)
+    raise ValueError(f"unsupported apply combine mode: {combine!r}")
+
+
+def process(owner, current, *, previous=None, present_only=False, include_wholes=True, include_parts=True):
+    """Run one `.forward()` pass over the cognition graph from ``current``."""
+    field = _as_field(current)
+    store = owner._concept_allocator.layer(0)
+    has_delayed = bool(getattr(store, "_delayed_columns", False))
+    if present_only:
+        prev = field.new_zeros(field.shape[0], field.shape[1], 2) if has_delayed else None
+    else:
+        prev = _as_previous(previous, field)
+    rows = torch.arange(field.shape[0], device=field.device)
+    if include_wholes:
+        for order in range(1, len(owner._order_caps())):
+            start, end = owner.order_slice(order)
+            risen = owner._concept_rung_presence(
+                field, start, end, inventory_rows=rows, target_order=order, previous=prev
+            )
+            field = torch.cat((field[:start], torch.maximum(field[start:end], risen), field[end:]))
+    if include_parts:
+        field = Salience.above(owner, field, charted=True, previous=prev)
+    return field
+
+
+def compose_curried(owner, operands, *, include_parts=False, combine="add"):
+    """Compose a non-empty sequence ``(x_0, ..., x_{k-1})`` in right-to-left curried order.
+
+    ``compose_curried(owner, (alec, exercise))`` evaluates ``process(apply(alec),
+    previous=process(apply(exercise), present_only=True))``, nesting arbitrarily
+    across recursive operands.
+    """
+    if not operands:
+        raise ValueError("compose_curried requires at least one operand")
+    steps = []
+    state = process(
+        owner,
+        apply(owner, None, operands[-1], combine=combine),
+        present_only=True,
+        include_wholes=True,
+        include_parts=include_parts,
+    )
+    steps.append(state)
+    for idx in range(len(operands) - 2, -1, -1):
+        state = process(
+            owner,
+            apply(owner, None, operands[idx], combine=combine),
+            previous=state,
+            present_only=False,
+            include_wholes=True,
+            include_parts=include_parts,
+        )
+        steps.append(state)
+    return state, tuple(steps)
+
+
+def unprocess(owner, event, *, charted=True, previous=None, present_only=False):
+    """Run one `.reverse()` step on the cognition graph.
+
+    Returns ``(present_concepts, delayed_trace)``, where ``delayed_trace``
+    captures inverse contributions targeted at delayed concept columns without
+    Python host synchronization.
+    """
+    field = _as_field(event)
+    store = owner._concept_allocator.layer(0)
+    has_delayed = bool(getattr(store, "_delayed_columns", False))
+    if present_only:
+        prev = field.new_zeros(field.shape[0], field.shape[1], 2) if has_delayed else None
+    else:
+        prev = _as_previous(previous, field)
+    return Salience.above(owner, field, charted=charted, previous=prev, return_delayed=True)
+
+
+def unapply(owner, concepts, percept_rows=None, *, charted=True, present_only=True):
+    """Read order-0 concept activity (and optional basic-percept inverse) from ``concepts``."""
+    field = _as_field(concepts)
+    order0_end = owner.order_slice(0)[1]
+    order0 = field[:order0_end]
+    if percept_rows is None:
+        return order0, None
+    known = Salience.past(owner, field[..., 0], present_only=present_only) if charted else None
+    percepts = Salience.rows_asked(owner.order_zero, percept_rows, field, charted=charted, known=known)
+    return order0, percepts
+
+
+def decompose_curried(owner, event, *, steps=2, percept_rows=None, charted=True, present_only=True):
+    """Run ``steps`` recursive ``unprocess`` + ``unapply`` passes along delayed traces."""
+    if steps < 1:
+        raise ValueError("decompose_curried requires steps >= 1")
+    results = []
+    cur = _as_field(event)
+    for _ in range(steps):
+        present_concepts, delayed_trace = unprocess(
+            owner, cur, charted=charted, present_only=present_only
+        )
+        order0, percepts = unapply(
+            owner, present_concepts, percept_rows=percept_rows, charted=charted, present_only=present_only
+        )
+        results.append((present_concepts, order0, percepts, delayed_trace))
+        cur = delayed_trace.clamp_min(0.)
+    return tuple(results)
+
+
+def dual_replay_loss(
+    owner,
+    target_event,
+    operands,
+    *,
+    model=None,
+    spoken_amounts=None,
+    target_text=None,
+    wording_weight=0.25,
+    include_parts=False,
+):
+    """Score forward semantic replay error plus continuous spatial-pyramid wording loss."""
+    replayed, _ = compose_curried(owner, operands, include_parts=include_parts)
+    target = _as_field(target_event).to(replayed)
+    semantic = (replayed - target).square().mean()
+    if model is not None and spoken_amounts is not None and target_text is not None:
+        from SentenceField import answer_charge
+        wording = answer_charge(model, spoken_amounts, target_text).mean().to(semantic)
+        total = semantic + float(wording_weight) * wording
+    else:
+        wording = semantic.new_zeros(())
+        total = semantic
+    return total, semantic, wording, replayed
+
+
+def prepare_compiled(owner, device=None):
+    """Pre-warm all sparse sigma layouts and dynamic marks outside ``torch.compile``."""
+    store = owner._concept_allocator.layer(0)
+    dev = next(owner.parameters()).device if device is None else torch.device(device)
+    if getattr(owner, "order_zero", None) is not None:
+        owner._mark_sparse_sigma_dynamic(owner.order_zero, dev)
+    for sigma in store.orders:
+        owner._mark_sparse_sigma_dynamic(sigma, dev)
+    if getattr(store, "_thing_columns", False):
+        store._active_owner_cols(dev)
+        store._symbol_members(dev)
+    return owner

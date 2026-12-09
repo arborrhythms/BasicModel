@@ -8240,12 +8240,12 @@ class SelectedSigma(Layer):
                 held_live_own, sorted=True, return_inverse=True)
             n_held_owners = int(held_uniq_owners.shape[0])
             held_owner_counts = torch.zeros(
-                n_held_owners, dtype=torch.float32).index_add(
-                    0, held_owner_inv, torch.ones(held_owner_inv.shape[0], dtype=torch.float32))
+                n_held_owners, dtype=torch.float32, device=held_owner_inv.device).index_add(
+                    0, held_owner_inv, torch.ones(held_owner_inv.shape[0], dtype=torch.float32, device=held_owner_inv.device))
         else:
-            held_uniq_owners = held_owner_inv = torch.zeros(0, dtype=torch.long)
+            held_uniq_owners = held_owner_inv = torch.zeros(0, dtype=torch.long, device='cpu')
             n_held_owners = 0
-            held_owner_counts = torch.zeros(0, dtype=torch.float32)
+            held_owner_counts = torch.zeros(0, dtype=torch.float32, device='cpu')
 
         cpu_layout = dict(
             n_slots=int(active_slots.shape[0]),
@@ -8426,6 +8426,10 @@ class SelectedSigma(Layer):
     def _back_lanes_layout(self, device):
         """Cached CPU-precomputed deduplicated lane routing tables for :meth:`back_lanes`."""
         self._pile_layout()
+        if torch.compiler.is_compiling() and self._back_lanes_cache is not None:
+            cached = self._back_lanes_cache
+            if cached[0][-1] == device:
+                return cached[1]
         owners_key = None
         if self.floating:
             owners_fn = getattr(self, 'owners', None)
@@ -8438,7 +8442,7 @@ class SelectedSigma(Layer):
                 o = owners_fn()
                 owners_key = (id(o), getattr(o, '_version', None)) if torch.is_tensor(o) else None
         key = (self._topology, id(self._pile_indices), owners_key, device)
-        cached = None if torch.compiler.is_compiling() else self._back_lanes_cache
+        cached = self._back_lanes_cache
         if cached is not None and cached[0] == key:
             return cached[1]
         pairs_cpu = self._pile_pairs_cpu

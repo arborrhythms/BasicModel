@@ -857,34 +857,15 @@ class Looks:
 
     def _field_step(self, name, selected, stm, inputs, buffer):
         """One selected projection on the physical concept seats, shared by subsequent rounds."""
-        from Salience import above, past, rows_asked
+        import IntensionProcess
+        from Salience import past, rows_asked
         owner = self._walk_state.owner
         current = inputs.current
         field = current.transpose(0, 1).unsqueeze(2)
         rows = torch.arange(field.shape[0], device=field.device)
         if name == 'think':
-            from ConceptualMatch import match
-            root = STMChunks.root(stm).clamp_min(0)
-            batch = torch.arange(len(root), device=root.device)
-            point = stm[STMChunks.BUFFER][batch, root]
-            order = stm[STMChunks.ORDERS][batch, root]
-            codes = owner.similarity_codebook.lookup_rows(rows).to(point)
-            poles = [match(point[None], codes[:, None], codebook=owner.similarity_codebook,
-                           lane=lane)[0] for lane in (0, 1)]
-            orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)
-            from FieldProjection import seated_names
-            names, live = seated_names(owner._concept_allocator, len(rows), current)
-            occupied = (names[:-1] >= 0) & live
-            matched = torch.stack(poles, -1) * ((orders[:, None] == order) & occupied[:, None])[..., None]
-            address = stm[STMChunks.ROWS][batch, root]
-            identified = (stm[STMChunks.NAMED][batch, root] > 0) | (stm[STMChunks.CHILDREN][batch, root, 0] < 0)
-            located = (rows[:, None] == address) & occupied[:, None] & identified
-            activation = stm[STMChunks.ACTIVATIONS][batch, root]
-            truth = stm[STMChunks.TRUTH][batch, root].to(current)
-            presence = torch.stack((activation, torch.zeros_like(activation)), -1)
-            evidence = torch.where(truth.ne(0).any(-1, keepdim=True), truth, presence)
-            named = located[..., None] * evidence
-            field = torch.where(located.any(0)[None, :, None], named, matched).unsqueeze(2)
+            presented = IntensionProcess.present_stm_root(owner, stm, current)
+            field = IntensionProcess.apply(owner, field, presented, combine='add')
         elif name == 'conceptualize':
             zero = _buffer_concepts(owner, buffer, rows, current, include_delay=True)
             width = zero.shape[0]
@@ -904,13 +885,11 @@ class Looks:
                 sensory = _buffer_concepts(owner, buffer, rows, current, include_delay=False)
                 width = sensory.shape[0]
                 field = torch.cat((torch.maximum(field[:width], sensory), field[width:]))
-            if name in ('wholes', 'cognize'):
-                for order in range(1, len(owner._order_caps())):
-                    start, end = owner.order_slice(order)
-                    risen = owner._concept_rung_presence(field, start, end, inventory_rows=rows, target_order=order, previous=previous)
-                    field = torch.cat((field[:start], torch.maximum(field[start:end], risen), field[end:]))
-            if name in ('parts', 'cognize'):
-                field = above(owner, field, charted=True, previous=previous)
+            field = IntensionProcess.process(
+                owner, field, previous=previous,
+                include_wholes=(name in ('wholes', 'cognize')),
+                include_parts=(name in ('parts', 'cognize')),
+            )
         result = field.squeeze(2).transpose(0, 1)
         return inputs._replace(current=torch.where(selected[:, None, None], result.to(current), current)), buffer
 
