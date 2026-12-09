@@ -176,6 +176,20 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     - Grammars written inside model XML (`data/model.xml`, `data/XOR_grammar.xml`, `MM_*.xml`)
       still write `.forward`; the old form is still accepted for them. To convert, then
       delete that branch of `configure()`.
+  - *Alec's answers to the two questions left by the hand-off (2026-12-08).*
+    - Rebuilding `part`, `whole`, the lattice and the arithmetic operators as learned
+      sigma/pi modules: "We need to take a pass over operators, but the 1.3 and 1.25 specs
+      change how that will be done." Reading: not decided here; the pass over operators
+      follows those two specs, and until then the split stays as built.
+    - Speaking when silence is wanted: "always /compute/ the output error, and backpropagate
+      it. But lets have an unitialized motor cortex which has a big error, so a model learns
+      to generate a lot of spaces (thus it emits silence, which is still trainable in virtue
+      of emitting something)." Reading: there is no separate slight penalty for this case
+      and no zero-cost silence; the output error is always charged on what the motor cortex
+      holds; the motor cortex starts from a state that scores a large error, not from
+      empty, and silence is something the model emits (spaces) and is trained on. Today an
+      unpainted motor field is `MotorField.silent`, zeros, and speech where silence is
+      wanted costs 0 on the motor output. Not built.
   - *Unstable, `test_item14_text_and_intensity.py` (2026-12-08).* Three runs of the file on
     one tree gave: `test_a_text_model_answers_an_intensity` failed, both failed, only
     `test_output_intensity` failed. The first fails with `AssertionError: act` at
