@@ -223,6 +223,75 @@ class MTMRememberedBuffer(NamedTuple):
         state_frac = (buf.state_index.to(buf.intension) / float(max(1, S)))[:, None]
         return slot_feats, buf.slot_valid, state_frac
 
+    @staticmethod
+    def materialize_slot(buf, slot_idx, template_stm):
+        """Reconstruct a full ``STMChunks`` tuple from MTM slot ``slot_idx``.
+
+        Streams where ``~buf.slot_valid[:, slot_idx]`` keep ``template_stm``.
+        """
+        B, S, K, D = buf.intension.shape
+        E = int(buf.vine.shape[-1])
+        s = max(0, min(S - 1, int(slot_idx)))
+        t_buf = template_stm[STMChunks.BUFFER]
+        C = int(t_buf.shape[1])
+        A = int(template_stm[STMChunks.PERCEPTS].shape[-1])
+        dev = t_buf.device
+        dt = t_buf.dtype
+        out = list(STMChunks.empty(B, E, D, percepts=A, device=dev, dtype=dt, nodes=C))
+        k_lim = min(C, K)
+        n_valid = buf.valid[:, s, :k_lim]
+
+        def _copy_node(field_idx, tensor):
+            t = out[field_idx].clone()
+            t[:, :k_lim] = tensor[:, s, :k_lim].to(device=t.device, dtype=t.dtype)
+            out[field_idx] = t
+
+        _copy_node(STMChunks.BUFFER, buf.intension)
+        _copy_node(STMChunks.TRUTH, buf.evidence)
+        _copy_node(STMChunks.ORDERS, buf.order)
+        _copy_node(STMChunks.ROWS, buf.concept)
+        _copy_node(STMChunks.IDENTITY, buf.identity)
+        _copy_node(STMChunks.ACTIVATIONS, buf.activity)
+        _copy_node(STMChunks.WHERE, buf.where)
+        _copy_node(STMChunks.WHEN, buf.when)
+        _copy_node(STMChunks.CHILDREN, buf.children)
+        _copy_node(STMChunks.OPERATOR, buf.op)
+
+        st_t = out[STMChunks.STATE].clone()
+        st_code = buf.state_code[:, s].to(device=st_t.device, dtype=st_t.dtype)
+        st_t[:, :k_lim] = torch.where(
+            n_valid[..., None],
+            st_code[:, None, :].expand(B, k_lim, st_t.shape[-1]),
+            st_t[:, :k_lim],
+        )
+        out[STMChunks.STATE] = st_t
+
+        named_t = out[STMChunks.NAMED].clone()
+        named_t[:, :k_lim] = ((buf.identity[:, s, :k_lim] >= 0) & n_valid).long()
+        out[STMChunks.NAMED] = named_t
+
+        read_t = out[STMChunks.READ].clone()
+        read_t[:, :k_lim] = n_valid.long()
+        out[STMChunks.READ] = read_t
+
+        slot_ok = buf.slot_valid[:, s].to(device=dev)
+        if E > 0 and k_lim > 0:
+            vine_s = buf.vine[:, s].to(device=dev)
+            v_ok = (vine_s >= 0) & (vine_s < k_lim) & slot_ok[:, None]
+            pos_vals = torch.arange(E, device=dev, dtype=torch.long)[None, :].expand(B, E)
+            safe_nodes = torch.where(v_ok, vine_s.clamp(0, k_lim - 1), k_lim)
+            stack_pad = torch.full((B, k_lim + 1), -1, dtype=torch.long, device=dev)
+            stack_pad.scatter_(1, safe_nodes, torch.where(v_ok, pos_vals, -1))
+            stack_t = out[STMChunks.STACK].clone()
+            stack_t[:, :k_lim] = stack_pad[:, :k_lim]
+            out[STMChunks.STACK] = stack_t
+
+        out[STMChunks.DEPTH] = buf.depth[:, s].to(device=dev)
+        return tuple(
+            torch.where(slot_ok.reshape(B, *([1] * (nt.ndim - 1))), nt, ot.to(nt))
+            for nt, ot in zip(out, template_stm)
+        )
+
 
 class STMChunks:
     """Functional operations over each row's STM tree.
@@ -2237,6 +2306,35 @@ class Memory(MemoryStore, nn.Module):
                 if retained is not None:
                     value[:len(keep_sorted)].copy_(retained)
             self._write_count(len(keep_sorted))
+            states = getattr(self, '_state_codes', None)
+            if states is not None and len(states) >= n_before:
+                if keep_sorted:
+                    retained_states = states.index_select(0, keep.to(states.device))
+                    states.zero_()
+                    states[:len(keep_sorted)].copy_(retained_states)
+                else:
+                    states.zero_()
+            srev = getattr(self, '_source_event_of_row', None)
+            smap = getattr(self, '_source_event_map', None)
+            sev = getattr(self, '_source_event_evidence', None)
+            if srev is not None or smap is not None:
+                row_remap = {old: new for new, old in enumerate(keep_sorted)}
+                if srev is not None:
+                    new_srev = {row_remap[r]: ev for r, ev in srev.items() if r in row_remap}
+                    srev.clear()
+                    srev.update(new_srev)
+                if smap is not None:
+                    live_events = set()
+                    for ev_id in list(smap.keys()):
+                        mapped = [row_remap[r] for r in smap[ev_id] if r in row_remap]
+                        if mapped:
+                            smap[ev_id] = mapped
+                            live_events.add(ev_id)
+                        else:
+                            del smap[ev_id]
+                    if sev is not None:
+                        for ev_id in [k for k in sev if k not in live_events]:
+                            del sev[ev_id]
             if not keep_sorted:
                 self._mark_empty_episodes()
             self.clear_caches()
@@ -2288,6 +2386,13 @@ class Memory(MemoryStore, nn.Module):
         @torch.no_grad()
         def reset(self):
             self.compact_rows(())
+            states = getattr(self, '_state_codes', None)
+            if states is not None:
+                states.zero_()
+            for attr in ('_source_event_map', '_source_event_of_row', '_source_event_evidence'):
+                d = getattr(self, attr, None)
+                if isinstance(d, dict):
+                    d.clear()
             for name in ('forget_passes','forget_sentences','forget_last_sentence','forget_pending'):
                 getattr(self,name).zero_()
 
@@ -5239,6 +5344,51 @@ class ObjectStore(nn.Module):
         self.next_id = torch.where(mask, torch.ones_like(self.next_id), self.next_id)
 
     @torch.no_grad()
+    def attention_summary(self, batch, *, width=None, device=None, dtype=None):
+        """Return detached fixed-shape ObjectStore summary ``[B, D_out + 3]`` for attention."""
+        B = max(1, int(batch))
+        D_out = self.width if width is None else max(0, int(width))
+        out_dev = self.profile.device if device is None else torch.device(device)
+        out_dt = self.profile.dtype if dtype is None else dtype
+        valid = self.valid.to(device=out_dev)
+        prof = self.profile.to(device=out_dev, dtype=out_dt)
+        act = self.activity.to(device=out_dev, dtype=out_dt)
+        tl = self.timeline_len.to(device=out_dev, dtype=out_dt)
+        S_b, N = valid.shape
+        if S_b < B:
+            pad = B - S_b
+            valid = F.pad(valid, (0, 0, 0, pad))
+            prof = F.pad(prof, (0, 0, 0, 0, 0, pad))
+            act = F.pad(act, (0, 0, 0, pad))
+            tl = F.pad(tl, (0, 0, 0, pad))
+        elif S_b > B:
+            valid = valid[:B]
+            prof = prof[:B]
+            act = act[:B]
+            tl = tl[:B]
+        valid_f = valid.to(out_dt)
+        weights = torch.where(valid, act.clamp_min(0.0), valid_f.new_zeros(()))
+        w_sum = weights.sum(dim=1, keepdim=True)
+        use_uniform = (w_sum <= 0.0) & (valid_f.sum(dim=1, keepdim=True) > 0.0)
+        eff_w = torch.where(use_uniform, valid_f, weights)
+        denom = eff_w.sum(dim=1, keepdim=True).clamp_min(1.0)
+        if prof.shape[-1] == D_out:
+            centroid = (prof * eff_w[..., None]).sum(dim=1) / denom
+        elif prof.shape[-1] == 0 or D_out == 0:
+            centroid = prof.new_zeros((B, D_out))
+        elif prof.shape[-1] < D_out:
+            raw_c = (prof * eff_w[..., None]).sum(dim=1) / denom
+            centroid = F.pad(raw_c, (0, D_out - prof.shape[-1]))
+        else:
+            raw_c = (prof * eff_w[..., None]).sum(dim=1) / denom
+            centroid = raw_c[:, :D_out]
+        v_count = valid_f.sum(dim=1, keepdim=True)
+        occ_frac = v_count / float(max(1, N))
+        tl_frac = (tl * valid_f).sum(dim=1, keepdim=True) / (v_count.clamp_min(1.0) * float(max(1, self.timeline_capacity)))
+        act_mean = (weights * valid_f).sum(dim=1, keepdim=True) / v_count.clamp_min(1.0)
+        return torch.cat((centroid, occ_frac, tl_frac, act_mean), dim=-1).detach()
+
+    @torch.no_grad()
     def _append_timeline(self, stream, slot, when, concept_id, m0_ref, evidence):
         T = self.timeline_capacity
         pos = int(self.timeline_len[stream, slot])
@@ -5624,9 +5774,10 @@ class MediumTermMemory(Memory):
         source_event_id=None,
         trust=1.0,
         final_stm=None,
+        selected_slot=None,
         clear=True,
     ):
-        """Flush all remembered ``.state`` STM trees (and active ``final_stm``) to LTM."""
+        """Flush at most ONE winning remembered parse (per stream) from MTM to LTM."""
         buf = self.remembered_buffer()
         if buf is None or ltm is None or not bool(buf.slot_valid.any()):
             if clear:
@@ -5637,13 +5788,19 @@ class MediumTermMemory(Memory):
             active_mask = torch.ones((B,), dtype=torch.bool, device=buf.slot_valid.device)
         else:
             active_mask = active.reshape(-1).to(dtype=torch.bool, device=buf.slot_valid.device)
+        sel_list = None
+        if selected_slot is not None:
+            sel_list = (
+                [int(v) for v in selected_slot.detach().reshape(-1).tolist()]
+                if torch.is_tensor(selected_slot)
+                else [int(v) for v in selected_slot]
+            )
         table = MTMRememberedBuffer.state_table(S, device=buf.intension.device, dtype=buf.intension.dtype)
         flushed = {}
         for b in range(B):
             if not bool(active_mask[b]) or not bool(buf.slot_valid[b].any()):
                 continue
-            ev_id = None if source_event_id is None else (source_event_id, b)
-            rows_b = []
+            candidates = []
             for s in range(S):
                 if not bool(buf.slot_valid[b, s]):
                     continue
@@ -5659,49 +5816,55 @@ class MediumTermMemory(Memory):
                     vec = buf.intension[b, s, vm].mean(0)
                     ev_t = buf.evidence[b, s, vm].mean(0)
                     order_i = int(buf.order[b, s, vm][0].item())
-                ev_pair = (
-                    (float(ev_t[0].clamp(0.0, 1.0)), float(ev_t[1].clamp(0.0, 1.0)))
-                    if float(ev_t.abs().sum()) > 0
-                    else None
-                )
-                row = ltm.append_idea(
-                    vec.detach(),
-                    trust=trust,
-                    evidence=ev_pair,
-                    order=order_i,
-                    state_code=buf.state_code[b, s],
-                    dedup_state=True,
-                    source_event_id=ev_id,
-                )
-                if row is not None:
-                    rows_b.append(int(row))
-                    self.cache_retrieved(('ltm', ltm.address_domain, int(row)), stream=b)
+                candidates.append((s, vec, ev_t, order_i, buf.state_code[b, s]))
             if final_stm is not None:
                 s_idx = int(buf.state_index[b].item())
                 root_slot = int(STMChunks.root(final_stm)[b].item())
                 if root_slot >= 0 and s_idx < S:
-                    vec = final_stm[STMChunks.BUFFER][b, root_slot]
-                    ev_t = final_stm[STMChunks.TRUTH][b, root_slot]
-                    order_i = int(final_stm[STMChunks.ORDERS][b, root_slot].item())
-                    ev_pair = (
-                        (float(ev_t[0].clamp(0.0, 1.0)), float(ev_t[1].clamp(0.0, 1.0)))
-                        if float(ev_t.abs().sum()) > 0
-                        else None
-                    )
-                    row = ltm.append_idea(
-                        vec.detach(),
-                        trust=trust,
-                        evidence=ev_pair,
-                        order=order_i,
-                        state_code=table[s_idx],
-                        dedup_state=True,
-                        source_event_id=ev_id,
-                    )
-                    if row is not None:
-                        rows_b.append(int(row))
-                        self.cache_retrieved(('ltm', ltm.address_domain, int(row)), stream=b)
-            if rows_b:
-                flushed[b] = rows_b
+                    candidates.append((
+                        -1,
+                        final_stm[STMChunks.BUFFER][b, root_slot],
+                        final_stm[STMChunks.TRUTH][b, root_slot],
+                        int(final_stm[STMChunks.ORDERS][b, root_slot].item()),
+                        table[s_idx],
+                    ))
+            if not candidates:
+                continue
+            chosen = None
+            if sel_list is not None and b < len(sel_list):
+                wanted = sel_list[b]
+                for cand in candidates:
+                    if cand[0] == wanted:
+                        chosen = cand
+                        break
+            if chosen is None:
+                def _cand_key(cand):
+                    sid_c, _v, ev_c, _o, _sc = cand
+                    score = float(ev_c[0].item()) - float(ev_c[1].item())
+                    recency = S if sid_c < 0 else sid_c
+                    return (score, recency)
+                chosen = max(candidates, key=_cand_key)
+            if len(ltm) + 2 > ltm.capacity or len(ltm) >= ltm.capacity:
+                continue
+            _sid_c, vec, ev_t, order_i, sc = chosen
+            ev_pair = (
+                (float(ev_t[0].clamp(0.0, 1.0)), float(ev_t[1].clamp(0.0, 1.0)))
+                if float(ev_t.abs().sum()) > 0
+                else None
+            )
+            ev_id = None if source_event_id is None else (source_event_id, b)
+            row = ltm.append_idea(
+                vec.detach(),
+                trust=trust,
+                evidence=ev_pair,
+                order=order_i,
+                state_code=sc,
+                dedup_state=True,
+                source_event_id=ev_id,
+            )
+            if row is not None:
+                flushed[b] = [int(row)]
+                self.cache_retrieved(('ltm', ltm.address_domain, int(row)), stream=b)
         if clear:
             self._remembered_buffer = None
         return flushed

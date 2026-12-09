@@ -1640,6 +1640,13 @@ class Attends:
             and 'remember' in lang.enabled_tree_operators()
         )
         state_table = MTMRememberedBuffer.state_table(max_states, device=own.device, dtype=own.dtype)
+        mtm_store = getattr(owner, 'mtm', None)
+        mtm_objs = getattr(mtm_store, 'objects', None)
+        mtm_objects = (
+            mtm_objs.attention_summary(B, width=int(owner.concept_dim), device=own.device, dtype=own.dtype)
+            if mtm_objs is not None and hasattr(mtm_objs, 'attention_summary')
+            else None
+        )
         present_any = bool(self.present.any())
         self._attention_units_cache = None
         from types import SimpleNamespace
@@ -1653,6 +1660,7 @@ class Attends:
             max_states=max_states,
             has_remember=has_remember,
             state_table=state_table,
+            mtm_objects=mtm_objects,
             present_any=present_any,
             stream=torch.arange(B, device=own.device),
             word_slots=torch.arange(W, device=own.device)[None],
@@ -1918,7 +1926,10 @@ class Attends:
                 if compiling:
                     place_state = s.observation.request_state(self.model.where_registry, inputs.where)
                     if use_att_net:
-                        attention_units = att_net.encode_round(cog, left, place_state, held_stack, mtm_state=mtm_buf)
+                        attention_units = att_net.encode_round(
+                            cog, left, place_state, held_stack,
+                            mtm_state=mtm_buf, mtm_objects=s.mtm_objects,
+                        )
                     else:
                         attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
                 elif not getattr(s, 'present_any', True):
@@ -1936,6 +1947,9 @@ class Attends:
                             id(mtm_buf.slot_valid), getattr(mtm_buf.slot_valid, '_version', None),
                             id(mtm_buf.state_index), getattr(mtm_buf.state_index, '_version', None),
                         ),
+                        None if s.mtm_objects is None else (
+                            id(s.mtm_objects), getattr(s.mtm_objects, '_version', None),
+                        ),
                         bool(torch.is_grad_enabled()),
                         None if att_proj is None else getattr(att_proj.weight, '_version', None),
                         bool(use_att_net),
@@ -1946,13 +1960,16 @@ class Attends:
                     else:
                         place_state = s.observation.request_state(self.model.where_registry, inputs.where)
                         if use_att_net:
-                            attention_units = att_net.encode_round(cog, left, place_state, held_stack, mtm_state=mtm_buf)
+                            attention_units = att_net.encode_round(
+                                cog, left, place_state, held_stack,
+                                mtm_state=mtm_buf, mtm_objects=s.mtm_objects,
+                            )
                         else:
                             attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
                         self._attention_units_cache = (
                             att_key,
                             attention_units,
-                            (s.held, inputs.memory, inputs.where, left, held_stack, mtm_buf),
+                            (s.held, inputs.memory, inputs.where, left, held_stack, mtm_buf, s.mtm_objects),
                         )
         tree_key = round_key(chooser, held_stack, cog.opened, lit)
         precomputed_menu = None

@@ -71,6 +71,8 @@ class AttentionNetwork(nn.Module):
         self.mtm_slot = nn.Linear(self.d_model + 5, self.mtm_hidden)
         self.mtm_proj = nn.Linear(self.max_states * self.mtm_hidden + 1, self.width, bias=False)
         nn.init.zeros_(self.mtm_proj.weight)
+        self.mtm_obj_proj = nn.Linear(self.d_model + 3, self.width, bias=False)
+        nn.init.zeros_(self.mtm_obj_proj.weight)
         self.tree_proj = nn.Linear(self.d_model, self.width, bias=False)
         nn.init.zeros_(self.tree_proj.weight)
         self.loop_proj = nn.Linear(self.loop_context_dim, self.width, bias=False)
@@ -152,30 +154,40 @@ class AttentionNetwork(nn.Module):
             error_msgs,
         )
 
-    def encode_round(self, cognitive_state, found, place_state=None, stack=None, mtm_state=None):
+    def encode_round(self, cognitive_state, found, place_state=None, stack=None, mtm_state=None, mtm_objects=None):
         """Run the single shared Attention MLP over ``cognitive_state``, STM, and MTM."""
         rr = self.request_read
         if rr is None:
             raise RuntimeError('AttentionNetwork requires an active RequestRead')
         h = rr.encode_cognitive_state(cognitive_state, found, place_state, stack)
-        if mtm_state is None:
-            return h
-        from Memory import MTMRememberedBuffer
-        slot_feats, slot_valid, state_frac = MTMRememberedBuffer.attention_features(mtm_state)
-        S = int(slot_feats.shape[1])
-        if S < self.max_states:
-            pad_n = self.max_states - S
-            slot_feats = F.pad(slot_feats, (0, 0, 0, pad_n))
-            slot_valid = F.pad(slot_valid, (0, pad_n))
-        elif S > self.max_states:
-            slot_feats = slot_feats[:, :self.max_states]
-            slot_valid = slot_valid[:, :self.max_states]
-        slot_feats = slot_feats.to(device=h.device, dtype=h.dtype)
-        slot_valid_f = slot_valid.to(device=h.device, dtype=h.dtype)[..., None]
-        state_frac = state_frac.to(device=h.device, dtype=h.dtype)
-        slot_emb = F.relu(self.mtm_slot(slot_feats)) * slot_valid_f
-        mtm_flat = torch.cat((slot_emb.flatten(1), state_frac), dim=-1)
-        return F.relu(h + self.mtm_proj(mtm_flat))
+        mtm_delta = None
+        if mtm_state is not None:
+            from Memory import MTMRememberedBuffer
+            slot_feats, slot_valid, state_frac = MTMRememberedBuffer.attention_features(mtm_state)
+            S = int(slot_feats.shape[1])
+            if S < self.max_states:
+                pad_n = self.max_states - S
+                slot_feats = F.pad(slot_feats, (0, 0, 0, pad_n))
+                slot_valid = F.pad(slot_valid, (0, pad_n))
+            elif S > self.max_states:
+                slot_feats = slot_feats[:, :self.max_states]
+                slot_valid = slot_valid[:, :self.max_states]
+            slot_feats = slot_feats.to(device=h.device, dtype=h.dtype)
+            slot_valid_f = slot_valid.to(device=h.device, dtype=h.dtype)[..., None]
+            state_frac = state_frac.to(device=h.device, dtype=h.dtype)
+            slot_emb = F.relu(self.mtm_slot(slot_feats)) * slot_valid_f
+            mtm_flat = torch.cat((slot_emb.flatten(1), state_frac), dim=-1)
+            mtm_delta = self.mtm_proj(mtm_flat)
+        if mtm_objects is not None:
+            exp_dim = self.d_model + 3
+            obj_in = mtm_objects.detach().to(device=h.device, dtype=h.dtype)
+            if obj_in.shape[-1] < exp_dim:
+                obj_in = F.pad(obj_in, (0, exp_dim - obj_in.shape[-1]))
+            elif obj_in.shape[-1] > exp_dim:
+                obj_in = obj_in[..., :exp_dim]
+            obj_delta = self.mtm_obj_proj(obj_in)
+            mtm_delta = obj_delta if mtm_delta is None else (mtm_delta + obj_delta)
+        return h if mtm_delta is None else F.relu(h + mtm_delta)
 
     def sensory_request(self, h):
         """Produce the sensory request ``[V + 2*WHERE + WHEN, B, 2]`` from ``h``."""
@@ -278,13 +290,17 @@ class AttentionNetwork(nn.Module):
         place_state=None,
         stack=None,
         mtm_state=None,
+        mtm_objects=None,
         prefix=None,
         loop_context=None,
         delimiter_context=None,
         separate: bool = False,
     ):
         """Run one unified Attention MLP step returning ``(h, menu_scores, request)``."""
-        h = self.encode_round(cognitive_state, found, place_state, stack, mtm_state=mtm_state)
+        h = self.encode_round(
+            cognitive_state, found, place_state, stack,
+            mtm_state=mtm_state, mtm_objects=mtm_objects,
+        )
         scores = self.dispatch_scores(
             h,
             tree_key,

@@ -79,7 +79,7 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
             '_path_comparisons', '_sentence_walk_residuals',
             '_sentence_output_walk_credits', '_sentence_order_zero_field', '_last_answer_construction',
             '_last_closing_thoughts', '_intuition_bracket',
-            '_concept_prediction'))):
+            '_concept_prediction', '_wordline_states', '_last_mtm_flushed_rows'))):
         for name in names:
             if hasattr(owner, name):
                 setattr(owner, name, detached(getattr(owner, name)))
@@ -104,6 +104,11 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
             for field in STMChunks.FIELDS:
                 name = '_live_' + field
                 stm._assign_live(stm, name, getattr(stm, name).detach())
+            ms = getattr(stm, 'model_state', None)
+            if ms is not None and getattr(ms, 'cognitive_state', None) is not None:
+                ms.set_cognitive_state(ms.cognitive_state)
+    if getattr(model, 'training', False) and '_last_sentence_field' in model.__dict__:
+        model.__dict__['_last_sentence_field'] = None
         carrier = space.subspace
         for name in ('_concept_activations', '_concept_codes'):
             if hasattr(carrier, name):

@@ -169,6 +169,7 @@ class RequestRead(nn.Module):
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
         self._inv_norm_cache = None
         self._opened_given_cache = None
+        self._memory_given_cache = None
 
         if self.concept_dim > 0:
             given = 4 * self.concept_dim + 5
@@ -203,6 +204,12 @@ class RequestRead(nn.Module):
             nn.init.zeros_(top.weight)
             if top.bias is not None:
                 nn.init.zeros_(top.bias)
+
+    def clear_caches(self):
+        """Release cached normalized codebook projections and opened/memory centroids."""
+        self._inv_norm_cache = None
+        self._opened_given_cache = None
+        self._memory_given_cache = None
 
     def set_ask_start(self, value):
         val = float(value)

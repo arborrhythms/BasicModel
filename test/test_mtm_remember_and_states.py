@@ -151,7 +151,7 @@ def test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm(tmp_pat
             tmp_path,
             monkeypatch,
             rules_available="attend done enqueue remember",
-            architecture_overrides={"maxStates": 4, "stmSentenceReset": True},
+            architecture_overrides={"maxStates": 4, "stmSentenceReset": True, "explorePaths": 1},
         ),
         taught_cut(),
     )
@@ -167,7 +167,9 @@ def test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm(tmp_pat
         remembers_done = 0
         depths_after_remember = []
         observed_states = []
+        attends_calls = 0
         choose_round = Attends._choose_round
+        orig_attends_run = Attends.run
 
         def scripted_choice(key, can_attend, **options):
             nonlocal pushed_count, remembers_done
@@ -198,27 +200,34 @@ def test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm(tmp_pat
                     depths_after_remember.append(int(held_stack[STMChunks.DEPTH][0].item()))
             return choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer, mtm_buf=mtm_buf)
 
+        def spy_run(self, *args, **kwargs):
+            nonlocal attends_calls
+            attends_calls += 1
+            return orig_attends_run(self, *args, **kwargs)
+
         monkeypatch.setattr(chooser, "choose_look", scripted_choice)
         monkeypatch.setattr(Attends, "_choose_round", inspect_round)
+        monkeypatch.setattr(Attends, "run", spy_run)
 
         with torch.no_grad():
             read(model, "alpha beta gamma")
 
+        assert attends_calls == 1
+        assert getattr(model, "_last_exploratory_mode", None) == "mtm_single_pass"
         assert remembers_done == 2
         assert depths_after_remember == [0, 0]
         assert any(s == 1 and slots[:2] == (True, False) for s, _, slots in observed_states)
         assert any(s == 2 and slots[:3] == (True, True, False) for s, _, slots in observed_states)
 
-        flushed = getattr(model, "_last_mtm_flushed_rows", {})
-        assert 0 in flushed and len(flushed[0]) == 3
-        state_codes = model.ltm._state_codes[flushed[0]]
-        table = MTMRememberedBuffer.state_table(4, device=state_codes.device, dtype=state_codes.dtype)
-        torch.testing.assert_close(state_codes, table[:3], rtol=1e-4, atol=1e-4)
-
         event_rows = model.ltm.rows_for_source_event((("sentence", 0), 0))
-        assert set(event_rows) == set(flushed[0])
-        assert len(model._concept_owner().mtm.retrieved(0)) >= 3
+        assert len(event_rows) == 1
+        win_row = event_rows[0]
+        win_state = model.ltm._state_codes[win_row]
+        table = MTMRememberedBuffer.state_table(4, device=win_state.device, dtype=win_state.dtype)
+        assert any(torch.allclose(win_state, table[i], rtol=1e-4, atol=1e-4) for i in range(3))
+        assert len(model._concept_owner().mtm.retrieved(0)) >= 1
         assert model._concept_owner().mtm.remembered_buffer() is None
+        assert getattr(model, "_last_mtm_flushed_rows", None) is None
     finally:
         model.End()
 
@@ -357,3 +366,91 @@ def test_remember_and_attention_mtm_fullgraph_compile():
     torch.testing.assert_close(comp_h, eager_h, rtol=1e-4, atol=1e-4)
     assert torch.equal(comp_idx, eager_idx)
     assert torch.equal(comp_root, eager_root)
+
+
+def test_attention_network_sees_mtm_object_store_and_remembered_trees(tmp_path, monkeypatch):
+    for sep in (False, True):
+        model = _small_model(
+            tmp_path / f"obj_{int(sep)}",
+            monkeypatch,
+            rules_available="attend done enqueue remember",
+            architecture_overrides={"maxStates": 4, "separateChooser": sep},
+        )
+        try:
+            att_net = model.attention_network
+            groups = model.objective_parameter_groups(model.getOptimizer())
+            att_ids = {id(p) for p in groups["attention"]}
+            assert id(att_net.mtm_obj_proj.weight) in att_ids
+
+            owner = model._concept_owner()
+            obj_store = owner.mtm.objects
+            V = int(owner.nVectors)
+            D = int(model.conceptualSpace.concept_dim)
+            cog = CognitiveState.from_open(torch.zeros((1, V, 2)))
+            found = torch.ones(1, dtype=torch.bool)
+            stm = STMChunks.empty(1, model.conceptualSpace.stm.capacity, D, percepts=2)
+
+            obj_store.reset()
+            obj_store.valid[0, 0] = True
+            obj_store.object_ids[0, 0] = 1
+            obj_store.profile[0, 0] = 1.0
+            obj_store.activity[0, 0] = 0.8
+            obj_store.timeline_len[0, 0] = 2
+            sum_a = obj_store.attention_summary(1, width=D)
+            assert sum_a.shape == (1, D + 3)
+
+            obj_store.profile[0, 0] = -1.0
+            sum_b = obj_store.attention_summary(1, width=D)
+
+            h_none = att_net.encode_round(cog, found, stack=stm)
+            h_zero = att_net.encode_round(cog, found, stack=stm, mtm_objects=sum_a)
+            torch.testing.assert_close(h_none, h_zero)
+
+            with torch.no_grad():
+                att_net.mtm_obj_proj.weight.fill_(0.05)
+            h_a = att_net.encode_round(cog, found, stack=stm, mtm_objects=sum_a)
+            h_b = att_net.encode_round(cog, found, stack=stm, mtm_objects=sum_b)
+            assert not torch.allclose(h_a, h_b)
+
+            # Verify materialize_slot reconstructs STMChunks faithfully for downstream single-pass scoring.
+            buf_e = MTMRememberedBuffer.empty(1, model.max_states, stm)
+            stm_dep, _ = STMChunks.deposit(
+                stm,
+                torch.full((1, D), 0.75),
+                torch.tensor([True]),
+                order=torch.tensor([0]),
+                chunk_state=MTMRememberedBuffer.current_state_code(buf_e),
+            )
+            buf_r, stm_clr = MTMRememberedBuffer.remember(buf_e, stm_dep, torch.tensor([True]))
+            assert int(stm_clr[STMChunks.DEPTH][0].item()) == 0
+            restored = MTMRememberedBuffer.materialize_slot(buf_r, 0, stm_clr)
+            assert int(restored[STMChunks.DEPTH][0].item()) == 1
+            root_idx = int(STMChunks.root(restored)[0].item())
+            assert root_idx >= 0
+            torch.testing.assert_close(restored[STMChunks.BUFFER][0, root_idx], torch.full((D,), 0.75))
+            torch.testing.assert_close(restored[STMChunks.STATE][0, root_idx], buf_r.state_code[0, 0])
+        finally:
+            model.End()
+
+
+def test_ltm_compaction_and_long_run_scratch_cleanup(tmp_path, monkeypatch):
+    model = _small_model(tmp_path, monkeypatch)
+    try:
+        ltm = model.ltm
+        table = MTMRememberedBuffer.state_table(3)
+        r0 = ltm.append_idea(torch.ones(ltm.nDim), trust=0.8, state_code=table[0], source_event_id=("s", 0))
+        r1 = ltm.append_idea(-torch.ones(ltm.nDim), trust=0.6, state_code=table[1], source_event_id=("s", 1))
+        assert r0 == 0 and r1 == 1
+        ltm.compact_rows([r1])
+        assert len(ltm) == 1
+        torch.testing.assert_close(ltm._state_codes[0], table[1])
+        assert float(ltm._state_codes[1].abs().sum()) == 0.0
+        assert ltm.rows_for_source_event(("s", 0)) == ()
+        assert ltm.rows_for_source_event(("s", 1)) == (0,)
+
+        model.request_read.clear_caches()
+        assert model.request_read._opened_given_cache is None
+        assert model.request_read._memory_given_cache is None
+        assert model.request_read._inv_norm_cache is None
+    finally:
+        model.End()

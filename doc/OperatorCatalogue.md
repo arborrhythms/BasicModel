@@ -44,7 +44,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `think` | C. Present the root to the field and remove it. | [test_think_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay. | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
 | `next` | C. The root moves to the end of the vine. | [test_next_carries_the_root_with_what_is_under_it](../test/test_item14_stm_tree.py) |
-| `remember` | C. Snapshot STM to MTM at the current `.state`, clear STM, and advance `.state` (flushed to LTM at `done`). | [test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm](../test/test_mtm_remember_and_states.py) |
+| `remember` | C. Snapshot STM to MTM at the current `.state`, clear STM, and advance `.state`; one winner saved to LTM at `done`. | [test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm](../test/test_mtm_remember_and_states.py) |
 | `dequeue` | C. Drop the root; it is used for nothing. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
 | `act` | A and S2. Paint the root on the motor field and remove it; in thought, record an emission. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |

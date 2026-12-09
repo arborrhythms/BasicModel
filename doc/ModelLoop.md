@@ -1,6 +1,6 @@
 # The Model Loop
 
-The model runs in a loop after an input is presented. It first takes in the whole input with open attention. Then, one operation at a time, it attends, remembers, composes, thinks and acts, until it closes the sentence. Once the sentence is closed it may think about it.
+The model runs in a loop after an input is presented. It first takes in the whole input with open attention. Then, one operation at a time, it attends, remembers, composes, thinks and acts, until it closes the sentence. Once the sentence is closed it may think about it. For the full specification of the single-MLP attention inputs and outputs, see [Attention](Attention.md).
 
 Evidence has two lanes, written (for, against). Short-term memory (STM) holds a row of entries, oldest first; each entry is a tree. The *root* is the oldest entry and the *end* is the newest. Other terms are in the [Glossary](Glossary.md).
 
@@ -33,7 +33,7 @@ The operations are of two kinds. *Rules* compose the entries of STM into trees. 
 | think | the root | field | removed |
 | cognize, parts, wholes | field | field | stays |
 | next | — | — | moved to the end |
-| remember | STM tree | MTM (next .state slot) | cleared |
+| remember | STM tree | MTM (next .state slot); single winner saved to LTM at done | cleared |
 | dequeue | — | — | removed |
 | act | the root | the answer | removed |
 | a unary rule | the end | a node over it | stays |
@@ -94,7 +94,7 @@ These take no operands from the grammar and build no node.
   - **`cognize`** — One step of mental time: the field rises through the orders and falls back, with the previous field as its delayed input.
   - **`wholes`** — The rise alone. **`parts`** — the fall alone.
   - **`next`** — Pass over the root: it moves to the end.
-  - **`remember`** — Snapshot the current STM tree into MTM at the current `.state` slot, clear STM, and advance `.state` (up to `maxStates`) so a distinct parse can be built and all remembered trees flush to LTM at `done`.
+  - **`remember`** — Snapshot the current STM tree into MTM at the current `.state` slot, clear STM, and advance `.state` (up to `maxStates`) so a distinct parse can be built; at `done`, single-pass exploratory scoring selects and saves **one** winning parse per stream to LTM.
   - **`dequeue`** — Drop the root unused.
 
 **Action**

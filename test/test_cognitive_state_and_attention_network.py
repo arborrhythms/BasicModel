@@ -228,12 +228,12 @@ def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network(
         mtm_params = {
             id(p): p
             for name, p in model.attention_network.named_parameters()
-            if name.startswith(("mtm_slot.", "mtm_proj."))
+            if name.startswith(("mtm_slot.", "mtm_proj.", "mtm_obj_proj."))
         }
         dispatch_params = {
             id(p): p
             for name, p in model.attention_network.named_parameters()
-            if not name.startswith(("mtm_slot.", "mtm_proj."))
+            if not name.startswith(("mtm_slot.", "mtm_proj.", "mtm_obj_proj."))
         }
         assert mtm_params and dispatch_params
         assert set(dispatch_params) <= {id(p) for p in owners["compose_policy"]}
