@@ -94,8 +94,12 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
         reader = model.request_read
         stm = model.conceptualSpace.stm
         assert reader.stack == (stm.capacity, stm.concept_dim)
-        assert reader.stack_weight.shape[1] == STMChunks.request_width(*reader.stack)
-        assert not reader.stack_weight.any()
+        # The read takes the stack as its flat view (``STMChunks.flat_view``):
+        # each node of the tree through ``stm_node``, and the nodes and the
+        # depth through ``stm_proj``, the stack's weight, which starts at zero.
+        stack_weight = reader.stm_proj.weight
+        assert stack_weight.shape[1] == STMChunks.nodes(reader.stack[0]) * reader.stm_node.out_features + 1
+        assert not stack_weight.any()
         reads, arrivals, choices, opened = recorded(model, monkeypatch)
         # Supply attention and pushes and request done at the close. The
         # grammar can still require a reduction before done becomes legal.
@@ -155,7 +159,7 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             torch.manual_seed(0)
             reader.ask.weight.normal_(0., 1.)
             at_zero = [request(model, x, state, s['stack']) for s in (a, b)]
-            reader.stack_weight.normal_(0., 1.)
+            stack_weight.normal_(0., 1.)
             try:
                 moved = [request(model, x, state, s['stack']) for s in (a, b)]
             finally:

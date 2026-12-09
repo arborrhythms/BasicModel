@@ -69,6 +69,79 @@ Scoped work split off `main` (`3fdd8670b1`, after Item 1.4 cleanup and `origin/i
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
 `main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
 
+- **Post-Phase-5 baseline of `ab7adc88c9` (2026-12-08/09, local Mac, CPU, `make test`): 186
+  failed, 1 error, 7982 passed, 355 skipped, 2 stopped on memory, of 8540.** Run from an
+  export of the commit, 2 workers of 8 GiB (what 24 GiB admits), in three receipts, each
+  resuming the cases the one before left: `20261208-225927-cf6ce1` (6103 cases, stopped on
+  memory), `20261208-235739-13a9c3` (607, stopped on memory), `20261209-000430-47b2f3`
+  (1828, complete). No untracked `* 2.*` file exists in the checkout. Eleven cases have no
+  report in any receipt.
+  - *Stopped on memory (8 GiB a case), not run:*
+    `test_relation_closing.py::test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats[admitted]`
+    and `test_stage2c_attention.py::test_basic_model_xml_parameter_hierarchy_and_retired_scorer`,
+    two of the three stopped on `9e3998e32c` (the third,
+    `test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading`, now
+    runs and fails).
+  - *Not counted:* three more failed only because the export has no `.venv` of its own
+    (`test_explicit_dimensions.py` (2), `test_ir_fullgraph_compile.py` (1): `FileNotFoundError`
+    for `.venv/bin/python`). They are not failures of the commit.
+  - *Against the `9e3998e32c` baseline (167 failed, 8 errors; branch
+    `claude/baseline-2026-12-08`, not merged):* 17 cases pass again; nine files have no
+    failure left (`test_free_reconstruction`, `test_item14_tree_evaluation`,
+    `test_item17_sparse_growth`, `test_item18_reduction`, `test_item25_completion`,
+    `test_learning_readiness`, `test_math_chain`, `test_recon_bench`, `test_sentence_compose`);
+    `test_item17_symbols.py` went from 9 to 3 and `test_item18_trust.py` from 9 to 7.
+  - *Failing now and not then (29):*
+    - `ConceptAllocator.raised` is not empty where the test expects no raise:
+      `test_orders_learned.py` (6), `test_sweep_raise_repair.py` (2), `test_familiar_tier.py` (1).
+    - `DefinitionIndex`: `test_corpus_orders.py` (1), `test_word_interpretation.py` (1).
+    - `doc/Ethics.md` is linked as `../../doc/Ethics.md` from `doc/Params.md`,
+      `doc/Personalities.md` and `doc/Philosophy.md`: `test_doc_links.py` (3).
+    - New configuration keys have no default in `data/model.xml`
+      (`architecture.measureCollapseWordlines`, `stmSentenceReset` and others read at
+      `Models.py:1969` on): `test_model_defaults.py` (1).
+    - The private-write ratchet counts 228: `test_data_ownership_contract.py` (1).
+    - `_wordline_states.*.stm_state.*` differ across a sentence boundary:
+      `test_item20_round34_repair.py` (1).
+    - One each: `test_item12_opt_pass.py`, `test_item135_look_history.py`,
+      `test_item16_grid.py`, `test_item16_scene.py`, `test_item17_echo.py` (the marked cell),
+      `test_item17_request_read.py`, `test_item18_finish.py`, `test_parts_of_speech.py`
+      (`'NoneType' object has no attribute 'actions'`), `test_percept_collection_binding.py`,
+      `test_reading_pretraining.py`, `test_runtime_split_ingestion.py` ("TruthSet input did
+      not produce a selected grammatical closing"), `test_verb_learning.py`.
+  - *Still failing, repaired on `claude/memory-spot-checks` (not merged):*
+    `test_stm_push_compile.py` (4), `test_prior_stm_symbol_peer.py` (5), `test_thought_infer.py`
+    (4), `test_event_storage.py` (3), `test_part_store.py`, `test_word_store.py`,
+    `test_reference_description.py` (2), `test_stage_caches_retired.py`,
+    `test_truth_ideas_routing.py` (2), `test_item12_optimization.py` (the cross-brick case),
+    and one or two each in `test_compiled_word_chunk.py`, `test_peer_pipeline.py` and
+    `test_item20_round1.py`: 28 of the 186 in all, if that branch still applies after Phase 5.
+  - *On this branch (`claude/post-phase5-baseline-and-item14`):*
+    - `test_item14_attend_reads_the_stack.py` passes (4 of 4). `4fe902a405` replaced
+      `RequestRead.stack_weight` with the flat view of the tree (`stm_node`, `stm_proj`) where
+      the read has a concept width; the test now reads `stm_proj.weight` as the stack's weight
+      (zero at the start, its width `STMChunks.nodes(capacity) * stm_node.out_features + 1`).
+      The standalone read with no concept width keeps `stack_weight`, and its three cases
+      were passing.
+    - `test_item14_meta_concept.py::test_b_alternation_…` is not repaired. The model says
+      nothing: stage A's own echo of `two` returns `''` after its rounds, before any
+      conditioning, so the intensity's answer is empty whatever the two concepts read of
+      each other. It is the learning certificate of decision 5 below ("How a model learns
+      to choose `act`"); a supplied `act` would not test it.
+    - `SyntheticMath.py --seed 0 --facts 1 --rounds 1 --through 'number names'`
+      (`data/Basic.xml`, CPU, `MODEL_COMPILE=none`): single-word echo is still 0/19 before
+      and after the round, every answer empty (and 0/3 practiced forms); word boundaries
+      0/57 to 57/57; the Teacher returns `learning` at `single-word echo`. Four runs, the
+      same score each time, though the rounds differ from run to run under one `--seed`.
+      Counted at the loop's choice in three of them (about 1900 rounds a run): `act` and
+      `dequeue` were executed in none. The untaught chooser keeps to one or two operators
+      for a whole run and a different one each run: `attend` 877 times with one `enqueue`
+      executed (offered at 853 rounds); `attend` 704 and `enqueue` chosen 389 times, never
+      at a round where it was open; `act` chosen 322 times with nothing on the tree and
+      `attend` never. With no word on the tree a tree operator was open at 28 rounds in
+      the first run and at none in the others, and between half and nearly all of the
+      rounds were choices that could not run (`failed`).
+
 - **Whole-suite run of `1c9f4dffc9` (2026-12-08, ArborStudio, CPU): 171 failed, 53 errors,
   7687 passed.** This is `main` with item 1.3 merged, before the two changes below. The run
   before it (`c4286f29c0`) had 211 failed, 53 errors. 52 failures and all but one error are
