@@ -274,7 +274,7 @@ def test_37_occurrence_policy_uses_graded_scores_and_masks_unavailable_words():
 
 def test_34_done_lowers_only_the_selected_occurrences():
     from types import SimpleNamespace
-    from SentenceLooks import lower
+    from SentenceAttends import lower
     bank = SimpleNamespace(token=torch.tensor([[0, 0, 1, 1]]))
     activity = torch.ones(1, 4)
     # The done mark lowers the bank's own activity over the form's extent.
@@ -286,11 +286,11 @@ def start_request(model, B=1):
     """``attend``'s request as the read starts (rule 80): its tops at
     nothing, so it is the request's start on every concept whatever it
     reads."""
-    import SentenceLooks
+    import SentenceAttends
     read = model.request_read
     V = read.rows
     x = read.given(torch.zeros(B, V, 2), torch.zeros(B, V, 2), torch.zeros(B))
-    return SentenceLooks.attend(model, read.units(x))
+    return SentenceAttends.attend(model, read.units(x))
 
 
 def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_path, monkeypatch):
@@ -300,7 +300,7 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
     "words" alone (rule 35, ``request_start``); it is now the read of rule
     80, which starts at one small value on every concept and nothing
     against."""
-    import SentenceLooks
+    import SentenceAttends
     from test_item18_expect import read
     from taught_cut import taught_cut
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
@@ -331,10 +331,10 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         assert float(content[..., 0].max() - content[..., 0].min()) == 0. and not content[..., 1].any()
         assert not words[model.request_read.rows:].any()
         found = {}
-        for name, request in (('words', words), ('alpha', SentenceLooks.word_request(model, concepts, torch.tensor([0])))):
-            field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
-            extent = SentenceLooks.extent_of(bank, activity, width)
-            value = SentenceLooks.word_activity(field, concepts, torch.ones(1, width, dtype=torch.bool),
+        for name, request in (('words', words), ('alpha', SentenceAttends.word_request(model, concepts, torch.tensor([0])))):
+            field, activity, _ = SentenceAttends.look(model, bank, request, bank.activity)
+            extent = SentenceAttends.extent_of(bank, activity, width)
+            value = SentenceAttends.word_activity(field, concepts, torch.ones(1, width, dtype=torch.bool),
                                                 extent, bank.activity, bank)
             found[name] = (extent[0][columns].tolist(), torch.isfinite(value[0])[columns].tolist())
         print(found)
@@ -350,7 +350,7 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
 def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     """With each push supplied (the supplied reading) each word of a sentence is read once: none
     twice, none left; the order is the draw's."""
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from test_item18_expect import read
     from taught_cut import taught_cut
     # The untaught row repeated ask after its first look.
@@ -361,12 +361,12 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     brought_at_one(model._concept_owner())
     from reading_fixtures import push_where_offered
     push_where_offered(model, monkeypatch)
-    run, seen = Looks.run, []
+    run, seen = Attends.run, []
     def observed(self, **kwargs):
         result = run(self, **kwargs)
         seen.append(result)
         return result
-    monkeypatch.setattr(Looks, 'run', observed)
+    monkeypatch.setattr(Attends, 'run', observed)
     try:
         for text in ('alpha gamma', 'beta delta', 'alpha delta beta', 'delta gamma beta alpha'):
             seen.clear()
@@ -392,7 +392,7 @@ def test_39_one_gain_field_gives_the_surprise_attend_reads():
     from LookForecast import LookForecast
     from Expectation import gain_field
     root = Path(__file__).resolve().parents[1] / 'bin'
-    for name in ('LookForecast.py', 'SentenceLooks.py', 'RequestRead.py', 'Salience.py'):
+    for name in ('LookForecast.py', 'SentenceAttends.py', 'RequestRead.py', 'Salience.py'):
         source = (root / name).read_text()
         assert 'def difference' not in source and 'attentionFloor' not in source
     actual = torch.tensor([[[.9, 0.], [0., 0.], [.2, .1]]])
@@ -411,7 +411,7 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
     nothing through the cap; the read's request at its start (rule 80) is
     below every occurrence's own activity, so the look passes it a
     gradient."""
-    import SentenceLooks
+    import SentenceAttends
     from test_item18_expect import read
     model = nominated_lesson(tmp_path, monkeypatch)
     try:
@@ -423,16 +423,16 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
         concepts = model._attention_word_concepts[:, :2]
         # The request is taken as a leaf.
         request = start_request(model).detach().requires_grad_()
-        field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
-        extent = SentenceLooks.extent_of(bank, activity, 2)
-        value = SentenceLooks.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, bank.activity, bank)
+        field, activity, _ = SentenceAttends.look(model, bank, request, bank.activity)
+        extent = SentenceAttends.extent_of(bank, activity, 2)
+        value = SentenceAttends.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, bank.activity, bank)
         value[torch.isfinite(value)].sum().backward()
         through_cap = float(request.grad.abs().sum())
         weak = bank.activity.clone()
         weak[bank.token == 1] *= .3
-        field, activity, _ = SentenceLooks.look(model, bank, request.detach(), weak)
-        extent = SentenceLooks.extent_of(bank, activity, 2)
-        degree = SentenceLooks.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, weak, bank)
+        field, activity, _ = SentenceAttends.look(model, bank, request.detach(), weak)
+        extent = SentenceAttends.extent_of(bank, activity, 2)
+        degree = SentenceAttends.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, weak, bank)
         print(dict(gradient_on_the_request=through_cap, words_at_full=value.detach()[0].tolist(),
                    second_word_at_point_three=degree[0].tolist()))
         assert through_cap > 0.
@@ -442,18 +442,18 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
 
 def test_38b_the_reading_lesson_by_grades(tmp_path, monkeypatch):
     """Measure free reading order before and after ordinary training, minimal sentences first."""
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from AttentionLesson import minimal_first, looks_in_order
     from test_item18_expect import read
     texts = ('alpha gamma', 'beta delta', 'alpha delta', 'beta gamma')
     model = nominated_lesson(tmp_path, monkeypatch, texts)
-    run, seen, paths = Looks.run, [], []
+    run, seen, paths = Attends.run, [], []
     def observed(self, **kwargs):
         result = run(self, **kwargs)
         seen.append(result)
         paths.append(self)
         return result
-    monkeypatch.setattr(Looks, 'run', observed)
+    monkeypatch.setattr(Attends, 'run', observed)
     def count():
         found = 0
         for text in texts:
@@ -610,7 +610,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     the same request gives the same result whatever was looked at before
     it. 42: a word not yet known, asked for in a supplied reading, is read
     whole and taken."""
-    import SentenceLooks
+    import SentenceAttends
     import Spaces
     from test_item18_expect import read
     from reading_fixtures import SourceOrder
@@ -632,7 +632,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         torch.testing.assert_close(registry.grid.detach(), code)
         # 30: count the materialize() calls made inside a look.
         inside, calls = [False], [0]
-        materialize, look = Spaces.SubSpace.materialize, SentenceLooks.mapped_look
+        materialize, look = Spaces.SubSpace.materialize, SentenceAttends.mapped_look
         def counted(self, *args, **kwargs):
             calls[0] += inside[0]
             return materialize(self, *args, **kwargs)
@@ -643,18 +643,18 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
             finally:
                 inside[0] = False
         monkeypatch.setattr(Spaces.SubSpace, 'materialize', counted)
-        monkeypatch.setattr(SentenceLooks, 'mapped_look', watched)
+        monkeypatch.setattr(SentenceAttends, 'mapped_look', watched)
         looks = []
-        run = SentenceLooks.Looks.run
+        run = SentenceAttends.Attends.run
         def observed(self, **kwargs):
             result = run(self, **kwargs)
             looks.append(int(result.looks[0]))
             return result
-        monkeypatch.setattr(SentenceLooks.Looks, 'run', observed)
+        monkeypatch.setattr(SentenceAttends.Attends, 'run', observed)
         read(model, 'alpha gamma')
         assert looks and looks[0] >= 2
         assert calls[0] == 0
-        monkeypatch.setattr(SentenceLooks, 'mapped_look', look)
+        monkeypatch.setattr(SentenceAttends, 'mapped_look', look)
         # 35 and 36: "words" over a sentence with runs of letters that are no form.
         banks = held_banks(monkeypatch)
         read(model, 'qzv alpha xwpt')
@@ -670,9 +670,9 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         known = concepts >= 0
         words = start_request(model)
         def found(request, own):
-            field, activity, _ = SentenceLooks.look(model, bank, request, own)
-            extent = SentenceLooks.extent_of(bank, activity, 5)
-            value = SentenceLooks.word_activity(field, concepts, known, extent, own, bank)
+            field, activity, _ = SentenceAttends.look(model, bank, request, own)
+            extent = SentenceAttends.extent_of(bank, activity, 5)
+            value = SentenceAttends.word_activity(field, concepts, known, extent, own, bank)
             return field.evidence.detach().clone(), value[0].detach().clone()
         first_field, first = found(words, bank.activity)
         print(dict(known=known[0].tolist(), words=first.tolist()))
@@ -680,7 +680,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         assert known[0].tolist() == [False, False, True, False, False]
         assert torch.isfinite(first)[columns].tolist() == [False, True, False]
         # 36: a look for another word, then the first request again.
-        found(SentenceLooks.word_request(model, concepts, torch.tensor([2])), bank.activity)
+        found(SentenceAttends.word_request(model, concepts, torch.tensor([2])), bank.activity)
         again_field, again = found(words, bank.activity)
         torch.testing.assert_close(again_field, first_field, rtol=0, atol=0)
         torch.testing.assert_close(again, first, rtol=0, atol=0)
@@ -693,7 +693,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
             result = run(self, **kwargs)
             seen.append(result)
             return result
-        monkeypatch.setattr(SentenceLooks.Looks, 'run', kept)
+        monkeypatch.setattr(SentenceAttends.Attends, 'run', kept)
         read(model, 'alpha omega')
         reading = seen[0]
         print(dict(actions=reading.actions[0].tolist(), accepted=reading.accepted[0, :3].tolist(),
@@ -709,7 +709,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
 
 def test_focused_look_reads_each_occurrence_at_its_bounded_salience(monkeypatch):
     from types import SimpleNamespace
-    import SentenceLooks
+    import SentenceAttends
     from Understanding import ConceptualField
 
     own = torch.tensor([[.8, .5, 0.]])
@@ -724,8 +724,8 @@ def test_focused_look_reads_each_occurrence_at_its_bounded_salience(monkeypatch)
         field = ConceptualField(torch.tensor([0]), evidence, extent, extent, None)
         return field, SimpleNamespace(events=evidence), None, None, None, None
 
-    monkeypatch.setattr(SentenceLooks, 'read_look', read)
-    field, activity, _, _ = SentenceLooks.mapped_look(model, bank, None, own)
+    monkeypatch.setattr(SentenceAttends, 'read_look', read)
+    field, activity, _, _ = SentenceAttends.mapped_look(model, bank, None, own)
     torch.testing.assert_close(activity, torch.tensor([[.25, .5, 0.]]))
     torch.testing.assert_close(field.evidence[0, 0], torch.tensor([[.25, .125], [.5, .25], [0., 0.]]))
     field.evidence.sum().backward()
@@ -736,7 +736,7 @@ def test_43_a_word_read_at_for_one_and_against_a_trace_is_interpreted():
     """Certificate 43 (1.8 §64.7): a word concept read at for 1 and against
     0.0002 is one signed number just under one, the most active, and taken."""
     from types import SimpleNamespace
-    from SentenceLooks import word_activity
+    from SentenceAttends import word_activity
     from Attention import occurrence_probabilities, select_occurrence
     evidence = torch.tensor([[[[1., .0002], [.4, 0.]]]])                    # [S, B, W, 2]
     field = SimpleNamespace(concept_ids=torch.tensor([7]), evidence=evidence)
@@ -756,7 +756,7 @@ def test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model(tmp_
     order goes back down unchanged (each concept above order zero is what
     it reads of the rows below, so no difference goes down), exactly; and a
     word's request goes down to its basic percept's row by the inverses."""
-    import SentenceLooks
+    import SentenceAttends
     from test_item18_expect import read
     from taught_cut import taught_cut
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
@@ -775,7 +775,7 @@ def test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model(tmp_
         print(dict(lit=int((concepts.amax(-1) > 0).sum()), moved=float((down - concepts).abs().max())))
         assert torch.equal(down, concepts)
         concepts_of = model._attention_word_concepts[:, :2]
-        request = SentenceLooks.word_request(model, concepts_of, torch.tensor([0]))
+        request = SentenceAttends.word_request(model, concepts_of, torch.tensor([0]))
         asked = Salience.asked_rows(owner, bank.rows, request)
         assert float(asked.amax()) > 0
     finally:
@@ -811,7 +811,7 @@ def _short_in_long(model, banks, text, word, at, longer, holding):
     where the longer known word ``holding`` at ``longer`` holds its
     letters: each occurrence's value, the probabilities of the occurrence
     policy and the occurrence it takes."""
-    import SentenceLooks
+    import SentenceAttends
     from Attention import occurrence_probabilities, select_occurrence
     from Spaces import _concept_alloc_of
     from test_item18_expect import read
@@ -826,10 +826,10 @@ def _short_in_long(model, banks, text, word, at, longer, holding):
     held, = [row for row in basic.form_rows[word.encode()] if row in brought]
     holder, = [row for row in basic.form_rows[holding.encode()] if row in brought]
     assert holder in basic.holder_rows(held) and held in basic.held_rows(holder)
-    request = SentenceLooks.word_request(model, concepts, torch.tensor([at]))
-    field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
-    extent = SentenceLooks.extent_of(bank, activity, count)
-    value = SentenceLooks.word_activity(field, concepts, torch.ones(1, count, dtype=torch.bool),
+    request = SentenceAttends.word_request(model, concepts, torch.tensor([at]))
+    field, activity, _ = SentenceAttends.look(model, bank, request, bank.activity)
+    extent = SentenceAttends.extent_of(bank, activity, count)
+    value = SentenceAttends.word_activity(field, concepts, torch.ones(1, count, dtype=torch.bool),
                                         extent, bank.activity, bank).detach()
     probabilities = occurrence_probabilities(value)
     return value, probabilities, int(select_occurrence(probabilities, sample=False)[0])

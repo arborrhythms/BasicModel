@@ -118,7 +118,7 @@ def test_numeric_opening_is_available_to_the_ordinary_fixation_reader():
         bank = model.perceptualSpace.sentence_bank()
         assert bank is not None
         for index in (0, 1, -1):
-            from SentenceLooks import perceive
+            from SentenceAttends import perceive
             perceive(model, bank.activity, bank, fixation=torch.tensor([index]))
             field = owner._percept_field
             if index >= 0:

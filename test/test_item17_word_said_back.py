@@ -11,11 +11,11 @@ PAIRS = (('say Felix', 'Felix'), ('Ciao', ''), ('Felix', ''), ('say Ciao', 'Ciao
 
 
 def test_space_is_a_native_percept(tmp_path, monkeypatch, eager_reading):
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from test_item18_expect import read
     model = model_for(tmp_path, monkeypatch)
     spaces = []
-    run = Looks.run
+    run = Attends.run
 
     def observed(path, **kwargs):
         field = model.perceptualSpace._forward_input
@@ -25,7 +25,7 @@ def test_space_is_a_native_percept(tmp_path, monkeypatch, eager_reading):
                        if pid >= 0 and store.bytes_for(pid) == b' '])
         return run(path, **kwargs)
 
-    monkeypatch.setattr(Looks, 'run', observed)
+    monkeypatch.setattr(Attends, 'run', observed)
     try:
         read(model, 'say  Felix')
         assert spaces and all(row == [(3, 4), (4, 5)] for row in spaces), spaces

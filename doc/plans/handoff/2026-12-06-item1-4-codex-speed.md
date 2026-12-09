@@ -85,7 +85,7 @@ On ArborStudio be careful with the load: at most six processes, with
 ## 5. Files
 
 Yours: `test/taught_cut.py`, new files under `test/`, `pytest.ini` if the cache needs it.
-Not yours until Claude says its work is on `main`: behaviour in `bin/SentenceLooks.py`,
+Not yours until Claude says its work is on `main`: behaviour in `bin/SentenceAttends.py`,
 `bin/Memory.py`, `bin/Language.py`, `bin/TreeEvaluation.py`, `bin/Interpret.py`,
 `bin/ReferenceContext.py`, `bin/ClauseScope.py`, `bin/ClauseJournal.py`, `bin/Models.py`.
 

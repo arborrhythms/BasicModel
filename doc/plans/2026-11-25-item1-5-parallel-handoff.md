@@ -50,7 +50,7 @@ Deliver:
    candidate winners. Remove superseded host metadata after consumers move.
 
 Primary files: `WordIdentity.py`, `Meronomy.py`, `WordSurfaces.py`,
-`BasicPercepts.py`, `BlockPercepts.py`, `FieldReverse.py`, `SentenceLooks.py`,
+`BasicPercepts.py`, `BlockPercepts.py`, `FieldReverse.py`, `SentenceAttends.py`,
 `ModelAttention.py`, `LookForecast.py`, and lexical/input/whole-field methods
 in `Spaces.py`. Codex also owns the benchmark harness and final matched CPU/MPS
 measurements. Coordinate `BasicPercepts`/`WordIdentity` changes with 1.6.
@@ -99,7 +99,7 @@ requires a new architectural decision, isolate the reproduction and ask Alec.
 
 ## Shared interface and edit boundaries
 
-Use the existing `SentenceLooks.Looks.run(arrive)` / grammatical arrival seam.
+Use the existing `SentenceAttends.Looks.run(arrive)` / grammatical arrival seam.
 Half A supplies each selected occurrence's existing tensor value, native
 typed identity, ordered observed byte parts and their extents, location/time
 and active-row mask. Half B writes and consumes STM references for that

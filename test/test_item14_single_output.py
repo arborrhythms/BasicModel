@@ -39,9 +39,9 @@ def observe(model, monkeypatch):
     each answer cost, and each path's rounds and looks."""
     import Output
     import WholePaths
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     seen = dict(single=[], generate=0, walks=0, costs=[], paths=[], constructions=[], generated=[])
-    single, cost, run = Output.single_output, WholePaths.answer_cost, Looks.run
+    single, cost, run = Output.single_output, WholePaths.answer_cost, Attends.run
     generate, walk = model.generate, model._output_generate_walk
 
     def counted_single(*args, **kwargs):
@@ -86,7 +86,7 @@ def observe(model, monkeypatch):
     monkeypatch.setattr(model, 'generate', counted_generate)
     monkeypatch.setattr(model, '_output_generate_walk', counted_walk)
     monkeypatch.setattr(WholePaths, 'answer_cost', scored)
-    monkeypatch.setattr(Looks, 'run', looked)
+    monkeypatch.setattr(Attends, 'run', looked)
     return seen
 
 
@@ -140,7 +140,7 @@ def test_a_generate_rule_alone_cannot_produce_a_spoken_answer(tmp_path, monkeypa
 
 def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading):
     """A supplied read and act carry answer loss to the attention request."""
-    import SentenceLooks
+    import SentenceAttends
     import WholePaths
     from test_item17_echo import echo
     from test_item17_places import nominate
@@ -151,7 +151,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
         supervise(model, monkeypatch, ['Felix'])
         supplied(model, monkeypatch, ['act'])
         seen = observe(model, monkeypatch)
-        requests, attend = [], SentenceLooks.attend
+        requests, attend = [], SentenceAttends.attend
 
         def kept_request(model_, units, *, open=False):
             request = attend(model_, units, open=open)
@@ -159,7 +159,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
                 return request
             requests.append(request)
             return request
-        monkeypatch.setattr(SentenceLooks, 'attend', kept_request)
+        monkeypatch.setattr(SentenceAttends, 'attend', kept_request)
         cost = WholePaths.answer_cost
         named = dict(model.request_read.named_parameters())
         gradients = []
@@ -193,12 +193,12 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
     with no look and of one with one look whose unit is pushed
     (``forced_looks``, in the test only) is one output
     (``Output.single_output``) and no walk. The field it reverses
-    (``Looks.field_at_done``) is every slot STM holds side by side, each
+    (``Attends.field_at_done``) is every slot STM holds side by side, each
     slot one reading: none with no push, since a look writes nothing to
     STM, and with the push the leaf's, which holds the rows of the first Pi
     its look returned."""
     import Output
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from Understanding import HeldField
     from BasicPercepts import attended_capacity
     from Assessment import begin_echo_lesson
@@ -209,7 +209,7 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix This is'])
-        made, paths, single, run = [], [], Output.single_output, Looks.run
+        made, paths, single, run = [], [], Output.single_output, Attends.run
         generate = model._output_generate_walk
 
         def measured(model_, derivation, field):
@@ -224,7 +224,7 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
         def walked(*args, **kwargs):
             raise AssertionError('no generate walk')
         monkeypatch.setattr(Output, 'single_output', measured)
-        monkeypatch.setattr(Looks, 'run', kept)
+        monkeypatch.setattr(Attends, 'run', kept)
         monkeypatch.setattr(model, '_output_generate_walk', walked)
         forcing = forced_looks(monkeypatch)
         A = attended_capacity()
@@ -363,7 +363,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
     place and at place zero; and each field's greatest reading on the word
     and, in the mean, on each other word, with the request's ask."""
     import Output
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from AgeChart import chart
     from AttentionLesson import supplied_reading
     from Assessment import begin_echo_lesson
@@ -380,7 +380,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
         assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, tuple(words) + tuple(' '.join(row) for row in inputs))
         supervise(model, monkeypatch, [row[at] for row, at in zip(inputs, chosen)])
-        looks, single, run = [], Output.single_output, Looks.run
+        looks, single, run = [], Output.single_output, Attends.run
         made = {}
 
         def kept(self, *args, **kwargs):
@@ -397,7 +397,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
                         request=(path.decisions[0]['request'][:model_.request_read.rows, 0, 0].clone()
                                  if path.decisions else None))
             return result
-        monkeypatch.setattr(Looks, 'run', kept)
+        monkeypatch.setattr(Attends, 'run', kept)
         monkeypatch.setattr(Output, 'single_output', measured)
 
         def read(index, row, supplied):
@@ -473,17 +473,17 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
 
 
 def forced_looks(monkeypatch):
-    """Looks forced from outside, for a measurement only: while the dict
+    """Attends forced from outside, for a measurement only: while the dict
     returned holds ``looks``, ``attend`` is taken until that many looks are
     made, each unit a look takes is pushed at the round after it (where
     ``enqueue`` runs; no unit is, while it holds ``enqueue`` false), and ``done``
     is taken after; while it holds ``order``,
     the n-th look is on word ``order[n]``. Empty, the model chooses."""
     from Attention import ComposeRounds
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing
     forcing = {}
-    options, loop, choose = Looks._round_options, Looks._run_compose_loop, ComposeRounds.choose
+    options, loop, choose = Attends._round_options, Attends._run_compose_loop, ComposeRounds.choose
 
     def forced_options(self, turn):
         return {} if 'looks' in forcing else options(self, turn)
@@ -507,10 +507,10 @@ def forced_looks(monkeypatch):
         if 'order' in forcing and self.supplied is None:
             self.supplied = True
         return loop(self)
-    monkeypatch.setattr(Looks, '_round_options', forced_options)
+    monkeypatch.setattr(Attends, '_round_options', forced_options)
     monkeypatch.setattr(ComposeRounds, 'choose', forced_choose)
-    monkeypatch.setattr(Looks, '_supplied', forced_word)
-    monkeypatch.setattr(Looks, '_run_compose_loop', forced_loop)
+    monkeypatch.setattr(Attends, '_supplied', forced_word)
+    monkeypatch.setattr(Attends, '_run_compose_loop', forced_loop)
     return forcing
 
 
@@ -538,10 +538,10 @@ def test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts()
 
 def _one_look(tmp_path, monkeypatch, *, push):
     """Read ``This is Felix`` with one look forced on its unit, pushed or not;
-    returns the path, what the look returned (``Looks._seen``) and the tree
+    returns the path, what the look returned (``Attends._seen``) and the tree
     as the looks end."""
     from Assessment import begin_echo_lesson
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from test_item17_echo import echo
     from test_item17_places import nominate
     text = 'This is Felix'
@@ -551,7 +551,7 @@ def _one_look(tmp_path, monkeypatch, *, push):
         nominate(model, ('This', 'is', 'Felix', text))
         supervise(model, monkeypatch, [text])
         paths, seen = [], []
-        run, look = Looks.run, Looks._seen
+        run, look = Attends.run, Attends._seen
 
         def kept(self, *args, **kwargs):
             result = run(self, *args, **kwargs)
@@ -564,8 +564,8 @@ def _one_look(tmp_path, monkeypatch, *, push):
             if rows is not None and bool(rows[0]):
                 seen.append(result)
             return result
-        monkeypatch.setattr(Looks, 'run', kept)
-        monkeypatch.setattr(Looks, '_seen', staticmethod(returned))
+        monkeypatch.setattr(Attends, 'run', kept)
+        monkeypatch.setattr(Attends, '_seen', staticmethod(returned))
         # The look is on the sentence's one unit: an untaught request may find none.
         forced_looks(monkeypatch).update(looks=1, push=push, order=(0,))
         with torch.no_grad():
@@ -626,11 +626,11 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
     (``SentenceField.answer_charge`` of the whole input at its place) of
     the single output with no look, with one untaught look (``attend``'s
     request, ``forced_looks`` in the test only), and with one look whose
-    request is one word's symbol (``SentenceLooks.word_request``).
+    request is one word's symbol (``SentenceAttends.word_request``).
     Printed beside each: the share of the input's word bytes put back right,
     the slots held, and how many rows of the first Pi each slot holds."""
     import Output
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from AgeChart import chart
     from Assessment import begin_echo_lesson
     from BasicPercepts import attended_capacity
@@ -649,7 +649,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
         nominate(model, tuple(words))
         supervise(model, monkeypatch, [text])
         made, paths = {}, []
-        single, run = Output.single_output, Looks.run
+        single, run = Output.single_output, Attends.run
 
         def measured(model_, derivation, field):
             made['answer'] = single(model_, derivation, field)
@@ -660,7 +660,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
             paths.append(self)
             return result
         monkeypatch.setattr(Output, 'single_output', measured)
-        monkeypatch.setattr(Looks, 'run', kept)
+        monkeypatch.setattr(Attends, 'run', kept)
         forcing = forced_looks(monkeypatch)
         raw = torch.tensor(list(text.encode('utf8')))
         inside = torch.zeros(len(raw), dtype=torch.bool)
@@ -673,7 +673,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
             made.clear(); paths.clear(); forcing.clear(); forcing['looks'] = looks
             if order is not None:
                 # A look on word ``order[0]`` whose request is its symbol
-                # (``SentenceLooks.word_request``).
+                # (``SentenceAttends.word_request``).
                 forcing['order'] = order
             with torch.no_grad():
                 echo(model, 0, text, train=False, optimizer=None)

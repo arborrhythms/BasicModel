@@ -11,12 +11,12 @@ import torch
 import IntensionProcess as IP
 from Memory import STMChunks as C
 from SentenceField import answer_charge
-from SentenceLooks import LookInputs, Looks
+from SentenceAttends import LookInputs, Attends
 from symbol_fixtures import only_stated, readable, weigh
 from test_cs_sparse_weights import _cs, _mint_row
 from test_item14_silence_cost import admit, spoken
 from test_item17_places import model_for
-from test_open_look import _order_zero
+from test_open_attend import _order_zero
 
 
 def _set_not_scale(owner, not_scale=0.0):
@@ -336,8 +336,8 @@ def test_think_additive_and_cognize_curried_step_in_field_step():
                          truth=torch.tensor([0.6, 0.2]))
     opened = LookInputs(None, None, None, field, None, None, None, None, None)
 
-    after0, _ = Looks._field_step(looks, "think", gate, tree0, opened, None)
-    after1, _ = Looks._field_step(looks, "think", gate, tree1, after0, None)
+    after0, _ = Attends._field_step(looks, "think", gate, tree0, opened, None)
+    after1, _ = Attends._field_step(looks, "think", gate, tree1, after0, None)
     torch.testing.assert_close(after1.current[0, rows[0]], torch.tensor([0.7, 0.1]))
     torch.testing.assert_close(after1.current[0, rows[1]], torch.tensor([0.6, 0.2]))
 
@@ -348,7 +348,7 @@ def test_think_additive_and_cognize_curried_step_in_field_step():
     prev_and_now = torch.zeros(1, owner.nVectors, 2)
     prev_and_now[0, rows[1], 0] = 0.8
     prev_and_now[0, rows[0], 0] = 0.8
-    pumped, _ = Looks._field_step(looks, "cognize", gate, tree0,
+    pumped, _ = Attends._field_step(looks, "cognize", gate, tree0,
                                   LookInputs(None, None, None, prev_and_now, None, None, None, None, None), None)
     assert float(pumped.current[0, combined, 0].detach()) > 0.2
 

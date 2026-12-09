@@ -5487,7 +5487,7 @@ off, where today the stem makes it before the model reads.
    made of those intervals. This is "the lexer is doing the models job"
    (§19.28).
 2. *A look's read takes a place and no condition.*
-   `SentenceLooks.perceive` gives `cs_read_memberships` the look's
+   `SentenceAttends.perceive` gives `cs_read_memberships` the look's
    extent as one bracket. Desire and expectation reach `attend` as a
    signal (1.8 §60.1, rule 9) and do not shape what a look returns.
 3. *So a look at several words reads nothing* (1.8 §68.81, finding 2):
@@ -5680,7 +5680,7 @@ Alec, 2026-11-18:
 **Agreed (Claude), and the look's read is already most of the way.**
 Read at `bfd2c606a3`:
 
-- *No `materialize()` on this path.* `SentenceLooks.perceive`,
+- *No `materialize()` on this path.* `SentenceAttends.perceive`,
   `FamiliarTier.open_sentence`, `BasicPercepts.read`,
   `PerceptField.read_percepts` and `LookForecast` do not call it. They
   take the sentence's arrays: the parts' percept indices and spans, the
@@ -5736,7 +5736,7 @@ what is outside its area, which is §19.36.*
 sentence, whether the bracket holds it. The pooled keys and the three
 field acts (and, or, not) are computed through it
 (`reduce_field(..., mask=covered)`). Only at the look is the bracket
-turned into an interval (`SentenceLooks.perceive`), which
+turned into an interval (`SentenceAttends.perceive`), which
 `read_percepts` turns back into a mask (`contained`).
 
 **The reading.**
@@ -6456,7 +6456,7 @@ merely what was asked for.
 
 **What it replaces, when it is made into rules.** The bracket table
 and its acts on brackets (`Attention.narrow_step`), the look's read by
-a containment test (`SentenceLooks.perceive`, `read_percepts`), and the
+a containment test (`SentenceAttends.perceive`, `read_percepts`), and the
 lesson written over those acts (`AttentionLesson.ReadingTargets`). The
 grammar's option at a look (`interpret_at_look`, `interpretBias`) and
 the forecast of a look stay.
@@ -6547,7 +6547,7 @@ spellings.
 
 **What goes.** The bracket table and its acts
 (`Attention.narrow_step`, `narrowing_view`); the look's read of one
-bracket (`SentenceLooks.perceive`); the old pass-back
+bracket (`SentenceAttends.perceive`); the old pass-back
 (`_passback_scope_ps`), which the pullback replaces; and the lesson
 written over acts on brackets
 (`AttentionLesson.ReadingTargets`; question 7).
@@ -9657,11 +9657,11 @@ To Claude's question whether a concept's request should be bounded as a part is 
 
 Verified at `5e228de21a` (Claude; probe `scratch-1.7/probe_attended_5e228de21a.py`):
 
-- *Holds.* The request goes down onto the first Pi's rows and through the Pi onto each occurrence, as a share on its `.what` and a share on its `.where` wires (`Salience.salience`, `first_pi`); the share is the occurrence's presence in the Pi's read (`SentenceLooks.look`); the word taken is exactly the most active (`Attention.draw_among`).
+- *Holds.* The request goes down onto the first Pi's rows and through the Pi onto each occurrence, as a share on its `.what` and a share on its `.where` wires (`Salience.salience`, `first_pi`); the share is the occurrence's presence in the Pi's read (`SentenceAttends.look`); the word taken is exactly the most active (`Attention.draw_among`).
 - *Does not hold.*
   - A sentence of more than `attendedPercepts` (256) occurrences fills the table by length of extent first (`BasicPercepts.attended`); the share only orders the one length that does not fit whole. With 1,861 occurrences and the request on twenty two-letter words, none of the twenty was in the table, in five draws. Production sentences have 1,142 to 1,539 occurrences.
   - The salience is carried down only onto the open run's table of 256, itself taken by length and a draw.
-  - A second selection on the `.where` is applied after the read, to each reading's returned evidence, through exp(share - greatest) (`SentenceLooks.where_match`).
+  - A second selection on the `.where` is applied after the read, to each reading's returned evidence, through exp(share - greatest) (`SentenceAttends.where_match`).
   - Presence is the lesser of the share and the occurrence's own activity, so a request in the hundreds makes every asked percept wholly present.
   The order by length was Claude's (rule 76, *mine*).
 
@@ -9757,7 +9757,7 @@ Codex, in `suggestions.txt` (GitHub main, `2109a42a5d`), traced on the eighth pa
 >    no ReadingTargets on any of the 25 reading paths observed. The context
 >    projection stayed exactly zero. On a subsequent reading of "This is
 >    Felix.", all four looks asked only for the starting concept "words".
->    SentenceLooks.Looks.run lowers the activity of a word after it is
+>    SentenceAttends.Looks.run lowers the activity of a word after it is
 >    interpreted. Attention.draw_among selects the strongest remaining word
 >    and draws randomly among exact ties. This can recover every word while
 >    visiting the words out of order. The explicit reading_lesson path
@@ -9838,7 +9838,7 @@ Claude's reading, each part *mine* until he confirms it:
 
 *And then:* "A memory at the first Pi might be replaced with just the primed conceptual field which will carry that activity by wire (is that updated every attend?). Would it make sense for a chooser network to provide MLP input to each operator, such that they can have access to calculation on that surface but share a single network to do so? Or maybe they each share a linear layer on top of such?"
 
-- *Is it updated every attend?* (Claude, at `5364c905bc`.) The conceptual field is: every look reads the sentence's bank anew through the first Pi and the Sigma (`SentenceLooks.perceive`), and the look's field is kept (`Looks.fields`). The next `attend` does not read it: its query is the context's map of the last surprise alone. The priming heat (`prime_seen`) has no call inside the looks; whether it moves at each `attend` is not verified and is asked of the tenth pass.
+- *Is it updated every attend?* (Claude, at `5364c905bc`.) The conceptual field is: every look reads the sentence's bank anew through the first Pi and the Sigma (`SentenceAttends.perceive`), and the look's field is kept (`Looks.fields`). The next `attend` does not read it: its query is the context's map of the last surprise alone. The priming heat (`prime_seen`) has no call inside the looks; whether it moves at each `attend` is not verified and is asked of the tenth pass.
 - *The toy gains form C:* the memory is the previous look's conceptual field, by wire, and nothing is kept at the first Pi. Compared with form B.
 - *The chooser's network* (Claude's opinion, *for Alec*): his second form, one network shared by every operator over that surface with one linear read for each operator on top. The operators then learn one description of the surface and differ only in what they read from it, and an operator added later costs one linear read. The toy compares it with a read of its own for each concept.
 
@@ -10168,7 +10168,7 @@ Against the build at 9369662d41 (Claude; the first is read from the code, the re
 | --- | --- | --- |
 | The percepts run; basic percepts form | Each word is perceived (`Models.py`, `perceive`), and `open_sentence` builds the open field (`FamiliarTier.py`, `cs_forward_content` then `open_field`) | Same |
 | The field is propagated over all orders | Not established by the trace | Open |
-| A thought, with looks, changes the basic field | The looks are taken in the reading, each followed by a compose step (`SentenceLooks.run`, then `word_step`), before any thought. No thought operation takes a look or reads the input again. Two change the published field: `intuit` ("Deposit the intuited field in the open basic field", `IntuitionField.read`) and `infer` in its search form (`AccessibleMind.write_knowing`) | Different: the looks belong to the reading, not to the thought |
+| A thought, with looks, changes the basic field | The looks are taken in the reading, each followed by a compose step (`SentenceAttends.run`, then `word_step`), before any thought. No thought operation takes a look or reads the input again. Two change the published field: `intuit` ("Deposit the intuited field in the open basic field", `IntuitionField.read`) and `infer` in its search form (`AccessibleMind.write_knowing`) | Different: the looks belong to the reading, not to the thought |
 | That field does the reconstruction | The reconstruction is computed first (`WholePaths.py`: `_sentence_path_cost`, then `close`, then `output`; its comment: "Reconstruction has its own operated field. Questions and the answer reader start from what this sentence understood."). It reads the STM tree's rows and the reading's record. No thought's result reaches it | Different |
 | That field does the output | The answer is computed after the thought: from the thought's result where a thought answered, else from the words witnessed in the open field (the echo) | Different source from the reconstruction's |
 
@@ -10267,7 +10267,7 @@ What follows (Claude):
 - *The chain* is a link of `*TM1` whose two references are its own `*TM0` and the next link. It is the series of §19.143: the looks' events in order, in STM up to eight, and in LTM when the tree is committed.
 - *A reduce* turns two of the chain's `STM0` into either an `STM1` over those two (the syntax of the well-formed formula) or one `STM0` by the chosen operators (the idea). A relation keeps at least one `STM1`.
 - *A model with no grammar* reads by looks that write to the STM, each look an `STM0` on the chain; the commit to LTM ends the round; the reconstruction reads the chain. No other path assembles the looks. It has the chain's links (a `*TM1` that points to a `*TM0` and to another link) and no `STM1` over `STM1`, which is the symbolic level. This replaces Codex's proposal of a separate assembly of arrivals. Alec's earlier word for a word alone stands beside it: "one second look for a single word is enough" (§23.6.23).
-- *Momentum stays.* The loss of "That." is to be mended at its cause. What the cause looks like from the two measurements (Claude's reading, for Codex to test): a word is offered to a look only while its value is above zero (`SentenceLooks.word_activity`: `known & inside & (concept > 0)`), and the two lost words stood at 0.0045 and 0.0095 before the step that lost them. A word's being read at all hangs on the sign of a very small number.
+- *Momentum stays.* The loss of "That." is to be mended at its cause. What the cause looks like from the two measurements (Claude's reading, for Codex to test): a word is offered to a look only while its value is above zero (`SentenceAttends.word_activity`: `known & inside & (concept > 0)`), and the two lost words stood at 0.0045 and 0.0095 before the step that lost them. A word's being read at all hangs on the sign of a very small number.
 - *The choices' credit on the percept weights* is passed to Codex as a thought, not as work.
 
 The text for Codex is above §22.7.
@@ -12354,7 +12354,7 @@ rewritten; the store's lookup, until item 1.5.
 **What goes.** The bracket table and its acts
 (`Attention.BracketTable`, `narrow_step`, `narrowing_view`,
 `narrowing_mask`); the look's read of one bracket
-(`SentenceLooks.perceive` as a test of containment); the old pass-back
+(`SentenceAttends.perceive` as a test of containment); the old pass-back
 (`Models._passback_scope_ps`, `_passback_scope_where`);
 `LookForecast.difference`; the key `attentionFloor`, whose value
 nothing uses today; the tests of spans on the host (`contained`,
@@ -12377,7 +12377,7 @@ in the source at `b3d2e3ae89`):
 | `WordIdentity.read_parts`, `assemble_pairs`, called by `InterpretLayer.lookup_word` and `FieldReverse.reverse` | a spelling from the end-marked pairs and the greatest length | rule 45: the stored table |
 | `RadixLayer(word_bounded=True)`, `_promotable` | no promoted chunk crosses a space | a taught form may hold a space (rule 43); the promotion by frequency is unchanged |
 | `WhereRegistry.encode`, `WhereEncoding.encode` and `stamp`; `PartSpace._radix_code_events`, `_embed_radix` | a place's code is computed when asked for; no parameter, no gradient | rule 47 |
-| `SentenceLooks.Looks.run` and `perceive`; `Attention.narrow_step`, `narrowing_view`, `record_interpretation`; `OperationSelectionLayer.attend`; `FocusLayer`, `UnfocusLayer` | a look is an act on the bracket table, and its read is one bracket | rules 33 to 39 |
+| `SentenceAttends.Looks.run` and `perceive`; `Attention.narrow_step`, `narrowing_view`, `record_interpretation`; `OperationSelectionLayer.attend`; `FocusLayer`, `UnfocusLayer` | a look is an act on the bracket table, and its read is one bracket | rules 33 to 39 |
 | `AttentionContext.context` and `project` | the context is mapped to acts on brackets, from a map that starts at zero | the context is mapped to the request (rules 35 and 38) |
 | `AttentionLesson.ReadingTargets`, `reading_lesson` | teaches the fewest acts on brackets to the next word | teaches the request (rule 38) |
 | `Expectation.gain_field`'s callers (`WordArrivals.step`, `SymbolField.arrive`, `SymbolRead.gains`, `Meaning.form`); `LookForecast.difference` | no look feeds the gain field | rule 40 |
@@ -13447,7 +13447,7 @@ which form of the where match is built.
    narrowing_view and narrowing_mask of bin/Attention.py); the done
    mark of record_interpretation becomes a lowering of the bank's
    activity over the form's extent; and Looks.run of
-   bin/SentenceLooks.py is the loop of requests. The grammar's
+   bin/SentenceAttends.py is the loop of requests. The grammar's
    option at a look and interpretBias stay (interpret_at_look). Say
    what becomes of FocusLayer, UnfocusLayer and attention_operations,
    and of the grammar files that declare them.
@@ -13470,7 +13470,7 @@ which form of the where match is built.
    and _commit_sentence then write its row.
 10. What goes (§21, "What goes"): Models._passback_scope_ps and
     _passback_scope_where with its two writers
-    (SentenceLooks.perceive, ModelAttention.handoff); the key
+    (SentenceAttends.perceive, ModelAttention.handoff); the key
     attentionFloor (bin/AttentionContext.py, bin/AttentionObjective.py,
     data/model.xml, data/model.xsd); the tests of spans on the host.
 11. The reconstruction over what and where (rule 49): a recreated
@@ -13618,7 +13618,7 @@ of 17, and 18 and 19; second, steps 8, 9, 11 and 12 with the rest
 of 17's measure; third, step 16 with rounds 6b and 6c.
 
 Run: the new test file; test/test_loop_of_looks.py and every test
-file that names Attention, ModelAttention, SentenceLooks,
+file that names Attention, ModelAttention, SentenceAttends,
 AttentionLesson, AttentionContext, LookForecast or WhereRegistry,
 each in a fresh process; both stopping gates; the lesson's sixteen
 sentences before and after, with the host reads of a sentence.
@@ -13866,7 +13866,7 @@ touched files' tests and both gates pass.
    the row's value at its own place and at the other.
 
 2. The request's start is learned (rule 35: "a mask over all
-   concepts ... and it is learned"). SentenceLooks.requested's base
+   concepts ... and it is learned"). SentenceAttends.requested's base
    becomes a parameter of attend, one value for each concept row,
    starting at one on "words" and nothing elsewhere, added to what
    the context's map gives. It takes its gradient as the request
@@ -14045,7 +14045,7 @@ main. Otherwise leave the branch and return to main.
 
 2. Why the places' concepts are asked alike. Print, for the
    places' concepts after the lesson, the codes that
-   SentenceLooks.requested passes to attend (their norms, and the
+   SentenceAttends.requested passes to attend (their norms, and the
    greatest difference between two of them), and say where each
    is written (ConceptPlacement.initialize, the derived placement
    of the similarity codebook, or another). Claude's reading is
@@ -14188,7 +14188,7 @@ to main.
    met (WhereRegistry.code), as the cone writes it for a place.
    The derived code of the similarity codebook
    (FeatureTable.codes, MereologicalCodes.derive) is that vector,
-   so SentenceLooks.requested passes it to attend: a place's
+   so SentenceAttends.requested passes it to attend: a place's
    concept is told from another's by its where. A place's what is
    the what its row keeps (the 22 of §23.6.9), and nothing where
    it keeps none; the fourth pass's code of nothing for a place
@@ -14448,7 +14448,7 @@ probe_attended_5e228de21a.py); read them, they are not source.
    are among the 256 most salient; (c) the first two looks of
    "This is Felix." after the lesson: each place's request, each
    word's salience, the word taken, with and without
-   SentenceLooks.where_match. Return the four columns side by
+   SentenceAttends.where_match. Return the four columns side by
    side. Build nothing from it in this pass.
 
 5. Left failing, not skipped, not ported: test_81 and
@@ -14526,7 +14526,7 @@ Otherwise leave the branch and return to main.
    transposes go; nothing is kept beside. A look's table is the
    attendedPercepts most salient occurrences, a draw among
    equals, no order by extent (BasicPercepts.attended).
-   SentenceLooks.where_match goes if the looks of step 5 read as
+   SentenceAttends.where_match goes if the looks of step 5 read as
    well without it; if they do not, keep it and return the
    figures both ways.
 
@@ -14659,7 +14659,7 @@ de-muxed; the production configuration.
 *The tenth pass* (added 2026-11-22, after §19.125): a trial in tests only. No file of `bin/` changes, except that step 1's record may be added to the source if it is a record and nothing reads it. A question is not a stop: the first choice is built, marked provisional, and the question is put at the head of the return.
 
 1. *The record.* For each look, keep the code and the `.where` of the word it took, and the request it was given (`Looks.decisions`), read from the sentence's bank at the occurrences of the word's reading. Say in the return what the tree being built holds at each look today (`state` of `Attention.py`, the grammar's walk, the chooser's `interpret_at_look` and its `keys`), in the source's names, and in what form the chooser already reads it.
-2. *Does a place tell a word from its neighbours?* On the lesson's sentences, a request for the place of word p alone, carried down as the source carries it (`Salience.salience`, `SentenceLooks.look`): the share and the returned activity at word p and at each other word, for every p. Then the same with the request on the word's `.where` wires directly. The margin between the word and its nearest neighbour, in both. If the margin is nothing, say at which period of the `.where` code it would not be, measured and not built.
+2. *Does a place tell a word from its neighbours?* On the lesson's sentences, a request for the place of word p alone, carried down as the source carries it (`Salience.salience`, `SentenceAttends.look`): the share and the returned activity at word p and at each other word, for every p. Then the same with the request on the word's `.where` wires directly. The margin between the word and its nearest neighbour, in both. If the margin is nothing, say at which period of the `.where` code it would not be, measured and not built.
 3. *The start.* The first look's request when no word is found, learned (`model.request_start` as built; and one learned vector on the `.where` wires, for comparison). Taught by the reading lesson's targets. Is the first word taken at the first look, with no reading supplied?
 4. *The tree presented.* For each later look the query is a learned read of the record of step 1. Three forms, compared: (a) the last word's code and `.where`; (b) every word found, each with its code and `.where`; (c) as (b), each word with its place in the tree being built, in the form found at step 1. The read is the smallest learned one that fits (name it). No form may be given the order of the sentence, a preference for earlier places, or a first-found rule: an order is learned or it is absent.
    Each form is also scored on Codex's paired histories (§19.125): sentences that repeat a word, two interpreted words supplied in each of the two orders, the third look free; a pair counts only if both free choices are right; word lengths and the sentence's starting place varied; held-out sentences. Beside the three forms, Codex's first scorer: the STM's features available before the query and no `.where` of a look (say what those features are, and whether STM's intervals are merged by composition; whether the attention projection reads detached inputs).
@@ -14684,7 +14684,7 @@ de-muxed; the production configuration.
    - whether the last look found anything;
    - the concept of the word last said on the output, where the output has begun.
    The read is one network shared by every use, with a linear read on top for the request (the toy's form: one layer of rectified units; its width a key of `data/model.xml`). The request stays a mask in 0 to 1 by a form that does not go flat (say which; the tenth pass's bilinear read was provisional).
-2. *What goes* (no second path): the bounded match in `OperationSelectionLayer.attend` and the query of `AttentionContext` (`context`, `project`) as the source of the request; `model.request_start`; `SentenceLooks.where_match` if the request is taught without it (say what was measured); the reading lesson's targets and their replay (`ReadingTargets`, `reading_lesson`, `teacher` in `Looks.run`) and what only they used. Deleted files go to `/tmp/item17-r6d-2026-11-21/`. A test that asserted any of these is ported to what replaces it, or removed with its reason in the return.
+2. *What goes* (no second path): the bounded match in `OperationSelectionLayer.attend` and the query of `AttentionContext` (`context`, `project`) as the source of the request; `model.request_start`; `SentenceAttends.where_match` if the request is taught without it (say what was measured); the reading lesson's targets and their replay (`ReadingTargets`, `reading_lesson`, `teacher` in `Looks.run`) and what only they used. Deleted files go to `/tmp/item17-r6d-2026-11-21/`. A test that asserted any of these is ported to what replaces it, or removed with its reason in the return.
 3. *The cost is the output's alone* (§19.127). In reading without comprehension the output is the sentence in its order. At each step the word said is read through each unread word's share of the look (the softmax of the look's scores of the words, as the toy's), so the output's cost reaches the look's scores and the request. Which occurrence a look takes is never named. The end is learned as stopping after the last word. If the source's output walk cannot carry this as it stands, build the least that does and say what it is.
 4. *No activation of a concept is set directly; the two tasks are two outputs over the same input* (§19.129, his correction). Reading and counting are taught together in one run, on the same input sentences, the same model and the same weights: reading asks the sentence as the output; counting asks one counting word for each word of the sentence, in order ("1" to "9"; the counting words opaque). Nothing is added to the input to name the task, and no concept is lit by the test or the lesson. The order of teaching (§19.130): each word alone until every word is said back, then the sentences over those words; a stage is left when its measure passes, and the measure at each stage is reported. At evaluation each task is measured with the first word of its output supplied, and with nothing supplied.
 5. *The `.where` rung* (§19.129, 3): first without. If the reading cannot tell neighbours (step 2 of the tenth pass: a margin of .004 to .02), add one rung of 16 to 32 addresses as a key of `data/model.xml` with its default there, and say what it changed.
@@ -14837,7 +14837,7 @@ What the seventeenth pass found, and why this pass is next: from the idea alone 
    - ("LTM1 capacity exhausted" is given to Codex, below; it is not this pass's.)
 6. *The gradient that is not a number* (the `divide` rule's forward on a divisor near zero, seventeenth pass, item 7) is not guarded. With rules available only as taught it cannot be drawn before `divide` is taught; say whether it was seen in this pass.
 7. *Not in this pass:* the span of a composed value (§19.135, 5), which needs the band widened and a question answered first; a second rule; reading in order.
-9. *A model that reads takes more than one look* (added the same day; Alec, on §23.6.23's "Why a model that reads puts back one word a reading": "If it's asked to reproduce a word, let it at least have a second look."), after items 1 to 6, as a commit of its own. In a model with no grammar the whole input is one reading: the open field has one slot, and the way down gives one percept for a slot. Build: the reading of a model with no grammar takes looks as the sentence's path does (`SentenceLooks.Looks`: the same `attend`, the same record of each look), with no decision of the grammar between them. Each look gives the open field a slot with its own `.where` and its own wires, and a form that is looked at gets its row as it does with the grammar (so that a mark and a counting word can be spelled). The reconstruction of that model does not change: it is the perceptual inverse of the field, and with a slot for each look it puts back a percept for each look.
+9. *A model that reads takes more than one look* (added the same day; Alec, on §23.6.23's "Why a model that reads puts back one word a reading": "If it's asked to reproduce a word, let it at least have a second look."), after items 1 to 6, as a commit of its own. In a model with no grammar the whole input is one reading: the open field has one slot, and the way down gives one percept for a slot. Build: the reading of a model with no grammar takes looks as the sentence's path does (`SentenceAttends.Looks`: the same `attend`, the same record of each look), with no decision of the grammar between them. Each look gives the open field a slot with its own `.where` and its own wires, and a form that is looked at gets its row as it does with the grammar (so that a mark and a counting word can be spelled). The reconstruction of that model does not change: it is the perceptual inverse of the field, and with a slot for each look it puts back a percept for each look.
    - *How many looks:* two. Claude's first choice (looks going on while a look takes something new) was put to Alec and refused: "No, one second look for a single word is enough." *Decided:* a reading of a model with no grammar takes its look and one second look, and no more. It is what a single word and its mark need. A sentence of more words then has two slots and is put back in part; that is measured and not repaired here. No rule about order, none that prefers the start of the input, and a tie is a draw: what the second look takes is `attend`'s to choose.
    - *Measured, input to output, on the model with no grammar* (`_grammar_free_text_model`), three starts drawn afresh and printed, untaught and after 3 rounds of the words alone: the 19 words alone with their marks, the two-word sentences and the lesson's sentences, by the text the reconstruction puts back; beside each, the looks taken and their extents. Before this item it is 0 of 19 with the mark (13 of 19 by the word alone), and no sentence whole.
    - `MM_xor` (numeric, no looks) and both gates keep their results.
@@ -14885,7 +14885,7 @@ may read what passes and may write nothing):
    its wires), and which words they are. One, or several of which one is
    put back?
 2. If one: where the others are lost. The looks a reading takes with no
-   grammar (SentenceLooks.Looks.run and its decisions); what is kept of
+   grammar (SentenceAttends.Looks.run and its decisions); what is kept of
    each look; what reconstruction_carriers is given; the nomination
    (which forms have rows after test_item17_places.nominate: the marks
    "." and "?", and the counting words "1" to "6", against the thirteen
@@ -14919,7 +14919,7 @@ sentence of two words). Do not edit or commit in that checkout. Make a git
 worktree of your own from the tip of item17-r6d11 on a new branch
 item17-codex, work and commit there, and push nothing. Keep out of the
 files that pass is in: bin/Language.py, bin/Generative.py,
-bin/SentenceField.py, bin/SentenceLooks.py, bin/OutputOccurrences.py,
+bin/SentenceField.py, bin/SentenceAttends.py, bin/OutputOccurrences.py,
 bin/FieldReverse.py, bin/WalkTrials.py, the answer path of bin/Models.py
 (_resolve_answer, _answer_occupancy, reverseOutput), and
 test/test_item17_echo.py. Where a task below needs one of them, stop that
@@ -15323,7 +15323,7 @@ items are in the order I would take them; each stands alone.
 
 6. With an answer supplied, nothing teaches the looks: confirm or
    refute. Section 23.6.31: in the echo's model no cost's gradient
-   reached request_read in four teaching reads; SentenceLooks._output
+   reached request_read in four teaching reads; SentenceAttends._output
    returns None when the data has supplied answers and no lesson, so the
    looks' own cost is not charged, and the credit of a look's choice
    (output.interpret_score_function) is charged only where a departure
@@ -15604,7 +15604,7 @@ model returns, with nothing set inside it.
    and that we need to fix the underlying issue a different way." Find
    the underlying issue in start 1686171118491. Claude's reading, to
    test and not to assume: a word is offered to a look only while its
-   value is above zero (SentenceLooks.word_activity: known & inside &
+   value is above zero (SentenceAttends.word_activity: known & inside &
    (concept > 0)), and "That" and "is" stood at 0.0045 and 0.0095 before
    the steps that lost them, so whether a word is read at all hangs on
    the sign of a very small number. Say why those values are so small,
@@ -15629,7 +15629,7 @@ branch is committed (the only modified file in that checkout is
 suggestions.txt, which is yours); main is at a1aebce56e and has no
 commit the branch lacks. Review `git diff main..item17-r6d11`, the
 source and tests first: 41 files under bin (the largest:
-SentenceField.py, FieldReverse.py, Models.py, SentenceLooks.py,
+SentenceField.py, FieldReverse.py, Models.py, SentenceAttends.py,
 RequestRead.py, SentenceStrata.py, Layers.py, Output.py) and 61 under
 test. The spec's sections 23.6.20 to 23.6.33 say what each pass built
 and measured; 19.129 to 19.146 are Alec's decisions since main.
@@ -15726,7 +15726,7 @@ and 44. It is the round that may be pushed; the push is Alec's word.
 
 *Round 7, step 1, taken in Claude's worktree: the three readers by parthood both ways, and the dead readers out* (Claude, 2026-11-23, after §23.6.34; for an Opus implementer. Alec: "Fix things on your own work tree, and then a message to codex about what you did")
 
-Work in the worktree `.worktrees/item17-audit`, on the branch `item17-audit`. Codex works on `main` at the same time, on the operator tree and conditional speech: stay out of `bin/SentenceStrata.py`, `bin/SentenceLooks.py`, `bin/SentenceField.py`, `bin/Output.py` and `bin/WholePaths.py`. Commit locally, push nothing.
+Work in the worktree `.worktrees/item17-audit`, on the branch `item17-audit`. Codex works on `main` at the same time, on the operator tree and conditional speech: stay out of `bin/SentenceStrata.py`, `bin/SentenceAttends.py`, `bin/SentenceField.py`, `bin/Output.py` and `bin/WholePaths.py`. Commit locally, push nothing.
 
 1. *The trial first; change nothing for it.* Three readers decide by the cosine of two codes: `MediumTermMemory.match_candidate` (`bin/Memory.py`, the fallback after the exact test of proportions), `FamiliarTier.witnessed_match` (after equal member sets) and `FamiliarTier.observe_field` (the remembered context that raises an order; the key counted as used). In a probe that watches and changes nothing, during both stopping gates and `test/test_familiar_tier.py`, `test/test_medium_term_memory.py`, `test/test_mtm_reference_values.py`, `test/test_mtm_referents.py` and `test/test_reading_curriculum.py`: at each comparison record the cosine, the two coverages `ConceptualMatch.match` gives for the same two values (called as `Memory.bind_menu` calls it, with the owner's codebook), whether the two member sets and the two sets of proportions are equal where the reader knows them, and what was decided. Report, for each reader: how many comparisons, how many joined; the least of the two coverages among those joined and among those not; and for a bar of .5, .6, .7, .8, .9 and 1 on the lesser coverage, how many decisions differ from today's.
 2. *The bar.* Parthood is shared size, so a pair of the same direction and different size is not the same thing, as a cosine says it is. Choose the bar on the lesser of the two coverages by the trial: the least bar at which no pair with unequal member sets or unequal proportions is joined that the exact tests would refuse, and say what it costs in pairs that are no longer joined. Say the number and why in the return.
@@ -20515,7 +20515,7 @@ Tests run for A: the 44 files naming `concept_of_basic_percept`, `numeric_xor`, 
 Reported, over the runs:
 - words found in the first walks summed over the sixteen sentences: each run, mean, least, greatest;
 - first walks at the cap of 32 steps: each run, mean, total;
-- first walks that come back to a state of their table (added for part E's certificate (b): the observer hashes the table, less `spent`, with `accepted`, `descended`, the reductions and `field_valid`, before each step of `SentenceLooks.Looks.run`, and each first walk records how many of its states were seen before in it): each run, total;
+- first walks that come back to a state of their table (added for part E's certificate (b): the observer hashes the table, less `spent`, with `accepted`, `descended`, the reductions and `field_valid`, before each step of `SentenceAttends.Looks.run`, and each first walk records how many of its states were seen before in it): each run, total;
 - seconds, mean.
 
 The lesson over 12 runs (CPU, one run at a time; other work was running on the machine, so the seconds are not comparable between rows):
@@ -20541,11 +20541,11 @@ at, frame, can_undo = last_focus(state)
 can_undo = can_undo & (at != state.steps_taken - 1)
 ```
 
-**What state it reads.** `state.focus_frames`, whose frame is pushed at the index of the step that made it (`focus_history`: `push = slots == steps_taken`), through `last_focus`, which gives the index of the last frame; and `state.steps_taken`. The unfocus of the last frame is the only unfocus legal at a step; it is not legal when that frame was pushed by the step just before, since `focus_history` would then restore the table exactly as it was before that focus or descend, and the pair would change nothing but the budget. This is the general form (any focus or descend that pushes a frame, a split or a descend onto an unknown word), not the narrow one. `SentenceLooks.Looks.run` reads its legal actions from `narrowing_view`, so it holds there and in `narrow_words`; the captured path (`_captured_narrowing`) sets `steps_taken` to the turn, so it holds there too.
+**What state it reads.** `state.focus_frames`, whose frame is pushed at the index of the step that made it (`focus_history`: `push = slots == steps_taken`), through `last_focus`, which gives the index of the last frame; and `state.steps_taken`. The unfocus of the last frame is the only unfocus legal at a step; it is not legal when that frame was pushed by the step just before, since `focus_history` would then restore the table exactly as it was before that focus or descend, and the pair would change nothing but the budget. This is the general form (any focus or descend that pushes a frame, a split or a descend onto an unknown word), not the narrow one. `SentenceAttends.Looks.run` reads its legal actions from `narrowing_view`, so it holds there and in `narrow_words`; the captured path (`_captured_narrowing`) sets `steps_taken` to the turn, so it holds there too.
 
 **Certificate.** `test/test_item17_unfocus.py::test_no_unfocus_right_after_a_descend_onto_an_unknown_word` (a): three unknown words; a descend on the sentence splits off the first; at the next step descend is legal on the child, and no unfocus is legal anywhere. It fails on the source before part E and passes after. (b) is measured, not asserted: the "Repeating" column of part B's table. Over the 12 runs after E, 54 first walks of 192 repeat a state, all at the cap; before it 89 of 192 (all at the cap). The two-step loop of cause A is gone; what remains are loops of three steps or more, which by §23.L are cause B's (`V & U`, a known word read as both). I did not classify them walk by walk.
 
-**Tests that record a walk's actions.** The 182 files of `r7_files.txt` and every test file naming `narrow_words`, `narrowing_view`, `narrow_step`, `open_narrowing`, `SentenceLooks`, `read_in_source_order`, `focus_history` or `last_focus`: 2 failed, 2,004 passed, 126 skipped, 2 xpassed, 1,132 s. The two: `test_81` (carried) and one that asserted the loop pair itself:
+**Tests that record a walk's actions.** The 182 files of `r7_files.txt` and every test file naming `narrow_words`, `narrowing_view`, `narrow_step`, `open_narrowing`, `SentenceAttends`, `read_in_source_order`, `focus_history` or `last_focus`: 2 failed, 2,004 passed, 126 skipped, 2 xpassed, 1,132 s. The two: `test_81` (carried) and one that asserted the loop pair itself:
 
 | Test | Old | New |
 | --- | --- | --- |
@@ -21872,7 +21872,7 @@ Checkout `basicmodel`, `main`, from `f73069f3f1`. Commits: `ca75add4e8` (the mem
 | `Spaces.ConceptualSpace.symbol_lanes(field, rows)` (new; `cs_decode` gone) | the field's occurrences joined, then each symbol the store reads over the seated rows: `thing_lanes` (product of its members' lanes). Returns `[B, T, 2]` and the symbols `[B, T]` (-1 for none). Per stream: a host loop over `store.bind` |
 | `Language.SymbolSpace.forward_concept_to_symbol` | the leg's event is `symbol_lanes` of the carrier's `_concept_activations`; `leg._symbol_ids` names its rows; no code, band, `_concept_*` or `_symbol_evidence` on the leg. A carrier with no field (the old detached copy of the concept event, which XOR used) or a field with no symbol gives no leg |
 | `_publish_symbol_snapshot` | no `source`; copies no place or time |
-| `cs_forward_content(a_0)` | returns the field alone (its `decode` of the content went); `cs_symbolic_phase` returns `(settled, field)`; callers `FamiliarTier`, `SentenceLooks`, `Spaces` (2) |
+| `cs_forward_content(a_0)` | returns the field alone (its `decode` of the content went); `cs_symbolic_phase` returns `(settled, field)`; callers `FamiliarTier`, `SentenceAttends`, `Spaces` (2) |
 | `Models._publish_reading_symbols` | stamps no codes; pads the field to the field's rows |
 | `Models` `_cs_parallel_slab` (SBOW, off by default) | each concept's one signed value (for less against) times its own code: one row a concept, no symbol rows |
 | `symbol_states`, the forward's second output | the leg's lanes, or none |
@@ -22249,7 +22249,7 @@ Spot tests by the pass; the list on its last commit is run by Claude and recorde
 
 - `bin/ConceptSpread.py` (rewritten). `structure(owner)`: the structure as edges "a row reads its input" over one node space, with the matrices' own weights: a concept of order zero reads basic percepts (`order_zero`, each entry by its size, a Not entry marked); a basic percept reads its parts (the first Pi's for entries); a symbol reads the concepts it holds (the symbols' Pi, at one); a kind reads symbols (the store's Sigma over the Not's options). `spread`: up once by the fan (each node's value split among the rows that read it by weight share), then down once by the share (a row's value split among its inputs), summed at each node at most one, a Not entry passing to the other lane; detached, it teaches nothing. `staged`: the concepts with the gradient of their own stage only: each concept's reading of what lies beneath it, by its entries' share of the fan, from what the spread left there detached; what comes from above detached; the cap of one keeps the gradient (a saturated concept is still taught). `look_cost`: at one look, what each concept expected from the earlier looks against what the look brought, `[B]`, and the symbols' stage measured beside it (`_expectation_stages`; the symbols' Pi has no learned weight, so that stage teaches nothing). `expected`: the detached spread for the readers, with the expected basic percepts, parts and symbols kept beside it. `open_prediction`: writes the spread of what the sentence has observed at its open (the readers: `rule_order`, `InterpretLayer.preferred_objects`, intuit's open flag) and starts the looks' list. `write_look`: writes what is expected at a look anew. `complete`: registers `expectation.concepts` as the sum of the looks' costs. The `Prediction` keeps no target.
 - `bin/LookForecast.py`: `forecast` reads the spread at every allocated row (it read order zero through the free map and closed the definitions); `_outside`, `_compact`, `inventory_rows`; `stage_cost(field, spans)`: the concepts' stage at a look.
-- `bin/SentenceLooks.py`, `Looks.run`: at each look after the first, before `perceive`, the forecast is written to `_expected_knowing` (`write_look`); after it, in training, the look's stage cost is kept on the model (`_expectation_looks`).
+- `bin/SentenceAttends.py`, `Looks.run`: at each look after the first, before `perceive`, the forecast is written to `_expected_knowing` (`write_look`); after it, in training, the look's stage cost is kept on the model (`_expectation_looks`).
 - `bin/Omission.py`: `concept_teacher` (the omission teacher of expectation) and `full_percepts` (its only input) deleted, with their call.
 - `bin/Spaces.py`, `ConceptualSpace.__init__`: `intuit_map`, a `SigmaPiStack` from order zero's concepts to themselves, keys `intuitHidden` (64) and `intuitLayers` (1), each row started on `INTUIT_ROW_START` (2) concepts; `expect_stack`, `concept_predictor`, `expectation_map` and the keys `expectationMap`, `expectHidden`, `expectLayers` gone (`data/model.xsd` likewise). `getParameters` holds `intuit_map`. `_load_from_state_dict` no longer discards `expect_stack.` or `concept_predictor.` keys: an old checkpoint holding them is refused.
 - `bin/SigmaPiStack.py`: `few=`: each row of the first Pi starts with weight on `few` inputs drawn at random on each lane, inside the stack's own random stream.
@@ -22380,7 +22380,7 @@ A reading in between, with the pair rows made as symbols of the table (`cc7f297f
 
 - `bin/ConceptSpread.py`: `union` (one less the product of one less each); `_carry` joins what reaches a node as the product on complements (`scatter_reduce` 'prod'), on the way up and the way down; `spread` and `staged` return the join of up and down, with no cap. `_staged` serves two stages: `staged` (the concepts) and `staged_percepts` (the basic percepts, gradient on the first Pi's entries alone). `percept_cost`: the basic percepts' stage at a look, `[B]`. `present_parts`, `blind_spot(owner, perception, knowing)`: the expected basic percepts at each reading from the parts that reading holds and the concepts observed elsewhere. `read_back(owner, perception, withheld, knowing)`: the perceived basic percepts, with the expected joined in where a reading was withheld; the perception is not changed. `complete` registers `expectation.concepts` and `expectation.percepts`. `_pair_edges`: the promoted pair rows read as symbols.
 - `bin/LookForecast.py`: `percept_stage_cost(perception, spans)`.
-- `bin/SentenceLooks.py`, `Looks.run`: the percepts' stage kept at each look (`_expectation_percept_looks`); `CandidateGrowth.at_look` at each look.
+- `bin/SentenceAttends.py`, `Looks.run`: the percepts' stage kept at each look (`_expectation_percept_looks`); `CandidateGrowth.at_look` at each look.
 - `bin/PerceptField.py`: `parts` (the member keys read and their values). `bin/BasicPercepts.py`, `read`: fills it.
 - `bin/WordTies.py` (new): `WordTies` (a tie's views and agreement, its certainty, the word that made each object, the weakest tie forgotten when room is needed, key `architecture.wordTieCapacity`, 256); `ties(owner)` on MTM; saved and restored with MTM's state (`bin/Memory.py`, `state`, `restore`).
 - `bin/PerceptCollections.py`: `observe` looks for an object that already reads every percept gathered for the word (`holder`) before making one; the word's definition is written at the tie's certainty; an object is widened only by the word that made it. `objects` leaves out a tie below the definition threshold. `words`, `said_by`.
@@ -22528,7 +22528,7 @@ Started at `1253f6f257`, on `main`, in this checkout. Nothing is pushed. No doc/
   - `BasicPercepts.read` is now `read_bank(lookup(...))`. `lookup` is the old first half (ancestry, rows with members, `read_percepts`). `read_bank(bank, activity=None)` is the old second half, on `bank.at(activity)`.
 - `bin/Spaces.py`: `cs_lookup(percepts, extents)` and `cs_read_bank(bank, activity=None)`; `cs_read_memberships` is `cs_read_bank(cs_lookup(...))`.
 - `bin/FamiliarTier.py`, `open_sentence`: the open run makes the sentence's one lookup and keeps it (`model._sentence_banks[sid]`, `model._sentence_bank`), then reads it.
-- `bin/SentenceLooks.py`:
+- `bin/SentenceAttends.py`:
   - `bracket_activity(bank, interval, active)`: on the device.
   - `perceive(model, interval, active)` reads `model._sentence_bank` with that activity: no lookup and no read of a span.
   - `Looks.run` sets the sentence's bank before its looks.
@@ -22554,7 +22554,7 @@ Started at `1253f6f257`, on `main`, in this checkout. Nothing is pushed. No doc/
 - `CandidateMatrix.pair_gradient(value, left, right)` (its old form).
 - The MPS fp16 fallback in `amp_context`.
 - `WhereRegistry.encode`'s computation of the code on the spot.
-- The lookup on a look's path in `SentenceLooks.perceive` (its call of `cs_read_memberships` with a bracket, which ran `read_percepts`, `PartSpace.part_memberships` and the promoted rows on the host at every look).
+- The lookup on a look's path in `SentenceAttends.perceive` (its call of `cs_read_memberships` with a bracket, which ran `read_percepts`, `PartSpace.part_memberships` and the promoted rows on the host at every look).
 
 Nothing of D or E went.
 
@@ -22601,7 +22601,7 @@ Recorded, not forced.
 
 #### `materialize()` and host reads on a look's path
 
-All counts are from `test/look_path_probe.py` on the lesson's first sixteen sentences, after the sixteen were read once, eager reading. "A look" is a call of `SentenceLooks.perceive`; the first look of a sentence is the open run and is not counted. The walk differs from run to run, so the number of looks differs.
+All counts are from `test/look_path_probe.py` on the lesson's first sixteen sentences, after the sixteen were read once, eager reading. "A look" is a call of `SentenceAttends.perceive`; the first look of a sentence is the open run and is not counted. The walk differs from run to run, so the number of looks differs.
 
 | | looks | `materialize()` in a look's read | in a word's arrival | host reads in a look's read | of them, a span or the lookup |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -22642,7 +22642,7 @@ Not measured: step 19 is E's.
 - `test_item18_expect.py::test_81`: failed, 368 s (above).
 - `test_grammar_separator`, `test_item17_spread`, `test_item17_growth`, `test_item20_round6_reverse`, `test_item20_round6_gradients`, `TestBlindSpot`: 1 failed (the blind spot's knowing of two streams, fixed), 43 passed, 126 s. Then `test_grammar_separator`, `test_item20_round6_reverse` and `TestBlindSpot`: 17 passed, 9.9 s.
 - `test_item17_spread.py` (7 selected with `test_24`): 7 passed, 4.0 s.
-- The 50 files that name `SentenceLooks`, `cs_read_memberships`, `WhereRegistry`, `where_registry`, `read_percepts`, `PerceptField`, `open_sentence` or the loop of looks:
+- The 50 files that name `SentenceAttends`, `cs_read_memberships`, `WhereRegistry`, `where_registry`, `read_percepts`, `PerceptField`, `open_sentence` or the loop of looks:
   - First: 17 failed, 598 passed, 27 skipped, 1 xpassed, 163 s. 13 were `test_loop_of_looks`' patches of `perceive` without the keyword I had first added (taken out), 2 were ports, 1 was `TestBlindSpot`'s patch, 1 was `test_one_attention`'s, which rests on a draw.
   - After the ports, with `test_look_forecast` and both gates: 621 passed, 27 skipped, 1 xpassed, 146 s.
 - `test_item17_looks.py`: 5 passed, 5.1 s.
@@ -22710,7 +22710,7 @@ Started at `e1c2c16c75`, on `main`, in this checkout. Ends at `69239abe2d`. Noth
 
 *A.*
 - `bin/CandidateGrowth.py`: `withheld_words(model, extent)` gives, for each stream, the concepts of the words the omission withheld inside a look's extent, at one (from `_omission_targets`' draw and word bytes). `at_look(model, field, extent=None)` offers and weighs the Pi's pairs from the look's presence joined with those (`pi_step`); the Sigma's step reads the look's presence alone, as before.
-- `bin/SentenceLooks.py`: each look passes its extent.
+- `bin/SentenceAttends.py`: each look passes its extent.
 
 *B and C: the look, the request, the loop of requests; the table gone.*
 - `bin/Attention.py`, rewritten above `BracketKeys`:
@@ -22718,7 +22718,7 @@ Started at `e1c2c16c75`, on `main`, in this checkout. Ends at `69239abe2d`. Noth
   - `SentenceReading` (dataclass): one path's reading; `record(index, interpreted)`; `reading()` pads its histories to the budget so paths select row by row.
   - `draw_among(activity, replay=, masked=)`: the most active, exactly; equals are drawn uniformly (`torch.rand`), marked as a draw, probability `1/count`; `masked` departs to another of the equals; `replay` takes a given word.
 - `bin/Language.py`: `OperationSelectionLayer.attend(query, codes, base)` is now a static map: the request `[V, B, 2]` is `base` ("words" alone) on the for lane plus `signed_lanes(codes · query)`. The map is `AttentionContext`'s projection, zero at the start, so the request starts at "words" alone. `space_prior` and `attention_operations` go; `FocusLayer`, `UnfocusLayer`, `BracketOperation` and the `field_action` of `not`, `intersection` and `union` go, with `focus` and `unfocus` from `GRAMMAR_LAYER_CLASSES`.
-- `bin/SentenceLooks.py`, rewritten:
+- `bin/SentenceAttends.py`, rewritten:
   - `perceive(model, activity)`: the bank read with each event present to the degree of the activity, then `cs_forward_content`.
   - `where_match(bank, band_share, activity, readings)`: per reading, the band share at its start event times that event's presence, through `exp(s - max s)`.
   - `look(model, bank, request, own, perception)`: `Salience.salience`, the activity `min(own, share)`, the field, the where match multiplying each reading once.
@@ -22902,7 +22902,7 @@ Started at `a3c6614c4c`, on `main`, in this checkout. Ends at `be18056af0`. Noth
 - *The repair.* `OperationSelectionLayer.forward` asserts a legal act only before the closing; at the closing, a stream with no legal act ends unreduced, and the closing publishes depth -1 for it. `Models._sentence_observation` gives a row with no published tree no program. This is the place silence is applied (C).
 
 *A.2 The lesson's script (`6c004e9b33`).* `test/attention_thinking_certificate.py`:
-- `Observer` now patches `Looks.run`, `SentenceLooks.word_activity` (the lanes of each known word at the first look that holds it), `OperationSelectionLayer.attend` (as a static method) and `select_logits`. Each path records its arrivals, its order (`source_orders`), its looks, its allowance, its draws (`reading.alternatives`), and its known words read against (against above for) and read both (both lanes above zero).
+- `Observer` now patches `Looks.run`, `SentenceAttends.word_activity` (the lanes of each known word at the first look that holds it), `OperationSelectionLayer.attend` (as a static method) and `select_logits`. Each path records its arrivals, its order (`source_orders`), its looks, its allowance, its draws (`reading.alternatives`), and its known words read against (against above for) and read both (both lanes above zero).
 - `summary(records)` reports these over the first path of each sentence.
 - `over_runs` reports each of them over the runs.
 - The certify path (an oracle of the walk) goes, with `--certify`.
@@ -23432,7 +23432,7 @@ Nothing for the where was built in bin/.
 - `IdeaRead.open_read` keeps the open order-zero field. `complete` reads it through `ConceptualSpace.idea_stack` (a `SigmaPiStack`, from caps0 to the idea width 136) and books `expectation.idea` against `record.meaning_root`. `expected_point` has no consumer.
 - The kept reading is `observations[selected[b]]['entries'][b]`, a `Reading`. Its `action_index` (a `ReadingIndex`) gives each operation's operands, parents and roots. `operation_values[at, 2]` is the composed value at each node. Leaf `i` is word slot `_sentence_read_order[b][i]`. The class an operation filled is the argument seat of its parent (`{operation}_argin{k}`, `PartsOfSpeech.arguments`).
 - A look over several words: with "words" asked, the extent holds every unread word. The open run (look zero) holds every word.
-- `interpretBias` is read by `OperationSelectionLayer` (`Language.py`) and used in `interpret_at_look`. The grammar's option at a look is `Looks.run` (`SentenceLooks.py`).
+- `interpretBias` is read by `OperationSelectionLayer` (`Language.py`) and used in `interpret_at_look`. The grammar's option at a look is `Looks.run` (`SentenceAttends.py`).
 - `cs_read_bank(bank, activity, publish=False).amax(2)` over a bank's full activity equals `_idea_observation` exactly (difference 0.0), so a run's field is the same read restricted to its words' events, with nothing published.
 
 *What was built.*
@@ -23447,7 +23447,7 @@ Nothing for the where was built in bin/.
   - `as_leaf`: the taken read as the first word's payload (`event` and `atom` become the read idea; its row of `_occupation_word_table` becomes the read classes during its word step, then is put back).
 - `bin/Language.py`, `OperationSelectionLayer.__init__`: `self.fragment_bias`.
 - `bin/Models.py`: `FragmentRead.complete` beside `IdeaRead.complete` at the close; `as_leaf` and its restore around `word_step` in the walk's `arrival`.
-- `bin/SentenceLooks.py`, `Looks.run`: after the grammar's decision at a look, `take` is asked. The draw is replayed from the greedy path's decision and is never made while the reading lesson teaches. A taken run's other words are recorded read and lowered, and do not arrive. The decision keeps `fragment` and `fragment_taking`.
+- `bin/SentenceAttends.py`, `Looks.run`: after the grammar's decision at a look, `take` is asked. The draw is replayed from the greedy path's decision and is never made while the reading lesson teaches. A taken run's other words are recorded read and lowered, and do not arrive. The decision keeps `fragment` and `fragment_taking`.
 - `data/model.xml`, `data/model.xsd`: `fragmentBias`, 0 by default (`unitInterval`).
 
 *The key and the bound.* The key is **`architecture.fragmentBias`**, the probability of taking the read, 0 by default. At 0 nothing of the read runs: no read, no teaching, no take, so the source behaves as found (certificate 50 (a)). The bound on a constituent's length is **3 words** (`FragmentRead.LENGTH`).
@@ -23696,7 +23696,7 @@ Started at `8a819c3e97`, on `main`, in this checkout. Ends at `f4b00524ee`. Noth
 
 *Way up and way down.*
 - Up (`Places.value`, read in `BasicPercepts.read_bank`): `b = presence_at_start * exp(sum log m_kept + E+ . log c + E- . log(1 - c))` on the for lane, nothing on the against lane. The event at the reading's start carries the value.
-- Down (`Places.down`, called by `Salience.salience`): the share on the band of the start event is `d . b . (E+ c + E- (1 - c))`, the trial's share. Each kept member takes `d . b` at its events. `SalienceMap.band` now carries it, and `SentenceLooks.where_match` reads it, as rules 34 and 39 say.
+- Down (`Places.down`, called by `Salience.salience`): the share on the band of the start event is `d . b . (E+ c + E- (1 - c))`, the trial's share. Each kept member takes `d . b` at its events. `SalienceMap.band` now carries it, and `SentenceAttends.where_match` reads it, as rules 34 and 39 say.
 
 *The request at an untaught start, and its gradient.*
 - It is exactly 0 on both lanes for every place concept (`attend`: codes times a query that starts at zero).
@@ -23909,7 +23909,7 @@ The same certificate after the change (`test_61`, codes now taken from the bank'
 - **Step 6.**
   - The open run reads the whole sentence (all occurrences, up to 256).
   - A look's `perceive` calls `read_bank(bank, activity)`, which chooses its table by the activity's share when a sentence does not fit.
-  - `SentenceLooks.where_match` sums the where share over every occurrence a reading holds, weighted by presence.
+  - `SentenceAttends.where_match` sums the where share over every occurrence a reading holds, weighted by presence.
   - `extent_of`, `word_activity`, `lower` and `FragmentRead.knowing` read `bank.token` and `activity` over occurrences, unchanged.
 - **Consumers ported.**
   - `PerceptField`: `events` is per attended percept, with `reading` and `index` fields. `select` masks to the reading. `event_evidence` expands by reading (used only on a selected field).
@@ -24097,7 +24097,7 @@ Faults, each repaired where the tensor is made:
    - **Repair:** `SparseLayer._apply` now sets `_target_device` to where the move puts a probe tensor. Both faults are gone with this one change.
 2. **Out of memory in `Salience._down`.** `grad` is `[N, B, readings, 2]` over every node of the structure. N is about 164,000, because it holds every concept of `nVectors` and every first-Pi part. That is 1.25 GiB a tensor, several times over.
    - **Repair:** `salience` builds the node axis from the nodes on an edge above the first Pi's members, plus the bank's rows (`torch.unique`). `_down` takes `nodes=` and remaps the edges by `searchsorted`. A concept on no edge passes nothing down. With no `nodes`, `_down` is unchanged (certificate 31 (a) still passes).
-3. **Memory retained at each look by `SentenceLooks.requested` / `attend`.** Each look kept 504 MiB.
+3. **Memory retained at each look by `SentenceAttends.requested` / `attend`.** Each look kept 504 MiB.
    - The codebook was padded to `nVectors` with `F.pad`, which copies. Even unpadded, `saved_sentence_values` (SentenceCompose) clones a saved Parameter's storage whenever its version has changed, and the codebook changes between looks.
    - **Repair:** `requested` passes `attend` only the codes of rows that hold a concept (`index_select` over the store's `_tensor_rows`), with those rows. `attend` reads them by `F.linear` and scatters the score back to `[V, B]`.
 
@@ -24141,7 +24141,7 @@ Certificate 62 (`test_item17_table.py::test_62_33b_what_is_where`, "alpha gamma 
 
 - `AttentionContext.RequestStart(nn.Module)` holds `value` `[nVectors]`: one on the row of the declared "words", nothing elsewhere. `AttentionContext.install` makes it as `model.request_start`, even with no attention budget.
 - It is in the "attention" parameter group (`Models`, beside `attention_context`) and in the optimizer's list of model-level attention modules. A checkpoint without `request_start.value` takes the start's own value.
-- `OperationSelectionLayer.attend(query, codes, start, rows=None)` adds `start` to the for lane of what the context's map asks. `SentenceLooks.requested` passes `model.request_start.value`.
+- `OperationSelectionLayer.attend(query, codes, start, rows=None)` adds `start` to the for lane of what the context's map asks. `SentenceAttends.requested` passes `model.request_start.value`.
 - Its gradient passes at nothing, as the request's does: `Salience._down` keeps the derivative at exactly zero.
 
 **Built on the text's first choice, with one note.** The text says "a parameter of attend". `attend` is a static method of `OperationSelectionLayer`, which does not know the concept count when it is made. So the parameter lives beside the context's map, which teaches the request, and `attend` takes it as an argument.
@@ -24232,7 +24232,7 @@ Gates, certificates 47 and 61, `test_definition_integrity.py` and `test_grounded
 
 On main:
 - `BasicPercepts.where_entries` and `when_entries` as parameters of `BasicPercepts` (now `PlaceEntries`).
-- The per-look pad of the codebook in `SentenceLooks.requested`.
+- The per-look pad of the codebook in `SentenceAttends.requested`.
 - The constant `base` of `requested`.
 - The dense node axis of `salience`.
 
@@ -24655,7 +24655,7 @@ Certificate 54 (c) (archer on reach): unchanged. reach is a stored form, so it i
 
 The probe and the measure print these after the lesson, in all three starts.
 
-- **Before this pass's change:** all 29 places' codes that `SentenceLooks.requested` passes to `attend` (`similarity_codebook.W[rows]`) had norm 8.0, and the greatest difference between any two was **0.0**. Each was nonzero on exactly the coordinates 64 to 127: zeros in the parts half and ones in the wholes half. This held for the 7 places with no what **and for the 22 that keep a what**.
+- **Before this pass's change:** all 29 places' codes that `SentenceAttends.requested` passes to `attend` (`similarity_codebook.W[rows]`) had norm 8.0, and the greatest difference between any two was **0.0**. Each was nonzero on exactly the coordinates 64 to 127: zeros in the parts half and ones in the wholes half. This held for the 7 places with no what **and for the 22 that keep a what**.
 - **After:** norms {0.0, 8.0} and greatest difference 1.0. The 7 places with no what are at 0; the 22 that keep a what are still the one code of norm 8.
 
 ##### Where the code is written
@@ -24688,7 +24688,7 @@ torch's `clamp`, `clamp_min` and `relu` pass no derivative at the bound, on eith
 
 **Repaired** (each to the form `torch.where(x >= 0, x, 0.)`, or `signed_lanes`):
 1. `BasicPercepts.place_factor`: `exp(-(own - cross).clamp_min(0.))`. It bounds the divergence of a row's where and when entries from an attended percept's wires. A content row's where and when weights start at exactly 0, so the divergence is exactly 0 and its derivative by the weights was blocked: **a weight could never be taught from nothing.** It now passes.
-2. `SentenceLooks.look`: `torch.minimum(own, salient.events.clamp_min(0.))`. It bounds a look's share, which bounds the activity. At an untaught request the share is exactly 0, and the request's derivative through the activity (the what path) was blocked. It is now `share = where(e >= 0, e, 0)` and `activity = where(share < own, share, own)`. The occurrence's own activity takes the tie, so an absent or lowered occurrence (own 0) sends nothing to the request.
+2. `SentenceAttends.look`: `torch.minimum(own, salient.events.clamp_min(0.))`. It bounds a look's share, which bounds the activity. At an untaught request the share is exactly 0, and the request's derivative through the activity (the what path) was blocked. It is now `share = where(e >= 0, e, 0)` and `activity = where(share < own, share, own)`. The occurrence's own activity takes the tie, so an absent or lowered occurrence (own 0) sends nothing to the request.
 3. `Salience.first_pi`: `net.clamp_min(0.)` and `(-net).clamp_min(0.)`, the Not's two lanes (for less against). At a row read alike both ways, net is exactly 0 and the derivative stopped. It is now `signed_lanes(net)`, which passes to both lanes at 0.
 
 **Listed, not repaired:**
@@ -24795,7 +24795,7 @@ So what the measure reads, and the lesson that teaches it, does not depend on th
 - 57e51db036: only an occurrence of its own tells against (`PerceptBank.holder`); the seven tests' old assertions.
 - 269ef153c8: a place's concept is not offered to a conjunction by co-occurrence (`FamiliarTier.is_place`).
 - 2ddff53d49: a place's row with no what derives the code nothing (`FeatureTable.codes`).
-- 0cb86650a5: three bounds that pass the derivative (`place_factor`, `SentenceLooks.look`, `Salience.first_pi`).
+- 0cb86650a5: three bounds that pass the derivative (`place_factor`, `SentenceAttends.look`, `Salience.first_pi`).
 - 2e29cea3b2: the measure's printout.
 
 **Main was not moved forward.** The checkout is on `main` (2bc49d2e56) and the branch is kept.
@@ -24977,7 +24977,7 @@ That is the mixed extent in another form: the run's presence is taken over the w
   The second lanes (against `1 − c`) do not fit in an 8-wide band and are not written.
 - **What a narrower configuration does:** the lanes are written in that order until the band is full. A configuration whose band is 0 (`percept_event_width == percept_width`) appends nothing: what stands for a row is its what alone. Nothing is resized. **For Alec:** whether the band should be 16 wide so that both lanes are appended. That would be a width change of the default layout.
 - **What `attend` now reads for two places:**
-  - `SentenceLooks.requested` passes `similarity_codebook.W` (all 136 coordinates) for the 31 places' concepts.
+  - `SentenceAttends.requested` passes `similarity_codebook.W` (all 136 coordinates) for the 31 places' concepts.
   - Their codes now have 30 distinct norms, from 1.209 to 6.289. The greatest difference between two of them is 1.0 over the whole code and **0.1684 on the where and when coordinates alone**.
   - In the fourth pass, 22 of them were the one code of norm 8, and the request on them was about 2,400 each, two values 0.06 apart. Now, at the first look of "This is Felix." the request on the places' concepts ranges from 71.9 to 1,529, with 23 distinct values.
 
@@ -25125,7 +25125,7 @@ Spot tests by the pass; both gates pass on the branch (`item17-r6d2-step4-wip`, 
   - The where match is 1 on the same reading of eight at both looks, and the sentence ends after two looks.
   So the looks do not move along the sentence. Read in the source (Claude):
   - `OperationSelectionLayer.attend` (`bin/Language.py`) gives each concept the product of its code and the context's query, on two lanes, and nothing bounds it. Its own text calls the request "a mask over concepts", and so does rule 35; a mask is in 0 to 1. A place's code has a norm of 1.2 to 6.3, and the request follows the norm.
-  - `SentenceLooks.where_match` refers each reading's share on the where wires to the greatest through the exponential, exp(share - greatest). With shares in the hundreds that is one reading at 1 and every other at 0, which is a choice of one and not a graded match.
+  - `SentenceAttends.where_match` refers each reading's share on the where wires to the greatest through the exponential, exp(share - greatest). With shares in the hundreds that is one reading at 1 and every other at 0, which is a choice of one and not a graded match.
   - In the trial where reading in order was learned (§23.6.4, 16 of 16 in two starts of three) each place's concept had a request of its own, a row of a learned matrix on the context (`PlaceReader`: `A @ ctx`). In the model a concept is asked through its code, and the places' codes are nearly one direction: the greatest difference between two is 1.0, .17 of it on the where and when, against norms up to 6.3. What the codes share, the query raises on all of them together.
   *The pass after the sixth:* the trial and the model compared quantity by quantity at the first two looks of one sentence, and the request bounded in a trial in tests, before anything is built. *Claude's first choice for the bound, to be tried and not yet built:* a concept is asked for to the degree its code is held by the query, by shared size, which is the one match of the model (1.8 §70.11) and is in 0 to 1 with no constant.
 - *`main`.* The pass left `main` where it was for `test_definition_integrity`, as its text said. That condition was Claude's and was wrong: `main` has failed that test since the first pass (§23.6.7's list). It does not move now for another reason: the four tests above are new failures against `main`. It moves after steps 1 and 2 of the sixth pass.
@@ -25528,7 +25528,7 @@ The branch `item17-r6d8` was cut from `main` (0d5b03bfb9) in this checkout. Four
 - Without the last stage, a word's row lit the run inside a longer word: `is` at the run `is` of `This` gave inner concept 0.7616, and `test_32` failed. With it, that run reads 0.
 - **Removed:** `Salience.first_pi`, `onto_bank` and `SalienceMap.band`, along with `BasicPercepts._dense_rank` and the order by extent in `attended`.
 - **`BasicPercepts.attended(bank, share, capacity)`** now takes the `capacity` most salient occurrences, with a random draw among equals.
-- **`SentenceLooks.look(model, bank, request, own)`** now returns `(field, activity)`. The activity is the salience capped at the occurrence's own activity, as built. The field is multiplied once by `where_match` on the salience (kept; see the first section).
+- **`SentenceAttends.look(model, bank, request, own)`** now returns `(field, activity)`. The activity is the salience capped at the occurrence's own activity, as built. The field is multiplied once by `where_match` on the salience (kept; see the first section).
 - I also tried presence = own × salience / greatest (the seventh pass's provisional rule). It still left a request gradient of 0.0 in training, because the loss's gradient reaches the field only where it does not depend on the activity. I withdrew it.
 - **Ported tests (old, then new):**
   - 56a: counted `first_pi`'s host reads (0). It now counts `rows_asked` and `through_the_not` (0), prints `rows_read`'s 2, and drops the `band` assertion.
@@ -26091,8 +26091,8 @@ Branch `item17-r6d10`, cut from `main` at 460ec751fc. My commits: c13b345712 (st
 
 **What the same two concepts would read in the model, in the source's names.**
 
-- *The first Pi and what it selected.* The first Pi is `BasicPercepts` (`basic_percepts`, its rows read by `read_bank`). What a look selected is its table, `BasicPercepts.attended(bank, share)`: `Attended.index`, `.table` (the muxed `.what`, `.where` and `.when` of each attended percept), `.span`, `.token`. The percept a row keeps is `kept_percept(rows)` (its code, its `.where` and `.when` entries). Form B's memory would be the `.what` and the `.where` of the attended percepts at the last look, kept beside `attended`'s table. **Missing:** `attended` returns the table for one look and nothing keeps it; `SentenceLooks.look` does not return it; nothing reads a previous look's table. Step 1's record now keeps the `.where` wires and code of the word taken in `Looks.decisions` (`where`, `code`), read from the bank by `Places.readings`, but that is the word taken, not the Pi's selection, and nothing reads it.
-- *Form C, the conceptual field by wire.* Each look makes its field (`SentenceLooks.perceive`, a `ConceptualField`) and keeps it in `Looks.fields` and `model._sentence_look_fields`. **Missing:** the next `attend` does not read it. `requested(model, query)` reads only the query, and the query is `context(surprise)`, the context's map of the last surprise and the sentence's STM (`AttentionContext.context`), all detached.
+- *The first Pi and what it selected.* The first Pi is `BasicPercepts` (`basic_percepts`, its rows read by `read_bank`). What a look selected is its table, `BasicPercepts.attended(bank, share)`: `Attended.index`, `.table` (the muxed `.what`, `.where` and `.when` of each attended percept), `.span`, `.token`. The percept a row keeps is `kept_percept(rows)` (its code, its `.where` and `.when` entries). Form B's memory would be the `.what` and the `.where` of the attended percepts at the last look, kept beside `attended`'s table. **Missing:** `attended` returns the table for one look and nothing keeps it; `SentenceAttends.look` does not return it; nothing reads a previous look's table. Step 1's record now keeps the `.where` wires and code of the word taken in `Looks.decisions` (`where`, `code`), read from the bank by `Places.readings`, but that is the word taken, not the Pi's selection, and nothing reads it.
+- *Form C, the conceptual field by wire.* Each look makes its field (`SentenceAttends.perceive`, a `ConceptualField`) and keeps it in `Looks.fields` and `model._sentence_look_fields`. **Missing:** the next `attend` does not read it. `requested(model, query)` reads only the query, and the query is `context(surprise)`, the context's map of the last surprise and the sentence's STM (`AttentionContext.context`), all detached.
 - *"first" and "next".* There is one learned start, `model.request_start` (`RequestStart.value`, one value per concept row, 1 on "words"), added to every look's request. **Missing:** a concept lit only while nothing is found, a concept lit after, and a read of either from the memory. The nearest is the context's projection (`attention_context`, a linear map at nothing) which could read a memory if it were given one.
 - *The priming check (asked by Alec).* The priming heat is written once when a sentence opens (`Models._prime_sentence_symbols(sid)`, called before its looks, setting `_sentence_priming_written`) and once after each batch's forward (`_prime_seen_step`). Nothing writes it inside the looks. `AttentionContext.context` reads the heat (`_heat`, `priming_weights`), so every `attend` of a sentence reads the same heat. As the source stands, the next `attend` cannot read the last look's field by wire: a wire from `Looks.fields[-1]` (or from `attended`'s table) into `requested` or `context` would be needed.
 
@@ -26178,7 +26178,7 @@ Three drawn starts: 162156681034386 / 135073803288841 / 264263430323101.
 
 #### Step 1: the record, and what the tree holds at each look
 
-**The record (in `bin/SentenceLooks.py`, the only change to `bin/`).** `Looks.run` now adds three keys to each look's decision in `Looks.decisions`: `request` (the request the look was given, `[V, B, 2]`, detached), `where` (the `.where` wires of the word taken, `[B, 4]`) and `code` (its code on the `.what` columns, `[B, 128]`), both read once per sentence from the bank by `Places.readings` (at the reading's bracket), and zero where the look took nothing. Nothing in `bin/` reads them. `test_each_look_records_its_request_and_the_where_and_code_of_its_word` checks them against the bank (passes, about 6 s after the model is built).
+**The record (in `bin/SentenceAttends.py`, the only change to `bin/`).** `Looks.run` now adds three keys to each look's decision in `Looks.decisions`: `request` (the request the look was given, `[V, B, 2]`, detached), `where` (the `.where` wires of the word taken, `[B, 4]`) and `code` (its code on the `.what` columns, `[B, 128]`), both read once per sentence from the bank by `Places.readings` (at the reading's bracket), and zero where the look took nothing. Nothing in `bin/` reads them. `test_each_look_records_its_request_and_the_where_and_code_of_its_word` checks them against the bank (passes, about 6 s after the model is built).
 
 **What the tree being built holds at each look today** (one reading of "This is Felix." traced; it took Felix, This, is, then the full stop):
 
@@ -26202,7 +26202,7 @@ Three drawn starts: 162156681034386 / 135073803288841 / 264263430323101.
 | Request | Words where the word asked is the greatest | Least margin to the nearest rival | Mean margin |
 | --- | --- | --- | --- |
 | The place concept, share (`Salience.salience`) | 48 of 48 | 0.0068 | 0.30 |
-| The place concept, returned activity (`SentenceLooks.look`, `word_activity`) | 48 of 48 (24 with no rival returned) | 0.036 | 0.046 |
+| The place concept, returned activity (`SentenceAttends.look`, `word_activity`) | 48 of 48 (24 with no rival returned) | 0.036 | 0.046 |
 | The word's `.where` wires directly (shared size) | 48 of 48 | 0.0039 | 0.0087 |
 
 - **Yes: a place tells its word from the neighbours, always, but by very little.** The margins are 0.004 to 0.02 on a scale of 1. The share through the concept equals the direct shared size at the first three words (the place row's entries are the cone of one code). At the last word or two the concept's share at rivals is nothing (margin 1.0): those places' rows also keep a `.what`.
@@ -26331,7 +26331,7 @@ Branch `item17-r6d11` (cut from `main` at a1aebce56e). My commits: ae4cb97486 (s
   - `at_rows` places a field at the inventory rows.
   - `spread_once` is `ConceptSpread.spread` once (no N:N map), joined with the field as the product on complements.
   - Its draw comes from its own fork, so installing it moves no other draw.
-- `SentenceLooks.attend(model, units)` is the request. `Looks.run` reads the opened field (`_sentence_open_fields`) once, and after each look the look's field spread once.
+- `SentenceAttends.attend(model, units)` is the request. `Looks.run` reads the opened field (`_sentence_open_fields`) once, and after each look the look's field spread once.
 - New keys in `data/model.xml` and `data/model.xsd`: `requestReadWidth` 64, `requestReadStart` −4, `lookSharpness` 10. No default in code.
 
 #### Step 2: what went
@@ -26433,8 +26433,8 @@ After both stages, with nothing supplied (with the first word supplied the figur
   - The toys are kept.
 - `attention_curriculum_gates.py`, `identity_experiment.py`, `constituent_order.py`, `constituent_experiment.py`: `lesson_cross_entropy` → `output_cost`, and `reading_lesson` → `output_lesson`.
 - `test_whole_path_repairs.py`, `test_item20_round34_projection.py`: the term name is now `attention.output`.
-- `bin/Assessment.py`: `_attention_trace` now hooks `SentenceLooks.attend` (it hooked `requested`).
-- `test/attention_thinking_certificate.py`: the observer now counts `SentenceLooks.attend`.
+- `bin/Assessment.py`: `_attention_trace` now hooks `SentenceAttends.attend` (it hooked `requested`).
+- `test/attention_thinking_certificate.py`: the observer now counts `SentenceAttends.attend`.
 - New: `test/test_item17_request_read.py` (3 tests, including the simulation kept as a test) and `test/test_item17_own_reading.py`.
 - **The coordinator's fault:** `Places.readings` now reads a padded row of nothing where a reading has no occurrence, so there is no special path. `test_item18_scalar.py`: 5 passed.
 
@@ -26874,7 +26874,7 @@ Branch `item17-r6d11`, from a3fb0bcaf7; the coordinator's spec commits (d7b6dcfc
 
 - cc109f4f6e: `test/test_item17_leaf_reconstruction.py`, the step-1 diagnostic of the perceptual inverse alone.
 - 2e73d15cbe: a mark is a word (`bin/WordSurfaces.py`).
-- 74647584bf: the lower stretch and the pyramid error (`bin/FieldReverse.py`, `SentenceField.py`, `Layers.py`, `BasicPercepts.py`, `OutputOccurrences.py`, `Understanding.py`, `Spaces.py`, `SentenceLooks.py`, `WalkTrials.py`, `WhereRegistry.py`, `Omission.py`, `data/model.xml`, `data/model.xsd`), with the ported tests.
+- 74647584bf: the lower stretch and the pyramid error (`bin/FieldReverse.py`, `SentenceField.py`, `Layers.py`, `BasicPercepts.py`, `OutputOccurrences.py`, `Understanding.py`, `Spaces.py`, `SentenceAttends.py`, `WalkTrials.py`, `WhereRegistry.py`, `Omission.py`, `data/model.xml`, `data/model.xsd`), with the ported tests.
 - fd71e71d32: each lane of a concept goes back apart; a leaf's presence through the chart; the Sigma's chart passes its derivative at the bound; the mark tests ported.
 - db860b5be2: `test/test_item17_reconstruction_said_back.py`, the rows by the model's own reconstruction, and a unit test of the paste.
 - 9d2fc4751a: one ported reverse test reads the leaf's presence through the chart.
@@ -26967,7 +26967,7 @@ Nothing. By his correction it starts from the idea (the walk), and the build run
   - The error is 1 − K / total. It is read on the `.what` of the bytes put back (amounts times the byte codes) against the input's `.what` at each place of its readings.
   - The open field's term leaves hidden bytes out. The walk's term asks for them (`charge(..., hidden=False)`).
   - It compiles with `fullgraph=True` and takes a gradient through the least.
-- **Places carried on the field:** `ConceptualField.wires`. It is published by `cs_read_bank` as `_cs_field_wires` (`Places.readings` of the bank), kept by `open_field`, `descended`, `SentenceLooks.perceive` and `_cs_open_field`, and selected by `WalkTrials`.
+- **Places carried on the field:** `ConceptualField.wires`. It is published by `cs_read_bank` as `_cs_field_wires` (`Places.readings` of the bank), kept by `open_field`, `descended`, `SentenceAttends.perceive` and `_cs_open_field`, and selected by `WalkTrials`.
 - **The walk's generated fields** are placed at the output's cursor, encoded on the grid (`OutputOccurrences.said_at`).
 - **A tie among the walk's terminals is a draw** (`OutputOccurrences.generated`). Priming stays as graded evidence among the best.
 - **A mark is a word:** `is_lexical_form` refuses only whitespace and NUL.
@@ -27282,7 +27282,7 @@ Alec, to the question of an inner word's place: "If so, can we try word reconstr
 Alec: "You can keep looking for it also." Probed in a worktree of Claude's own at df03e7e746 (scratchpad `wt_nogrammar`, `test/probe_reading_field.py` and `test/probe_grammar_field.py`; reads only, nothing committed), on the same small model with and without its grammar.
 
 - *With no grammar the whole input is one reading.* The field given to the reconstruction (`understanding.reconstruction_carriers['field']`, the owner's `_cs_open_field`, made in `ConceptualSpace.cs_symbolic_phase` by one read of the memberships over the whole buffer) has one slot. Its `.where` is the whole input ("This." is [0, 5]; "This is Felix." is [0, 14]), it has one row of wires, and every concept the input lit is in that one slot at the same presence (8 to 21 concepts at .762).
-- *With the grammar there is a slot for each word and for the mark,* each with its own extent: "This." is [0, 4] and [4, 5]; "This is Felix." is [0, 4], [5, 7], [8, 13], [13, 14]. Those slots are made by the looks of the sentence's path (`SentenceLooks.Looks`), which runs only where the grammar's phases run.
+- *With the grammar there is a slot for each word and for the mark,* each with its own extent: "This." is [0, 4] and [4, 5]; "This is Felix." is [0, 4], [5, 7], [8, 13], [13, 14]. Those slots are made by the looks of the sentence's path (`SentenceAttends.Looks`), which runs only where the grammar's phases run.
 - *The way down gives one percept for each slot.* `FieldReverse.reverse` sums the `.what` of all of a slot's concepts, matches the sum to one form of the codebook and pastes it at the slot's one place. With one slot holding three words, one of them is pasted, at the start. That is why "This is Felix." is put back as "Felix".
 - *The marks and the counting words are not forms in the model with no grammar.* The forms the way down can spell there are the 13 lesson words; with the grammar they are 24 (the same 13, ".", "?" and "1" to "9"). A form gets its row when it is looked at alone, and with no looks only what was nominated from a whole reading has one. So "This." has no "." to put back, and "1." lights no word's concept and is matched to the nearest lesson word.
 - *So the cause is one thing:* taking the words of an input one at a time is done by the looks, and the looks are run by the sentence's path that exists only with a grammar. A model with no grammar never looks at a word; it reads its input once as one whole. *For Alec:* reading words in turn is attention and perception, not grammar. For a model that reads to say a sentence back, the looks would have to run without the grammar's walk, each look giving the field a slot with its own place. That is a proposal and is not built.
@@ -27433,7 +27433,7 @@ What was read: every change of `bin/`, `data/` and the standing docs from `75388
 **For Codex: six points in the code, greatest first.**
 
 1. *`ReadingMemory.read` puts back twelve named attributes of the concept owner after the looks* (`_percept_field`, `_cs_last_a0`, `_cs_order0_raw`, `_cs_field_rows`, and eight more, through `vars(owner)` and `object.__setattr__`). It holds for those twelve and for no thirteenth, and it hides that a look overwrites the open field's state on the owner. The look should read and write a field it is handed, and the open field should not be on the same attributes.
-2. *The softmax is over scores bounded in (0, 1]* (`SentenceLooks.word_activity`: a word concept's value for less against, or the bank's own activity). The most probable occurrence is then at most e times as probable as the least, whatever the request has learned: among four occurrences the first choice is under one half. Training therefore cannot read in a chosen order, while evaluation takes the greatest, so the two read differently. Either the scores are logits the request can make large, or there is a scale, and the scale is a key of `data/model.xml`.
+2. *The softmax is over scores bounded in (0, 1]* (`SentenceAttends.word_activity`: a word concept's value for less against, or the bank's own activity). The most probable occurrence is then at most e times as probable as the least, whatever the request has learned: among four occurrences the first choice is under one half. Training therefore cannot read in a chosen order, while evaluation takes the greatest, so the two read differently. Either the scores are logits the request can make large, or there is a scale, and the scale is a key of `data/model.xml`.
 3. *A departure at a look is still explored and no longer credited.* `BasicModel._compose_score_function` no longer joins `reading.probabilities` and `reading.alternative_counts`, and nothing in `bin/` reads those two fields of `Attention.Reading` now; `SentenceCredit` and `_attention_open` still draw and replay `attention_round`. `doc/GradientFlow.md` still says every departure, attention among them, receives its change in R + A. Take the look out of the departures, or keep its credit; then the two fields and the doc.
 4. *The clock is moved to STM and still answered on the model.* `BasicModel.when_time` and `when_code` are properties that pass to `stm.model_state`, and `_save_to_state_dict` and `_load_from_state_dict` are overridden to keep the old key. That is a pass-through and a second owner (Alec: no legacy paths, no delegate shims). Six files of `bin/` read `.when_time` or `.when_code` on another object. Either the clock stays on the model and `ModelState` holds only the last place, or the readers move. The same for the fill of `age` in an older checkpoint (`BaseModel`'s load).
 5. *`bin/AgeChart.py` holds the chart's presentations as English sentences in code*, and `Assessment._xor_result` holds the bar `.20`. The presentations are data (a file of `data/`, as `corpus-lessons.json` is) and the bar is the gate's, to be read from where the gate reads it. The chart in code has 27 rows where the table of `doc/ModelAge.md` has 48; the doc says only measured rows count, so an age can be awarded across ages no row measures. That is Alec's to accept.
@@ -27446,7 +27446,7 @@ What was read: every change of `bin/`, `data/` and the standing docs from `75388
 **Alec's answers to this review (2026-11-23), and what each leaves for Codex.**
 
 - *The question on the reconstruction* is decided in §19.149: the opening pass is his. The three consequences are accepted on one condition, that System 2 teaches System 1 at the basic level during its operation; measured there, it does.
-- *Point 1.* Alec: "I dont know what reading memory is, please suggest to codex that we explore removing it." **For Codex:** explore removing `bin/ReadingMemory.py`. Its work is the looks of a model with no grammar written to STM and committed to LTM as a chain (§19.146). Say what of it `SentenceLooks.Looks` and the STM and LTM stores already do, what would be lost, and whether the grammar-free reader can run through `Looks` with an empty grammar. The twelve attributes put back go with it.
+- *Point 1.* Alec: "I dont know what reading memory is, please suggest to codex that we explore removing it." **For Codex:** explore removing `bin/ReadingMemory.py`. Its work is the looks of a model with no grammar written to STM and committed to LTM as a chain (§19.146). Say what of it `SentenceAttends.Looks` and the STM and LTM stores already do, what would be lost, and whether the grammar-free reader can run through `Looks` with an empty grammar. The twelve attributes put back go with it.
 - *Point 2.* Alec: "Sounds like a valid point." **For Codex:** make the scores the softmax reads logits the request can make large, or give the softmax a scale that is a key of `data/model.xml`; then show a taught order holds in training as in evaluation.
 - *Point 3.* Alec: "It should credited in the output, when the gradient passes back from there, since all chooser operations remain sensitive to that (?)". As measured it is not (§19.149's table): the choice of an occurrence is a sample, the answer's gradient does not pass through a sample, the answer's cost reaches `intuit_map` alone, and the `chooser` credit reaches no parameter of `request_read`. The only way the outcome reached a look's choice was the look's term in `BasicModel._compose_score_function`, which `7f3031c6e3` removed. **For Codex:** put the look's term back in that score function (its log probability times the path's change in R + A, where the difference between readings is now chiefly the answer's), beside `attention.next_observation`; or show by a measure that the outcome reaches the look's choice another way. Then `doc/GradientFlow.md` says what is built.
 - *Point 4 is withdrawn.* Alec: "it is not a second owner if the call is delegated and no state is stored." The clock's state is in `stm.model_state` alone; `BasicModel.when_time` and `when_code` only pass the call on. Nothing to do.
@@ -27476,7 +27476,7 @@ Reading in order is now taught by a label on the look's own choice. During the w
 1. *`bin/ReadingMemory.py`*: explore removing it (§23.8, Alec's answer to point 1). The twelve attributes it puts back are still there.
 2. *A look's departure is explored and not credited by the outcome* (§23.8, point 3, with Alec's answer). `BasicModel._compose_score_function` is as `7f3031c6e3` left it. With the lesson teaching the order this matters less for reading in order and still matters for anything the order should be chosen *for*.
 3. *The place term has no scale.* `RequestRead.forward` multiplies the coefficients by the address itself. In the lesson's short sequences that is a few bytes; in a long sentence an address of some hundreds will outweigh any evidence, so the look would follow place whatever it was asked for. Measure on the corpus's longest sentences before the lesson is used beyond the XOR.
-4. *A novel spelling beside a known word is read first in 6 of 12* (Codex's probe): `SentenceLooks.word_activity` offers known words alone while any is found. Open, as Codex says.
+4. *A novel spelling beside a known word is read first in 6 of 12* (Codex's probe): `SentenceAttends.word_activity` offers known words alone while any is found. Open, as Codex says.
 5. *The chart's presentations and the XOR bar in code* (§23.8, point 5, Alec: "OK"), and the two names of point 6: unchanged.
 6. *The standing failure* of `test_whole_paths.py::test_kept_verbal_output_reaches_the_live_understanding_and_conditioner`, and the sweep's others in §23.7.
 
@@ -27498,7 +27498,7 @@ What was read: the three commits of code after §23.9, `3eee5e1e14`, `3e28329a17
 | Point | Now |
 | --- | --- |
 | A label on the look's choice (§23.9, for Alec) | Removed (`3eee5e1e14`): no hook, no cross entropy on the request's scores, no update of the request alone. |
-| The softmax over bounded scores; the place term with no scale | The request now gives one query: the concepts asked for and four `.where` wires (`RequestRead.where`). `SentenceLooks.narrow` compares the wires with each occurrence's place, centred and scaled on the open field, and adds that to the occurrence's evidence. |
+| The softmax over bounded scores; the place term with no scale | The request now gives one query: the concepts asked for and four `.where` wires (`RequestRead.where`). `SentenceAttends.narrow` compares the wires with each occurrence's place, centred and scaled on the open field, and adds that to the occurrence's evidence. |
 | A look's departure not credited by the outcome | `WholePaths.credit` adds `attention.outcome`: the departed look's probability, corrected for its draw, times the change in reconstruction plus answer. Codex's count: on 30 verbal XOR batches, 62 explored changes of a look changed neither cost, so there it teaches nothing; on a one-look echo, six of six changed the answer's cost. |
 | A novel spelling beside a known word read first | A free request keeps the unknown word in the running (`word_activity(..., general)`); Codex's probe is 12 of 12. |
 | The chart and the XOR bar in code; the two names | `data/lessons/age-chart.json`; `AgeChart.xor_mse_bar`; `SentenceField.reconstruction` returns the inverse; the docstring is mended. |

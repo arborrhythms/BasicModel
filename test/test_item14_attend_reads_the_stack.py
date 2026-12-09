@@ -11,13 +11,13 @@ def recorded(model, monkeypatch):
     """Each look's read in the sentences read after this: the inputs of
     ``RequestRead.units`` and its result, the stack each arrival left, the
     stack each round's choice read, and the open looks. The open look
-    (``Looks.begin``, look zero) is no round of the loop: it runs no read
+    (``Attends.begin``, look zero) is no round of the loop: it runs no read
     and consults no chooser, so it is in ``opened`` and not in ``reads``."""
-    import SentenceLooks
+    import SentenceAttends
     from RequestRead import RequestRead
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     reads, arrivals, choices, opened = [], [], [], []
-    units, run, choose, attend = RequestRead.units, Looks.run, Looks._choose_round, SentenceLooks.attend
+    units, run, choose, attend = RequestRead.units, Attends.run, Attends._choose_round, SentenceAttends.attend
 
     def chosen(self, state, rounds, inputs, held_stack, *slots):
         result = choose(self, state, rounds, inputs, held_stack, *slots)
@@ -42,7 +42,7 @@ def recorded(model, monkeypatch):
         if stack is None or self.compose_state is None:
             return run(self, stack=stack, **kwargs)
         # Each round of the loop hands its word to the grammar
-        # (``Looks.compose_state``); the STM it returns is the stack that
+        # (``Attends.compose_state``); the STM it returns is the stack that
         # arrival left.
         opened, packed, closed, record, take, *rounds = self.compose_state
         def arrived(*args):
@@ -59,9 +59,9 @@ def recorded(model, monkeypatch):
         return run(self, stack=stack, **kwargs)
 
     monkeypatch.setattr(RequestRead, 'units', read_units)
-    monkeypatch.setattr(Looks, 'run', looked)
-    monkeypatch.setattr(Looks, '_choose_round', chosen)
-    monkeypatch.setattr(SentenceLooks, 'attend', attended)
+    monkeypatch.setattr(Attends, 'run', looked)
+    monkeypatch.setattr(Attends, '_choose_round', chosen)
+    monkeypatch.setattr(SentenceAttends, 'attend', attended)
     return reads, arrivals, choices, opened
 
 
@@ -70,7 +70,7 @@ def same(a, b):
 
 
 def request(model, x, state, stack):
-    from SentenceLooks import attend
+    from SentenceAttends import attend
     read = model.request_read
     return attend(model, read.units(x, state, stack))
 

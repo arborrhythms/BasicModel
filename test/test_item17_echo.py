@@ -110,8 +110,8 @@ class Observed:
         monkeypatch.setattr(model, '_resolve_answer', resolved)
         monkeypatch.setattr(Generated, 'texts', emitted)
         monkeypatch.setattr(WholePaths, 'finish', finished)
-        from SentenceLooks import Looks
-        run = Looks.run
+        from SentenceAttends import Attends
+        run = Attends.run
 
         def looked(path, *args, **kw):
             result = run(path, *args, **kw)
@@ -123,7 +123,7 @@ class Observed:
                 self.row['extents'] = None if where is None else [
                     tuple(int(v) for v in pair) for pair in where[0].reshape(-1, 2).tolist() if pair[1] > pair[0]]
             return result
-        monkeypatch.setattr(Looks, 'run', looked)
+        monkeypatch.setattr(Attends, 'run', looked)
 
 
 def echo(model, index, word, *, train, optimizer):

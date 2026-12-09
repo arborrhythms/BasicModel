@@ -252,14 +252,14 @@ class ProfileObserver:
             return result
         patch.setattr(Attention, 'narrow_words', reading)
         patch.setattr(ModelAttention, 'narrow_words', reading)
-        from SentenceLooks import Looks
-        path_run = Looks.run
+        from SentenceAttends import Attends
+        path_run = Attends.run
         def measured_path(path, *args, **kwargs):
             result = path_run(path, *args, **kwargs)
             self.walks.append(dict(owner='sentence', rounds=path.walk.state.steps_taken,
                                   looks=len(path.fields), departure=path.draw is not None))
             return result
-        patch.setattr(Looks, 'run', measured_path)
+        patch.setattr(Attends, 'run', measured_path)
 
     def batch(self, model, *, seconds, label, optimizer=None):
         self.inventory.active = False

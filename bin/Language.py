@@ -1445,7 +1445,7 @@ class Grammar:
         """The loop operators a list declares by ``<operator>name</operator>``:
         ``attend``, ``enqueue``, the tree operators, ``done`` and the
         delimiters. They are not rules of the chart; the one loop holds each
-        whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``,
+        whatever the grammar declares (``LanguageSpace.ATTEND_OPERATORS``,
         ``LanguageSpace.TREE_OPERATORS``), so a list only says where an
         operator is listed."""
         if not isinstance(section_dict, dict):
@@ -7535,7 +7535,7 @@ class OperationSelectionLayer(nn.Module):
 
         ``push_open`` ``[B]`` bool offers ``enqueue``, where the row's last
         look took a unit no ``enqueue`` has placed and the tree has room for
-        its leaf (``Looks._choose_round``) and ``enqueue`` runs: the last
+        its leaf (``Attends._choose_round``) and ``enqueue`` runs: the last
         action of the choice, after the rules, scored by its own column of
         the same menu. A round that takes it makes no look: the unit is put
         on the tree (the grammar's arrival). Not given, or on a menu with
@@ -7550,7 +7550,7 @@ class OperationSelectionLayer(nn.Module):
 
         ``rules`` ``[B, C]`` bool offers the compose rules, the binary rules
         and then the unary ones, each where the row's tree meets its need
-        and the row has a slot free (``Looks._offered_rules``): rule ``j`` is
+        and the row has a slot free (``Attends._offered_rules``): rule ``j`` is
         action ``2 + K + j`` for ``K`` fragments, scored by its own column
         of the same menu. A round that takes a rule makes no look and does
         not close the sentence; the grammar applies that rule alone
@@ -12355,19 +12355,19 @@ class LanguageSpace(nn.Module):
 
     # The compose loop's two operators: ``attend`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
-    LOOK_OPERATORS = ('attend', 'done')
+    ATTEND_OPERATORS = ('attend', 'done')
     # The operators of the STM tree that are not rules: ``next`` puts a
     # row's root at the end of its vine (:meth:`Memory.STMChunks.next`).
     # ``act``, ``think`` and ``dequeue`` take the root, the oldest entry,
     # off the tree (:meth:`Memory.STMChunks.dequeue`): ``act`` takes it down
     # the way back to the motor field and emits it
-    # (:meth:`SentenceLooks.Looks._generate`), ``think`` presents it to
+    # (:meth:`SentenceAttends.Attends._generate`), ``think`` presents it to
     # cognition, ``dequeue`` drops it (Alec, 2026-12-08: "those are the three
     # options for elements leaving stm, and enqueue is the one way in from
     # sensory cortex").
     # ``imagine`` takes the root down the model's way back to the basic
     # percepts and lights the attended buffer with it; the root stays
-    # (:meth:`SentenceLooks.Looks._imagine`).
+    # (:meth:`SentenceAttends.Attends._imagine`).
     DIRECTED_RELATIONS = ('is-a', 'has-a')
     FIELD_OPERATORS = ('think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
     TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine', *FIELD_OPERATORS)
@@ -12412,7 +12412,7 @@ class LanguageSpace(nn.Module):
                 self.delimiter_binding = nn.Embedding(256, len(delimiters))
             self.delimiter_effect = nn.Parameter(torch.zeros(len(delimiters), operations.d_model))
         grammar_names = tuple(rule.method_name for rules in groups for rule in rules)
-        common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
+        common = (*self.ATTEND_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = grammar_names + common
         names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *delimiters,

@@ -14,7 +14,7 @@ the bank's own activity over its extent.
 import contextlib
 from typing import NamedTuple
 from collections.abc import Sequence
-from Memory import STMChunks, STMLookHistory
+from Memory import STMChunks, STMAttendHistory
 import torch
 from torch.nn import functional as F
 
@@ -232,7 +232,7 @@ def attend(model, units, *, open=False):
     ``units`` ``[B, ...]``. With ``open`` attention is fully open: the
     request is the open one (:func:`open_request`) for the ``B`` streams,
     whatever the read would ask, and the read is not run: the open look
-    (:meth:`Looks.begin`)."""
+    (:meth:`Attends.begin`)."""
     if open:
         return open_request(model, units)
     return model.request_read(units)
@@ -253,7 +253,7 @@ def open_request(model, like):
 
 
 def open_look(model, sid):
-    """The open look's descent (:meth:`Looks.begin` makes its read, place,
+    """The open look's descent (:meth:`Attends.begin` makes its read, place,
     slot and trace at each path's look zero): after the opening has read the
     sentence up through every order
     (:meth:`Spaces.ConceptualSpace.cs_forward_content`) and primed once
@@ -371,25 +371,25 @@ class LookInputs(NamedTuple):
     where: torch.Tensor
     observations: torch.Tensor | None
     previous: torch.Tensor | None
-    history: STMLookHistory
+    history: STMAttendHistory
 
 
 class LoopOperators(NamedTuple):
-    """A path's compose loop as its cost reads it (:meth:`Looks.operators`)."""
+    """A path's compose loop as its cost reads it (:meth:`Attends.operators`)."""
     rounds: torch.Tensor
     dones: torch.Tensor
     first_done: torch.Tensor
     failed: torch.Tensor | None = None
     # The row's one output as its cost reads its length
     # (``WholePaths.answer_length``): ``(length [B], capacity)``, the columns
-    # it is read from (:meth:`Looks.output_readings`) of every column it can
+    # it is read from (:meth:`Attends.output_readings`) of every column it can
     # be painted in. ``None`` where the looks kept no STM.
     answer: tuple | None = None
 
 
 
 
-class LookBuffer(NamedTuple):
+class AttendBuffer(NamedTuple):
     """What a row's last look left, carried in the loop's state and replaced
     by its next look. Motor state travels across looks independently. A look writes
     nothing to STM; ``enqueue`` puts the buffer's unit on the tree with its
@@ -405,12 +405,12 @@ class LookBuffer(NamedTuple):
     fragment: dict | None
     # What ``act`` has painted of the row's one output: the readings of each
     # entry it took off the tree and generated down to the basic percepts
-    # (:meth:`Looks._generate`), side by side, and how many
+    # (:meth:`Attends._generate`), side by side, and how many
     # (:meth:`Memory.STMChunks.paint`). ``None`` where the path has no tree.
     painted: tuple | None = None
 
 
-class Looks:
+class Attends:
     """One path's looks and grammar decisions; words arrive on demand."""
     _allow_prefix_resume = True
 
@@ -530,7 +530,7 @@ class Looks:
             memory = torch.where(rows[:, None, None], spreaded, memory)
         else:
             kept, trace = primed
-            trace = Looks._trace(model, owner, observed, trace, rows, request,
+            trace = Attends._trace(model, owner, observed, trace, rows, request,
                                  previous=kept.transpose(0, 1), graph=spread_graph)
             primed = (torch.where(rows[:, None, None], observed, kept), trace)
             memory = trace
@@ -551,7 +551,7 @@ class Looks:
         round took a fragment, ``kind`` ``[B]`` (``-1`` where none), the
         words the look returned are read as one node
         (:func:`FragmentRead.take`), placed by the ``enqueue`` of its unit."""
-        return Looks._look_and_spread_core(
+        return Attends._look_and_spread_core(
             model, owner, bank, state, where,
             look_field, inventory_rows, extent, words, rows, index, found,
             request, own, memory, stream, word_slots, primed=primed, kind=kind)
@@ -596,7 +596,7 @@ class Looks:
         return not (model.training and getattr(model, '_sentence_training', False))
 
     def _record_look_requests(self):
-        return Looks._should_record_look_requests(self.model)
+        return Attends._should_record_look_requests(self.model)
 
     def _reserve_look_history(self, inputs):
         """Size STM's turn columns from the native concept field and the occurrence bank."""
@@ -622,7 +622,7 @@ class Looks:
         # (``-1`` none), and its look's scores (plus request outside training).
         decisions = dict(pushed=flag.new_zeros(budget, batch), word=ids.new_full((budget, batch), -1),
             scores=score.new_zeros(budget, batch, words))
-        if Looks._should_record_look_requests(self.model):
+        if Attends._should_record_look_requests(self.model):
             from BasicPercepts import WHERE_WIRES, WHEN_WIRES
             request_width = s.read.rows + (2 * WHERE_WIRES + WHEN_WIRES if self.supplied is None else 0)
             decisions['request'] = score.new_zeros(budget, request_width, batch, 2)
@@ -643,7 +643,7 @@ class Looks:
                             torch.zeros_like(self.present), none)
             if fragment is not None:
                 fragment = dict(fragment, index=none)
-        return LookBuffer(none, percepts, kept, fragment)
+        return AttendBuffer(none, percepts, kept, fragment)
 
     def _enqueue(self, state, inputs, buffer, pushing, grammar, arrive):
         """``enqueue``: in the rows ``pushing`` the unit the buffer holds is
@@ -686,7 +686,7 @@ class Looks:
                             index=torch.where(pushing, -1, fragment['index']))
         elif s.fragments:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
-        buffer = LookBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted)
+        buffer = AttendBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted)
         return own, buffer, grammar, receipt, pushing, word, record
 
     def _no_push(self, state, buffer):
@@ -970,7 +970,7 @@ class Looks:
                 name: _slice_reset(col, -1 if name in ('word', 'fragment_kind') else 0)
                 for name, col in prior_history.decisions.items()
             }
-            history = STMLookHistory(
+            history = STMAttendHistory(
                 ckpt_occurrences,
                 observations,
                 decisions,
@@ -1104,7 +1104,7 @@ class Looks:
                 if held is not None and fragment is not None:
                     held = {name: torch.where(rows.reshape(-1, *([1] * (value.ndim - 1))), fragment[name].to(value), value)
                             for name, value in held.items()}
-                buffer = LookBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
+                buffer = AttendBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
                                     torch.where(rows[:, None], percepts, buffer.percepts),
                                     torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held,
                                     buffer.painted)
@@ -1118,7 +1118,7 @@ class Looks:
                 decisions = history.decisions
                 if has_push:
                     push_record = dict(pushed, pushed=pushing, word=word)
-                    written = STMLookHistory._write(
+                    written = STMAttendHistory._write(
                         decisions, push_record, turn, state.history.actions.shape[1],
                         in_place=not capturing)
                     decisions = {**decisions, **written}
@@ -1967,7 +1967,7 @@ class Looks:
                     look_field, inventory_rows, extent, words, rows, index, found,
                     request, own, memory, stream, word_slots, primed, kind_arg, spread_graph)
             else:
-                unit, own, memory, primed, fragment_leaf = Looks._look_and_spread(
+                unit, own, memory, primed, fragment_leaf = Attends._look_and_spread(
                     self, model, owner, bank, state, where,
                     look_field, inventory_rows, extent, words, rows, index, found,
                     request,
@@ -1975,7 +1975,7 @@ class Looks:
                     kind=kind_arg)
         # The round's record: one row a round, a look's or a push's.
         choice = dict(pushed, scores=words.detach())
-        if Looks._should_record_look_requests(self.model):
+        if Attends._should_record_look_requests(self.model):
             choice['request'] = request.detach()
         if model.languageSpace.delimiter_names:
             slot = index.clamp_min(0)
@@ -2103,7 +2103,7 @@ class Looks:
                 s.observation.look_costs = history.errors, history.active
             s.observation.look_history = None
         if s is not None and self._look_inputs.observed is not None:
-            Looks._commit(s.owner, self.final, post=self._look_inputs.current.detach())
+            Attends._commit(s.owner, self.final, post=self._look_inputs.current.detach())
         self.done_field = None
         self._node_rows_cache = None
         if s is not None and self._stack is not None:
@@ -2123,7 +2123,7 @@ class Looks:
             owner._make_delay('concept', held.shape[1], B, held.device)
             observed = owner._concept_delay_opening.transpose(0, 1).clamp(0., 1.).clone()
             # The open look's cycle: attention fully open, nothing masked.
-            self.opening_primed = (observed, Looks._trace(model, owner, observed, None, None, None, open=True))
+            self.opening_primed = (observed, Attends._trace(model, owner, observed, None, None, None, open=True))
             # What the opening had one step back: the opening before it.
             self.opening_before = owner._concept_delay_previous.transpose(0, 1).clone()
         return self.opening_primed
@@ -2166,7 +2166,7 @@ class Looks:
         posts = [first_post if p is None else p for p in posts]
         streams = torch.arange(len(winners), device=winners.device)
         post = None if first_post is None else torch.stack(posts, 1)[streams, winners]
-        Looks._commit(owner, tuple(torch.stack([value[part] for value in held], 1)[streams, winners]
+        Attends._commit(owner, tuple(torch.stack([value[part] for value in held], 1)[streams, winners]
                                    for part in range(3)), post=post)
 
 

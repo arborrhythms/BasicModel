@@ -36,14 +36,14 @@ def test_history_carries_choices_and_policy_credit_under_while_loop():
 def test_lesson_order_remains_fixed_as_streams_finish_at_different_rounds():
     from types import SimpleNamespace
     from AttentionLesson import ReadingLesson
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
 
     spans = torch.tensor([[[0, 3], [3, 4], [4, 7]], [[0, 1], [1, 2], [2, 2]]])
     delimiters = torch.tensor([[False, True, False], [False, True, False]])
     state = SimpleNamespace(spans=spans, delimiters=delimiters, accepted=torch.zeros_like(delimiters))
     lesson = ReadingLesson((((b'cat', 1), (b'cat', 0)), (b'a',)))
     model = SimpleNamespace(_attention_forms=([['cat', ' ', 'cat'], ['a', '.']],))
-    path = Looks(model, state, 0, torch.ones(2, dtype=torch.bool))
+    path = Attends(model, state, 0, torch.ones(2, dtype=torch.bool))
     path.supplied = lesson
     path._walk_state = SimpleNamespace(supplied_order=path._supplied_order(state))
     assert path._supplied(state).tolist() == [2, 0]
@@ -105,7 +105,7 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
 def test_compose_replay_ends_at_prior_terminal_even_with_a_longer_new_path():
     from types import SimpleNamespace
     from Attention import ComposeRounds
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
 
     keys = torch.zeros(2, 4)
     prior = ComposeRounds.empty(keys, 1, 2)
@@ -113,7 +113,7 @@ def test_compose_replay_ends_at_prior_terminal_even_with_a_longer_new_path():
     prior = prior._replace(turn=torch.tensor(2), history=prior.history._replace(action=actions))
     present = torch.ones(2, dtype=torch.bool)
     draw = dict(attention_round=torch.tensor([-1, -1]), close_round=torch.tensor([1, -1]))
-    path = Looks(None, None, 0, present, prior=SimpleNamespace(_compose_rounds=prior, _round_count=2),
+    path = Attends(None, None, 0, present, prior=SimpleNamespace(_compose_rounds=prior, _round_count=2),
                  draw=draw)
 
     def step(turn, replayed, masked):
@@ -131,7 +131,7 @@ def test_compose_replay_ends_at_prior_terminal_even_with_a_longer_new_path():
 
 def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, monkeypatch):
     from RequestRead import at_rows
-    from SentenceLooks import read_look
+    from SentenceAttends import read_look
     from test_item14_unmuxed_read import model_with, opened_bank
 
     model = model_with(tmp_path, monkeypatch, ('cat', 'dog', 'cat dog'))
@@ -325,7 +325,7 @@ def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
                                torch.tensor([[True, True], [True, False], [True, False]]))
     torch.testing.assert_close(retained.errors[0], weight * weight.new_tensor([6., 1.]))
     torch.testing.assert_close(retained.errors[1], weight.square() * weight.new_tensor([14., 1.]))
-    from SentenceLooks import LookFields
+    from SentenceAttends import LookFields
     reported = LookFields(None, retained, budget, spans, spans, None)
     for turn in range(budget):
         result = reported[turn + 1]['field']
@@ -336,13 +336,13 @@ def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
 
 
 def test_stm_reports_each_fields_original_concept_seats():
-    from Memory import STMLookHistory
-    from SentenceLooks import LookFields
+    from Memory import STMAttendHistory
+    from SentenceAttends import LookFields
     from Understanding import ConceptualField
 
     active = torch.tensor([True, True])
     spans = torch.tensor([[[0, 1]], [[2, 3]]])
-    history = STMLookHistory.empty(torch.empty(0), active)
+    history = STMAttendHistory.empty(torch.empty(0), active)
     names = (torch.tensor([13]), torch.tensor([[8, 9], [13, -1]]), torch.tensor([8]))
     fields = []
     for turn, ids in enumerate(names):

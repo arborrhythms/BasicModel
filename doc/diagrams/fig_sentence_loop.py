@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the supervised sentence path in SentenceLooks, RequestRead and WholePaths."""
+"""Draw the supervised sentence path in SentenceAttends, RequestRead and WholePaths."""
 from gen_diagrams import (
     BLUE, BLUE_DK, BLUE_L, GRN_DK, GRN_L, GRY, MARKERS, ORG, ORG_L,
     PURP, PURP_L, TEAL, TEAL_L, card, figure, ortho, txt, write,

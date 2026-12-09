@@ -111,10 +111,10 @@ of it, and "the looks' buffer" for what it holds, which is **the attended field*
 
 - About 800 identifiers in `bin/*.py` contain `look` (not counting `lookup`, which is a
   different word and stays). The common ones: `look`, `looks`, `looked`, `Looks`,
-  `SentenceLooks`, `look_trials`, `_look_inputs`, `LookForecast`, `look_credit`,
-  `look_costs`, `LookBuffer`, `choose_look`, `STMLookHistory`.
-- Files named for it: `bin/SentenceLooks.py`, `bin/LookForecast.py`, and tests
-  (`test_item17_looks.py`, `test_loop_of_looks.py`, `test_open_look.py`,
+  `SentenceAttends`, `look_trials`, `_look_inputs`, `LookForecast`, `look_credit`,
+  `look_costs`, `AttendBuffer`, `choose_look`, `STMAttendHistory`.
+- Files named for it: `bin/SentenceAttends.py`, `bin/LookForecast.py`, and tests
+  (`test_item17_looks.py`, `test_loop_of_looks.py`, `test_open_attend.py`,
   `test_look_forecast.py`, `test_item135_look_history.py`). The prototype and report scripts
   under `test/` (`looks_prototype*.py`, `looks_round2*.py`, `looks_where_trial.py`,
   `look_path_probe.py`) are records of past measurements; ask before renaming them.
@@ -122,7 +122,7 @@ of it, and "the looks' buffer" for what it holds, which is **the attended field*
   `doc/Params.md`; the registry's terms; the meters' `counts['look']`). A renamed config key
   is renamed in the XML, the XSD and `doc/Params.md` in the same commit.
 - Names to propose, for Alec to confirm before the commit: a "look" is an **attention**
-  (noun) or the row **attends** (verb); `Looks` → `Attending`; `LookBuffer` →
+  (noun) or the row **attends** (verb); `Looks` → `Attending`; `AttendBuffer` →
   `AttendedField`; `choose_look` → `choose_round` (it chooses a round's operator, of which
   `attend` is one). Put the full map of old to new names at the top of the commit message.
 - One commit, names only: no behaviour, no reformatting, no reordering. The 48-file set
@@ -144,7 +144,7 @@ operator `output` and do not touch its tests. `doc/ModelLoop.md` implies other r
 - Commit messages end with your own attribution line.
 - No force-push and no history rewrite on `main`.
 - **Files.** Until Claude says its `interpret` work has landed, do not change behaviour in
-  `bin/SentenceLooks.py`, `bin/Memory.py`, `bin/Language.py` or `bin/TreeEvaluation.py`.
+  `bin/SentenceAttends.py`, `bin/Memory.py`, `bin/Language.py` or `bin/TreeEvaluation.py`.
   A fix that needs one of them: say so in your report and stop on that test. Do the test
   fixes of section 3 first. Do the rename only after Claude's `interpret` commit is on
   `main` (ask), since it rewrites those files.

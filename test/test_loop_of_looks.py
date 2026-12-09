@@ -50,7 +50,7 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
 def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     import Attention
     import ModelAttention
-    import SentenceLooks
+    import SentenceAttends
     from SentenceAttention import SentenceField
     from Models import BaseModel
     from data import TheData
@@ -86,14 +86,14 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         return choose_look(key, can_attend, **options)
 
     # Each round of the loop hands its word to the grammar
-    # (``Looks.compose_state``), which perceives it (``packed_percept``).
+    # (``Attends.compose_state``), which perceives it (``packed_percept``).
     observe = ModelAttention.packed_percept
     def brick(expectation,state,forecast,payload,native,index,rows):
         if bool(rows.any()):
             events.append(('brick',int(index[rows][0])))
         return observe(expectation,state,forecast,payload,native,index,rows)
 
-    run = SentenceLooks.Looks.run
+    run = SentenceAttends.Attends.run
     def watched_run(path, stack=None):
         if path.compose_state is not None:
             opened, packed, closed, record, *rounds = path.compose_state
@@ -107,7 +107,7 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         return result
 
     walked = []
-    look = SentenceLooks.mapped_look
+    look = SentenceAttends.mapped_look
     def counted(*args, **kwargs):
         result = look(*args, **kwargs)
         if not kwargs.get('open', False):
@@ -117,8 +117,8 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
 
     monkeypatch.setattr(chooser,'choose_look',optional)
     monkeypatch.setattr(ModelAttention,'packed_percept',brick)
-    monkeypatch.setattr(SentenceLooks.Looks,'run',watched_run)
-    monkeypatch.setattr(SentenceLooks,'mapped_look',counted)
+    monkeypatch.setattr(SentenceAttends.Attends,'run',watched_run)
+    monkeypatch.setattr(SentenceAttends,'mapped_look',counted)
     try:
         with torch.no_grad():
             model.understand(model.inputSpace.prepInput([text]))

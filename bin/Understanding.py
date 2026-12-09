@@ -414,7 +414,7 @@ class ConceptualField:
 class HeldField(ConceptualField):
     """The readings STM holds at ``done``, side by side: each slot a look
     made one reading, of the rows of the first Pi it holds
-    (:func:`SentenceLooks.slot_readings`). Its readings overlap (the
+    (:func:`SentenceAttends.slot_readings`). Its readings overlap (the
     opening's and a look's), so on the way back where two paste at one place
     the stronger stands (:func:`FieldReverse._reverse_core`)."""
 

@@ -184,7 +184,7 @@ def test_6_the_both_of_each_concept_before_and_after_one_look(tmp_path, monkeypa
     """Measured and reported: on a sentence of four known words, each
     concept's both at the opening, and after one look whose request is
     nothing but the both term, read from the opening's field."""
-    import SentenceLooks
+    import SentenceAttends
     from Salience import both_of
     from test_item14_unmuxed_read import model_with, opened_bank
     words = ('This', 'is', 'Felix', 'Ciao')
@@ -195,10 +195,10 @@ def test_6_the_both_of_each_concept_before_and_after_one_look(tmp_path, monkeypa
         owner = model._concept_owner()
         V = int(owner.nVectors)
         with torch.no_grad():
-            opening = SentenceLooks.perceive(model, bank.activity, bank)
+            opening = SentenceAttends.perceive(model, bank.activity, bank)
             before = both_of(opening.evidence, V)[:, 0]
             request = before.new_zeros(V, 1, 2)
-            field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity, opening.evidence)
+            field, activity, _ = SentenceAttends.look(model, bank, request, bank.activity, opening.evidence)
             after = both_of(field.evidence, V)[:, 0]
         lit = sorted(set(before.nonzero().flatten().tolist()) | set(after.nonzero().flatten().tolist()))
         print(dict(both={row: (round(float(before[row]), 4), round(float(after[row]), 4)) for row in lit},

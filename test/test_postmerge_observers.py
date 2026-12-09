@@ -38,7 +38,7 @@ def test_stepped_trace_and_provenance_preserve_read_and_state(tmp_path,monkeypat
         plain=Assessment.read_sentence(model,'alpha novel',trace=True)
         records=[]; deposits=[]
         # The stepped observer of the walk is Assessment's own trace since
-        # the loop of looks (it follows Looks.run); the lane observers stay.
+        # the loop of looks (it follows Attends.run); the lane observers stay.
         with native_provenance(records.append), word_deposits(deposits.append):
             observed=Assessment.read_sentence(model,'alpha novel',trace=True)
         assert records and records[-1]['words']

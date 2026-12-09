@@ -156,7 +156,7 @@ up creating concept#11 eventually at its higher order, in virtue of
 training."
 
 Also removed in this item (Alec, 2026-12-01: "remove in 1.3"):
-`SentenceLooks.where_match`, which gives each reading of a run of letters a
+`SentenceAttends.where_match`, which gives each reading of a run of letters a
 score by rule. "'When attention asks for a word, each reading gets a score'
 is not neural. Words are known by their entropy; a long run length is
 preferred because it explains more letters as a unit. but ultimately, words

@@ -22,11 +22,11 @@ import parthood_fixtures as P
 
 
 def _looks_pipeline(model):
-    from SentenceLooks import LookBuffer, LookInputs, Looks
+    from SentenceAttends import AttendBuffer, LookInputs, Attends
     looks = P.looks_of(model)
-    looks._imagine = lambda readings: Looks._imagine(looks, readings)
-    looks._field_step = lambda name, sel, stm, inp, buf: Looks._field_step(looks, name, sel, stm, inp, buf)
-    return looks, LookBuffer, LookInputs
+    looks._imagine = lambda readings: Attends._imagine(looks, readings)
+    looks._field_step = lambda name, sel, stm, inp, buf: Attends._field_step(looks, name, sel, stm, inp, buf)
+    return looks, AttendBuffer, LookInputs
 
 
 def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowledge(tmp_path, monkeypatch):
@@ -50,7 +50,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         r_alpha, r_beta = P.word_rows(model)
         owner = model._concept_owner()
         oz_count = owner.order_zero.nOutput
-        looks, LookBuffer, LookInputs = _looks_pipeline(model)
+        looks, AttendBuffer, LookInputs = _looks_pipeline(model)
         width = int(model.conceptualSpace.stm._init_concept_dim)
         cap = attended_capacity()
 
@@ -58,7 +58,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
             lit, strength = looks._imagine(P.entry([row_id], cap))
             current = torch.zeros(1, int(owner.nVectors), 2)
             inputs = LookInputs(None, None, None, current, None, None, None, None, None)
-            buf = LookBuffer(torch.tensor([-1]), lit, strength, None)
+            buf = AttendBuffer(torch.tensor([-1]), lit, strength, None)
             inputs, buf = looks._field_step('conceptualize', torch.tensor([True]), None, inputs, buf)
             return lit, strength, inputs
 
@@ -80,7 +80,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         joint_entry = P.entry([r_alpha, r_beta], cap)
         lit_ab, str_ab = looks._imagine(joint_entry)
         inputs_ab = LookInputs(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
-        buf_ab = LookBuffer(torch.tensor([-1]), lit_ab, str_ab, None)
+        buf_ab = AttendBuffer(torch.tensor([-1]), lit_ab, str_ab, None)
         inputs_ab, buf_ab = looks._field_step('conceptualize', torch.tensor([True]), None, inputs_ab, buf_ab)
         inputs_ab, _ = looks._field_step('cognize', torch.tensor([True]), None, inputs_ab, buf_ab)
         assert float(inputs_ab.current[0, both_row, 0].detach()) > 0.0

@@ -736,7 +736,7 @@ def test_one_lit_concept_for_each_task_reading_and_counting_a_toy():
 # Step 1: the record of each look, and what the tree holds at each look.
 
 def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_path, monkeypatch):
-    """Step 1: each look's decision (``Looks.decisions``) keeps the request
+    """Step 1: each look's decision (``Attends.decisions``) keeps the request
     it was given and the ``.where`` and the code of the word it took, read
     from the sentence's bank at that word's reading (``Places.readings``).
     Printed, at each look: the word taken and the request. Ported (eleventh
@@ -751,14 +751,14 @@ def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_pa
         nominate(model, (text,))
         seen = observe_runs(monkeypatch)
         banks = []
-        from SentenceLooks import Looks
-        run = Looks.run
+        from SentenceAttends import Attends
+        run = Attends.run
         def kept(self, **kwargs):
             try:
                 return run(self, **kwargs)
             finally:
                 banks.append(model.perceptualSpace.sentence_bank())
-        monkeypatch.setattr(Looks, 'run', kept)
+        monkeypatch.setattr(Attends, 'run', kept)
         with torch.no_grad():
             read(model, text)
         model.End()
@@ -815,7 +815,7 @@ def single_period_codes(addresses, period):
 def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
     """Step 2, a record. On the lesson's distinct sentences, for every word
     p: a request for p's place concept alone, carried down as the source
-    carries it (``Salience.salience``, ``SentenceLooks.look``), the share
+    carries it (``Salience.salience``, ``SentenceAttends.look``), the share
     and the returned activity at p and at every other word; then a request
     on p's ``.where`` wires directly (shared size, ``field_factor``, as
     ``place_factor`` reads a row's entries). The margin between p and its
@@ -826,7 +826,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
     from BasicPercepts import WHERE_WIRES, field_factor, where_of
     from Places import readings
     from Salience import salience
-    from SentenceLooks import Looks, extent_of, look, word_activity
+    from SentenceAttends import Attends, extent_of, look, word_activity
     from test_item17_places import minimal, model_for, nominate, places_of
     from test_item18_expect import read
     model = model_for(tmp_path, monkeypatch)
@@ -839,7 +839,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
         owner = model._concept_owner()
         V = int(owner.nVectors)
         rows, starts = [], []
-        run = Looks.run
+        run = Attends.run
         def probe(self, **kwargs):
             bank = model.perceptualSpace.sentence_bank(self.sid)
             if bank is not None and not rows_done[0]:
@@ -872,7 +872,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                                       and int(returned.argmax()) == p)
                     rows.append(record)
             return run(self, **kwargs)
-        monkeypatch.setattr(Looks, 'run', probe)
+        monkeypatch.setattr(Attends, 'run', probe)
         rows_done, text_now = [False], [None]
         texts = tuple(dict.fromkeys(lesson))
         with torch.no_grad():

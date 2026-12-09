@@ -126,7 +126,7 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     occurrences are in the look's table, the most salient (a draw among
     equals). Ported (eighth pass): the seventh pass compared the table by
     extent first (3 of 5) with the ways back in tests (5 of 5)."""
-    import SentenceLooks
+    import SentenceAttends
     from Salience import salience
     from test_item17_looks import held_banks, word_rows
     from test_item18_expect import read
@@ -151,8 +151,8 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     spans = bank.span[0].tolist()
     asked = [o for o, sp in enumerate(spans) if tuple(sp) in set(_spans_of(text, 'is'))]
     with torch.no_grad():
-        _field, activity, lit = SentenceLooks.look(model, bank, request, bank.activity)
-        rows, _ = SentenceLooks.returned(bank, lit)
+        _field, activity, lit = SentenceAttends.look(model, bank, request, bank.activity)
+        rows, _ = SentenceAttends.returned(bank, lit)
         built = {o for o in range(O) if bool(activity[0, o] > 0)}
         share = salience(owner, bank, request).events
     report = dict(occurrences=O, table=capacity, asked_occurrences=len(asked),
@@ -170,7 +170,7 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
     (the greatest over its occurrences), and the word taken, as built.
     Ported (eighth pass): the seventh pass compared the transposes with and
     without ``where_match``, the ways back, and the request bounded."""
-    import SentenceLooks
+    import SentenceAttends
     from test_item17_places import places_of
     from test_item18_expect import read
     g = _draw()
@@ -178,7 +178,7 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
     _basic, places = places_of(model)
     place_rows = torch.tensor(sorted(places.values()), dtype=torch.long)
     records = []
-    original_look = SentenceLooks.mapped_look
+    original_look = SentenceAttends.mapped_look
 
     def look(model, bank, request, own, field=None, *, open=False, **options):
         # The loop hands a look the field one step back and its field caps.
@@ -189,7 +189,7 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
             records.append(_measure(model, bank, request.detach(), own.detach(), result[:3], place_rows, g))
         return result
 
-    monkeypatch.setattr(SentenceLooks, 'mapped_look', look)
+    monkeypatch.setattr(SentenceAttends, 'mapped_look', look)
     # The looks are chosen among the legal operators: with learned legality
     # (item 1.2, on by default) the untaught chooser takes no look.
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
@@ -202,7 +202,7 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
 
 
 def _measure(model, bank, request, own, result, place_rows, g):
-    from SentenceLooks import extent_of, word_activity
+    from SentenceAttends import extent_of, word_activity
     from Salience import salience
     owner = model._concept_owner()
     concepts = model._attention_word_concepts

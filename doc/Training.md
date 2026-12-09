@@ -1260,7 +1260,7 @@ generate walk made the answer, n is the words the walk said and N the
 words the realised answer holds room for (`AnswerConstruction.length`; the
 walk's `generateBudget`, cut to twice `occurrenceCapacity`). Elsewhere,
 where the compose loop ran, n is the columns the one output is read from
-(`SentenceLooks.Looks.output_readings`: what `act` painted, or, in a loop
+(`SentenceAttends.Attends.output_readings`: what `act` painted, or, in a loop
 where neither `act` nor `dequeue` runs, every reading its tree holds) and N
 every column it can be painted in, min(`stmNodes`, 2 × `stmCapacity`)
 (`LoopOperators.answer`). A path with no answer and no loop pays nothing.

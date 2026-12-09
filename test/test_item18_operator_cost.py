@@ -213,7 +213,7 @@ def test_a_path_pays_for_its_painted_answer_length(config, monkeypatch):
     """The compose loop's painted answer, where no walk made it: n of the
     columns its output is read from out of N."""
     from Language import answer_length_cost
-    from SentenceLooks import LoopOperators
+    from SentenceAttends import LoopOperators
     config['architecture.minimalWFF'] = 8
     lengths = (0, 12, 48, 64)
     observations = [dict(operators=LoopOperators(torch.tensor([3]), torch.tensor([1]), torch.zeros(1),

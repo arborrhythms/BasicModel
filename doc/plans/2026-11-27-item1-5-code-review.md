@@ -14,7 +14,7 @@ A trial merge with `origin/item1-4` (`git merge-tree`) conflicts in
 ## To fix before the merge
 
 1. **The replayed prefix of an explored reading is one look short**
-   (`bin/SentenceLooks.py:353`; confirmed). `_look_interpret_and_spread`
+   (`bin/SentenceAttends.py:353`; confirmed). `_look_interpret_and_spread`
    compares `state.taken` with `draw['attention_round']`, but `run()` calls
    `state.record_look(...)` first (line 521), which adds one to `taken`
    (`bin/Attention.py:55`). The code it replaced used `turn`, read before
@@ -85,7 +85,7 @@ A trial merge with `origin/item1-4` (`git merge-tree`) conflicts in
 10. **The whole-forward gate tests reading of one look**
     (`test/test_sentence_fullgraph_regions.py:85`). It sets
     `hardwire_reading` false, which makes `Looks.run` take one look
-    (`bin/SentenceLooks.py:454`), because the default 32 take about 38
+    (`bin/SentenceAttends.py:454`), because the default 32 take about 38
     minutes to unroll. `architecture.hardwireReading` is a new key read only
     in code (`bin/Models.py:16801`): it is in neither `data/model.xml`,
     `data/model.xsd` nor `doc/Params.md`. Fix: document it, and a slow gate

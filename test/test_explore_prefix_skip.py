@@ -81,7 +81,7 @@ def _run_case(
 ):
     import SentenceCredit
     import util
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
 
     with pytest.MonkeyPatch.context() as mp:
         sub_dir = tmp_path / f"run_{'on' if allow_prefix_resume else 'off'}"
@@ -121,10 +121,10 @@ def _run_case(
             "leaked_checkpoints": False,
         }
 
-        orig_choose = Looks._choose_round
-        orig_read = Looks._read_round
-        orig_run_loop = Looks._run_compose_loop
-        orig_run = Looks.run
+        orig_choose = Attends._choose_round
+        orig_read = Attends._read_round
+        orig_run_loop = Attends._run_compose_loop
+        orig_run = Attends.run
 
         def wrapped_choose(self, state, rounds, inputs, held_stack, slots, grammar, pending):
             if self.prior is None:
@@ -189,10 +189,10 @@ def _run_case(
             records["draw"] = {k: v.detach().clone() if torch.is_tensor(v) else v for k, v in draw.items()}
             return draw
 
-        mp.setattr(Looks, "_choose_round", wrapped_choose)
-        mp.setattr(Looks, "_read_round", wrapped_read)
-        mp.setattr(Looks, "_run_compose_loop", wrapped_run_loop)
-        mp.setattr(Looks, "run", wrapped_run)
+        mp.setattr(Attends, "_choose_round", wrapped_choose)
+        mp.setattr(Attends, "_read_round", wrapped_read)
+        mp.setattr(Attends, "_run_compose_loop", wrapped_run_loop)
+        mp.setattr(Attends, "run", wrapped_run)
         mp.setattr(SentenceCredit, "departure", wrapped_departure)
 
         # Verify exploit checkpoints are cleared on `look_trials[0]` right after explore loop.
@@ -202,7 +202,7 @@ def _run_case(
             import gc
 
             for obj in gc.get_objects():
-                if isinstance(obj, Looks) and obj.prior is None and obj.model is model:
+                if isinstance(obj, Attends) and obj.prior is None and obj.model is model:
                     if getattr(obj, "_prefix_checkpoints", None) is not None:
                         records["leaked_checkpoints"] = True
             return orig_path_comparison(parts, active)
@@ -408,7 +408,7 @@ def test_prefix_skip_attention_round_asymmetric_exact_equivalence(tmp_path):
 @pytest.mark.usefixtures("taught_models")
 def test_prefix_skip_fallback_compose_round_and_start_zero(tmp_path):
     from types import SimpleNamespace
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
 
     prior = SimpleNamespace(_prefix_checkpoints=[None, "ckpt1", "ckpt2"], _round_count=3)
     present = torch.tensor([True, True])
@@ -420,12 +420,12 @@ def test_prefix_skip_fallback_compose_round_and_start_zero(tmp_path):
         attention_round=torch.tensor([-1, 1]),
         close_round=torch.tensor([-1, -1]),
     )
-    looks_compose = Looks(model, None, 0, present, prior=prior, draw=draw_compose)
+    looks_compose = Attends(model, None, 0, present, prior=prior, draw=draw_compose)
     assert looks_compose._prefix_resume_round(budget=4) == 0
 
     # Active-only mask: compose_round >= 0 on an inactive row does NOT block resume.
     present_one = torch.tensor([False, True])
-    looks_inactive_compose = Looks(model, None, 0, present_one, prior=prior, draw=draw_compose)
+    looks_inactive_compose = Attends(model, None, 0, present_one, prior=prior, draw=draw_compose)
     assert looks_inactive_compose._prefix_resume_round(budget=4) == 1
 
     # Fallback when _allow_prefix_resume is False.
@@ -434,7 +434,7 @@ def test_prefix_skip_fallback_compose_round_and_start_zero(tmp_path):
         attention_round=torch.tensor([1, 2]),
         close_round=torch.tensor([-1, -1]),
     )
-    looks_disabled = Looks(model, None, 0, present, prior=prior, draw=draw_attn)
+    looks_disabled = Attends(model, None, 0, present, prior=prior, draw=draw_attn)
     looks_disabled._allow_prefix_resume = False
     assert looks_disabled._prefix_resume_round(budget=4) == 0
 

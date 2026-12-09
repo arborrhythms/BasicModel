@@ -433,13 +433,13 @@ def _looks_recorded(monkeypatch, model):
     opening, and at each look what the unit delay has one step back as the
     look reads, what the request is given in place of ``memory``, and the
     field observed at the reading the look took."""
-    import SentenceLooks
+    import SentenceAttends
     from RequestRead import RequestRead, at_rows
     from SentenceField import inventory
     owner = model._concept_owner()
     paths = []
-    run, look, given = SentenceLooks.Looks.run, SentenceLooks.mapped_look, RequestRead.given
-    interpret = SentenceLooks.Looks._look_and_spread
+    run, look, given = SentenceAttends.Attends.run, SentenceAttends.mapped_look, RequestRead.given
+    interpret = SentenceAttends.Attends._look_and_spread
 
     def kept(name):
         held = getattr(owner, name, None)
@@ -491,10 +491,10 @@ def _looks_recorded(monkeypatch, model):
         paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.request_read.rows].detach()).transpose(0, 1))
         return interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                          words, rows, index, *args, **kwargs)
-    monkeypatch.setattr(SentenceLooks.Looks, 'run', recorded_run)
-    monkeypatch.setattr(SentenceLooks, 'mapped_look', recorded_look)
+    monkeypatch.setattr(SentenceAttends.Attends, 'run', recorded_run)
+    monkeypatch.setattr(SentenceAttends, 'mapped_look', recorded_look)
     monkeypatch.setattr(RequestRead, 'given', recorded_given)
-    monkeypatch.setattr(SentenceLooks.Looks, '_look_and_spread', recorded_interpret)
+    monkeypatch.setattr(SentenceAttends.Attends, '_look_and_spread', recorded_interpret)
     return paths
 
 
@@ -713,28 +713,28 @@ def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back
     other's."""
     from types import SimpleNamespace
     from test_item18_expect import read
-    import SentenceLooks
+    import SentenceAttends
     model = _lesson(tmp_path, monkeypatch)
     owner = model._concept_owner()
-    kept, keep = [], SentenceLooks.Looks.keep
+    kept, keep = [], SentenceAttends.Attends.keep
 
     starts = {}
-    resume = SentenceLooks.Looks._prefix_resume_round
+    resume = SentenceAttends.Attends._prefix_resume_round
 
     def record_start(path, budget):
         start = resume(path, budget)
         if start:
             head = path.prior._prefix_checkpoints[start][1]
-            inputs = SentenceLooks.LookInputs(*head, history=None)
+            inputs = SentenceAttends.LookInputs(*head, history=None)
             starts[path] = (inputs.observed, inputs.memory)
         return start
 
-    monkeypatch.setattr(SentenceLooks.Looks, '_prefix_resume_round', record_start)
+    monkeypatch.setattr(SentenceAttends.Attends, '_prefix_resume_round', record_start)
 
     def recorded_keep(paths, winners):
         kept.append(winners.clone())
         return keep(paths, winners)
-    monkeypatch.setattr(SentenceLooks.Looks, 'keep', staticmethod(recorded_keep))
+    monkeypatch.setattr(SentenceAttends.Attends, 'keep', staticmethod(recorded_keep))
     try:
         paths = _looks_recorded(monkeypatch, model)
         model.train()

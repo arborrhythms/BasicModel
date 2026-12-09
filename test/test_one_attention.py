@@ -142,7 +142,7 @@ def test_unknown_repeated_word_is_read_whole_once_at_each_place():
     by the look, one is taken, the done mark lowers it, and the next look
     takes the other."""
     from types import SimpleNamespace
-    from SentenceLooks import word_activity, lower
+    from SentenceAttends import word_activity, lower
     from Attention import occurrence_probabilities, select_occurrence
     bank=SimpleNamespace(token=torch.tensor([[0,0,0,1,1,1]]))
     # The bank's activity is one lane, [B, occurrences].

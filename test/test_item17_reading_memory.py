@@ -300,12 +300,12 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
 def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, monkeypatch, eager_reading):
     import Attention
     import ReadingMemory
-    import SentenceLooks
+    import SentenceAttends
     from test_item18_expect import read
     model = _grammar_free_text_model(tmp_path, monkeypatch)
     try:
         nominate(model, ('Felix', 'Felix Felix.'))
-        real_request = SentenceLooks.request_occurrences
+        real_request = SentenceAttends.request_occurrences
         draw = Attention.select_occurrence
         commit = ReadingMemory.commit
         selected, wanted = [], []
@@ -355,7 +355,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
             assert state.last_where.tolist() == [[1, 2]]
             return commit(stores, heads, target)
 
-        monkeypatch.setattr(SentenceLooks, 'request_occurrences', request_at_letter)
+        monkeypatch.setattr(SentenceAttends, 'request_occurrences', request_at_letter)
         monkeypatch.setattr(Attention, 'select_occurrence', choose)
         monkeypatch.setattr(ReadingMemory, 'commit', retained)
         read(model, 'Felix Felix.')

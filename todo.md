@@ -36,7 +36,7 @@ Scoped work split off `main` (`3fdd8670b1`, after Item 1.4 cleanup and `origin/i
 ### Assigned to Codex (this local Mac, CPU)
 
 - **X1 — `symbolize`/`interpret` `.reverse()` & `PartClosing`/`Consolidation` `has-a` Order (`branch: codex/operator-inverses`):**
-  - Wire `.reverse()` on `SymbolReference` ([Language.py](bin/Language.py)) and `NameReference` ([Language.py](bin/Language.py)) through `SymbolizeLayer` and `InterpretLayer` ([Interpret.py](bin/Interpret.py)) so `split_entry` ([SentenceLooks.py](bin/SentenceLooks.py)) splits both; add targeted tests in [test_item14_split_entry.py](test/test_item14_split_entry.py) and verify [test_item14_symbolize.py](test/test_item14_symbolize.py).
+  - Wire `.reverse()` on `SymbolReference` ([Language.py](bin/Language.py)) and `NameReference` ([Language.py](bin/Language.py)) through `SymbolizeLayer` and `InterpretLayer` ([Interpret.py](bin/Interpret.py)) so `split_entry` ([SentenceLooks.py](bin/SentenceAttends.py)) splits both; add targeted tests in [test_item14_split_entry.py](test/test_item14_split_entry.py) and verify [test_item14_symbolize.py](test/test_item14_symbolize.py).
   - Align `has-a` operand order (*bicycle has wheel*, [ModelLoop](doc/ModelLoop.md)) between [PartClosing.py](bin/PartClosing.py) and [Consolidation.py](bin/Consolidation.py) with a focused regression test.
 
 - **X2 — Item 1.3 Code-Review Defects ([2026-12-07-item1-3-code-review.md](doc/plans/2026-12-07-item1-3-code-review.md) Findings #2, #3, #5, #6, #7, #8; `branch: codex/item1-3-review-fixes`):**
@@ -1377,14 +1377,14 @@ Standing rules:
    that prompted it. Holding the request fixed makes that distinction testable.
    - [x] Opening conceptual priming uses present evidence on both lanes. Flipping either
      delayed lane at a learned edge leaves the spread identical, including the prepared graph.
-     The opening trace starts from this observation. See [opening tests](test/test_open_look.py).
+     The opening trace starts from this observation. See [opening tests](test/test_open_attend.py).
    - [x] A focussed `cognize()` pump reads held percepts and activity at the principal
      pass-through symbol seats. Its temporal edges use the entering state for the whole pump.
      The [two-pump test](test/test_item14_tree_operators.py) fixes the sensory buffer, varies
      the symbol activation and checks the delayed response and the unselected stream.
    - [x] **Complete the open look.** The sentence and numeric opening readers use
      current evidence for percept encoding, concept selection, composition and reconstruction.
-     With the input fixed, the [sentence test](test/test_open_look.py) and
+     With the input fixed, the [sentence test](test/test_open_attend.py) and
      [numeric test](test/test_item14_unit_delay.py) vary each delayed lane and check
      occurrence locations, concept seats, both evidence lanes and decoded percepts.
    - [ ] **Reconcile the state carried between rounds.** Audit the remaining concept-coordinate

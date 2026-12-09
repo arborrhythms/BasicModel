@@ -392,7 +392,7 @@ catalogue.
 
 ### The looks
 
-A sentence is read by one loop of looks (`SentenceLooks.Looks.run`). The
+A sentence is read by one loop of looks (`SentenceAttends.Attends.run`). The
 first look is the open run, in which the whole sentence is read at once; each
 later look is one call of `attend`. A look is content based: it asks for
 concepts, and what it returns is found by what the sentence's percepts are
@@ -461,7 +461,7 @@ for elements leaving stm, and enqueue is the one way in from sensory
 cortex"; and of `think` and `act`: "yes, and both use it. Drop will not use
 it."). `imagine` takes the root down the way back to the basic
 percepts and lights the attended buffer with it, leaving the root where it is
-(`Looks._imagine`). `next` puts the root at the end of the
+(`Attends._imagine`). `next` puts the root at the end of the
 vine (`STMChunks.next`), so that reading the root and taking `next`, again and
 again, goes through the vine in order and comes round, which is how a row does
 one thing after another. Each is taken by a round of the compose loop, an

@@ -317,7 +317,7 @@ def test_concept_placement_embed_opening_under_bfloat16_autocast():
 
 
 def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
-    import SentenceLooks
+    import SentenceAttends
     from Understanding import ConceptualField
     from PerceptField import PerceptField
 
@@ -336,10 +336,10 @@ def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
     concepts = torch.zeros(1, 2, dtype=torch.long)
     eligible = torch.ones_like(concepts, dtype=torch.bool)
     prior = torch.tensor([[-180., -181., -179., 20.]], requires_grad=True)
-    with patch('SentenceLooks.mapped_look', return_value=(field, own, None, reading)), \
-         patch('SentenceLooks.word_activity', return_value=events[0, :, :2, 0]), \
+    with patch('SentenceAttends.mapped_look', return_value=(field, own, None, reading)), \
+         patch('SentenceAttends.word_activity', return_value=events[0, :, :2, 0]), \
          patch('RequestRead.spatial_match', side_effect=lambda b, d, readings=None: prior[:, :readings]):
-        narrowed, extent, scores, _, _, percept_out, _ = SentenceLooks.narrow(
+        narrowed, extent, scores, _, _, percept_out, _ = SentenceAttends.narrow(
             model, bank, request, own, concepts, eligible, eligible)
     assert extent.tolist() == [[True, True]]
     torch.testing.assert_close(scores, events[0, :, :2, 0] + prior[:, :2])
@@ -738,7 +738,7 @@ def test_workstream2_language_space_compiled_regions_wiring():
 
 def test_stm_buffer_stack_view_and_round_key_parity():
     from Memory import STMChunks
-    import SentenceLooks
+    import SentenceAttends
 
     B, cap, D = 3, 4, 6
     dev = "cpu"
@@ -766,7 +766,7 @@ def test_stm_buffer_stack_view_and_round_key_parity():
     chooser = SimpleNamespace(d_model=8, _menu_rows=torch.zeros(1, dtype=torch.long))
     chooser.tree_read = MethodType(OperationSelectionLayer.tree_read, chooser)
     chooser._read_tree = MethodType(OperationSelectionLayer._read_tree, chooser)
-    rk = SentenceLooks.round_key(chooser, state, buf)
+    rk = SentenceAttends.round_key(chooser, state, buf)
     end = STMChunks.at(state)
     ref_newest = torch.where((end >= 0)[:, None], STMChunks.gather(buf, end.clamp_min(0)), 0.)
     held = STMChunks.held(state)
@@ -1169,7 +1169,7 @@ def test_perceptual_space_owns_sentence_bank_and_lookup_rows():
 
 
 def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_path, monkeypatch):
-    import SentenceLooks
+    import SentenceAttends
     import WalkTrials
     import WholePaths
     import util
@@ -1185,7 +1185,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
     model.inputSpace.data.has_supervised_outputs = False
 
     open_mapped_calls = []
-    orig_mapped_look = SentenceLooks.mapped_look
+    orig_mapped_look = SentenceAttends.mapped_look
 
     def tracked_mapped_look(*args, **kwargs):
         if kwargs.get('open', False):
@@ -1213,7 +1213,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
             trial_state_inits_in_finish.append(True)
         return orig_trial_init(self, *args, **kwargs)
 
-    monkeypatch.setattr(SentenceLooks, 'mapped_look', tracked_mapped_look)
+    monkeypatch.setattr(SentenceAttends, 'mapped_look', tracked_mapped_look)
     monkeypatch.setattr(WholePaths, 'finish', tracked_finish)
     monkeypatch.setattr(WalkTrials.ThoughtTrialState, '__init__', tracked_trial_init)
     try:
@@ -1589,7 +1589,7 @@ def test_step5_unified_percept_bank_holds_text_and_scene(tmp_path, monkeypatch):
         assert bank.values is not None and (bank.values[:, :O_text] == 0).all()
         assert (bank.values[:, O_text:] > 0).any()
         from RequestRead import place_axes
-        from SentenceLooks import look_place
+        from SentenceAttends import look_place
         basic = model._concept_owner().basic_percepts
         focus = torch.tensor([O_text], device=bank.span.device)
         at_pixel = torch.zeros_like(bank.activity)

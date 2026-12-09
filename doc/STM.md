@@ -191,11 +191,11 @@ inverses within the tree; see the work on applying and currying in 1.3".
 do inversion by relying only on reverse() within the network", and "the
 currying work entails apply() and process(), where process is just calling
 .forward() on the graph. so we need to call .reverse() on the graph."
-`split_entry(language, stm, gate, choice)` (`bin/SentenceLooks.py:2180`) is the
+`split_entry(language, stm, gate, choice)` (`bin/SentenceAttends.py:2180`) is the
 call a round operator makes. `choice` `[B]` indexes the generate faces, binary
 first and then unary; each generate face is the same module that the compose
 face runs in the rounds. The root's value goes through that module's own
-`.reverse()` (`reversed_parts`, `bin/SentenceLooks.py:2217`), on the content
+`.reverse()` (`reversed_parts`, `bin/SentenceAttends.py:2217`), on the content
 its forward composes (`content_operand`). There is no bank, no search and no
 call into `bin/Generative.py`. A module with no `.reverse()`, or whose
 `.reverse()` raises without a bank (`GrammarLayer.raise_no_inverse`,
@@ -246,15 +246,15 @@ weights of its own.
 
 **A leaf that holds a value alone is said as a known word.** Alec, 2026-12-08:
 "Raw values are allowed at intermediate notes, but not at leaf nodes, because
-we share the langauge corpus." `act` (`Looks._act`,
-`bin/SentenceLooks.py:754`) speaks the nodes `STMChunks.spoken`
+we share the langauge corpus." `act` (`Attends._act`,
+`bin/SentenceAttends.py:754`) speaks the nodes `STMChunks.spoken`
 (`bin/Memory.py:406`) gives under the acted root, in preorder, so the surface
 order is the tree's order. These are each node that holds percepts and each
 leaf that holds a value alone. `STMChunks.act` (:428) gives their percept
 columns and `STMChunks.unspoken` (:444) the values of the leaves that kept no
 percepts, in the same columns. A leaf that kept its percepts is generated from
-them (`Looks._generate`). A leaf that holds a value alone is said in its own
-column (`Looks._say`, `bin/SentenceLooks.py:776`) as follows:
+them (`Attends._generate`). A leaf that holds a value alone is said in its own
+column (`Attends._say`, `bin/SentenceAttends.py:776`) as follows:
 - The leaf's value is read as the nearest word that has a surface, by the
   walk's lexical retrieval (`Generative.lexical_candidates`,
   `bin/Generative.py:347`).

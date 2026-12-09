@@ -86,7 +86,7 @@ def look_lane_counts(sink):
     are columns of the table the basic percepts are read from, not a read of
     their own: ``whole_both`` is ``None``."""
     from unittest.mock import patch
-    import FamiliarTier, SentenceLooks
+    import FamiliarTier, SentenceAttends
     from BasicPercepts import BasicPercepts
 
     def measured(original, kind):
@@ -121,7 +121,7 @@ def look_lane_counts(sink):
         return measure
 
     with patch.object(FamiliarTier, 'open_sentence', measured(FamiliarTier.open_sentence, 'opening')), \
-         patch.object(SentenceLooks, 'read_look', measured(SentenceLooks.read_look, 'selected')):
+         patch.object(SentenceAttends, 'read_look', measured(SentenceAttends.read_look, 'selected')):
         yield
 
 
@@ -364,8 +364,8 @@ def main():
             f.write(json.dumps(record)+'\n')
 
     from unittest.mock import patch
-    from SentenceLooks import Looks
-    run_looks = Looks.run
+    from SentenceAttends import Attends
+    run_looks = Attends.run
     def measured_looks(path, *a, **kw):
         reading = run_looks(path, *a, **kw)
         spans = path.walk.state.spans
@@ -383,7 +383,7 @@ def main():
                             where=[lo,hi], outcome=outcome, pair=field['surprise'][b,j].tolist()))+'\n')
         return reading
 
-    with patch.object(Looks, 'run', measured_looks), native_provenance(sink), word_deposits(deposit_sink), look_lane_counts(look_sink):
+    with patch.object(Attends, 'run', measured_looks), native_provenance(sink), word_deposits(deposit_sink), look_lane_counts(look_sink):
         measure('doc/benchmarks/2026-11-11-whole-paths/configurations/explore-1.xml',
                 'data/corpus-lessons.json',args.output/'native-lesson',eager=True,after_training=assess)
     print('completed',count,flush=True)

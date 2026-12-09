@@ -349,7 +349,7 @@ def test_extension_attachment_keeps_reference_plans_on_the_scored_clause(tmp_pat
 def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, monkeypatch, eager_reading):
     import SentenceField
     import WholePaths
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from test_item17_echo import echo
     from test_item17_places import model_for, nominate
 
@@ -359,7 +359,7 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': ['Felix'], 'validation': []})
-        reconstruct, look, objectives = SentenceField.reconstruction, Looks.run, WholePaths.objectives
+        reconstruct, look, objectives = SentenceField.reconstruction, Attends.run, WholePaths.objectives
         opened, events, returned = [], [], []
 
         def inverted(owner, field, **kwargs):
@@ -387,7 +387,7 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
             return costs, weights
 
         monkeypatch.setattr(SentenceField, 'reconstruction', inverted)
-        monkeypatch.setattr(Looks, 'run', observed)
+        monkeypatch.setattr(Attends, 'run', observed)
         monkeypatch.setattr(WholePaths, 'objectives', measured)
         echo(model, 0, 'This is Felix.', train=True, optimizer=model.getOptimizer())
         assert events.count('inverse') == 1 and 'look' in events

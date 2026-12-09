@@ -13,7 +13,7 @@ the look nor the arrival. The merge with `push` as an action of the round (`34cc
 dropped it. `attentionBudget` went from 32 to 64 in the same step (`data/model.xml:131`),
 since a word now takes two rounds, `attend` and `push`.
 
-Done in this branch (`bin/SentenceLooks.py`, `_run_compose_loop`):
+Done in this branch (`bin/SentenceAttends.py`, `_run_compose_loop`):
 
 - The eager loop reads the device once a round: whether any row looks, pushes, takes a rule
   at a word or at the close, or takes a tree operator, in one `tolist()`. It read it twice.

@@ -110,13 +110,13 @@ def live_slots(spans):
 
 def in_order(orders, spans):
     """For each row, whether its interpreted arrivals (``orders``, as
-    ``Looks.source_orders()`` gives them) are the row's live source slots,
+    ``Attends.source_orders()`` gives them) are the row's live source slots,
     each once, in their order."""
     return [list(order) == slots for order, slots in zip(orders, live_slots(spans), strict=True)]
 
 
 def looks_in_order(looks):
-    """For each row present in one path's looks (a ``Looks``), whether it
+    """For each row present in one path's looks (a ``Attends``), whether it
     read its sentence's words in order (``in_order``). A delimiter is read
     and not interpreted: it is no word's slot."""
     walk = looks.walk

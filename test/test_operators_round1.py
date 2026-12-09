@@ -37,7 +37,7 @@ def test_attend_gives_a_request_over_concepts_on_two_lanes():
     half, each ``WHERE_WIRES`` wide (item 1.5, commit 4d74726ce8, gave the
     spatial request its extent, ``RequestRead.where_end``)."""
     from RequestRead import RequestRead
-    from SentenceLooks import attend
+    from SentenceAttends import attend
     rows, streams = 3, 2
     read = RequestRead(rows, 4)
     model = SimpleNamespace(request_read=read)

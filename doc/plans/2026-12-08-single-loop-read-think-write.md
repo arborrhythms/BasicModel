@@ -29,7 +29,7 @@ The counts in the todo entry (51 `.forward`, 23 `.thought`, 41 `.reverse`) are r
 The starting flags come from `SymbolSpace.language.rulesAvailable`, which is `* -done` in `data/model.xml:640`. `make_available` (:12539-12545) raises a flag later, and the age chart does this (`bin/Assessment.py:648-655`, `data/lessons/age-chart.json`). Because the flag is shared, opening `part` at age 2.5 (age-chart.json:12) opens all three of its faces.
 
 **Operator tuples** (`bin/Language.py:12133-12153`):
-- `LOOK_OPERATORS = ('attend','done')`
+- `ATTEND_OPERATORS = ('attend','done')`
 - `FIELD_OPERATORS` (`think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`)
 - `TREE_OPERATORS = ('next','act','dequeue','imagine',*FIELD)`
 - `ENQUEUE_OPERATOR = 'enqueue'`
@@ -49,12 +49,12 @@ It then calls `configure_menu` (:6953-6978) with these column groups: look colum
 
 It masks illegal actions, falls back to `done` when nothing is legal (:7418-7422), and draws through `select_logits` (:7427). Decoding (:7431-7441) treats any action between `looks` and `pushes` as a rule, with `rule < r_reduce` binary and the rest unary.
 
-The six features of `loop_context` are built in `bin/SentenceLooks.py:1589-1596`: words left, unit pending, room, normalised depth, depth ≥ 2, rooted. Legality is computed in `_choose_round` (:1529-1622):
+The six features of `loop_context` are built in `bin/SentenceAttends.py:1589-1596`: words left, unit pending, room, normalised depth, depth ≥ 2, rooted. Legality is computed in `_choose_round` (:1529-1622):
 - `push_open` (:1567);
 - `tree_open`: every tree operator needs a root, and `conceptualize` needs percepts (:1572-1577);
 - rules: with learned legality, from `_static_rule_availability` plus `rule_exec` (needs a pair, or one entry) (:1579-1612); otherwise from `_offered_rules` (:1613-1615).
 
-**The round body.** `_body_step` (`bin/SentenceLooks.py:964-1149`) runs, in order:
+**The round body.** `_body_step` (`bin/SentenceAttends.py:964-1149`) runs, in order:
 1. `enqueue`.
 2. The look.
 3. The tree operators (:1037-1080): `act` reads the root (`STMChunks.act`), `_generate` paints it (:1049-1057); `imagine` (:1058-1067); the field operators (:1068-1073); `dequeue` of the root for `act`, `think` or `dequeue` (:1077); `next` (:1079).
@@ -70,7 +70,7 @@ When the loop is captured, tree operators that are not in `enabled_tree` are ski
 3. Give it an action decode in `choose_look`. Today a rule index is split only into binary and unary by `r_reduce`, so a reverse rule needs its own block, or a new `rule_kind`.
 4. Give it an executor in `_body_step`.
 5. Give it `_operator_needs` and `_operator_writes` entries (:12267-12322). The generate names already carry `NEED_TREE` and `GENERATE_WRITES` (:12282-12283, :12318-12319).
-6. Record it in the round history (`STMLookHistory`, `SentenceLooks.py:1024`).
+6. Record it in the round history (`STMAttendHistory`, `SentenceAttends.py:1024`).
 7. Change optimizer ownership. Today the walk's rows belong to the `output`/`generate_policy` groups (`bin/Models.py:2638-2663`), and that code raises an error unless `compose_policy <= reconstruction` and `generate <= output` (:2657-2658).
 
 ## 2. `.thought` rules: where they run and what they touch
@@ -143,7 +143,7 @@ Walk-only legality:
 
 **Terminal.** STOP is the last menu column (`Generative.py:775`). It is gated by `runs('act')` when the grammar declares `<generate><operator>act` (:777-784; `complete.grammar:257`) and by `Models.py:13992-13993`. A binary split writes `left` in the parent's place and `right` above it; `right` becomes the new top (:14124-14128). STOP writes into `emitted` from the end of the slab (:14136-14139), so the words come out in order.
 
-**Text.** `OutputOccurrences.generated` (`bin/OutputOccurrences.py:104`) snaps each emitted vector to a bank row, and `realize` runs `model.reverse`. The walk never writes the motor field. `MotorField` is built only in `SentenceLooks.py` (`_held_field`, :1826-1829) and by `MotorField.silent`.
+**Text.** `OutputOccurrences.generated` (`bin/OutputOccurrences.py:104`) snaps each emitted vector to a bank row, and `realize` runs `model.reverse`. The walk never writes the motor field. `MotorField` is built only in `SentenceAttends.py` (`_held_field`, :1826-1829) and by `MotorField.silent`.
 
 **Charge.** `answer_pyramid_cost` (`bin/FieldReverse.py:410`) is used only in `_output_target_cost` (`Models.py:10558-10561`), for a text answer that did not come from the single output. Its callers are `score_answer`, the `output` loss at `Models.py:15614`, and `WholePaths.answer_cost`. The single output, which the motor field takes, is charged by `SentenceField.answer_charge` (`Models.py:10552-10557`).
 
@@ -159,11 +159,11 @@ Walk-only legality:
 4. Clear the old root, or hang it under the new nodes (`clear`, :550-578).
 5. Add 1 to `DEPTH`.
 
-The rows that need room: `DEPTH < cap` (`room`, :171-174). Every field has a fixed shape and every step is a `where` or a scatter, so `torch.while_loop` capture still holds (`SentenceLooks.py:1155`).
+The rows that need room: `DEPTH < cap` (`room`, :171-174). Every field has a fixed shape and every step is a `where` or a scatter, so `torch.while_loop` capture still holds (`SentenceAttends.py:1155`).
 
 **The tree is not reduced** (`Memory.py:73-75`): a node made by a forward rule keeps its two children. So a reverse rule taken on such a node has a second possible answer: expose the stored children, with no search at all. See question Q3.
 
-**Finding: `act` cannot say a split part.** The round's `act` speaks the root's **percepts**. `STMChunks.act` reads `held_percepts`, which are the first-Pi rows that `enqueue` kept (`Memory.py:338-345`, :671-695). `_way_back` reads those rows up to concepts and then takes the concepts down again (`SentenceLooks.py:736-755`). A part made by a reverse rule holds a value but no percepts, so `act` on it paints nothing. Stage 3 makes `act` speak an entry from its value. See question Q4.
+**Finding: `act` cannot say a split part.** The round's `act` speaks the root's **percepts**. `STMChunks.act` reads `held_percepts`, which are the first-Pi rows that `enqueue` kept (`Memory.py:338-345`, :671-695). `_way_back` reads those rows up to concepts and then takes the concepts down again (`SentenceAttends.py:736-755`). A part made by a reverse rule holds a value but no percepts, so `act` on it paints nothing. Stage 3 makes `act` speak an entry from its value. See question Q4.
 
 ## 4. Phase gates in `bin/`
 
@@ -177,15 +177,15 @@ The rows that need room: `DEPTH < cap` (`room`, :171-174). Every field has a fix
 | `ThoughtClosing.close` after `WholePaths.finish`/`think_kept` | `WholePaths.py:381`, :559 | thought runs once, after the rounds |
 | `answers_once` | `Language.py:12587-12608`; used at `Models.py:9416`, :10395, :10495 | picks the single output or the walk; false under compile |
 | `_answer_operators` | `Language.py:12230-12234` | generate rules and thoughts count as "several outputs" |
-| `motor_output_enabled` | `Language.py:12581-12585`; `SentenceLooks.py:1211`, :1826; `Models.py:8836`, :10494, :10499 | motor field only where `act` is open; **false under compile** |
+| `motor_output_enabled` | `Language.py:12581-12585`; `SentenceAttends.py:1211`, :1826; `Models.py:8836`, :10494, :10499 | motor field only where `act` is open; **false under compile** |
 | `emitting_rows` | `Models.py:10365-10382`, :10439-10440 | a thought-level `act` narrows the walk; overrides a silent motor field |
 | `generate_operators` / `runs('act')` | `Generative.py:780`; `Models.py:13992`; read at `Language.py:1266-1272` | the walk's terminal |
 | walk-only legality | `Models.py:14037-14040` | depth and unary-run caps |
 | `rule_available` / `tree_available`, `rulesAvailable`, age-chart `opens` | `Language.py:12215-12223`, :12539; `model.xml:640`; `Assessment.py:648-655` | curriculum flags, one per name, so all faces open together |
 | `_pre/_post_delimiter_rules` | `Language.py:12197-12198`, :12466-12474 | old checkpoints' positional order only; not a runtime gate |
-| no words left → `done_open`, closing rounds capped by `syntacticOrder` | `SentenceLooks.py:1599-1604`, :849-851 | caps the rounds after the last word |
+| no words left → `done_open`, closing rounds capped by `syntacticOrder` | `SentenceAttends.py:1599-1604`, :849-851 | caps the rounds after the last word |
 | the tree is cleared at sentence end | `Models.py:22951-22952`, :24334; `Memory.py:708-710`, :2974 | nothing in STM survives `done` |
-| captured loop skips tree operators that are not enabled | `SentenceLooks.py:1049`, :1069, :1076 | compile specialisation |
+| captured loop skips tree operators that are not enabled | `SentenceAttends.py:1049`, :1069, :1076 | compile specialisation |
 | `outputInLoop` | `Models.py:2498-2499`; 14 files in `data/` | set and never read in `bin/`; a dead setting |
 
 ## 5. What depends on the things to be removed
@@ -238,7 +238,7 @@ Plans and `doc/DevelopmentHistory.md` are history and are left as they are.
 
 These steps touch the memory stack and should be sequenced or coordinated with the refactor:
 - **Stage 2** (`STMChunks.split`) and **stage 3** (`STMChunks.act`/`held_percepts`) change `STMChunks` in `bin/Memory.py`.
-- **Stage 4** records a new action kind in `STMLookHistory` (`Memory.py:986`; written at `SentenceLooks.py:1024`). This is a `Memory.py` class outside STMChunks/MTM/LTM.
+- **Stage 4** records a new action kind in `STMAttendHistory` (`Memory.py:986`; written at `SentenceAttends.py:1024`). This is a `Memory.py` class outside STMChunks/MTM/LTM.
 - **Stage 4** reads `ShortTermMemory` capacity for the bank and room (`Models.py:13448`; `Memory.py:2613`). It reads only; it does not change it.
 - **Stage 7** (thought rules on STM entries):
   - the executors read LTM (`ltm.query`, `bind_reference`, `ThoughtFaces.py:21-27`) and MTM occurrences (`ThoughtClosing.py:160-162`);
@@ -277,7 +277,7 @@ New tests in `test/test_stm_split.py`:
 - `test_split_then_dequeue_leaves_the_second_part_as_root`
 - `test_split_compiles_in_the_captured_loop`: run under `torch.compile(fullgraph=True)` on random shapes.
 
-**Stage 3: `act` speaks an entry's value.** When the root holds no percepts, `act` takes its value (or `ROWS`/`ACTIVATIONS`, per Q4) down the way back. This touches `SentenceLooks._generate`/`_way_back` (:715-755) and `STMChunks.act` (:338-345).
+**Stage 3: `act` speaks an entry's value.** When the root holds no percepts, `act` takes its value (or `ROWS`/`ACTIVATIONS`, per Q4) down the way back. This touches `SentenceAttends._generate`/`_way_back` (:715-755) and `STMChunks.act` (:338-345).
 
 New tests:
 - `test_act_on_an_entry_with_no_percepts_paints_the_motor_field`
@@ -297,7 +297,7 @@ Execution in `_body_step`:
 
 Other changes:
 - Move the reverse rows from the `output`/`generate_policy` groups to `compose_policy` (`Models.py:2638-2663`).
-- Record the action in `STMLookHistory`.
+- Record the action in `STMAttendHistory`.
 
 New tests:
 - `test_every_reverse_rule_is_on_the_round_menu`: each live `.reverse` name has a legal column on a rooted row, with learned legality.

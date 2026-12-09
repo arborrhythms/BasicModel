@@ -2364,8 +2364,8 @@ or out (just as the thought operators for that). That can be future work."
 
 What exists. A look is one `attend`: a request over concepts carried down
 onto the sentence's field of percepts and read up again
-(`SentenceLooks.look`). A word that was interpreted is lowered in the bank's
-own activity over its extent (`SentenceLooks.lower`); nothing else records
+(`SentenceAttends.look`). A word that was interpreted is lowered in the bank's
+own activity over its extent (`SentenceAttends.lower`); nothing else records
 that a place was examined. The two lanes over word concepts and their objects
 are read (`ModelAttention.native_word_poles`), not over symbols, and they are
 not fed to the chooser as a reason to narrow or to widen.

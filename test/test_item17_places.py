@@ -138,14 +138,14 @@ def nominate(model, texts):
 
 
 def observe_runs(monkeypatch):
-    """The paths' looks (each a ``Looks``), as each reading runs them."""
-    from SentenceLooks import Looks
-    run, seen = Looks.run, []
+    """The paths' looks (each a ``Attends``), as each reading runs them."""
+    from SentenceAttends import Attends
+    run, seen = Attends.run, []
     def observed(self, **kwargs):
         result = run(self, **kwargs)
         seen.append(self)
         return result
-    monkeypatch.setattr(Looks, 'run', observed)
+    monkeypatch.setattr(Attends, 'run', observed)
     return seen
 
 
@@ -260,7 +260,7 @@ def test_a_place_concept_asked_lights_its_own_readings_band(tmp_path, monkeypatc
 
 def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
     """Measure the request and its gradient over place concepts after one training presentation."""
-    import SentenceLooks
+    import SentenceAttends
     from test_item18_expect import read
     model = model_for(tmp_path, monkeypatch)
     # The looks are chosen among the legal operators: with learned legality
@@ -272,7 +272,7 @@ def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
         asked = []
         read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=.01))
         model.End()
-        original = SentenceLooks.attend
+        original = SentenceAttends.attend
         def requested(model, units, *, open=False):
             request = original(model, units, open=open)
             if open:
@@ -281,7 +281,7 @@ def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
                 request.retain_grad()
             asked.append(request)
             return request
-        monkeypatch.setattr(SentenceLooks, 'attend', requested)
+        monkeypatch.setattr(SentenceAttends, 'attend', requested)
         read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=0.))
         model.End()
         rows = torch.tensor(sorted(concept.values()))
@@ -326,11 +326,11 @@ def teach(model, forms):
 def looked_at(model, monkeypatch, text):
     """At each look of a reading of ``text``: the request on the place
     concepts (its for lane, greatest and least)."""
-    import SentenceLooks
+    import SentenceAttends
     from test_item18_expect import read
     _, concept = places_of(model)
     rows = torch.tensor(sorted(concept.values()))
-    asked, original_request = [], SentenceLooks.attend
+    asked, original_request = [], SentenceAttends.attend
     def requested(model, units, *, open=False):
         request = original_request(model, units, open=open)
         if open:
@@ -339,11 +339,11 @@ def looked_at(model, monkeypatch, text):
                                   round(float(request[rows, 0, 0].min()), 4)],
                           each=[round(float(v), 4) for v in request[rows, 0, 0].tolist()]))
         return request
-    monkeypatch.setattr(SentenceLooks, 'attend', requested)
+    monkeypatch.setattr(SentenceAttends, 'attend', requested)
     with torch.no_grad():
         read(model, text)
     model.End()
-    monkeypatch.setattr(SentenceLooks, 'attend', original_request)
+    monkeypatch.setattr(SentenceAttends, 'attend', original_request)
     return asked
 
 

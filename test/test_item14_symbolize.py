@@ -23,7 +23,7 @@ def _concept(language, name):
 
 
 def _read(tmp_path, monkeypatch, operators):
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import take_named_rules
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
@@ -34,12 +34,12 @@ def _read(tmp_path, monkeypatch, operators):
     from test_item17_places import nominate
     nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
     take_named_rules(model, monkeypatch, [name for name in ('symbolize', 'interpret') if name in operators.split()])
-    trees, end = [], Looks.end
+    trees, end = [], Attends.end
 
     def ended(self):
         trees.append(self._stack())
         return end(self)
-    monkeypatch.setattr(Looks, 'end', ended)
+    monkeypatch.setattr(Attends, 'end', ended)
     with torch.no_grad():
         read(model, 'alpha gamma beta')
     return model, trees[-1]

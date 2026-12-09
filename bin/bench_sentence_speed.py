@@ -200,7 +200,7 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
             ("WholePaths.py", "finish"),
         ),
         "the_read": (
-            ("SentenceLooks.py", "run"),
+            ("SentenceAttends.py", "run"),
             ("Models.py", "_run_sentence_word_bricks"),
             ("FamiliarTier.py", "open_bank"),
             ("Spaces.py", "cs_lookup"),

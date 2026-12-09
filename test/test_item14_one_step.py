@@ -1,5 +1,5 @@
 """Item 1.4: the loop of looks is one loop of rounds (plan §3.1).
-``Looks.run`` is ``begin``, then the rounds of ``_run_compose_loop`` until
+``Attends.run`` is ``begin``, then the rounds of ``_run_compose_loop`` until
 ``done`` is taken in every row, then ``end``."""
 import pytest
 import torch
@@ -10,16 +10,16 @@ def actions_of(path):
 
 
 def rounds(monkeypatch):
-    """Each path's ``Looks`` after it ran, in the order paths ran."""
-    from SentenceLooks import Looks
-    paths, run = [], Looks.run
+    """Each path's ``Attends`` after it ran, in the order paths ran."""
+    from SentenceAttends import Attends
+    paths, run = [], Attends.run
 
     def recorded(self, stack=None):
         result = run(self, stack)
         paths.append(self)
         return result
 
-    monkeypatch.setattr(Looks, 'run', recorded)
+    monkeypatch.setattr(Attends, 'run', recorded)
     return paths
 
 

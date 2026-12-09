@@ -5,7 +5,7 @@ this file (`git apply`). It does not stand yet; what it does and what is left:
 
 ## What it does
 
-- `Looks.run` (`bin/SentenceLooks.py`) takes `_run_compose_loop` whenever the packed grammar
+- `Looks.run` (`bin/SentenceAttends.py`) takes `_run_compose_loop` whenever the packed grammar
   is given (`compose_state`), eager or compiled; without it, the budget's rounds of
   `_advance_round`. `Looks.step` is removed.
 - In `_run_compose_loop` the compiled path keeps `torch.while_loop`; eager runs the same
@@ -25,7 +25,7 @@ this file (`git apply`). It does not stand yet; what it does and what is left:
 
 Passed: test_item14_one_step, test_item14_single_output, test_loop_of_looks (1-2-3 after
 the move; test_10 moved, not rerun), test_item135_sentence_loop, test_item14_not_trying,
-test_item17_looks, test_one_attention, test_open_look, test_item14_full_matrices,
+test_item17_looks, test_one_attention, test_open_attend, test_item14_full_matrices,
 test_item135_look_history, test_item17_request_read, test_item17_places.
 
 Not standing:

@@ -8406,7 +8406,7 @@ class BasicModel(BaseModel):
         import LookForecast
         import STMParse
         import SentenceField
-        import SentenceLooks
+        import SentenceAttends
         import SymbolField
         first_region = True
         def _compile_region(fn):
@@ -8421,8 +8421,8 @@ class BasicModel(BaseModel):
                 _tbl.pi.to(device_type)
             _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
         self._compiled_sentence_regions = {
-            'narrow': _compile_region(SentenceLooks.narrow),
-            'look_and_spread': _compile_region(SentenceLooks.Looks._look_and_spread_core),
+            'narrow': _compile_region(SentenceAttends.narrow),
+            'look_and_spread': _compile_region(SentenceAttends.Attends._look_and_spread_core),
             'look_forecast_observe': _compile_region(LookForecast._look_observe_core),
             'occurrence_credit_observe': _compile_region(LookForecast._occurrence_observe_core),
             'field_reverse': _compile_region(FieldReverse._reverse_core),
@@ -10619,7 +10619,7 @@ class BasicModel(BaseModel):
 
     def _reads_done_field(self):
         """Whether an answer reads the field at ``done``
-        (:meth:`SentenceLooks.Looks.field_at_done`): where answers are
+        (:meth:`SentenceAttends.Attends.field_at_done`): where answers are
         supervised and the answer is one output or carries its values."""
         return bool(self.languageSpace.motor_output_enabled()) or (
             self.inputSpace.data.has_supervised_outputs and (self.answers_intensity or self.languageSpace.answers_once()))
@@ -10635,7 +10635,7 @@ class BasicModel(BaseModel):
         """The conceptual field each stream kept when ``done`` was taken in
         sentence ``sentence``: the field at done of the path kept for that
         stream (``_sentence_done_fields``, one for each stream;
-        :meth:`SentenceLooks.Looks.field_at_done`), its row taken from that
+        :meth:`SentenceAttends.Attends.field_at_done`), its row taken from that
         path's field (:func:`SentenceField.select_fields`); the opening's
         field where the sentence had no looks."""
         sid = int(sentence)
@@ -22064,7 +22064,7 @@ class BasicModel(BaseModel):
             if self._sentence_reconstruction:
                 # The open look's descent is the sentence's reconstruction.
                 from SentenceField import charge
-                from SentenceLooks import open_look
+                from SentenceAttends import open_look
                 opened = self._sentence_open_fields[sid]
                 self._sentence_order_zero_reverse = open_look(self, sid)
                 self._opening_errors = Error(row_mask=present)
@@ -22109,7 +22109,7 @@ class BasicModel(BaseModel):
                 # A row's image is put back from the field and charged beside it.
                 from ImagePercepts import charge as charge_image
                 charge_image(self, self._opening_errors, sid, opened, present)
-            from SentenceLooks import Looks
+            from SentenceAttends import Attends
             self.languageSpace._compose_primed_bank = self._sentence_primed_bank
             pool = self._concept_owner().mtm
             packed_free, free_count = pool.pack_free_transient_ids(device=stm[0].device)
@@ -22594,7 +22594,7 @@ class BasicModel(BaseModel):
                         # this path's STM go at its opening.
                         nonlocal path
                         path = STMChunks.forget_percepts(path[0], rows), path[1], path[2]
-                    looks = Looks(self,reading_walk,sid,present,
+                    looks = Attends(self,reading_walk,sid,present,
                         prior=None if exploit is None else look_trials[0],
                         draw=None if exploit is None else draw,forget=forget)
                     # Each path reads its own parse: the STM its trial restored
@@ -22805,7 +22805,7 @@ class BasicModel(BaseModel):
                     active_winners = torch.where(present, selected, -1).tolist()
                     winner_indices = [max(0, index) for index in active_winners]
                 # The unit delay keeps the winning path's looks (plan §9.5).
-                Looks.keep(look_trials, selected)
+                Attends.keep(look_trials, selected)
                 if speculative:
                     NativeReading.select(self, native_paths, selected)
                     from SentenceCompose import select_paths
@@ -22934,7 +22934,7 @@ class BasicModel(BaseModel):
                 self._sentence_look_fields = dict(getattr(self,'_sentence_look_fields',{}))
                 self._sentence_look_fields[sid] = (tuple(look.fields for look in look_trials)
                     if winner_indices is None else tuple(look_trials[index].fields for index in winner_indices))
-                # Each stream's kept path's field at done (Looks.field_at_done).
+                # Each stream's kept path's field at done (Attends.field_at_done).
                 self._sentence_done_fields = dict(getattr(self,'_sentence_done_fields',{}))
                 self._sentence_done_fields[sid] = (() if not self._reads_done_field() else
                     tuple(look.field_at_done() for look in look_trials)

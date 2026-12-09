@@ -110,7 +110,7 @@ def test_request_read_given_opened_cache_parity_and_invalidation():
 
 
 def test_occurrence_credit_forecast_checkpoint_grad_parity():
-    from test_open_look import _cs, _mint_row, wire_percepts
+    from test_open_attend import _cs, _mint_row, wire_percepts
     from LookForecast import OccurrenceCredit
     import torch.utils.checkpoint as cp
 
@@ -221,21 +221,21 @@ def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
 
 
 def test_record_look_requests_training_vs_eval():
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
 
     class DummyModel:
         def __init__(self, training, sentence_training):
             self.training = training
             self._sentence_training = sentence_training
 
-    assert Looks(DummyModel(True, True), None, 0, torch.tensor([True]))._record_look_requests() is False
-    assert Looks(DummyModel(True, False), None, 0, torch.tensor([True]))._record_look_requests() is True
-    assert Looks(DummyModel(False, True), None, 0, torch.tensor([True]))._record_look_requests() is True
-    assert Looks(DummyModel(False, False), None, 0, torch.tensor([True]))._record_look_requests() is True
+    assert Attends(DummyModel(True, True), None, 0, torch.tensor([True]))._record_look_requests() is False
+    assert Attends(DummyModel(True, False), None, 0, torch.tensor([True]))._record_look_requests() is True
+    assert Attends(DummyModel(False, True), None, 0, torch.tensor([True]))._record_look_requests() is True
+    assert Attends(DummyModel(False, False), None, 0, torch.tensor([True]))._record_look_requests() is True
 
 
 def test_round_options_eager_meta_exact_parity():
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
 
     T, B = 6, 3
     actions = torch.randint(0, 5, (T, B))
@@ -246,7 +246,7 @@ def test_round_options_eager_meta_exact_parity():
         attention_round=torch.tensor([2, -1, 4]),
         close_round=torch.tensor([3, 1, -1]),
     )
-    looks = Looks(SimpleNamespace(), None, 0, torch.tensor([True, True, True]), prior=prior, draw=draw)
+    looks = Attends(SimpleNamespace(), None, 0, torch.tensor([True, True, True]), prior=prior, draw=draw)
 
     prior_turn_m1 = prior_cr.turn - 1
     at_att = draw["attention_round"]
@@ -318,7 +318,7 @@ def test_parts_of_speech_argument_scores_vectorized_parity_and_invalidation(tmp_
 
 
 def test_concept_spread_structure_cache_and_grad_preservation():
-    from test_open_look import _cs, _mint_row, wire_percepts
+    from test_open_attend import _cs, _mint_row, wire_percepts
     import ConceptSpread
 
     owner = _cs(nS=64, order=2)

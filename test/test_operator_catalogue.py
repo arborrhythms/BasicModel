@@ -303,7 +303,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
                             "inferBackward intuit implies act measure boundary externalIdentity "
                             "isomorphicIdentity referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
-    controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
+    controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.ATTEND_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
     assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
     listed = [op.text for op in grammar.findall('.//compose/operator')]

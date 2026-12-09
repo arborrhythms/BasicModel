@@ -12,7 +12,7 @@ def detached(value):
     if isinstance(value, ConceptualField):
         return value.detached()
     if hasattr(value, 'mapped'):
-        # A view over a path's looks (:class:`SentenceLooks.LookFields`).
+        # A view over a path's looks (:class:`SentenceAttends.LookFields`).
         return value.mapped(detached)
     if isinstance(value, dict):
         return {key: detached(item) for key, item in value.items()}

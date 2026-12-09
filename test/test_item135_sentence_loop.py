@@ -4,7 +4,7 @@ import torch
 
 def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, taught_models):
     import util
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson, read
 
@@ -18,7 +18,7 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
     model.eval()
-    original = Looks.run
+    original = Attends.run
     paths = []
 
     def capture(path, stack=None):
@@ -36,7 +36,7 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
         paths.append(path)
         return result
 
-    monkeypatch.setattr(Looks, 'run', capture)
+    monkeypatch.setattr(Attends, 'run', capture)
     try:
         assert model.wholeSpace.unit_spans_of_bytes(b'cat dog') == [(0, 3), (3, 4), (4, 7)]
         with torch.no_grad():
@@ -54,7 +54,7 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
 def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monkeypatch, taught_models):
     import CandidateGrowth
     import util
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson
 
@@ -68,8 +68,8 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
     paths, committed, brick_idx = [], [], [0]
-    native = Looks._run_compose_loop
-    run = Looks.run
+    native = Attends._run_compose_loop
+    run = Attends.run
     commit = CandidateGrowth.GrowthTrial.commit
 
     def watch(path):
@@ -93,8 +93,8 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
         commit(trials, winners)
         committed.append(tuple(winners))
 
-    monkeypatch.setattr(Looks, 'run', capture)
-    monkeypatch.setattr(Looks, '_run_compose_loop', watch)
+    monkeypatch.setattr(Attends, 'run', capture)
+    monkeypatch.setattr(Attends, '_run_compose_loop', watch)
     monkeypatch.setattr(CandidateGrowth.GrowthTrial, 'commit', staticmethod(publish))
     try:
         optimizer = model.getOptimizer(lr=.003)
@@ -117,7 +117,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
 
 
 def test_captured_compose_graph_contains_the_complete_reading(tmp_path, monkeypatch, taught_models):
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson, read
     import util
@@ -137,20 +137,20 @@ def test_captured_compose_graph_contains_the_complete_reading(tmp_path, monkeypa
         graphs.append(graph)
         return graph.forward
 
-    captured = torch.compile(Looks._run_compose_loop, backend=backend, fullgraph=True)
+    captured = torch.compile(Attends._run_compose_loop, backend=backend, fullgraph=True)
     def compose(path):
         captured(path)
         assert path._compose_rounds.closed.all()
         assert path.source_orders() == ([0, 2],)
 
-    run = Looks.run
+    run = Attends.run
     def execute(path, **options):
         with monkeypatch.context() as patch:
             patch.setattr(util, 'TheCompileBackend', 'eager')
             return run(path, **options)
 
-    monkeypatch.setattr(Looks, '_run_compose_loop', compose)
-    monkeypatch.setattr(Looks, 'run', execute)
+    monkeypatch.setattr(Attends, '_run_compose_loop', compose)
+    monkeypatch.setattr(Attends, 'run', execute)
     try:
         with torch.no_grad():
             read(model, 'cat dog')
@@ -199,8 +199,8 @@ def test_look_publication_preserves_a_closed_streams_entire_forecast():
 def test_native_history_reserves_only_reachable_seats_at_production_capacity():
     from types import SimpleNamespace as NS
     from Spaces import ConceptualSpace
-    from SentenceLooks import Looks
-    from Memory import STMLookHistory
+    from SentenceAttends import Attends
+    from Memory import STMAttendHistory
 
     first, second = 65536, 98304
     # Percept 11 lights row 3, 12 lights row 4. The second order also has a
@@ -219,15 +219,15 @@ def test_native_history_reserves_only_reachable_seats_at_production_capacity():
         state = NS(bank=NS(where=ids, surface_width=64), read=NS(rows=65536), forecasts=None, fragments=False)
         path = NS(_native_field_caps=caps, _walk_state=state, walk=walk, present=ids[:, 0].bool(),
                   model=NS(training=False), look_credit=None, supplied=True)
-        history = STMLookHistory.empty(walk.keys, path.present)
-        columns = Looks._reserve_look_history(path, NS(history=history)).observations
+        history = STMAttendHistory.empty(walk.keys, path.present)
+        columns = Attends._reserve_look_history(path, NS(history=history)).observations
         assert columns['evidence'].shape == (32, 12, 28, 64, 2)
         assert columns['evidence'].nbytes == 5505024
 
 
 def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypatch, taught_models):
     from LookForecast import LookForecast
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson
     import util
@@ -242,7 +242,7 @@ def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypat
     # item 1.2) need not look again. Each word is looked at and enqueued, a
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
-    original, forecast = Looks.run, LookForecast.forecast
+    original, forecast = Attends.run, LookForecast.forecast
     finished = []
 
     def identifiable(self, extent, looked=None, **kwargs):
@@ -265,7 +265,7 @@ def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypat
         return result
 
     monkeypatch.setattr(LookForecast, 'forecast', identifiable)
-    monkeypatch.setattr(Looks, 'run', capture)
+    monkeypatch.setattr(Attends, 'run', capture)
     try:
         with torch.no_grad():
             source = model.inputSpace.prepInput(['cat dog', 'cat dog cat'])

@@ -70,9 +70,9 @@ class Observer:
     and the lanes of each known word at the first look that held it."""
     def __init__(self, patch, output, *, require_word_driven=False):
         import Language
-        import SentenceLooks
+        import SentenceAttends
         from Layers import Error
-        from SentenceLooks import Looks
+        from SentenceAttends import Attends
         self.output = output
         self.require_word_driven = require_word_driven
         self.calls, self.actions, self.costs, self.records = [], [], [], []
@@ -81,7 +81,7 @@ class Observer:
         self.in_attention = 0
         self.attend_count = 0
         lanes_seen = []
-        activity = SentenceLooks.word_activity
+        activity = SentenceAttends.word_activity
         def observed_activity(field, concepts, known, extent, own, bank):
             if lanes_seen:
                 B, W = concepts.shape
@@ -94,8 +94,8 @@ class Observer:
                 for b, w in (known[:, :width] & extent[:, :width]).nonzero().tolist():
                     lanes_seen[-1].setdefault((b, w), lanes[b, w].tolist())
             return activity(field, concepts, known, extent, own, bank)
-        patch.setattr(SentenceLooks, 'word_activity', observed_activity)
-        native_run = Looks.run
+        patch.setattr(SentenceAttends, 'word_activity', observed_activity)
+        native_run = Attends.run
         def measured_path(path, **kwargs):
             state = path.walk
             before = self.attend_count
@@ -131,8 +131,8 @@ class Observer:
             self.word_driven.append(dict(looks=len(path.fields), attend_calls=self.attend_count - before,
                                          words=arrivals, streams=streams))
             return result
-        patch.setattr(Looks, 'run', measured_path)
-        attend = SentenceLooks.attend
+        patch.setattr(Attends, 'run', measured_path)
+        attend = SentenceAttends.attend
         def attending(*args, **kwargs):
             self.attend_count += 1
             self.in_attention += 1
@@ -140,7 +140,7 @@ class Observer:
                 return attend(*args, **kwargs)
             finally:
                 self.in_attention -= 1
-        patch.setattr(SentenceLooks, 'attend', attending)
+        patch.setattr(SentenceAttends, 'attend', attending)
         select = Language.OperationSelectionLayer.select_logits
         def selecting(chooser, *args, **kwargs):
             result = select(chooser, *args, **kwargs)

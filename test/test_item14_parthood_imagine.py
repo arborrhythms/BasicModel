@@ -7,7 +7,7 @@ having that projection at input. But again, test even without it").
 The harness (:mod:`parthood_fixtures`): the lesson model reads eight words
 until each is a basic percept of its own; a concept is a set of one to four
 of them, held as an STM entry holds a look's percepts; the production
-``imagine`` (:meth:`SentenceLooks.Looks._imagine`) lights the attended field
+``imagine`` (:meth:`SentenceAttends.Attends._imagine`) lights the attended field
 of each entry. The answer is a small readout the test defines, trained by
 the answer's loss alone, never handed ``Ops.part`` or the sets. Each entry
 is given a learned code of its own (what a network holds of an entry when it
@@ -100,17 +100,17 @@ def test_the_harness_imagines_as_the_loop_does(world, monkeypatch):
     """The field the harness reads is the one the sentence loop lights: an
     ``imagine`` a round takes, recomputed from the same entry outside the
     loop, gives the same attended rows and activity."""
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from test_item14_tree_operators import supplied, buffers
     from test_item18_expect import read
     world, model = world
-    original, seen = Looks._imagine, []
+    original, seen = Attends._imagine, []
 
     def imagining(self, readings):
         result = original(self, readings)
         seen.append((tuple(r.clone() for r in readings), tuple(r.clone() for r in result)))
         return result
-    monkeypatch.setattr(Looks, '_imagine', imagining)
+    monkeypatch.setattr(Attends, '_imagine', imagining)
     supplied(model, monkeypatch, ['imagine'])
     try:
         with torch.no_grad():
@@ -120,7 +120,7 @@ def test_the_harness_imagines_as_the_loop_does(world, monkeypatch):
     (readings, (rows, activity)), = seen
     assert torch.equal(buffers[-1].percepts, rows)
     with torch.no_grad():
-        again_rows, again_activity = Looks._imagine(P.looks_of(model), readings)
+        again_rows, again_activity = Attends._imagine(P.looks_of(model), readings)
     assert torch.equal(again_rows, rows)
     torch.testing.assert_close(again_activity, activity)
 

@@ -9,7 +9,7 @@ from FieldProjection import close
 from symbol_fixtures import only_stated, readable, weigh
 from test_cs_sparse_weights import _cs, _mint_row
 from test_item14_unit_delay import _keyed
-from test_open_look import _order_zero
+from test_open_attend import _order_zero
 
 
 @torch.no_grad()

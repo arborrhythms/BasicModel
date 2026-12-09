@@ -45,7 +45,7 @@ first). His words are the specification; the lines marked "Claude's reading" are
   forward, `<thought>` runs thought, `<generate>` runs reverse; formals are `I1..In`, `O1..On`;
   the lists are siblings under `<Symbolic>`; `data/grammar.xsd` is enforced on load; `stop`
   and `uniform` are gone (`doc/Language.md`, "Grammar files"; `test_grammar_schema.py`).
-- `STMChunks.split` and `split_entry` (`bin/Memory.py`, `bin/SentenceLooks.py`): a reverse
+- `STMChunks.split` and `split_entry` (`bin/Memory.py`, `bin/SentenceAttends.py`): a reverse
   rule's replacement of the oldest entry by its parts, first part oldest. `act` speaks a leaf
   that holds only a value as its nearest known word. Nothing in `bin/` calls `split_entry`
   yet (`test_item14_split_entry.py`).
@@ -53,7 +53,7 @@ first). His words are the specification; the lines marked "Claude's reading" are
 ### 0.3 What the last day's work found
 
 - **The split works for six of the eighteen generate rules.** `split_entry`
-  (`bin/SentenceLooks.py`) calls only `.reverse()` of the module that composes, as Alec asked
+  (`bin/SentenceAttends.py`) calls only `.reverse()` of the module that composes, as Alec asked
   ("We might be able to do inversion by relying only on reverse() within the network"; "we
   need to call .reverse() on the graph"). It gives parts for `surface` (the only learned
   reverse with weights of its own), `implies` (two equal halves that compose back, not the
@@ -122,8 +122,8 @@ first). His words are the specification; the lines marked "Claude's reading" are
     untouched `MotorField` as uniform random noise (`right answer < emitted spaces < untouched
     motor cortex` pinned in `test_item14_silence_cost.py`); `test_output_percept_pyramid.py`
     is restated to vary the answer at fixed wanted text.
-11. **The rename.** Alec: "please stop saying "look", use "attend"." `Looks`, `LookBuffer`,
-    `SentenceLooks.py`, `LOOK_OPERATORS`, `STMLookHistory`, `test_open_look.py` and the docs.
+11. **The rename.** Alec: "please stop saying "look", use "attend"." `Looks`, `AttendBuffer`,
+    `SentenceAttends.py`, `ATTEND_OPERATORS`, `STMAttendHistory`, `test_open_attend.py` and the docs.
     Its own commit, after the joint 1.3 + 1.25 operator/memory work, since it touches every file.
 12. **The audit's findings** (`doc/plans/2026-12-08-intrusive-logic-audit.md`): `allowContradiction=1`
     default is done (2026-12-08); the remaining three answered questions (`raiseCount`,
@@ -174,7 +174,7 @@ workers by content hash (`67bea2641b`).
 
 The loop as it stands at `0587300e6d`:
 
-- Operators of the loop (`bin/Language.py`, `LanguageSpace`): `LOOK_OPERATORS` = `attend`,
+- Operators of the loop (`bin/Language.py`, `LanguageSpace`): `ATTEND_OPERATORS` = `attend`,
   `done`; `TREE_OPERATORS` = `next`, `act`, `dequeue`, `imagine` and the field operators
   `think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`; `ENQUEUE_OPERATOR` =
   `enqueue`; the compose rules of the grammar (among them `symbolize` and `interpret`, which
@@ -226,7 +226,7 @@ The loop as it stands at `0587300e6d`:
 | The `attentionBudget` 0 control under the one loop (and question 7 for Alec) | Done | Alec ruled every operation counts against the budget (§5); `ModelAttention.stage_input` opens no walk at 0 (`dfac023728`); the zero-budget test became `test_math_chain::test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged`. |
 | The three rounds inside an arrival and the per-word slots | Done | `83c0b850c2`, `325ed0c971`; `word_rounds`, `closing_rounds`, `_stm_word_rounds`, `closing_budget`, `closing_width` no longer occur under `bin/`. One reader is left: see 4.1. |
 | `rounds_left` as turns left | Done | `budget_code(…, rounds_left, …)` in `bin/Language.py`; `packed_round(…, turns_left, …)` in `bin/Models.py` (`83c0b850c2`). The deadline and `stranded` compare turns left with 1, a decision without a ruling (see 4.8). |
-| Unused branches of `Looks._read_round` / `_step_round` (`scheduled is None`) | Done | `0fdd102b7c`; `scheduled is None` no longer occurs in `bin/SentenceLooks.py`. |
+| Unused branches of `Looks._read_round` / `_step_round` (`scheduled is None`) | Done | `0fdd102b7c`; `scheduled is None` no longer occurs in `bin/SentenceAttends.py`. |
 | `arrival()`'s branch by word number | Done | Removed with the `loop` flag of `word_step` and `packed_arrival` (`dfac023728`); `word_step` takes `taken`/`legal` and no word number path. |
 | Python `step()` path, `Looks._advance_round`, `_arrive` | Done | `93748fe129`; none of the three occurs under `bin/`. |
 | The pipeline outside sentence transactions takes no round | Done | `325ed0c971`; `test_item14_loop_takes_rules::test_outside_a_sentence_no_compose_rule_is_taken`. Not the end state: see 4.4. |
@@ -237,7 +237,7 @@ The loop as it stands at `0587300e6d`:
 | `LOOK` chunk, `interpretBias`, `choose_interpret`, the fork's interpret departure | Done (removed) | `34cc7be4af`; none occurs under `bin/`. `test_loop_of_looks::test_10_…` went with it. |
 | The trial-store `OverflowError: all constructed sentence trials are still retained` | Done | `7b67a5ee99` releases the trials of a row that closes with no clause or location (`test_item20_round5_memory`). |
 | The compiled sentence regions lost to the one loop | Moved to item 1.2 | `todo.md`, item 1.2 step 2; `doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md`. |
-| Host reads after the loop (`.tolist()` in `Looks.run`, the thought episode) | Moved to item 1.2 | Item 1.2 step 2 (a sentence graph with no host read). One `.tolist()` after the loop remains in `bin/SentenceLooks.py` (`Looks.run`). |
+| Host reads after the loop (`.tolist()` in `Looks.run`, the thought episode) | Moved to item 1.2 | Item 1.2 step 2 (a sentence graph with no host read). One `.tolist()` after the loop remains in `bin/SentenceAttends.py` (`Looks.run`). |
 
 ## 4. What is left, in the recommended order
 

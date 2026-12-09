@@ -41,14 +41,14 @@ def opened_bank(model, monkeypatch, text):
 
 
 def kept_paths(monkeypatch):
-    from SentenceLooks import Looks
-    paths, run = [], Looks.run
+    from SentenceAttends import Attends
+    paths, run = [], Attends.run
 
     def kept(self, *args, **kwargs):
         result = run(self, *args, **kwargs)
         paths.append(self)
         return result
-    monkeypatch.setattr(Looks, 'run', kept)
+    monkeypatch.setattr(Attends, 'run', kept)
     return paths
 
 
@@ -101,7 +101,7 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
     words: the look returns that word's row and the rows of its runs and
     bytes; no row of a form found only in another word, and no row of a
     longer form that holds the word."""
-    import SentenceLooks
+    import SentenceAttends
     words = ('This', 'is', 'Felix', 'Ciao')
     text = ' '.join(words)
     from taught_cut import taught_cut
@@ -118,10 +118,10 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
         owner = model._concept_owner()
         centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
         lo, hi = (int(v) for v in bank.where[0, at])
-        request = SentenceLooks.word_request(model, concepts, torch.tensor([at]))
+        request = SentenceAttends.word_request(model, concepts, torch.tensor([at]))
         with torch.no_grad():
-            _, _, lit = SentenceLooks.look(model, bank, request, bank.activity)
-            rows, values = SentenceLooks.returned(bank, lit)
+            _, _, lit = SentenceAttends.look(model, bank, request, bank.activity)
+            rows, values = SentenceAttends.returned(bank, lit)
         returned = [int(r) for r in rows[0].tolist() if r >= 0]
         read = spans_read(model, bank)
         inside = {row for row, spans in read.items() if spans and all(lo <= a and b <= hi for a, b in spans)}
@@ -292,7 +292,7 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
     Not entry on the row the other slot holds): at ``done`` its symbol's two
     lanes, the greatest on each over the slots, are both above nothing."""
     from ConceptEvidence import symbols
-    from SentenceLooks import slot_readings
+    from SentenceAttends import slot_readings
     from SentenceField import inventory
     words = ('This', 'is', 'Felix')
     model = model_with(tmp_path, monkeypatch, words)
@@ -342,7 +342,7 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     voluntary chosen, no action happens"), each look's request that word's
     symbol (taken as a leaf and made small, in the test only), the gradient
     of the answer's cost reaches a request."""
-    import SentenceLooks
+    import SentenceAttends
     import WholePaths
     from AttentionLesson import supplied_reading
     from test_item14_single_output import supervise
@@ -357,7 +357,7 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
         # in the test only.
         from test_item14_tree_operators import supplied
         supplied(model, monkeypatch, ['act'])
-        requests, word_request = [], SentenceLooks.word_request
+        requests, word_request = [], SentenceAttends.word_request
 
         def kept_request(*args, **kwargs):
             # Small enough that no occurrence's share reaches its own
@@ -365,7 +365,7 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
             request = (word_request(*args, **kwargs) / 64).detach().requires_grad_()
             requests.append(request)
             return request
-        monkeypatch.setattr(SentenceLooks, 'word_request', kept_request)
+        monkeypatch.setattr(SentenceAttends, 'word_request', kept_request)
         cost, norms = WholePaths.answer_cost, []
 
         def differentiated(model_, construction, *args, **kwargs):

@@ -1082,7 +1082,7 @@ taken is kept by learning because the one output is the better for it.
 Found by a read of the source, before any text for an implementer.
 
 *The stop does nothing today.* `RequestRead.stop` starts at zero, is
-detached wherever it is read (`SentenceLooks.py`, `ReadingMemory.py`) and
+detached wherever it is read (`SentenceAttends.py`, `ReadingMemory.py`) and
 has no loss, so `stop > 0` never holds. With `hardwireReading` on, a model
 reads until nothing is left; with it off, it makes one look for a sentence.
 Reading is wholly hard-wired today.
@@ -2064,7 +2064,7 @@ the window is the salience map; the opening has no map).
 Built as §9.17.5.5: `BasicPercepts.chosen` and `about_the_window` (the
 choice by size about the window), the whole input's bracket kept, the
 opening chosen by size with `Salience.before_the_sentence` for ties,
-`read_bank(each=True)` and `SentenceLooks.occurrence_readings` (a look's
+`read_bank(each=True)` and `SentenceAttends.occurrence_readings` (a look's
 occurrences as readings, `Understanding.HeldField`), two fields of
 `STMChunks` for a slot's percepts with `hold` and `held_percepts` and the
 kind `LOOK` for a slot a look alone made, and `Looks.field_at_done` as
@@ -2456,11 +2456,11 @@ repair, in the pass after the one above unless marked:
    its weight, so an entry of weight zero must give a factor of one going down too.
 4. `Salience.both_of` reads a concept's row of the field; a symbol's both is to be read from the
    symbol's two lanes after the symbols' Pi.
-5. `SentenceLooks` `present_band` calls `int(model.present())` at every look: a host read.
+5. `SentenceAttends` `present_band` calls `int(model.present())` at every look: a host read.
 6. Under the setting `bring_concept` still writes a sparse entry at one beside the full entry,
    so that entry is held twice and learns at twice the rate; and a promoted conjunction reads
    one with the setting off and zero with it on.
-7. `SentenceLooks.request_occurrences` and `LookForecast` call the map without the field, so
+7. `SentenceAttends.request_occurrences` and `LookForecast` call the map without the field, so
    the forecast is graded against a different map from the look's.
 8. `test_item17_table.py:194` asserts the two-lane shape of `codes` (given to the running pass).
 9. `Places.what_rows` returns `None` silently where no row holds a place's what, and matches
@@ -2699,7 +2699,7 @@ word by rule.
 
 The readings of a sentence are those brackets: `FamiliarTier.open_sentence` hands them to
 `BasicPercepts.lookup`, an occurrence in no bracket has `token` -1 and `read_bank` drops it.
-Sized by their count: `PerceptField`, `PerceptBank.where/when`, `SentenceLooks`,
+Sized by their count: `PerceptField`, `PerceptBank.where/when`, `SentenceAttends`,
 `Attention.SentenceReading`, `WordForecast`, `LookForecast`, `ReadingMemory`,
 `FieldReverse._reverse_core`. STM is not. A bank with no cut exists already for numbers and
 images (`BasicPercepts.value_bank`, `ImagePercepts`): each place is a reading and one bracket
@@ -3610,7 +3610,7 @@ weight times the product of the other members' values), then the order-zero Sigm
 `_through_symbols` is gone: no request starts at a symbol. `cs_forward_content` reads every order
 the structure holds. `attend(model, units, open=True)` returns the open request (every concept
 asked for at one, nothing against, no place) without running the request's network;
-`SentenceLooks.open_look` is called once a sentence where the reconstruction was, and what it
+`SentenceAttends.open_look` is called once a sentence where the reconstruction was, and what it
 returns is the sentence's one reconstruction. Open, for Alec:
 - the descent starts from the concepts that nothing *the reading reached* reads (`Salience.tops`,
   each stream and reading apart), not from those nothing reads in the structure at all; with the
@@ -3644,7 +3644,7 @@ a kind lit none is exact (exact in 26 of 1082, 5 of 1073, 0 of 1074; largest ove
 the way up and not its inverse. The upper leaves stay built until Alec chooses.
 (2) A kind's entry at exactly zero takes a gradient of 0.561 from the reconstruction's error where
 the kind has another entry at .5, through the way up, and nothing where every entry of the kind
-is zero (`test/test_open_look.py`).
+is zero (`test/test_open_attend.py`).
 (3) The open look run through the path after `attend` observed the first word, interpreted it and
 handed it to the grammar, so that no later look could read it, and took one round of
 `attentionBudget`; it was withdrawn, and what the open look leaves waits on Alec.
@@ -4570,7 +4570,7 @@ learned, and a test teaches and then observes (`ConceptStore.tied_pairs`,
 every random start". "a concept may not gain an input between a read and its
 backward pass, that is intersentence work in conjunction with LTM
 consolidation (learning)". Of how the where match is normalized
-(`SentenceLooks.where_match`; `test_item17_looks.py` test_32): "I dont know
+(`SentenceAttends.where_match`; `test_item17_looks.py` test_32): "I dont know
 the options for where-match normalization"; open.
 
 **Alec, 2026-12-01: the where match is not to be a score.** Of "When
@@ -4899,7 +4899,7 @@ Measured in a toy (two unsigned poles, unsigned weights, four concepts in the mi
 
 **The body at the origin; text on x, subjectivity on z, intensities off both (Alec, 2026-12-03).** His words: "The location of percepts, concepts, symbols, STM, MTM, and LTM in a common 3D .where space is currently underspecified."; "In a human there is a body at the origin, percepts on the outside, everything else on the inside. Lets arbitrarily define the body as the signed unit cube. Intensities can occur anywhere; best if they are kept outside the body, because otherwise we will confuse our will with the will of others. Letters... for our purposes we are always looking at images in a book at Y=2"; then "A simple solution. If intensities are situated in 3-space, percepts and concepts based on that will happen without need for management. We can also hope that text will be accomodated if we are consistent about it, so lets make text the positive x axis. Lets make subjectivity the positive z axis. That might make some images get weird at these locations, which is an interesting psychological confound. The human mind solves this by creating a blind spot of feeling in the brain, so that there is no ambiguity. Please document this, the change should be straightforward." Done so: text from (1, 0, 0) along x; the part rows, the whole rows and the conceptual slots from (0, 0, 1) along z; the numeric input, the scalar and a scene in boxes at x, y and z of one or more, one after another along y; the registry's refusal of shared places is the blind spot. Every address is as it was; only places moved. Symbols, MTM and LTM have no range, as before.
 
-**A look that finds nothing; symbols for ladder and tied rows; keep training (Alec, 2026-12-03).** Four failures of the complete run came and went with the model's random start, and three of them turned on a question. (1) A look that finds no word above zero ends the row's reading (`SentenceLooks`, `step()` returning False), so `test_native_training_keeps_one_word_per_read` reads one word of two where the untaught request misses. I asked whether a miss should end the reading while words remain, or the walk should look again. His words: "the walk should look again until its budget runs out, IF that is what minimizes the loss (we should not have to teach that explicitly)." (2) A tied concept's row and a ladder step's row have no symbol of their own (`own_column`), and `test_71` expects a symbol for every concept. I asked whether they should stay without one. His words: "ladder rows should probably get a different symbol becuase they have different orders. Tied concepts probably should not, because then they are identical only isomorphically, but lets give them both symbols to make it architecturally in-model, and see if that lack of identity breaks things (probably we should have an identity-check for tied concepts that are referenced by LTM)." (3) The lesson of `test_54` reads its word a fixed 32 times and can end having lost it. I asked whether finding and then losing a word at this learning rate is acceptable. His words: "If the problem is too little training, keep training." Settled: a miss does not end a row's reading by rule; a ladder row and a tied row each get a symbol of their own, as a trial, with a check of identity for a tied concept that LTM refers to; a lesson is read until what it teaches is learned. My reading of (1), marked as mine: while words remain and the budget is not spent the walk looks again, and what ends a reading early is the walk's own learned choice, moved by the loss, with no rule and no lesson for it.
+**A look that finds nothing; symbols for ladder and tied rows; keep training (Alec, 2026-12-03).** Four failures of the complete run came and went with the model's random start, and three of them turned on a question. (1) A look that finds no word above zero ends the row's reading (`SentenceAttends`, `step()` returning False), so `test_native_training_keeps_one_word_per_read` reads one word of two where the untaught request misses. I asked whether a miss should end the reading while words remain, or the walk should look again. His words: "the walk should look again until its budget runs out, IF that is what minimizes the loss (we should not have to teach that explicitly)." (2) A tied concept's row and a ladder step's row have no symbol of their own (`own_column`), and `test_71` expects a symbol for every concept. I asked whether they should stay without one. His words: "ladder rows should probably get a different symbol becuase they have different orders. Tied concepts probably should not, because then they are identical only isomorphically, but lets give them both symbols to make it architecturally in-model, and see if that lack of identity breaks things (probably we should have an identity-check for tied concepts that are referenced by LTM)." (3) The lesson of `test_54` reads its word a fixed 32 times and can end having lost it. I asked whether finding and then losing a word at this learning rate is acceptable. His words: "If the problem is too little training, keep training." Settled: a miss does not end a row's reading by rule; a ladder row and a tied row each get a symbol of their own, as a trial, with a check of identity for a tied concept that LTM refers to; a lesson is read until what it teaches is learned. My reading of (1), marked as mine: while words remain and the budget is not spent the walk looks again, and what ends a reading early is the walk's own learned choice, moved by the loss, with no rule and no lesson for it.
 
 **A sentence with no word read; pass-through symbols for every row (Alec, 2026-12-03).** With a missed look spending its round, a walk can end with no word read, and the forming of the sentence's understanding failed on it (`Extension.reading`, a leaf with no value). I asked whether such a sentence is silent or the walk should hand no empty sentence on. His words: "The thinking derivation can still call output() whenever it likes. If it does not, there is no output. We should probably give points for trying, otherwise there is no behavior to reinforce." On the symbols I had written that a symbol stands for a concept identity, one symbol an identity, and that a ladder row and a tied row have no identity of their own. His words: "This is not correct: pass-through symbols represent one concept exactly, and ladder and tied concepts should also have pass-through symbols. If you are asking how other symbols are formed... I thought PI was dense, so they are formed from the start (although unitialized)." Settled: a sentence with no word read goes on to thinking, which outputs or does not; a ladder row and a tied row each have a pass-through symbol in the table, as every other row has. What the code holds, for his second sentence: the symbols' Pi is sparse (`SparsePiLDU`, eight entries a row), symbol `r` is made when row `r` is made, and there is no symbol other than a row's pass-through, coverage being further entries of that symbol's Pi row. Open: what "points for trying" is in the cost. Told that the Pi is sparse, his words: "OK, if PI is sparse, then the solution is the same as for Concepts: put a square wiring matrix in front, all allow the LUD of the PI to do an inversion." As built the symbols' Pi is factored with a way back (`SparsePiLDU.back`, `SymbolTable.back`) and has no wiring in front of it; the wiring is in `todo.md` item 1.3, with the Pi's factoring.
 

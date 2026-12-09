@@ -52,7 +52,7 @@ def test_b_the_graded_term_and_its_gradient():
     """Value: MAX_N where no operator was taken, zero where one was. Gradient:
     MAX_N × the gradient of the first round's probability of ``done``,
     which a step against it lowers, on both kinds of path."""
-    from SentenceLooks import LoopOperators
+    from SentenceAttends import LoopOperators
     from WholePaths import not_trying
     logits = torch.tensor([[0.3, 0.1], [0.2, 0.5]], requires_grad=True)
     first_done = logits.softmax(-1)[:, 1]
@@ -99,7 +99,7 @@ def test_b2_a_right_answer_after_every_operator_costs_less_than_a_wrong_one_afte
 
 
 def test_c_rounds_done_and_words_count_as_operators():
-    from SentenceLooks import LoopOperators
+    from SentenceAttends import LoopOperators
     from WholePaths import operator_count
     language = NS(_generate_binary_ops=(None,), _generate_unary_ops=(None,))
     like = torch.zeros(2)

@@ -984,7 +984,7 @@ the set holds no word concept, nothing is interpreted. A form that was
 interpreted is lowered in the bank's activity over its extent. Every look is
 perceived and conceptualized, whether or not it returns a word.
 
-A sentence has one loop of looks (`SentenceLooks.Looks.run`). The first look
+A sentence has one loop of looks (`SentenceAttends.Attends.run`). The first look
 is the open run; each later look is one call of `attend`, and what follows
 from it (the look perceived, the grammar's option to interpret, the word
 composed as it arrives) is done before the next, so words arrive in the order

@@ -2,7 +2,7 @@
 them, and the occurrence policy that selects each look's word.
 
 A look is a request over concepts carried down onto the sentence's percept
-bank (:mod:`Salience`, :mod:`SentenceLooks`); what it returns is put on the
+bank (:mod:`Salience`, :mod:`SentenceAttends`); what it returns is put on the
 STM tree by ``enqueue``. The record here is what the readers of a reading read:
 which words were pushed and with what key, which looks had alternatives, and
 how many looks were taken.

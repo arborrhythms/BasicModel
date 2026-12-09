@@ -16,25 +16,25 @@ each is marked. Where I could not follow a path to its end I say so, here and in
 
 ### 1.1 The round's choice has no `push` and no look-time `interpret` on it
 
-1. A round of the loop makes one choice (`Looks._choose_round`, `bin/SentenceLooks.py:971-996`;
+1. A round of the loop makes one choice (`Looks._choose_round`, `bin/SentenceAttends.py:971-996`;
    `ComposeRounds.choose`, `bin/Attention.py:92-112`;
    `OperationSelectionLayer.choose_look`, `bin/Language.py:7040-7138`). Its actions are:
    0 `attend`, 1 `done`, `2 + k` a fragment, `2 + K + j` compose rule `j` (the binary rules,
    then the unary ones). The round history records `action`, `fragment` and `rule`
    (`bin/Attention.py:49-78`).
 2. `attend` can be taken where a live text unit is not yet accepted
-   (`bin/SentenceLooks.py:978-979`). A rule is offered where its need holds and the grammar's
+   (`bin/SentenceAttends.py:978-979`). A rule is offered where its need holds and the grammar's
    own compose choice could take it (`_offered_rules`, `:942-969`). `done` is as the ruling
    of 2026-12-04 made it (`bin/Attention.py:95-100`).
 3. The needs are one table (`bin/Language.py:6551-6558`, `operator_needs`, `:6596-6610`,
    filled in `_configure_menu`, `:11876-11897`): nothing; a word left; one node on the vine;
    two nodes on the vine; a node a binary rule made (`swap`); a node in the tree. `interpret`
    is given "one node on the vine" (`:11887-11888`). There is no `push` in `rule_names`
-   (`:11809-11813`), in `LOOK_OPERATORS` (`:11769`) or in `TREE_OPERATORS` (`:11773`).
+   (`:11809-11813`), in `ATTEND_OPERATORS` (`:11769`) or in `TREE_OPERATORS` (`:11773`).
 
 ### 1.2 `interpret` stands inside the look, as a second choice of the same round
 
-4. A round that looks runs `_read_round` (`bin/SentenceLooks.py:998-1155`): the request, the
+4. A round that looks runs `_read_round` (`bin/SentenceAttends.py:998-1155`): the request, the
    map (`narrow`), and one unit drawn among the row's unread live units
    (`select_occurrence`, `:1045`, `:1092-1098`).
 5. Then, in the same round, `_look_interpret_and_spread_core` (`:473-528`):
@@ -51,7 +51,7 @@ each is marked. Where I could not follow a path to its end I say so, here and in
      `operatorCost` (`choose_interpret`, `:7006-7024`). Between 0 and 1 a draw decides which
      of the two a row gets (`:7153-7183`);
    - where it was taken, the word is marked accepted and its key kept
-     (`state.record`, `bin/SentenceLooks.py:499`; `bin/Attention.py:134-141`) and its
+     (`state.record`, `bin/SentenceAttends.py:499`; `bin/Attention.py:134-141`) and its
      occurrences are lowered in the bank's own activity (`lower`, `:500`). A word looked at
      and not interpreted stays unread and can be looked at again.
 6. So today `interpret` at a look is not an action of the round's menu. It is a second
@@ -70,7 +70,7 @@ each is marked. Where I could not follow a path to its end I say so, here and in
 ### 1.3 Where the word is deposited on the tree
 
 8. In the loop's body the arrival follows the look in the same round:
-   `arrive(word, interpreted, state, fragment, *grammar)` (`bin/SentenceLooks.py:680`), which
+   `arrive(word, interpreted, state, fragment, *grammar)` (`bin/SentenceAttends.py:680`), which
    is `packed_arrival` (`bin/Models.py:21921-21956`). It perceives and symbolizes the word's
    column of the word slab (`:21927-21933`), sets a fragment's node in its place where one
    was taken (`node_input`, `:21936`; `bin/FragmentRead.py:127-149`), and calls `word_step`
@@ -96,7 +96,7 @@ each is marked. Where I could not follow a path to its end I say so, here and in
     (`:23172-23174`), the unary history (`:23208`) and the occupation of the word
     (`:23209-23215`).
 12. After the arrival the look's percepts are kept (`STMChunks.hold`,
-    `bin/SentenceLooks.py:688-690`; `bin/Memory.py:549-598`): in the word's chunk where the
+    `bin/SentenceAttends.py:688-690`; `bin/Memory.py:549-598`): in the word's chunk where the
     word was interpreted (found by its `symbol_where` band, `_held_slot`, `:1209-1218`), else
     in a chunk of kind `LOOK` that is on no vine.
 13. One bound I could not resolve: the deposit is refused where the row's held nodes are
@@ -109,7 +109,7 @@ each is marked. Where I could not follow a path to its end I say so, here and in
 ### 1.4 What is charged
 
 14. **Turns.** A row can act while `state.limit > rounds.turn`
-    (`bin/SentenceLooks.py:977`). The look, its `interpret` and the deposit are one round
+    (`bin/SentenceAttends.py:977`). The look, its `interpret` and the deposit are one round
     and one turn. A rule is another round.
 15. **The path's cost.** `Looks.operators` (`:772-790`) gives the looks of each row (rounds
     whose action is `attend` or a fragment), the `done` that ended it, and the first round's
@@ -130,7 +130,7 @@ each is marked. Where I could not follow a path to its end I say so, here and in
 
 The hand-off (line 690-692) asks the plan to list these. Found by `grep`:
 
-- The look: `_look_interpret_and_spread` and its core (`bin/SentenceLooks.py:473-552`), and
+- The look: `_look_interpret_and_spread` and its core (`bin/SentenceAttends.py:473-552`), and
   the compiled region `regions['look_interpret_and_spread']` (`:895-897`, `:1117-1134`).
 - The decision columns of the look history: `action`, `interpreted`, `eligible`,
   `probability`, `alternatives`, `proposal`, `logits`, `biased` (`:601-605`), read by
@@ -152,7 +152,7 @@ The hand-off (line 690-692) asks the plan to list these. Found by `grep`:
   `choose_interpret` for a test. The trace's action codes I did not trace.
 - Tests that name these (by `grep`, 17 files): `test_interpret_bias`, `test_loop_of_looks`,
   `test_item14_one_step`, `test_item135_sentence_loop`, `test_item17_looks`,
-  `test_item17_in_order`, `test_item17_tree_attend_trial`, `test_open_look`,
+  `test_item17_in_order`, `test_item17_tree_attend_trial`, `test_open_attend`,
   `test_native_attention_field`, `test_whole_path_repairs`, `test_assessment`,
   `test_item14_meta_concept`, `test_item55_mechanisms`, `test_explicit_dimensions`, and
   three helper files (`attention_field_gates.py`, `attention_thinking_certificate.py`,
@@ -293,7 +293,7 @@ preserve its legacy." and "we are test-heavy at this point."
   word throughout the loop. Section 1.3, item 10, suggests the code already keeps the word on
   the leaf today.
 - "Words are read left to right" is not what the code does outside a supplied reading: a
-  look is drawn among every unread live unit of the row (`bin/SentenceLooks.py:1045`,
+  look is drawn among every unread live unit of the row (`bin/SentenceAttends.py:1045`,
   `:1092-1095`). The order of pushes is the order the looks take, which the chooser learns.
 
 ## 3. Proposed design (mine, for Alec's review)
@@ -309,7 +309,7 @@ of the row's STM tree.
 - **What a look leaves.** A look takes a unit and keeps its percepts in a `LOOK` chunk, as an
   uninterpreted look does today. The look no longer decides anything about the tree. The
   unit it took is the row's *pending* unit, `[B]` long, -1 where none, carried in the loop's
-  state beside `slots` (`bin/SentenceLooks.py:625-626`). A later look replaces it. A
+  state beside `slots` (`bin/SentenceAttends.py:625-626`). A later look replaces it. A
   delimiter is read at its look as now and is never pending.
 - **What `push` does.** It is today's arrival, moved from "where the look's `interpret` was
   taken" to "where the round's action is `push`": `packed_arrival` for the pending unit
@@ -412,7 +412,7 @@ of the row's STM tree.
   children (`bin/TreeEvaluation.py:10-13`). What they do when nothing is computed in the
   loop is question 9.
 - The chooser in the loop then reads structure and leaves: `TreeRead`'s rows, and the
-  tree's read (`round_key`, `bin/SentenceLooks.py:992`), in which a rule's node has no value
+  tree's read (`round_key`, `bin/SentenceAttends.py:992`), in which a rule's node has no value
   yet. This is by design ("That context will probably be useful to the parser/chooser").
 
 ### 3.5 What a wrong order costs
@@ -519,7 +519,7 @@ step, the unary rule column it already is.
   `test_item12_optimization`); `test_item14_loop_takes_rules` (the actions of the choice);
   `test_item14_one_menu` and `test_item14_operator_writes` (one more operator and its
   declared writes, the STM tree and the activation); `test_item135_sentence_loop`,
-  `test_item17_looks`, `test_item17_in_order`, `test_open_look`, `test_assessment` and the
+  `test_item17_looks`, `test_item17_in_order`, `test_open_attend`, `test_assessment` and the
   other files of 1.5 where they read `interpreted`.
 - Tests removed: `test_interpret_bias.py` (it exists for the bias).
 - New tests (two): a look and then `push` leave one leaf at the end of the vine holding the
@@ -844,7 +844,7 @@ What these change in this plan:
   work done (`counts['look']`). That is bookkeeping, not a charge; nothing is to be built
   from that bullet.
 - **Naming.** `attend` for "look", and "the attended field" for "the looks' buffer", in
-  what is written from here on. The code's names (`LookBuffer`, `Looks`, `choose_look`)
+  what is written from here on. The code's names (`AttendBuffer`, `Looks`, `choose_look`)
   are not yet renamed.
 - **STM without chunks** is item 1.2's work, on Alec's recommendation.
 

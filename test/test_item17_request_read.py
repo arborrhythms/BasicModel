@@ -87,7 +87,7 @@ def test_a_field_is_placed_at_its_concepts_rows_and_spread_once():
 
 def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatch):
     """Measure whether ordinary sentence training reaches the attention request."""
-    import SentenceLooks
+    import SentenceAttends
     from test_item17_places import minimal, model_for, nominate
     from test_item18_expect import read
     model = model_for(tmp_path, monkeypatch)
@@ -98,7 +98,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)
         asked, scored = [], []
-        original, activity = SentenceLooks.attend, SentenceLooks.word_activity
+        original, activity = SentenceAttends.attend, SentenceAttends.word_activity
         def requested(model, units, *, open=False):
             request = original(model, units, open=open)
             if open:
@@ -112,8 +112,8 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
                 words.retain_grad()
             scored.append(words)
             return words
-        monkeypatch.setattr(SentenceLooks, 'attend', requested)
-        monkeypatch.setattr(SentenceLooks, 'word_activity', word_activity)
+        monkeypatch.setattr(SentenceAttends, 'attend', requested)
+        monkeypatch.setattr(SentenceAttends, 'word_activity', word_activity)
         optimizer = model.getOptimizer(lr=.01)
         reached = []
         for presentation in range(3):

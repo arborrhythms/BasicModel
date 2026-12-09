@@ -81,13 +81,13 @@ def test_84_intuit_reads_once_at_observation_and_no_relation_row(tmp_path, monke
         return original_look(path, extent, rows, **kwargs)
     monkeypatch.setattr(ConceptSpread, 'open_prediction', opened)
     monkeypatch.setattr(LookForecast, 'forecast', looked)
-    import SentenceLooks
+    import SentenceAttends
     memory_reads = []
-    advance = SentenceLooks.spread_once
+    advance = SentenceAttends.spread_once
     def memory_field(*args, **kwargs):
         memory_reads.append(True)
         return advance(*args, **kwargs)
-    monkeypatch.setattr(SentenceLooks, 'spread_once', memory_field)
+    monkeypatch.setattr(SentenceAttends, 'spread_once', memory_field)
     spread = ConceptSpread.spread
     def counted(*args, **kwargs):
         calls.append(True)

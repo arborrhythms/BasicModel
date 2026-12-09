@@ -201,7 +201,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
     trace with nothing masked. It interprets nothing, hands nothing to the
     grammar, marks no word read, consults no chooser and takes no round of
     ``attentionBudget``: every word is still there for the looks after."""
-    import SentenceLooks
+    import SentenceAttends
     import RequestRead
     from Memory import STMChunks
     from test_item14_unit_delay import _lesson
@@ -211,8 +211,8 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
     try:
         assert owner.percept_delay
         primed, holds, requests, after = [], [], [], []
-        prime, hold, attend = RequestRead.prime, STMChunks.hold, SentenceLooks.attend
-        begin = SentenceLooks.Looks.begin
+        prime, hold, attend = RequestRead.prime, STMChunks.hold, SentenceAttends.attend
+        begin = SentenceAttends.Attends.begin
 
         def recorded_prime(model_, owner_, observed, before=None, rows=None, asked=None):
             trace = prime(model_, owner_, observed, before, rows, asked)
@@ -237,8 +237,8 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
                               observed=model.conceptualSpace.stm.model_state.last_where.tolist()))
         monkeypatch.setattr(RequestRead, 'prime', recorded_prime)
         monkeypatch.setattr(STMChunks, 'hold', staticmethod(recorded_hold))
-        monkeypatch.setattr(SentenceLooks, 'attend', recorded_attend)
-        monkeypatch.setattr(SentenceLooks.Looks, 'begin', recorded_begin)
+        monkeypatch.setattr(SentenceAttends, 'attend', recorded_attend)
+        monkeypatch.setattr(SentenceAttends.Attends, 'begin', recorded_begin)
         read(model, 'delta gamma beta alpha')
         rows = model.request_read.rows
         print(dict(after=after, requests=[open for open, _ in requests], holds=len(holds)))
@@ -309,13 +309,13 @@ def test_an_entry_above_order_zero_at_zero_takes_nothing_where_all_its_concepts_
 def test_the_open_pass_primes_and_reconstructs_with_nothing_of_system_two(tmp_path, monkeypatch):
     """On a sentence, the open pass (the read up, the priming round and the
     reconstruction, :func:`SentenceField.open_field` and
-    :func:`SentenceLooks.open_look`) calls no interpret and no chooser; the
+    :func:`SentenceAttends.open_look`) calls no interpret and no chooser; the
     open field holds every concept's values after priming, and its seats
     hold their rows' values."""
     import Interpret
     import Language
     import SentenceField
-    import SentenceLooks
+    import SentenceAttends
     import Spaces
     from test_item14_unit_delay import _lesson
     from test_item18_expect import read
@@ -344,7 +344,7 @@ def test_the_open_pass_primes_and_reconstructs_with_nothing_of_system_two(tmp_pa
         monkeypatch.setattr(cls, name, call)
     try:
         monkeypatch.setattr(SentenceField, 'open_field', within(SentenceField.open_field, keep=True))
-        monkeypatch.setattr(SentenceLooks, 'open_look', within(SentenceLooks.open_look))
+        monkeypatch.setattr(SentenceAttends, 'open_look', within(SentenceAttends.open_look))
         watched(Language.OperationSelectionLayer, 'choose_look')
         watched(Spaces.ConceptualSpace, 'interpret_word')
         watched(Interpret.InterpretLayer, 'forward')
@@ -365,13 +365,13 @@ def test_the_open_pass_primes_and_reconstructs_with_nothing_of_system_two(tmp_pa
 
 def test_sentence_opening_and_inverse_are_invariant_to_both_delay_lanes(tmp_path, monkeypatch):
     import SentenceField
-    import SentenceLooks
+    import SentenceAttends
     from test_item14_unit_delay import _lesson
     from test_item18_expect import read
 
     model = _lesson(tmp_path, monkeypatch)
     owner = model._concept_owner()
-    open_look = SentenceLooks.open_look
+    open_look = SentenceAttends.open_look
     compared = []
 
     def compare(model, sid):
@@ -400,7 +400,7 @@ def test_sentence_opening_and_inverse_are_invariant_to_both_delay_lanes(tmp_path
         compared.append(sid)
         return result
 
-    monkeypatch.setattr(SentenceLooks, 'open_look', compare)
+    monkeypatch.setattr(SentenceAttends, 'open_look', compare)
     try:
         read(model, 'delta gamma beta alpha')
         assert compared

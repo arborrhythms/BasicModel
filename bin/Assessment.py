@@ -325,10 +325,10 @@ def _native_word_fields(model):
 def _attention_trace(model):
     """Observe each look's request and what it returned, without choosing
     or replaying an act."""
-    import SentenceLooks
-    from SentenceLooks import Looks
+    import SentenceAttends
+    from SentenceAttends import Attends
     walks, current = [], []
-    run, requested = Looks.run, SentenceLooks.attend
+    run, requested = Attends.run, SentenceAttends.attend
 
     def observed_request(model_, units, **kwargs):
         result = requested(model_, units, **kwargs)
@@ -356,11 +356,11 @@ def _attention_trace(model):
         finally:
             current.pop()
 
-    Looks.run, SentenceLooks.attend = observed_run, observed_request
+    Attends.run, SentenceAttends.attend = observed_run, observed_request
     try:
         yield walks
     finally:
-        Looks.run, SentenceLooks.attend = run, requested
+        Attends.run, SentenceAttends.attend = run, requested
 
 
 def _references(meaning):

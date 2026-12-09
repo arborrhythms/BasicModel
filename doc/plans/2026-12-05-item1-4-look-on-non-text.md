@@ -43,7 +43,7 @@ the hand-off or my own reading, and my own readings and proposals are marked as 
    word brackets (`bin/FamiliarTier.py:504-506`), then `ImagePercepts.attach` adds a row's
    image to the same bank (`:508-509`; section 2.2), and the bank is held for the looks
    (`:511`).
-10. `Looks.begin` (`bin/SentenceLooks.py:814`) takes that bank (`:824`), the word concepts
+10. `Looks.begin` (`bin/SentenceAttends.py:814`) takes that bank (`:824`), the word concepts
     (`:825`) and the live units (`:827`, from `state.spans`), prepares the place axes
     (`:847-848`), and makes look zero, the open look: `mapped_look(..., open=True)` reads
     every occurrence at its own activity (`:904-909`, `:109-111`), and `_keep_look(...,
@@ -60,15 +60,15 @@ calls `_read_round` (`:993`). In order:
     (`left`, `:974`; `choose_look`, `bin/Language.py:7039`). *Text assumed:* a row with every
     word read cannot look again, whatever else its bank holds.
 12. **The request.** `RequestRead` reads the opening's field, the last look's trace, the last
-    look's place and the STM stack (`bin/SentenceLooks.py:1009-1010`,
+    look's place and the STM stack (`bin/SentenceAttends.py:1009-1010`,
     `bin/RequestRead.py:54-75`) and gives a concept half `[V, B, 2]` and a place half of two
     codes of `WHERE_WIRES` (`:72-75`). A supplied reading asks for the word's concept instead
-    (`word_request`, `bin/SentenceLooks.py:276`, called at `:1030-1032`). *Text assumed:*
+    (`word_request`, `bin/SentenceAttends.py:276`, called at `:1030-1032`). *Text assumed:*
     `word_request` reads `concepts` and `pool_concept_rows`, both by word.
 13. **The map.** `narrow` (`:162`) calls `mapped_look` (`:94`): `Salience.salience` carries
     the request down over every occurrence of the bank (`bin/Salience.py:314-331`), the
     look's activity is that share bounded by each occurrence's own activity (`bounded`,
-    `bin/SentenceLooks.py:79`, `:113`), and the bank is read once under it (`read_look`,
+    `bin/SentenceAttends.py:79`, `:113`), and the bank is read once under it (`read_look`,
     `:35`, through `BasicPercepts.read_bank`). *Not text-bound in itself:* the map is over
     occurrences. With an image in the bank `read_bank` splits it by `image_offset`
     (`bin/BasicPercepts.py:2329-2422`) and hands the look's activity to the image's half
@@ -96,7 +96,7 @@ calls `_read_round` (`:993`). In order:
     `look_credit` (`:1038-1039`, `:1105-1109`) and `CandidateGrowth.at_look` (`:1073`,
     and after the loop `:743-747`). *Text assumed in two places I found:* `LookForecast` is
     built from `state.spans` (`:831-832`), and the occurrence credit measures on a grid of
-    `bank.surface_width` bytes (`bin/LookForecast.py:254-258`; `bin/SentenceLooks.py:593`).
+    `bank.surface_width` bytes (`bin/LookForecast.py:254-258`; `bin/SentenceAttends.py:593`).
 18. **Delimiter, then `interpret`** (`_look_interpret_and_spread_core`, `:472`). A unit that
     is a delimiter is read and not offered to `interpret` (`stands`, `:478-479`). Otherwise
     `interpret` is allowed where the word is known or its score is finite (`:480-481`), and
@@ -109,7 +109,7 @@ calls `_read_round` (`:993`). In order:
 19. **The trace for the next request.** The field at the reading taken, spread once or
     primed (`:516-526`, `at_rows` `bin/RequestRead.py:205`). Not text-bound.
 20. **The delimiter's context** reads the byte at the unit's start
-    (`bin/SentenceLooks.py:1138-1144`). Text.
+    (`bin/SentenceAttends.py:1138-1144`). Text.
 21. **The arrival** (in `body`, `:679`). Where `interpret` was taken the word arrives:
     `packed_arrival` perceives and symbolizes `words[ar, safe]`, the word's column of the
     slab, and deposits it (`bin/Models.py:21924-21946`). *Text assumed:* what arrives on the
@@ -139,13 +139,13 @@ calls `_read_round` (`:993`). In order:
 |---|---|
 | The walk's units | spans of bytes, forms, the learned cut, delimiters (`ModelAttention.py:270-351`) |
 | The unit-to-concept link | a word's concept and its objects (`:278-291`, `:154-215`) |
-| `can attend` | a word is left (`SentenceLooks.py:973-974`) |
+| `can attend` | a word is left (`SentenceAttends.py:973-974`) |
 | What a look lands on | one of `W` words (`:136-159`, `:1040-1093`) |
 | The place asked | text occurrences only (`RequestRead.py:105-151`) |
-| The place of a look, its window | `'text'` range by name; one interval of addresses (`SentenceLooks.py:1162-1171`, `:1378`) |
+| The place of a look, its window | `'text'` range by name; one interval of addresses (`SentenceAttends.py:1162-1171`, `:1378`) |
 | `interpret` | the word's key, the word marked, the word lowered (`:472-514`) |
 | What arrives on the tree | the word's column of the slab (`Models.py:21924-21946`) |
-| The field at `done` | an image is "which no look reads" (`SentenceLooks.py:1231-1242`) |
+| The field at `done` | an image is "which no look reads" (`SentenceAttends.py:1231-1242`) |
 | Forecast and credit | word spans; a grid of bytes (`:831-832`; `LookForecast.py:254-258`) |
 
 ## 2. Inputs that are not text, and how they are staged today
@@ -331,7 +331,7 @@ The unit-to-concept link is the generalization of the word-to-concept link. For 
 the word's concept, as now. For a thing or a pixel's place it is the concept of order zero
 its row of the first Pi brought (`bin/Places.py:13-16`: a row "brings a concept of order
 zero, as any row does (rule 21)"). `known` is where the unit has one. `word_activity`
-(`bin/SentenceLooks.py:136`) then needs no second case: a unit with a concept is scored by
+(`bin/SentenceAttends.py:136`) then needs no second case: a unit with a concept is scored by
 that concept's value at its reading, and a unit with none by its own presence, exactly as a
 word with no word concept is today (`:155`). This table is staged at `Looks.begin`, with the
 bank, so nothing is read on the host inside the loop. How a thing's row is mapped to its
@@ -371,7 +371,7 @@ activity, its `.where` band and the present's `.when` (`STMChunks.hold`,
 `bin/Memory.py:549-599`). No word arrives and nothing is put on the vine. This is the
 recorded decision "its leaf is kept unnamed (attention without interpret)". The unit is
 marked taken as a delimiter is (`state.record(word, interpreted, stands)`,
-`bin/SentenceLooks.py:498`): looked at and read, and not offered again. The bank's own
+`bin/SentenceAttends.py:498`): looked at and read, and not offered again. The bank's own
 activity over it is not lowered, as a delimiter's is not. Whether it may be looked at again
 is question 5.
 
@@ -400,7 +400,7 @@ such link to follow: it is the object. Proposed:
 No new charge and no new account. A look that lands on a non-text unit is one `attend` at
 one round: one turn of the row's limit, one operator at `operatorCost` in
 `WholePaths.operator_count`, one unit on the meter, as any look. A look that finds nothing
-is already charged (`Looks.operators`, `bin/SentenceLooks.py:774-775`). The open look is not
+is already charged (`Looks.operators`, `bin/SentenceAttends.py:774-775`). The open look is not
 chosen and, on the hand-off's reading of Alec's ruling, is not charged; it already reads the
 image. When `push()` and `interpret()` are operators of the menu each is charged as Alec
 ruled ("all mental operations count against the budget"); that is their plan's to build.
@@ -456,7 +456,7 @@ move at steps 2, 4 and 6 I could not tell from reading; each is to be found by r
 file after its step, and listed in the hand-off with its reason.
 
 1. **A look's place through the occurrence's own range.** `look_place`
-   (`bin/SentenceLooks.py:1378`) and the endpoints of `place_axes`
+   (`bin/SentenceAttends.py:1378`) and the endpoints of `place_axes`
    (`bin/RequestRead.py:123`) read `registry.band` at the address. Equal for every model
    with no scene. New test: for a text bank, the wires of a look's place are those of the
    address; for a bank with a scene, the place of a map that passes only the image's
@@ -503,7 +503,7 @@ file after its step, and listed in the hand-off with its reason.
 
 Docs with the code, at the step that makes each untrue: `doc/Philosophy.md:3381`,
 `todo.md:448-482`, `doc/Params.md:430` (64 against 128 today), the docstrings at
-`bin/SentenceLooks.py:1231` and `bin/ModelAttention.py:219`.
+`bin/SentenceAttends.py:1231` and `bin/ModelAttention.py:219`.
 
 ## 6. Open questions for Alec
 
@@ -549,5 +549,5 @@ Docs with the code, at the step that makes each untrue: `doc/Philosophy.md:3381`
 - Whether `interpret` is now charged as an operator of its own.
 - Which assertions of the scene tests move at each step.
 - What the compiled sentence regions (`regions['narrow']`,
-  `regions['look_interpret_and_spread']`, `bin/SentenceLooks.py:879-892`) need for a unit
+  `regions['look_interpret_and_spread']`, `bin/SentenceAttends.py:879-892`) need for a unit
   axis whose width follows the bank.

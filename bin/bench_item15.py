@@ -378,7 +378,7 @@ def main():
             # A second, untimed update counts implicit Python scalar reads
             # that cProfile's C-call events do not report. Counter bookkeeping
             # never reads a tensor to identify a repeated lookup.
-            import SentenceLooks
+            import SentenceAttends
             from Spaces import Codebook
             host, at_look, calls = Counter(), Counter(), Counter()
             in_look = [False]
@@ -429,7 +429,7 @@ def main():
                         sites[(Path(caller.f_code.co_filename).name, caller.f_code.co_name, name)] += 1
                     return function(*a, **kw)
                 return invoke
-            lookup, looks = Codebook.lookup_rows, SentenceLooks.Looks.run
+            lookup, looks = Codebook.lookup_rows, SentenceAttends.Attends.run
             def rows_read(book, indices, **kw):
                 if torch.compiler.is_compiling():
                     return lookup(book, indices, **kw)
@@ -485,13 +485,13 @@ def main():
                 for name, function in methods.items():
                     setattr(torch.Tensor, name, counted(name, function))
                 BasicModel._execute_input_sentence = sentence
-                Codebook.lookup_rows, SentenceLooks.Looks.run = rows_read, looking
+                Codebook.lookup_rows, SentenceAttends.Attends.run = rows_read, looking
                 step()
             finally:
                 for name, function in methods.items():
                     setattr(torch.Tensor, name, function)
                 BasicModel._execute_input_sentence = execute_sentence
-                Codebook.lookup_rows, SentenceLooks.Looks.run = lookup, looks
+                Codebook.lookup_rows, SentenceAttends.Attends.run = lookup, looks
             if args.path_audit:
                 record['trial_growth'] = trial_audit
                 record['selected_paths'] = model._last_sentence_credit['winner'].tolist()
@@ -544,7 +544,7 @@ def main():
                 def timed_score(*a, **kw):
                     return timed(finish, 'score', 'explore' if kw.get('base') is not None else 'exploit', *a, **kw)
 
-                with patch.object(SentenceLooks.Looks, 'run', timed_looks), patch.object(WholePaths, 'finish', timed_score):
+                with patch.object(SentenceAttends.Attends, 'run', timed_looks), patch.object(WholePaths, 'finish', timed_score):
                     step()
                 record['path_seconds'] = durations
             if args.dispatch_census:

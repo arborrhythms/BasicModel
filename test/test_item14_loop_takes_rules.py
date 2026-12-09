@@ -111,20 +111,20 @@ def composing(monkeypatch, model):
 
 @pytest.mark.usefixtures('taught_models')
 def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkeypatch):
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
     model._attention_supplied_reading = SourceOrder()
     model.eval()
-    paths, run = [], Looks.run
+    paths, run = [], Attends.run
 
     def recorded(self, stack=None):
         result = run(self, stack)
         paths.append(self)
         return result
 
-    monkeypatch.setattr(Looks, 'run', recorded)
+    monkeypatch.setattr(Attends, 'run', recorded)
     choices, offers = composing(monkeypatch, model)
     try:
         with torch.no_grad():
@@ -218,14 +218,14 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
     """Read ``cat dog`` through the loop; returns the path and its actions.
     ``limit``: the turns the row has. ``every_rule``: each round takes a
     rule whenever one is offered."""
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import SourceOrder, push_action, pushing
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
     model._attention_supplied_reading = SourceOrder()
     model.eval()
     assert not bool(model.languageSpace.runs('done'))
-    paths, begin, run = [], Looks.begin, Looks.run
+    paths, begin, run = [], Attends.begin, Attends.run
 
     def begun(self, stack=None):
         if limit is not None:
@@ -237,8 +237,8 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
         paths.append(self)
         return result
 
-    monkeypatch.setattr(Looks, 'begin', begun)
-    monkeypatch.setattr(Looks, 'run', recorded)
+    monkeypatch.setattr(Attends, 'begin', begun)
+    monkeypatch.setattr(Attends, 'run', recorded)
     chooser = model._stm_reducer()
     looks = 2 + len(chooser.fragment_kinds)
     if every_rule:
@@ -304,11 +304,11 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
     a round could take."""
     from pathlib import Path
     import Models
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from util import init_config
     from data import TheData
     from taught_cut import taught_cut, install
-    assert not hasattr(Looks, '_advance_round')
+    assert not hasattr(Attends, '_advance_round')
     cut = taught_cut()
     config = Path(__file__).resolve().parents[1] / 'data' / 'MM_ltm_consolidation_fixture.xml'
     init_config(path=str(config), defaults_path=str(config.parent / 'model.xml'))
@@ -333,7 +333,7 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
         args[11] = watched
         return bricks(self, *args, **kwargs)
 
-    run = Looks.run
+    run = Attends.run
 
     def recorded(self, stack=None):
         result = run(self, stack)
@@ -341,7 +341,7 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
         return result
 
     monkeypatch.setattr(type(model), '_run_sentence_word_bricks', wrapped)
-    monkeypatch.setattr(Looks, 'run', recorded)
+    monkeypatch.setattr(Attends, 'run', recorded)
     try:
         with torch.no_grad():
             model.forward(model.inputSpace.prepInput(['alpha gamma']))

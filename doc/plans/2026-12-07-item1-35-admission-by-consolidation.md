@@ -76,7 +76,7 @@ def test_a_learned_read_keeps_its_weight_through_any_number_of_steps():
 
 - [ ] **Step 2: Run them.** Expected: FAIL, the first with other inputs in the list (the nearest admitted inputs), the second with `AttributeError: order_zero_admission`.
 - [ ] **Step 3: Implement `OrderZeroAdmission`.** Keep `stated`, `reading`, the pending rows and drops, and `statement_drops`; a row's list is its stated inputs in order, written with `SelectedSigma.select`; delete the positions, the selector, the period and the loss. Rename every use in `bin/`.
-- [ ] **Step 4: Run** `test/test_item135_admission.py`, `test/test_item135_order_zero_admission.py`, `test/test_item17_order_zero.py`, `test/test_open_look.py`. Expected: PASS.
+- [ ] **Step 4: Run** `test/test_item135_admission.py`, `test/test_item135_order_zero_admission.py`, `test/test_item17_order_zero.py`, `test/test_open_attend.py`. Expected: PASS.
 - [ ] **Step 5: Commit** (`Order zero holds only what was admitted to it`).
 
 ### Task 2: The orders above hold only what was admitted

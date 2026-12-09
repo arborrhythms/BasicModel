@@ -14,7 +14,7 @@ What is production and what is the test's own:
   holds it (:meth:`Memory.STMChunks.act`): one column of its words' rows at
   full activity, as a look whose aperture spans several words leaves them.
 - Its imagined field is what the production ``imagine`` makes of that entry:
-  :meth:`SentenceLooks.Looks._imagine` (the way back, :meth:`Looks._way_back`,
+  :meth:`SentenceAttends.Attends._imagine` (the way back, :meth:`Attends._way_back`,
   through :func:`Salience.reverse`), the attended buffer's rows and activity,
   spread over the basic percepts. No line of ``bin/`` is replaced.
 - The answer is the test's own: a small network (:class:`Readout`) that reads
@@ -89,12 +89,12 @@ def entry(rows, width):
 
 
 def looks_of(model):
-    """What :meth:`Looks._imagine` reads of the look that runs it: the model
+    """What :meth:`Attends._imagine` reads of the look that runs it: the model
     and the concept owner of its walk."""
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     owner = model._concept_owner()
     looks = types.SimpleNamespace(model=model, _walk_state=types.SimpleNamespace(owner=owner))
-    looks._way_back = lambda readings: Looks._way_back(looks, readings)
+    looks._way_back = lambda readings: Attends._way_back(looks, readings)
     return looks
 
 
@@ -102,10 +102,10 @@ def imagined(model, held):
     """The attended field ``imagine`` lights for an entry holding the word
     rows ``held``: each basic percept's activity, ``[R]``."""
     from BasicPercepts import attended_capacity
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     R = len(model._concept_owner().basic_percepts.index)
     with torch.no_grad():
-        rows, activity = Looks._imagine(looks_of(model), entry(held, attended_capacity()))
+        rows, activity = Attends._imagine(looks_of(model), entry(held, attended_capacity()))
     field = torch.zeros(R + 1).scatter_reduce(0, torch.where(rows[0] >= 0, rows[0], R), activity[0].float(), 'amax')
     return field[:R]
 

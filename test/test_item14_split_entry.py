@@ -184,7 +184,7 @@ def test_a_composed_entry_is_split_by_its_modules_own_reverse(tmp_path, monkeypa
     what that reverse gives of the entry's value, not the children the tree
     kept ("The learned inverse"); gradients reach the module's parameters and
     the split entry's value."""
-    from SentenceLooks import split_entry
+    from SentenceAttends import split_entry
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
@@ -221,7 +221,7 @@ def test_the_split_does_not_use_the_generate_walk(tmp_path, monkeypatch):
     """The split is the graph's reverse alone: the generate walk's inverse
     (``Generative.selected_inverse``) and its reverse step are never run."""
     import Generative
-    from SentenceLooks import split_entry
+    from SentenceAttends import split_entry
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
@@ -247,7 +247,7 @@ def test_the_split_does_not_use_the_generate_walk(tmp_path, monkeypatch):
 def test_implies_splits_by_its_balanced_reverse(tmp_path, monkeypatch):
     """``implies`` composes the mean of its operands; its reverse gives two
     equal parts that compose back to the entry, with no bank."""
-    from SentenceLooks import split_entry
+    from SentenceAttends import split_entry
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
@@ -278,7 +278,7 @@ def test_a_face_with_no_reverse_leaves_the_row_unchanged(tmp_path, monkeypatch):
     """A rule whose module has no ``.reverse()`` without a bank does not
     split: the row stands as it was, and a row in the same batch that chose
     a face with a reverse is split."""
-    from SentenceLooks import split_entry
+    from SentenceAttends import split_entry
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
@@ -302,7 +302,7 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
     the entry's value; one with none (``non`` discards the evidence; the
     reference faces ``interpret`` and ``symbolize`` have no ``.reverse()``)
     leaves the row unchanged."""
-    from SentenceLooks import split_entry
+    from SentenceAttends import split_entry
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
@@ -331,7 +331,7 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
 
 
 def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkeypatch):
-    from SentenceLooks import Looks, split_entry
+    from SentenceAttends import Attends, split_entry
     from taught_cut import install, taught_cut
     from test_item17_places import nominate
     from test_item18_expect import lesson, read
@@ -355,9 +355,9 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
         assert torch.all(choice['tree'] == -1)
         assert torch.all(choice['rule'] == -1)
 
-        # Verify Looks executes split_entry in eager mode when round_reverse_rules is enabled
+        # Verify Attends executes split_entry in eager mode when round_reverse_rules is enabled
         # and a reverse column is selected without a tree operator.
-        import SentenceLooks
+        import SentenceAttends
         calls = []
         orig_split = split_entry
 
@@ -365,7 +365,7 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
             calls.append((gate.clone(), choice_idx.clone()))
             return orig_split(lang, stm, gate, choice_idx)
 
-        monkeypatch.setattr(SentenceLooks, 'split_entry', tracked_split)
+        monkeypatch.setattr(SentenceAttends, 'split_entry', tracked_split)
         model.round_reverse_rules = True
         nominate(model, ('alpha', 'gamma', 'beta', 'delta'))
         unary_names = [rule.method_name for rule in language._generate_unary_rules]

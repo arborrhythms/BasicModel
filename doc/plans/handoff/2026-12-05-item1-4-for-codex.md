@@ -9,7 +9,7 @@ and what is not yours to do. The long record is
 
 Before, a sentence's words were composed in two places: a compose loop of looks, and three
 compose rounds run inside each word's arrival, with more rounds at the close. Now there is
-one loop, `Looks._run_compose_loop` (`bin/SentenceLooks.py`). At each round a row takes one
+one loop, `Looks._run_compose_loop` (`bin/SentenceAttends.py`). At each round a row takes one
 operator from one menu (`LanguageSpace.choose_look`, `bin/Language.py`): a look (`attend` or
 a fragment), a compose rule, or `done`. Nothing is composed outside that loop. A rule is
 written at the column of the loop's round (the trace is `attentionBudget` columns wide; the
@@ -30,7 +30,7 @@ The commits, oldest first (all on `item1-4-single-stage` after `c2da3aab78`):
 | `325ed0c971`, `c882d847f2` | no composition outside the loop; the program ordered by column position removed |
 | `83c0b850c2` | a rule is written at the loop's round; the three slots a word are gone |
 | `ee653410c9` | `done` is charged as an operator on every path |
-| `dbcced6b65`, `384faa8f4d` … `4aae5c446a` | tests name their operators; one detach in `bin/SentenceLooks.py` |
+| `dbcced6b65`, `384faa8f4d` … `4aae5c446a` | tests name their operators; one detach in `bin/SentenceAttends.py` |
 | `eab9cfa80b` | the answer's error times MAX_N in a path's cost |
 
 **The consequence that explains most failures.** A model that has learned no grammar and is
@@ -146,7 +146,7 @@ list if it differs.
 | `test_native_attention_field::test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit` | the stub did not pass the loop round's departures; babbling | `7cf6ceba27` |
 | `test_item17_one_rule_measure::test_one_rule_taught_to_be_undone[surface]` | a test wrapper did not pass a `legality=True` reading through | `7cf6ceba27` |
 | `test_identification_evidence::test_native_sentence_carries_paired_identification_to_its_row` | babbling (`non`) | `597ba8bd1d`; still fails about 1 run in 6, see 3.3 |
-| `test_no_graph_at_sentence_end::test_xor_batches_hold_no_graph` | the expectation stages kept after the loop held the loop's graph | `c5e4b175a6` (`bin/SentenceLooks.py`, `.detach()`) |
+| `test_no_graph_at_sentence_end::test_xor_batches_hold_no_graph` | the expectation stages kept after the loop held the loop's graph | `c5e4b175a6` (`bin/SentenceAttends.py`, `.detach()`) |
 | `test_parts_of_speech::test_kept_readings_alone_supply_argument_views`, `test_percept_transitivity::test_native_kept_readings_have_transitive_percept_codes` | babbling (`bind`, a marker, `swap`) | `6986760c54`, `4aae5c446a` |
 | `test_ltm_consolidation` `TestProvisioning` (2) and `TestRuntimeUserIngestion` (4): "a supplied truth cannot assert an open reference" | the fixture's score patches no longer pick the rule; the untaught model took `bind` over its one word about 30 times, which opens a reference | `dbcced6b65`, `CONTROLLED_READING`; a residual miss remains, see 3.3 |
 | `test_item20_round5_unary::test_sentence_storage_uses_the_existing_execution_bound_without_resize` | asserted the old bound | fixed in `83c0b850c2` |
@@ -282,7 +282,7 @@ Needing his call; leave the tests failing and do not work around them:
 
 ## 5a. Changed after this file was written (2026-12-05)
 
-A legacy cleanup followed: in `bin/SentenceLooks.py`, `_read_round`, `_step_round` and
+A legacy cleanup followed: in `bin/SentenceAttends.py`, `_read_round`, `_step_round` and
 `_choose_round` take every argument (no round outside the loop's schedule),
 `_look_interpret_and_spread` takes no `anticipated`, and the walk state has no `regions`,
 `narrow_fn` or `look_interpret_fn`; in `bin/Models.py` three unused `_protect` blocks are

@@ -187,7 +187,7 @@ def operator_count(language, observation, output_trace, like):
     reads them (whether the path took any but ``done``). Where its compose loop
     ran: each round the loop took, whatever the round took and whether or
     not it applied, and the ``done`` that ended it
-    (:meth:`SentenceLooks.Looks.operators`). Where no loop ran: each word
+    (:meth:`SentenceAttends.Attends.operators`). Where no loop ran: each word
     that arrived and each compose application. To either, its generated
     operators."""
     loop = observation.get('operators')
@@ -231,7 +231,7 @@ def answer_length(observation, construction):
     walk made the answer, the words it said of the words the answer holds
     room for (``AnswerConstruction.length``). Elsewhere, where the compose
     loop ran, the readings its ``act`` painted, of every column it can paint
-    (``SentenceLooks.LoopOperators.answer``): zero in a row that never acted."""
+    (``SentenceAttends.LoopOperators.answer``): zero in a row that never acted."""
     if construction is not None and construction.length is not None:
         return construction.length
     loop = observation.get('operators')
@@ -255,7 +255,7 @@ def not_trying(language, observation, count, like):
     none but ``done`` (``count`` less the loop's ``done`` zero) and zero
     where it took one; its gradient is that
     of MAX_N × the probability the compose loop's first round put on
-    ``done`` (:meth:`SentenceLooks.Looks.operators`), which is the
+    ``done`` (:meth:`SentenceAttends.Attends.operators`), which is the
     expected value of the first, so the gradient lowers the choice of
     taking nothing."""
     loop = observation.get('operators')

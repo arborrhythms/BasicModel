@@ -16,7 +16,7 @@ replaces it.
   which changes how every sentence is read and is not yet merged.
 - **Files you do not change**, because item 1.4 changes them at every pass: `bin/BasicPercepts.py`,
   `bin/Spaces.py`, `bin/Layers.py`, `bin/Language.py`, `bin/Models.py`, `bin/Salience.py`,
-  `bin/FamiliarTier.py`, `bin/SentenceLooks.py`, `bin/FragmentRead.py`, `bin/Meronomy.py`,
+  `bin/FamiliarTier.py`, `bin/SentenceAttends.py`, `bin/FragmentRead.py`, `bin/Meronomy.py`,
   `bin/WordSurfaces.py`, `data/model.xml`, `data/model.xsd`. Where your work needs a change in
   one of them, write what is needed in section 9 of this document and go on; it is folded into
   an item 1.4 pass.

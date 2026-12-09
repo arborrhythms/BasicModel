@@ -34,7 +34,7 @@ Branch `item1-4` includes Claude’s handoff at `36d34833a7`. Commit `ccaf41dff1
 
 Section 3.3 reserves `operators_final_b::forced_not_and_or_descend_and_snapshot_certificate` (context-band residual) and `item14_not_trying::e_the_gradient_reaches_the_compose_chooser_and_lowers_done` (intermittent chooser-gradient comparison). Both remain with their owners.
 
-Alec confirmed that Claude’s `interpret` change has yet to land. The proposed vocabulary for review is *look* → *attention* as a noun or *attends* as a verb, `Looks` → `Attending`, `LookBuffer` → `AttendedField`, and `choose_look` → `choose_round`. The chooser already has an internal `_choose_round` wrapper, which the eventual map should distinguish. The 48-file before/after comparison belongs to that future names-only commit. The run loop also calls the terminal operation `close` where the implementation uses `done`, and describes `think` separately from `interpret`. Claude owns `output` → `act`, `drop` and `next`.
+Alec confirmed that Claude’s `interpret` change has yet to land. The proposed vocabulary for review is *look* → *attention* as a noun or *attends* as a verb, `Looks` → `Attending`, `AttendBuffer` → `AttendedField`, and `choose_look` → `choose_round`. The chooser already has an internal `_choose_round` wrapper, which the eventual map should distinguish. The 48-file before/after comparison belongs to that future names-only commit. The run loop also calls the terminal operation `close` where the implementation uses `done`, and describes `think` separately from `interpret`. Claude owns `output` → `act`, `drop` and `next`.
 
 ## Verification
 

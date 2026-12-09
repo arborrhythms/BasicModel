@@ -28,10 +28,10 @@ def supplied(model, monkeypatch, after):
     ``enqueue`` of each unit at the round after it, then the tree operators
     named in ``after`` one a round, then ``done``. Returns the tree as each
     round's choice read it."""
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing
     chooser = model._stm_reducer()
-    choose_look, choose_round = chooser.choose_look, Looks._choose_round
+    choose_look, choose_round = chooser.choose_look, Attends._choose_round
     left, trees = list(after), []
     painted.clear()
     buffers.clear()
@@ -52,22 +52,22 @@ def supplied(model, monkeypatch, after):
         trees.append(held_stack)
         buffers.append(args[-1])
         return choose_round(self, state, rounds, inputs, held_stack, *args, **kwargs)
-    end = Looks.end
+    end = Attends.end
 
     def ended(self):
         result = end(self)
         painted.append(self.output_readings())
         return result
-    operators = Looks.operators
+    operators = Attends.operators
 
     def counted(self):
         result = operators(self)
         answers.append(result.answer)
         return result
-    monkeypatch.setattr(Looks, 'operators', counted)
+    monkeypatch.setattr(Attends, 'operators', counted)
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
-    monkeypatch.setattr(Looks, '_choose_round', recorded)
-    monkeypatch.setattr(Looks, 'end', ended)
+    monkeypatch.setattr(Attends, '_choose_round', recorded)
+    monkeypatch.setattr(Attends, 'end', ended)
     return trees
 
 
@@ -141,15 +141,15 @@ def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkey
 def generated(monkeypatch):
     """Record what each act generated: what the entry held and what the
     way back gave, row 0's filled columns."""
-    from SentenceLooks import Looks
-    original, record = Looks._generate, []
+    from SentenceAttends import Attends
+    original, record = Attends._generate, []
 
     def generate(self, readings):
         record.append(None)                      # generating: the way back is this entry's
         result = original(self, readings)
         record[-1] = (filled((readings[0],)), filled((result[0],)))
         return result
-    monkeypatch.setattr(Looks, '_generate', generate)
+    monkeypatch.setattr(Attends, '_generate', generate)
     return record
 
 
@@ -176,7 +176,7 @@ def test_act_speaks_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
 
 def test_an_acted_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp_path, monkeypatch):
     import Salience
-    from SentenceLooks import strongest
+    from SentenceAttends import strongest
     reverse, calls = Salience.reverse, []
 
     def recorded(owner, concepts, rows, **kwargs):
@@ -234,8 +234,8 @@ def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
 
 
 def test_think_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
-    from SentenceLooks import Looks
-    step, presented = Looks._field_step, []
+    from SentenceAttends import Attends
+    step, presented = Attends._field_step, []
 
     def recorded(self, name, selected, stm, inputs, buffer):
         if name == 'think' and bool(selected.any()):
@@ -244,7 +244,7 @@ def test_think_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
             presented.append(not torch.equal(result[0].current[0], inputs.current[0]))
             return result
         return step(self, name, selected, stm, inputs, buffer)
-    monkeypatch.setattr(Looks, '_field_step', recorded)
+    monkeypatch.setattr(Attends, '_field_step', recorded)
     trees = read(tmp_path, monkeypatch, ['think'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
@@ -278,8 +278,8 @@ def test_imagine_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkey
 
 def test_imagine_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, monkeypatch):
     import Salience
-    from SentenceLooks import Looks, strongest
-    reverse, imagine, calls, inside = Salience.reverse, Looks._imagine, [], []
+    from SentenceAttends import Attends, strongest
+    reverse, imagine, calls, inside = Salience.reverse, Attends._imagine, [], []
 
     def recorded(owner, concepts, rows, **kwargs):
         values = reverse(owner, concepts, rows, **kwargs)
@@ -294,7 +294,7 @@ def test_imagine_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, 
         finally:
             inside.append(None)
     monkeypatch.setattr(Salience, 'reverse', recorded)
-    monkeypatch.setattr(Looks, '_imagine', imagining)
+    monkeypatch.setattr(Attends, '_imagine', imagining)
     trees = read(tmp_path, monkeypatch, ['imagine'])
     before = trees[-2]
     # What is imagined is the root, the oldest entry, with what is under it.
@@ -429,7 +429,7 @@ def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
 
 def test_field_directions_and_one_pump_delay(monkeypatch):
     from types import SimpleNamespace
-    from SentenceLooks import Looks, LookInputs
+    from SentenceAttends import Attends, LookInputs
     from symbol_fixtures import only_stated, weigh
     from test_item14_unit_delay import _two_orders
 
@@ -442,7 +442,7 @@ def test_field_directions_and_one_pump_delay(monkeypatch):
     selected = torch.tensor([True, False])
     def project(name, field):
         inputs = LookInputs(None, None, None, field, None, None, None, None, None)
-        result, _ = Looks._field_step(looks, name, selected, None, inputs, None)
+        result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         torch.testing.assert_close(result.current[1], field[1])
         return result.current
 
@@ -460,7 +460,7 @@ def test_field_directions_and_one_pump_delay(monkeypatch):
 
 def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(monkeypatch):
     from types import SimpleNamespace
-    from SentenceLooks import Looks, LookBuffer, LookInputs
+    from SentenceAttends import Attends, AttendBuffer, LookInputs
     from basic_fixtures import feature
     from test_cs_sparse_weights import _cs, _mint_row
     from test_item14_unit_delay import _keyed
@@ -479,15 +479,15 @@ def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(mo
     ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
     ids[:, 0] = percept
     activity = (ids >= 0).float().requires_grad_()
-    buf = LookBuffer(torch.tensor([17, 18]), ids, activity, None)
-    result, kept = Looks._field_step(looks, 'conceptualize', selected, None, inputs, buf)
+    buf = AttendBuffer(torch.tensor([17, 18]), ids, activity, None)
+    result, kept = Attends._field_step(looks, 'conceptualize', selected, None, inputs, buf)
     assert kept is buf
     assert result.current[0, seat, 0] > .4
     assert not result.current[0, sigma.nOutput:].count_nonzero()
     torch.testing.assert_close(result.current[1], current[1])
     derivative, = torch.autograd.grad(result.current[0, seat, 0], activity)
     assert derivative[0, 0] > 0 and not derivative[1].count_nonzero()
-    same, seen = Looks._field_step(looks, 'visualize', selected, None, result, buf)
+    same, seen = Attends._field_step(looks, 'visualize', selected, None, result, buf)
     assert same is result
     assert seen.unit.tolist() == [-1, 18]
     assert seen.activity[0, seen.percepts[0] == percept].sum() > 0
@@ -496,7 +496,7 @@ def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(mo
 
 def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(monkeypatch):
     from types import SimpleNamespace
-    from SentenceLooks import Looks, LookBuffer, LookInputs
+    from SentenceAttends import Attends, AttendBuffer, LookInputs
     from basic_fixtures import feature
     from symbol_fixtures import only_stated, weigh
     from test_item14_unit_delay import _two_orders
@@ -512,12 +512,12 @@ def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(mo
     unit = torch.tensor([7, 8])
     ids = torch.full((2, 1), percept)
     activity = torch.ones(2, 1)
-    buf = LookBuffer(unit.clone(), ids.clone(), activity.clone(), None)
+    buf = AttendBuffer(unit.clone(), ids.clone(), activity.clone(), None)
     initial = torch.zeros(2, owner.nVectors, 2)
     inputs = LookInputs(None, None, None, initial, None, None, None, None, None)
 
     def pump(state):
-        result, kept = Looks._field_step(looks, 'cognize', chosen, None, state, buf)
+        result, kept = Attends._field_step(looks, 'cognize', chosen, None, state, buf)
         assert kept is buf
         for actual, expected in zip(kept[:3], (unit, ids, activity)):
             assert torch.equal(actual, expected)
@@ -536,7 +536,7 @@ def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(mo
 
 def test_think_presents_a_named_root_with_its_two_evidence_lanes():
     from types import SimpleNamespace
-    from SentenceLooks import Looks, LookInputs
+    from SentenceAttends import Attends, LookInputs
     from test_cs_sparse_weights import _cs, _mint_row
     owner = _cs(nS=64, order=2)
     row = _mint_row(owner, 0, 9101)
@@ -547,7 +547,7 @@ def test_think_presents_a_named_root_with_its_two_evidence_lanes():
     tree, _ = C.deposit(C.empty(1, 2, value.shape[-1]), value, gate, order=0,
                         row=row, named=True, truth=torch.tensor([.6, .4]))
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
-    result, _ = Looks._field_step(looks, 'think', gate, tree, opened, None)
+    result, _ = Attends._field_step(looks, 'think', gate, tree, opened, None)
     expected = field.clone()
     expected[0, row] = torch.tensor([.6, .4])
     torch.testing.assert_close(result.current, expected)
@@ -562,19 +562,19 @@ def acting(tmp_path, monkeypatch):
     """A model that has read 'alpha gamma beta' with each word known, the
     path's looks and the tree as its last round read it. The caller ends
     the model."""
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from taught_cut import install, taught_cut
     from test_item17_places import nominate
     from test_item18_expect import lesson, read
     model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine think'), taught_cut())
     nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
     trees, seen = supplied(model, monkeypatch, []), []
-    end = Looks.end
+    end = Attends.end
 
     def ended(self):
         seen.append(self)
         return end(self)
-    monkeypatch.setattr(Looks, 'end', ended)
+    monkeypatch.setattr(Attends, 'end', ended)
     with torch.no_grad():
         read(model, 'alpha gamma beta')
     return model, seen[-1], trees[-1]
@@ -595,7 +595,7 @@ def said(looks, row):
     """What a word says: its concept alone taken down the way back to the
     basic percepts, the strongest of them."""
     import Salience
-    from SentenceLooks import strongest
+    from SentenceAttends import strongest
     owner = looks._walk_state.owner
     concepts = torch.zeros(int(owner.nVectors), 1, 1, 2)
     concepts[row, 0, 0, 0] = 1.

@@ -1160,7 +1160,7 @@ def _cached_bool_scalar(device, flag):
     return t
 
 
-class STMLookHistory(NamedTuple):
+class STMAttendHistory(NamedTuple):
     """One sentence path's narrowed looks. A column has one tensor row per turn."""
     occurrences: LookHistory | None
     observations: dict[str, torch.Tensor]
@@ -1217,11 +1217,11 @@ class STMLookHistory(NamedTuple):
         if choice is not None:
             decisions = self._write(decisions, choice, turn, budget, in_place=in_place)
         if costs is None:
-            return STMLookHistory(self.occurrences, observations, decisions,
+            return STMAttendHistory(self.occurrences, observations, decisions,
                                   self.errors if in_place else self.errors.clone(),
                                   self.active if in_place else self.active.clone())
         errors = torch.stack(costs)
-        return STMLookHistory(self.occurrences, observations, decisions, self.errors.to(errors) + errors, self.active | active)
+        return STMAttendHistory(self.occurrences, observations, decisions, self.errors.to(errors) + errors, self.active | active)
 
     def decision(self, turn, index, where, code):
         # The occurrence history gives the word. Its place and code are
@@ -1249,7 +1249,7 @@ class ModelState(torch.nn.Module):
         self.look_costs = None
         self.opening_concept_cost = None
         # The field's activation over symbols as the last sentence's looks
-        # left it, ``[B, V, 2]`` detached (``Looks.end``).
+        # left it, ``[B, V, 2]`` detached (``Attends.end``).
         self.field_activation = None
 
         # A tick names one durable head per stream. Signed names use the
@@ -1332,7 +1332,7 @@ class ModelState(torch.nn.Module):
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
     def begin_looks(self, spans, present, occurrences=None):
-        self.look_history = STMLookHistory.empty(self.when_code, present, occurrences)
+        self.look_history = STMAttendHistory.empty(self.when_code, present, occurrences)
         self.look_costs = None
         empty = spans.new_full((len(spans), 2), -1)
         if self.last_where is None or self.last_where.shape != empty.shape:

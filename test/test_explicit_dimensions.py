@@ -198,9 +198,9 @@ def _run_xor_grammar_in_process():
     from collections import defaultdict
     from unittest.mock import patch
     from Models import BasicModel, ModelFactory
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     arrivals = defaultdict(list)
-    run = Looks.run
+    run = Attends.run
     commit = BasicModel._commit_sentence
 
     def capture_arrival(looks, **options):
@@ -224,7 +224,7 @@ def _run_xor_grammar_in_process():
             model._grammar_gate_reconstructions = texts
             model._grammar_gate_unavailable = unavailable.detach().cpu().tolist()
         return commit(model, state, sid, active, *args)
-    with patch.object(Looks, 'run', capture_arrival), patch.object(BasicModel, '_commit_sentence', capture):
+    with patch.object(Attends, 'run', capture_arrival), patch.object(BasicModel, '_commit_sentence', capture):
         results = ModelFactory.run("data/XOR_grammar.xml")
     model = results[0][2]  # (name, rCorrect, model)
     # One reconstruction (seventeenth pass, item 8): the open field's

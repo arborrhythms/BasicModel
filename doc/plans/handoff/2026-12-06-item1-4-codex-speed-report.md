@@ -28,7 +28,7 @@ On ArborStudio (Python 3.12.13, PyTorch 2.15.0), the unmodified lesson exhausted
 
 | Own seconds | Calls | Function | Principal direct callers |
 |---:|---:|---|---|
-| 10.82 | 3,690,024 | `torch.where` | `STMChunks.clear`, the state mask in `SentenceLooks._push`, `STMChunks.write` |
+| 10.82 | 3,690,024 | `torch.where` | `STMChunks.clear`, the state mask in `SentenceAttends._push`, `STMChunks.write` |
 | 7.10 | 3,426 | `Language._distinct_departures` | operation selection `forward` |
 | 6.98 | 1,100,783 | `Tensor.gather` | `Expectation.match_symbols` (5.28 s), `_distinct_departures`, `ReferenceContext.composition_orders` |
 | 6.80 | 33 | autograd engine `run_backward` | PyTorch `_engine_run_backward` |
@@ -90,7 +90,7 @@ ArborStudio ran the entire trust file under cProfile in 3,143.65 wall seconds. O
 
 | Own seconds | Calls | Function | Principal direct callers |
 |---:|---:|---|---|
-| 217.58 | 106,293,068 | `<built-in method torch.where>` | `Memory.py:501 clear`, `SentenceLooks.py:620 <lambda>`, `Memory.py:483 write` |
+| 217.58 | 106,293,068 | `<built-in method torch.where>` | `Memory.py:501 clear`, `SentenceAttends.py:620 <lambda>`, `Memory.py:483 write` |
 | 199.20 | 745 | `<method 'run_backward' of 'torch._C._EngineBase' objects>` | `graph.py:1100 _engine_run_backward` |
 | 133.21 | 31,175,466 | `<method 'gather' of 'torch._C.TensorBase' objects>` | `Expectation.py:401 match_symbols`, `ReferenceContext.py:139 composition_orders`, `Language.py:7027 _distinct_departures` |
 | 118.83 | 97,153 | `Language.py:7027 _distinct_departures` | `Language.py:7346 forward` |

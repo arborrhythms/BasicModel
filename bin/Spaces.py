@@ -15269,7 +15269,7 @@ class ConceptualSpace(Space):
         In a sentence read by looks the concepts' step is the look (plan
         §9.5): the opening sets what is one step back to the last opening
         (:meth:`_step_concepts_at_opening`) and each look to the look
-        before (:class:`SentenceLooks.Looks`), over what this step left."""
+        before (:class:`SentenceAttends.Attends`), over what this step left."""
         for kind in self._DELAY_BUFFERS:
             state = self._delay_state(kind)
             if state is None:

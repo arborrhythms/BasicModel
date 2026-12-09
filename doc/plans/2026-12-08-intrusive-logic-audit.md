@@ -4,10 +4,10 @@ This audit was read-only. Nothing in the repository was edited, no tests were ru
 
 **Method.** I read `doc/ModelLoop.md`, the relevant sections of `doc/Language.md` (127-456) and `doc/Orders.md` §10, `todo.md` (Open issues, Countdown standing rules), `doc/Architecture.md` §"members are admitted by consolidation", `data/model.xml` and `data/complete.grammar`. I then swept `bin/` with grep for the names that usually mark this kind of logic.
 
-- **What I read myself:** `ConceptHierarchy.py` (all), `PartsOfSpeech.py` (all), `TreeRead.py` (100-213), `ReferenceContext.denoted_order`, `Language.py` (6685-6760, 6880-7130, 7300-7440, 7511-7587, 11058-11170, 11960-12000, 12910-12930), `SentenceLooks.py` (1300-1325, 1440-1620), `Spaces.py` (12725-12740, 14760-14790, 16719-16770, 17150-17232), `Interpret.py` (240-250, 586-642), `Places.py` (295-320), `OrderZero.py` (header, read_word), `Consolidation.py` (82-89, 255-300) and `GrammarLessons.py` (1-60). In `Models.py` I read the truth loss at 15850-15880, `_grammar_lesson_objectives`, `_stm_reduce_to_single_S`, the forced-interpretation sites and the sentence-close objectives.
+- **What I read myself:** `ConceptHierarchy.py` (all), `PartsOfSpeech.py` (all), `TreeRead.py` (100-213), `ReferenceContext.denoted_order`, `Language.py` (6685-6760, 6880-7130, 7300-7440, 7511-7587, 11058-11170, 11960-12000, 12910-12930), `SentenceAttends.py` (1300-1325, 1440-1620), `Spaces.py` (12725-12740, 14760-14790, 16719-16770, 17150-17232), `Interpret.py` (240-250, 586-642), `Places.py` (295-320), `OrderZero.py` (header, read_word), `Consolidation.py` (82-89, 255-300) and `GrammarLessons.py` (1-60). In `Models.py` I read the truth loss at 15850-15880, `_grammar_lesson_objectives`, `_stm_reduce_to_single_S`, the forced-interpretation sites and the sentence-close objectives.
 - **What three read-only sub-audits read:** the memory stack and admission paths, the thought/reference/clause logic, and the lexical front end with its supervision paths. I re-read about 35 of their citations against the code. All matched within a line or two, and the line numbers below are the corrected ones.
 - **How reachability was judged:** "default" means `data/model.xml` plus `data/complete.grammar`. "Read" means I or a sub-audit followed the call chain. "Inferred" means the call chain was found by grep and not traced from `forward`. The default dataset is `xor` (numeric), so text-only paths are marked "text runs".
-- **Which tree the line numbers belong to:** the line numbers are those of the working tree as I read it. Other agents had uncommitted edits in `bin/Language.py`, `bin/Memory.py`, `bin/Models.py` and `bin/SentenceLooks.py` (85 lines added, 78 removed). In those four files, lines can therefore differ from `3bcf307f35` by up to about 10. Every other file matches HEAD.
+- **Which tree the line numbers belong to:** the line numbers are those of the working tree as I read it. Other agents had uncommitted edits in `bin/Language.py`, `bin/Memory.py`, `bin/Models.py` and `bin/SentenceAttends.py` (85 lines added, 78 removed). In those four files, lines can therefore differ from `3bcf307f35` by up to about 10. Every other file matches HEAD.
 - **Memory stack:** items in the memory stack being refactored (Memory, MTM, LTM, Consolidation, Episodic, FamiliarTier, PartClosing) are tagged **[memory stack]**.
 
 ---
@@ -181,12 +181,12 @@ This audit was read-only. Nothing in the repository was edited, no tests were ru
 - Confidence **low-medium**. It is a menu mask (curriculum), not a target. Whether `done` should be closed at birth is for the owner.
 
 **3.10 Hooks for a supplied reading order and supplied part targets exist in `bin/`.**
-- Where: `bin/AttentionLesson.py:129-139` (`supplied_reading`) and its consumer `SentenceLooks.py:408` / `1644`; `PartLesson.cost` (`AttentionLesson.py:40`).
+- Where: `bin/AttentionLesson.py:129-139` (`supplied_reading`) and its consumer `SentenceAttends.py:408` / `1644`; `PartLesson.cost` (`AttentionLesson.py:40`).
 - Default: no caller in `bin/`; only tests use them.
 - Confidence **low**, because unreachable. This matches the standing rule: fixtures may force.
 
 **3.11 Chooser masks still applied when learned legality is on.**
-- Where: `bin/Language.py:7389-7423` and `SentenceLooks.py:1571-1606`.
+- Where: `bin/Language.py:7389-7423` and `SentenceAttends.py:1571-1606`.
 - With `learnedLegality=true`:
   - Rules are offered from the static `rule_available` flags.
   - Closed rows (turn limit) get `done` only: `legal = torch.where(row_open[:, None], legal, done_only)`.

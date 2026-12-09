@@ -345,7 +345,7 @@ def lit_symbols(owner, field):
 
 def field_symbols(model):
     """:func:`lit_symbols` of the field's activation as the sentence's looks
-    left it (``Looks.end``), None where no look has set it."""
+    left it (``Attends.end``), None where no look has set it."""
     observation = getattr(getattr(getattr(model, 'conceptualSpace', None), 'stm', None), 'model_state', None)
     field = getattr(observation, 'field_activation', None)
     return None if field is None else lit_symbols(model._concept_owner(), field)

@@ -9,7 +9,7 @@ from Memory import STMChunks as C
 
 
 def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, monkeypatch):
-    from SentenceLooks import Looks
+    from SentenceAttends import Attends
     from reading_fixtures import take_named_rules
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
@@ -29,7 +29,7 @@ def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, 
         assert concept >= 0
         import TreeEvaluation
         events, trees, at_done = [], [], []
-        evaluate, choose_round, end = TreeEvaluation.evaluate, Looks._choose_round, Looks.end
+        evaluate, choose_round, end = TreeEvaluation.evaluate, Attends._choose_round, Attends.end
 
         def evaluated(language, tree, **kwargs):
             events.append('evaluate')
@@ -43,7 +43,7 @@ def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, 
             return choose_round(self, state, rounds, inputs, held_stack, *args, **kwargs)
 
         monkeypatch.setattr(TreeEvaluation, 'evaluate', evaluated)
-        monkeypatch.setattr(Looks, '_choose_round', recorded)
+        monkeypatch.setattr(Attends, '_choose_round', recorded)
         with torch.no_grad():
             read(model, 'alpha gamma beta')
         last = len(events) - 1 - events[::-1].index('round')

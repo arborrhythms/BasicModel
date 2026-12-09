@@ -129,7 +129,7 @@ def test_compiled_overlapping_spellings_preserve_nomination_order_and_locations(
 
 def test_look_reads_strictly_inside_parts_and_enclosing_wholes():
     from BasicPercepts import extent_members, reading_scope
-    from SentenceLooks import extent_of
+    from SentenceAttends import extent_of
     from types import SimpleNamespace
 
     # The look is "ell" in "hello". "ll" begins later, the whole "hello"

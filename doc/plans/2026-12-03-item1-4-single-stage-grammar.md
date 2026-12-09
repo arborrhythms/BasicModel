@@ -10,7 +10,7 @@ A sentence passes through four stages, each with its own menu.
 
 | Stage | Driver | Menu |
 | --- | --- | --- |
-| Looks | `Looks._run_compose_loop` (`bin/SentenceLooks.py`), one `torch.while_loop` | `attend`, `done`, a fragment; then `interpret` at the look |
+| Looks | `Looks._run_compose_loop` (`bin/SentenceAttends.py`), one `torch.while_loop` | `attend`, `done`, a fragment; then `interpret` at the look |
 | Compose | `compose_word` (`bin/Models.py`): three rounds after each word, then up to `2 × stmCapacity` closing rounds | the compose rules of the grammar, and STOP |
 | Thought | `ThoughtClosing.close`, once for each row at the sentence's end | the `<thought>` list of the grammar |
 | Generate | `WholePaths.output`, `_output_generate_walk` | the generate rules, `output`, `name` |
@@ -416,7 +416,7 @@ steps 0 to 4 in order on branch item1-4-single-stage, committing each step.
 Where to work: bin/Memory.py (STMChunks: deposit, allocate_chunk, apply_choice,
 soft_reset_rows), bin/Language.py (OperationSelectionLayer: select_logits, forward,
 choose_look, choose_interpret, thought_logits; LanguageSpace: rule_names, rule_available,
-operator_ceiling; GeneratePolicy), bin/SentenceLooks.py (Looks._run_compose_loop,
+operator_ceiling; GeneratePolicy), bin/SentenceAttends.py (Looks._run_compose_loop,
 _choose_round, _read_round), bin/Models.py (compose_word, word_step, _output_generate_walk,
 _sentence_path_cost), bin/ThoughtClosing.py, bin/ThoughtStream.py, bin/WholePaths.py
 (finish, output, operator_count, not_trying), bin/ClauseScope.py.

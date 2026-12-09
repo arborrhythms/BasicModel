@@ -27416,7 +27416,7 @@ This partial checkpoint restores the loop implementation described in
 `ModelAttention.py`, the arrivals and their provenance in
 `SentenceAttention.py`, and the per-look grammar/brick and path work
 in `Models._run_sentence_word_bricks`. `AttentionTraversal.py` has no
-diff. Each step's perception in `SentenceLooks.perceive` reads the
+diff. Each step's perception in `SentenceAttends.perceive` reads the
 native indices and part spans with the selected extent. The staged
 exact word lookup and the open sentence field are still their own
 producers. §74's later Pi and sentence-wide gather belong to their
@@ -27890,7 +27890,7 @@ The function inventory compares the loop against the accepted stem port. It incl
 | bin/SentenceAttention.py | added `SentenceField.arrive`<br>changed `SentenceField.__init__`, `SentenceField.report`, `SentenceField.source_order`<br>removed `SentenceField.lesson_cost`, `SentenceField.place` |
 | bin/SentenceBoundary.py | changed `finish` |
 | bin/SentenceCredit.py | changed `departure` |
-| bin/SentenceLooks.py | added `Looks.__init__`, `Looks.lesson_cost`, `Looks.reading`, `Looks.run`, `WordForecast.__init__`, `WordForecast.arrive`, `WordForecast.begin_path`, `perceive` |
+| bin/SentenceAttends.py | added `Looks.__init__`, `Looks.lesson_cost`, `Looks.reading`, `Looks.run`, `WordForecast.__init__`, `WordForecast.arrive`, `WordForecast.begin_path`, `perceive` |
 | bin/WholePaths.py | changed `finish` |
 | bin/WordExpectation.py | added `WordArrivals.__init__`, `WordArrivals.observe`, `WordArrivals.step`<br>changed `word_distribution` |
 | bin/checkpoint_migrations.py | changed `_one_wholespace` |
@@ -28225,7 +28225,7 @@ The opening gives each word its own prediction from the readings outside that wo
 | --- | --- |
 | `ConceptSpread.expected`, `open_prediction` | Both the stack and the activation predictor take the same observed-field argument for a look or a sentence. Only the open pass publishes `_expected_knowing` and trains against omissions. Priming, rule ordering and preferred-object selection retain that published field. |
 | `LookForecast` in `bin/LookForecast.py` | Keeps each path’s located evidence, joins disjoint observations, batches all live opening predictions, applies `FieldProjection.close` at native concept addresses, and compares against the actual located field. Allocated higher-order rows use a compact carrier. Every address in the order-zero block remains in the forecast even when its observed evidence is zero. Padding receives no forecast. |
-| `SentenceLooks.Looks.run` | The opening records a pair per word. Each later active look records its pair, replaces the latest pair at each fully covered word and retains the pair elsewhere. Multiword brackets sum the pairs of the words they contain. The word and percept arrival forecasts keep their existing inputs and losses. |
+| `SentenceAttends.Looks.run` | The opening records a pair per word. Each later active look records its pair, replaces the latest pair at each fully covered word and retains the pair elsewhere. Multiword brackets sum the pairs of the words they contain. The word and percept arrival forecasts keep their existing inputs and losses. |
 | `AttentionContext.install`, `context`, `project` | The rule 9 projection gained two zero-initialized input columns. The prefix is projected once per decision and the pair independently per bracket. This gives the same linear map as concatenating each pair to its prefix. Only the projection and the chooser receive gradients through this comparison. |
 | `Models.BasicModel._run_sentence_word_bricks`, `Language.OperationSelectionLayer.attend` | The live context callback now takes the bracket pairs. The chooser adds the projected context to the corresponding bracket key. The comparison books no loss. This is the word-loop edit for this continuation. |
 | `Models.BaseModel.load_weights` | The old projection gains two zero columns. The optimizer migrates the old columns of each moment by the same map. Strict loading preserves their values and leaves the new moments zero. |
@@ -29109,8 +29109,8 @@ The native columns are the resumable pass up to the compound inverse, on the §6
 | SentenceField.py | Scalar extraction | T | 125 ×2 | 125 ×2 | 125, 228 ×2 | 125, 228 ×2 |
 | SentenceField.py | comprehension_graph_break | T | — | — | 92 | 92 |
 | SentenceFork.py | Scalar extraction | C | 53 ×3, 61 | 53 ×3, 61 | 53 ×3, 61 | 53 ×3, 61 |
-| SentenceLooks.py | Scalar extraction | C | 46, 69 ×5, 71 | 46, 69 ×5, 71 | 46, 69 ×9, 71 ×2 | 46, 69 ×9, 71 ×2 |
-| SentenceLooks.py | dataclass fields failure | C | 76 | 76 | 76 | 76 |
+| SentenceAttends.py | Scalar extraction | C | 46, 69 ×5, 71 | 46, 69 ×5, 71 | 46, 69 ×9, 71 ×2 | 46, 69 ×9, 71 ×2 |
+| SentenceAttends.py | dataclass fields failure | C | 76 | 76 | 76 | 76 |
 | SentenceStrata.py | Scalar extraction | M | — | 69 | — | 69 ×2 |
 | SentenceStrata.py | comprehension_graph_break | M | 164 ×2 | — | — | — |
 | SentenceUnderstanding.py | Scalar extraction | C | — | — | 190 ×2, 191 | 190 ×2, 191 |
@@ -29197,7 +29197,7 @@ Every assertion is kept. Where a value changed, it is because the thing it count
 | --- | --- | --- | --- |
 | `test_compose_deadline.py::test_shared_stack_contract_allows_unary_until_the_deadline` | a | Composing grammars declare the mandatory `interpret` unary rule (`5b442d41ca`) | The precondition counts the choosable unary rules (still only `generic`) and names `interpret` as the one mandatory rule |
 | `test_compose_pair_driver.py::test_complete_paths_train_in_one_step_and_commit_once` | a | The candidate walk was folded into attention (`0324a94683`); `candidate_round` is gone | `interpret_round`, the compose walk's own record of an interpretation departure, stands where the candidate round stood in the stack of rounds; the "later walk" check reads the reading walks as walks 0 to 2 (it read 0 to 3, which now takes in reconstruction) |
-| `test_field_learning.py::test_primed_reading_writes_the_shared_field_scope` | a, b | Attention has no accept act (§60.4). The stem's attention-only read marks no word done; a word is done when grammar interprets it at a look, and each look's perception (`SentenceLooks.perceive`) writes the scope | The sentence is read through `understand` with its decisions supplied; the same three assertions (a word done, the scope is the last done interval over the width, space 0) |
+| `test_field_learning.py::test_primed_reading_writes_the_shared_field_scope` | a, b | Attention has no accept act (§60.4). The stem's attention-only read marks no word done; a word is done when grammar interprets it at a look, and each look's perception (`SentenceAttends.perceive`) writes the scope | The sentence is read through `understand` with its decisions supplied; the same three assertions (a word done, the scope is the last done interval over the width, space 0) |
 | `test_grammar_separator.py::test_mixing_separator_is_perceived_but_not_pushed_or_read_back` [4] | a, b | A position reaches the word brick only when it is looked at as a word; the sentence closes with its own step (`at_close`) at the last source position | The separator (and a trailing one) is never pushed; the two words are pushed with open gates; the closing step deposits nothing. Source order is supplied |
 | `test_item18_marker.py::test_86_pinned_sentence_keeps_the_selected_kernel` | a | `Tree.actions()` was removed when the tree came to read the kept action trace (`d26314ba62`) | `tree.trace.index.actions` (the `ReadingIndex`) |
 | `test_item20_round1.py::test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient` [0], [3] | a | `_program_entries` indexes the reading (`ReadingIndex`, tables round): it reads the declared unary rule, and accepts only a reading a walk can record | The fake language declares its one unary rule. The kind-3 program put a transposition on an empty stack, which no walk can record; it now stands after two pushes. The rows are named by their role, with the same assertions |
@@ -29206,7 +29206,7 @@ Every assertion is kept. Where a value changed, it is because the thing it count
 | `test_item55_mechanisms.py::test_surface_inverses` | a | `candidate_round` is gone | The forced draw pins `interpret_round` |
 | `test_operators_round2.py::test_walk_first_departure_counts_and_gradient` [compose], [narrowing] | a | Six walks since `0324a94683` | The first menu has six entries |
 | `test_operators_round2.py::test_field_pair_survives_bracket_split` [3], [4], [5] and `test_field_scope_resolves_witnesses_acquired_by_later_descent` [3], [4], [5] | a | Values are handed off and words accepted only when grammar interprets at a look (`record_interpretation`) | A loop of looks in the test (`read_at_looks`): attention's acts are the test's, grammar takes each word it is offered, as `Looks.run` does |
-| `test_operators_round4a0.py::test_when_reader_inventory_covers_current_attribute_and_dynamic_readers` | a | The loop of looks removed `FieldTraversal.report`, `ModelCandidateAttention.context` and `SentenceField.place`, and added readers of `.when` | The three go to a new list `loop_of_looks_removed_readers`, as earlier rounds kept theirs; `AttentionContext.context` (age), `SentenceField.report` and `SentenceLooks.perceive` (both transport the absolute band; no learned scorer receives it) are added. Read in the source, not assumed |
+| `test_operators_round4a0.py::test_when_reader_inventory_covers_current_attribute_and_dynamic_readers` | a | The loop of looks removed `FieldTraversal.report`, `ModelCandidateAttention.context` and `SentenceField.place`, and added readers of `.when` | The three go to a new list `loop_of_looks_removed_readers`, as earlier rounds kept theirs; `AttentionContext.context` (age), `SentenceField.report` and `SentenceAttends.perceive` (both transport the absolute band; no learned scorer receives it) are added. Read in the source, not assumed |
 | `test_postmerge_observers.py::test_stepped_trace_and_provenance_preserve_read_and_state` | a | `stepped_trace` was removed from the observer module (`5b442d41ca`); `Assessment._attention_trace` itself now steps through the looks | The read with the lane observers on is compared with the plain traced read, as before |
 | `test_reference_choices.py::test_bind_departure_takes_next_option_and_has_the_shared_r_plus_a_credit` | a | Six walks | The bind walk is walk 2 (`SentenceCredit.WALKS.index('bind')`, asserted) |
 | `test_sentence_compose.py::test_real_packed_ends_train_before_the_next_sentence` [False] | a, b | Perception is made when a word first arrives at a look (rule 1 of §60.1), not once per sentence | Source order supplied. The calls are 0, 0, 0, 1, 1, 1: in each sentence the one-word row is read at the opening look and the other row's two words at their own looks; each call sees exactly the sentences committed before it; and, now asserted, every call is in the exploit trial, so the explore path perceives nothing again |
@@ -29307,7 +29307,7 @@ Before the ports, with the repair taken back, the three evaluator cases raised a
 - `test_reverse_traversal.py::test_free_walk_reports_missing_leaves_without_underflow` and `test_reconstruction_uses_held_word_support_after_attention_changes` **depended on the repair** and §66.12 did not name them. They were given source order in `9126658343`, before the repair, and passed with it. Their helper `_run` stages the stem *before* it enters the sentence boundary, so its read is a read with no sentence, which now admits nothing: no leaf was reported missing, and the held support was zero. `runBatch` and the raw forward stage inside `_sentence_run`. These two cases now do too: they open the boundary themselves, and `_run` skips its own when one is open (`23c157247a`). The helper is unchanged, because `test_tied_reconstruction_migration.py` imports it.
 - `test_interleave_lifecycle.py`: four cases (`test_open_read_covers_exact_native_input[True]`, `test_failed_open_read_leaves_the_input_and_teacher_address`, `test_input_encoder_bytes_and_packed_sentence_boundaries[False]` and `[True]`) are **a reading left to chance**, the kind b of §68.85, **not the repair**. Their forward reads through the sentence, whose admissions are the untrained chooser's draw: in a probe, the same text had anywhere from 0 to 6 words admitted from one process to the next. The file failed in 3 of 3 fresh processes on the swept source `b656480f7d` too, and in 3 of 4 on the present one, on different cases each time (`[False]` of the open read among them). The sweeps passed it, and I have not found why. Every case of the file that counts admitted words now reads in source order (`read_in_source_order`). That is those four, `[False]` of the open read, and the restored checkpoint, which had not failed but counts the same draw (`21f86bc81c`). 5 of 5 processes then pass all 7.
 
-*The short series* (§68.89, step 4; `env -u RUN_TRAINED -u RUN_SLOW`, nothing under `RUN_SLOW`; each process `pytest -p no:cacheprovider`, `PYTHONPATH=bin:test`, as the sweep's workers). The files are every test file that names `Attention`, `ModelAttention`, `SentenceLooks`, `eval_nanochat_grammar` or `_forward_with_compiled_sentence_state` (44), and the six more that stage the standalone kernel (`_stage_fullgraph_tensor_peer`): 50 files, one process each, eight at a time, plus both stopping gates in one process.
+*The short series* (§68.89, step 4; `env -u RUN_TRAINED -u RUN_SLOW`, nothing under `RUN_SLOW`; each process `pytest -p no:cacheprovider`, `PYTHONPATH=bin:test`, as the sweep's workers). The files are every test file that names `Attention`, `ModelAttention`, `SentenceAttends`, `eval_nanochat_grammar` or `_forward_with_compiled_sentence_state` (44), and the six more that stage the standalone kernel (`_stage_fullgraph_tensor_peer`): 50 files, one process each, eight at a time, plus both stopping gates in one process.
 
 | Run | Source | What | Processes | Passed | Skipped | Failed | Seconds |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -34004,7 +34004,7 @@ toward looks that are not words in this item.
 ### 68.78 Review of §61.8 to §61.21: the loop of looks is built; a fresh model reads no word (Claude, 2026-11-18; one question for Alec)
 
 **What I checked.** The source at `8444e5dfa1` (local, not pushed). I
-read `bin/SentenceLooks.py`, the changes to `bin/Attention.py` since the
+read `bin/SentenceAttends.py`, the changes to `bin/Attention.py` since the
 port (`0ccd655615`), `OperationSelectionLayer.choose_interpret` and
 `select_logits` in `bin/Language.py`, `SentenceCredit.departure`, the
 loop in `Models._run_sentence_word_bricks`, and
@@ -34033,7 +34033,7 @@ timed sentences. No sweep, and nothing under `RUN_SLOW`.
 
 **Accepted as mechanism:** rules 1 to 16 of §60.1 and rule 5a.
 
-- *Rule 3.* `SentenceLooks.perceive` reads `native_indices` and
+- *Rule 3.* `SentenceAttends.perceive` reads `native_indices` and
   `native_part_spans` at the look's interval through
   `cs_read_memberships`, writes `_passback_scope_where`, and gives the
   concepts of every order (`cs_forward_content`). Nothing keyed by a
@@ -34378,7 +34378,7 @@ Commit locally as Alec has authorized. Return A to C in §61, from
 **What I checked.** The source at `bfd2c606a3` (local, not pushed;
 commits `4e0db320f2`, `1eba659c3d`, `bfd2c606a3`). I read
 `OperationSelectionLayer.interpret_at_look` and its call in
-`SentenceLooks.Looks.run`, `bin/LookForecast.py` whole,
+`SentenceAttends.Looks.run`, `bin/LookForecast.py` whole,
 `ConceptSpread.expected`, `AttentionContext.install`,
 `test/test_interpret_bias.py`, and Codex's local records of the lesson
 (the readings of each word, the lanes of each look, the pair of each
@@ -34522,7 +34522,7 @@ a bracket of two or more words has an empty field, and each look at one
 word reads that word's concepts (1 or 8 values). In Codex's lesson all
 1,606 comparisons at a look of several words are exactly (0, 0).
 
-*Why (read, not traced to the row).* `SentenceLooks.perceive` reads the
+*Why (read, not traced to the row).* `SentenceAttends.perceive` reads the
 look's extent as one bracket (`cs_read_memberships`), as rule 3 of §60.1
 says in my words. A concept's features are read as a conjunction over
 that bracket, and a whole property must hold on every byte of it. The
@@ -35234,7 +35234,7 @@ What to do.
    and says why.
 4. A short series of tests, not the default sweep: each ported case in
    five fresh processes; then once, in one process each, every test
-   file that names Attention, ModelAttention, SentenceLooks, the
+   file that names Attention, ModelAttention, SentenceAttends, the
    evaluator or the sentence kernel, and both gates
    (test_loop_of_looks.py, test_one_attention.py among them). Use the
    flags of §72 (no RUN_SLOW, no RUN_TRAINED). Report the counts and

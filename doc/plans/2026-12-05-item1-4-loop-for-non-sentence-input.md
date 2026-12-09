@@ -14,8 +14,8 @@ reading" is mine and not Alec's. What I could not determine by reading is listed
 
 ## 1. Every way an input reaches the model without the loop
 
-The loop is `Looks._run_compose_loop` (`bin/SentenceLooks.py:609-760`), entered only from
-`Looks.run` (`bin/SentenceLooks.py:553-576`), which is called at one place:
+The loop is `Looks._run_compose_loop` (`bin/SentenceAttends.py:609-760`), entered only from
+`Looks.run` (`bin/SentenceAttends.py:553-576`), which is called at one place:
 `_run_sentence_word_bricks` (`bin/Models.py:22050`), and only where a reading walk exists
 (`bin/Models.py:22029`). `_run_sentence_word_bricks` (`bin/Models.py:21485`) has one caller
 (`bin/Models.py:23993`), taken where `_sentence_ends` is true (`bin/Models.py:22648`,
@@ -116,7 +116,7 @@ So an input misses the loop on any of the paths below.
   (`bin/SentenceField.py:87-88`).
 - The loop does run for such a row, but its walk is over text units alone: the walk is a
   `SentenceReading` over spans of text (`bin/ModelAttention.py:347`, `380-383`), a look is
-  offered only where a text unit is left (`bin/SentenceLooks.py:973-974`), and a row with no
+  offered only where a text unit is left (`bin/SentenceAttends.py:973-974`), and a row with no
   look and no rule is closed with `done` (`bin/Attention.py:102-108`). So, in my reading, a
   row that holds an image and no text takes the open look and then `done`; no look lands on
   the image. This is step (3)'s subject.
@@ -282,7 +282,7 @@ has. There is no test of `model_type`, `numeric_percepts`, `word_brackets` or
 | Stored truth, question, prompt | they are sentences | the sentence's | the sentence's |
 
 So "what is left to look at" stops being "a text unit not yet accepted"
-(`bin/SentenceLooks.py:973`, `699`) and becomes "an occurrence of the row's bank not yet
+(`bin/SentenceAttends.py:973`, `699`) and becomes "an occurrence of the row's bank not yet
 looked at". `ReadingMemory` already counts it that way (`left = bank.activity > 0`,
 `bin/ReadingMemory.py:457`; a look takes what it saw out of `left`, lines 507-508). For a
 sentence of words the two must give the same rounds, which is the check of step 2 below.
@@ -293,7 +293,7 @@ where nothing can yet be landed on.
 ### 3.3 The menu where no word operator is offered
 
 Alec's ruling names attend, output and done. On the branch today the loop's menu is attend,
-done, the fragments and the compose rules (`bin/SentenceLooks.py:850-854`); `output` is not
+done, the fragments and the compose rules (`bin/SentenceAttends.py:850-854`); `output` is not
 yet an operator of the loop (hand-off item 5, not built). So:
 
 - Until item 5 is built, the loop for a non-sentence input chooses among `attend` and
@@ -329,22 +329,22 @@ with a full budget of its own is question 4.
 - The chooser is the language layer's operation layer for every presentation. One exists
   wherever a language router exists (`bin/Language.py:10693-10694`). No second chooser is
   proposed. A model with no language layer at all is question 3.
-- The loop writes through seven callbacks, `compose_state` (`bin/SentenceLooks.py:616`,
+- The loop writes through seven callbacks, `compose_state` (`bin/SentenceAttends.py:616`,
   built at `bin/Models.py:22047-22049`): open, arrive, close, record, take a round, the
   closing cap, and the rules a round could take. A non-sentence presentation hands the loop
   the same seven from the same builder. Where the grammar has no compose rule the loop asks
-  for no rule columns (`Looks._rule_columns`, `bin/SentenceLooks.py:929-935`) and "take a
+  for no rule columns (`Looks._rule_columns`, `bin/SentenceAttends.py:929-935`) and "take a
   round" is never called; this is how the loop already runs for a model whose language
   space has no compose availability.
 - `Looks.begin` returns with nothing to do where the row has no bank
-  (`bin/SentenceLooks.py:845-846`), and `run` then skips the loop (line 570). Under this
+  (`bin/SentenceAttends.py:845-846`), and `run` then skips the loop (line 570). Under this
   design a presentation always has a bank, possibly with no occurrence the walk can land
   on, so that the round at which `done` is taken is still a round of the loop and is
   recorded.
 - No host read is added inside the loop. What `ReadingMemory.read` does on the host after
   its loop (`.tolist()` and a store append a row, `bin/ReadingMemory.py:574-608`) moves to
   the `record` callback, which runs after the loop as the sentence's does
-  (`bin/SentenceLooks.py:757-760`); it stays a host read after the loop, to be listed with
+  (`bin/SentenceAttends.py:757-760`); it stays a host read after the loop, to be listed with
   the others in the hand-off's "Host reads left in a sentence's path".
 
 ## 4. Steps, in order
@@ -373,7 +373,7 @@ chooses a path.
 
 **Step 2. "Left" is read from the bank.** In `Looks`, the rows that can look and the
 closing test read "an occurrence of the bank not yet looked at" in place of "a text unit
-not accepted" (`bin/SentenceLooks.py:699`, `973-974`, `1040`). For a sentence of words the
+not accepted" (`bin/SentenceAttends.py:699`, `973-974`, `1040`). For a sentence of words the
 rounds must be equal to the commit before, by the equality check. No test should change;
 this step exists so that step 3 and the plan for step (3) have one definition to stand on.
 If equality cannot be had (a bank holds occurrences below the word that no look takes),
@@ -534,12 +534,12 @@ These are questions. None is decided here.
 - Which tests today reach the three older word carriers of 1.3. The hand-off's recorder
   counted the tests on the side where `_sentence_ends` is false, not by carrier.
 - Whether the opening's kept percepts (`Looks._keep_look(..., opening=True)`,
-  `bin/SentenceLooks.py:915`) are a node that `operator_needs` counts as "a node in the
+  `bin/SentenceAttends.py:915`) are a node that `operator_needs` counts as "a node in the
   tree".
 - Whether any thought executor of `bin/Queries.py` calls a compose kernel inside itself.
 - Whether the numeric models of step 3 have what `Looks.begin` reads: `_sentence_open_fields`,
   a sentence bank on `perceptualSpace`, `_attention_word_concepts`
-  (`bin/SentenceLooks.py:823-825`). The numeric stem keeps its field at `_numeric_field`
+  (`bin/SentenceAttends.py:823-825`). The numeric stem keeps its field at `_numeric_field`
   (`bin/NumericPercepts.py:203`) and I did not find where, or whether, it sets a bank the
   loop could hold.
 - That steps 3 and 5 are equal to the commit before. It follows from my reading of the
