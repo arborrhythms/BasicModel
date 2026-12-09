@@ -74,7 +74,9 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   export of the commit, 2 workers of 8 GiB (what 24 GiB admits), in three receipts, each
   resuming the cases the one before left: `20261208-225927-cf6ce1` (6103 cases, stopped on
   memory), `20261208-235739-13a9c3` (607, stopped on memory), `20261209-000430-47b2f3`
-  (1828, complete). No untracked `* 2.*` file exists in the checkout. Eleven cases have no
+  (1828, complete). The receipts were in the export and went with it; the per-case
+  outcomes and messages are kept in `output/tests/post-phase5-summary.json` (untracked) on
+  the local Mac. No untracked `* 2.*` file exists in the checkout. Eleven cases have no
   report in any receipt.
   - *Stopped on memory (8 GiB a case), not run:*
     `test_relation_closing.py::test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats[admitted]`
