@@ -11,6 +11,51 @@
 > **Known bugs go under "Open issues" (Alec, 2026-12-07).** Every known bug is added there when
 > it is found, by whoever finds it, and its line is removed when the bug is eradicated.
 
+## Delegated Work Queue (2026-12-08)
+
+Scoped work split off `main` (`3fdd8670b1`, after Item 1.4 cleanup and `origin/item1-3` integration) so **Claude** and **Codex** run CPU sweeps and isolated unit work on **this local Mac**, while **Antigravity** runs GPU/`torch.compile` and coupled architectural refactors on **`ArborStudio.local`**.
+
+### Host & Branch Coordination Rules
+
+- **Baseline & branching:** Branch every task below directly off `origin/main` (`3fdd8670b1` or newer). One task per branch; keep diffs strictly within the named files so branches merge cleanly without conflicting with `.state` / `Sigma4` / single-loop work.
+- **Compute split:** Claude and Codex run CPU-only (`BASICMODEL_DEVICE=cpu`, local Mac, respecting [bounded test caps](doc/Testing.md)). Antigravity owns all MPS Inductor (`MODEL_COMPILE=inductor`, `B=8` `fp32`) runs on `ArborStudio.local`.
+- **Standing constraints:** No fixed random seeds, no skipped or `xfail` tests, no loosened tolerances, zero new `_concept_row_of(` calls outside `CONCEPTUAL` ([test_item135_symbol_access.py](test/test_item135_symbol_access.py)), and **never stage or delete** untracked iCloud duplicate `* 2.*` files (`bin/Spaces 2.py`, `doc/Glossary 2.md`, `test/test_item135_sigma_lanes 2.py`).
+
+### Assigned to Claude (this local Mac, CPU)
+
+- **C1 — Clean `make test` Baseline & Triage (`branch: claude/baseline-2026-12-08`):**
+  - Pull `origin/main`, run the bounded full default CPU sweep (`make test`, `6`–`10` workers under `28 GiB` per [Testing](doc/Testing.md), writing `output/tests/latest.json`; note separately if an untracked `* 2.*` file is matched).
+  - Diff failure counts and failing files against the `1c9f4dffc9` table in [Open issues](#open-issues) below, update `Open issues` in `todo.md` with the fresh `3fdd8670b1` baseline, and tag each remaining failure with its owning item (`1.4`, `1.3`, `1.35`, `1.2`, or pre-existing).
+  - Scope: `todo.md` (`Open issues` update) and `output/tests/latest.json` only — no code fixes in the baseline commit.
+
+- **C2 — Item 1.3 Deferred Memory Spot-Checks & Cross-Brick Discourse Fix (`branch: claude/memory-spot-checks`):**
+  - Run the Item 1.3 Part 1–4 deferred memory tests on CPU: `test_stm_push_compile.py`, `test_prior_stm_symbol_peer.py`, `test_thought_infer.py`, `test_event_storage.py`, `test_part_store.py`, `test_word_store.py`, `test_reference_description.py`, `test_stage_caches_retired.py`, and `test_compiled_word_chunk.py::test_no_grad_fallback`.
+  - Repair caller-side capacity arithmetic, stale local row-number assumptions, duplicate indexes, and stale cache references without changing `STMChunks.FIELDS` tensor shapes (reserved for Antigravity's `.state` widening).
+  - Root-cause and fix [test_item12_optimization.py](test/test_item12_optimization.py)`::test_step4_cross_brick_memory_carries_across_successive_bricks` (`len(discourse.situation_references(0)) == 1` instead of `2` on Brick 2).
+
+### Assigned to Codex (this local Mac, CPU)
+
+- **X1 — `symbolize`/`interpret` `.reverse()` & `PartClosing`/`Consolidation` `has-a` Order (`branch: codex/operator-inverses`):**
+  - Wire `.reverse()` on `SymbolReference` ([Language.py](bin/Language.py)) and `NameReference` ([Language.py](bin/Language.py)) through `SymbolizeLayer` and `InterpretLayer` ([Interpret.py](bin/Interpret.py)) so `split_entry` ([SentenceLooks.py](bin/SentenceLooks.py)) splits both; add targeted tests in [test_item14_split_entry.py](test/test_item14_split_entry.py) and verify [test_item14_symbolize.py](test/test_item14_symbolize.py).
+  - Align `has-a` operand order (*bicycle has wheel*, [ModelLoop](doc/ModelLoop.md)) between [PartClosing.py](bin/PartClosing.py) and [Consolidation.py](bin/Consolidation.py) with a focused regression test.
+
+- **X2 — Item 1.3 Code-Review Defects ([2026-12-07-item1-3-code-review.md](doc/plans/2026-12-07-item1-3-code-review.md) Findings #2, #3, #5, #6, #7, #8; `branch: codex/item1-3-review-fixes`):**
+  - Pin complete-grammar compose, generate, and thought operator sets in [test_operator_catalogue.py](test/test_operator_catalogue.py) and check that each row's linked test exercises the operator it names (Finding #2).
+  - Replace Python host reads/loops (`bool(selected.any())`, `.tolist()`, `int(address)`) and guard negative-index wrap in `bin/SymbolField.py` (`focus_process`, `reduced_operand`), and vectorize `Extension.project_reference` and `boundary_witnesses` in [Extension.py](bin/Extension.py) (Findings #3, #8).
+  - Migrate remaining callers of `FieldProjection.stimulate` ([ReferenceClose.py](bin/ReferenceClose.py), tests, [Architecture](doc/Architecture.md)) to `wholes` and remove the alias (Finding #5).
+  - Plumb `owner` into `Extension.restrict` so `part`/`whole` do not raise when `owner is None` (Finding #6), and prevent binary `UnionLayer`/`IntersectionLayer` from widening the binary chooser menu on checkpoints that do not declare them (Finding #7).
+
+- **X3 — Order-1 Post-Cognition Sequence Exchange & Ordinary-Chooser `imagine` Parthood (`branch: codex/sequence-and-imagine-tests`):**
+  - Update [test_item13_sequence_exchange.py](test/test_item13_sequence_exchange.py) to capture and exchange the post-cognition Order-1 field rather than the opening buffer ([sequence learning spec](doc/plans/2026-12-01-item1-3-sequence-learning.md)).
+  - Extend [test_item14_parthood_imagine.py](test/test_item14_parthood_imagine.py) to evaluate held-out parthood answers through the ordinary chooser and `act()` across all three `imagine` arms (`withheld`, `from start`, `introduced later`).
+
+- **X4 — Active/Passive Surface-Trace Ablation Probe (`branch: codex/reverse-wording-probe`):**
+  - Extend [reverse_selector_probe.py](test/reverse_selector_probe.py) on CPU with `"Alec helps Bea"`, `"Bea is helped by Alec"`, and `"Bea helps Alec"`, comparing event replay error against exact wording reconstruction with and without a retained surface trace (Item 1.25 #5 pre-gate before weighting losses).
+
+### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
+
+- Item 1.3 + Item 1.25 coupled architecture & GPU verification: higher-order pivot-free `SelectedSigma` ([Sigma4](doc/plans/2026-12-02-item1-3-sigma4.md)) + `Salience.above` two-pass `.reverse()` inside `complete.grammar` recursion; Order-0 single-`.when` delay isolation + offline sleep verb/sequence consolidation; `.state` (`[0, 1]`) 5th coordinate + widened `STMChunks` (`[B, W, ...]`) + compiled shared-weight batched graph + additive `For`/`Against` accumulation + Erasmus discontiguous Basic-Space slot + `Basho`/`Heraclitus`/`Cloud`/`Shankar` ([Personalities](doc/Personalities.md)) + Item 1.25 Exit Experiment; final single-loop cutover (`split_entry` on round menu, compiled `act`, retiring [Generative.py](bin/Generative.py) generate walk & `answer_pyramid_cost` in [FieldReverse.py](bin/FieldReverse.py), `look` → `attend` rename) and `B=8` `fp32` MPS Inductor checks.
+
 ## Open issues
 
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
