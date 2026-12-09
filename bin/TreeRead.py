@@ -25,6 +25,7 @@ pending application reads here.
 """
 import torch
 from torch import nn
+import torch.nn.functional as F
 
 from Memory import STMChunks
 
@@ -196,6 +197,17 @@ def node_rows(language, tree):
             'takes': takes * keep, 'flags': flags * keep, 'valid': valid}
 
 
+def _pooled(seat_match, flag_weight, rows, queries):
+    """Pool node kinds and structural flags over prefix-order nodes for each query."""
+    kinds, flags, valid = rows['is'], rows['flags'], rows['valid']
+    logits = torch.einsum('ra,ac,bnc->brn', queries.to(kinds), seat_match.to(kinds), kinds)
+    logits = logits + (flags @ flag_weight.to(flags))[:, None, :]
+    logits = logits.masked_fill(~valid[:, None, :], -torch.inf)
+    some = valid.any(-1)[:, None, None]
+    attention = torch.where(some, logits, 0.).softmax(-1) * valid[:, None, :] * some
+    return torch.einsum('brn,bnp->brp', attention, torch.cat((kinds, flags), -1))
+
+
 def read(seat_match, flag_weight, projection, rows, queries):
     """``[B, R, H]``: for each operator of the menu, what it reads of the
     tree. Its attention over the nodes is how well each node is what the
@@ -203,11 +215,12 @@ def read(seat_match, flag_weight, projection, rows, queries):
     and the node's flags (``flag_weight``); what it reads is the nodes' rows
     under that attention, through ``projection`` (which starts at zero, so
     the read changes no score until it is taught)."""
-    kinds, flags, valid = rows['is'], rows['flags'], rows['valid']
-    logits = torch.einsum('ra,ac,bnc->brn', queries.to(kinds), seat_match.to(kinds), kinds)
-    logits = logits + (flags @ flag_weight.to(flags))[:, None, :]
-    logits = logits.masked_fill(~valid[:, None, :], -torch.inf)
-    some = valid.any(-1)[:, None, None]
-    attention = torch.where(some, logits, 0.).softmax(-1) * valid[:, None, :] * some
-    pooled = torch.einsum('brn,bnp->brp', attention, torch.cat((kinds, flags), -1))
+    pooled = _pooled(seat_match, flag_weight, rows, queries)
     return pooled @ projection.to(pooled).T
+
+
+def read_scores(seat_match, flag_weight, projection, out_weight, rows, queries):
+    """``[B, R]``: associative prefix-tree contribution projected straight to menu scores."""
+    pooled = _pooled(seat_match, flag_weight, rows, queries)
+    eff = out_weight.to(pooled) @ projection.to(pooled)
+    return F.linear(pooled, eff).squeeze(-1)

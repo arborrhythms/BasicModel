@@ -2058,6 +2058,8 @@ Standing rules:
        `bf16` steady **`0.830 sent/s`** (`0` OOM), `<parallelState>true</parallelState>` `B=8` steady Brick 1
        **`4.298 sent/s`**, and **`63 passed, 0 failed`** locally and remotely across the 8 targeted pytest files
        (receipts in [Testing](doc/Testing.md)).
+     - **Chooser Architecture Speedup & Memory Pass DONE (2026-12-09):**
+       Set `transformChooserHidden=256` in `data/BasicModel.xml`, factored `MLPTransformChooser.score_menu` to evaluate `[B, H]` once with associative `TreeRead.read_scores` / `features` contraction and `menu_head` projection, routed `attention_proj` & `loop_context_proj` directly to `hidden`, factored `symbol_projection` (`2080 -> 256 -> 1040`), and skipped `score_binary`/`score_unary` on single-candidate `only_rule` rounds (`bin/TreeRead.py`, `bin/Language.py`). Cut `operation_layer` params **`10.97M -> 4.44M` (`-59.5%`)**; `B=8` `fp32` MPS Inductor reached **`4.741 sent/s`** steady (`4.826` / `4.916 sent/s` peak bricks) and cut Brick 6 MPS driver by **`710 MiB`** (`15.74 -> 15.03 GiB`) and `backward` by **`35%`** (`0.310s -> 0.201s`), with `0` OOM / `0` conflicts and **`156 passed, 3 skipped, 2 pre-existing exact-float failures`** across 14 chooser/attention files on `ArborStudio.local` (receipts in [Testing](doc/Testing.md)).
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

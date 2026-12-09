@@ -43,7 +43,7 @@ def _linears(module):
 # operators (MLPTransformChooser.extend) and draw nothing at construction.
 # With them, the chooser's read of the tree in prefix order (TreeRead), sized
 # when the grammar's seats are named and zero until taught.
-MENU_STATE = ('menu_embedding', 'generate_embedding', 'seat_match', 'flag_weight', 'prefix_projection',
+MENU_STATE = ('menu_embedding', 'generate_embedding', 'menu_head', 'seat_match', 'flag_weight', 'prefix_projection',
               'feature_projection.weight')
 
 
@@ -259,3 +259,158 @@ def test_legacy_step_checkpoint_is_discarded_without_replacing_grammar():
     assert key not in state and key in model._pending_thought_policy_reset
     model.load_state_dict(state,strict=True)
     assert model._selected_thought_chooser(registry.form('part',a,b)) is original
+
+
+def test_score_menu_factored_associative_tree_read_grads_and_compile():
+    from TreeRead import FLAGS
+
+    torch.manual_seed(17)
+    B, D, H, R, S, N = 2, 12, 8, 5, 4, 3
+    layer = Language.OperationSelectionLayer(
+        d_model=D,
+        ops=[nn.Linear(D, D) for _ in range(2)],
+        unary_ops=[nn.Linear(D, D)],
+    )
+    # Build with compact hidden width (H < D) so symbol_out is also exercised.
+    layer.chooser = MLPTransformChooser(d_model=D, n_copy=1, n_op=3, hidden=H, depth=1)
+    layer.symbol_projection = nn.Linear(2 * D, H, bias=False)
+    layer.symbol_out = nn.Linear(H, D, bias=False)
+    layer.loop_context_proj = nn.Linear(layer.LOOP_CONTEXT_DIM, H, bias=False)
+    layer.attention_proj = nn.Linear(6, H, bias=False)
+    layer.chooser.extend(menu=3, generate=2)
+    layer.chooser.extend_seats(S)
+    layer.configure_menu(torch.arange(R), look_columns=torch.arange(2))
+    layer.register_buffer('_menu_seats', torch.randn(R, S), persistent=False)
+
+    with torch.no_grad():
+        layer.chooser.prefix_projection.normal_(0.0, 0.25)
+        layer.chooser.menu_head.normal_(0.0, 0.1)
+        layer.chooser.flag_weight.normal_(0.0, 0.1)
+        layer.loop_context_proj.weight.normal_(0.0, 0.1)
+        layer.attention_proj.weight.normal_(0.0, 0.1)
+
+    prefix_rows = {
+        'is': torch.rand(B, N, S),
+        'flags': torch.rand(B, N, FLAGS),
+        'valid': torch.tensor([[True, True, False], [True, True, True]]),
+    }
+    codes = torch.randn(B, 2, D)
+    lanes = torch.randn(B, 2, 2)
+    tree_base = torch.randn(B, D)
+    sym = layer.symbol_projection(torch.einsum('bkl,bkd->bld', lanes, codes).flatten(1))
+    read = tree_base + layer.symbol_out(sym)
+    hb = layer.loop_context_proj(torch.randn(B, layer.LOOP_CONTEXT_DIM)) + layer.attention_proj(torch.randn(B, 6))
+
+    # Associative prefix-tree contribution must equal explicit linear(read_prefix, mlp[-1].weight).
+    without = layer.chooser.score_menu(read, layer._menu_rows, hidden_bias=hb)
+    with_assoc = layer.chooser.score_menu(
+        read, layer._menu_rows, hidden_bias=hb,
+        prefix_rows=prefix_rows, prefix_queries=layer._menu_seats,
+    )
+    extra = layer.chooser.read_prefix(prefix_rows, layer._menu_seats)
+    explicit = without + torch.nn.functional.linear(extra, layer.chooser.mlp[-1].weight).squeeze(-1)
+    torch.testing.assert_close(with_assoc, explicit, atol=1e-6, rtol=1e-6)
+
+    # Verify fullgraph compile of score_menu.
+    if hasattr(torch, 'compile'):
+        def _fn(r, mrows, bias, is_t, fl_t, val_t, q_t):
+            return layer.chooser.score_menu(
+                r, mrows, hidden_bias=bias,
+                prefix_rows={'is': is_t, 'flags': fl_t, 'valid': val_t},
+                prefix_queries=q_t,
+            )
+        comp = torch.compile(_fn, backend='eager', fullgraph=True)
+        out_comp = comp(read, layer._menu_rows, hb, prefix_rows['is'], prefix_rows['flags'],
+                        prefix_rows['valid'], layer._menu_seats)
+        torch.testing.assert_close(out_comp, with_assoc, atol=1e-6, rtol=1e-6)
+
+    # Every chooser & projection parameter receives non-zero gradient.
+    layer.zero_grad(set_to_none=True)
+    with_assoc.sum().backward()
+    for pname, param in (
+        ('mlp[0].weight', layer.chooser.mlp[0].weight),
+        ('mlp[-1].weight', layer.chooser.mlp[-1].weight),
+        ('tool_embedding', layer.chooser.tool_embedding),
+        ('menu_embedding', layer.chooser.menu_embedding),
+        ('menu_head', layer.chooser.menu_head),
+        ('prefix_projection', layer.chooser.prefix_projection),
+        ('seat_match', layer.chooser.seat_match),
+        ('flag_weight', layer.chooser.flag_weight),
+        ('symbol_projection', layer.symbol_projection.weight),
+        ('symbol_out', layer.symbol_out.weight),
+        ('attention_proj', layer.attention_proj.weight),
+        ('loop_context_proj', layer.loop_context_proj.weight),
+    ):
+        assert param.grad is not None and float(param.grad.abs().sum()) > 0, f'missing grad on {pname}'
+
+
+def test_basic_model_xml_compact_chooser_budget():
+    from Models import BaseModel
+    from data import Data
+
+    model, _ = BaseModel.from_config(str(_ROOT / 'data/BasicModel.xml'), data=Data())
+    try:
+        assert model.transform_chooser_hidden == 256
+        op = model._stm_reducer()
+        op_params = sum(p.numel() for p in op.parameters())
+        assert op_params < 5_500_000, f'expected compact operation_layer < 5.5M params, got {op_params:,}'
+        attention_params = (
+            sum(p.numel() for p in model.request_read.parameters())
+            + sum(p.numel() for p in model.answer_attention.parameters())
+        )
+        owner = model._concept_owner()
+        ce_params = sum(p.numel() for p in owner.concept_expectation.parameters())
+        pe_params = sum(p.numel() for p in model.percept_expectation.parameters())
+        se_params = sum(p.numel() for p in model.symbolSpace.expectation.parameters())
+        assert op_params > attention_params > max(ce_params, pe_params, se_params)
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+
+
+def test_only_rule_single_candidate_skips_mlp_and_preserves_outputs(monkeypatch):
+    class _Add(nn.Module):
+        def forward(self, a, b):
+            return a + b
+
+    class _Neg(nn.Module):
+        def forward(self, a):
+            return -a
+
+    grammar = Language.Grammar()
+    grammar.configure({'Symbolic': {'compose': {'rule': ['F = add(F, F)', 'F = neg(F)']}}})
+    monkeypatch.setattr(Language, 'TheGrammar', grammar)
+    layer = Language.OperationSelectionLayer(d_model=4, ops=[_Add()], unary_ops=[_Neg()])
+    x = torch.randn(3, 2, 4)
+    depth = torch.tensor([2, 2, 1])
+    kind = torch.tensor([1, 2, 2])
+    local = torch.tensor([0, 0, 0])
+
+    # Baseline full scoring (force fallback via compiler.is_compiling=False? wait: run via score_binary/score_unary spy check).
+    # Capture reference with a dummy binding-free reference_data check, or compare by monkeypatching score_binary/unary after ref.
+    orig_bin, orig_un = layer.chooser.score_binary, layer.chooser.score_unary
+    calls = [0]
+
+    def _spy_bin(*a, **kw):
+        calls[0] += 1
+        return orig_bin(*a, **kw)
+
+    def _spy_un(*a, **kw):
+        calls[0] += 1
+        return orig_un(*a, **kw)
+
+    # First run fast path cleanly (spied to confirm 0 MLP calls).
+    monkeypatch.setattr(layer.chooser, 'score_binary', _spy_bin)
+    monkeypatch.setattr(layer.chooser, 'score_unary', _spy_un)
+    with torch.no_grad():
+        _, _, fast = layer(x, depth=depth, only_rule=(kind, local))
+    assert calls[0] == 0
+
+    # Compare against mixed-batch path where row 2 triggers full score_binary/score_unary,
+    # then match row 0 and row 1 outputs directly.
+    with torch.no_grad():
+        mixed_kind = torch.tensor([1, 2, 0])
+        _, _, ref = layer(x, depth=depth, only_rule=(mixed_kind, local))
+    assert calls[0] == 2
+    for key in ('action', 'kind', 'op', 'valid', 'rule_legal', 'probabilities'):
+        torch.testing.assert_close(fast[key][:2], ref[key][:2])

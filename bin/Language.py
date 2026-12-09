@@ -6561,6 +6561,7 @@ class MLPTransformChooser(nn.Module):
         # budget's does.
         self.menu_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
         self.generate_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
+        self.menu_head = nn.Parameter(self.tool_embedding.new_zeros(0, self.hidden))
         self.feature_projection = nn.Linear(GENERATE_FEATURES, self.hidden, bias=False, device='meta')
         self.feature_projection.weight = nn.Parameter(self.mlp[0].weight.new_zeros(self.hidden, GENERATE_FEATURES))
         # What each operator reads of the tree in prefix order (``TreeRead``):
@@ -6604,19 +6605,55 @@ class MLPTransformChooser(nn.Module):
             parameter.data = (drawn * 0.02).to(self.tool_embedding)
         rows(self.menu_embedding, menu)
         rows(self.generate_embedding, generate)
+        self.menu_head.data = self.tool_embedding.new_zeros(
+            len(self.tool_embedding) + int(menu) + int(generate), self.hidden)
 
     def table(self):
         """Every row: the tool table's, the menu's, then the generate walk's."""
         return torch.cat((self.tool_embedding, self.menu_embedding, self.generate_embedding))
 
-    def score_menu(self, read, rows, *, extra=None):
+    def score_menu(self, read, rows, *, extra=None, hidden_bias=None,
+                   prefix_rows=None, prefix_queries=None, features=None):
         """``[B, R]``: the score of each operator whose rows of :meth:`table`
-        are ``rows`` ``[R]``, all reading the same state ``read`` ``[B, D]``;
-        ``extra`` ``[B, R, H]`` is added to the first hidden layer."""
+        are ``rows`` ``[R]``, all reading the shared state ``read`` ``[B, D]``.
+
+        Evaluates the shared trunk once at shape ``[B, H]`` rather than
+        expanding across ``[B, R, H]``, then projects to all ``R`` menu rows
+        in one GEMM and adds associative ``TreeRead`` / ``features`` terms
+        directly in ``[B, R]``."""
+        B = read.shape[0]
+        R = int(rows.shape[0])
+        if R == 0:
+            return read.new_zeros(B, 0)
+        linear0 = self.mlp[0]
+        w_slot, w_cand, w_tool, w_pos = linear0.weight.split(
+            (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
         pos = self._pos_emb(1, read.device, read.dtype)
-        slot = read[:, None]
-        return self._score(slot, slot, self.table().index_select(0, rows), pos,
-                           extra=None if extra is None else extra[:, None])[:, 0]
+        h = F.linear(read, w_slot + w_cand) + F.linear(pos, w_pos, linear0.bias)
+        if hidden_bias is not None:
+            h = h + hidden_bias.to(h.dtype)
+        for block in self.mlp[1:-1]:
+            h = block(h)
+        table = self.table()
+        tool_rows = table.index_select(0, rows)
+        op_dir = F.linear(tool_rows, w_tool) * (1.0 / math.sqrt(self.hidden))
+        if self.menu_head.shape[0] >= table.shape[0]:
+            op_dir = op_dir + self.menu_head.index_select(0, rows)
+        scores = F.linear(h, op_dir.to(h.dtype)) + self.mlp[-1](h)
+        w_out = self.mlp[-1].weight
+        if (prefix_rows is not None and prefix_queries is not None
+                and self.prefix_projection.shape[1] > 0
+                and prefix_rows['is'].shape[-1] == self.seat_match.shape[0]):
+            from TreeRead import read_scores
+            scores = scores + read_scores(
+                self.seat_match, self.flag_weight, self.prefix_projection,
+                w_out, prefix_rows, prefix_queries).to(scores.dtype)
+        if features is not None:
+            w_feat = w_out.to(features.dtype) @ self.feature_projection.weight.to(features.dtype)
+            scores = scores + F.linear(features, w_feat).squeeze(-1).to(scores.dtype)
+        if extra is not None:
+            scores = scores + F.linear(extra.to(w_out.dtype), w_out).squeeze(-1).to(scores.dtype)
+        return scores.to(read.dtype)
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
@@ -6632,12 +6669,13 @@ class MLPTransformChooser(nn.Module):
         # A table saved before the menu's and the walk's rows lacks them:
         # they keep their initial values.
         for name, own in (('menu_embedding', self.menu_embedding), ('generate_embedding', self.generate_embedding),
+                          ('menu_head', self.menu_head),
                           ('feature_projection.weight', self.feature_projection.weight),
                           ('seat_match', self.seat_match), ('flag_weight', self.flag_weight),
                           ('prefix_projection', self.prefix_projection)):
             saved = state_dict.get(prefix + name)
             added = getattr(self, 'field_menu_rows', 0)
-            if (name == 'menu_embedding' and torch.is_tensor(saved) and saved.ndim == 2
+            if (name in ('menu_embedding', 'menu_head') and torch.is_tensor(saved) and saved.ndim == 2
                     and saved.shape[1:] == own.shape[1:] and 0 < saved.shape[0] < own.shape[0]
                     and own.shape[0] - saved.shape[0] in (2, added, added + 2)):
                 state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
@@ -7135,15 +7173,18 @@ class OperationSelectionLayer(nn.Module):
         # after draws differently.
         from architecture import STATE_WIRES
         att_width = int(TheXMLConfig.get('architecture.requestReadWidth', default=0) or 0)
+        hidden = int(self.chooser.hidden)
+        sym_rank = min(self.d_model, hidden)
         with torch.random.fork_rng(devices=[]):
-            self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
-            self.loop_context_proj = nn.Linear(self.LOOP_CONTEXT_DIM, self.d_model, bias=False)
+            self.symbol_projection = nn.Linear(2 * self.d_model, sym_rank, bias=False)
+            self.symbol_out = nn.Linear(sym_rank, self.d_model, bias=False) if sym_rank < self.d_model else None
+            self.loop_context_proj = nn.Linear(self.LOOP_CONTEXT_DIM, hidden, bias=False)
             nn.init.zeros_(self.loop_context_proj.weight)
         self.attention_proj = None
         if att_width > 0:
-            self.attention_proj = nn.Linear(att_width, self.d_model, bias=False, device='meta')
+            self.attention_proj = nn.Linear(att_width, hidden, bias=False, device='meta')
             self.attention_proj.weight = nn.Parameter(
-                self.loop_context_proj.weight.new_zeros(self.d_model, att_width)
+                self.loop_context_proj.weight.new_zeros(hidden, att_width)
             )
         self.state_proj = nn.Linear(STATE_WIRES, self.d_model, bias=False, device='meta')
         self.state_proj.weight = nn.Parameter(
@@ -7157,12 +7198,29 @@ class OperationSelectionLayer(nn.Module):
             ('loop_context_proj.weight', self.loop_context_proj.weight),
             ('state_proj.weight', self.state_proj.weight),
         ]
+        if self.symbol_out is not None:
+            defaults.append(('symbol_out.weight', self.symbol_out.weight))
         if self.attention_proj is not None:
             defaults.append(('attention_proj.weight', self.attention_proj.weight))
         for param_key, param in defaults:
             key = prefix + param_key
             if key not in state_dict:
                 state_dict[key] = param.detach().clone()
+        compat = [
+            ('symbol_projection.weight', self.symbol_projection.weight),
+            ('loop_context_proj.weight', self.loop_context_proj.weight),
+        ]
+        if self.symbol_out is not None:
+            compat.append(('symbol_out.weight', self.symbol_out.weight))
+        if self.attention_proj is not None:
+            compat.append(('attention_proj.weight', self.attention_proj.weight))
+        for param_key, param in compat:
+            key = prefix + param_key
+            saved = state_dict.get(key)
+            if torch.is_tensor(saved) and saved.shape != param.shape:
+                state_dict[key] = param.detach().clone()
+        if self.symbol_out is None:
+            state_dict.pop(prefix + 'symbol_out.weight', None)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
@@ -7212,7 +7270,10 @@ class OperationSelectionLayer(nn.Module):
         codes = F.pad(codes.detach(), (0, max(0, D - codes.shape[-1])))[..., :D].to(self.symbol_projection.weight)
         lanes = lanes.detach().to(codes)
         held = torch.einsum('bkl,bkd->bld', lanes, codes).flatten(1)
-        return read.to(codes) + self.symbol_projection(held)
+        sym = self.symbol_projection(held)
+        if getattr(self, 'symbol_out', None) is not None:
+            sym = self.symbol_out(sym)
+        return read.to(codes) + sym
 
     def _read_tree(self, state):
         D = int(self.d_model)
@@ -7233,16 +7294,15 @@ class OperationSelectionLayer(nn.Module):
             read = read + self.state_proj(mean_state.to(self.state_proj.weight)).to(read)
         return read
 
-    def menu_scores(self, read, prefix=None):
+    def menu_scores(self, read, prefix=None, *, hidden_bias=None):
         """``[B, R]``: every operator of the menu scored by the one chooser on
         the same ``read`` ``[B, D]`` (:meth:`tree_read`), and on its own read
         of the tree in prefix order where ``prefix`` gives the tree's rows
         (:func:`TreeRead.node_rows`)."""
-        extra = None
         queries = getattr(self, '_menu_seats', None)
-        if prefix is not None and queries is not None:
-            extra = self.chooser.read_prefix(prefix, queries)
-        return self.chooser.score_menu(read, self._menu_rows, extra=extra)
+        return self.chooser.score_menu(
+            read, self._menu_rows, hidden_bias=hidden_bias,
+            prefix_rows=prefix, prefix_queries=queries)
 
     def generate_logits(self, top, features=None):
         """``[B, C]``: the generate walk's choices (its binary rules, unary
@@ -7251,8 +7311,8 @@ class OperationSelectionLayer(nn.Module):
         given enter the chooser's first hidden layer."""
         read = top.detach()
         read = F.pad(read, (0, max(0, self.d_model - read.shape[-1])))[:, :self.d_model]
-        extra = None if features is None else self.chooser.feature_projection(features.detach().to(read))
-        return self.chooser.score_menu(read, self._generate_rows, extra=extra)
+        feats = None if features is None else features.detach().to(read)
+        return self.chooser.score_menu(read, self._generate_rows, features=feats)
 
     @staticmethod
     def variant_rules(rule_ids, layout):
@@ -7623,13 +7683,16 @@ class OperationSelectionLayer(nn.Module):
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
+        hidden_bias = None
         if loop_context is not None:
-            key = key + self.loop_context_proj(loop_context.detach().to(key))
+            hb = self.loop_context_proj(loop_context.detach().to(key))
+            hidden_bias = hb if hidden_bias is None else hidden_bias + hb
         att_proj = getattr(self, 'attention_proj', None)
         if attention_units is not None and att_proj is not None and attention_units.shape[-1] == att_proj.in_features:
             att = attention_units.detach().to(key) if self.separate_chooser else attention_units.to(key)
-            key = key + att_proj(att).to(key)
-        menu = self.menu_scores(key, prefix)
+            hb = att_proj(att).to(key)
+            hidden_bias = hb if hidden_bias is None else hidden_bias + hb
+        menu = self.menu_scores(key, prefix, hidden_bias=hidden_bias)
         scores = menu.index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
                            row_open[:, None] & fragments_run[None]), -1)
@@ -7903,9 +7966,17 @@ class OperationSelectionLayer(nn.Module):
         # probabilities are observations; their selected operators still train.
         # ``policy_grad`` may be the round's tensor flag (a departure is at
         # this round): the scores then keep their graph only where it holds.
+        single_only_rule = (
+            only_rule is not None and not binding and not rewrites
+            and r_reduce == self.r_reduce and r_apply == self.r_apply
+            and not (reference_data is not None and reference_data.get('binding_choices'))
+            and not (symbol_read is not None and symbol_read.strength > 0.)
+            and (torch.compiler.is_compiling()
+                 or bool(((only_rule[0].to(active.device) > 0) | ~active).all()))
+        )
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad is not False):
             reference_contexts = ({}, {})
-            if (reference_data is not None and reference_data.get('binding_choices')
+            if (not single_only_rule and reference_data is not None and reference_data.get('binding_choices')
                     and hasattr(self.chooser, 'reference_choice')):
                 contexts = []
                 for label, operands in (
@@ -7920,44 +7991,50 @@ class OperationSelectionLayer(nn.Module):
                 reference_contexts = tuple(contexts)
             # The chooser reads how much is left of the budget in hand as a
             # sinusoidal code; the load left is a path cost it can learn.
-            budget = (None if rounds_left is None else
-                      budget_code(self._budget_encoding, rounds_left, x.shape[0], device=x.device, dtype=x.dtype))
-            stop_scores, binary_scores = self.chooser.score_binary(
-                feature(content), feature(binary[..., :self.d_model]), what_ctx=score_context,
-                op_indices=bi, budget=budget, **reference_contexts[0])
-            _, unary_scores = self.chooser.score_unary(
-                feature(content), feature(unary[..., :self.d_model]), what_ctx=score_context,
-                op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
-            score_delta = None
-            if symbol_read is not None and symbol_read.strength > 0.:
-                # Identify before attenuation. Composed operands have presence
-                # and leaves their projection coefficient; S is one
-                # scalar on this consumer view and never mutates either.
-                operand_gain = symbol_read.gains(x, live, identities=operand_identities, orders=operand_orders)
-                # Activation-aware operators also consume S. Their content
-                # candidates are scored beside the raw identity candidates;
-                # only the latter may be selected into STM or the journal.
-                content_activations = operand_content_activations
-                if content_activations is None:
-                    raw_activation = x.ne(0).any(-1).to(x) if operand_activations is None else operand_activations
-                    content_activations = raw_activation * operand_gain
-                content_binary = self._stacked_reduced(x, grammar_context, reference_data,
-                                                       content_activations)
-                split = binary.shape[1]*binary.shape[2]
-                binary_orders = None if candidate_orders is None else candidate_orders[:, :split]
-                unary_orders = None if candidate_orders is None else candidate_orders[:, split:-1]
-                binary_gain = symbol_read.gains(binary.flatten(1,2), orders=binary_orders).reshape(binary.shape[:-1])
-                unary_gain = symbol_read.gains(unary.flatten(1,2), orders=unary_orders).reshape(unary.shape[:-1])
-                dimmed = feature(content) * operand_gain.detach()[...,None]
-                stop_content, binary_content = self.chooser.score_binary(dimmed,
-                    feature(content_binary[..., :self.d_model])*binary_gain.detach()[...,None], what_ctx=score_context,
+            if single_only_rule:
+                stop_scores = content.new_zeros(B, N, 1)
+                binary_scores = content.new_zeros(B, max(N - 1, 0), r_reduce)
+                unary_scores = content.new_zeros(B, N, r_apply)
+                score_delta = None
+            else:
+                budget = (None if rounds_left is None else
+                          budget_code(self._budget_encoding, rounds_left, x.shape[0], device=x.device, dtype=x.dtype))
+                stop_scores, binary_scores = self.chooser.score_binary(
+                    feature(content), feature(binary[..., :self.d_model]), what_ctx=score_context,
                     op_indices=bi, budget=budget, **reference_contexts[0])
-                _, unary_content = self.chooser.score_unary(dimmed,
-                    feature(unary[..., :self.d_model])*unary_gain.detach()[...,None], what_ctx=score_context,
+                _, unary_scores = self.chooser.score_unary(
+                    feature(content), feature(unary[..., :self.d_model]), what_ctx=score_context,
                     op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
-                stop_delta = ((stop_content-stop_scores).squeeze(-1)*live).sum(-1)/depth.clamp_min(1)
-                score_delta = torch.cat(((binary_content-binary_scores).flatten(1),
-                    (unary_content-unary_scores).flatten(1), stop_delta[:,None]), -1)
+                score_delta = None
+                if symbol_read is not None and symbol_read.strength > 0.:
+                    # Identify before attenuation. Composed operands have presence
+                    # and leaves their projection coefficient; S is one
+                    # scalar on this consumer view and never mutates either.
+                    operand_gain = symbol_read.gains(x, live, identities=operand_identities, orders=operand_orders)
+                    # Activation-aware operators also consume S. Their content
+                    # candidates are scored beside the raw identity candidates;
+                    # only the latter may be selected into STM or the journal.
+                    content_activations = operand_content_activations
+                    if content_activations is None:
+                        raw_activation = x.ne(0).any(-1).to(x) if operand_activations is None else operand_activations
+                        content_activations = raw_activation * operand_gain
+                    content_binary = self._stacked_reduced(x, grammar_context, reference_data,
+                                                           content_activations)
+                    split = binary.shape[1]*binary.shape[2]
+                    binary_orders = None if candidate_orders is None else candidate_orders[:, :split]
+                    unary_orders = None if candidate_orders is None else candidate_orders[:, split:-1]
+                    binary_gain = symbol_read.gains(binary.flatten(1,2), orders=binary_orders).reshape(binary.shape[:-1])
+                    unary_gain = symbol_read.gains(unary.flatten(1,2), orders=unary_orders).reshape(unary.shape[:-1])
+                    dimmed = feature(content) * operand_gain.detach()[...,None]
+                    stop_content, binary_content = self.chooser.score_binary(dimmed,
+                        feature(content_binary[..., :self.d_model])*binary_gain.detach()[...,None], what_ctx=score_context,
+                        op_indices=bi, budget=budget, **reference_contexts[0])
+                    _, unary_content = self.chooser.score_unary(dimmed,
+                        feature(unary[..., :self.d_model])*unary_gain.detach()[...,None], what_ctx=score_context,
+                        op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
+                    stop_delta = ((stop_content-stop_scores).squeeze(-1)*live).sum(-1)/depth.clamp_min(1)
+                    score_delta = torch.cat(((binary_content-binary_scores).flatten(1),
+                        (unary_content-unary_scores).flatten(1), stop_delta[:,None]), -1)
             if occupation is not None:
                 inputs = self.argument_inputs.to(x.device)
                 left = inputs[:self.r_reduce, 0].index_select(0, bi)

@@ -90,7 +90,7 @@
          grammar width follows its feature width; thought-step width is 16.
          Depth counts hidden layers, not thought iterations. These settings
          do not enable thinking or change its policy-loss weight. -->
-    <transformChooserHidden>0</transformChooserHidden>
+    <transformChooserHidden>256</transformChooserHidden>
     <transformChooserDepth>1</transformChooserDepth>
     <whatThinkingHidden>16</whatThinkingHidden>
     <whatThinkingDepth>1</whatThinkingDepth>
