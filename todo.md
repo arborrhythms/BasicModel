@@ -370,7 +370,7 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     gradient (`test_item14_unmuxed_read.py` (1)); `test_item18_finish.py` (3) says `alpha`
     seven times and then nothing.
   - **Since item 1.35 reached `main` (`63e811aa40`), placed by running exported trees.**
-    *(Resolved 2026-12-08)* `test_item18_trust.py` (`BasicPercepts._refresh_pi` now keeps `what_entries` synchronized across mereological `_layout()`/`WholeSpace` updates while preserving learned deltas and `what_begun`) and `test_item17_looks.py` (`SelectedSigma._index`/`_apply` eagerly pre-warm `_pile_layout()`, `Salience.py` avoids `int()`, and `test_30_33a_35_36_42` matches `WhereRegistry._wires()` unassigned-slot masking).
+    `test_item17_looks.py` (`test_56a`, `test_56c`, `test_30_33a_35_36_42`) is resolved (`SelectedSigma._index`/`_apply` eagerly pre-warm `_pile_layout()`, `Salience.py` avoids `int()`, and `test_30_33a_35_36_42` matches `WhereRegistry._wires()` unassigned-slot masking). On `test_item18_trust.py` (8 + `test_51[True]` error): `BasicPercepts._refresh_pi` now syncs `what_entries` across mereological `_layout()`/`WholeSpace` updates so `"hello"` enters `_cs_field_concept_ids`, isolating the remaining failure to 32 unsupervised `reconstruction` steps driving `order_zero.value` from random start to its `0.0` floor (same unsupervised floor behavior as `test_item17_looks.py::test_32b`).
   - **Stale shared data.** `data/games/inventory.json` names `measure`, which no grammar
     declares (`test_game_corpus.py`). `test/fixtures/when-readers-round4a0.json` lacks eleven
     readers and lists two that are gone; its hash is pinned in `test/attention_field_gates.py`
