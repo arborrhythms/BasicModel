@@ -2630,6 +2630,8 @@ class BaseModel(Mereology, nn.Module):
         self._configure_aligned_active_codebooks()
         from RequestRead import install as install_request_read
         install_request_read(self)
+        from AttentionNetwork import install as install_attention_network
+        install_attention_network(self)
 
         _autoload_env = os.environ.get("BASIC_AUTOLOAD")
         _autoload = bool(_t("autoload"))
@@ -2720,14 +2722,15 @@ class BaseModel(Mereology, nn.Module):
         # and their features' projection are the walk's, the rest compose's.
         walk = getattr(language, 'generate_parameters', None)
         generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
-        compose = parameters([getattr(operation, 'chooser', None)]) - generate
+        attention = parameters([getattr(self, 'request_read', None)])
+        att_net_dispatch = parameters([getattr(self, 'attention_network', None)]) - attention
+        compose = (parameters([getattr(operation, 'chooser', None)]) - generate) | att_net_dispatch
         compose_policy = set(compose)
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
             (*getattr(language, '_generate_binary_ops', ()),
              *getattr(language, '_generate_unary_ops', ()))])
         output.difference_update(decoder - generate)
         output.update(generate)
-        attention = parameters([getattr(self, 'request_read', None)])
         reconstruction = set(available) - expectation - output - attention
         from DefinitionFold import category as definition_category
         sigma_owner = definition_category(self)
@@ -2923,7 +2926,7 @@ class BaseModel(Mereology, nn.Module):
         # the ``self.spaces`` walk above misses their params -- collect them
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
-        for _att_name in ("answer_attention", "request_read", "percept_expectation"):
+        for _att_name in ("answer_attention", "request_read", "attention_network", "percept_expectation"):
             _att = getattr(self, _att_name, None)
             if _att is not None:
                 for p in _att.parameters():

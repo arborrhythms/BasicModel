@@ -1251,12 +1251,23 @@ class ModelState(torch.nn.Module):
         self.look_costs = None
         self.opening_concept_cost = None
         # The field's activation over symbols as the last sentence's looks
-        # left it, ``[B, V, 2]`` detached (``Attends.end``).
+        # left it, ``[B, V, 2]`` detached (``Attends.end``), plus the unified
+        # symbolic ``CognitiveState`` mirror.
         self.field_activation = None
-
+        self.cognitive_state = None
         # A tick names one durable head per stream. Signed names use the
         # same occurrence/relation convention as the sentence-close result.
         self.register_buffer('_heads', tick.new_empty(0, 1), persistent=False)
+
+    def set_cognitive_state(self, state):
+        """Record the symbolic ``CognitiveState`` and mirror ``field_activation``."""
+        if state is None:
+            self.cognitive_state = None
+            self.field_activation = None
+            return
+        detached = state.detached()
+        self.cognitive_state = detached
+        self.field_activation = detached.symbols
 
     @property
     def _used_ticks(self):

@@ -67,6 +67,8 @@ class WhereRegistry:
                 for name, (lo, hi) in self.slices.items() if hi > lo]
         self._box_table_cpu = torch.tensor(rows, dtype=torch.long).reshape(len(rows), -1)
         self._box_tables = {('cpu', 0): self._box_table_cpu}
+        self.operations_origin = None
+        self._operation_where_cache = {}
 
     def __getattr__(self, name):
         # The grid has a row for every address, so a registry that only
@@ -170,6 +172,8 @@ class WhereRegistry:
                             for name in self.slices)
         memo[id(self)] = copied
         copied.encoding = deepcopy(self.encoding, memo)
+        copied.operations_origin = self.operations_origin
+        copied._operation_where_cache = {}
         if 'grid' in self.__dict__:
             # A built grid stays built in the copy: a captured reader of the
             # copied model meets a plain attribute too.
@@ -184,6 +188,51 @@ class WhereRegistry:
         positions = indices.to(torch.int64) + start
         result = torch.stack((positions, positions + 1), -1)
         return torch.where(valid[..., None], result, -1)
+
+    def operation_places(self, count, *, device=None):
+        """Return ``[count, axes]`` subjective ``+z`` coordinates for operations.
+
+        Operations sit along ``(0, 0, z_ops + i)`` on the subjective ``+z``
+        axis beyond ``'symbols'``, so every operation gets a unique ``.where``
+        code without shifting any existing registry slice or period.
+        """
+        n = max(0, int(count))
+        origin = self.operations_origin
+        if origin is None:
+            z_ops = 1 + max((o[2] + sh[2] for o, sh in self.boxes.values()), default=0)
+            origin = (0, 0, int(z_ops))
+        A = len(self.axes)
+        if n == 0:
+            return torch.empty((0, A), dtype=torch.long, device=device)
+        z = torch.arange(n, dtype=torch.long, device=device) + int(origin[2])
+        places = z.new_zeros((n, A))
+        places[:, 0] = int(origin[0])
+        places[:, 1] = int(origin[1])
+        places[:, 2] = z
+        return places
+
+    def operation_where_codes(self, count, *, device=None, dtype=None):
+        """Return detached ``[count, WHERE_WIRES]`` quadrature codes on ``+z``."""
+        n = max(0, int(count))
+        dev = torch.device('cpu' if device is None else device)
+        dt = torch.float32 if dtype is None else dtype
+        compiling = torch.compiler.is_compiling()
+        key = (n, dev.type, 0 if dev.index is None else dev.index, dt,
+               self.operations_origin, int(self.encoding.maxVal))
+        if not compiling:
+            cached = self._operation_where_cache.get(key)
+            if cached is not None:
+                return cached
+        if n == 0:
+            width = sum(hi - lo for lo, hi in self.axes)
+            codes = torch.zeros((0, width), device=dev, dtype=dt)
+        else:
+            places = self.operation_places(n, device=dev)
+            with torch.no_grad():
+                codes = self.encoding.encode_place(places).to(device=dev, dtype=dt).detach()
+        if not compiling:
+            self._operation_where_cache[key] = codes
+        return codes
 
 def text_extent(model):
     """How many byte addresses the text slice holds."""
@@ -264,6 +313,8 @@ def install_where_registry(model):
     durable = model.symbolSpace.ltm_store
     registry.encoding.set_capacity(registry.capacity + owner.mtm.capacity +
                                    (durable.capacity if durable is not None else 0))
+    sym_origin, sym_shape = registry.boxes['symbols']
+    registry.operations_origin = (0, 0, int(sym_origin[2]) + int(sym_shape[2]))
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]
     whole.where_offset = registry.slices['wholes'][0]

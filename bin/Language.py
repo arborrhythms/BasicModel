@@ -7612,7 +7612,7 @@ class OperationSelectionLayer(nn.Module):
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
                     prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
                     reverse_open=None, loop_context=None, learned_legality=False, open_rows=None,
-                    attention_units=None):
+                    attention_units=None, precomputed_menu=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7683,16 +7683,25 @@ class OperationSelectionLayer(nn.Module):
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
-        hidden_bias = None
-        if loop_context is not None:
-            hb = self.loop_context_proj(loop_context.detach().to(key))
-            hidden_bias = hb if hidden_bias is None else hidden_bias + hb
-        att_proj = getattr(self, 'attention_proj', None)
-        if attention_units is not None and att_proj is not None and attention_units.shape[-1] == att_proj.in_features:
-            att = attention_units.detach().to(key) if self.separate_chooser else attention_units.to(key)
-            hb = att_proj(att).to(key)
-            hidden_bias = hb if hidden_bias is None else hidden_bias + hb
-        menu = self.menu_scores(key, prefix, hidden_bias=hidden_bias)
+        if precomputed_menu is not None:
+            menu = precomputed_menu
+        else:
+            hidden_bias = None
+            if loop_context is not None:
+                hb = self.loop_context_proj(loop_context.detach().to(key))
+                hidden_bias = hb if hidden_bias is None else hidden_bias + hb
+            att_proj = getattr(self, 'attention_proj', None)
+            if attention_units is not None and att_proj is not None and attention_units.shape[-1] == att_proj.in_features:
+                att = attention_units.detach().to(key) if self.separate_chooser else attention_units.to(key)
+                hb = att_proj(att).to(key)
+                hidden_bias = hb if hidden_bias is None else hidden_bias + hb
+            if hidden_bias is None:
+                menu = self.menu_scores(key, prefix)
+            else:
+                try:
+                    menu = self.menu_scores(key, prefix, hidden_bias=hidden_bias)
+                except TypeError:
+                    menu = self.menu_scores(key, prefix)
         scores = menu.index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
                            row_open[:, None] & fragments_run[None]), -1)

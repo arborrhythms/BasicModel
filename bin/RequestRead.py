@@ -377,6 +377,16 @@ class RequestRead(nn.Module):
             return self.units(x, state)
         return self.units(x, state, stack)
 
+    def encode_cognitive_state(self, cognitive_state, found, state=None, stack=None):
+        """Encode one round directly from a unified symbolic :class:`CognitiveState`."""
+        return self.encode_round(
+            cognitive_state.opened,
+            cognitive_state.primed,
+            found,
+            state,
+            stack,
+        )
+
     def request(self, h):
         """The request ``[V, B, 2]``: asked for by the logistic of its read,
         asked against by nothing."""

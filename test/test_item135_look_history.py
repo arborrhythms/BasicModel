@@ -203,20 +203,23 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
                 first = errors[0].sum()
                 gradient, = torch.autograd.grad(first, model.request_read.where.bias, retain_graph=True)
                 assert gradient.isfinite().all() and gradient.abs().sum() > 0
-            captured.append(result)
+            captured.append((result, args[3].detach().clone()))
             return result
 
         monkeypatch.setattr(ReadingMemory, '_memory_looks', capture)
         with torch.no_grad():
             read(model, 'cat dog')
         assert len(captured) == 1
-        count, history = captured[0]
+        (count, history), content = captured[0]
         assert count >= 2 and (history[0][:count] >= 0).all()
         head, = model._reading_heads
         store = model.symbolSpace.ltm_store
-        assert len(tuple(store.parts.leaves(head))) == int(count)
+        selected = history[0][:count, 0].clamp_min(0)
+        expected_leaves = int(content[0, selected].sum())
+        assert expected_leaves >= 2
+        assert len(tuple(store.parts.leaves(head))) == expected_leaves
         read(model, 'cat dog', training=True)
-        assert len(captured) >= 2 and len(captured[-1][1]) == 8
+        assert len(captured) >= 2 and len(captured[-1][0][1]) == 8
     finally:
         model.End()
 

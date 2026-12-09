@@ -265,6 +265,9 @@ def attend(model, units, *, open=False):
     (:meth:`Attends.begin`)."""
     if open:
         return open_request(model, units)
+    att_net = getattr(model, 'attention_network', None)
+    if att_net is not None:
+        return att_net.sensory_request(units)
     return model.request_read(units)
 
 
@@ -402,6 +405,27 @@ class LookInputs(NamedTuple):
     observations: torch.Tensor | None
     previous: torch.Tensor | None
     history: STMAttendHistory
+
+    def cognitive_state(self, opened=None):
+        """Return the unified symbolic :class:`CognitiveState` view of this round."""
+        from CognitiveState import CognitiveState
+
+        return CognitiveState(
+            symbols=self.current,
+            primed=self.memory,
+            observed=self.observed,
+            previous=self.previous,
+            opened=self.current if opened is None else opened,
+        )
+
+    def with_cognitive(self, cog):
+        """Return an updated ``LookInputs`` reflecting ``cog``'s symbolic tensors."""
+        return self._replace(
+            current=cog.symbols,
+            memory=cog.primed,
+            observed=cog.observed,
+            previous=cog.previous,
+        )
 
 
 class LoopOperators(NamedTuple):
@@ -928,7 +952,8 @@ class Attends:
                 include_parts=(name in ('parts', 'cognize')),
             )
         result = field.squeeze(2).transpose(0, 1)
-        return inputs._replace(current=torch.where(selected[:, None, None], result.to(current), current)), buffer
+        next_symbols = torch.where(selected[:, None, None], result.to(current), current)
+        return inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols)), buffer
 
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
@@ -1595,7 +1620,8 @@ class Attends:
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
-            read=model.request_read, held=held,
+            read=model.request_read, attention_network=getattr(model, 'attention_network', None),
+            held=held,
             attention_proj_active=attention_proj_active,
             present_any=present_any,
             stream=torch.arange(B, device=own.device),
@@ -1626,6 +1652,7 @@ class Attends:
                                        own.new_zeros(B, state.chooser.d_model), where,
                                        None if forecasts is None else forecasts.observations, self.opening_before,
                                        observation.look_history)
+        observation.set_cognitive_state(self._look_inputs.cognitive_state(held))
         # The percepts the last sentence's pushes kept in STM go: they are
         # of another bank.
         if self._forget is not None:
@@ -1829,21 +1856,33 @@ class Attends:
             else:
                 lit = lit_symbols(s.owner, inputs.current)
                 self._lit_symbols_cache = (lit_key, inputs.current, cb_w, lit)
+        cog = inputs.cognitive_state(s.held)
+        att_net = getattr(s, 'attention_network', None)
+        use_att_net = (
+            att_net is not None
+            and self.supplied is None
+            and (torch.compiler.is_compiling() or 'menu_scores' not in chooser.__dict__)
+        )
         attention_units = None
-        if s.read is not None and self.supplied is None:
+        if (use_att_net or s.read is not None) and self.supplied is None:
             att_proj = getattr(chooser, 'attention_proj', None)
             compiling = torch.compiler.is_compiling()
             needs_units = (
-                compiling
+                use_att_net
+                or compiling
                 or self.model.training
                 or getattr(s, 'attention_proj_active', False)
             )
             if needs_units:
                 if compiling:
                     place_state = s.observation.request_state(self.model.where_registry, inputs.where)
-                    attention_units = s.read.encode_round(s.held, inputs.memory, left, place_state, held_stack)
+                    if use_att_net:
+                        attention_units = att_net.encode_round(cog, left, place_state, held_stack)
+                    else:
+                        attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
                 elif not getattr(s, 'present_any', True):
-                    attention_units = inputs.memory.new_zeros((len(open_rows), s.read.width))
+                    width = att_net.width if use_att_net else s.read.width
+                    attention_units = inputs.memory.new_zeros((len(open_rows), width))
                 else:
                     att_key = (
                         id(s.held), getattr(s.held, '_version', None),
@@ -1854,24 +1893,40 @@ class Attends:
                         None if held_stack is None else tuple((id(t), getattr(t, '_version', None)) for t in held_stack),
                         bool(torch.is_grad_enabled()),
                         None if att_proj is None else getattr(att_proj.weight, '_version', None),
+                        bool(use_att_net),
                     )
                     cached_att = getattr(self, '_attention_units_cache', None)
                     if cached_att is not None and cached_att[0] == att_key:
                         attention_units = cached_att[1]
                     else:
                         place_state = s.observation.request_state(self.model.where_registry, inputs.where)
-                        attention_units = s.read.encode_round(s.held, inputs.memory, left, place_state, held_stack)
+                        if use_att_net:
+                            attention_units = att_net.encode_round(cog, left, place_state, held_stack)
+                        else:
+                            attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
                         self._attention_units_cache = (
                             att_key,
                             attention_units,
                             (s.held, inputs.memory, inputs.where, left, held_stack),
                         )
+        tree_key = round_key(chooser, held_stack, cog.opened, lit)
+        precomputed_menu = None
+        if use_att_net and attention_units is not None:
+            precomputed_menu = att_net.dispatch_scores(
+                attention_units,
+                tree_key,
+                prefix=prefix,
+                loop_context=loop_context,
+                delimiter_context=inputs.delimiter_context,
+                separate=chooser.separate_chooser,
+            )
         rounds, operator, rows, rule, push, tree = rounds.choose(
-            chooser, round_key(chooser, held_stack, s.held, lit), left,
+            chooser, tree_key, left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, loop_context=loop_context, learned_legality=learned,
-            rule_exec=rule_exec, attention_units=attention_units, **self._round_options(rounds.turn))
+            rule_exec=rule_exec, attention_units=attention_units, precomputed_menu=precomputed_menu,
+            **self._round_options(rounds.turn))
         return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], attention_units
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
@@ -2190,8 +2245,9 @@ class Attends:
         else:
             s.observation.last_where = self._look_inputs.where
             # The field's activation as the looks left it: what every chooser
-            # read after the looks reads of the activations over symbols.
-            s.observation.field_activation = self._look_inputs.current.detach()
+            # read after the looks reads of the activations over symbols
+            # (stored via the unified symbolic CognitiveState).
+            s.observation.set_cognitive_state(self._look_inputs.cognitive_state(s.held))
             history = self._look_inputs.history
             if self._field_count and self.model.training and s.forecasts is not None:
                 s.observation.look_costs = history.errors, history.active

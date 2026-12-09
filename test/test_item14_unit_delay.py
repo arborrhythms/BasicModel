@@ -447,37 +447,35 @@ def _looks_recorded(monkeypatch, model):
 
     def recorded_run(self, **kwargs):
         paths.append(dict(path=self, opening=kept('_concept_delay_opening'),
-                          previous=[], given=[], observed=[], made=[], asked=[], looked=[]))
+                          previous=[], given=[], observed=[], made=[], asked=[], looked=[],
+                          last_given=None))
         return run(self, **kwargs)
 
     def recorded_look(model_, bank, request, own, field=None, *, open=False, **options):
         if paths and not open:
+            from RequestRead import prime
+            path = paths[-1]
             # The loop hands the look its step back (``previous``, the field
             # observed at the look before, concepts by streams).
             previous = options.get('previous')
-            paths[-1]['previous'].append(kept('_concept_delay_previous') if previous is None
-                                         else previous.transpose(0, 1).clone())
+            path['previous'].append(kept('_concept_delay_previous') if previous is None
+                                    else previous.transpose(0, 1).clone())
+            asked = None
+            if not path['given'] or not any(path['looked']):
+                observed, before = path['opening'].clamp(0., 1.), None
+            else:
+                k = max(i for i, looked in enumerate(path['looked']) if looked)
+                observed, before, asked = path['observed'][k], path['given'][k], path['asked'][k]
+            path['made'].append(prime(model, owner, observed, before, asked=asked))
+            if path['last_given'] is not None:
+                path['given'].append(path['last_given'])
         return look(model_, bank, request, own, field, open=open, **options)
 
     def recorded_given(self, opened, memory, found):
         if paths:
-            # The trace one look back, made here from what was recorded,
-            # on the structure as it stands at this look.
-            from RequestRead import prime
-            path = paths[-1]
-            asked = None
-            if not path['given']:
-                observed, before = path['opening'].clamp(0., 1.), None
-            elif not any(path['looked']):
-                # No look yet: the opening's trace stands.
-                observed, before = path['opening'].clamp(0., 1.), None
-            else:
-                # The last round that made a look: a round that pushes or
-                # takes a rule makes none, and the trace stands over it.
-                k = max(i for i, looked in enumerate(path['looked']) if looked)
-                observed, before, asked = path['observed'][k], path['given'][k], path['asked'][k]
-            path['made'].append(prime(model, owner, observed, before, asked=asked))
-            path['given'].append(memory.detach().clone())
+            # Round-level AttentionNetwork encodes every round; latch the latest
+            # memory so each look captures the exact trace passed for that look.
+            paths[-1]['last_given'] = memory.detach().clone()
         return given(self, opened, memory, found)
 
     def recorded_interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
