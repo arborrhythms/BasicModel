@@ -1972,6 +1972,7 @@ class BaseModel(Mereology, nn.Module):
         if self.inference_explore_paths < 0:
             raise ValueError('inferenceExplorePaths must be nonnegative')
         self.perspective_exchange = bool(TheXMLConfig.get('architecture.perspectiveExchange', default=False))
+        self.round_reverse_rules = bool(TheXMLConfig.get('architecture.roundReverseRules', default=False))
         from Omission import Omission
         self.omission = Omission(float(arch['omissionTarget']), float(arch['omissionLimit']),
                                  int(arch['omissionHorizon']))
@@ -23038,8 +23039,6 @@ class BasicModel(BaseModel):
                 complete_intuition(self, present, close_errors)
                 from IdeaRead import complete as complete_idea
                 complete_idea(self, self._last_sentence_understanding, present, close_errors)
-                from FragmentRead import complete as complete_fragments
-                complete_fragments(self, observations, selected, present, close_errors, sid, looks=look_trials)
                 if single:
                     from ObjectiveOwnership import registry_costs
                     if self.basic_full_l1:

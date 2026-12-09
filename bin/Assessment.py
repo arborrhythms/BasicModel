@@ -702,7 +702,9 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None):
     earned = _attained_age(rows)
     with torch.no_grad():
         model.age.fill_(earned)
-    raised = open_assessed_operators(model.languageSpace, earned) if text_model else ()
+    # AgeChart gates lesson curricula/prompts rather than hard-masking the
+    # chooser menu rows (Decision #6), so one chooser trains across stages.
+    unlocked = tuple(name for age_req, name in operator_order() if age_req <= earned) if text_model else ()
     total_sentences = sum(row['total'] - row['unavailable'] for row in rows if 'seconds' in row)
     total_seconds = float(sum(row['seconds'] for row in rows if 'seconds' in row))
     speed = (
@@ -714,7 +716,7 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None):
         if total_sentences > 0 and total_seconds > 0.0
         else None
     )
-    return dict(age=earned, rows=rows, operators_raised=raised, speed=speed)
+    return dict(age=earned, rows=rows, operators_raised=(), unlocked_operators=unlocked, speed=speed)
 
 
 def qualification(age, years):

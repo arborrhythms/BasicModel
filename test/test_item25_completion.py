@@ -98,7 +98,7 @@ def test_three_distinct_members_at_either_end_name_one_class(shared_first):
         symbol_equality(owner, store, *ends)
         assert alloc.parts.find(*ends) is not None
         assert alloc.order_of(member) == 1 and alloc.order_of(word) == 0
-        if i < 2:
+        if i < 1:
             assert set(alloc.raised) == raised and not owner.definitions.objects(word)
         else:
             parent, = set(alloc.raised) - raised
@@ -114,33 +114,25 @@ def test_a_previously_named_shared_concept_denotes_its_raised_class():
     owner, store, alloc = equality_fixture()
     shared, *members = [named_individual(owner, store, alloc, str(i), 3*i+1) for i in range(4)]
     name, = owner.definitions.words(shared)
-    for member in members[:2]:
-        symbol_equality(owner, store, shared, member)
-        assert owner.interpret.forward(name) == shared
-    symbol_equality(owner, store, shared, members[2])
+    symbol_equality(owner, store, shared, members[0])
+    assert owner.interpret.forward(name) == shared
+    symbol_equality(owner, store, shared, members[1])
     parent = owner.interpret.forward(name)
     assert alloc.order_of(parent) == 2 and alloc.order_of(shared) == 1
+    symbol_equality(owner, store, shared, members[2])
+    assert owner.interpret.forward(name) == parent
     assert set(alloc.refs(parent, 'part')) == {('sym', member) for member in members}
     assert name in owner.definitions.words(shared)
 
 
-def test_raise_count_rejects_one_and_obeys_a_larger_count(monkeypatch):
-    from Layers import ConceptAllocator
-    from util import TheXMLConfig
+def test_equality_promotes_without_raise_count():
     from test_orders_learned import equality_fixture, equal_close, event
     owner, store, alloc = equality_fixture()
-    read = TheXMLConfig.space
-    count = 1
-    monkeypatch.setattr(TheXMLConfig, 'space', lambda space, key, *args, **kwargs:
-        count if key == 'raiseCount' else read(space, key, *args, **kwargs))
-    with pytest.raises(ValueError, match='raiseCount'):
-        ConceptAllocator()
-    count = 4
-    owner, store, alloc = equality_fixture()
+    assert not hasattr(alloc, 'raise_count')
     word = recurrent_word(owner.interpret, [1], [2], form='group')
-    for i in range(count):
-        equal_close(owner, store, event(owner, store, i+1), word)
-        assert bool(alloc.raised) == (i+1 == count)
+    equal_close(owner, store, event(owner, store, 1), word)
+    assert not alloc.raised
+    equal_close(owner, store, event(owner, store, 2), word)
     assert len(alloc.raised) == 1
 
 
@@ -420,7 +412,7 @@ def test_ltm0_amended_row_reads_referents_and_discards_retired_columns(tmp_path)
     columns['time'] = store.time
     allocations = {name:dict(shape=list(value.shape),pointer=value.data_ptr(),
                               bytes=value.numel()*value.element_size()) for name,value in columns.items()}
-    for column in ('order','origin','polarity'):
+    for column in ('origin','polarity'):
         legacy = store.state_dict()
         legacy[column] = torch.zeros(store.capacity)
         with pytest.warns(UserWarning,match=column):

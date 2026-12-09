@@ -328,3 +328,71 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
             assert torch.allclose(values[0], expected[0]), name
     finally:
         model.End()
+
+
+def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkeypatch):
+    from SentenceLooks import Looks, split_entry
+    from taught_cut import install, taught_cut
+    from test_item17_places import nominate
+    from test_item18_expect import lesson, read
+    from reading_fixtures import push_action, pushing, use_eager_reading
+    use_eager_reading(monkeypatch)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue lift'), taught_cut())
+    try:
+        language = model.languageSpace
+        layer = model._stm_reducer()
+        total_generate = len(language._generate_binary_ops) + len(language._generate_unary_ops)
+        assert int(layer._reverse_menu_columns.numel()) == total_generate
+
+        key = torch.randn(2, layer.d_model)
+        can = torch.ones(2, dtype=torch.bool)
+        rev_open = torch.zeros(2, total_generate, dtype=torch.bool)
+        rev_open[:, 0] = True
+        replay_col = 2 + len(layer.fragment_kinds)
+        choice = layer.choose_look(key, can, reverse_open=rev_open,
+                                   replay_action=torch.full((2,), replay_col, dtype=torch.long))
+        assert torch.all(choice['reverse'] == 0)
+        assert torch.all(choice['tree'] == -1)
+        assert torch.all(choice['rule'] == -1)
+
+        # Verify Looks executes split_entry in eager mode when round_reverse_rules is enabled
+        # and a reverse column is selected without a tree operator.
+        import SentenceLooks
+        calls = []
+        orig_split = split_entry
+
+        def tracked_split(lang, stm, gate, choice_idx):
+            calls.append((gate.clone(), choice_idx.clone()))
+            return orig_split(lang, stm, gate, choice_idx)
+
+        monkeypatch.setattr(SentenceLooks, 'split_entry', tracked_split)
+        model.round_reverse_rules = True
+        nominate(model, ('alpha', 'gamma', 'beta', 'delta'))
+        unary_names = [rule.method_name for rule in language._generate_unary_rules]
+        unary_rev = len(language._generate_binary_ops) + (unary_names.index('lift') if 'lift' in unary_names else 0)
+        choose_look = layer.choose_look
+        triggered = [False]
+
+        def round_choice(key_in, can_attend, **options):
+            push = pushing(layer, options, can_attend)
+            action = torch.where(push, push_action(layer, options), torch.where(can_attend, 0, 1))
+            if not bool(push.any() | can_attend.any()) and not triggered[0]:
+                assert options.get('reverse_open') is not None
+                assert bool(options['reverse_open'][:, unary_rev].all())
+                triggered[0] = True
+                offset = push_action(layer, options) + 1 + options['tree_open'].shape[-1] + unary_rev
+                action = torch.full_like(action, offset)
+            options['replay_action'] = action
+            return choose_look(key_in, can_attend, **options)
+
+        monkeypatch.setattr(layer, 'choose_look', round_choice)
+        with torch.no_grad():
+            read(model, 'alpha gamma beta delta')
+        assert triggered[0] and calls
+        assert any(bool(g.any()) and int(c[g][0]) == unary_rev for g, c in calls)
+
+        model.languageSpace.make_available('act')
+        monkeypatch.setattr(torch.compiler, 'is_compiling', lambda: True)
+        assert bool(language.motor_output_enabled())
+    finally:
+        model.End()

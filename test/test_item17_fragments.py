@@ -13,17 +13,27 @@ DETERMINED = ('the cat', 'a dog', 'the ball', 'a man')
 
 
 def closes(monkeypatch):
-    """Each close's kept program, its leaves' word slots, its path's looks and
-    the fragment terms the close registered."""
+    """Each close's kept program, its leaves' word slots, and its path's looks."""
+    from Models import BasicModel
     seen = []
-    complete = FragmentRead.complete
+    latest_looks = [()]
+    leaf_positions = FragmentRead.leaf_positions
+    commit_sentence = BasicModel._commit_sentence
 
-    def capture(host, observations, selected, present, registry, sid, looks=()):
-        path = int(selected[0])
-        complete(host, observations, selected, present, registry, sid, looks=looks)
+    def capture_leaves(host, look_trials, selected):
+        latest_looks[0] = tuple(look_trials)
+        return leaf_positions(host, look_trials, selected)
+
+    def capture_commit(host, state, sid, active, observations, wins):
+        path = int(wins[0])
+        out = commit_sentence(host, state, sid, active, observations, wins)
+        looks = latest_looks[0]
         seen.append(dict(program=observations[path]['entries'][0], slots=list(host._sentence_read_order[0]),
-                         looks=looks[path], terms={name for name in registry._terms if 'fragment' in name}))
-    monkeypatch.setattr(FragmentRead, 'complete', capture)
+                         looks=looks[path] if path < len(looks) else None))
+        return out
+
+    monkeypatch.setattr(FragmentRead, 'leaf_positions', capture_leaves)
+    monkeypatch.setattr(BasicModel, '_commit_sentence', capture_commit)
     return seen
 
 
@@ -72,8 +82,25 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
                 model.End()
     finally:
         model._attention_supplied_reading = None
-    raise_fragments(model)
+    model.languageSpace.make_available('lowerFragment')
     return model, list(seen)
+
+
+def take_fragment(model, monkeypatch, name='lowerFragment'):
+    from reading_fixtures import pushing
+    layer = model._stm_reducer()
+    kind = [n for n, _ in layer.fragment_kinds].index(name)
+    original = layer.choose_look
+
+    def choose(key, can_attend, **options):
+        if options.get('replay_action') is None:
+            push = pushing(layer, options, can_attend)
+            take = can_attend & ~push
+            if bool(take.any()):
+                options['replay_action'] = torch.where(take, 2 + kind, -1)
+        return original(key, can_attend, **options)
+
+    monkeypatch.setattr(layer, 'choose_look', choose)
 
 
 def test_50a_each_kind_is_an_operator_derived_from_the_grammar(tmp_path, monkeypatch):
@@ -144,6 +171,7 @@ def test_50b_an_untaught_chooser_gives_no_fragment_more_than_another_operator(tm
 
 
 def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_path, monkeypatch):
+    assert not hasattr(FragmentRead, 'complete')
     model, taught = taught_lower(tmp_path, monkeypatch)
     try:
         seats = model.languageSpace.parts_of_speech.index
@@ -152,7 +180,6 @@ def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_
         assert composed and all(
             [name for _, _, name in FragmentRead.constituents(model.languageSpace, e['program'], e['slots'])] == ['lower']
             for e in composed)
-        assert all({'expectation.fragment', 'compose.fragment'} <= e['terms'] for e in composed)
         nodes = []
         # The loop hands the grammar the fragment's value and its row of the
         # parts of speech (FragmentRead.node_input), written to no table.
@@ -165,6 +192,7 @@ def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_
                                   value=value[0][0, 0].detach().clone(), idea=held['idea'][0].detach().clone()))
             return value, entry
         monkeypatch.setattr(FragmentRead, 'node_input', capture)
+        take_fragment(model, monkeypatch, 'lowerFragment')
         seen = closes(monkeypatch)
         for text in DETERMINED:
             with torch.no_grad():
@@ -191,6 +219,7 @@ def test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed
     model, taught = taught_lower(tmp_path, monkeypatch)
     try:
         composed = [root_seat(model, e) for e in taught if not FragmentRead.taken(e['looks'], 0)]
+        take_fragment(model, monkeypatch, 'lowerFragment')
         seen = closes(monkeypatch)
         for text in DETERMINED:
             with torch.no_grad():
@@ -222,7 +251,7 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
         def state():
             return (alloc.next_id, len(alloc.concepts), frozenset(alloc.word_forms))
         calls = []
-        for name in ('take', 'node_input', 'complete'):
+        for name in ('take', 'node_input'):
             original = getattr(FragmentRead, name)
 
             def wrapped(*args, _original=original, _name=name, **kwargs):

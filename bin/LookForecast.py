@@ -388,7 +388,7 @@ class OccurrenceCredit:
                 support = reverse(self.owner, field_d, self.bank.rows)
             focused = field_d * request[:rows, :, None, :1]
             ckpt_flag = getattr(self.owner, '_checkpoint_occurrence_credit', None)
-            use_ckpt = True if ckpt_flag is None else bool(ckpt_flag)
+            use_ckpt = (focused.shape[1] > 4) if ckpt_flag is None else bool(ckpt_flag)
             if (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
                     and not torch.compiler.is_compiling()):
                 from torch.utils.checkpoint import checkpoint

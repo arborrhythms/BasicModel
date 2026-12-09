@@ -11267,10 +11267,6 @@ class ConceptAllocator:
         self.concepts = {}               # the live concept ids, insertion-ordered; no stored order
         self.raised = set()              # σ-raised: never re-refined
         self.singletons = set()          # unit-set rows (min-support exempt)
-        count = TheXMLConfig.space('ConceptualSpace', 'raiseCount', 3)
-        self.raise_count = int(count)
-        if self.raise_count < 2 or float(count) != self.raise_count:
-            raise ValueError('raiseCount must be an integer of at least two')
         self.singleton_members = {}     # shared side and seat -> member, token, snapshot
         self.singleton_rows = {}        # evidence endpoints, including a minted member's origin
         self.retired = set()

@@ -1047,7 +1047,7 @@ class Looks:
                 # A round is run while a row remains open (including no-op turns
                 # under learned legality) or takes a look, rule, push, or tree op.
                 return ((self.present & ~rounds[0].closed)
-                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0)).any()
+                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0)).any()
 
             def body(*tensors):
                 return pack(_body_step(unpack(tensors)))
@@ -1059,9 +1059,9 @@ class Looks:
             return column.index_copy(0, turn, value[None])
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
-                       has_tree=True, word_active_ops=None, close_active_ops=None, next_turn_int=None):
+                       has_tree=True, has_reverse=True, word_active_ops=None, close_active_ops=None, next_turn_int=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = loop_state
-            rounds, left, kind, rows, rule, pushing, tree, step_failed = scheduled
+            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
@@ -1174,6 +1174,12 @@ class Looks:
                     if not capturing or 'next' in enabled_tree:
                         stm = STMChunks.next(stm, tree == names.index('next'))
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
+            if has_reverse and getattr(self.model, 'round_reverse_rules', False):
+                stm, lang, feedback = grammar[2]
+                splitting = (reverse >= 0) & (STMChunks.root(stm) >= 0)
+                if capturing or bool(splitting.any()):
+                    stm = split_entry(self.model.languageSpace, stm, splitting, reverse)
+                grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_word_rule or has_close_rule:
                 # A row that took a rule runs one round of the grammar, written
                 # at this round's column: at its current word while a word is
@@ -1267,7 +1273,8 @@ class Looks:
                 loop_out = initial
                 while True:
                     scheduled, _, reading, _, _, _, _, _ = loop_out
-                    rows_r, rule_r, push_r, tree_r = scheduled[3], scheduled[4], scheduled[5], scheduled[6]
+                    rows_r, rule_r, push_r, tree_r, rev_r = (
+                        scheduled[3], scheduled[4], scheduled[5], scheduled[6], scheduled[8])
                     took = rule_r >= 0
                     closing = took & ~(s.live & ~reading[0]).any(-1)
                     word_rule_mask = took & ~closing
@@ -1279,16 +1286,18 @@ class Looks:
                         word_rule_mask.any().long().reshape(1),
                         close_rule_mask.any().long().reshape(1),
                         (tree_r >= 0).any().long().reshape(1),
+                        (rev_r >= 0).any().long().reshape(1),
                         torch.where(word_rule_mask, rule_r, -1),
                         torch.where(close_rule_mask, rule_r, -1),
                     )).tolist()
-                    still_open, has_look, has_push, has_word_rule, has_close_rule, has_tree = (
-                        bool(flags[0]), bool(flags[1]), bool(flags[2]), bool(flags[3]), bool(flags[4]), bool(flags[5]))
-                    if not (still_open or has_look or has_push or has_word_rule or has_close_rule or has_tree):
+                    still_open, has_look, has_push, has_word_rule, has_close_rule, has_tree, has_reverse = (
+                        bool(flags[0]), bool(flags[1]), bool(flags[2]), bool(flags[3]), bool(flags[4]), bool(flags[5]),
+                        bool(flags[6]))
+                    if not (still_open or has_look or has_push or has_word_rule or has_close_rule or has_tree or has_reverse):
                         break
                     B_loop = len(rule_r)
-                    word_rules = flags[6:6 + B_loop]
-                    close_rules = flags[6 + B_loop:6 + 2 * B_loop]
+                    word_rules = flags[7:7 + B_loop]
+                    close_rules = flags[7 + B_loop:7 + 2 * B_loop]
                     word_active_ops = ((frozenset(r for r in word_rules if 0 <= r < r_reduce),
                                         frozenset(r - r_reduce for r in word_rules if r >= r_reduce))
                                        if has_word_rule else None)
@@ -1296,7 +1305,8 @@ class Looks:
                                          frozenset(r - r_reduce for r in close_rules if r >= r_reduce))
                                         if has_close_rule else None)
                     loop_out = _body_step(loop_out, has_look=has_look, has_push=has_push,
-                                          has_word_rule=has_word_rule, has_close_rule=has_close_rule, has_tree=has_tree,
+                                          has_word_rule=has_word_rule, has_close_rule=has_close_rule,
+                                          has_tree=has_tree, has_reverse=has_reverse,
                                           word_active_ops=word_active_ops, close_active_ops=close_active_ops,
                                           next_turn_int=rounds_run + 1)
                     rounds_run += 1
@@ -1512,7 +1522,9 @@ class Looks:
             state.keys, state.history.actions.shape[1],
             2 + len(state.chooser.fragment_kinds) + self._rule_columns(state.chooser)
             + int(getattr(state.chooser, '_push_menu_column', own.new_zeros(0)).numel())
-            + int(getattr(state.chooser, '_tree_menu_columns', own.new_zeros(0)).numel()))
+            + int(getattr(state.chooser, '_tree_menu_columns', own.new_zeros(0)).numel())
+            + (int(getattr(state.chooser, '_reverse_menu_columns', own.new_zeros(0)).numel())
+               if getattr(self.model, 'round_reverse_rules', False) else 0))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -1714,6 +1726,16 @@ class Looks:
                          act=rooted, conceptualize=(buffer.percepts >= 0).any(-1))
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
+        reverse_open = None
+        if (held_stack is not None and language is not None
+                and getattr(self.model, 'round_reverse_rules', False)
+                and getattr(chooser, '_reverse_menu_columns', None) is not None
+                and chooser._reverse_menu_columns.numel()):
+            rev_avail = torch.cat((
+                language.available_rules('generate_binary'),
+                language.available_rules('generate_unary'),
+            )).to(rooted.device)
+            reverse_open = rooted[:, None] & has_room[:, None] & open_rows[:, None] & rev_avail[None]
         rules = done_open = loop_context = rule_exec = None
         if learned:
             if held_stack is not None:
@@ -1772,9 +1794,9 @@ class Looks:
             chooser, round_key(chooser, held_stack, s.held, lit), left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
-            loop_context=loop_context, learned_legality=learned, rule_exec=rule_exec,
-            **self._round_options(rounds.turn))
-        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed']
+            reverse_open=reverse_open, loop_context=loop_context, learned_legality=learned,
+            rule_exec=rule_exec, **self._round_options(rounds.turn))
+        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse']
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None):
         """The look of one round of the loop, for the rows ``scheduled``

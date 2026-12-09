@@ -312,27 +312,22 @@ class PartClosing:
         token, value = self._equality_member(member)
         if value is None or (token is None and member[0] != OCCURRENCE):
             return
-        # The first seat keeps its original checkpoint key. All additional
-        # seats draw on the same fixed witness slab and can be renewed in place.
-        empty = None
+        # The first witness holds the equality class seat; the next distinct
+        # witness promotes directly via index_part_row / Consolidation without raiseCount.
         members = []
-        for i in range(self.alloc.raise_count - 1):
-            seat = key if i == 0 else ('witness', key, i)
-            witness = self.alloc.singleton_members.get(seat)
-            if witness is not None:
-                old_refs = self.alloc.singleton_rows.get(seat, (witness[0], side))
-                old_row = self.parts.find(*old_refs)
-                if (old_row is not None and float(self.parts.truth_plus[old_row]) > threshold
-                        and self.owner._concept_source_order(witness[0]) == order):
-                    if old_refs == evidence_refs or not self._distinct_member(member, token, value, witness):
-                        return
-                    members.append(witness[0])
-                    continue
-            if empty is None:
-                empty = seat
-        if empty is not None:
-            self.alloc.remember_singleton(empty, member, token, value, replace=True)
-            self.alloc.singleton_rows[empty] = evidence_refs
+        seat = key
+        witness = self.alloc.singleton_members.get(seat)
+        if witness is not None:
+            old_refs = self.alloc.singleton_rows.get(seat, (witness[0], side))
+            old_row = self.parts.find(*old_refs)
+            if (old_row is not None and float(self.parts.truth_plus[old_row]) > threshold
+                    and self.owner._concept_source_order(witness[0]) == order):
+                if old_refs == evidence_refs or not self._distinct_member(member, token, value, witness):
+                    return
+                members.append(witness[0])
+        if not members:
+            self.alloc.remember_singleton(seat, member, token, value, replace=True)
+            self.alloc.singleton_rows[seat] = evidence_refs
             return
         if all(ref[0] == SYMBOL for ref in (*members, member)):
             # Check for an existing fit first: a concept one order above the

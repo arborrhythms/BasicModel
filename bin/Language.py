@@ -7141,7 +7141,7 @@ class OperationSelectionLayer(nn.Module):
                                       missing_keys, unexpected_keys, error_msgs)
 
     def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
-                       tree_columns=None):
+                       tree_columns=None, reverse_columns=None):
         """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
         columns of ``attend``, ``done`` and each fragment (``look_columns``),
         the table rows of the generate walk's choices (``generate_rows``,
@@ -7149,12 +7149,15 @@ class OperationSelectionLayer(nn.Module):
         binary rules and then the unary ones (``rule_columns``; where not
         given the first columns, the layout before a language space names
         its inventory), the menu column of ``enqueue`` (``push_column``;
-        a menu with none has no ``enqueue`` on a round's choice), and the menu
+        a menu with none has no ``enqueue`` on a round's choice), the menu
         columns of the tree's operators (``LanguageSpace.TREE_OPERATORS``)
-        (``tree_columns``; a menu with none has none of them on a round's choice)."""
+        (``tree_columns``; a menu with none has none of them on a round's choice),
+        and the menu columns of the reverse rules (``reverse_columns``)."""
         device = self._look_operator_rows.device
         self.register_buffer('_tree_menu_columns', torch.as_tensor(
             () if tree_columns is None else tree_columns, dtype=torch.long, device=device), persistent=False)
+        self.register_buffer('_reverse_menu_columns', torch.as_tensor(
+            () if reverse_columns is None else reverse_columns, dtype=torch.long, device=device), persistent=False)
         self.register_buffer('_push_menu_column', torch.as_tensor(
             [] if push_column is None else [push_column], dtype=torch.long, device=device), persistent=False)
         if rule_columns is None:
@@ -7516,7 +7519,7 @@ class OperationSelectionLayer(nn.Module):
 
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
                     prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
-                    loop_context=None, learned_legality=False, open_rows=None):
+                    reverse_open=None, loop_context=None, learned_legality=False, open_rows=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7562,8 +7565,8 @@ class OperationSelectionLayer(nn.Module):
         ``replay_action`` (``-1`` where none) takes the recorded action;
         ``masked_action`` (``-1`` where none) is a departure from it, another
         operator that can be taken, drawn by :meth:`select_logits`. Every
-        fragment is scored whether or not it runs, for its
-        teaching (``FragmentRead.complete``). Returns
+        fragment is scored when it is available, with no self-target loss term.
+        Returns
         the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
         made: attend or a fragment), ``fragment`` (``k``, ``-1`` where none),
         ``enqueue`` ``[B]`` bool, ``tree`` (the tree operator's place in
@@ -7629,6 +7632,14 @@ class OperationSelectionLayer(nn.Module):
                 columns = self._cached_arange(tree_legal.shape[-1], legal.device)
                 tree_legal = tree_legal | (columns[None] == (replay_action - trees)[:, None])
             legal = torch.cat((legal, tree_legal), -1)
+        reverses = legal.shape[-1]
+        if reverse_open is not None and getattr(self, '_reverse_menu_columns', None) is not None and self._reverse_menu_columns.numel():
+            scores = torch.cat((scores, menu.index_select(-1, self._reverse_menu_columns)), -1)
+            reverse_legal = reverse_open.to(legal.device)
+            if replay_action is not None:
+                columns = self._cached_arange(reverse_legal.shape[-1], legal.device)
+                reverse_legal = reverse_legal | (columns[None] == (replay_action - reverses)[:, None])
+            legal = torch.cat((legal, reverse_legal), -1)
         done_only = self._cached_done_only(legal.shape[-1], legal.device)
         if learned_legality:
             legal = torch.where(row_open[:, None], legal, done_only)
@@ -7643,11 +7654,12 @@ class OperationSelectionLayer(nn.Module):
         action = torch.where(valid, action, legal.long().argmax(-1))
         fragment = torch.where((action >= 2) & (action < looks), action - 2, -1)
         push = (action == pushes) & (trees > pushes)
-        tree = torch.where(action >= trees, action - trees, -1)
+        tree = torch.where((action >= trees) & (action < reverses), action - trees, -1)
+        reverse = torch.where(action >= reverses, action - reverses, -1)
         rule = torch.where((action >= looks) & (action < pushes), action - looks, -1)
         binary = rule < self.r_reduce
         return dict(action=action, attend=action.eq(0), looks=action.eq(0) | (fragment >= 0),
-                    fragment=fragment, push=push, tree=tree, eligible=eligible,
+                    fragment=fragment, push=push, tree=tree, reverse=reverse, eligible=eligible,
                     probability=probabilities.gather(1, action[:, None])[:, 0],
                     proposal=proposal, logits=logits, scores=scores, rule=rule,
                     rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
@@ -12590,7 +12602,8 @@ class LanguageSpace(nn.Module):
         operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own),
                                   rule_columns=[names.index(name) for name in (*binary, *unary)],
                                   push_column=names.index(self.ENQUEUE_OPERATOR),
-                                  tree_columns=[names.index(name) for name in self.TREE_OPERATORS])
+                                  tree_columns=[names.index(name) for name in self.TREE_OPERATORS],
+                                  reverse_columns=[names.index(name) for name in generate])
 
     def needs(self, state, words_left, *, previous_unary=None, pending=None):
         """``[B, R]`` bool: the operators of :attr:`rule_names` on each row's
@@ -12803,9 +12816,7 @@ class LanguageSpace(nn.Module):
 
     def motor_output_enabled(self):
         """Whether the compose loop's ``act`` speaks for this curriculum."""
-        if torch.compiler.is_compiling():
-            return False
-        return self.tree_available[self.TREE_OPERATORS.index('act')]
+        return 'act' in self.enabled_tree_operators()
 
     def answers_once(self):
         """Whether a sentence's answer is one output (plan §9.12, §9.15): no
