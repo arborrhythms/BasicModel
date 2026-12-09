@@ -380,3 +380,76 @@ def test_implies_compound_and_pending_reverse_on_graph():
     cue = torch.rand(2, 6)
     torch.testing.assert_close(pending.forward(cue), cue)
     torch.testing.assert_close(pending.reverse(cue), cue)
+
+
+def test_reduced_np_preorder_replay_without_stm_address():
+    """Reduced NP with no STM operand address (row=-1, named=False) transfers cleanly across nouns with fixed verb."""
+    owner, _, basic, upper = _build_two_order_world(not_scale=0.0)
+    n0_code = owner.similarity_codebook.lookup_rows([basic[0]])
+    n1_code = owner.similarity_codebook.lookup_rows([basic[1]])
+    v_field = torch.zeros(owner.nVectors, 1, 1, 2)
+    v_field[basic[2], 0, 0, 0] = 0.9
+
+    stm0 = C.empty(1, 2, n0_code.shape[-1])
+    stm0, _ = C.deposit(stm0, n0_code, torch.tensor([True]), order=0, row=-1, named=False)
+    stm1 = C.empty(1, 2, n1_code.shape[-1])
+    stm1, _ = C.deposit(stm1, n1_code, torch.tensor([True]), order=0, row=-1, named=False)
+
+    f0 = IP.present_stm_root(owner, stm0, torch.zeros(1, owner.nVectors, 2))
+    f1 = IP.present_stm_root(owner, stm1, torch.zeros(1, owner.nVectors, 2))
+    out0, _ = IP.compose_curried(owner, (f0, v_field))
+    out1, _ = IP.compose_curried(owner, (f1, v_field))
+    # Distinct upper concepts light up for swapped reduced NPs under the same fixed verb.
+    assert int(out0[owner.order_slice(1)[0]:, 0, 0, 0].argmax()) != int(out1[owner.order_slice(1)[0]:, 0, 0, 0].argmax())
+    rec0 = IP.decompose_curried(owner, out0, steps=2)
+    rec1 = IP.decompose_curried(owner, out1, steps=2)
+    assert int(rec0[0][0][:owner.order_slice(1)[0], 0, 0, 0].argmax()) == basic[0]
+    assert int(rec1[0][0][:owner.order_slice(1)[0], 0, 0, 0].argmax()) == basic[1]
+
+
+def test_transitive_syntax_role_bindings_and_stm_ltm_boundary_compose_generate(tmp_path, monkeypatch):
+    """Independently composed transitive roles and STM<->LTM compose()/generate() boundary round-trip."""
+    from Meaning import ConceptualMeaning
+    from Memory import LTM0
+
+    owner, _, basic, upper = _build_two_order_world(not_scale=0.0)
+    subj = torch.zeros(owner.nVectors, 1, 1, 2)
+    subj[basic[0], 0, 0, 0] = 0.85
+    obj = torch.zeros(owner.nVectors, 1, 1, 2)
+    obj[basic[1], 0, 0, 0] = 0.85
+    verb = torch.zeros(owner.nVectors, 1, 1, 2)
+    verb[basic[2], 0, 0, 0] = 0.85
+
+    forward_event, _ = IP.compose_curried(owner, (subj, verb))
+    swapped_event, _ = IP.compose_curried(owner, (obj, verb))
+    assert not torch.allclose(forward_event[owner.order_slice(1)[0]:], swapped_event[owner.order_slice(1)[0]:])
+    left_a, right_a = IP.decompose_pair(owner, forward_event)
+    left_b, right_b = IP.decompose_pair(owner, swapped_event)
+    assert int(left_a[:owner.order_slice(1)[0], 0, 0, 0].argmax()) == basic[0]
+    assert int(left_b[:owner.order_slice(1)[0], 0, 0, 0].argmax()) == basic[1]
+    assert int(right_a[:owner.order_slice(1)[0], 0, 0, 0].argmax()) == basic[2]
+
+    model = model_for(tmp_path, monkeypatch)
+    try:
+        m_owner = model._concept_owner()
+        cb = m_owner.similarity_codebook
+        D = int(cb.W.shape[-1])
+        c0 = m_owner.new_concept(order=0)
+        c1 = m_owner.new_concept(order=0)
+        r0, r1 = [int(r) for r in m_owner._concept_allocator.layer(0).concept_rows(torch.tensor([c0, c1])).tolist()]
+        with torch.no_grad():
+            c_left = cb.W[r0].detach().clone()
+            c_right = cb.W[r1].detach().clone()
+        stm = C.empty(1, 3, D)
+        gate = torch.tensor([True])
+        stm, _ = C.deposit(stm, c_left[None], gate, order=0, row=r0, activation=torch.tensor([0.9]), named=True)
+        stm, _ = C.deposit(stm, c_right[None], gate, order=0, row=r1, activation=torch.tensor([0.8]), named=True)
+        composed = model.compose_stm_to_ltm(stm, trust=0.85, commit=True)
+        assert composed['ltm_row'] is not None
+        assert composed['intension'].shape == (1, D)
+        recalled = model.generate_from_ltm(int(composed['ltm_row']), emit_motor=True)
+        assert len(recalled['parts']) == 2
+        assert recalled['parts'][0].shape[-1] == D
+        assert recalled['percepts'] is not None
+    finally:
+        model.End()

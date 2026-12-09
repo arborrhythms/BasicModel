@@ -1586,12 +1586,18 @@ class Attends:
             lang is not None and hasattr(lang, 'enabled_tree_operators')
             and any(name in lang.FIELD_OPERATORS for name in lang.enabled_tree_operators())
         )
+        att_proj = getattr(state.chooser, 'attention_proj', None)
+        attention_proj_active = (att_proj is not None and bool(att_proj.weight.any()))
+        present_any = bool(self.present.any())
+        self._attention_units_cache = None
         from types import SimpleNamespace
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
             read=model.request_read, held=held,
+            attention_proj_active=attention_proj_active,
+            present_any=present_any,
             stream=torch.arange(B, device=own.device),
             word_slots=torch.arange(W, device=own.device)[None],
             compiling=compiling, regions=regions, has_field_ops=has_field_ops,
@@ -1826,17 +1832,40 @@ class Attends:
         attention_units = None
         if s.read is not None and self.supplied is None:
             att_proj = getattr(chooser, 'attention_proj', None)
+            compiling = torch.compiler.is_compiling()
             needs_units = (
-                torch.compiler.is_compiling()
+                compiling
                 or self.model.training
-                or (att_proj is not None and bool(att_proj.weight.any()))
+                or getattr(s, 'attention_proj_active', False)
             )
             if needs_units:
-                if torch.compiler.is_compiling() or bool(open_rows.any()):
+                if compiling:
                     place_state = s.observation.request_state(self.model.where_registry, inputs.where)
                     attention_units = s.read.encode_round(s.held, inputs.memory, left, place_state, held_stack)
-                else:
+                elif not getattr(s, 'present_any', True):
                     attention_units = inputs.memory.new_zeros((len(open_rows), s.read.width))
+                else:
+                    att_key = (
+                        id(s.held), getattr(s.held, '_version', None),
+                        id(inputs.memory), getattr(inputs.memory, '_version', None),
+                        id(inputs.where), getattr(inputs.where, '_version', None),
+                        id(s.observation.when_code), getattr(s.observation.when_code, '_version', None),
+                        id(left), getattr(left, '_version', None),
+                        None if held_stack is None else tuple((id(t), getattr(t, '_version', None)) for t in held_stack),
+                        bool(torch.is_grad_enabled()),
+                        None if att_proj is None else getattr(att_proj.weight, '_version', None),
+                    )
+                    cached_att = getattr(self, '_attention_units_cache', None)
+                    if cached_att is not None and cached_att[0] == att_key:
+                        attention_units = cached_att[1]
+                    else:
+                        place_state = s.observation.request_state(self.model.where_registry, inputs.where)
+                        attention_units = s.read.encode_round(s.held, inputs.memory, left, place_state, held_stack)
+                        self._attention_units_cache = (
+                            att_key,
+                            attention_units,
+                            (s.held, inputs.memory, inputs.where, left, held_stack),
+                        )
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit), left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
@@ -2171,6 +2200,7 @@ class Attends:
             Attends._commit(s.owner, self.final, post=self._look_inputs.current.detach())
         self.done_field = None
         self._node_rows_cache = None
+        self._attention_units_cache = None
         if s is not None and self._stack is not None:
             self._held = STMChunks.held_percepts(self._stack())
         return self.walk.reading()

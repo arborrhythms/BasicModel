@@ -209,3 +209,36 @@ def test_complete_grammar_householder_temporal_verb_learns_without_solve(monkeyp
     target = teacher_model(held).detach()
     torch.testing.assert_close(student_model(held), target, atol=5e-2, rtol=0)
     torch.testing.assert_close(student_model.reverse(target), held, atol=5e-2, rtol=0)
+
+
+def test_model_online_complete_grammar_verb_learning_and_sleep_rehearsal(tmp_path, monkeypatch):
+    from Sleep import sleep
+    from test_item17_places import model_for
+
+    def _forbid_solve(*args, **kwargs):
+        raise AssertionError('online complete.grammar verb learning must remain solve-free')
+
+    monkeypatch.setattr(torch.linalg, 'solve', _forbid_solve)
+    monkeypatch.setattr(torch.linalg, 'solve_ex', _forbid_solve)
+    model = model_for(tmp_path, monkeypatch)
+    try:
+        D = int(model.conceptualSpace.nDim)
+        # Fixed permutation-plus-scale teacher transformation on conceptual vectors.
+        perm = torch.roll(torch.arange(D), 1)
+        scale = torch.linspace(0.75, 1.35, D)
+        x = torch.randn(24, D)
+        y = (x[:, perm] * scale).detach()
+
+        student_verb = model.languageSpace.temporal_verb(dim=D, reflections=min(8, D))
+        opt = torch.optim.Adam(student_verb.parameters(), lr=0.04)
+        first = model.observe_complete_grammar_verb(x, y, optimizer=opt)
+        for _ in range(180):
+            latest = model.observe_complete_grammar_verb(x, y, optimizer=opt)
+        assert float(latest['forward_loss']) < 0.25 * float(first['forward_loss'])
+        assert float(latest['inverse_loss']) < 0.25 * float(first['inverse_loss'])
+
+        # Offline Sleep() can also rehearse recorded temporal verb transitions without altering LTM trust.
+        report = sleep(model, verb_steps=5, optimizer=opt)
+        assert report['verbs_replayed'] >= 5
+    finally:
+        model.End()

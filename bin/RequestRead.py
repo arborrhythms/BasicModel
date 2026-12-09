@@ -246,27 +246,70 @@ class RequestRead(nn.Module):
             B = opened.shape[0]
             V = min(opened.shape[1], W.shape[0])
             w_ver = getattr(W, '_version', None)
-            if not torch.compiler.is_compiling() and not opened.requires_grad:
-                op_ver = getattr(opened, '_version', None)
-                okey = (id(opened), op_ver, W.data_ptr(), w_ver, W.device, W.dtype, B, V, opened.dtype,
-                        torch.get_autocast_dtype(W.device.type) if torch.is_autocast_enabled(W.device.type) else None)
-                cached = getattr(self, '_opened_given_cache', None)
-                if cached is not None and cached[0] == okey:
-                    opened_centroids, opened_masses = cached[2], cached[3]
-                else:
+            autocast_dtype = (
+                torch.get_autocast_dtype(W.device.type)
+                if torch.is_autocast_enabled(W.device.type)
+                else None
+            )
+            if not torch.compiler.is_compiling() and not (opened.requires_grad and memory.requires_grad):
+                opened_hit = None
+                mem_hit = None
+                if not opened.requires_grad:
+                    okey = (
+                        id(opened), getattr(opened, '_version', None),
+                        W.data_ptr(), w_ver, W.device, W.dtype, B, V, opened.dtype, autocast_dtype,
+                    )
+                    ocached = getattr(self, '_opened_given_cache', None)
+                    if ocached is not None and ocached[0] == okey:
+                        opened_hit = (ocached[2], ocached[3])
+                if not memory.requires_grad:
+                    mkey = (
+                        id(memory), getattr(memory, '_version', None),
+                        W.data_ptr(), w_ver, W.device, W.dtype, B, V, memory.dtype, autocast_dtype,
+                    )
+                    mcached = getattr(self, '_memory_given_cache', None)
+                    if mcached is not None and mcached[0] == mkey:
+                        mem_hit = (mcached[2], mcached[3])
+                if opened_hit is not None and mem_hit is not None:
+                    return torch.cat((opened_hit[0], mem_hit[0], opened_hit[1], mem_hit[1],
+                                      found[:, None].to(opened)), dim=-1)
+                if opened_hit is None and mem_hit is None and not opened.requires_grad and not memory.requires_grad:
+                    w4 = torch.cat((opened[:, :V].permute(2, 0, 1), memory[:, :V].permute(2, 0, 1)), dim=0)
+                    mass = w4.sum(-1)
+                    scaled = (w4 / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+                    centroids = _centroid(scaled.reshape(4 * B, V), W[:V]).reshape(4, B, self.concept_dim)
+                    c_op, c_mem = centroids[:2], centroids[2:]
+                    m_op, m_mem = mass[:2], mass[2:]
+                    opened_centroids = c_op.permute(1, 0, 2).flatten(1)
+                    opened_masses = torch.log1p(m_op.clamp_min(0.).T)
+                    mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
+                    mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
+                    self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
+                    self._memory_given_cache = (mkey, memory, mem_centroids, mem_masses)
+                    return torch.cat((opened_centroids, mem_centroids, opened_masses, mem_masses,
+                                      found[:, None].to(opened)), dim=-1)
+                if opened_hit is None:
                     w_op = opened[:, :V].permute(2, 0, 1)
                     m_op = w_op.sum(-1)
                     s_op = (w_op / m_op.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
                     c_op = _centroid(s_op.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
                     opened_centroids = c_op.permute(1, 0, 2).flatten(1)
                     opened_masses = torch.log1p(m_op.clamp_min(0.).T)
-                    self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
-                w_mem = memory[:, :V].permute(2, 0, 1)
-                m_mem = w_mem.sum(-1)
-                s_mem = (w_mem / m_mem.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-                c_mem = _centroid(s_mem.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
-                mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
-                mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
+                    if not opened.requires_grad:
+                        self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
+                else:
+                    opened_centroids, opened_masses = opened_hit
+                if mem_hit is None:
+                    w_mem = memory[:, :V].permute(2, 0, 1)
+                    m_mem = w_mem.sum(-1)
+                    s_mem = (w_mem / m_mem.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+                    c_mem = _centroid(s_mem.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+                    mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
+                    mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
+                    if not memory.requires_grad:
+                        self._memory_given_cache = (mkey, memory, mem_centroids, mem_masses)
+                else:
+                    mem_centroids, mem_masses = mem_hit
                 return torch.cat((opened_centroids, mem_centroids, opened_masses, mem_masses,
                                   found[:, None].to(opened)), dim=-1)
             w4 = torch.cat((opened[:, :V].permute(2, 0, 1), memory[:, :V].permute(2, 0, 1)), dim=0)

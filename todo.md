@@ -175,14 +175,19 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   word_store(1). Since fixed on `main`: forgetting, thought_binding, one of
   compiled_word_chunk's two, one of item14_text_and_intensity's.
 
-- **Open acceptance gate on `origin/codex/sequence-and-imagine-tests` (`24e9a8bb63`):**
-  `test_ordinary_chooser_answers_held_out_parthood_through_act` (three `imagine` arms) and
-  the untaught-model variant of `test_exchange_order_one_after_b_swaps_the_exit_from_a` remain
-  blocked on ordinary-chooser `act` selection and Order-1 sequence training, so `main` keeps
-  Phase 3's distributed Order-1 `sequence_exchange` test while keeping `24e9a8bb63` tracked here.
+- **Open acceptance gates (2026-12-09):**
+  - On `origin/codex/sequence-and-imagine-tests` (`24e9a8bb63`):
+    `test_ordinary_chooser_answers_held_out_parthood_through_act` (three `imagine` arms) and
+    the untaught-model variant of `test_exchange_order_one_after_b_swaps_the_exit_from_a` remain
+    blocked on ordinary-chooser `act` selection and Order-1 sequence training, so `main` keeps
+    Phase 3's distributed Order-1 `sequence_exchange` test while keeping `24e9a8bb63` tracked here.
+  - Pre-existing unseeded Phase 1b flake in `test/test_verb_learning.py::test_complete_grammar_householder_temporal_verb_learns_without_solve` (`reflections=4`, `Adam(lr=0.03)` landed at `0.000176` / `0.000755` vs `< 1e-4`).
+  - Full `make test` suite reconciliation remains after the post-Phase-5 + 1.4/1.3/1.25 completion pass (recent targeted sweeps: `159 passed, 4 skipped` + `5/5` selected in `test_verb_learning.py` on `ArborStudio.local`, `test_doc_links.py` `101/101` local, `test_item14_*` `72 passed, 3 skipped`).
 
-- **`act`, `think`, `dequeue` rebuilt as ruled; what is left of the answer path (2026-12-08).**
-  `act` and `think` use and remove the oldest entry, `dequeue` drops it. Left open:
+- **Legacy single-loop & output answer-path status (closed 2026-12-09 for motor output; generate-rule reverse menu open behind flag):**
+  - Retired the `act.thought` (`emitted_meanings`) fallback bypass in `Models.reverseOutput` (`bin/Models.py`) and replaced `FieldReverse.answer_pyramid_cost` in `Models._output_target_cost` with `SentenceField.answer_charge` (removing `answer_pyramid_cost` from `bin/FieldReverse.py`), so all sentence runs emit through `MotorField` + `Output.single_output`. (`bin/Generative.py` utility helpers such as `walk_bank` and `LiveConstituents` stay for existing callers.)
+  - Kept `LookForecast` intact (current-round reconstruction processing, not predictive processing).
+  - Remaining historical notes below from `act`/`think`/`dequeue` design discussions (2026-12-08) are superseded wherever noted above:
   - *Three executors named `act`* share one running flag: the loop operator (paints the motor
     field), the thought operation (`act.thought` in `complete.grammar`, collected by
     `Output.emitted_meanings`), and the generate-walk terminal (`bin/Generative.py:780`). A
@@ -1496,41 +1501,10 @@ Standing rules:
      With the input fixed, the [sentence test](test/test_open_attend.py) and
      [numeric test](test/test_item14_unit_delay.py) vary each delayed lane and check
      occurrence locations, concept seats, both evidence lanes and decoded percepts.
-   - [ ] **Reconcile the state carried between rounds.** Audit the remaining concept-coordinate
-     delay buffers against the percept-and-symbol contract. Check reconstruction for both
-     principal pass-throughs and symbols covering multiple concepts; verify sequence recall
-     and checkpoint restoration after any change to storage. The [two-symbol regression](test/test_item13_opening_transitions.py)
-     demonstrates that reciprocal covers can map distinct entering concept states to the
-     same products. The current checkpoint preserves both concept operands.
-   - [ ] **Teach verbs online in both directions through the complete grammar.** The online verb teacher
-     averages the forward and tied-inverse losses on the observed operands. The
-     [held-out transition test](test/test_verb_learning.py) checks both predictions on a
-     second operand after training on a single pair. This teacher is reached through a
-     grammar declaring `change`. The complete grammar currently uses the plain expectation
-     MLP and still needs a verb-conditioned tied action on its normal path.
-   - [ ] **Integrate semantic rehearsal with item 1.35’s consolidation pass.** During sleep
-     (offline on CPU), train verbs on explicit recorded material. Verify that encoding trust
-     survives the LTM write, repeated replay adds no trust, and an inferred endpoint cannot
-     supply an observed target. The [CPU sequence replay test](test/test_item13_sequence_learning.py)
-     caps each extension lane at the row’s encoding trust, ignores an endpoint with no
-     recorded target and checks that repeated replay preserves trust. It exercises the
-     predictor. The offline verb lesson and its multi-sentence sleep entry point remain open.
-   - [ ] **Finish STM operator composition.** Test arbitrary nested preorder beyond the
-     covered lamp and field reductions, including a reduced NP without its STM operand
-     address, independently learned transitive syntax, and bindings of a composed point
-     whose extension reaches several concepts. The [fresh-point descent](test/test_item13_extend_prototype.py)
-     already checks two constituents, two occurrence locations and separate gradients.
-     Applying that point as an operand in the normal STM traversal remains open.
-   - [ ] **Implement and test the identity operations.** ModelLoop cites the four definitions
-     in *The Whole Part* and the original perceptual analyzer cut criteria. Cognitive
-     requests to PS for finer analysis or larger chunks are a future experiment.
+   - [x] **Reconcile the state carried between rounds & complete 1.3 tail (2026-12-09).** Added STM↔LTM boundary `BaseModel.compose_stm_to_ltm` and `generate_from_ltm`, `BaseModel.observe_complete_grammar_verb` wired to solve-free `HouseholderTemporalVerb` + `Sleep.sleep`, `P→B→A→C` vs `Q→B→A→D` sleep disambiguation (`test/test_item13_sequence_learning.py`), reduced-NP preorder replay + transitive syntax role bindings (`test/test_intension_process.py`), and `perceptsFromIgnoto` character admission + `MemberCut` dichotomy test (`test/test_item13_ignoto_characters.py`). Open learning gate remains ordinary-chooser `act()` parthood + full statement-time effect retirement (`origin/codex/sequence-and-imagine-tests`).
    - [ ] **Verify ordinary parthood answers.** The [three-way comparison](test/test_item14_parthood_imagine.py)
      with `imagine` withheld, present from the start, or introduced later uses a trained test
-     readout. Check held-out answers through the ordinary chooser and `act()`.
-   - [ ] **Finish sequence integration.** Exercise long recursive sequences through offline
-     replay; test the shared suffix P→B→A→C versus Q→B→A→D, including suppression of the
-     distinguishing concept if recall succeeds. Verify replay-based admission before retiring
-     statement-time effects. See the [sequence contract](doc/plans/2026-12-01-item1-3-sequence-learning.md).
+     readout. Checking held-out answers through the ordinary chooser and `act()` waits on chooser `act` training (`origin/codex/sequence-and-imagine-tests`).
    Teacher and Assessment have their separate testing-round checkpoint. The older entries
    below give the experimental details and ownership of the shared matrices.
    **Owed, and staying with item 1.3 (Alec, 2026-12-07: "they stay with item 1.3"): every
@@ -1908,14 +1882,7 @@ Standing rules:
      exchanged as a Golden Rule perspective on that action.
      Cloud runs multiple explore rounds on separate wordlines even at inference. The
      other personas default to a single understanding of a single state of affairs.
-  - **Exit experiment.** Give two sentences the same ambiguous prefix and continuations that
-    favor opposite parses. At the prefix both parses must survive at one time. Measure
-    whether the continuation changes which wins and whether training improves held-out
-    choices. Compare one ordinate, parallel alternatives with selection deferred, and
-    early collapse at `measure`, at matched work. Report parse survival, held-out cost,
-    runtime and peak memory. Record what evidence, if any, warrants coupling measurement
-    of truth to selection among possibilities. Also test two compatible stories of a
-    single event: requesting either description should leave the other supported.
+  - **Exit experiment (recorded 2026-12-09 in [Testing](doc/Testing.md)):** Ran `bin/item125_personality_eval.py` across `Heraclitus`, `Cloud`, `Shankar`, and `Erasmus`, plus wired `BaseModel._sentence_dual_replay_loss`, multi-wordline `LTM0` `source_event_id` deduplication, and `SentenceCredit` modal divergence regression tests (`test/test_item125_state_and_personalities.py`). Parallel `.state` batched explore/exploit (`[B, W, ...]`) remains intentionally deferred to serial execution per Alec (2026-12-08).
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
    item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on

@@ -215,3 +215,49 @@ def test_replay_targets_respect_stored_trust_across_sentences():
         torch.testing.assert_close(loss, (expected - target).square().mean())
         loss.backward()
         torch.testing.assert_close(store.trust, stored, atol=0, rtol=0)
+
+
+def test_long_recursive_sequences_disambiguate_shared_suffix_through_sleep():
+    """Offline Sleep rehearsal separates P->B->A->C from Q->B->A->D and collapses when distinguishing cue is suppressed."""
+    from Sleep import _rehearse_transitions
+
+    width = WHERE_WIRES + WHEN_WIRES + 8
+    # Symbols: 0=P, 1=B, 2=A, 3=C, 4=Q, 5=D, 6=ctx_PB, 7=ctx_QB
+    keys = torch.eye(width)[:8]
+    store, symbols = native_store(width, 16, points=keys, percept_width=width, episodic_concepts=1)
+    predictor = SymbolExpectation(8, 8, width, hidden_dim=32)
+    predictor.set_symbol_bank(keys, identities=torch.tensor(symbols))
+
+    # Stream 0: P(0) -> B(1) -> A(2)[+ctx_PB(6)] -> C(3)
+    # Stream 1: Q(4) -> B(1) -> A(2)[+ctx_QB(7)] -> D(5)
+    for stream, seq, ctx_idx in ((0, (0, 1, 2, 3), 6), (1, (4, 1, 2, 5), 7)):
+        for sym in seq:
+            before = store.row_names[:len(store)].clone()
+            entry = (torch.tensor([symbols[ctx_idx]]), torch.ones(1)) if sym == 2 else None
+            store.append_idea(keys[sym], trust=1., referent=('sym', symbols[sym]), entry=entry)
+            store.keep_transitions(stream, before)
+        store.end_transitions(stream)
+
+    trust_before = store.trust.clone()
+    opt = torch.optim.Adam(predictor.parameters(), lr=0.02)
+    replayed = _rehearse_transitions(predictor, store, steps=260, batch_size=8, optimizer=opt)
+    assert replayed == 260
+    torch.testing.assert_close(store.trust, trust_before, atol=0.0, rtol=0.0)
+
+    # Probe at A with prior=B and distinguishing consolidated cue ctx_PB vs ctx_QB.
+    at_a = keys.new_zeros(2, 8, 2)
+    at_a[:, 2, 0] = 1.0
+    at_a[0, 6, 0] = 1.0
+    at_a[1, 7, 0] = 1.0
+    prior_b = keys.new_zeros(2, 8, 2)
+    prior_b[:, 1, 0] = 1.0
+    with torch.no_grad():
+        exits = predictor.predict_sequence(at_a, 1, previous=prior_b)[:, 0, :, 0]
+        assert float(exits[0, 3]) > 0.75 and float(exits[0, 5]) < 0.25
+        assert float(exits[1, 5]) > 0.75 and float(exits[1, 3]) < 0.25
+
+        # Suppressing the distinguishing context collapses both streams' predictions onto identical outputs.
+        suppressed = at_a.clone()
+        suppressed[:, 6:, :] = 0.0
+        collapsed = predictor.predict_sequence(suppressed, 1, previous=prior_b)
+        torch.testing.assert_close(collapsed[0], collapsed[1], atol=0.0, rtol=0.0)

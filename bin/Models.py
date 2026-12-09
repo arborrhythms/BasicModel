@@ -7482,6 +7482,7 @@ class BasicModel(BaseModel):
         temperature: float = 1.0,
         collapse: bool | None = None,
         commit_ltm: bool = False,
+        source_event_id=None,
     ) -> dict:
         """Hold co-located modal readings in ``.state`` superposition in STM and LTM."""
         from Meaning import ConceptualMeaning
@@ -7539,6 +7540,7 @@ class BasicModel(BaseModel):
                     trust=reading.support_true - reading.support_false,
                     state_code=reading.state_code,
                     dedup_state=True,
+                    source_event_id=source_event_id,
                 )
                 ltm_rows.append(row)
 
@@ -7548,6 +7550,195 @@ class BasicModel(BaseModel):
             measured=measured,
             ltm_rows=tuple(ltm_rows),
             parallel_count=len(measured),
+            source_event_id=source_event_id,
+        )
+
+    def compose_stm_to_ltm(
+        self,
+        stm_state=None,
+        *,
+        trust: float = 1.0,
+        state_code=None,
+        commit: bool = True,
+        include_parts: bool = False,
+        source_event_id=None,
+    ) -> dict:
+        """Fold held STM entries into one WFF intension at the STM->LTM boundary and optionally commit M0."""
+        import IntensionProcess as IP
+        from ConceptualMatch import match
+        from FieldProjection import seated_names
+        from Meaning import ConceptualMeaning
+        from Memory import STMChunks
+
+        owner = self._concept_owner() if hasattr(self, "_concept_owner") else self.conceptualSpace
+        if stm_state is None:
+            stm_mod = None if owner is None else getattr(owner, "stm", None)
+            if stm_mod is None or not hasattr(stm_mod, "state"):
+                return dict(intension=None, field=None, ltm_row=None)
+            stm_state = stm_mod.state
+
+        flat = STMChunks.flat_view(stm_state)
+        if not bool(flat.valid.any()):
+            return dict(intension=None, field=None, ltm_row=None)
+
+        cb = owner.similarity_codebook
+        V = int(owner.nVectors)
+        B = int(flat.valid.shape[0])
+        rows = torch.arange(V, device=flat.intension.device)
+        codes = cb.lookup_rows(rows).to(flat.intension)
+        orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)
+        dummy = flat.intension.new_zeros(B, V, 1, 2)
+        names, live = seated_names(owner._concept_allocator, V, dummy)
+        occupied = (names[:-1] >= 0) & live
+
+        operands = []
+        valid_slots = [pos for pos in range(flat.valid.shape[1]) if bool(flat.valid[:, pos].any())]
+        for pos in valid_slots:
+            point = flat.intension[:, pos]
+            order = flat.order[:, pos]
+            address = flat.concept[:, pos]
+            act = flat.activity[:, pos]
+            ev = flat.evidence[:, pos].to(flat.intension)
+            slot_live = flat.valid[:, pos]
+            poles = [match(point[None], codes[:, None], codebook=cb, lane=lane)[0] for lane in (0, 1)]
+            matched = torch.stack(poles, -1) * ((orders[:, None] == order) & occupied[:, None])[..., None]
+            located = (rows[:, None] == address) & occupied[:, None] & (address >= 0)
+            presence = torch.stack((act, torch.zeros_like(act)), -1)
+            evidence = torch.where(ev.ne(0).any(-1, keepdim=True), ev, presence)
+            named = located[..., None] * evidence
+            field_op = torch.where(located.any(0)[None, :, None], named, matched).unsqueeze(2)
+            field_op = field_op * slot_live[None, :, None, None].to(field_op)
+            operands.append(field_op)
+
+        composed_field, _ = IP.compose_curried(owner, tuple(operands), include_parts=include_parts)
+        weights = (composed_field[:, :, 0, 0] - composed_field[:, :, 0, 1]).clamp_min(0.)
+        w_sum = weights.sum(0, keepdim=True)
+        leaf_sum = (flat.intension * flat.valid[..., None].to(flat.intension)).sum(1) / flat.valid.sum(1, keepdim=True).clamp_min(1).to(flat.intension)
+        composed_code = torch.einsum("vb,vd->bd", weights / w_sum.clamp_min(1e-6), codes)
+        intension = torch.where((w_sum.T > 1e-6), composed_code, leaf_sum)
+
+        active_orders = orders[weights[:, 0] > 1e-6]
+        top_order = int(active_orders.max().item()) if active_orders.numel() else int(flat.order[flat.valid].clamp_min(0).amax().item())
+
+        ltm_row = None
+        if commit and getattr(self, "ltm", None) is not None:
+            meaning = ConceptualMeaning.from_description(self.ltm._fit(intension[0].detach()))
+            ltm_row = self.ltm.append_meaning(
+                meaning,
+                trust=trust,
+                state_code=state_code,
+                dedup_state=(state_code is not None),
+                order=top_order,
+                source_event_id=source_event_id,
+            )
+
+        return dict(intension=intension, field=composed_field, ltm_row=ltm_row, order=top_order)
+
+    def generate_from_ltm(self, row_or_point, *, steps: int = 2, emit_motor: bool = False) -> dict:
+        """Recall an M0 intension from LTM and invert it into constituent parts via the cognition graph."""
+        import IntensionProcess as IP
+        from FieldProjection import seated_names
+        import Salience
+
+        owner = self._concept_owner() if hasattr(self, "_concept_owner") else self.conceptualSpace
+        if isinstance(row_or_point, int):
+            if getattr(self, "ltm", None) is None:
+                raise RuntimeError("generate_from_ltm requires LTM to recall by row index")
+            point = self.ltm.intension[int(row_or_point)]
+        else:
+            point = row_or_point if torch.is_tensor(row_or_point) else torch.as_tensor(row_or_point)
+
+        D = int(owner.similarity_codebook.W.shape[-1])
+        point = point.reshape(1, -1).to(device=owner.similarity_codebook.W.device, dtype=owner.similarity_codebook.W.dtype)
+        if point.shape[-1] > D:
+            point = point[:, :D]
+        elif point.shape[-1] < D:
+            point = F.pad(point, (0, D - point.shape[-1]))
+
+        left, right = IP.decompose_pair(owner, point)
+        codes = owner.similarity_codebook.W.to(point)
+        V = codes.shape[0]
+        dummy = point.new_zeros(1, V, 1, 2)
+        names, live = seated_names(owner._concept_allocator, V, dummy)
+        occupied = (names[:-1] >= 0) & live
+
+        def _nearest(vec):
+            scores = F.cosine_similarity(vec[0][None], codes, dim=-1)
+            if bool(occupied.any()):
+                scores = torch.where(occupied, scores, -torch.inf)
+            row = int(scores.argmax().item())
+            sym_id = int(names[row].item()) if row < len(names) else -1
+            word = None
+            interp = getattr(owner, "interpret", None)
+            if interp is not None and sym_id >= 0 and hasattr(interp, "lexical_form"):
+                word = interp.lexical_form(sym_id)
+            return row, sym_id, word
+
+        l_row, l_sym, l_word = _nearest(left)
+        r_row, r_sym, r_word = _nearest(right)
+        percepts = None
+        if emit_motor and owner.nVectors > 0:
+            if getattr(owner, "order_zero", None) is None and hasattr(owner, "install_order_zero"):
+                owner.install_order_zero()
+            if getattr(owner, "order_zero", None) is not None:
+                p_count = int(getattr(owner.order_zero, "nInput", 0) or 0) or len(getattr(owner.basic_percepts, "index", ()))
+                if p_count > 0:
+                    field = point.new_zeros(V, 1, 1, 2)
+                    for row in (l_row, r_row):
+                        if 0 <= row < V:
+                            field[row, 0, 0, 0] = 1.0
+                    p_rows = torch.arange(p_count, device=point.device)
+                    percepts = Salience.rows_asked(owner.order_zero, p_rows, field, charted=False)
+        return dict(
+            parts=(left, right),
+            concept_rows=(l_row, r_row),
+            symbol_ids=(l_sym, r_sym),
+            words=tuple(w for w in (l_word, r_word) if w is not None),
+            percepts=percepts,
+        )
+
+    def observe_complete_grammar_verb(self, before, after, *, verb=None, mask=None, optimizer=None) -> dict:
+        """Train solve-free tied forward+inverse temporal verb map on complete.grammar operands."""
+        from VerbLearning import observe_temporal_verb
+
+        verb_dim = None if verb is None else int(verb.shape[-1])
+        verb_model = self.languageSpace.temporal_verb(dim=int(before.shape[-1]), verb_dim=verb_dim)
+        result = observe_temporal_verb(verb_model, before, after, verb=verb, mask=mask, optimizer=optimizer)
+        self.temporal_verb_model = verb_model
+        records = self.__dict__.setdefault("_recorded_temporal_verbs", [])
+        records.append((
+            before.detach(),
+            after.detach(),
+            None if verb is None else verb.detach(),
+            None if mask is None else mask.detach(),
+        ))
+        if len(records) > 64:
+            del records[: len(records) - 64]
+        return result
+
+    def _sentence_dual_replay_loss(
+        self,
+        target_event,
+        operands,
+        *,
+        spoken_amounts=None,
+        target_text=None,
+        wording_weight: float = 0.25,
+        include_parts: bool = False,
+    ):
+        """Continuous two-pass semantic replay + spatial-pyramid wording loss helper."""
+        import IntensionProcess as IP
+
+        owner = self._concept_owner() if hasattr(self, "_concept_owner") else self.conceptualSpace
+        return IP.dual_replay_loss(
+            owner,
+            target_event,
+            operands,
+            model=self if target_text is not None else None,
+            spoken_amounts=spoken_amounts,
+            target_text=target_text,
+            wording_weight=wording_weight,
+            include_parts=include_parts,
         )
 
     @torch.no_grad()
@@ -10841,24 +11032,11 @@ class BasicModel(BaseModel):
             field = motor
         from Understanding import MotorField
         explicit_motor = isinstance(field, MotorField)
-        emitting_rows = None
-        if understanding.sentence_records:
-            from Output import emitted_meanings
-            emitting_rows = {row for row, episode in derivation.selected_thoughts
-                             if emitted_meanings(episode)}
-            if explicit_motor and emitting_rows and not bool((field.when >= 0).any()):
-                # The loop's ``act`` painted nothing: a thought-level ``act``
-                # that emitted is what speaks, not the silent motor field
-                # (Alec, 2026-12-08, of the motor field overriding it: "This
-                # is not intended").
-                explicit_motor = False
-            if explicit_motor:
-                emitting_rows = None
-            elif not emitting_rows:
-                if field is None:
-                    field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
-                field = MotorField.silent(field)
-                explicit_motor = field is not None
+        if understanding.sentence_records and not explicit_motor:
+            if field is None:
+                field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
+            field = MotorField.silent(field)
+            explicit_motor = field is not None
         if not self.answers_text:
             # No bytes are made: the answer is its values alone, read from
             # the field at ``done`` (:func:`Output.values_only`).
@@ -10870,7 +11048,7 @@ class BasicModel(BaseModel):
             self._last_answer_construction = construction
             return construction
         grounded_speech = getattr(self, 'event_level_speech', False)
-        if explicit_motor or (emitting_rows is None and derivation.sentence_states
+        if explicit_motor or (derivation.sentence_states
                               and (grounded_speech or self.languageSpace.answers_once())):
             from Output import single_output, with_field
             if field is None:
@@ -10999,10 +11177,8 @@ class BasicModel(BaseModel):
     def _output_target_cost(self, construction, values):
         """Answer error on already realized outputs; targets never enter a walk.
 
-        A text answer is scored on the answer's bytes: the single output
-        (:func:`Output.single_output`) by the input reconstruction's charge
-        (:func:`SentenceField.answer_charge`), the generate walk's answer by
-        :func:`FieldReverse.answer_pyramid_cost`. An answer of values is
+        A text answer is scored on the answer's bytes by the reconstruction
+        pyramid charge (:func:`SentenceField.answer_charge`). An answer of values is
         scored on the field's readout where the answer carries the field it
         is made from (:func:`Output.intensity`, a text model's answer of
         values), else on the realized output (the numeric head's). A kind
@@ -11049,9 +11225,9 @@ class BasicModel(BaseModel):
                     costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
                                                place=getattr(value, 'place', 0)).squeeze(0))
             elif isinstance(value,str):
-                from FieldReverse import answer_pyramid_cost
-                costs.append(answer_pyramid_cost(self.perceptualSpace.percept_store,
-                    construction.byte_amounts[row:row+1], actual[:, 0], value).squeeze(0))
+                from SentenceField import answer_charge
+                costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
+                                           place=getattr(value, 'place', 0)).squeeze(0))
             else:
                 target=self.outputSpace.prepOutput([value])
                 if values_out is not None:

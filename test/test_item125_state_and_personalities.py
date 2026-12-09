@@ -260,3 +260,104 @@ def test_four_personalities_validate_xsd_and_exhibit_distinct_behavior(name, tmp
             torch.testing.assert_close(wordlines[1][2].roles[2], alec)
     finally:
         model.End()
+
+
+def test_sentence_dual_replay_loss_continuous_wording_and_gradients(tmp_path, monkeypatch):
+    from symbol_fixtures import only_stated, readable, weigh
+    from test_item14_silence_cost import spoken
+    from test_open_attend import _order_zero
+
+    model = model_for(tmp_path, monkeypatch)
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        owner.install_order_zero()
+        store.negation.scale = 0.0
+        owner.order_zero.negation.scale = 0.0
+        for s in store.orders:
+            s.negation.scale = 0.0
+
+        b0 = _mint_row(owner, 0, 8101)
+        b1 = _mint_row(owner, 0, 8102)
+        u0 = _mint_row(owner, 1, 8201)
+        readable(owner, b0, b1)
+        _order_zero(owner, (b0, 0, 1.0), (b1, 1, 1.0))
+        weigh(owner, owner.add_concept_edge(u0, b0), 1.0)
+        weigh(owner, owner.link_delayed_concept(u0, b1), 1.0)
+        only_stated(store, u0)
+        owner.prepare_delay(1, torch.device("cpu"))
+
+        op_a = torch.zeros(owner.nVectors, 1, 1, 2)
+        op_b = torch.zeros(owner.nVectors, 1, 1, 2)
+        op_a[b0, 0, 0, 0] = 0.9
+        op_b[b1, 0, 0, 0] = 0.9
+        target = torch.zeros(owner.nVectors, 1, 1, 2)
+        target[u0, 0, 0, 0] = 0.6
+
+        # Register ASCII bytes used in exact vs paraphrase targets.
+        model.perceptualSpace.seat_bytes(("Alec helps Bea.", "Bea is helped by Alec."))
+
+        exact_spoken = spoken("Alec helps Bea.")
+        total_exact, sem_exact, word_exact, _ = model._sentence_dual_replay_loss(
+            target, (op_a, op_b), spoken_amounts=exact_spoken, target_text="Alec helps Bea.", wording_weight=0.25
+        )
+        total_para, sem_para, word_para, _ = model._sentence_dual_replay_loss(
+            target, (op_a, op_b), spoken_amounts=exact_spoken, target_text="Bea is helped by Alec.", wording_weight=0.25
+        )
+        torch.testing.assert_close(sem_exact, sem_para)
+        assert float(word_exact.detach()) < float(word_para.detach())
+
+        total_exact.backward()
+        assert any(p.grad is not None and bool(p.grad.abs().sum() > 0) for p in store.parameters() if p.requires_grad)
+    finally:
+        model.End()
+
+
+def test_single_event_multi_wordline_preserves_common_source_and_counts_evidence_once(tmp_path, monkeypatch):
+    model = model_for(tmp_path, monkeypatch)
+    try:
+        owner = model._concept_owner()
+        D = int(owner.nDim)
+        vec_active = torch.zeros(D); vec_active[0] = 0.9; vec_active[1] = 0.2
+        vec_passive = torch.zeros(D); vec_passive[0] = 0.9; vec_passive[2] = 0.2
+        readings = (
+            dict(what=vec_active, support_true=0.85, support_false=0.05, label="Alec helps Bea"),
+            dict(what=vec_passive, support_true=0.85, support_false=0.05, label="Bea is helped by Alec"),
+        )
+        out = model.comprehend_superposition(readings, commit_ltm=True, source_event_id="event_42")
+        assert len(out["ltm_rows"]) == 2
+        assert out["source_event_id"] == "event_42"
+        assert model.ltm.rows_for_source_event("event_42") == out["ltm_rows"]
+        for row in out["ltm_rows"]:
+            assert model.ltm.source_event_of(row) == "event_42"
+        # Common source evidence is recorded once (0.80 net support), not doubled across 2 wordlines.
+        ev_for, ev_against = model.ltm.source_event_evidence("event_42")
+        assert ev_for == pytest.approx(0.80, abs=1e-6)
+        assert ev_against == pytest.approx(0.0, abs=1e-6)
+    finally:
+        model.End()
+
+
+def test_sentence_credit_modal_divergence_trains_on_divergent_wordlines():
+    from SentenceCredit import path_comparison, score_function
+
+    active = torch.tensor([True, True])
+    # Parts shape [B=2, paths=2 (exploit, explore), components=3 (recon, exp, ans)].
+    parts = torch.tensor([
+        [[0.60, 0.0, 0.40], [0.45, 0.0, 0.25]],  # explore lower cost -> beats exploit
+        [[0.50, 0.0, 0.30], [0.50, 0.0, 0.30]],  # exact tie -> exploit keeps
+    ])
+    cmp_out = path_comparison(parts, active)
+    assert cmp_out["winner"].tolist() == [1, 0]
+    assert cmp_out["wins"].tolist() == [True, False]
+
+    logits = torch.tensor([[1.0, 1.0], [1.0, 1.0]], requires_grad=True)
+    probs = logits.softmax(-1)[:, :1]
+    scale = torch.tensor([[2.0], [2.0]])
+    mask = torch.tensor([[True], [True]])
+    surrogate, info = score_function(probs, scale, mask, cmp_out["costs"])
+    assert float(surrogate[0].detach()) < 0.0
+    assert float(surrogate[1].detach()) == 0.0
+    surrogate.sum().backward()
+    assert logits.grad is not None and bool(logits.grad[0].abs().sum() > 0)
+    assert not bool(logits.grad[1].abs().sum() > 0)

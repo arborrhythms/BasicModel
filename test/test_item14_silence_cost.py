@@ -18,9 +18,8 @@ What the model is charged is the other axis: one wanted text, the answer
 varied. There silence costs one, the most the charge gives
 (:func:`test_silence_costs_more_than_a_misspelt_answer`), and the correct
 answer least (:func:`test_the_correct_answer_costs_least`), on both
-production charges of a text answer: the single output's
-(``SentenceField.answer_charge``) and the generate walk's
-(``FieldReverse.answer_pyramid_cost``), as ``_output_target_cost`` chooses.
+``output:single`` and direct byte constructions scored by
+``_output_target_cost`` via ``SentenceField.answer_charge``.
 
 The answers are constructed emissions, so no loop operator runs (``act``
 and ``dequeue`` are being rebuilt). The forms the content reads are admitted

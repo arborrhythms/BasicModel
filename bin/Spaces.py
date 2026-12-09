@@ -21748,7 +21748,7 @@ class OutputSpace(Space):
         Zeros where the output has no readout (``architecture.outputIntensity``
         0)."""
         evidence, ids = pooled_over_readings(field, owner), field.concept_ids
-        if self.field_readout is None:
+        if self.field_readout is None or evidence.shape[0] == 0 or ids.numel() == 0:
             return evidence.new_zeros(evidence.shape[1], *self.outputShape)
         if ids.ndim == 1:
             ids = ids[:,None].expand(-1, evidence.shape[1])
@@ -21938,6 +21938,8 @@ def pooled_over_readings(field, owner):
     readings of places: they neither set the bracket nor are narrowed."""
     from util import TheXMLConfig
     evidence, ids = field.evidence, field.concept_ids
+    if evidence.shape[2] == 0 or evidence.shape[0] == 0:
+        return evidence.new_zeros(evidence.shape[0], evidence.shape[1], evidence.shape[3])
     if ids.ndim == 1:
         ids = ids[:, None].expand(-1, evidence.shape[1])
     sigma = int(TheXMLConfig.get('architecture.intensityPartSigma'))

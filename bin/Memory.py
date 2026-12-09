@@ -813,7 +813,9 @@ class STMChunks:
         result[STMChunks.NAMED] = STMChunks.write(state[STMChunks.NAMED], index, torch.full_like(index, int(named)), active)
         result[STMChunks.DEPTH] = before[STMChunks.DEPTH] + active.long()
         reads = before[STMChunks.READ].amax(-1)+1 if count is None else count
-        return STMChunks.read(tuple(result), index, active, count=reads), index
+        out = STMChunks.read(tuple(result), index, active, count=reads)
+        out = tuple(t.clone() if t is prev else t for t, prev in zip(out, before))
+        return out, index
 
 
     @staticmethod
@@ -1910,7 +1912,7 @@ class Memory(MemoryStore, nn.Module):
             return int(hits[0].item()) if hits.numel() else None
 
         def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None,order=-1,
-                           state_code=None,dedup_state=False):
+                           state_code=None,dedup_state=False,source_event_id=None):
             if self._defer_ltm0_op(
                 'append_meaning', meaning, trust=trust, evidence=evidence,
                 surprise=surprise, referent=referent, entry=entry, order=order,
@@ -1931,6 +1933,14 @@ class Memory(MemoryStore, nn.Module):
             if dedup_state:
                 existing = self._dedup_state_row(meaning.roles[slot_idx], state_code=state_code)
                 if existing is not None:
+                    if source_event_id is not None:
+                        smap = getattr(self, '_source_event_map', None)
+                        if smap is None:
+                            smap = {}
+                            object.__setattr__(self, '_source_event_map', smap)
+                        rows_list = smap.setdefault(source_event_id, [])
+                        if existing not in rows_list:
+                            rows_list.append(existing)
                     return existing
             if referent is None:
                 referent=meaning.role_refs[slot_idx] or dict(meaning.bindings).get('_identity')
@@ -1948,7 +1958,43 @@ class Memory(MemoryStore, nn.Module):
                 sc = torch.as_tensor(state_code, device=states.device, dtype=states.dtype).reshape(-1)[:2]
                 for r in range(row, len(self)):
                     states[r].copy_(sc)
+            if source_event_id is not None and row is not None:
+                smap = getattr(self, '_source_event_map', None)
+                if smap is None:
+                    smap = {}
+                    object.__setattr__(self, '_source_event_map', smap)
+                srev = getattr(self, '_source_event_of_row', None)
+                if srev is None:
+                    srev = {}
+                    object.__setattr__(self, '_source_event_of_row', srev)
+                sev = getattr(self, '_source_event_evidence', None)
+                if sev is None:
+                    sev = {}
+                    object.__setattr__(self, '_source_event_evidence', sev)
+                rows_list = smap.setdefault(source_event_id, [])
+                if row not in rows_list:
+                    rows_list.append(row)
+                srev[row] = source_event_id
+                if source_event_id not in sev:
+                    # Record the common source event's evidence once so compatible
+                    # wordlines describing the same observation do not double-count it.
+                    sev[source_event_id] = (float(pair[0]), float(pair[1]))
             return row
+
+        def rows_for_source_event(self, source_event_id):
+            """Return LTM0 row indices that describe ``source_event_id``."""
+            smap = getattr(self, '_source_event_map', None) or {}
+            return tuple(smap.get(source_event_id, ()))
+
+        def source_event_of(self, row):
+            """Return the common ``source_event_id`` recorded for ``row``, if any."""
+            srev = getattr(self, '_source_event_of_row', None) or {}
+            return srev.get(int(row))
+
+        def source_event_evidence(self, source_event_id):
+            """Return deduplicated ``(for, against)`` evidence for ``source_event_id`` (counted once)."""
+            sev = getattr(self, '_source_event_evidence', None) or {}
+            return sev.get(source_event_id, (0.0, 0.0))
 
         def _append_point(self, point, pair, reference, entry, surprise, meaning, *, order=-1):
             if len(pair) != 2 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in pair):
