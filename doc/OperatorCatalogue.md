@@ -12,7 +12,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
 | Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internaIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
-| Loop controls | `attend`, `enqueue`, `dequeue`, `imagine`, `think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `next`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
+| Loop controls | `attend`, `enqueue`, `dequeue`, `imagine`, `think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `next`, `remember`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on a closed sentence.
 
@@ -44,6 +44,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `think` | C. Present the root to the field and remove it. | [test_think_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay. | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
 | `next` | C. The root moves to the end of the vine. | [test_next_carries_the_root_with_what_is_under_it](../test/test_item14_stm_tree.py) |
+| `remember` | C. Snapshot STM to MTM at the current `.state`, clear STM, and advance `.state` (flushed to LTM at `done`). | [test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm](../test/test_mtm_remember_and_states.py) |
 | `dequeue` | C. Drop the root; it is used for nothing. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
 | `act` | A and S2. Paint the root on the motor field and remove it; in thought, record an emission. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |

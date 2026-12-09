@@ -225,11 +225,22 @@ def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network(
 
         optimizer = model.getOptimizer(lr=0.001)
         owners = model.objective_parameter_groups(optimizer)
-        net_params = {id(p): p for p in model.attention_network.parameters()}
-        assert net_params
-        assert set(net_params) <= {id(p) for p in owners["compose_policy"]}
-        assert set(net_params) <= {id(p) for p in owners["reconstruction"]}
-        assert set(net_params).isdisjoint({id(p) for p in owners["attention"]})
+        mtm_params = {
+            id(p): p
+            for name, p in model.attention_network.named_parameters()
+            if name.startswith(("mtm_slot.", "mtm_proj."))
+        }
+        dispatch_params = {
+            id(p): p
+            for name, p in model.attention_network.named_parameters()
+            if not name.startswith(("mtm_slot.", "mtm_proj."))
+        }
+        assert mtm_params and dispatch_params
+        assert set(dispatch_params) <= {id(p) for p in owners["compose_policy"]}
+        assert set(dispatch_params) <= {id(p) for p in owners["reconstruction"]}
+        assert set(dispatch_params).isdisjoint({id(p) for p in owners["attention"]})
+        assert set(mtm_params) <= {id(p) for p in owners["attention"]}
+        assert set(mtm_params).isdisjoint({id(p) for p in owners["reconstruction"]})
         assert len({id(p) for p in owners["attention"]} & {id(p) for p in owners["reconstruction"]}) == 0
 
         # Legacy checkpoints lacking attention_network.* keys load strictly without errors.

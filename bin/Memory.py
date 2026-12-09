@@ -80,6 +80,150 @@ class STMFlatView(NamedTuple):
     state: torch.Tensor = None
 
 
+class MTMRememberedBuffer(NamedTuple):
+    """Fixed-shape multi-``.state`` buffer of STM trees remembered into MTM.
+
+    Each stream ``b`` holds up to ``S = max_states`` snapshots indexed by
+    ``.state`` ordinates ``i / (S - 1)``. Calling :meth:`remember` snapshots
+    the current held STM tree into slot ``state_index[b]``, stamps its
+    ``.state`` coordinate, clears STM, and advances ``state_index[b]``.
+    """
+
+    intension: torch.Tensor
+    evidence: torch.Tensor
+    order: torch.Tensor
+    concept: torch.Tensor
+    identity: torch.Tensor
+    activity: torch.Tensor
+    where: torch.Tensor
+    when: torch.Tensor
+    valid: torch.Tensor
+    children: torch.Tensor
+    op: torch.Tensor
+    vine: torch.Tensor
+    depth: torch.Tensor
+    state_code: torch.Tensor
+    slot_valid: torch.Tensor
+    state_index: torch.Tensor
+
+    @staticmethod
+    def empty(batch, max_states, stm_state):
+        """Allocate an empty ``MTMRememberedBuffer`` matching ``stm_state`` layout."""
+        B = int(batch)
+        S = max(1, int(max_states))
+        buf_t = stm_state[STMChunks.BUFFER]
+        C = int(buf_t.shape[1])
+        E = int(STMChunks.entries(stm_state))
+        K = min(C, STMChunks.nodes(E))
+        D = int(buf_t.shape[-1])
+        dev = buf_t.device
+        dt = buf_t.dtype
+        ww = int(stm_state[STMChunks.WHERE].shape[-1])
+        wn = int(stm_state[STMChunks.WHEN].shape[-1])
+        return MTMRememberedBuffer(
+            intension=buf_t.new_zeros((B, S, K, D)),
+            evidence=stm_state[STMChunks.TRUTH].new_zeros((B, S, K, 2)),
+            order=torch.full((B, S, K), -1, dtype=torch.long, device=dev),
+            concept=torch.full((B, S, K), -1, dtype=torch.long, device=dev),
+            identity=torch.full((B, S, K), -1, dtype=torch.long, device=dev),
+            activity=buf_t.new_zeros((B, S, K)),
+            where=stm_state[STMChunks.WHERE].new_zeros((B, S, K, ww)),
+            when=stm_state[STMChunks.WHEN].new_zeros((B, S, K, wn)),
+            valid=torch.zeros((B, S, K), dtype=torch.bool, device=dev),
+            children=torch.full((B, S, K, 2), -1, dtype=torch.long, device=dev),
+            op=torch.full((B, S, K), -1, dtype=torch.long, device=dev),
+            vine=torch.full((B, S, E), -1, dtype=torch.long, device=dev),
+            depth=torch.zeros((B, S), dtype=torch.long, device=dev),
+            state_code=torch.zeros((B, S, 2), dtype=dt, device=dev),
+            slot_valid=torch.zeros((B, S), dtype=torch.bool, device=dev),
+            state_index=torch.zeros((B,), dtype=torch.long, device=dev),
+        )
+
+    @staticmethod
+    def state_table(max_states, *, device=None, dtype=torch.float32):
+        """Return ``[S, 2]`` ``StateEncoding`` quadrature coordinates for ``S`` slots."""
+        from Spaces import StateEncoding, state_ordinates
+        S = max(1, int(max_states))
+        coords = state_ordinates(S, device=device, dtype=dtype)
+        return StateEncoding().encode(coords).to(device=device, dtype=dtype)
+
+    @staticmethod
+    def current_state_code(buf, state_table=None):
+        """Return ``[B, 2]`` ``.state`` quadrature coordinate for ``buf.state_index``."""
+        S = int(buf.slot_valid.shape[1])
+        if state_table is None:
+            table = MTMRememberedBuffer.state_table(
+                S, device=buf.intension.device, dtype=buf.intension.dtype
+            )
+        else:
+            table = state_table.to(device=buf.intension.device, dtype=buf.intension.dtype)
+        return table.index_select(0, buf.state_index.clamp(0, max(0, S - 1)))
+
+    @staticmethod
+    def remember(buf, stm_state, gate, *, state_table=None):
+        """Snapshot ``stm_state`` to MTM at current ``.state``, clear STM, advance ``state_index``."""
+        B, S = buf.slot_valid.shape
+        active = gate.reshape(-1).bool() & (STMChunks.root(stm_state) >= 0) & (buf.state_index < S)
+        cur_code = MTMRememberedBuffer.current_state_code(buf, state_table)
+        stamped = STMChunks.set_state(stm_state, cur_code)
+        flat = STMChunks.flat_view(stamped)
+        slot_mask = active[:, None] & (
+            torch.arange(S, device=active.device)[None] == buf.state_index[:, None]
+        )
+
+        def _write(old, new):
+            m = slot_mask.reshape(B, S, *([1] * (old.ndim - 2)))
+            return torch.where(m, new[:, None, ...].expand_as(old), old)
+
+        new_buf = MTMRememberedBuffer(
+            intension=_write(buf.intension, flat.intension.to(buf.intension)),
+            evidence=_write(buf.evidence, flat.evidence.to(buf.evidence)),
+            order=_write(buf.order, flat.order),
+            concept=_write(buf.concept, flat.concept),
+            identity=_write(buf.identity, flat.identity),
+            activity=_write(buf.activity, flat.activity.to(buf.activity)),
+            where=_write(buf.where, flat.where.to(buf.where)),
+            when=_write(buf.when, flat.when.to(buf.when)),
+            valid=_write(buf.valid, flat.valid),
+            children=_write(buf.children, flat.children),
+            op=_write(buf.op, flat.op),
+            vine=_write(buf.vine, flat.vine),
+            depth=torch.where(slot_mask, flat.depth[:, None].expand_as(buf.depth), buf.depth),
+            state_code=_write(buf.state_code, cur_code.to(buf.state_code)),
+            slot_valid=buf.slot_valid | slot_mask,
+            state_index=torch.where(active, (buf.state_index + 1).clamp_max(S), buf.state_index),
+        )
+        cleared_stm = STMChunks.clear(stm_state, STMChunks.held(stm_state) & active[:, None])
+        return new_buf, cleared_stm
+
+    @staticmethod
+    def attention_features(buf):
+        """Compact per-slot features ``([B, S, D + 5], [B, S] valid, [B, 1] state_frac)``."""
+        B, S, K, D = buf.intension.shape
+        root_idx = buf.vine[..., 0] if buf.vine.shape[-1] > 0 else buf.slot_valid.new_full((B, S), -1, dtype=torch.long)
+        has_root = buf.slot_valid & (root_idx >= 0)
+        safe_root = root_idx.clamp(0, max(0, K - 1))
+        root_gather = buf.intension.gather(2, safe_root[:, :, None, None].expand(B, S, 1, D)).squeeze(2)
+        node_valid_f = buf.valid.to(buf.intension)
+        node_denom = node_valid_f.sum(dim=2, keepdim=True).clamp_min(1.0)
+        mean_node = (buf.intension * node_valid_f[..., None]).sum(dim=2) / node_denom
+        root_intension = torch.where(has_root[..., None], root_gather, mean_node)
+        valid_f = buf.slot_valid.to(buf.intension)[..., None]
+        depth_f = (buf.depth.to(buf.intension) / float(max(1, buf.vine.shape[-1])))[..., None]
+        ev_strength = (
+            (buf.evidence.detach().amax(-1) * node_valid_f).sum(dim=2) / node_denom.squeeze(-1)
+        )[..., None]
+        slot_feats = torch.cat((
+            root_intension.detach(),
+            valid_f,
+            buf.state_code.detach().to(buf.intension),
+            depth_f,
+            ev_strength,
+        ), dim=-1) * valid_f
+        state_frac = (buf.state_index.to(buf.intension) / float(max(1, S)))[:, None]
+        return slot_feats, buf.slot_valid, state_frac
+
+
 class STMChunks:
     """Functional operations over each row's STM tree.
 
@@ -792,7 +936,8 @@ class STMChunks:
     @staticmethod
     def deposit(state, value, gate, *, order=None, grammar_order=None, row=None,
                 activation=None, refs=None, identity=None, timeline=None,
-                where=None, when=None, truth=None, count=None, named=False):
+                where=None, when=None, truth=None, count=None, named=False,
+                chunk_state=None):
         """Push one arrival at the end of the vine; with the vine at its bound
         or every place held it is dropped (index -1)."""
         before = state
@@ -802,7 +947,8 @@ class STMChunks:
         b = value.shape[0]
         defaults = {STMChunks.BUFFER:value, STMChunks.ORDERS:order, STMChunks.GRAMMAR:grammar_order, STMChunks.ROWS:row,
                     STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
-                    STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:truth}
+                    STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:truth,
+                    STMChunks.STATE:chunk_state}
         for field, member in defaults.items():
             if member is None:
                 continue
@@ -1915,10 +2061,11 @@ class Memory(MemoryStore, nn.Module):
             mask = (self.row_names[:n] >= 0) & (diffs <= tol)
             if state_code is not None:
                 states = getattr(self, '_state_codes', None)
-                if states is not None and len(states) >= n:
-                    sc = torch.as_tensor(state_code, device=states.device, dtype=states.dtype).reshape(-1)
-                    if sc.numel() >= 2:
-                        mask = mask & ((states[:n] - sc[:2][None]).abs().amax(-1) <= tol)
+                if states is None or len(states) < n:
+                    return None
+                sc = torch.as_tensor(state_code, device=states.device, dtype=states.dtype).reshape(-1)
+                if sc.numel() >= 2:
+                    mask = mask & ((states[:n] - sc[:2][None]).abs().amax(-1) <= tol)
             hits = mask.nonzero(as_tuple=False).flatten()
             return int(hits[0].item()) if hits.numel() else None
 
@@ -1927,6 +2074,7 @@ class Memory(MemoryStore, nn.Module):
             if self._defer_ltm0_op(
                 'append_meaning', meaning, trust=trust, evidence=evidence,
                 surprise=surprise, referent=referent, entry=entry, order=order,
+                state_code=state_code, dedup_state=dedup_state, source_event_id=source_event_id,
             ):
                 return None
             if not isinstance(meaning,ConceptualMeaning) or meaning.roles.shape[-1] != self.nDim:
@@ -5238,10 +5386,12 @@ class ObjectStore(nn.Module):
 
 class MediumTermMemory(Memory):
     memory_tier = 'mtm'
-    """References form a path across kept closes; values are computed on read.
+    """LTM cache, Kahneman identity object store, and multi-``.state`` STM store.
 
-    The pool owns membership and recorded action operands, never a second
-    copy of an idea's content. Entry addresses survive physical slot reuse.
+    Holds retrieved LTM references, object timelines across kept closes, and
+    up to ``maxStates`` remembered STM trees keyed by ``.state`` until sentence
+    close flushes them to LTM. Implicit Pi/Sigma candidate pools live on
+    :class:`Layers.Layer`, not MTM.
     """
 
     def __init__(self, capacity=64, horizon=16, *, n_vectors=1,
@@ -5278,6 +5428,7 @@ class MediumTermMemory(Memory):
         self.objects = ObjectStore(
             streams=streams, capacity=self.capacity, width=concept_dim,
             timeline_capacity=timeline_capacity)
+        self._remembered_buffer = None
         self._ledger_views()
 
     def _ledger_views(self):
@@ -5435,6 +5586,125 @@ class MediumTermMemory(Memory):
         for cache_key in [k for k in rel._retrieved_meta if k[0] == stream_key]:
             left, right, _ = rel._retrieved_meta.pop(cache_key)
             _cache_dec_link(self, left, right, LINK_RETRIEVED)
+
+    def record_remembered(self, buf):
+        """Record the active ``MTMRememberedBuffer`` snapshot (detached) on MTM."""
+        if buf is None:
+            self._remembered_buffer = None
+            return None
+        self._remembered_buffer = MTMRememberedBuffer(*(
+            t.detach() if torch.is_tensor(t) else t for t in buf
+        ))
+        return self._remembered_buffer
+
+    def remembered_buffer(self):
+        """Return the active ``MTMRememberedBuffer`` held on MTM, if any."""
+        return getattr(self, '_remembered_buffer', None)
+
+    def remembered_count(self, stream):
+        """Return how many ``.state`` parses are currently remembered for ``stream``."""
+        buf = self.remembered_buffer()
+        if buf is None:
+            return 0
+        s = int(stream)
+        if s < 0 or s >= int(buf.slot_valid.shape[0]):
+            return 0
+        return int(buf.slot_valid[s].sum().item())
+
+    def clear_remembered(self):
+        """Drop any transient remembered STM snapshots held on MTM."""
+        self._remembered_buffer = None
+
+    @torch.no_grad()
+    def flush_remembered_to_ltm(
+        self,
+        ltm,
+        *,
+        active=None,
+        source_event_id=None,
+        trust=1.0,
+        final_stm=None,
+        clear=True,
+    ):
+        """Flush all remembered ``.state`` STM trees (and active ``final_stm``) to LTM."""
+        buf = self.remembered_buffer()
+        if buf is None or ltm is None or not bool(buf.slot_valid.any()):
+            if clear:
+                self._remembered_buffer = None
+            return {}
+        B, S = buf.slot_valid.shape
+        if active is None:
+            active_mask = torch.ones((B,), dtype=torch.bool, device=buf.slot_valid.device)
+        else:
+            active_mask = active.reshape(-1).to(dtype=torch.bool, device=buf.slot_valid.device)
+        table = MTMRememberedBuffer.state_table(S, device=buf.intension.device, dtype=buf.intension.dtype)
+        flushed = {}
+        for b in range(B):
+            if not bool(active_mask[b]) or not bool(buf.slot_valid[b].any()):
+                continue
+            ev_id = None if source_event_id is None else (source_event_id, b)
+            rows_b = []
+            for s in range(S):
+                if not bool(buf.slot_valid[b, s]):
+                    continue
+                rk = int(buf.vine[b, s, 0].item()) if buf.vine.shape[-1] > 0 else -1
+                if rk >= 0 and bool(buf.valid[b, s, rk]):
+                    vec = buf.intension[b, s, rk]
+                    ev_t = buf.evidence[b, s, rk]
+                    order_i = int(buf.order[b, s, rk].item())
+                else:
+                    vm = buf.valid[b, s]
+                    if not bool(vm.any()):
+                        continue
+                    vec = buf.intension[b, s, vm].mean(0)
+                    ev_t = buf.evidence[b, s, vm].mean(0)
+                    order_i = int(buf.order[b, s, vm][0].item())
+                ev_pair = (
+                    (float(ev_t[0].clamp(0.0, 1.0)), float(ev_t[1].clamp(0.0, 1.0)))
+                    if float(ev_t.abs().sum()) > 0
+                    else None
+                )
+                row = ltm.append_idea(
+                    vec.detach(),
+                    trust=trust,
+                    evidence=ev_pair,
+                    order=order_i,
+                    state_code=buf.state_code[b, s],
+                    dedup_state=True,
+                    source_event_id=ev_id,
+                )
+                if row is not None:
+                    rows_b.append(int(row))
+                    self.cache_retrieved(('ltm', ltm.address_domain, int(row)), stream=b)
+            if final_stm is not None:
+                s_idx = int(buf.state_index[b].item())
+                root_slot = int(STMChunks.root(final_stm)[b].item())
+                if root_slot >= 0 and s_idx < S:
+                    vec = final_stm[STMChunks.BUFFER][b, root_slot]
+                    ev_t = final_stm[STMChunks.TRUTH][b, root_slot]
+                    order_i = int(final_stm[STMChunks.ORDERS][b, root_slot].item())
+                    ev_pair = (
+                        (float(ev_t[0].clamp(0.0, 1.0)), float(ev_t[1].clamp(0.0, 1.0)))
+                        if float(ev_t.abs().sum()) > 0
+                        else None
+                    )
+                    row = ltm.append_idea(
+                        vec.detach(),
+                        trust=trust,
+                        evidence=ev_pair,
+                        order=order_i,
+                        state_code=table[s_idx],
+                        dedup_state=True,
+                        source_event_id=ev_id,
+                    )
+                    if row is not None:
+                        rows_b.append(int(row))
+                        self.cache_retrieved(('ltm', ltm.address_domain, int(row)), stream=b)
+            if rows_b:
+                flushed[b] = rows_b
+        if clear:
+            self._remembered_buffer = None
+        return flushed
 
     @property
     def pair_relations(self):
@@ -6305,6 +6575,7 @@ class MediumTermMemory(Memory):
             self.word_ties = WordTies.restored(held)
         if state is None:
             self.__dict__.pop('_staged_ideas', None)
+            self._remembered_buffer = None
             self.entries, self.names, self.pending = {}, {}, {}
             self.pending_step = 0
             self.closes, self.accesses = {}, {}

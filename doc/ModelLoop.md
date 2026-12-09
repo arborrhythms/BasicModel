@@ -33,6 +33,7 @@ The operations are of two kinds. *Rules* compose the entries of STM into trees. 
 | think | the root | field | removed |
 | cognize, parts, wholes | field | field | stays |
 | next | — | — | moved to the end |
+| remember | STM tree | MTM (next .state slot) | cleared |
 | dequeue | — | — | removed |
 | act | the root | the answer | removed |
 | a unary rule | the end | a node over it | stays |
@@ -93,6 +94,7 @@ These take no operands from the grammar and build no node.
   - **`cognize`** — One step of mental time: the field rises through the orders and falls back, with the previous field as its delayed input.
   - **`wholes`** — The rise alone. **`parts`** — the fall alone.
   - **`next`** — Pass over the root: it moves to the end.
+  - **`remember`** — Snapshot the current STM tree into MTM at the current `.state` slot, clear STM, and advance `.state` (up to `maxStates`) so a distinct parse can be built and all remembered trees flush to LTM at `done`.
   - **`dequeue`** — Drop the root unused.
 
 **Action**

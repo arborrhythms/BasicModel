@@ -14,7 +14,7 @@ the bank's own activity over its extent.
 import contextlib
 from typing import NamedTuple
 from collections.abc import Sequence
-from Memory import STMChunks, STMAttendHistory
+from Memory import STMChunks, STMAttendHistory, MTMRememberedBuffer
 import torch
 from torch.nn import functional as F
 
@@ -1001,7 +1001,7 @@ class Attends:
             ckpt = self.prior._prefix_checkpoints[start_round]
             (ckpt_rounds, ckpt_inputs_head, ckpt_errors, ckpt_active, ckpt_occurrences,
              ckpt_reading, ckpt_grammar, ckpt_prediction, ckpt_slots, ckpt_buffer,
-             ckpt_round_log, ckpt_obs_grads, ckpt_rec_grads) = ckpt
+             ckpt_round_log, ckpt_obs_grads, ckpt_rec_grads, ckpt_mtm_buf) = ckpt
             grammar_open, _ = open_state()
             grammar = ckpt_grammar
             if len(grammar) == 9:
@@ -1051,8 +1051,10 @@ class Attends:
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             self._eager_turn_int = None if capturing else start_round
-            rounds = self._choose_round(state, ckpt_rounds, inputs, grammar[2][0], ckpt_slots, grammar, ckpt_buffer)
-            initial = (rounds, inputs, ckpt_reading, grammar, receipts, ckpt_prediction, ckpt_slots, ckpt_buffer)
+            rounds = self._choose_round(state, ckpt_rounds, inputs, grammar[2][0], ckpt_slots, grammar, ckpt_buffer,
+                                        mtm_buf=ckpt_mtm_buf)
+            initial = (rounds, inputs, ckpt_reading, grammar, receipts, ckpt_prediction, ckpt_slots, ckpt_buffer,
+                       ckpt_mtm_buf)
             if int(getattr(self.model, 'explore_paths', 0)) <= 1:
                 self.prior._prefix_checkpoints = None
                 self.prior._final_receipts = None
@@ -1076,11 +1078,17 @@ class Attends:
                 none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
                 buffer = buffer._replace(painted=(*none, torch.zeros_like(tree[STMChunks.DEPTH])))
             self._eager_turn_int = None if capturing else 0
-            rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer)
+            mtm_buf = (
+                MTMRememberedBuffer.empty(len(self.present), s.max_states, grammar[2][0])
+                if s.has_remember and grammar[2][0] is not None
+                else None
+            )
+            rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer,
+                                        mtm_buf=mtm_buf)
             receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
             initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                        None if s.forecasts is None else inputs.memory.new_zeros(
-                           len(self.present), len(s.forecasts.inventory_rows()), 2), slots, buffer)
+                           len(self.present), len(s.forecasts.inventory_rows()), 2), slots, buffer, mtm_buf)
 
         if capturing:
             # Some configurations have optional columns or fixed layout integers. Only
@@ -1115,7 +1123,7 @@ class Attends:
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
                        has_tree=True, has_reverse=True, word_active_ops=None, close_active_ops=None, next_turn_int=None):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = loop_state
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, mtm_buf = loop_state
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, attention_units = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
@@ -1130,6 +1138,16 @@ class Attends:
                     state, inputs, buffer, pushing, grammar, arrive)
                 inputs = inputs._replace(own=own)
                 receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
+                if mtm_buf is not None and grammar[2][0] is not None:
+                    cur_sc = MTMRememberedBuffer.current_state_code(mtm_buf, s.state_table)
+                    stm_cur = grammar[2][0]
+                    stamped_stm = STMChunks.set_state(stm_cur, cur_sc)
+                    stm_new = tuple(
+                        torch.where(pushing.reshape(-1, *([1] * (new_t.ndim - 1))), new_t, old_t)
+                        if idx == STMChunks.STATE else old_t
+                        for idx, (old_t, new_t) in enumerate(zip(stm_cur, stamped_stm))
+                    )
+                    grammar = (*grammar[:2], (stm_new, *grammar[2][1:]), *grammar[3:])
             elif has_look:
                 # No row pushes at this round: the arrival is not run. The
                 # tree, the buffer and the bank stand, and the round's
@@ -1229,6 +1247,16 @@ class Attends:
                         stm = STMChunks.dequeue(stm, leaving)
                     if not capturing or 'next' in enabled_tree:
                         stm = STMChunks.next(stm, tree == names.index('next'))
+                    if mtm_buf is not None and (not capturing or 'remember' in enabled_tree):
+                        remembering = (
+                            (tree == names.index('remember'))
+                            & rooted
+                            & (mtm_buf.state_index < s.max_states)
+                        )
+                        if capturing or bool(remembering.any()):
+                            mtm_buf, stm = MTMRememberedBuffer.remember(
+                                mtm_buf, stm, remembering, state_table=s.state_table
+                            )
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_reverse and getattr(self.model, 'round_reverse_rules', False):
                 stm, lang, feedback = grammar[2]
@@ -1301,11 +1329,12 @@ class Attends:
                     round_log_snap,
                     obs_grads,
                     rec_grads,
+                    mtm_buf,
                 ))
             self._eager_turn_int = next_turn_int
-            scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer)
+            scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer, mtm_buf=mtm_buf)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
-                    prediction, slots, buffer)
+                    prediction, slots, buffer, mtm_buf)
 
         rounds_run = start_round
         try:
@@ -1328,7 +1357,7 @@ class Attends:
                 r_reduce = int(walk.chooser.r_reduce)
                 loop_out = initial
                 while True:
-                    scheduled, _, reading, _, _, _, _, _ = loop_out
+                    scheduled, _, reading, _, _, _, _, _, _ = loop_out
                     rows_r, rule_r, push_r, tree_r, rev_r = (
                         scheduled[3], scheduled[4], scheduled[5], scheduled[6], scheduled[8])
                     took = rule_r >= 0
@@ -1369,7 +1398,8 @@ class Attends:
         finally:
             self._eager_round_meta = None
             self._eager_turn_int = None
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer = loop_out
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_mtm_buf = loop_out
+        self._remembered_mtm = final_mtm_buf
         if save_prefix:
             self._prefix_checkpoints = prefix_checkpoints
             self._final_receipts = receipts
@@ -1604,6 +1634,12 @@ class Attends:
         )
         att_proj = getattr(state.chooser, 'attention_proj', None)
         attention_proj_active = (att_proj is not None and bool(att_proj.weight.any()))
+        max_states = max(1, int(getattr(model, 'max_states', 4) or 4))
+        has_remember = (
+            lang is not None and hasattr(lang, 'enabled_tree_operators')
+            and 'remember' in lang.enabled_tree_operators()
+        )
+        state_table = MTMRememberedBuffer.state_table(max_states, device=own.device, dtype=own.dtype)
         present_any = bool(self.present.any())
         self._attention_units_cache = None
         from types import SimpleNamespace
@@ -1614,6 +1650,9 @@ class Attends:
             read=model.request_read, attention_network=getattr(model, 'attention_network', None),
             held=held,
             attention_proj_active=attention_proj_active,
+            max_states=max_states,
+            has_remember=has_remember,
+            state_table=state_table,
             present_any=present_any,
             stream=torch.arange(B, device=own.device),
             word_slots=torch.arange(W, device=own.device)[None],
@@ -1734,7 +1773,7 @@ class Attends:
         language.__dict__['_compose_static_rules_cache'] = (key, bin_av, un_av, avail, static_rules)
         return static_rules
 
-    def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer):
+    def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer, mtm_buf=None):
         """One round's choice: a look, ``done``, one of the compose rules
         offered at ``slots`` (each row's current word and closing rounds
         taken, carried by :meth:`_run_compose_loop`), or ``enqueue`` where the
@@ -1779,8 +1818,19 @@ class Attends:
                   if held_stack is not None else torch.zeros_like(open_rows))
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
-            ready = dict(next=rooted, dequeue=rooted, imagine=rooted, think=rooted,
-                         act=rooted, conceptualize=(buffer.percepts >= 0).any(-1))
+            ready = dict(
+                next=rooted,
+                dequeue=rooted,
+                imagine=rooted,
+                think=rooted,
+                act=rooted,
+                conceptualize=(buffer.percepts >= 0).any(-1),
+                remember=(
+                    (rooted & (mtm_buf.state_index < s.max_states))
+                    if mtm_buf is not None
+                    else torch.zeros_like(rooted)
+                ),
+            )
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
         reverse_open = None
@@ -1868,7 +1918,7 @@ class Attends:
                 if compiling:
                     place_state = s.observation.request_state(self.model.where_registry, inputs.where)
                     if use_att_net:
-                        attention_units = att_net.encode_round(cog, left, place_state, held_stack)
+                        attention_units = att_net.encode_round(cog, left, place_state, held_stack, mtm_state=mtm_buf)
                     else:
                         attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
                 elif not getattr(s, 'present_any', True):
@@ -1882,6 +1932,10 @@ class Attends:
                         id(s.observation.when_code), getattr(s.observation.when_code, '_version', None),
                         id(left), getattr(left, '_version', None),
                         None if held_stack is None else tuple((id(t), getattr(t, '_version', None)) for t in held_stack),
+                        None if mtm_buf is None else (
+                            id(mtm_buf.slot_valid), getattr(mtm_buf.slot_valid, '_version', None),
+                            id(mtm_buf.state_index), getattr(mtm_buf.state_index, '_version', None),
+                        ),
                         bool(torch.is_grad_enabled()),
                         None if att_proj is None else getattr(att_proj.weight, '_version', None),
                         bool(use_att_net),
@@ -1892,13 +1946,13 @@ class Attends:
                     else:
                         place_state = s.observation.request_state(self.model.where_registry, inputs.where)
                         if use_att_net:
-                            attention_units = att_net.encode_round(cog, left, place_state, held_stack)
+                            attention_units = att_net.encode_round(cog, left, place_state, held_stack, mtm_state=mtm_buf)
                         else:
                             attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
                         self._attention_units_cache = (
                             att_key,
                             attention_units,
-                            (s.held, inputs.memory, inputs.where, left, held_stack),
+                            (s.held, inputs.memory, inputs.where, left, held_stack, mtm_buf),
                         )
         tree_key = round_key(chooser, held_stack, cog.opened, lit)
         precomputed_menu = None

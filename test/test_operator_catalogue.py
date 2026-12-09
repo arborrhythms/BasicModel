@@ -390,6 +390,7 @@ LINKED_BEHAVIOR = {
     'imagine': 'test_imagine_is_the_way_back_from_the_root_to_every_basic_percept',
     'act': 'test_act_speaks_the_oldest_entry_and_removes_it',
     'next': 'test_next_carries_the_root_with_what_is_under_it',
+    'remember': 'test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm',
     'done': 'test_done_without_act_leaves_motor_output_empty',
     'Delimiter1–Delimiter16': 'test_each_delimiter_can_supply_its_own_context',
 }

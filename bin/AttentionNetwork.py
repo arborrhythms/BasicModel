@@ -46,6 +46,7 @@ class AttentionNetwork(nn.Module):
         where_registry=None,
         *,
         loop_context_dim: Optional[int] = None,
+        max_states: int = 4,
     ):
         super().__init__()
         self.__dict__['_request_read_ref'] = weakref.ref(request_read)
@@ -59,12 +60,17 @@ class AttentionNetwork(nn.Module):
         if loop_context_dim is None:
             loop_context_dim = int(getattr(operation_layer, 'LOOP_CONTEXT_DIM', 6))
         self.loop_context_dim = int(loop_context_dim)
+        self.max_states = max(1, int(max_states))
+        self.mtm_hidden = min(32, max(8, self.width // 2))
         self.where_wires = int(request_read.where.out_features)
         menu_rows = getattr(operation_layer, '_menu_rows', None)
         menu_size = int(menu_rows.shape[0]) if torch.is_tensor(menu_rows) and menu_rows.numel() else 1
 
         # Match device & dtype of request_read without perturbing global RNG.
         ref_param = request_read.first.weight
+        self.mtm_slot = nn.Linear(self.d_model + 5, self.mtm_hidden)
+        self.mtm_proj = nn.Linear(self.max_states * self.mtm_hidden + 1, self.width, bias=False)
+        nn.init.zeros_(self.mtm_proj.weight)
         self.tree_proj = nn.Linear(self.d_model, self.width, bias=False)
         nn.init.zeros_(self.tree_proj.weight)
         self.loop_proj = nn.Linear(self.loop_context_dim, self.width, bias=False)
@@ -102,7 +108,7 @@ class AttentionNetwork(nn.Module):
         result = cls.__new__(cls)
         memo[id(self)] = result
         nn.Module.__init__(result)
-        for attr in ('width', 'd_model', 'loop_context_dim', 'where_wires'):
+        for attr in ('width', 'd_model', 'loop_context_dim', 'where_wires', 'max_states', 'mtm_hidden'):
             setattr(result, attr, getattr(self, attr))
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)
@@ -146,12 +152,30 @@ class AttentionNetwork(nn.Module):
             error_msgs,
         )
 
-    def encode_round(self, cognitive_state, found, place_state=None, stack=None):
-        """Run the single shared Attention MLP over ``cognitive_state`` and STM."""
+    def encode_round(self, cognitive_state, found, place_state=None, stack=None, mtm_state=None):
+        """Run the single shared Attention MLP over ``cognitive_state``, STM, and MTM."""
         rr = self.request_read
         if rr is None:
             raise RuntimeError('AttentionNetwork requires an active RequestRead')
-        return rr.encode_cognitive_state(cognitive_state, found, place_state, stack)
+        h = rr.encode_cognitive_state(cognitive_state, found, place_state, stack)
+        if mtm_state is None:
+            return h
+        from Memory import MTMRememberedBuffer
+        slot_feats, slot_valid, state_frac = MTMRememberedBuffer.attention_features(mtm_state)
+        S = int(slot_feats.shape[1])
+        if S < self.max_states:
+            pad_n = self.max_states - S
+            slot_feats = F.pad(slot_feats, (0, 0, 0, pad_n))
+            slot_valid = F.pad(slot_valid, (0, pad_n))
+        elif S > self.max_states:
+            slot_feats = slot_feats[:, :self.max_states]
+            slot_valid = slot_valid[:, :self.max_states]
+        slot_feats = slot_feats.to(device=h.device, dtype=h.dtype)
+        slot_valid_f = slot_valid.to(device=h.device, dtype=h.dtype)[..., None]
+        state_frac = state_frac.to(device=h.device, dtype=h.dtype)
+        slot_emb = F.relu(self.mtm_slot(slot_feats)) * slot_valid_f
+        mtm_flat = torch.cat((slot_emb.flatten(1), state_frac), dim=-1)
+        return F.relu(h + self.mtm_proj(mtm_flat))
 
     def sensory_request(self, h):
         """Produce the sensory request ``[V + 2*WHERE + WHEN, B, 2]`` from ``h``."""
@@ -253,13 +277,14 @@ class AttentionNetwork(nn.Module):
         *,
         place_state=None,
         stack=None,
+        mtm_state=None,
         prefix=None,
         loop_context=None,
         delimiter_context=None,
         separate: bool = False,
     ):
         """Run one unified Attention MLP step returning ``(h, menu_scores, request)``."""
-        h = self.encode_round(cognitive_state, found, place_state, stack)
+        h = self.encode_round(cognitive_state, found, place_state, stack, mtm_state=mtm_state)
         scores = self.dispatch_scores(
             h,
             tree_key,
@@ -280,6 +305,11 @@ def install(model):
     if rr is None or op_layer is None:
         return None
     registry = getattr(model, 'where_registry', None)
-    net = AttentionNetwork(rr, op_layer, registry)
+    net = AttentionNetwork(
+        rr,
+        op_layer,
+        registry,
+        max_states=int(getattr(model, 'max_states', 4) or 4),
+    )
     model.attention_network = net
     return net

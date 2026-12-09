@@ -1970,6 +1970,7 @@ class BaseModel(Mereology, nn.Module):
         self.measure_collapse_wordlines = bool(TheXMLConfig.get('architecture.measureCollapseWordlines', default=False))
         self.parallel_state = bool(TheXMLConfig.get('architecture.parallelState', default=False))
         self.parallel_state_width = max(1, int(TheXMLConfig.get('architecture.parallelStateWidth', default=2) or 1))
+        self.max_states = max(1, int(TheXMLConfig.get('architecture.maxStates', default=4) or 1))
         from Spaces import StateEncoding
         self.state_encoding = StateEncoding() if self.parallel_state else None
         self.stm_sentence_reset = bool(TheXMLConfig.get('architecture.stmSentenceReset', default=False))
@@ -2722,8 +2723,10 @@ class BaseModel(Mereology, nn.Module):
         # and their features' projection are the walk's, the rest compose's.
         walk = getattr(language, 'generate_parameters', None)
         generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
-        attention = parameters([getattr(self, 'request_read', None)])
-        att_net_dispatch = parameters([getattr(self, 'attention_network', None)]) - attention
+        att_net = getattr(self, 'attention_network', None)
+        mtm_enc = parameters([getattr(att_net, 'mtm_slot', None), getattr(att_net, 'mtm_proj', None)])
+        attention = parameters([getattr(self, 'request_read', None)]) | mtm_enc
+        att_net_dispatch = parameters([att_net]) - attention
         compose = (parameters([getattr(operation, 'chooser', None)]) - generate) | att_net_dispatch
         compose_policy = set(compose)
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
@@ -22309,6 +22312,15 @@ class BasicModel(BaseModel):
                     disc.include_occurrence(b, store.occurrence_of(row),
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
+        owner_mtm = getattr(self._concept_owner(), 'mtm', None)
+        if store is not None and owner_mtm is not None and owner_mtm.remembered_buffer() is not None:
+            self._last_mtm_flushed_rows = owner_mtm.flush_remembered_to_ltm(
+                store,
+                active=active,
+                source_event_id=('sentence', int(sid)),
+                final_stm=state[0],
+                clear=True,
+            )
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
             self.conceptualSpace.stm.model_state.publish_heads(self._sentence_ticks[int(sid)], roots)
@@ -23737,6 +23749,23 @@ class BasicModel(BaseModel):
                         observe_omission(self, sid, path.observation['order_zero_reverse'], active=selected == index)
                 from FragmentRead import leaf_positions
                 self._sentence_fragment_leaves = leaf_positions(self, look_trials, selected)
+                if not torch.compiler.is_compiling() and look_trials:
+                    mtm_bufs = [getattr(t, '_remembered_mtm', None) for t in look_trials]
+                    if any(b is not None for b in mtm_bufs):
+                        if len(mtm_bufs) == 1:
+                            win_mtm = mtm_bufs[0]
+                        else:
+                            from Memory import MTMRememberedBuffer
+                            first_valid = next(b for b in mtm_bufs if b is not None)
+                            def _empty_like_mtm():
+                                return tuple(torch.zeros_like(t) for t in first_valid)
+                            win_mtm = MTMRememberedBuffer(*select_paths(
+                                [tuple(b) if b is not None else _empty_like_mtm() for b in mtm_bufs],
+                                selected,
+                            ))
+                        owner_mtm = getattr(self._concept_owner(), 'mtm', None)
+                        if owner_mtm is not None:
+                            owner_mtm.record_remembered(win_mtm)
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:

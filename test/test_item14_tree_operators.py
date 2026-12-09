@@ -326,7 +326,7 @@ def test_imagine_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
 def test_the_loop_holds_no_retain_drop_or_push(tmp_path, monkeypatch):
     from Language import LanguageSpace
     assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue', 'imagine',
-                                            'think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
+                                            'think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'remember')
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson
     for gone in ('retain', 'drop', 'push'):

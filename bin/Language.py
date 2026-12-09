@@ -6677,7 +6677,7 @@ class MLPTransformChooser(nn.Module):
             added = getattr(self, 'field_menu_rows', 0)
             if (name in ('menu_embedding', 'menu_head') and torch.is_tensor(saved) and saved.ndim == 2
                     and saved.shape[1:] == own.shape[1:] and 0 < saved.shape[0] < own.shape[0]
-                    and own.shape[0] - saved.shape[0] in (2, added, added + 2)):
+                    and own.shape[0] - saved.shape[0] in (1, 2, max(1, added - 1), added, added + 1, added + 2)):
                 state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
             elif saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
@@ -12507,7 +12507,7 @@ class LanguageSpace(nn.Module):
     # (:meth:`SentenceAttends.Attends._imagine`).
     DIRECTED_RELATIONS = ('is-a', 'has-a')
     FIELD_OPERATORS = ('think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
-    TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine', *FIELD_OPERATORS)
+    TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine', *FIELD_OPERATORS, 'remember')
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12652,7 +12652,7 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators or name == 'next':
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'dequeue', 'imagine', 'think'):
+            if name in ('act', 'dequeue', 'imagine', 'think', 'remember'):
                 kinds[i, NEED_END] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
@@ -12678,7 +12678,7 @@ class LanguageSpace(nn.Module):
                 declare(i, PUSH_WRITES)
             if name == 'next':
                 declare(i, TREE_WRITES)
-            if name in ('act', 'think', 'dequeue'):
+            if name in ('act', 'think', 'dequeue', 'remember'):
                 declare(i, TREE_WRITES)
             if name in ('imagine', 'visualize'):
                 declare(i, LOOK_WRITES)
@@ -12720,7 +12720,7 @@ class LanguageSpace(nn.Module):
                if name not in binary and name not in unary and name not in generate
                and name not in ('attend', 'done') and name not in kinds_of_fragments]
         # Old menu embeddings are positional. Append the new controls after every old row.
-        added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS)]
+        added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS, 'remember')]
         own = [name for name in own if name not in added] + added
         chooser.field_menu_rows = len(added)
         choices = self._generate_choices
