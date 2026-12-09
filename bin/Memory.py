@@ -403,37 +403,53 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
-    def act(state, gate):
-        """What each gated row's root holds, with what is under it, as
-        readings (:meth:`held_percepts`): what ``act`` takes down the way
-        back and paints, and ``imagine`` lights. The root is read and stays."""
-        root = STMChunks.root(state)
-        slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
-        at = (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None])
-        return STMChunks.held_percepts(state, STMChunks.under(state, at))
-
-    @staticmethod
-    def unspoken(state, gate):
-        """The leaves under each gated row's root that hold a value and no
-        percepts (a part a reverse rule left, :meth:`split`), in the order a
-        preorder walk meets them (:meth:`prefix`): their values ``[B, K,
-        D]``, their ``.where`` bands ``[B, K, wires]`` and which are present
-        ``[B, K]``, ``K`` at most two for each entry of the vine. A node with
-        children is never one: it is spoken by its leaves."""
+    def spoken(state, gate):
+        """The nodes ``act`` speaks under each gated row's root, in the order
+        a preorder walk meets them (:meth:`prefix`), so the surface order is
+        the tree's: each node that holds percepts, and each leaf that holds a
+        value alone (a part a reverse rule left, :meth:`split`). Returns the
+        nodes ``[B, K]`` and which are present ``[B, K]``, ``K`` at most two
+        for each entry of the vine. A node with children and no percepts is
+        never one: it is spoken by its leaves."""
         root = STMChunks.root(state)
         C = state[STMChunks.STACK].shape[1]
         slots = torch.arange(C, device=root.device)[None]
         at = (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None])
-        leaf = (STMChunks.under(state, at) & (state[STMChunks.CHILDREN][..., 0] < 0)
-                & ~(state[STMChunks.PERCEPTS] >= 0).any(-1))
+        speaks = STMChunks.under(state, at) & ((state[STMChunks.PERCEPTS] >= 0).any(-1)
+                                               | (state[STMChunks.CHILDREN][..., 0] < 0))
         order = STMChunks.prefix(state)
-        chosen = (order >= 0) & leaf.gather(1, order.clamp_min(0))
+        chosen = (order >= 0) & speaks.gather(1, order.clamp_min(0))
         K = min(C, STMChunks.nodes(STMChunks.entries(state)))
         places = torch.where(chosen, slots, C).sort(-1).values[:, :K]
         present = places < C
-        nodes = order.gather(1, places.clamp_max(C - 1)).clamp_min(0)
-        return (STMChunks.gather(state[STMChunks.BUFFER], nodes) * present[..., None],
-                STMChunks.gather(state[STMChunks.WHERE], nodes) * present[..., None], present)
+        return order.gather(1, places.clamp_max(C - 1)).clamp_min(0), present
+
+    @staticmethod
+    def act(state, gate):
+        """What each gated row's root holds, with what is under it, as
+        readings (:meth:`held_percepts`), a column for each node
+        :meth:`spoken` gives, in its order: what ``act`` takes down the way
+        back and paints, and ``imagine`` lights. A leaf that holds a value
+        alone has its column and no percepts in it (:meth:`unspoken` gives
+        its value). The root is read and stays."""
+        nodes, present = STMChunks.spoken(state, gate)
+        percepts = STMChunks.gather(state[STMChunks.PERCEPTS], nodes)
+        held = present[..., None] & (percepts >= 0)
+        holds = held.any(-1, keepdim=True)
+        return (torch.where(held, percepts, -1),
+                STMChunks.gather(state[STMChunks.PERCEPT_ACTIVITY], nodes) * held,
+                STMChunks.gather(state[STMChunks.WHERE], nodes) * holds)
+
+    @staticmethod
+    def unspoken(state, gate):
+        """The leaves under each gated row's root that hold a value and no
+        percepts, in the columns of :meth:`act`: their values ``[B, K, D]``,
+        their ``.where`` bands ``[B, K, wires]`` and which columns they are
+        ``[B, K]``."""
+        nodes, present = STMChunks.spoken(state, gate)
+        alone = present & ~(STMChunks.gather(state[STMChunks.PERCEPTS], nodes) >= 0).any(-1)
+        return (STMChunks.gather(state[STMChunks.BUFFER], nodes) * alone[..., None],
+                STMChunks.gather(state[STMChunks.WHERE], nodes) * alone[..., None], alone)
 
     @staticmethod
     def paint(painted, readings):

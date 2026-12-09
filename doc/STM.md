@@ -175,7 +175,7 @@ taking `next` goes through the vine in order and comes round. The tree keeps no
 separate place a row reads from.
 
 **A reverse rule splits the root.** `STMChunks.split(state, gate, left, right,
-binary)` (`bin/Memory.py:470`) removes each gated row's root with what is under
+binary)` (`bin/Memory.py:486`) removes each gated row's root with what is under
 it and leaves its parts in its place: `left` becomes the root and, where
 `binary`, `right` stands after it; every later entry keeps its order after them.
 A later `act` therefore speaks the first part first. The parts are leaves that
@@ -187,28 +187,74 @@ the learned inverse, even where the tree composed the root itself. Alec,
 inverse". He also said: "all of those operators are just sigmas/pis and their
 inverses within the tree; see the work on applying and currying in 1.3".
 
-`split_entry(language, stm, gate, choice, ...)` (`bin/SentenceLooks.py:2178`)
-is the call a round operator makes. `choice` `[B]` indexes the generate faces,
-binary first and then unary. The root's value goes through
-`Generative.selected_inverse` (`bin/Generative.py:658`), the inverse that the
-generate walk replays. For a binary face that is
-`LanguageSpace.reverse_binary_step` (`bin/Language.py:13691` at `d1d97d14a4`),
-and for a unary face `generate_unary_step` (:14276). The operator is the same
-module the compose face runs ("Non-owning views: no copied weights",
-`bin/Language.py:12114` at `d1d97d14a4`). A face whose inverse searches for its
-parts needs a bank of codes (`basis`, from `Generative.walk_bank`). Without
-one, only the faces that need no bank give parts. Example: `surface` gives a
-marker from its learned `marker_prior` and the content that remains. The parts
-keep their gradient to the root's value and to the operator's weights. Nothing
-in `bin/` calls `split_entry` yet; the reverse rules are not on the round menu.
+**The parts are the graph's reverse.** Alec, 2026-12-08: "We might be able to
+do inversion by relying only on reverse() within the network", and "the
+currying work entails apply() and process(), where process is just calling
+.forward() on the graph. so we need to call .reverse() on the graph."
+`split_entry(language, stm, gate, choice)` (`bin/SentenceLooks.py:2180`) is the
+call a round operator makes. `choice` `[B]` indexes the generate faces, binary
+first and then unary; each generate face is the same module that the compose
+face runs in the rounds. The root's value goes through that module's own
+`.reverse()` (`reversed_parts`, `bin/SentenceLooks.py:2217`), on the content
+its forward composes (`content_operand`). There is no bank, no search and no
+call into `bin/Generative.py`. A module with no `.reverse()`, or whose
+`.reverse()` raises without a bank (`GrammarLayer.raise_no_inverse`,
+`bin/Layers.py:3134`), does not split: its rows are unchanged, so a round that
+chooses it changes nothing in the tree. The parts keep their gradient to the
+root's value and to the module's weights. Nothing in `bin/` calls
+`split_entry` yet; the reverse rules are not on the round menu.
+
+In the rounds, a binary compose rule runs its module's forward in
+`OperationSelectionLayer._stacked_reduced` (`bin/Language.py:8288`-`8297` at
+`76884b7abd`), and a unary one in `_apply_op` (:8372). `Extension.apply`
+(`bin/Extension.py:204`) and `Extension.compose` (:300) are not on this path.
+They evaluate extensions (concept sets) for thought and recall, through
+`GrammarLayer.compose_extend` (`bin/Layers.py:3025`). Their inverse,
+`Extension.generate` (`bin/Extension.py:364`), needs the operands as well as
+the parent. The table gives each generate face of `data/complete.grammar` in the
+lesson model (`test_item18_expect.lesson`). Lines are in `bin/Language.py` at
+`76884b7abd` unless named.
+
+| Face | Forward in the rounds | `.reverse()` with no bank? | What the split leaves |
+| --- | --- | --- | --- |
+| `part` | `PartLayer.forward` :4613, returns `right` | No: raises (:4623) | Row unchanged |
+| `whole` | `WholeLayer.forward` :4706, returns `left` | No: raises (:4713) | Row unchanged |
+| `implies` | `SumLayer.forward` :3085, the mean | Yes: `SumLayer.reverse` :3093 | `(parent, parent)`, which composes back to the parent |
+| `intersection` | `IntersectionLayer.forward` :2608 | No: needs a `basis` (:2624) | Row unchanged |
+| `union` | `UnionLayer.forward` :2769 | No: needs a `basis` (:2782) | Row unchanged |
+| `add`, `subtract`, `multiply`, `divide` | `ChartArithmeticLayer.kernel` :4312 | No: needs a `basis` (:4271) | Row unchanged |
+| `compound` | `CompoundLayer.compose` :3648, reads the staged native cases | No: needs a `case_bank` (:3696) | Row unchanged |
+| `surface` | `SurfaceLayer.compose` :3895 | Yes: `reverse = generate` (:3916, :3953) | A marker from the learned `marker_prior`, and the content that remains |
+| `ask` | `NullLayer.forward` :4818, identity | Yes: :4823 | The value |
+| `not` (generate face only) | `NotLayer.forward` :2457 | Yes: :2468, its own forward | The two evidence lanes exchanged; the value unchanged in the code representation |
+| `non` | `NonLayer.forward` :2526 | No: raises (:2535) | Row unchanged |
+| `lift` | `LiftLayer.compose` :4089 | Yes: :4096 | The value lowered again |
+| `lower_unary` | `MarkerUnaryLayer.compose` :4054 | Yes: :4062 | The value with the absent marker taken off |
+| `interpret` | `InterpretLayer` (`bin/Interpret.py:240`) | No: the generate face `NameReference` (:4777) has no `.reverse()` | Row unchanged |
+| `symbolize` | `SymbolizeLayer` (`bin/Interpret.py:217`) | No: the generate face `SymbolReference` (:4755) has no `.reverse()` | Row unchanged |
+
+`part`, `whole`, the lattice faces and the arithmetic faces lose information
+in the forward pass. `part(A, B)` is `B` and `whole(A, B)` is `A`, so the
+other operand is not in the result. `intersection`, `union` and the
+arithmetic faces map two codes of width `D` to one code of width `D`, and many
+pairs give each result. No reverse of these modules can recover two operands
+from one result. A choice among the pairs that give it is a search: the
+generate walk searched a bank of codes for one. `implies` has the same
+problem. Its reverse is not the operands but the pair `(parent, parent)`,
+which composes back to the parent. Only `surface` has a learned reverse with
+weights of its own.
 
 **A leaf that holds a value alone is said as a known word.** Alec, 2026-12-08:
 "Raw values are allowed at intermediate notes, but not at leaf nodes, because
-we share the langauge corpus." `STMChunks.unspoken` (`bin/Memory.py:416`) gives
-the leaves under the acted root that kept no percepts, in preorder. `act`
-(`Looks._act`, `bin/SentenceLooks.py:754`) paints the kept percepts as before
-(`Looks._generate`). It then says each such leaf (`Looks._say`, :774) as
-follows:
+we share the langauge corpus." `act` (`Looks._act`,
+`bin/SentenceLooks.py:754`) speaks the nodes `STMChunks.spoken`
+(`bin/Memory.py:406`) gives under the acted root, in preorder, so the surface
+order is the tree's order. These are each node that holds percepts and each
+leaf that holds a value alone. `STMChunks.act` (:428) gives their percept
+columns and `STMChunks.unspoken` (:444) the values of the leaves that kept no
+percepts, in the same columns. A leaf that kept its percepts is generated from
+them (`Looks._generate`). A leaf that holds a value alone is said in its own
+column (`Looks._say`, `bin/SentenceLooks.py:776`) as follows:
 - The leaf's value is read as the nearest word that has a surface, by the
   walk's lexical retrieval (`Generative.lexical_candidates`,
   `bin/Generative.py:347`).
@@ -218,10 +264,12 @@ follows:
 The word is a hard choice. Its presence carries the straight-through gradient
 of its readback score, so the leaf's value still receives a gradient from what
 was painted. A node with children is never painted itself; it is spoken by its
-leaves. In a subtree that mixes both kinds of leaf, the leaves said from a
-value are painted after the leaves that kept their percepts, not in preorder
-between them. Under a captured loop, `act` paints the kept percepts alone,
-because the lexical retrieval reads the vocabulary eagerly.
+leaves. A tree whose leaves all kept percepts is painted in preorder too.
+Before this change it was painted in the order of the nodes' places in the
+pool. The two orders differ only where a place freed by a removed entry was
+taken again by a later leaf of the same entry. Under a captured loop, `act`
+paints the kept percepts alone, because the lexical retrieval reads the
+vocabulary eagerly.
 
 When both operands are resolved (a concept symbol, a bound identity with a
 value, or a compressed node) the result keeps its value and no references;

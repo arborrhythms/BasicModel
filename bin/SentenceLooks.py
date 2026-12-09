@@ -754,11 +754,12 @@ class Looks:
     def _act(self, stm, acting, painted):
         """``act`` in the rows ``acting``: the root, with what is under it, is
         generated down to the basic percepts and painted beside what is
-        already painted (``painted``, :meth:`Memory.STMChunks.paint`). Each
-        leaf that kept its percepts is generated from them (:meth:`_generate`);
-        each leaf that holds a value alone, a part a reverse rule left, is
-        said as the known word nearest its value (:meth:`_say`), after them.
-        A node with children is spoken by its leaves and never painted
+        already painted (``painted``, :meth:`Memory.STMChunks.paint`), in the
+        tree's order (:meth:`Memory.STMChunks.spoken`). Each leaf that kept
+        its percepts is generated from them (:meth:`_generate`); each leaf
+        that holds a value alone, a part a reverse rule left, is said as the
+        known word nearest its value (:meth:`_say`) in its own place among
+        them. A node with children is spoken by its leaves and never painted
         itself (Alec, 2026-12-08: "Raw values are allowed at intermediate
         notes, but not at leaf nodes, because we share the langauge
         corpus"). A captured loop speaks the kept percepts alone: the word
@@ -767,7 +768,8 @@ class Looks:
         if not torch.compiler.is_compiling():
             unspoken = STMChunks.unspoken(stm, acting)
             if bool(unspoken[2].any()):
-                emitted = tuple(torch.cat((old, new.to(old)), 1)
+                alone = unspoken[2]
+                emitted = tuple(torch.where(alone.reshape(*alone.shape, *([1] * (old.ndim - 2))), new.to(old), old)
                                 for old, new in zip(emitted, self._say(unspoken)))
         return STMChunks.paint(painted, emitted)
 
@@ -2175,31 +2177,57 @@ def returned(bank, values):
     return strongest(bank.rows, values)
 
 
-def split_entry(language, stm, gate, choice, *, basis=None, basis_valid=None, priming=None, limit=16,
-                case_bank=None, whole_bank=None):
+def split_entry(language, stm, gate, choice):
     """A reverse rule on the STM tree: in each row of ``gate`` ``[B]`` with a
-    root, the oldest entry's value is taken apart by the learned inverse of
-    the rule ``choice`` ``[B]`` (an index of the generate faces,
+    root, the oldest entry's value is taken apart by ``.reverse()`` of the
+    module of the rule ``choice`` ``[B]`` (an index of the generate faces,
     ``language._generate_binary_ops`` then ``_generate_unary_ops``), and the
-    entry is replaced by its parts, first part oldest (:meth:`Memory.STMChunks.split`);
-    a unary rule leaves one part. The inverse is the one the generate walk
-    replays (:func:`Generative.selected_inverse`): the reverse face of the
-    operator the compose face runs, no separate network (Alec, 2026-12-08:
-    "all of those operators are just sigmas/pis and their inverses within
-    the tree"), and it is run on the entry's value even where the tree
-    composed the entry ("The learned inverse"). ``basis``/``basis_valid``
-    (``[B, K, D]``, ``[B, K]``) is the bank of codes an inverse that searches
-    for its parts reads (:func:`Generative.walk_bank`); without one only the
-    inverses that need no bank give parts. The parts keep their gradient to
-    the entry's value and the inverse's weights. Returns the tree."""
-    from Generative import selected_inverse
+    entry is replaced by its parts, first part oldest
+    (:meth:`Memory.STMChunks.split`); a unary rule leaves one part. The
+    module is the one whose ``.forward()`` composes in the rounds (each
+    generate face is a view of it): the reverse of the forward pass, with no
+    bank and no search (Alec, 2026-12-08: "the currying work entails apply()
+    and process(), where process is just calling .forward() on the graph. so
+    we need to call .reverse() on the graph."). It is run on the entry's
+    value even where the tree composed the entry and kept its children ("The
+    learned inverse"). A rule whose module has no ``.reverse()``, or one that
+    raises without a bank (:meth:`Layers.GrammarLayer.raise_no_inverse`),
+    does not split: its rows are unchanged. The parts keep their gradient to
+    the entry's value and the module's weights. Returns the tree."""
+    binary = len(language._generate_binary_ops)
+    ops = (*language._generate_binary_ops, *language._generate_unary_ops)
     root = STMChunks.root(stm)
-    live = gate.reshape(-1).bool() & (root >= 0)
+    live = gate.reshape(-1).bool() & (root >= 0) & (choice >= 0) & (choice < len(ops))
     parent = STMChunks.parse_read(stm[STMChunks.BUFFER], root)
-    left, right = selected_inverse(language, parent, choice, live, basis=basis, basis_valid=basis_valid,
-                                   priming=priming, limit=limit, case_bank=case_bank, whole_bank=whole_bank,
-                                   require_symbols=basis is not None)
-    return STMChunks.split(stm, live, left, right, choice < len(language._generate_binary_ops))
+    left, right, split = parent, parent, torch.zeros_like(live)
+    indices = range(len(ops)) if torch.compiler.is_compiling() else choice[live].unique().tolist()
+    for index in indices:
+        selected = live & (choice == index)
+        # Another row's value never enters this module's graph.
+        parts = reversed_parts(getattr(ops[index], 'gl', ops[index]),
+                               torch.where(selected[:, None], parent, .5))
+        if parts is None or len(parts) != (2 if index < binary else 1):
+            continue
+        left = torch.where(selected[:, None], parts[0].to(parent), left)
+        right = torch.where(selected[:, None], parts[-1].to(parent), right)
+        split = split | selected
+    return STMChunks.split(stm, split, left, right, choice < binary)
+
+
+def reversed_parts(module, value):
+    """What ``module.reverse()`` gives of ``value`` ``[B, D]``, on the content
+    its forward composes (``content_operand``): a tuple of the parts, or
+    ``None`` where the module has no reverse without a bank."""
+    reverse = getattr(module, 'reverse', None)
+    if reverse is None:
+        return None
+    if hasattr(module, 'content_operand'):
+        value = module.content_operand(value)
+    try:
+        parts = reverse(value)
+    except NotImplementedError:
+        return None
+    return tuple(parts) if isinstance(parts, (tuple, list)) else (parts,)
 
 
 def strongest(row_ids, values):

@@ -704,3 +704,52 @@ def test_a_spoken_leaf_keeps_a_gradient_to_its_value(tmp_path, monkeypatch):
         assert value.grad is not None and bool(value.grad.ne(0).any())
     finally:
         model.End()
+
+
+def kept(entry, tree, slot, gate):
+    """``entry`` with a leaf pushed that holds what ``tree``'s ``slot`` holds:
+    its value, its ``.where`` and the percepts a look kept in it."""
+    entry, at = C.deposit(entry, tree[C.BUFFER][:, slot], gate, where=tree[C.WHERE][:, slot])
+    return C.hold(entry, tree[C.PERCEPTS][:, slot], tree[C.PERCEPT_ACTIVITY][:, slot], gate, at)[0]
+
+
+def joined(entry, gate):
+    """The two newest entries of ``entry`` composed into one node."""
+    from types import SimpleNamespace
+    newest, older = C.at(entry), C.at(entry, 1)
+    batch = torch.arange(len(gate))
+    candidate = .5 * (entry[C.BUFFER][batch, newest] + entry[C.BUFFER][batch, older])
+    one = torch.ones(len(gate), dtype=torch.long)
+    choice = SimpleNamespace(applied=gate, kind=one, position=torch.zeros_like(one), candidate=candidate,
+                             order=None, head_role=None, stack_arity=2 * one, identity=None, chunk=None)
+    return C.apply_choice(entry, choice)
+
+
+def test_a_value_leaf_between_two_word_leaves_is_spoken_in_the_trees_order(tmp_path, monkeypatch):
+    """One entry whose leaves are, in the tree's order, a word that kept its
+    percepts, a leaf that holds a value alone, and another word that kept its
+    percepts: ``act`` speaks the three in that order, each as it speaks alone."""
+    model, looks, tree = acting(tmp_path, monkeypatch)
+    try:
+        gate = torch.tensor([True])
+        rows, codes = vocabulary(looks)
+        first, last = leaves(tree)[0], leaves(tree)[2]
+        width = tree[C.BUFFER].shape[-1]
+        # Pushed in the tree's order: first, the value, last; the two newest
+        # joined, then that node with the first.
+        entry = kept(C.empty(1, 8, width), tree, first, gate)
+        entry = C.deposit(entry, codes[1][None], gate)[0]
+        entry = joined(joined(kept(entry, tree, last, gate), gate), gate)
+        assert int(entry[C.DEPTH][0]) == 1
+        alone = []
+        for single in (kept(C.empty(1, 8, width), tree, first, gate), valued(codes[1]),
+                       kept(C.empty(1, 8, width), tree, last, gate)):
+            with torch.no_grad():
+                alone += filled(looks._act(single, gate, unpainted(single)))
+        assert len(alone) == 3 and alone[1] == said(looks, rows[1])
+        with torch.no_grad():
+            painted = looks._act(entry, gate, unpainted(entry))
+        assert filled(painted) == alone
+        assert int(painted[3][0]) == 3
+    finally:
+        model.End()

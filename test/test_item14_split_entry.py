@@ -143,81 +143,188 @@ def tree_with(language, rule, gate, a, b):
     return C.apply_choice(state, choice)
 
 
-def test_a_composed_entry_is_split_by_its_rules_learned_inverse(tmp_path, monkeypatch):
-    """Compose two entries with a forward rule, then split the node with that
-    rule's reverse face. The parts are what the learned inverse gives, not the
-    children the tree kept; gradients reach the inverse's parameters and the
-    split entry's value."""
+def module(language, name):
+    """The module of the generate face ``name`` and its index in a split's
+    ``choice`` (binary faces first, then unary)."""
+    rules = [*language._generate_binary_rules, *language._generate_unary_rules]
+    ops = [*language._generate_binary_ops, *language._generate_unary_ops]
+    index = [rule.method_name for rule in rules].index(name)
+    return getattr(ops[index], 'gl', ops[index]), index
+
+
+def reversed_by(op, parent):
+    """What the module's own ``.reverse()`` gives of ``parent``, on the
+    content its forward composes (``content_operand``)."""
+    return op.reverse(op.content_operand(parent) if hasattr(op, 'content_operand') else parent)
+
+
+def unchanged(before, after, row):
+    for old, new in zip(before, after):
+        assert torch.equal(old[row].detach(), new[row].detach())
+
+
+def composed(model, name):
+    """Row 0 and row 1 each hold one node the binary rule ``name`` composed
+    of two random entries; the tree with its value a leaf of the graph."""
+    language = model.languageSpace
+    op, rule = module(language, name)
+    width = int(language._generate_policy_width)
+    a = torch.rand(2, width) * .8 + .1
+    b = torch.rand(2, width) * .8 + .1
+    state = tree_with(language, rule, torch.tensor([True, True]), a, b)
+    assert int(state[C.CHILDREN][0, C.root(state)[0], 0]) >= 0
+    value = state[C.BUFFER].detach().clone().requires_grad_(True)
+    return (value, *state[1:]), value, op, rule, (a, b)
+
+
+def test_a_composed_entry_is_split_by_its_modules_own_reverse(tmp_path, monkeypatch):
+    """Compose two entries with a forward rule, then split the node with
+    ``.reverse()`` of the module whose ``.forward()`` composed it (Alec,
+    2026-12-08: "so we need to call .reverse() on the graph"). The parts are
+    what that reverse gives of the entry's value, not the children the tree
+    kept ("The learned inverse"); gradients reach the module's parameters and
+    the split entry's value."""
     from SentenceLooks import split_entry
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
-        names = [rule.method_name for rule in language._generate_binary_rules]
-        rule = names.index('surface')
-        op = language._generate_binary_ops[rule]
-        width = int(language._generate_policy_width)
+        state, value, op, rule, (a, b) = composed(model, 'surface')
+        root = C.root(state)
         gate = torch.tensor([True, False])
-        a = torch.rand(2, width) * .8 + .1
-        b = torch.rand(2, width) * .8 + .1
-        state = tree_with(language, rule, torch.tensor([True, True]), a, b)
-        composed = C.root(state)
-        assert int(state[C.CHILDREN][0, composed[0], 0]) >= 0
-        value = state[C.BUFFER].detach().clone().requires_grad_(True)
-        state = (value, *state[1:])
-        choice = torch.full((2,), rule)
-        split = split_entry(language, state, gate, choice)
+        split = split_entry(language, state, gate, torch.full((2,), rule))
         # Row 0: two leaves stand where the composed node stood; row 1, gated
         # off, holds its composed node as it did.
         first, second = C.vine(split)[0, :2].tolist()
-        assert int(split[C.DEPTH][0]) == 2 and int(split[C.DEPTH][1]) == 1
-        assert int(C.held(split)[0].sum()) == 2
+        assert int(split[C.DEPTH][0]) == 2 and int(C.held(split)[0].sum()) == 2
         assert int(split[C.CHILDREN][0, first, 0]) == -1 and int(split[C.CHILDREN][0, second, 0]) == -1
-        assert torch.equal(split[C.BUFFER][1], state[C.BUFFER][1].detach())
-        # The parts are the learned inverse's, computed from the entry's
-        # value as the generate walk's reverse step computes them, and not
-        # the two children the tree kept.
+        unchanged(state, split, 1)
         with torch.no_grad():
-            parent = state[C.BUFFER][:, composed[0]]
-            marker, content = language.reverse_binary_step(
-                parent, torch.zeros(2, dtype=torch.long), gate, ops=(op,))
+            marker, content = reversed_by(op, state[C.BUFFER][:, root[0]])
         assert torch.allclose(split[C.BUFFER][0, first], marker[0])
         assert torch.allclose(split[C.BUFFER][0, second], content[0])
+        for part in (first, second):
+            assert bool(split[C.BUFFER][0, part].ne(0).any())
         assert not (torch.allclose(split[C.BUFFER][0, first], a[0])
                     and torch.allclose(split[C.BUFFER][0, second], b[0]))
         # Differentiable through the parts: to the entry's value and to the
-        # inverse network's own weights.
+        # module's own weights.
         (split[C.BUFFER][0, first].sum() + split[C.BUFFER][0, second].sum()).backward()
-        assert value.grad is not None and bool(value.grad[0, composed[0]].ne(0).any())
+        assert value.grad is not None and bool(value.grad[0, root[0]].ne(0).any())
         assert bool(value.grad[1].eq(0).all())
-        prior = getattr(op, 'gl', op).marker_prior
-        assert any(p.grad is not None and bool(p.grad.ne(0).any()) for p in prior.parameters())
+        assert any(p.grad is not None and bool(p.grad.ne(0).any()) for p in op.marker_prior.parameters())
+    finally:
+        model.End()
+
+
+def test_the_split_does_not_use_the_generate_walk(tmp_path, monkeypatch):
+    """The split is the graph's reverse alone: the generate walk's inverse
+    (``Generative.selected_inverse``) and its reverse step are never run."""
+    import Generative
+    from SentenceLooks import split_entry
+    from test_item18_expect import lesson
+    model = lesson(tmp_path, monkeypatch)
+    try:
+        language = model.languageSpace
+
+        def walked(*args, **kwargs):
+            raise AssertionError('the split ran the generate walk')
+        monkeypatch.setattr(Generative, 'selected_inverse', walked)
+        monkeypatch.setattr(type(language), 'reverse_binary_step', walked)
+        monkeypatch.setattr(type(language), 'generate_unary_step', walked)
+        state, value, op, rule, _ = composed(model, 'surface')
+        with torch.no_grad():
+            expected = reversed_by(op, state[C.BUFFER][:, C.root(state)[0]])
+        split = split_entry(language, state, torch.tensor([True, True]), torch.full((2,), rule))
+        for row in range(2):
+            first, second = C.vine(split)[row, :2].tolist()
+            assert torch.allclose(split[C.BUFFER][row, first], expected[0][row])
+            assert torch.allclose(split[C.BUFFER][row, second], expected[1][row])
+    finally:
+        model.End()
+
+
+def test_implies_splits_by_its_balanced_reverse(tmp_path, monkeypatch):
+    """``implies`` composes the mean of its operands; its reverse gives two
+    equal parts that compose back to the entry, with no bank."""
+    from SentenceLooks import split_entry
+    from test_item18_expect import lesson
+    model = lesson(tmp_path, monkeypatch)
+    try:
+        state, value, op, rule, _ = composed(model, 'implies')
+        parent = state[C.BUFFER][:, C.root(state)[0]].detach()
+        split = split_entry(model.languageSpace, state, torch.tensor([True, True]), torch.full((2,), rule))
+        expected = reversed_by(op, parent)
+        for row in range(2):
+            first, second = C.vine(split)[row, :2].tolist()
+            left, right = split[C.BUFFER][row, first], split[C.BUFFER][row, second]
+            assert torch.allclose(left, expected[0][row]) and torch.allclose(right, expected[1][row])
+            assert bool(left.ne(0).any()) and bool(right.ne(0).any())
+            assert torch.allclose(op.compose(left[None], right[None])[0], op.content_operand(parent[row:row + 1])[0])
+        split[C.BUFFER][0, C.vine(split)[0, 0]].sum().backward()
+        assert bool(value.grad[0].ne(0).any())
+    finally:
+        model.End()
+
+
+# The binary faces whose module has no reverse without a bank: their forward
+# keeps one operand and drops the other (``part``, ``whole``), or folds two
+# operands into one many-to-one (the lattice and arithmetic faces), or reads
+# the native cases (``compound``).
+NO_REVERSE = ('part', 'whole', 'intersection', 'union', 'add', 'subtract', 'multiply', 'divide', 'compound')
+
+
+def test_a_face_with_no_reverse_leaves_the_row_unchanged(tmp_path, monkeypatch):
+    """A rule whose module has no ``.reverse()`` without a bank does not
+    split: the row stands as it was, and a row in the same batch that chose
+    a face with a reverse is split."""
+    from SentenceLooks import split_entry
+    from test_item18_expect import lesson
+    model = lesson(tmp_path, monkeypatch)
+    try:
+        language = model.languageSpace
+        _, surface = module(language, 'surface')
+        names = [rule.method_name for rule in language._generate_binary_rules]
+        for name in NO_REVERSE:
+            if name not in names:
+                continue
+            op, rule = module(language, name)
+            state, _, _, _, _ = composed(model, 'surface')
+            split = split_entry(language, state, torch.tensor([True, True]), torch.tensor([rule, surface]))
+            unchanged(state, split, 0)
+            assert int(split[C.DEPTH][1]) == 2
     finally:
         model.End()
 
 
 def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
+    """A unary face with a reverse leaves one part, its module's reverse of
+    the entry's value; one with none (``non`` discards the evidence; the
+    reference faces ``interpret`` and ``symbolize`` have no ``.reverse()``)
+    leaves the row unchanged."""
     from SentenceLooks import split_entry
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
-        R2 = len(language._generate_binary_ops)
-        names = [rule.method_name for rule in language._generate_unary_rules]
-        rule = names.index('not')
         width = int(language._generate_policy_width)
         gate = torch.tensor([True, True])
-        state = C.empty(2, 8, width)
-        for value in (torch.rand(2, width) * .8 + .1, torch.rand(2, width) * .8 + .1):
-            state = C.deposit(state, value, gate)[0]
-        later = state[C.BUFFER][0, C.vine(state)[0, 1]].clone()
-        split = split_entry(language, state, gate, torch.full((2,), R2 + rule))
-        assert int(split[C.DEPTH][0]) == 2
-        values = entries(split)
-        assert torch.equal(values[1], later)
-        root = state[C.BUFFER][:, C.root(state)[0]]
-        expected = language.generate_unary_step(root, torch.zeros(2, dtype=torch.long), gate,
-                                                ops=(language._generate_unary_ops[rule],))
-        assert torch.allclose(values[0], expected[0])
+        names = [rule.method_name for rule in language._generate_unary_rules]
+        for name in names:
+            op, rule = module(language, name)
+            state = C.empty(2, 8, width)
+            for value in (torch.rand(2, width) * .8 + .1, torch.rand(2, width) * .8 + .1):
+                state = C.deposit(state, value, gate)[0]
+            later = state[C.BUFFER][0, C.vine(state)[0, 1]].clone()
+            split = split_entry(language, state, gate, torch.full((2,), rule))
+            if name in ('non', 'interpret', 'symbolize'):
+                unchanged(state, split, 0)
+                unchanged(state, split, 1)
+                continue
+            assert int(split[C.DEPTH][0]) == 2, name
+            values = entries(split)
+            assert torch.equal(values[1], later)
+            expected = reversed_by(op, state[C.BUFFER][:, C.root(state)[0]])
+            assert torch.allclose(values[0], expected[0]), name
     finally:
         model.End()
