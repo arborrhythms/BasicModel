@@ -551,3 +551,156 @@ def test_think_presents_a_named_root_with_its_two_evidence_lanes():
     expected = field.clone()
     expected[0, row] = torch.tensor([.6, .4])
     torch.testing.assert_close(result.current, expected)
+
+
+# ``act`` on an entry that holds a value and no percepts: a part a reverse
+# rule left (``STMChunks.split``). Alec, 2026-12-08: "Raw values are allowed
+# at intermediate notes, but not at leaf nodes, because we share the langauge
+# corpus." Such a leaf is spoken as the known word nearest its value.
+
+def acting(tmp_path, monkeypatch):
+    """A model that has read 'alpha gamma beta' with each word known, the
+    path's looks and the tree as its last round read it. The caller ends
+    the model."""
+    from SentenceLooks import Looks
+    from taught_cut import install, taught_cut
+    from test_item17_places import nominate
+    from test_item18_expect import lesson, read
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine think'), taught_cut())
+    nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
+    trees, seen = supplied(model, monkeypatch, []), []
+    end = Looks.end
+
+    def ended(self):
+        seen.append(self)
+        return end(self)
+    monkeypatch.setattr(Looks, 'end', ended)
+    with torch.no_grad():
+        read(model, 'alpha gamma beta')
+    return model, seen[-1], trees[-1]
+
+
+def vocabulary(looks):
+    """The rows of the known words, the shared language's, and each word's
+    code as the lexical retrieval reads it, ``[rows, D]``."""
+    owner = looks._walk_state.owner
+    rows = sorted({row for cid in owner.interpret.lexical_identities()
+                   if (row := owner._concept_row_of(cid)) is not None and owner.word_surface_for_row(row)})
+    ids = torch.tensor(rows)[None]
+    codes = owner.interpret.lexical_atoms(ids, owner.similarity_codebook.lookup_rows(ids, streams=True).detach())
+    return rows, codes[0]
+
+
+def said(looks, row):
+    """What a word says: its concept alone taken down the way back to the
+    basic percepts, the strongest of them."""
+    import Salience
+    from SentenceLooks import strongest
+    owner = looks._walk_state.owner
+    concepts = torch.zeros(int(owner.nVectors), 1, 1, 2)
+    concepts[row, 0, 0, 0] = 1.
+    rows = range(len(owner.basic_percepts.index))
+    with torch.no_grad():
+        ids, _ = strongest(rows, Salience.reverse(owner, concepts, rows, charted=True).reshape(len(rows), 1))
+    return tuple(ids[0].tolist())
+
+
+def valued(*values):
+    """A tree of one row whose entries hold ``values`` and no percepts."""
+    gate = torch.tensor([True])
+    tree = C.empty(1, 8, values[0].shape[-1])
+    for value in values:
+        tree = C.deposit(tree, value[None], gate)[0]
+    return tree
+
+
+def unpainted(tree):
+    return (*C.held_percepts(tree, torch.zeros_like(C.held(tree))), torch.zeros_like(tree[C.DEPTH]))
+
+
+def test_a_leaf_with_a_value_near_a_taught_word_speaks_that_word(tmp_path, monkeypatch):
+    model, looks, tree = acting(tmp_path, monkeypatch)
+    try:
+        gate = torch.tensor([True])
+        rows, codes = vocabulary(looks)
+        assert len(rows) == 3
+        for row, code in zip(rows, codes):
+            value = code + .01 * torch.rand_like(code)
+            entry = valued(value)
+            assert C.unspoken(entry, gate)[2].tolist() == [[True] + [False] * (C.unspoken(entry, gate)[2].shape[1] - 1)]
+            painted = looks._act(entry, gate, unpainted(entry))
+            assert filled(painted) == [said(looks, row)]
+            assert int(painted[3][0]) == 1
+    finally:
+        model.End()
+
+
+def test_a_leaf_between_two_words_speaks_one_known_word_and_no_blend(tmp_path, monkeypatch):
+    model, looks, tree = acting(tmp_path, monkeypatch)
+    try:
+        rows, codes = vocabulary(looks)
+        words = {said(looks, row) for row in rows}
+        assert len(words) == len(rows), 'each word says something of its own'
+        blend = .5 * (codes[0] + codes[1])
+        entry = valued(blend)
+        painted = looks._act(entry, torch.tensor([True]), unpainted(entry))
+        spoken = filled(painted)
+        assert len(spoken) == 1 and spoken[0] in words
+    finally:
+        model.End()
+
+
+def test_an_entry_with_kept_percepts_is_spoken_from_them_alone(tmp_path, monkeypatch):
+    model, looks, tree = acting(tmp_path, monkeypatch)
+    try:
+        gate = torch.tensor([True])
+        assert not bool(C.unspoken(tree, gate)[2].any())
+        with torch.no_grad():
+            expected = C.paint(unpainted(tree), looks._generate(C.act(tree, gate)))
+            painted = looks._act(tree, gate, unpainted(tree))
+        for got, want in zip(painted, expected):
+            assert torch.equal(got, want)
+    finally:
+        model.End()
+
+
+def test_a_split_entry_is_spoken_as_two_known_words_in_order(tmp_path, monkeypatch):
+    model, looks, tree = acting(tmp_path, monkeypatch)
+    try:
+        gate = torch.tensor([True])
+        rows, codes = vocabulary(looks)
+        # The second word first: the order said is the split's, not the
+        # vocabulary's.
+        rows = [rows[1], rows[0]]
+        entry = valued(torch.full_like(codes[0], .5), codes[2])
+        entry = C.split(entry, gate, codes[1:2], codes[0:1], gate)
+        painted = unpainted(entry)
+        capacity = painted[0].shape[1]
+        for _ in range(2):
+            painted = looks._act(entry, gate, painted)
+            entry = C.dequeue(entry, gate)
+        assert filled(painted) == [said(looks, row) for row in rows]
+        # The answer's length is the two columns painted, of the same
+        # columns as before.
+        assert int(painted[3][0]) == 2 and painted[0].shape[1] == capacity
+        # The entry that stood after the split entry is next.
+        assert int(entry[C.DEPTH][0]) == 1
+    finally:
+        model.End()
+
+
+def test_a_spoken_leaf_keeps_a_gradient_to_its_value(tmp_path, monkeypatch):
+    model, looks, tree = acting(tmp_path, monkeypatch)
+    try:
+        gate = torch.tensor([True])
+        # Near the word, not on it: at the word its readback score is at
+        # its greatest and has no slope.
+        code = vocabulary(looks)[1][0]
+        value = (code + .05 * torch.rand_like(code)).requires_grad_(True)
+        entry = valued(value)
+        painted = looks._act(entry, gate, unpainted(entry))
+        assert painted[1].requires_grad
+        painted[1].sum().backward()
+        assert value.grad is not None and bool(value.grad.ne(0).any())
+    finally:
+        model.End()

@@ -174,6 +174,55 @@ puts it at the end of the vine (`STMChunks.next`), so reading the root and
 taking `next` goes through the vine in order and comes round. The tree keeps no
 separate place a row reads from.
 
+**A reverse rule splits the root.** `STMChunks.split(state, gate, left, right,
+binary)` (`bin/Memory.py:470`) removes each gated row's root with what is under
+it and leaves its parts in its place: `left` becomes the root and, where
+`binary`, `right` stands after it; every later entry keeps its order after them.
+A later `act` therefore speaks the first part first. The parts are leaves that
+hold a value alone, with no percepts, no operator and no children. A row with no
+root is unchanged, as is a row without room for the parts: a binary split on a
+full vine, or too few free places once the root is gone. The parts come from
+the learned inverse, even where the tree composed the root itself. Alec,
+2026-12-08, on what a reverse rule gives on such an entry: "The learned
+inverse". He also said: "all of those operators are just sigmas/pis and their
+inverses within the tree; see the work on applying and currying in 1.3".
+
+`split_entry(language, stm, gate, choice, ...)` (`bin/SentenceLooks.py:2178`)
+is the call a round operator makes. `choice` `[B]` indexes the generate faces,
+binary first and then unary. The root's value goes through
+`Generative.selected_inverse` (`bin/Generative.py:658`), the inverse that the
+generate walk replays. For a binary face that is
+`LanguageSpace.reverse_binary_step` (`bin/Language.py:13691` at `d1d97d14a4`),
+and for a unary face `generate_unary_step` (:14276). The operator is the same
+module the compose face runs ("Non-owning views: no copied weights",
+`bin/Language.py:12114` at `d1d97d14a4`). A face whose inverse searches for its
+parts needs a bank of codes (`basis`, from `Generative.walk_bank`). Without
+one, only the faces that need no bank give parts. Example: `surface` gives a
+marker from its learned `marker_prior` and the content that remains. The parts
+keep their gradient to the root's value and to the operator's weights. Nothing
+in `bin/` calls `split_entry` yet; the reverse rules are not on the round menu.
+
+**A leaf that holds a value alone is said as a known word.** Alec, 2026-12-08:
+"Raw values are allowed at intermediate notes, but not at leaf nodes, because
+we share the langauge corpus." `STMChunks.unspoken` (`bin/Memory.py:416`) gives
+the leaves under the acted root that kept no percepts, in preorder. `act`
+(`Looks._act`, `bin/SentenceLooks.py:754`) paints the kept percepts as before
+(`Looks._generate`). It then says each such leaf (`Looks._say`, :774) as
+follows:
+- The leaf's value is read as the nearest word that has a surface, by the
+  walk's lexical retrieval (`Generative.lexical_candidates`,
+  `bin/Generative.py:347`).
+- That word's concept alone goes down the same way back to the basic percepts
+  (`Salience.reverse`), and the strongest of those percepts are painted.
+
+The word is a hard choice. Its presence carries the straight-through gradient
+of its readback score, so the leaf's value still receives a gradient from what
+was painted. A node with children is never painted itself; it is spoken by its
+leaves. In a subtree that mixes both kinds of leaf, the leaves said from a
+value are painted after the leaves that kept their percepts, not in preorder
+between them. Under a captured loop, `act` paints the kept percepts alone,
+because the lexical retrieval reads the vocabulary eagerly.
+
 When both operands are resolved (a concept symbol, a bound identity with a
 value, or a compressed node) the result keeps its value and no references;
 otherwise it keeps `ACTION` references to the operands' journal columns, which

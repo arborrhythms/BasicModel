@@ -751,6 +751,67 @@ class Looks:
         return (torch.where(filled, generated.reshape(B, C, A), -1),
                 strength.reshape(B, C, A).to(activity) * filled, where)
 
+    def _act(self, stm, acting, painted):
+        """``act`` in the rows ``acting``: the root, with what is under it, is
+        generated down to the basic percepts and painted beside what is
+        already painted (``painted``, :meth:`Memory.STMChunks.paint`). Each
+        leaf that kept its percepts is generated from them (:meth:`_generate`);
+        each leaf that holds a value alone, a part a reverse rule left, is
+        said as the known word nearest its value (:meth:`_say`), after them.
+        A node with children is spoken by its leaves and never painted
+        itself (Alec, 2026-12-08: "Raw values are allowed at intermediate
+        notes, but not at leaf nodes, because we share the langauge
+        corpus"). A captured loop speaks the kept percepts alone: the word
+        lookup reads the vocabulary eagerly. Returns what is painted."""
+        emitted = self._generate(STMChunks.act(stm, acting))
+        if not torch.compiler.is_compiling():
+            unspoken = STMChunks.unspoken(stm, acting)
+            if bool(unspoken[2].any()):
+                emitted = tuple(torch.cat((old, new.to(old)), 1)
+                                for old, new in zip(emitted, self._say(unspoken)))
+        return STMChunks.paint(painted, emitted)
+
+    def _say(self, unspoken):
+        """Leaves that hold a value alone (:meth:`Memory.STMChunks.unspoken`:
+        values ``[B, K, D]``, ``.where`` bands, present ``[B, K]``) said as
+        words of the shared language: each value is read as the known word
+        nearest it, by the generate walk's lexical retrieval
+        (:func:`Generative.lexical_candidates`: the readback score of every
+        word that has a surface, primed by relevance), and that word's
+        concept alone is taken down the way back (:func:`Salience.reverse`)
+        to the basic percepts, the strongest of them, as :meth:`_generate`
+        takes a leaf's concepts. The word is a hard choice; its presence is
+        one with the straight-through gradient of its readback score, so the
+        value is taught by what was said. Returns readings as
+        :meth:`_generate` gives them, ``[B, K, A]`` each."""
+        from Generative import lexical_candidates
+        from Salience import reverse
+        from SentenceUnderstanding import readback_scores
+        owner = self._walk_state.owner
+        values, where, present = unspoken
+        B, K, _ = values.shape
+        V = int(owner.nVectors)
+        concepts = values.new_zeros(V + 1, B, K, 2)
+        for k in range(K):
+            if not bool(present[:, k].any()):
+                continue
+            bank, _ = lexical_candidates(owner, values[:, k].detach(), limit=1)
+            row = torch.where(present[:, k] & (bank.rows[:, 0] >= 0), bank.rows[:, 0], V)
+            score = readback_scores(values[:, k], bank.codes[:, :1], torch.ones_like(bank.weights[:, :1]),
+                                    meaning_start=bank.meaning_start)[:, 0]
+            presence = 1 + score - score.detach()
+            column = concepts.new_zeros(V + 1, B, 2)
+            column = column.scatter(0, row[None, :, None].expand(1, B, 2),
+                                    torch.stack((presence, torch.zeros_like(presence)), -1)[None])
+            concepts = concepts.index_copy(2, torch.tensor([k], device=values.device), column[:, :, None])
+        rows = range(len(owner.basic_percepts.index))
+        lit = reverse(owner, concepts[:V], rows, charted=True)                       # [R, B, K]
+        said, strength = strongest(rows, lit.reshape(len(rows), B * K))
+        A = said.shape[-1]
+        filled = (present & (concepts[:V, ..., 0] != 0).any(0))[..., None]
+        return (torch.where(filled, said.reshape(B, K, A), -1),
+                strength.reshape(B, K, A).to(values) * filled, where * filled)
+
     def _way_back(self, readings):
         """What an entry holds, taken down to the basic percepts: the rows
         of every basic percept and the presence the model's way back gives
@@ -1095,8 +1156,7 @@ class Looks:
                         # from there").
                         acting = (tree == names.index('act')) & rooted
                         if capturing or bool(acting.any()):
-                            emitted = self._generate(STMChunks.act(stm, acting))
-                            buffer = buffer._replace(painted=STMChunks.paint(buffer.painted, emitted))
+                            buffer = buffer._replace(painted=self._act(stm, acting, buffer.painted))
                     if not capturing or 'imagine' in enabled_tree:
                         imagining = (tree == names.index('imagine')) & (STMChunks.root(stm) >= 0)
                         if capturing or bool(imagining.any()):
@@ -2113,6 +2173,33 @@ def returned(bank, values):
     ``[B, A]``, which keeps its gradient to the request that made the map.
     What rows and where rows come back in one list."""
     return strongest(bank.rows, values)
+
+
+def split_entry(language, stm, gate, choice, *, basis=None, basis_valid=None, priming=None, limit=16,
+                case_bank=None, whole_bank=None):
+    """A reverse rule on the STM tree: in each row of ``gate`` ``[B]`` with a
+    root, the oldest entry's value is taken apart by the learned inverse of
+    the rule ``choice`` ``[B]`` (an index of the generate faces,
+    ``language._generate_binary_ops`` then ``_generate_unary_ops``), and the
+    entry is replaced by its parts, first part oldest (:meth:`Memory.STMChunks.split`);
+    a unary rule leaves one part. The inverse is the one the generate walk
+    replays (:func:`Generative.selected_inverse`): the reverse face of the
+    operator the compose face runs, no separate network (Alec, 2026-12-08:
+    "all of those operators are just sigmas/pis and their inverses within
+    the tree"), and it is run on the entry's value even where the tree
+    composed the entry ("The learned inverse"). ``basis``/``basis_valid``
+    (``[B, K, D]``, ``[B, K]``) is the bank of codes an inverse that searches
+    for its parts reads (:func:`Generative.walk_bank`); without one only the
+    inverses that need no bank give parts. The parts keep their gradient to
+    the entry's value and the inverse's weights. Returns the tree."""
+    from Generative import selected_inverse
+    root = STMChunks.root(stm)
+    live = gate.reshape(-1).bool() & (root >= 0)
+    parent = STMChunks.parse_read(stm[STMChunks.BUFFER], root)
+    left, right = selected_inverse(language, parent, choice, live, basis=basis, basis_valid=basis_valid,
+                                   priming=priming, limit=limit, case_bank=case_bank, whole_bank=whole_bank,
+                                   require_symbols=basis is not None)
+    return STMChunks.split(stm, live, left, right, choice < len(language._generate_binary_ops))
 
 
 def strongest(row_ids, values):

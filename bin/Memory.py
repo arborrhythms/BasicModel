@@ -413,6 +413,29 @@ class STMChunks:
         return STMChunks.held_percepts(state, STMChunks.under(state, at))
 
     @staticmethod
+    def unspoken(state, gate):
+        """The leaves under each gated row's root that hold a value and no
+        percepts (a part a reverse rule left, :meth:`split`), in the order a
+        preorder walk meets them (:meth:`prefix`): their values ``[B, K,
+        D]``, their ``.where`` bands ``[B, K, wires]`` and which are present
+        ``[B, K]``, ``K`` at most two for each entry of the vine. A node with
+        children is never one: it is spoken by its leaves."""
+        root = STMChunks.root(state)
+        C = state[STMChunks.STACK].shape[1]
+        slots = torch.arange(C, device=root.device)[None]
+        at = (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None])
+        leaf = (STMChunks.under(state, at) & (state[STMChunks.CHILDREN][..., 0] < 0)
+                & ~(state[STMChunks.PERCEPTS] >= 0).any(-1))
+        order = STMChunks.prefix(state)
+        chosen = (order >= 0) & leaf.gather(1, order.clamp_min(0))
+        K = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        places = torch.where(chosen, slots, C).sort(-1).values[:, :K]
+        present = places < C
+        nodes = order.gather(1, places.clamp_max(C - 1)).clamp_min(0)
+        return (STMChunks.gather(state[STMChunks.BUFFER], nodes) * present[..., None],
+                STMChunks.gather(state[STMChunks.WHERE], nodes) * present[..., None], present)
+
+    @staticmethod
     def paint(painted, readings):
         """The readings ``readings`` (:meth:`act`) put beside those already
         painted: ``painted`` is ``(percepts, activity, where, count)``, the
@@ -442,6 +465,51 @@ class STMChunks:
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
         return STMChunks.clear(state, (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None]))
+
+    @staticmethod
+    def split(state, gate, left, right, binary):
+        """A reverse rule's place in the tree: each gated row's root, the
+        oldest entry, is removed with what is under it, and its parts stand
+        in its place, ``left`` ``[B, D]`` the root and, where ``binary``
+        ``[B]``, ``right`` after it; every later entry keeps its order after
+        them. The parts are leaves that hold a value alone: no percepts, no
+        operator, no children (Alec, 2026-12-08: a reverse rule on an entry
+        the tree composed gives "The learned inverse", not the children it
+        kept). A row with no root, or with no room for the parts (a binary
+        split on a full vine, or too few places free once the root is gone),
+        is unchanged. The values keep their gradient."""
+        root = STMChunks.root(state)
+        binary = binary.reshape(-1).bool()
+        slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
+        at = (root >= 0)[:, None] & (slots == root[:, None])
+        parts = 1 + binary.long()
+        free = (~STMChunks.held(state) | STMChunks.under(state, at)).sum(-1)
+        live = (gate.reshape(-1).bool() & (root >= 0) & (free >= parts)
+                & (~binary | (state[STMChunks.DEPTH] < STMChunks.entries(state))))
+        state = STMChunks.clear(state, at & live[:, None])
+        made = []
+        # Each part is allocated at the end of the vine, so that the second
+        # allocation cannot take the first's place; then the parts move to
+        # the head.
+        for take, value in ((live, left), (live & binary, right)):
+            depth = state[STMChunks.DEPTH]
+            state, node = STMChunks.allocate_chunk(state, take)
+            result = list(state)
+            result[STMChunks.STACK] = STMChunks.write(state[STMChunks.STACK], node, depth, take)
+            result[STMChunks.BUFFER] = STMChunks.write(state[STMChunks.BUFFER], node,
+                                                       value.to(state[STMChunks.BUFFER]), take)
+            result[STMChunks.DEPTH] = depth + take.long()
+            state = tuple(result)
+            made.append(node)
+        first, second = made
+        stack = state[STMChunks.STACK]
+        is_first, is_second = slots == first[:, None], slots == second[:, None]
+        moved = torch.where(live[:, None] & (stack >= 0) & ~is_first & ~is_second, stack + parts[:, None], stack)
+        moved = torch.where(is_first, 0, torch.where(is_second, 1, moved))
+        result = list(state)
+        result[STMChunks.STACK] = moved
+        state = tuple(result)
+        return STMChunks.read(state, torch.stack((first, second), -1), torch.stack((live, live & binary), -1))
 
     @staticmethod
     def swap_node(state, query):
