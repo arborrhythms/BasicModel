@@ -50,9 +50,38 @@ first). His words are the specification; the lines marked "Claude's reading" are
   that holds only a value as its nearest known word. Nothing in `bin/` calls `split_entry`
   yet (`test_item14_split_entry.py`).
 
-### 0.3 In flight when this was written
+### 0.3 What the last day's work found
 
-IN_FLIGHT
+- **The split works for six of the eighteen generate rules.** `split_entry`
+  (`bin/SentenceLooks.py`) calls only `.reverse()` of the module that composes, as Alec asked
+  ("We might be able to do inversion by relying only on reverse() within the network"; "we
+  need to call .reverse() on the graph"). It gives parts for `surface` (the only learned
+  reverse with weights of its own), `implies` (two equal halves that compose back, not the
+  operands), `ask`, `not`, `lift`, `lower_unary`. It leaves the row unchanged for `part`,
+  `whole`, `intersection`, `union`, `add`, `subtract`, `multiply`, `divide`, `compound`,
+  `non`, `symbolize`, `interpret`. The reason is in `doc/STM.md` (table and math): those
+  operators are fixed element-wise maps with no weights, not sigma/pi modules, and their
+  result does not hold both operands (`part(A, B)` is `B`, `whole(A, B)` is `A`). Alec's
+  "all of those operators are just sigmas/pis and their inverses within the tree" is
+  therefore not true of the code. **Open for Alec:** whether the mereological, lattice and
+  arithmetic operators are to be rebuilt as learned sigma/pi modules whose result keeps
+  enough to recover both operands. Until that is ruled, item 1 of §0.4 can put only the six
+  on the menu usefully.
+- `symbolize` would split with one line, `reverse = generate` on `SymbolReference`
+  (`bin/Language.py`); `interpret`'s reverse needs the word bank.
+- `Extension.apply` (`bin/Extension.py`) is not on the composing path of the rounds; it works
+  on concept sets for thought and recall, and its inverse `Extension.generate` needs the
+  operands as well as the result.
+- `act`'s word lookup for a value-only leaf (`Looks._say`) imports
+  `Generative.lexical_candidates`; it needs a new home before the walk is removed (§0.4
+  item 3).
+- Every grammar now goes through one compiler (`compile_grammar`), whether in a grammar file,
+  inside a model XML or built as a dict; the old spellings are refused everywhere and
+  `data/model.xsd` includes `data/grammar.xsd`. Left: the deprecated `<useGrammar>` fallback
+  in `_ensure_configured`; grammars inside model XMLs are not given the identity rule,
+  compact order sets or layer-class space roles that file loading adds.
+- `act` paints an entry's words in tree order, value-only leaves between percept leaves
+  (this closes the line item 1.4 added to item 1.3 on 2026-12-08).
 
 ### 0.4 What is left, in order
 

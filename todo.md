@@ -176,6 +176,12 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     - Grammars written inside model XML (`data/model.xml`, `data/XOR_grammar.xml`, `MM_*.xml`)
       still write `.forward`; the old form is still accepted for them. To convert, then
       delete that branch of `configure()`.
+  - *What `.reverse()` alone can split (2026-12-08).* Built as Alec asked; it works for
+    `surface`, `implies`, `ask`, `not`, `lift`, `lower_unary` and for no other generate rule.
+    `part(A, B)` returns `B`, `whole(A, B)` returns `A`, and `intersection`, `union` and the
+    arithmetic operators map two codes to one, so no reverse of those modules can give back
+    two operands; they have no weights. Table and math in `doc/STM.md`. For Alec: are these
+    operators to be rebuilt as learned sigma/pi modules whose result keeps both operands?
   - *Naming.* Alec: "please stop saying "look", use "attend". attend() reads sensory cortex
     from input, imagine() writes sensory cortex from concepts." Code and docs still carry
     `Looks`, `LookBuffer`, `SentenceLooks.py`, `LOOK_OPERATORS`, `test_open_look.py`; a rename
@@ -907,25 +913,15 @@ Standing rules:
      Nothing below is on `main` until its tests pass there.
      - *On `main`:* `act` and `think` use and remove the oldest STM entry and `dequeue` drops
        it (`f105a61690`); a silent answer costs the maximum on an integer byte surface.
-     - *Being built now, uncommitted in the item 1.4 checkout, two writers on separate files:*
-       1. Grammar files: rules written without `.forward`/`.thought`/`.reverse` (the section
-          says which face runs) and with `I1, I2, ...`/`O1, O2, ...` formals the compiler
-          renames per operator; `<compose>`, `<thought>`, `<generate>` as sibling lists under
-          one parent in every file; `parts` and `boundary` moved to `<thought>`; `stop` and
-          `uniform` removed if nothing in a default model computes with them; a new
-          `data/grammar.xsd` enforced on load. Files: `data/*.grammar`,
-          `test/fixtures/*.grammar`, the grammar parser in `bin/Language.py`.
-       2. STM: a split of the oldest entry into its two parts by the learned inverse (the
-          sigma/pi inverses of item 1.3's apply and curry work), parts left in its place,
-          first part oldest; `act` able to speak an entry that has a value and no kept
-          percepts, a leaf as its nearest known word. Files: `STMChunks` in `bin/Memory.py`
-          (nothing else in that file), `bin/SentenceLooks.py`.
-     - *Next, in order:* reverse rules on the round menu, every rule offered at every round;
-       the separate answer walk, its terminal `act`, `act.thought`'s emission path and
-       `answer_pyramid_cost` removed; the phase gates removed (`answers_once`,
-       `motor_output_enabled`, the dead `outputInLoop`); the STM tree kept until `done`, the
-       end of the turn; thought rules on STM entries, which waits for the memories and MTM
-       refactor; the rename of "look" to "attend" in code and docs as its own commit.
+     - *Handed off, 2026-12-08* (Alec: "Whats most important to me is to hand off remaining
+       work from 1.4 to another agent/thread, who can also do 1.3, and you can do code
+       reviews for both."). What is built, what was found and what is left, in order, are in
+       §0 of [the hand-off](doc/plans/handoff/2026-12-04-item1-4-handoff.md). Built since the
+       line above: the grammar notation with `data/grammar.xsd`, in files and inside model
+       XML; `STMChunks.split` and `split_entry` by the composing module's own `.reverse()`;
+       `act` speaking a value-only leaf as its nearest known word, in tree order. Found: the
+       split gives parts for six of the eighteen generate rules; `part`, `whole`, the lattice
+       and the arithmetic operators are fixed maps whose result does not hold both operands.
      - *For other items:* `think` removes its entry (item 1.3);
        `data/lessons/age-chart.json:13` opens `dequeue` without `act`, now a pure drop;
        `LOOP_CONTEXT_DIM` is 6, so older checkpoints of the loop-context projection do not
@@ -1306,7 +1302,8 @@ Standing rules:
    (`0584c3e56c`, 2026-11-29) is already contained in `item1-4-single-stage`; nothing of item
    1.3 was built or changed in the item 1.4 work of 2026-12-05 and 2026-12-06. Item 1.3 tests
    its own integration.
-   **From item 1.4, 2026-12-08** (Alec: "Please add to 1.3"). When `act` speaks an entry
+   **From item 1.4, 2026-12-08, done on `main` the same day** (painted in preorder,
+   `test_item14_tree_operators.py`; Alec: "Please add to 1.3"). When `act` speaks an entry
    whose subtree holds both leaves with kept percepts and leaves that hold only a value, the
    value-only leaves are painted after the percept leaves, not in surface order
    (`Looks._act`, `bin/SentenceLooks.py`). To fix before reverse rules go on the menu: paint
