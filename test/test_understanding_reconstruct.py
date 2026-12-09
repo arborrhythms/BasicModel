@@ -120,3 +120,22 @@ def test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding(model):
         rev, cost = model.reverseReconstruct(u, target=u.execution[0])
     if "reconstruction_reverse" in recorded and cost is not None:
         assert torch.allclose(recorded["reconstruction_reverse"], cost)
+
+
+def test_reconstruct_core_mixed_bf16_ideas_and_fp32_cost():
+    from SentenceField import _reconstruct_core
+    recon_percepts = torch.ones((2, 4, 8), dtype=torch.bfloat16)
+    field_where = torch.tensor([[[0, 2], [2, 4]], [[0, 1], [1, 3]]], dtype=torch.long)
+    cost = torch.tensor([0.75, 0.5], dtype=torch.float32)
+    raw = torch.tensor([[65, 66, 67, 68], [69, 70, 71, 0]], dtype=torch.long)
+    decoded = raw.clone()
+    word_values = torch.zeros((2, 2, 8), dtype=torch.bfloat16)
+    word_valid = torch.ones((2, 2), dtype=torch.bool)
+    sid_tensor = torch.tensor(1, dtype=torch.long)
+    ideas, _, out_cost, _, sentence_costs, *_ = _reconstruct_core(
+        recon_percepts, field_where, cost, raw, decoded,
+        word_values, word_valid, None, None, sid_tensor, 3)
+    assert ideas.dtype == torch.bfloat16
+    assert out_cost.dtype == torch.float32
+    assert sentence_costs.dtype == torch.float32
+    torch.testing.assert_close(sentence_costs[:, 1], cost)

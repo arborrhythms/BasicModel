@@ -807,7 +807,7 @@ def _reconstruct_core(recon_percepts, field_where, cost, raw, decoded,
             valid = valid & ~omitted[:, :W]
         residual = (squared * valid[..., None]).sum((1, 2)) / (valid.sum(-1) * prior.shape[-1]).clamp_min(1)
     truncated = missing > 0
-    sentence_costs = ideas.new_zeros(B, depths_width).scatter(
+    sentence_costs = cost.new_zeros(B, depths_width).scatter(
         1, sid_tensor.reshape(1, 1).expand(B, 1), cost[:, None])
     return ideas, ideas.new_zeros(B), cost, truncated, sentence_costs, byte_error, missing, residual, residual_debug
 
