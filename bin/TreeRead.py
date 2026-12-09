@@ -205,7 +205,7 @@ def _pooled(seat_match, flag_weight, rows, queries):
     logits = logits.masked_fill(~valid[:, None, :], -torch.inf)
     some = valid.any(-1)[:, None, None]
     attention = torch.where(some, logits, 0.).softmax(-1) * valid[:, None, :] * some
-    return torch.einsum('brn,bnp->brp', attention, torch.cat((kinds, flags), -1))
+    return torch.einsum('brn,bnp->brp', attention.to(kinds), torch.cat((kinds, flags), -1))
 
 
 def read(seat_match, flag_weight, projection, rows, queries):

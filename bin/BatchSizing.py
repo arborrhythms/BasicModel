@@ -36,7 +36,7 @@ def resolve_amp_mode(cfg: dict | None = None, *, amp_mode: str | None = None) ->
         return _canonical_amp_mode(env_raw)
     try:
         import util
-        util_mode = _canonical_amp_mode(getattr(util, "MODEL_AMP", "off"))
+        util_mode = _canonical_amp_mode(getattr(util, "MODEL_AMP", "bf16"))
         if util_mode != "off":
             return util_mode
     except ImportError:
@@ -47,7 +47,7 @@ def resolve_amp_mode(cfg: dict | None = None, *, amp_mode: str | None = None) ->
             xml_amp = arch.get("amp")
             if xml_amp is not None and str(xml_amp).strip():
                 return _canonical_amp_mode(str(xml_amp))
-    return "off"
+    return "bf16"
 
 
 def validate_batch_memory_share(share: float) -> float:

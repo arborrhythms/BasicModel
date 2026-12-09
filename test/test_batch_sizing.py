@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_resolve_amp_mode_precedence(monkeypatch):
     monkeypatch.delenv("MODEL_AMP", raising=False)
+    assert resolve_amp_mode({}) == "bf16"
     monkeypatch.setattr(util, "MODEL_AMP", "off")
 
     cfg_off = {"architecture": {"amp": "off"}}

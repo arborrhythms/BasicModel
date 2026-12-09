@@ -1670,9 +1670,9 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
 # ---------------------------------------------------------------------------
 #
 # MODEL_AMP gates torch.autocast around forward/backward regions.  Default is
-# off (bit-identical to pre-change behavior).  Valid values:
+# bf16.  Valid values:
+#   bf16 (or unset / empty)      -> torch.autocast(dtype=bfloat16), no scaler
 #   off / none / false / 0 / no  -> fp32 (no autocast)
-#   bf16                         -> torch.autocast(dtype=bfloat16), no scaler
 #   fp16                         -> torch.autocast(dtype=float16); on CUDA
 #                                   a singleton GradScaler is returned
 # fp16 on CPU is unsupported by torch and falls back to fp32 with a
@@ -1682,7 +1682,8 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
 # env var is unset (see ModelFactory.run for the hydration).
 
 _AMP_MODES = ("off", "fp16", "bf16")
-_AMP_OFF   = frozenset({"", "none", "off", "false", "0", "no"})
+_AMP_OFF   = frozenset({"none", "off", "false", "0", "no"})
+_AMP_DEFAULT = "bf16"
 _AMP_WARNED = False
 _AMP_FIRST_LOGGED = False
 
@@ -1690,11 +1691,13 @@ _AMP_FIRST_LOGGED = False
 def _read_model_amp():
     """Parse ``MODEL_AMP`` env var into a canonical ``'off'``/``'fp16'``/``'bf16'``.
 
-    Treats empty / common falsy spellings as ``'off'``. Raises
-    ``ValueError`` on an unrecognized value so misconfigs surface
-    loudly rather than silently disabling autocast.
+    Defaults to ``'bf16'`` when unset or empty; treats common falsy
+    spellings as ``'off'``. Raises ``ValueError`` on an unrecognized value
+    so misconfigs surface loudly rather than silently disabling autocast.
     """
     raw = os.environ.get("MODEL_AMP", "").strip().lower()
+    if not raw:
+        return _AMP_DEFAULT
     if raw in _AMP_OFF:
         return "off"
     if raw in _AMP_MODES:
@@ -1769,7 +1772,7 @@ def amp_context():
     mode = MODEL_AMP
     if mode == "off":
         if not _AMP_FIRST_LOGGED:
-            print("[AMP] off (fp32, MODEL_AMP unset or =off)")
+            print("[AMP] off (fp32, MODEL_AMP=off)")
             _AMP_FIRST_LOGGED = True
         return nullcontext(), None
     dev = TheDevice.type  # "cpu" | "cuda" | "mps" (ROCm exposes "cuda")

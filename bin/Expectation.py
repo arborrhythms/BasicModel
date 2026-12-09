@@ -306,7 +306,7 @@ class ActivationPredictor(nn.Module):
         field = torch.einsum('bonl,bnd->bold', mix, keys)
         field = torch.cat((field[..., :span.start], field[..., span] + torch.einsum(
             'bonl,bnk->bolk', mix, key_age - stamp), field[..., span.stop:]), -1)
-        mass = torch.einsum('bnl,on->bol', activation, same_f)
+        mass = torch.einsum('bnl,on->bol', activation.to(same_f), same_f)
         field = field / mass.clamp_min(1.)[..., None]
         now = self._empty_now.to(context).expand(keys.shape[0], -1) if now is None else now.detach().to(context)
         if now.ndim == 2:
@@ -318,8 +318,8 @@ class ActivationPredictor(nn.Module):
         if keys.shape[1] <= 1024:
             if keys.shape[1] == 0:
                 return keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
-            every = (torch.einsum('bnd,bcld->bncl', keys, query)
-                + torch.einsum('bnk,bclk->bncl', key_age - stamp, query[..., span]))
+            every = (torch.einsum('bnd,bcld->bncl', keys.to(query), query)
+                + torch.einsum('bnk,bclk->bncl', (key_age - stamp).to(query), query[..., span]))
             every = every / norm[:, :, None, None]
             similarity = every[:, torch.arange(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
@@ -331,9 +331,9 @@ class ActivationPredictor(nn.Module):
             # Each key against every order's query, then its own order's:
             # the backward keeps the bank as it is held, not a copy for each
             # key's query or each arrival; the ages are read on their own.
-            every = (torch.einsum('bnd,bcld->bncl', key, query)
-                + torch.einsum('bnk,bclk->bncl', key_age[:, start:start + 1024]
-                               - stamp[:, start:start + 1024], query[..., span]))
+            every = (torch.einsum('bnd,bcld->bncl', key.to(query), query)
+                + torch.einsum('bnk,bclk->bncl', (key_age[:, start:start + 1024]
+                               - stamp[:, start:start + 1024]).to(query), query[..., span]))
             every = every / norm[:, start:start + 1024, None, None]
             similarity = every[:, torch.arange(len(orders), device=orders.device), orders.clamp(0, count-1)]
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]

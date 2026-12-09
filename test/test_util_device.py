@@ -276,6 +276,21 @@ class TestCudaSanityChecks(unittest.TestCase):
             util.torch._dynamo.config.recompile_limit = prior_limit
             util.init_compile_backend(prior_backend)
 
+    def test_read_model_amp_defaults_to_bf16(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(util._read_model_amp(), "bf16")
+        with mock.patch.dict(os.environ, {"MODEL_AMP": ""}, clear=False):
+            self.assertEqual(util._read_model_amp(), "bf16")
+        for raw in ("off", "0", "false", "none", "no"):
+            with mock.patch.dict(os.environ, {"MODEL_AMP": raw}, clear=False):
+                self.assertEqual(util._read_model_amp(), "off")
+        for raw in ("bf16", "fp16"):
+            with mock.patch.dict(os.environ, {"MODEL_AMP": raw}, clear=False):
+                self.assertEqual(util._read_model_amp(), raw)
+        with mock.patch.dict(os.environ, {"MODEL_AMP": "fp8"}, clear=False):
+            with self.assertRaises(ValueError):
+                util._read_model_amp()
+
 
 if __name__ == "__main__":
     unittest.main()

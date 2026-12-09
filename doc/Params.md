@@ -117,7 +117,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `embeddingPath` | string | (empty) | gensim `KeyedVectors` path. Empty disables embedding load. |
 | `weightsPath` | string | (empty) | Model weights checkpoint path. Empty falls back to `output/<name>.ckpt`. |
 | `maxResponseLength` | int | `4096` | Inference token budget (characters / bytes / tokens). Caps output alongside `InputSpace.nOutput`. |
-| `amp` | string | `"off"` | AMP autocast mode: `off`, `fp16`, `bf16`. |
+| `amp` | string | `"bf16"` | AMP autocast mode: `bf16`, `off`, `fp16`. |
 | `truthBiasScale` | decimal | `0.1` | Strength of luminosity-based bias on concept input during forward. |
 | `LuminosityWeight` | decimal | `0.1` | Multiplicative loss penalty for incoherent truths. |
 | `UniversalityWeight` | decimal | `0.1` | Multiplicative loss penalty for unkind propositions. |

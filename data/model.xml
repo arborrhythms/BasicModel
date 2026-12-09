@@ -210,7 +210,7 @@
     <maxResponseLength>4096</maxResponseLength>
 
     <!-- AMP autocast mode: off | fp16 | bf16. -->
-    <amp>off</amp>
+    <amp>bf16</amp>
 
     <!-- TruthLayer integration (see Reasoning.md, Ethics.md).
          truthBiasScale: luminosity bias on concept input during forward.

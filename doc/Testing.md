@@ -1184,6 +1184,13 @@ these tests, run on its own source.
     - **MPS Inductor `B=8` `fp32` (`MODEL_COMPILE=inductor`, `data/BasicModel.xml`, `math_chain`, `seed=42`, `ArborStudio.local`):**
       - **Bricks 1–2 (`--mode all`):** `total_breaks=0`, `conflicts=0`, `0` OOM, steady **`1.880 sent/s`**, Brick 1 `1.996s` (`4.008 sent/s`, `0` graphs, `mps_alloc=5.55 GiB`, `mps_driver=14.03 GiB`), Brick 2 `6.514s` (`1.228 sent/s`, `0` graphs, `mps_alloc=5.54 GiB`, `mps_driver=14.56 GiB`).
       - **Active-look Brick 6 (`--warmup-bricks 6 --measure-bricks 0 --mode cprofile`):** Brick 6 **`6.446s` (`1.241 sent/s`, `0` graphs, `compile=0.00s`, `0` OOM, `conflicts=0`)**.
+- **Default BF16 AMP & MPS `max-autotune` Verification (2026-12-09):**
+  - **Default `bf16` & While-Loop Casts (`bin/util.py`, `data/model.xml`, `bin/BatchSizing.py`, `doc/Params.md`, `bin/Expectation.py`, `bin/TreeRead.py`, `test/test_util_device.py`, `test/test_batch_sizing.py`):** Switched default `MODEL_AMP` / `<amp>` / `BatchSizing.resolve_amp_mode` fallback to `bf16`; integrated `origin/main` `bbf948ea69` (`auto_compile_mode()` -> `'max-autotune'` on MPS from `torch >= 2.14`; `ArborStudio.local` `torch 2.15.0`); aligned mixed-dtype `torch.einsum` operands in `bin/Expectation.py` and `bin/TreeRead.py` for FakeTensor `torch.while_loop` lowering under `bf16` autocast.
+  - **Verification:**
+    - `test/test_item135_sentence_loop.py` (`env -u MODEL_AMP`): **`7 passed in 182.47s`** locally, **`7 passed in 156.81s`** on `ArborStudio.local` (`env -u MODEL_AMP -u MODEL_COMPILE_MODE`).
+    - **MPS Inductor `B=8` default `bf16` + `max-autotune` (`MODEL_COMPILE=inductor`, `BASICMODEL_DEVICE=mps`, `env -u MODEL_AMP -u MODEL_COMPILE_MODE`, `data/BasicModel.xml`, `math_chain`, `seed=42`, `ArborStudio.local`):**
+      - **Bricks 1–2 (`--mode all`):** `total_breaks=0`, `conflicts=0`, `0` OOM, `[AMP] bf16 active on mps`, steady **`1.688 sent/s`** (`9.479s` across `16` sentences), Brick 1 `2.012s` (`3.976 sent/s`, `0` graphs, `mps_alloc=5.50 GiB`, `mps_driver=11.92 GiB`), Brick 2 `7.467s` (`1.071 sent/s`, `0` graphs, `mps_alloc=5.49 GiB`, `mps_driver=14.85 GiB`), `host_reads=714` (`89.25/sent`).
+      - **Active-look Brick 6 (`--warmup-bricks 6 --measure-bricks 0 --mode cprofile`):** Brick 6 **`8.048s` (`0.994 sent/s`, `0` graphs, `compile=0.00s`, `mps_alloc=5.49 GiB`, `mps_driver=15.00 GiB`, `0` OOM, `conflicts=0`)** (warmup Brick 1 `1.779s` / `4.498 sent/s`).
 
 ## Future work: bounded fixture reuse
 
