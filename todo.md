@@ -1627,6 +1627,149 @@ Standing rules:
      forgetting are now item 1.35's (Alec, 2026-12-07), and this item keeps the sequences, run
      through that pass. The replay and rollout contract, with tests and the admission
      dependency, is in the sequence-learning plan.
+   **Memory integration and caller refactoring (part of 1.3).**
+   Start on the integrated revision. Run the deferred memory cases in [Open issues](#open-issues)
+   there first. A case that already passes needs only its result recorded. Proposed work:
+   1. **Read STM through its owner.** Trace sentence input, thought focus and the prior-tick
+      reader through the landed STM interface. Remove caller-side capacity arithmetic and
+      independent push or traversal code wherever STM already supplies the operation.
+      Check a full queue containing a subtree: its number of entries, occupied tree slots
+      and conceptual-space locations can differ. Verify arrival order, child order and
+      prior-tick reads through the normal sentence path (`test_stm_push_compile.py`,
+      `test_prior_stm_symbol_peer.py`, `test_thought_infer.py`).
+   2. **Give the chooser and grammar one route to each STM action.** Use the same selected
+      entry for cognitive `think` and motor `act`; `dequeue` drops it silently and only
+      `enqueue` admits an attended unit. Confirm which end supplies the entry and whether
+      `think` and `act` consume it. With two distinguishable entries, check the destination,
+      emitted percepts and remaining queue after each action. Exercise grammar and loop
+      dispatch to catch a second meaning of `act`. Reconcile the standing buffer rule above
+      and the [ModelLoop operator table and System1 descriptions](doc/ModelLoop.md#system1-operations)
+      with the verified behavior. Item 1.3 retains operator implementation and its per-operator tests.
+   3. **Resolve references through the store that owns them.** Trace event lookup, episodic
+      query, binding and spelling lookup across staging, retention and forgetting. Replace
+      stale row-number assumptions and duplicate indexes where the landed stores provide
+      those lookups. Use a staged and a durable record at the same local row to expose
+      aliasing. Check that retained sentences remain reachable, forgotten definitions lose
+      their stale spelling candidates, and the red balloon keeps one MTM identity across
+      its earlier description and later popped state (`test_event_storage.py`,
+      `test_part_store.py`, `test_word_store.py`, `test_reference_description.py`).
+   4. **Make memory lifetime explicit at the callers.** Check sentence close, document
+      reset, model copy and restore. Replace stale caches or references where they bypass
+      the landed owner. Verify that close leaves the intended focus, a copied model can
+      advance its STM and clock independently, and restored staged events resolve to their
+      participants (`test_stage_caches_retired.py`, `test_compiled_word_chunk.py::test_no_grad_fallback`,
+      `test_event_storage.py`).
+   - **Exit.** Record the integrated revision and the result of each deferred memory
+     spot-check under Open issues. Close repaired rows with their targeted regressions;
+     identify the owning item for any remaining defect. Item 1.35 retains consolidation
+     and replay policy. Item 1.2 takes the resulting interfaces into its attention-MLP,
+     graph-capture, memory-footprint and throughput work.
+- **1.25. Conceptual recursion in time and parallel readings at one time.**
+  Build on the memory interfaces landed by 1.3. This changes the focussed-loop design in
+  [ModelLoop](doc/ModelLoop.md#multiple-focussed-attention-rounds).
+  1. **Locate concept unit delay at conceptual recursion.** At order 0 every reading has
+     one `.when`. Alternative readings and repeated operations on that observation keep
+     its time. Order 1 can relate order-0 point-intensions from different times and thus
+     represent a transition. In this model of animal cognition, a present state can
+     guide action at order 0; a verb relating two times requires order 1. Audit delayed
+     inputs through symbols and percepts as well as direct concept edges. Hold the present
+     observation and request fixed, vary the preceding observation, and verify identical
+     order-0 readings. Show that order 1 distinguishes the two histories and that disabling
+     its recursive delay removes the distinction.
+  2. **Give percepts and symbols a wordline coordinate, `.state`.** Its numeric value
+     indexes a reading of a perceptual field. The same field admits many ways of
+     identifying nouns and verbs and assigning participants to roles. Exchanging subject
+     and object gives a further reading to consider. Several wordlines can describe the same event in the same universe
+     at the same `.when`, and all can be accurate. Each carries its point-intension and
+     for/against evidence. A sentence is a parse tree on a cloud of point-intensions.
+     The cloud's wordline coordinate can be interpreted as a fifth dimension. Mux
+     `.state` into concepts in the same pass as the other percepts. For a cloud of
+     N sentence readings, use N distinct values in [0, 1], one per wordline.
+     Widen STM along the same axis so divergent parses keep
+     their own roots, links, pending operands and focus. Start an exploit and its exploratory
+     alternatives from the same observation. A departure can change any subsequent branch
+     activity. Preserve each reading until the evidence or a requested action distinguishes them.
+  3. **Try one shared graph with batched state.** Share weights, graph topology and observed
+     input across ordinates; carry mutable fields, STM updates and prospective effects per
+     ordinate. Explore and exploit rounds occupy separate state wordlines and can run
+     in parallel. Top-down traversal has a further dependency: `apply()` activates the
+     graph, so one tree can change what another reads. When applications reach the
+     same what/where/when/state address, add their For contributions together and
+     their Against contributions together before the concept's usual readout. Test
+     that applying the contributions in either order gives the same two sums, including
+     when one reading supports the concept and another opposes it. Preserve each
+     tree's role bindings. Test open attention separately:
+     present two descriptions of the same event together on distinct wordlines and check
+     whether both readings survive the single open pass. Repeat with a deliberately
+     shared address to check the summed evidence. Compare with serial execution using the same
+     choices, checking fields, tree links, scores, gradients and committed effects. Measure
+     peak memory and time at equal work before choosing the width. Coordinate the compiled
+     implementation with item 1.2's paths-by-streams loop.
+  4. **Experiment with modality and selection.** Let a modal context select eligible
+     ordinates; a context can have several candidate parses. Apply negation and the existing
+     two-lane `measure` within each reading. As a separate experiment, allow an explicit
+     scoped measurement to select a reading when a single result is needed. Compare each
+     exploratory departure with its exploit on the same observed target using the existing
+     [sentence cost and credit](bin/SentenceCredit.py). Use relative cost to train the
+     choice that diverged. Select a wordline for a particular utterance or action.
+     Equally supported descriptions remain available; recording one event from several
+     wordlines must preserve their common source and count its evidence once.
+  5. **Invert forward intensions in the cognition graph to generate reverse readings.**
+     The probe below demonstrates an operand and a verb recovered in two passes.
+     For “Alec exercises,”
+     the composed intension is the VP applied to the NP. The proposed traversal is
+     `process(apply(alec) process(apply(exercise)))`, with reverse sketch
+     `unprocess(unapply(X1) unprocess(unapply(X2)))`. Treat X1 and X2 as unknown roles.
+     Starting from the composed point alone, run the learned Σ and Π inverses through
+     `reverse()` in reverse traversal order. Test whether the first pass proposes an
+     operand and leaves activity specific to the processing that mapped it. Feed that
+     activity into the next reverse step at the recursion boundary to propose a verb.
+     Replay each proposed NP/VP pair forward and compare the resulting intension and
+     observed evidence on its wordline. Compare intact, cleared and exchanged traces
+     with the original words and STM parse withheld. Include cases with more than one
+     accurate description and report both event recovery and original wording recovery.
+     Aim to reproduce the wording heard. Credit assignment for a faithful paraphrase
+     remains open. Proposed comparison: given “Alec helps Bea,” generate the original,
+     “Bea is helped by Alec,” and “Bea helps Alec.” Check meaning against the observed
+     event and its role bindings; score surface reconstruction against the words heard.
+     The active and passive sentences should receive equal semantic credit, and exact
+     reproduction should lead on wording. Test whether a retained surface trace improves
+     wording recovery with meaning held fixed before choosing how to weight the losses.
+     - [CPU experiment](test/reverse_selector_probe.py), `928622a9d`, run from the
+       BasicModel root with `BASICMODEL_DEVICE=cpu PYTHONPATH=bin:test:.. python test/reverse_selector_probe.py`.
+       On a hand-wired two-noun, two-verb graph, the first reverse read recovered all four
+       participants. Capturing the inverse Σ's delayed columns before the mask in
+       [Salience.above](bin/Salience.py) and projecting them in a second reverse recovered
+       4/4 verbs, elicited none with the trace cleared, and switched 4/4 with it exchanged.
+       Two surface forms assigned one event point tied at zero replay error by construction.
+       In the trained 1.3 prototype, four verbs on a held-out participant across three seeds
+       gave 12/12 intact, 3/12 cleared and 12/12 matching the exchanged change, for both
+       VP-composed and independently encoded observed events. This second probe used the
+       decoded change from a neutral noun baseline and a trained temporal verb reader.
+       Recovering a learned selector from the complete grammar's own recursion remains open.
+  6. **Retain a region of Basic Space in one Erasmus LTM slot.** Store a high-order
+     intension, read back the slot, and reconstruct two separated regions at order zero.
+     Probe both regions and a point in the gap to check that recall preserves their extent.
+
+     > An intension, in virtue of occupying a high-order space, may use a point to represent a region in a lower-order space. Thus, even LTM for Erasmus may occupy an LTM slot w/o collapsing the wavefunction, as long as it is not just a point in a higher-dimensional space, but a point in a manifold which can reconstruct even a discontiguous region in Basic Space (ofphenomena).
+
+  7. **Apply the wordline design to the [personalities](doc/Personalities.md).** Basho
+     calls `lower()` on a generated high-order sentence until its expression is at order
+     zero. Given the fir and the yard in the present scene, “The tree was green” becomes
+     “The fir tree in the yard is green.” Heraclitus has intact within-sentence STM;
+     the break in continuity across sentences leaves this persona without a continuing self.
+     Shankar, named for the Advaita scholar, considers an action with subject and object
+     exchanged as a Golden Rule perspective on that action.
+     Cloud runs multiple explore rounds on separate wordlines even at inference. The
+     other personas default to a single understanding of a single state of affairs.
+  - **Exit experiment.** Give two sentences the same ambiguous prefix and continuations that
+    favor opposite parses. At the prefix both parses must survive at one time. Measure
+    whether the continuation changes which wins and whether training improves held-out
+    choices. Compare one ordinate, parallel alternatives with selection deferred, and
+    early collapse at `measure`, at matched work. Report parse survival, held-out cost,
+    runtime and peak memory. Record what evidence, if any, warrants coupling measurement
+    of truth to selection among possibilities. Also test two compatible stories of a
+    single event: requesting either description should leave the other supported.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
    item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on
