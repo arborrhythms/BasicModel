@@ -1419,13 +1419,6 @@ class Attends:
             looked = self._look_inputs.history.observations['active'].any(0)
             write_look(s.owner, rows, prediction, active=looked)
         columns = self._look_inputs.history.observations
-        if self.model.training and self.model._sentence_training:
-            from CandidateGrowth import at_look
-            for turn, entry in enumerate(self.fields[1:]):
-                if not capturing and not look_active[turn]:
-                    continue
-                forecast = (s.forecasts.higher_rows, columns['kind_forecast'][turn]) if s.forecasts is not None else None
-                at_look(self.model, entry['field'], entry['extent'], entry['active'], forecast=forecast)
         if self.model.training and s.forecasts is not None:
             stages = getattr(s.owner, '_expectation_stages', None) or {}
             active_turns = columns['active'].any(-1)
@@ -1561,9 +1554,7 @@ class Attends:
         field, rows = opened, self.present
         extent = live
         surprise = forecasts.latest if forecasts is not None else None
-        from CandidateGrowth import at_opening
-        self.opening_growth = at_opening(model, field, extent, rows,
-            prior=None if self.prior is None else self.prior.opening_growth)
+        self.opening_growth = None
         self._opening = dict(field=field, extent=extent, active=rows, surprise=surprise)
         self._field_count = self._decision_count = 0
         if bank is None:

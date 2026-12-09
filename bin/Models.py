@@ -2747,6 +2747,183 @@ class BaseModel(Mereology, nn.Module):
                  ('compose_lesson', compose), ('generate_lesson', generate), ('chooser', reconstruction),
                  ('compose_policy', compose_policy), ('generate_policy', generate))}
 
+    @staticmethod
+    def _active_candidate_layers(owner):
+        """Return active Pi/Sigma layers on ``owner`` carrying layer-resident candidates."""
+        if owner is None:
+            return ()
+        store = getattr(owner, 'concept_parts_layer', None)
+        if store is None:
+            alloc = getattr(owner, '_concept_allocator', None)
+            if alloc is not None and callable(getattr(alloc, 'layer', None)):
+                store = alloc.layer(0)
+        tbl = None if store is None else getattr(store, 'symbol_table', None)
+        sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
+        basic_pi = getattr(getattr(owner, 'basic_percepts', None), 'pi', None)
+        order_zero = getattr(owner, 'order_zero', None)
+        orders = () if store is None else tuple(getattr(store, 'orders', ()))
+        candidates = []
+        for layer in (basic_pi, order_zero, sym_pi, *orders):
+            if (
+                layer is not None
+                and getattr(layer, 'n_candidates', 0) > 0
+                and getattr(layer, 'candidate_weight', None) is not None
+            ):
+                candidates.append(layer)
+        return tuple(candidates)
+
+    def _register_layer_candidate_loss(self, registry, cognitive_state):
+        """Drive layer-resident candidate pools directly in the differentiable graph."""
+        if (
+            not getattr(self, 'training', False)
+            or not torch.is_grad_enabled()
+            or registry is None
+            or cognitive_state is None
+        ):
+            return
+        owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
+        if owner is None:
+            return
+        store = getattr(owner, 'concept_parts_layer', None)
+        if store is None:
+            alloc = getattr(owner, '_concept_allocator', None)
+            if alloc is not None and callable(getattr(alloc, 'layer', None)):
+                store = alloc.layer(0)
+        sym_pos = cognitive_state.symbols[..., 0].detach()
+        sym_neg = cognitive_state.symbols[..., 1].detach()
+        B, V = sym_pos.shape
+        x_pair = None
+        terms = []
+
+        def _match_width(mat, target_w):
+            cur_w = mat.shape[-1]
+            if cur_w == target_w:
+                return mat
+            if cur_w > target_w:
+                return mat[:, :target_w]
+            return F.pad(mat, (0, target_w - cur_w))
+
+        tbl = None if store is None else getattr(store, 'symbol_table', None)
+        sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
+        if (
+            sym_pi is not None
+            and getattr(sym_pi, 'n_candidates', 0) > 0
+            and getattr(sym_pi, 'candidate_weight', None) is not None
+        ):
+            out = sym_pi.forward_candidates(_match_width(sym_pos, int(sym_pi.nInput)), competitive=True)
+            if out.numel():
+                terms.append(F.relu(1.0 - out).mean())
+            l1 = sym_pi.candidate_l1_penalty()
+            if l1 is not None:
+                terms.append(0.1 * l1.to(sym_pos.dtype))
+
+        for sigma in (() if store is None else getattr(store, 'orders', ())):
+            if getattr(sigma, 'n_candidates', 0) <= 0 or getattr(sigma, 'candidate_weight', None) is None:
+                continue
+            if x_pair is None:
+                x_pair = torch.cat((sym_pos, sym_neg, sym_pos.new_ones(B, 1)), dim=-1)
+            x_in = _match_width(x_pair, int(sigma.nInput))
+            out = sigma.forward_candidates(x_in, competitive=True)
+            if out.numel():
+                terms.append(F.relu(1.0 - out).mean())
+            l1 = sigma.candidate_l1_penalty()
+            if l1 is not None:
+                terms.append(0.1 * l1.to(sym_pos.dtype))
+
+        for extra_layer in (
+            getattr(getattr(owner, 'basic_percepts', None), 'pi', None),
+            getattr(owner, 'order_zero', None),
+        ):
+            if extra_layer is not None and getattr(extra_layer, 'n_candidates', 0) > 0:
+                l1 = extra_layer.candidate_l1_penalty()
+                if l1 is not None:
+                    terms.append(0.1 * l1.to(sym_pos.dtype))
+
+        if not terms:
+            return
+        total = terms[0]
+        for term in terms[1:]:
+            total = total + term
+        registry.add(
+            'layer.candidates',
+            total,
+            weight=1e-3,
+            space='ConceptSpace',
+            category='reconstruction',
+            objective='reconstruction',
+        )
+
+    @torch.no_grad()
+    def _promote_layer_candidates(self, *, optimizer=None):
+        """Promote concentrated layer-resident candidates into sparse entries between sentences."""
+        owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
+        if owner is None or getattr(owner, '_online_learning_frozen', False):
+            return ()
+        store = getattr(owner, 'concept_parts_layer', None)
+        if store is None:
+            alloc = getattr(owner, '_concept_allocator', None)
+            if alloc is not None and callable(getattr(alloc, 'layer', None)):
+                store = alloc.layer(0)
+        promoted = []
+        held_cache = None
+
+        def _held():
+            nonlocal held_cache
+            if held_cache is None:
+                held_cache = set(store._row_holds()) if store is not None else set()
+            return held_cache
+
+        tbl = None if store is None else getattr(store, 'symbol_table', None)
+        sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
+        if sym_pi is not None and getattr(sym_pi, 'n_candidates', 0) > 0:
+            def _free_sym_rows():
+                cap = min(int(tbl.capacity), int(sym_pi.nOutput))
+                for r in range(cap):
+                    if not tbl._made[r]:
+                        yield r
+            res = sym_pi.promote_candidates(_free_sym_rows(), optimizer=optimizer)
+            if res:
+                promoted.append(('symbol_pi', res))
+
+        if store is not None:
+            blocks = tuple(getattr(store, '_blocks', ()))
+            oz = getattr(owner, 'order_zero', None)
+            if oz is not None and getattr(oz, 'n_candidates', 0) > 0 and blocks:
+                def _free_oz_rows():
+                    held = _held()
+                    for r in range(min(int(blocks[0]), int(oz.nOutput))):
+                        if r not in held:
+                            yield r
+                res = oz.promote_candidates(_free_oz_rows(), optimizer=optimizer)
+                if res:
+                    promoted.append(('order_zero', res))
+
+            for order_id, sigma in zip(getattr(store, '_order_of_sigma', ()), getattr(store, 'orders', ())):
+                if getattr(sigma, 'n_candidates', 0) <= 0:
+                    continue
+                offset = sum(blocks[:int(order_id)])
+                width = blocks[int(order_id)] if int(order_id) < len(blocks) else int(sigma.nOutput)
+                def _free_order_rows(_off=offset, _w=width, _cap=int(sigma.nOutput)):
+                    held = _held()
+                    for r in range(_off, min(_off + _w, _off + _cap)):
+                        if r not in held:
+                            yield r - _off
+                res = sigma.promote_candidates(_free_order_rows(), optimizer=optimizer)
+                if res:
+                    promoted.append((f'order_{order_id}', res))
+
+        basic_pi = getattr(getattr(owner, 'basic_percepts', None), 'pi', None)
+        if basic_pi is not None and getattr(basic_pi, 'n_candidates', 0) > 0:
+            def _free_basic_rows():
+                start = int(getattr(basic_pi, 'n_rows', 0))
+                stop = min(int(getattr(basic_pi, 'active_out', basic_pi.nOutput)), int(basic_pi.nOutput))
+                for r in range(start, stop):
+                    yield r
+            res = basic_pi.promote_candidates(_free_basic_rows(), optimizer=optimizer)
+            if res:
+                promoted.append(('basic_pi', res))
+        return tuple(promoted)
+
     def _adopt_fresh_parameters(self, optimizer):
         """Join lazily enabled readers/predictors before their first backward."""
         fresh = getattr(self, '_fresh_synthesis_params', None)
@@ -2933,6 +3110,13 @@ class BaseModel(Mereology, nn.Module):
                     if p.requires_grad and p.data_ptr() not in seen:
                         seen.add(p.data_ptr())
                         params.append(p)
+        _owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
+        if _owner is not None:
+            for _cand_layer in self._active_candidate_layers(_owner):
+                _cw = getattr(_cand_layer, 'candidate_weight', None)
+                if _cw is not None and _cw.requires_grad and _cw.data_ptr() not in seen:
+                    seen.add(_cw.data_ptr())
+                    params.append(_cw)
         # Include answer modules already built or restored before this
         # optimizer is created. Later lazy modules still join in runBatch;
         # its identity check keeps the queued parameters from joining twice.
@@ -9529,11 +9713,9 @@ class BasicModel(BaseModel):
                                 from ModelAttention import NativeReading
                                 for native_paths, sel in deferred_native:
                                     NativeReading.commit(native_paths, sel)
-                            deferred_commits = self.__dict__.pop('_deferred_growth_commits', ())
-                            if deferred_commits:
-                                from CandidateGrowth import GrowthTrial
-                                for growth_trials, sel in deferred_commits:
-                                    GrowthTrial.commit(growth_trials, sel)
+                            if self.__dict__.pop('_deferred_layer_candidate_promote', False):
+                                self._promote_layer_candidates(optimizer=self._sentence_optimizer)
+                            self.__dict__.pop('_deferred_growth_commits', None)
                             deferred_meters = self.__dict__.pop('_deferred_meter_requires', ())
                             for meters, looks_t in deferred_meters:
                                 for meter, cost in zip(meters, looks_t.tolist()):
@@ -9555,6 +9737,7 @@ class BasicModel(BaseModel):
                             self.__dict__.pop('_deferred_sentence_losses', None)
                             self.__dict__.pop('_deferred_native_commits', None)
                             self.__dict__.pop('_deferred_growth_commits', None)
+                            self.__dict__.pop('_deferred_layer_candidate_promote', None)
                             self.__dict__.pop('_deferred_meter_requires', None)
                             self._compiled_ref_banks = None
                             self._compiled_ref_types_host = None
@@ -22265,14 +22448,7 @@ class BasicModel(BaseModel):
         if alloc is not None:
             alloc.symbol_table()
             alloc.layer(0)._indices(input_data.device)
-        mtm = getattr(owner, 'mtm', None)
-        if mtm is not None:
-            streams = max(1, len(input_data))
-            mtm.reserve_relation_pools(input_data.device)
-            mtm._candidate_pairs.reserve_publication(
-                streams * (1 + int(getattr(self, 'attention_budget', 0))))
-            mtm._candidate_relations.read_symbols(owner)
-        self.__dict__['_deferred_growth_commits'] = []
+        self.__dict__['_deferred_layer_candidate_promote'] = False
         self.__dict__['_deferred_meter_requires'] = []
         sentence_meters = getattr(self, '_attention_meters', ())
         self.__dict__['_compiled_attention_spent'] = torch.tensor(
@@ -23274,15 +23450,12 @@ class BasicModel(BaseModel):
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
                     output=None if path.output_trace is None else path.output_trace[1])
 
-            from CandidateGrowth import GrowthTrial
+            from LookForecast import ForecastTrial
             growth = []
-            if not torch.compiler.is_compiling() and single:
-                pool.reserve_relation_pools(words.device)
-                pool._candidate_pairs.reserve_publication(B * (1 + self.attention_budget))
             def trial_scope(*, reuse=False):
                 if not self._sentence_training or not self.training:
                     return nullcontext()
-                trial = growth[0].from_reading() if reuse else GrowthTrial(self._concept_owner())
+                trial = growth[0].from_reading() if reuse else ForecastTrial(self._concept_owner())
                 growth.append(trial)
                 return trial.active(self, B)
 
@@ -23356,7 +23529,7 @@ class BasicModel(BaseModel):
                     from SentenceCompose import select_paths
                     sub, sym = select_paths(native_carries, selected)
                 if growth:
-                    GrowthTrial.keep_forecasts(self, growth, selected, winner_indices)
+                    ForecastTrial.keep_forecasts(self, growth, selected, winner_indices)
                 wins, costs = selected.ne(0), audit['costs']
                 if single:
                     from SentenceCredit import credit_schedule
@@ -23589,6 +23762,8 @@ class BasicModel(BaseModel):
                     from ObjectiveOwnership import registry_costs
                     if self.basic_full_l1:
                         self._first_pi_l1(close_errors)
+                    self._register_layer_candidate_loss(
+                        close_errors, self.conceptualSpace.stm.model_state.cognitive_state)
                     self._transition_loss(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs
@@ -23597,9 +23772,11 @@ class BasicModel(BaseModel):
                     sentence_loss = surrogate(single_costs, self._sentence_reconstruction_strength)
                     if torch.compiler.is_compiling():
                         self.__dict__.setdefault('_deferred_sentence_losses', []).append(sentence_loss)
+                        self.__dict__['_deferred_layer_candidate_promote'] = True
                     else:
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
+                        self._promote_layer_candidates(optimizer=self._sentence_optimizer)
                         for look in dict.fromkeys(look_trials):
                             if look is not None and look.look_credit is not None:
                                 look.look_credit.terms.clear()
@@ -23642,10 +23819,7 @@ class BasicModel(BaseModel):
                 else:
                     NativeReading.commit(native_paths, selected)
             if growth:
-                if torch.compiler.is_compiling():
-                    self.__dict__.setdefault('_deferred_growth_commits', []).append((growth, selected.detach()))
-                else:
-                    GrowthTrial.commit(growth, winner_indices)
+                pass
             observations.clear()
             # Later reads of a retained bank must use current where/when entries.
             self.perceptualSpace.release_sentence_banks()

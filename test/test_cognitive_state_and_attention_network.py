@@ -77,11 +77,12 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     ms.set_cognitive_state(None)
     assert ms.cognitive_state is None and ms.field_activation is None
 
-    assert len(NON_MIGRATABLE_AUDIT) >= 5
+    assert len(NON_MIGRATABLE_AUDIT) == 4
     names = {name for name, _ in NON_MIGRATABLE_AUDIT}
     assert any("PerceptBank" in n for n in names)
     assert any("AttendBuffer" in n for n in names)
     assert any("STMChunks" in n for n in names)
+    assert any("ConceptualField" in n for n in names)
 
 
 def test_where_registry_operation_places_on_subjective_z_axis(tmp_path, monkeypatch):

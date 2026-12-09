@@ -14126,9 +14126,9 @@ class ConceptualSpace(Space):
             self.chunk_row_table(cached.device)
 
     def reserve_candidate_pools(self):
-        # A space made alone (no model around it) reserves nothing.
-        if getattr(self, '_model', None) is not None:
-            self.mtm.reserve_relation_pools(self.similarity_codebook.W.device)
+        # Implicit Pi/Sigma candidates live directly inside Layer instances;
+        # no MTM candidate pool allocation is performed here.
+        return
 
     def Reset(self, batch=None, hard=True):
         """Clear the subspace event so next forward() does a full recompute.

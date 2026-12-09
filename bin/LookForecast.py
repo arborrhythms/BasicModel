@@ -3,6 +3,8 @@ vertical spread on the structure (:mod:`ConceptSpread`). A look's extent is
 the readings it holds, ``[B, readings]``; what it brings against what was
 expected is one gain field (:func:`Expectation.gain_field`), whose excess
 and omission are the surprise ``attend`` reads."""
+from contextlib import contextmanager
+
 import torch
 from torch.nn import functional as F
 
@@ -173,11 +175,10 @@ class LookForecast:
         targets = None if model is None else getattr(model, '_omission_targets', None)
         if targets is None or 'bytes' not in targets or not len(self.rows):
             return target_alloc
-        import CandidateGrowth
         hidden = (None if 'draw' not in targets
                   else self._align_mask(targets['draw'].forms.any(-1), extent.shape[1], extent.device))
         effective = extent if hidden is None else torch.where(extent.any(-1, keepdim=True), extent, hidden)
-        words = CandidateGrowth.withheld_names(self.owner, targets, effective)
+        words = withheld_names(self.owner, targets, effective)
         updated = None
 
         def set_withheld(batch_idx, concept_id):
@@ -194,7 +195,7 @@ class LookForecast:
             for b, col in (words >= 0).nonzero(as_tuple=False).tolist():
                 set_withheld(b, words[b, col])
         else:
-            for b, held in enumerate(CandidateGrowth.withheld_words(model, effective)):
+            for b, held in enumerate(withheld_words(model, effective)):
                 for cid in held:
                     set_withheld(b, cid)
         return target_alloc if updated is None else updated
@@ -435,3 +436,123 @@ class OccurrenceCredit:
         for error, mass, live in self.terms:
             registry.error('attention.next_observation', error, mass, mask=live,
                            category='expectation', objective='attention')
+
+
+_current_forecast_trial = None
+
+
+class ForecastTrial:
+    """Isolated per-path forecast buffers and look costs across explore/exploit paths."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.expected = None
+        self.costs = None
+
+    def from_reading(self):
+        """An output-only departure inherits the completed reading's forecast by value."""
+        other = ForecastTrial(self.owner)
+        other.expected = self.expected
+        other.costs = self.costs
+        return other
+
+    @classmethod
+    def is_active(cls, owner) -> bool:
+        trial = _current_forecast_trial
+        return trial is not None and trial.owner is owner
+
+    @contextmanager
+    def active(self, model=None, batch=None):
+        global _current_forecast_trial
+        previous = _current_forecast_trial
+        _current_forecast_trial = self
+        if model is None:
+            try:
+                yield self
+            finally:
+                _current_forecast_trial = previous
+            return
+        field = self.owner._expected_knowing[:batch]
+        opening = field.detach().clone()
+        stm = model.conceptualSpace.stm.model_state
+        prior = stm.look_costs
+        try:
+            if self.expected is not None:
+                field.copy_(self.expected)
+            stm.look_costs = self.costs
+            yield self
+            self.expected = field.detach().clone()
+            self.costs = stm.look_costs
+        finally:
+            field.copy_(opening)
+            stm.look_costs = prior
+            _current_forecast_trial = previous
+
+    @staticmethod
+    def keep_forecasts(model, trials, selected, indices=None):
+        """Retain the winning path's expected-knowing slice and differentiable look costs."""
+        streams = torch.arange(len(selected), device=selected.device)
+        owner = trials[0].owner
+        owner._expected_knowing[:len(selected)].copy_(
+            torch.stack([trial.expected for trial in trials], 1)[streams, selected])
+        if torch.compiler.is_compiling():
+            retained = None
+        else:
+            indices = selected.tolist() if indices is None else indices
+            retained = {trials[index] for index in indices}
+        kept = None
+        for trial in dict.fromkeys(trials):
+            if trial.costs is None or (retained is not None and trial not in retained):
+                continue
+            winners = torch.zeros_like(selected, dtype=torch.bool)
+            for index, candidate in enumerate(trials):
+                if candidate is trial:
+                    winners |= selected == index
+            total, active = trial.costs
+            total, active = torch.where(winners, total, 0.), active & winners
+            kept = (total, active) if kept is None else (kept[0] + total, kept[1] | active)
+        model.conceptualSpace.stm.model_state.look_costs = kept
+
+
+def withheld_names(owner, targets, extent):
+    """MTM word-pool names for omitted occurrences inside this look, with -1 elsewhere."""
+    if targets is None or extent is None or 'word_bytes' not in targets:
+        return None
+    forms = targets.get('withheld_form_rows')
+    pool = getattr(getattr(owner, 'mtm', None), 'word_pool', None)
+    if forms is None or pool is None:
+        return None
+    hidden = targets['draw'].forms.any(-1)
+    width = min(extent.shape[1], hidden.shape[1], forms.shape[1])
+    forms = forms[:, :width]
+    return torch.where(extent[:, :width] & hidden[:, :width] & (forms >= 0),
+                       pool.words[forms.clamp_min(0)], -1)
+
+
+@torch.no_grad()
+def withheld_words(model, extent, *, omission=None):
+    """Concept IDs of omitted words inside a look's extent as ``[{cid: 1.}]`` per stream."""
+    targets = getattr(model, '_omission_targets', None) if omission is None else omission
+    if extent is None or targets is None or 'word_bytes' not in targets:
+        return [{} for _ in range(len(extent) if extent is not None else 0)]
+    owner = model._concept_owner()
+    words = withheld_names(owner, targets, extent)
+    if words is not None:
+        pages = torch.arange(len(extent), device=words.device)[:, None].expand_as(words)
+        named = torch.stack((pages, words), -1)[words >= 0]
+        held = [{} for _ in range(len(extent))]
+        for page, word in named.tolist():
+            held[page][word] = 1.
+        return held
+    hidden = targets['draw'].forms.any(-1)
+    words = targets['word_bytes']
+    held = [{} for _ in range(len(extent))]
+    width = min(extent.shape[1], hidden.shape[1])
+    for b, w in (extent[:, :width] & hidden[:, :width].to(extent.device)).nonzero().tolist():
+        if b < len(words) and w < len(words[b]):
+            raw = words[b][w]
+            form = raw.decode('latin1') if isinstance(raw, bytes) else str(raw)
+            cid = owner.interpret.word_for_form(form.strip())
+            if cid is not None:
+                held[b][int(cid)] = 1.
+    return held

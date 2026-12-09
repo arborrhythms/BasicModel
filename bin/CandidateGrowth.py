@@ -590,19 +590,7 @@ def sigma_step(owner, present, expected, batch=None, *, things_read=None):
     return written
 
 
-def withheld_names(owner, targets, extent):
-    """MTM names for omitted occurrences inside this look, with -1 for the rest."""
-    if targets is None or extent is None or 'word_bytes' not in targets:
-        return None
-    forms = targets.get('withheld_form_rows')
-    pool = getattr(getattr(owner, 'mtm', None), 'word_pool', None)
-    if forms is None or pool is None:
-        return None
-    hidden = targets['draw'].forms.any(-1)
-    width = min(extent.shape[1], hidden.shape[1], forms.shape[1])
-    forms = forms[:, :width]
-    return torch.where(extent[:, :width] & hidden[:, :width] & (forms >= 0),
-                       pool.words[forms.clamp_min(0)], -1)
+from LookForecast import withheld_names, withheld_words  # noqa: F401
 
 
 def omitted_field_readings(field, withheld, active, limit):
@@ -639,40 +627,6 @@ def omitted_levels(concepts, levels, names, active, withheld):
     restored.scatter_reduce_(1, seats, missing.to(values), 'amax')
     sentence = torch.where(restored[:, :-1] > 0, 1., values)
     return values, ranks, sentence
-
-
-@torch.no_grad()
-def withheld_words(model, extent, *, omission=None):
-    """The concepts of the words the omission withheld inside a look's
-    extent (``extent`` ``[B, W]``, the word places the look holds), each at
-    one: ``[{cid: 1.}]`` for each stream. What the sentence held, though
-    the stem the look read had them taken out."""
-    targets = getattr(model, '_omission_targets', None) if omission is None else omission
-    if extent is None or targets is None or 'word_bytes' not in targets:
-        return [{} for _ in range(len(extent) if extent is not None else 0)]
-    owner = model._concept_owner()
-    words = withheld_names(owner, targets, extent)
-    if words is not None:
-        # Growth journals still carry sparse host dictionaries. Only named
-        # hidden occurrences enter them, in their original encounter order.
-        pages = torch.arange(len(extent), device=words.device)[:, None].expand_as(words)
-        named = torch.stack((pages, words), -1)[words >= 0]
-        held = [{} for _ in range(len(extent))]
-        for page, word in named.tolist():
-            held[page][word] = 1.
-        return held
-    hidden = targets['draw'].forms.any(-1)
-    words = targets['word_bytes']
-    held = [{} for _ in range(len(extent))]
-    width = min(extent.shape[1], hidden.shape[1])
-    for b, w in (extent[:, :width] & hidden[:, :width].to(extent.device)).nonzero().tolist():
-        if b < len(words) and w < len(words[b]):
-            raw = words[b][w]
-            form = raw.decode('latin1') if isinstance(raw, bytes) else str(raw)
-            cid = owner.interpret.word_for_form(form.strip())
-            if cid is not None:
-                held[b][int(cid)] = 1.
-    return held
 
 
 def at_opening(model, field, extent, active, prior=None):

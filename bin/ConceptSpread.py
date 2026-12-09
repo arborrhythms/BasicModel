@@ -176,25 +176,7 @@ def _store_edges(owner, V, device):
             adjustment = store.contrary_adjustments.to(device).index_select(0, positions)
             edges.append(_sigma_edge(targets, sources, value, adjustment))
             height = definition_depth(store, V, store.inventory_indices(V, device))
-    pairs = _pair_edges(owner, V + T, edges, device)
-    return T + pairs, edges, None if height is None else height + int(bool(pairs))
-
-
-def _pair_edges(owner, start, edges, device):
-    """The rows of the pairs the candidate matrices promoted, as symbols
-    from ``start``, each reading its two concepts at one."""
-    from CandidateGrowth import concept_names, visible_pairs
-    pairs = visible_pairs(owner)
-    if pairs is None or not len(pairs):
-        return 0
-    # A promoted pair's two concepts were read at a look, so each has a row.
-    names = pairs.flatten().to(device)
-    member = owner._concept_allocator.layer(0).concept_rows(concept_names(names))
-    lanes = torch.arange(2, device=device)
-    routes = torch.where(names[:, None] < -1, 1 - lanes, lanes)
-    parent = start + torch.arange(len(pairs), device=device).repeat_interleave(2)
-    edges.append(_product_edge(parent, member, torch.ones(len(member), device=device), routes))
-    return len(pairs)
+    return T, edges, height
 
 
 def structure(owner, device=None):
@@ -207,14 +189,12 @@ def structure(owner, device=None):
     use_cache = not compiling and not torch.is_grad_enabled()
     if use_cache:
         from Spaces import _concept_alloc_of
-        from CandidateGrowth import visible_pairs
         alloc = getattr(owner, '_concept_allocator', None)
         store = None if alloc is None else _concept_alloc_of(owner).layer(0)
         st_vals = None if store is None else getattr(store, 'values', None)
         st_adj = None if store is None else getattr(store, 'contrary_adjustments', None)
         sym_tbl = None if store is None else getattr(store, 'symbol_table', None)
         sym_pi_val = None if sym_tbl is None else getattr(sym_tbl.pi, 'value', None)
-        pairs = visible_pairs(owner)
         oz_val = None if sigma is None else getattr(sigma, 'value', None)
         oz_tbl = None if sigma is None else getattr(sigma, 'table', None)
         oz_con = None if sigma is None else getattr(sigma, 'contrary', None)
@@ -234,7 +214,6 @@ def structure(owner, device=None):
                 None if sym_tbl is None else sym_tbl.revision,
                 id(sym_pi_val), None if sym_pi_val is None else getattr(sym_pi_val, '_version', None),
             ),
-            None if pairs is None else (pairs.data_ptr(), len(pairs), getattr(pairs, '_version', None)),
             None if sigma is None else (
                 id(sigma), sigma.nInput, sigma.nnz, getattr(sigma, '_topology', None),
                 id(oz_val), None if oz_val is None else getattr(oz_val, '_version', None),
@@ -289,7 +268,7 @@ def structure(owner, device=None):
         routes = LaneEdges(parent, child, weight)
     built = Structure(parent, child, weight, swap, V, T, R, P, keys, height, routes)
     if use_cache:
-        refs = (st_vals, st_adj, sym_pi_val, pairs, oz_val, oz_tbl, oz_con, pi_raw, pi_idx, pi_msk)
+        refs = (st_vals, st_adj, sym_pi_val, oz_val, oz_tbl, oz_con, pi_raw, pi_idx, pi_msk)
         owner.__dict__['_structure_cache'] = (key, refs, built)
     return built
 
@@ -512,8 +491,8 @@ def expected(owner, knowing, *, percepts=None, publish=True):
     observed = knowing.new_zeros(V, B, 2)
     observed[:width] = knowing.transpose(0, 1).detach()
     value, graph = spread(owner, observed, percepts=percepts)
-    from CandidateGrowth import speculative
-    if publish and not speculative(owner):
+    from LookForecast import ForecastTrial
+    if publish and not ForecastTrial.is_active(owner):
         owner._expected_percepts = value[graph.percept_start:graph.part_start]
         owner._expected_parts = (graph.part_keys, value[graph.part_start:])
         owner._expected_symbols = value[graph.concepts:graph.percept_start]

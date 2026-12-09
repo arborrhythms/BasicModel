@@ -840,6 +840,7 @@ class Layer(nn.Module):
         self.nOutput      = nOutput
         self.batch        = 0
         self.layers       = []  # child layers; populate in subclass __init__
+        self.n_candidates = 0
 
     @staticmethod
     def random_start(shape, *, inputs=1, scale=None, device=None, dtype=None):
@@ -924,6 +925,139 @@ class Layer(nn.Module):
             assert y.shape[1] == self.nOutput
         return y
 
+    # --- Implicit layer-resident candidate nodes (Pi / Sigma) ----------
+    def _candidate_init_scale(self) -> float:
+        return 0.25 / math.sqrt(max(1, int(self.nInput)))
+
+    def enable_candidates(self, n_candidates: int = 8, *, device=None, dtype=None) -> None:
+        """Enable ``n_candidates`` dense candidate rows living directly in this layer."""
+        k = int(n_candidates)
+        if k <= 0:
+            raise ValueError("n_candidates must be positive")
+        self.n_candidates = k
+        if device is None or dtype is None:
+            ref = next(self.parameters(), None)
+            if ref is None:
+                ref = next(self.buffers(), None)
+            if ref is not None:
+                device = ref.device if device is None else device
+                dtype = ref.dtype if dtype is None else dtype
+        if dtype is None:
+            dtype = torch.float32
+        w = torch.randn(k, int(self.nInput), device=device, dtype=dtype) * self._candidate_init_scale()
+        self.candidate_weight = nn.Parameter(w)
+        self.register_buffer(
+            "_candidate_activity",
+            torch.zeros(k, device=w.device, dtype=w.dtype),
+            persistent=False,
+        )
+
+    def forward_candidates(self, x: torch.Tensor, *, competitive: bool = False) -> torch.Tensor:
+        """Dense projection of ``x`` onto candidate rows inside the computation graph."""
+        if not getattr(self, "n_candidates", 0) or getattr(self, "candidate_weight", None) is None:
+            return x.new_zeros(*x.shape[:-1], 0)
+        out = F.linear(x, self.candidate_weight.to(x))
+        if competitive:
+            winner = out.argmax(dim=-1, keepdim=True)
+            win_mask = torch.zeros_like(out).scatter_(-1, winner, 1.0)
+            out = out * win_mask
+        if not torch.compiler.is_compiling():
+            with torch.no_grad():
+                reduce_dims = tuple(range(out.ndim - 1))
+                act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
+                self._candidate_activity.mul_(0.875).add_(0.125 * act.to(self._candidate_activity))
+        return out
+
+    def candidate_l1_penalty(self):
+        """Mean L1 magnitude of live candidate rows inside this layer, or ``None``."""
+        if not getattr(self, "n_candidates", 0) or getattr(self, "candidate_weight", None) is None:
+            return None
+        return self.candidate_weight.abs().mean()
+
+    def _existing_candidate_inputs(self, row: int) -> set[int]:
+        return set()
+
+    def _admit_candidate_entry(self, row: int, inp: int, val: float, *, optimizer=None):
+        raise NotImplementedError(f"{type(self).__name__} must implement _admit_candidate_entry")
+
+    @torch.no_grad()
+    def _reset_candidate_slot(self, slot: int, *, optimizer=None) -> None:
+        w = self.candidate_weight.data[slot]
+        fresh = torch.randn(int(self.nInput), device=w.device, dtype=w.dtype) * self._candidate_init_scale()
+        w.copy_(fresh)
+        self._candidate_activity[slot] = 0.0
+        if optimizer is not None and self.candidate_weight in optimizer.state:
+            st = optimizer.state[self.candidate_weight]
+            for buf_key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq", "momentum_buffer"):
+                if buf_key in st and torch.is_tensor(st[buf_key]):
+                    st[buf_key][slot].zero_()
+
+    @torch.no_grad()
+    def promote_candidates(
+        self,
+        target_rows,
+        *,
+        top_k: int = 4,
+        min_concentration: float = 0.5,
+        min_weight: float = 0.1,
+        optimizer=None,
+        return_slot: bool = False,
+    ):
+        """Promote positive concentrated candidate rows into sparse layer entries."""
+        if not getattr(self, "n_candidates", 0) or getattr(self, "candidate_weight", None) is None:
+            return []
+        weights_det = self.candidate_weight.detach()
+        if weights_det.numel() == 0 or float(weights_det.clamp_min(0.0).amax()) < float(min_weight):
+            return []
+        targets = iter(target_rows)
+        promoted = []
+        k = min(int(top_k), int(self.nInput))
+        if k <= 0:
+            return []
+        eps = 2.0 ** -20
+        for s in range(self.n_candidates):
+            w = weights_det[s]
+            pos_w = w.clamp_min(0.0)
+            total = float(w.abs().sum())
+            if total <= 0.0:
+                continue
+            top_vals, top_idx = torch.topk(pos_w, k)
+            if float(top_vals[0]) < min_weight:
+                continue
+            if float(top_vals.sum()) / max(total, eps) < min_concentration:
+                continue
+            try:
+                row = int(next(targets))
+            except StopIteration:
+                break
+            existing = self._existing_candidate_inputs(row)
+            added = []
+            for inp, mag in zip(top_idx.tolist(), top_vals.tolist()):
+                if mag < min_weight:
+                    continue
+                val = float(w[inp])
+                if val < min_weight or int(inp) in existing:
+                    continue
+                entry = self._admit_candidate_entry(row, int(inp), val, optimizer=optimizer)
+                if entry is None:
+                    continue
+                existing.add(int(inp))
+                added.append(entry)
+            if added:
+                promoted.append((s, row, added) if return_slot else (row, added))
+                self._reset_candidate_slot(s, optimizer=optimizer)
+        return promoted
+
+    def _ensure_candidate_state_dict(self, state_dict, prefix: str):
+        if (
+            getattr(self, "n_candidates", 0)
+            and getattr(self, "candidate_weight", None) is not None
+            and prefix + "candidate_weight" not in state_dict
+        ):
+            state_dict = dict(state_dict)
+            state_dict[prefix + "candidate_weight"] = self.candidate_weight.detach().clone()
+        return state_dict
+
 
 class SparsePositiveSVDLayer(Layer):
     """Shared sparse positive matrix with cached consolidation SVD and candidate pool.
@@ -977,11 +1111,7 @@ class SparsePositiveSVDLayer(Layer):
 
         self.raw_values = nn.Parameter(torch.zeros((self.max_out, self.max_k), dtype=torch.float32))
         if self.n_candidates > 0:
-            scale = (2.0 ** -2) / math.sqrt(max(1, self.nInput))
-            self.candidate_weight = nn.Parameter(
-                torch.randn((self.n_candidates, self.nInput), dtype=torch.float32) * scale
-            )
-            self.register_buffer("_candidate_activity", torch.zeros(self.n_candidates, dtype=torch.float32), persistent=False)
+            self.enable_candidates(self.n_candidates, device=self.raw_values.device, dtype=self.raw_values.dtype)
         else:
             self.register_parameter("candidate_weight", None)
             self.register_buffer("_candidate_activity", torch.zeros(0, dtype=torch.float32), persistent=False)
@@ -1032,19 +1162,7 @@ class SparsePositiveSVDLayer(Layer):
 
     def forward_candidates(self, x, *, competitive=True):
         """Dense candidate pool forward with winner-takes-step routing."""
-        if not self.n_candidates or self.candidate_weight is None:
-            return x.new_zeros(*x.shape[:-1], 0)
-        raw = F.linear(x, self.candidate_weight.to(x))
-        if not competitive:
-            return raw
-        winner = raw.argmax(dim=-1, keepdim=True)
-        win_mask = torch.zeros_like(raw).scatter_(-1, winner, 1.0)
-        out = raw * win_mask
-        with torch.no_grad():
-            reduce_dims = tuple(range(out.ndim - 1))
-            act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
-            self._candidate_activity.mul_(1.0 - 2.0 ** -3).add_((2.0 ** -3) * act.to(self._candidate_activity))
-        return out
+        return super().forward_candidates(x, competitive=competitive)
 
     @torch.no_grad()
     def consolidate(self):
@@ -1203,57 +1321,26 @@ class SparsePositiveSVDLayer(Layer):
                 self.raw_values.data[r, k] = val
         return removed
 
+    def _admit_candidate_entry(self, row: int, inp: int, val: float, *, optimizer=None):
+        dest_row, slot = self.admit(row, inp, val)
+        return (dest_row, slot, inp, val)
+
     @torch.no_grad()
     def promote_candidates(self, target_rows, *, optimizer=None, top_k=4,
                            min_concentration=0.5, min_weight=2.0 ** -3):
         """Promote positive concentrated candidates into sparse rows and reset only those candidate slots."""
-        if not self.n_candidates or self.candidate_weight is None:
-            return []
-        targets = iter(target_rows)
-        promoted = []
-        scale = (2.0 ** -2) / math.sqrt(max(1, self.nInput))
-        k = min(int(top_k), self.nInput)
-        for c in range(self.n_candidates):
-            w = self.candidate_weight.detach()[c]
-            pos = w.clamp_min(0.0)
-            total = float(w.abs().sum())
-            if total <= 0.0:
-                continue
-            top_vals, top_idx = torch.topk(pos, k)
-            if float(top_vals[0]) < min_weight:
-                continue
-            if float(top_vals.sum()) / max(total, self.EPS) < min_concentration:
-                continue
-            try:
-                row = int(next(targets))
-            except StopIteration:
-                break
-            added = []
-            for inp, mag in zip(top_idx.tolist(), top_vals.tolist()):
-                if mag < min_weight:
-                    continue
-                val = float(w[inp])
-                if val < min_weight:
-                    continue
-                dest_row, slot = self.admit(row, inp, val)
-                added.append((dest_row, slot, inp, val))
-            if added:
-                promoted.append((c, row, added))
-                fresh = torch.randn(self.nInput, device=w.device, dtype=w.dtype) * scale
-                self.candidate_weight.data[c].copy_(fresh)
-                self._candidate_activity[c] = 0.0
-                if optimizer is not None and self.candidate_weight in optimizer.state:
-                    st = optimizer.state[self.candidate_weight]
-                    for buf_key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq", "momentum_buffer"):
-                        if buf_key in st and torch.is_tensor(st[buf_key]):
-                            st[buf_key][c].zero_()
-        return promoted
+        return super().promote_candidates(
+            target_rows,
+            optimizer=optimizer,
+            top_k=top_k,
+            min_concentration=min_concentration,
+            min_weight=min_weight,
+            return_slot=True,
+        )
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
-        if self.n_candidates and self.candidate_weight is not None and prefix + "candidate_weight" not in state_dict:
-            state_dict = dict(state_dict)
-            state_dict[prefix + "candidate_weight"] = self.candidate_weight.detach().clone()
+        state_dict = self._ensure_candidate_state_dict(state_dict, prefix)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
         self.active_out = int(self._active_out_buf.item())
@@ -6785,6 +6872,16 @@ class SparsePiLDU(SparseLDULayer):
             self.__dict__['_back_logs_held_cache'] = (key, (held_slots, slots_in_held))
         return slots_in_held, back.index_select(0, held_slots)
 
+    def _existing_candidate_inputs(self, row: int) -> set[int]:
+        r = int(row)
+        return {inp for r_key, inp in self._entry_of if r_key == r}
+
+    def _admit_candidate_entry(self, row: int, inp: int, val: float, *, optimizer=None):
+        is_isolated = inp not in self._in_slot and row not in self._out_slot
+        promote_w = max(1.0, val) if is_isolated else val
+        self.add(row, inp, promote_w, negated=False)
+        return (inp, val)
+
 
 class SelectedSigma(Layer):
     r"""A Sigma as an LDU: ``W = L D U`` in :class:`InvertibleLinearLayer`'s
@@ -7814,6 +7911,17 @@ class SelectedSigma(Layer):
             self._carry_state(optimizer, places_dev, torch.full_like(places_dev, -1))
         self._changed()
         return len(places_cpu)
+
+    def _existing_candidate_inputs(self, row: int) -> set[int]:
+        return set(self.reads(int(row)))
+
+    def _admit_candidate_entry(self, row: int, inp: int, val: float, *, optimizer=None):
+        try:
+            place = self.add_read(row, inp, optimizer=optimizer)
+        except ValueError:
+            return None
+        self.set_w(place, val)
+        return (inp, val)
 
     @torch.no_grad()
     def twin(self, place, optimizer=None):

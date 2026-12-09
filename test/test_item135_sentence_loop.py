@@ -52,7 +52,6 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
 
 
 def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monkeypatch, taught_models):
-    import CandidateGrowth
     import util
     from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
@@ -67,18 +66,25 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     # item 1.2) need not look again. Each word is looked at and enqueued, a
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
-    paths, committed, brick_idx = [], [], [0]
+    paths, promoted_calls, brick_idx = [], [], [0]
     native = Attends._run_compose_loop
     run = Attends.run
-    commit = CandidateGrowth.GrowthTrial.commit
+    promote = model._promote_layer_candidates
+
+    def _topology_snapshot(owner, store):
+        return (
+            tuple(store._index),
+            store.symbol_table.pi.nnz,
+            tuple(int(s.nnz) for s in store.orders),
+        )
 
     def watch(path):
         owner = model._concept_owner()
         store = owner._concept_allocator.layer(0)
-        before = tuple(store._index), tuple(CandidateGrowth.pair_rows(owner))
-        assert len(committed) == brick_idx[0]
+        before = _topology_snapshot(owner, store)
+        assert len(promoted_calls) == brick_idx[0]
         native(path)
-        assert before == (tuple(store._index), tuple(CandidateGrowth.pair_rows(owner)))
+        assert before == _topology_snapshot(owner, store)
         assert path._compose_rounds.closed.all()
         paths.append((path.sid, path.source_orders()))
 
@@ -87,15 +93,16 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
             patch.setattr(util, 'TheCompileBackend', 'eager')
             return run(path, **options)
 
-    def publish(trials, winners):
-        assert paths and all(trial.looks for trial in trials)
+    def publish(*, optimizer=None):
+        assert paths
         assert model._single_sentence_steps > 0
-        commit(trials, winners)
-        committed.append(tuple(winners))
+        res = promote(optimizer=optimizer)
+        promoted_calls.append(res)
+        return res
 
     monkeypatch.setattr(Attends, 'run', capture)
     monkeypatch.setattr(Attends, '_run_compose_loop', watch)
-    monkeypatch.setattr(CandidateGrowth.GrowthTrial, 'commit', staticmethod(publish))
+    monkeypatch.setattr(model, '_promote_layer_candidates', publish)
     try:
         optimizer = model.getOptimizer(lr=.003)
         for idx, sent in enumerate(('cat dog', 'dog cat')):
@@ -111,7 +118,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
                 model.post_tick_compact()
         assert paths[0] == (0, ([0, 1],)) or paths[0] == (0, ([0, 2],))
         assert len(paths) >= 2 and all(len(order[0]) == 2 for _, order in paths)
-        assert len(committed) == 2
+        assert len(promoted_calls) == 2
     finally:
         model.End()
 
