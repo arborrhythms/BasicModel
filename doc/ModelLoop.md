@@ -217,7 +217,7 @@ STM is an adjunct to cognition, and operates it.
 | Operator | Definition |
 | --- | --- |
 | `act` | Write the activation on the graph to motor cortex. Motor cortex writes to the output at the end of the round. |
-| `remember` | Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field. |
+| `remember` | Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field. It takes no account of `.state`: by then `.state` is already part of what was perceived. |
 | `done` | Close the row. |
 
 ### Value operations
@@ -261,7 +261,7 @@ A loop operator takes no operands. It acts on the rows of the batch that chose i
 | `dequeue` | The root | A root | STM |
 | `apply` | The root | A root | STM, activation |
 | `act` | The root | A root | STM, activation |
-| `remember` | The root | A root, and a free `.state` | STM |
+| `remember` | The root | A root | STM |
 | `conceptualize` | The buffer | Percepts in the buffer | Activation |
 | `visualize` | The field, or the root | Nothing | STM, activation |
 | `imagine` | The field | Nothing | STM, activation |

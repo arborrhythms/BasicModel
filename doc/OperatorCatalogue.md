@@ -90,6 +90,8 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 18. `attend` and `visualize` overwrite a unit that was not enqueued; the word stays unread and nothing reports it.
 19. `apply` removes its entry for good, while what it added to the field lasts only until the row's next look replaces the field.
 
+24. **`remember` takes account of `.state`.** The page says it need not: `.state` is part of the perception by then. In the code `remember` runs only while a `.state` slot is free (`maxStates`), tags what it keeps with the active `.state` code, and advances the slot.
+
 **Naming**
 
 20. `act` is one name for three things with one running flag: the loop's operator, a thought, and the generate walk's terminal.
