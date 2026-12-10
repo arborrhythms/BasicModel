@@ -26,7 +26,7 @@ On each round the model chooses one operation from one menu, reading cognition, 
 The operations are grouped by what they act on. Ideas and fields are the two sides of a concept, so their operators are operations on cognition.
 
 - **Sensory cortex** — `attend`, `imagine`, `analyse`, `synthesize`
-- **Cognition**, the cognitive graph — `cognize`, `imagine`, `intuit`
+- **Cognition**, the cognitive graph — `cognize`, `imagine`, `intuit`, `wholes`, `parts`, `lift`, `lower`
   - **One level** — `conceptualize`, `visualize`, `symbolize`, `interpret`
   - **Idea**, the intension — the mereological operators, nouns and verbs, `implies`, arithmetic
   - **Field**, the extension — `apply`, `bind`, `negate`, `ignore`, `measure`, `sign`
@@ -53,6 +53,10 @@ These drive the cognitive graph.
 - **`cognize`** — The general bottom-up operation on the graph: activity rises through the orders, with the previous state as its delayed input. It does not involve thinking. It is the same pump that `attend` drives, and it can serve as the tick as well.
 - **`imagine`** — The general top-down operation on the graph: activity falls from the active concepts to the sensory cortex.
 - **`intuit`** — The same pump as `cognize`, at the basic level only. It may prove unnecessary if `cognize` is always called.
+- **`wholes`** — The whole function over multiple orders. `conceptualize` is the same function at one level.
+- **`parts`** — The part function over multiple orders. `visualize` is the same function at one level.
+- **`lift`** — Project a selected symbol one order higher.
+- **`lower`** — Project a selected symbol one order lower.
 
 ### One level
 
@@ -166,14 +170,6 @@ Thought runs only on a closed sentence. One episode works on the sentence's ques
 - **`infer`** — Apply a held rule to a premise that matches its antecedent. The conclusion is no stronger than the premise, the match, or the rule.
 - **`inferBackward`** — Match a rule's consequent and return its antecedent as a new question.
 - **`act`** — Offer a meaning as the answer.
-
-## Probably obsolete
-
-- **`lift`** — One order up.
-- **`lower`** — One order down.
-- **`next`** — `attend` highlights the root in STM instead.
-- **`wholes`** — The single pass of `conceptualize`.
-- **`parts`** — The single pass of `visualize`.
 
 ## Online verb learning and sleep
 
