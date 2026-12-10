@@ -134,8 +134,14 @@ def test_output_traverses_symbol_concepts_percepts_output(loop_model):
     assert isinstance(construction, AnswerConstruction)
     assert construction.concepts.shape[0] == construction.percepts.shape[0] == 2
     assert construction.actual is construction.surface
-    assert [item['operation'] for item in construction.trace[-3:]] == [
-        'generate:grammar', 'generate:occurrences', 'reverse:order_zero']
+    assert construction.trace[-1]['operation'] == 'output:single'
+    from Understanding import MotorCortex
+    motor = u.motor_cortex
+    if motor is None:
+        motor = MotorCortex.silent(m._kept_field_at_done(u.sentence_records[-1].sentence))
+    expected = m.reverse(m.conceptualSpace.subspace.carrier_like(), field=motor)
+    torch.testing.assert_close(construction.surface, expected.materialize(), rtol=0, atol=0)
+    torch.testing.assert_close(construction.percepts, expected._reconstruction_percepts, rtol=0, atol=0)
     assert not any('synthesis_layer' in key or 'percept_adapter' in key for key in m.state_dict())
 
 
