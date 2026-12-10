@@ -5,7 +5,7 @@ The model runs in a loop after an input is presented. It first takes in the whol
 By default (`architecture.singlePassExplore=false`), when a reading produces remembered MTM slots (`.state`), each saved parse can be scored alongside the final rooted STM, and without a remembered slot, explore trials can still replay the reading and depart at eligible reading, binding, thought, or output choices (matching the [proposed STM, cognition, and pool-based binding spec](plans/2026-12-09-stm-cognition-and-bind.md)). Set `architecture.singlePassExplore=true` to compose once by default and restrict unremembered explore departures to downstream thought or output choices.
 
 
-Evidence has two lanes, written (for, against). Short-term memory (STM) holds a row of entries, oldest first; each entry is a tree. The *root* is the oldest entry and the *end* is the newest. Other terms are in the [Glossary](Glossary.md).
+Evidence has two lanes, written (for, against). A concept has an intension, its *idea*, and an extension, its *field*. Short-term memory (STM) holds up to eight chunks, each a small tree; the one most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)). Other terms are in the [Glossary](Glossary.md).
 
 ## One Open Attention Round
 
@@ -13,115 +13,131 @@ The model takes one broad reading of the input before choosing a focus.
 
 - **Bottom-up cognition.** Percepts (what, where, when) light candidate concepts on both lanes, and concepts light the symbols that hold them. Location is carried, so like content at two places stays apart.
 - **Present evidence only.** The open look uses the current observation alone; the delayed state has no part in it.
-- **What it leaves.** A conceptual field, and an attended buffer holding the strongest percepts. Nothing reaches STM, and no choice is spent.
+- **What it leaves.** A conceptual field. Nothing reaches STM, and no choice is spent.
 
 ## Multiple Focussed Attention Rounds
 
-On each round the model chooses one operation from one menu, reading its conceptual field, STM, and what it has just attended. Every choice costs a round, whether or not it does anything.
+On each round the model chooses one operation from one menu, reading its conceptual field and STM. Every choice costs a round, whether or not it does anything.
 
 - **Legality is learned.** Any operation may be chosen. One whose precondition fails does nothing and is charged.
 - **Availability grows with age.** Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operations on perception and cognition later.
 - **Ending.** A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty.
 - **Cost.** There is no charge per round. A row pays for illegal choices, for the length of its answer, for doing nothing at all, and for the load it puts on memory.
 
-The operations are of two kinds. *Rules* compose the entries of STM into trees. The rest move content between perception, cognition and action.
+Most operations read the field and write the field. A few move content between the field and something else.
 
-| Operation | Reads | Writes | Root of STM |
-| --- | --- | --- | --- |
-| attend | the input | attended buffer, field | stays |
-| enqueue | attended buffer | a new entry at the end | stays |
-| conceptualize | attended buffer | field | stays |
-| visualize | field | attended buffer | stays |
-| imagine | the root | attended buffer | stays |
-| think | the root | field | removed |
-| cognize, parts, wholes | field | field | stays |
-| next | — | — | moved to the end |
-| remember | STM tree | MTM (next .state slot); single winner saved to LTM at done | cleared |
-| dequeue | — | — | removed |
-| act | the root | the answer | removed |
-| a unary rule | the end | a node over it | stays |
-| a binary rule | the last two entries | one node over both | stays |
-| done | — | closes the row | stays |
+| Operation | Reads | Writes |
+| --- | --- | --- |
+| attend | the input | field |
+| conceptualize, visualize, think, cognize | field | field |
+| enqueue | field | tree |
+| dequeue | tree | field |
+| remember | tree | LTM |
+| act | tree | the answer |
+| done | — | closes the row |
 
 ### Expected STM traversal for comprehension
 
-Words arrive at the end, by `attend` then `enqueue`, and rules compose them there, so the newest material is reduced first. What leaves STM leaves from the root, oldest first: `think` takes it into cognition, `act` speaks it, `dequeue` drops it, `next` passes over it.
+Words arrive by `attend` and enter the tree by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operation steps through the chunks. `dequeue` returns a finished tree to cognition, `act` speaks it, and `remember` keeps it.
 
 ## Operations on the tree
 
-A rule replaces the entries it takes with one node that keeps them as children. A unary rule takes the end. A binary rule takes the last two: I1 the older, I2 the newer. The node inherits its order, place and time from its head, I1 unless noted. In generation a rule runs backwards, from a node to its operands; some reverses are exact, some need one operand known, some are a search.
+A rule applies an operator to the tree in focus and leaves one node, which holds the result beside the application that made it. Every operator is a noun or a verb. A verb sits one order above the nouns it applies to, ready to process them as they arrive. In generation a rule runs backwards, from a node to its operands.
 
-### Unary operations on concepts
+### Reference
 
-  - **`symbolize`** — The concept's symbol.
-  - **`interpret`** — The other concept a symbol holds: a word to its object, an object to its word.
-  - **`sign`** — Keep a word as a word.
-  - **`not`** — Exchange the two lanes. Its own inverse.
-  - **`non`** — Clear both lanes and keep the form: neither affirmed nor denied.
+  - **`symbolize`** — Select the word for an active object.
+  - **`interpret`** — The reverse: select the object for an active word.
+  - **`sign`** — Follow a word to what it entails. A synonym for `entails`.
+
+### Truth
+
+  - **`not`** — Negate: exchange the two lanes.
+  - **`non`** — Ignore: clear both lanes and keep the form.
   - **`measure`** — Cancel the evidence the lanes share; the remainder stays on the stronger lane.
-  - **`lift`**, **`lower`** — One order up; one order down. Exact inverses.
-  - **`marker`** — Apply a learned marking that shifts the lanes and keeps the form. Exactly reversible.
-  - **`pending`** — Mark an operator whose operand has not yet arrived.
-  - **`ask`** — Mark a description as a question.
 
-### Binary operations on concepts
+### Verbs and surface transformations
 
-  - **`intersection`** — (least for, greatest against). **`union`** — (greatest for, least against).
-  - **`add`**, **`subtract`**, **`multiply`**, **`divide`** — Arithmetic on each lane alone. Subtraction stops at zero.
-  - **`part`** — I1 as a part of I2. **`whole`** — the converse.
-  - **`implies`** — I1 the antecedent, I2 the consequent, kept in that order. The consequent does not fire.
-  - **`compound`** — Two constituents read as one; the head is I2.
-  - **`surface`** — A surface form I1 (tense, aspect) attached to content I2; the head is I2.
-  - **`swap`** — Exchange the two children of a node already built.
+Markers, delimiters, tense and aspect are all surface transformations, and all are modelled as verbs in the tree. Each operates on nodes at some order of the tree and sits one order above them.
+
+  - **`marker`** — A learned surface transformation of the node it sits over. Past tense sits on top of a verb and adds a *d* to its end; at a lower level of the tree the same verb turns *see* into *saw*.
+  - **Delimiters** — Verbs of the same kind, applied to the span they close.
+  - **`surface`** — A surface form (tense, aspect) attached to its content.
+  - **`pending`** — A verb waiting for the noun it will process.
+  - **`compound`** — Two constituents read as one.
+  - **`swap`** — Exchange the two children of a node.
+
+### Relation and arithmetic
+
   - **`bind`** — Join two elements whose identities are one. It can create a temporary symbol, at an order high enough in the tree to comprise both, that stands for the two as one thing.
-  - **Mereological relations** — Each keeps both operands and is read from their fields. `overlap`: common parts. `underlap`: common wholes. `complement`: I2 less I1. `connected`: overlap or a shared boundary. Internal, external, isomorphic and referential identity: agreement of parts, of wholes, of both, and of referents.
+  - **`implies`** — An antecedent and a consequent, kept in that order. The consequent does not fire.
+  - **`add`**, **`subtract`**, **`multiply`**, **`divide`** — Arithmetic on each lane alone.
+
+## Mereological operations on intensions
+
+These act on the intension of a concept, its idea, or on its extension, its field. They follow the definitions in [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology").
+
+  - **`intersection`** — The common part: (least for, greatest against).
+  - **`union`** — The common whole: (greatest for, least against).
+  - **`part`** — One operand as a part of the other. **`whole`** — the converse.
+  - **`overlap`** — Common parts. **`underlap`** — common wholes.
+  - **`complement`** — One operand less the other.
+  - **`connected`** — Overlap, or a shared boundary.
+  - **`boundary`** — The least whole that holds both operands with nothing between them.
+  - **Identity** — Internal: agreement of parts. External: of wholes. Isomorphic: of both. Referential: of referents.
+
+## Value operations
+
+Some operations must return a value, such as a truth value, and a graph has no logical return. The result is therefore visualized: it is cast into perceptible space, where it can be read like anything else that is perceived.
+
+  - **`ask`** — Return the truth value at the region of conceptual space that a sentence specifies.
+  - **`part`** — `part(a, b)` cannot hand back a number between −1 and 1. Its answer is a visualization in which the part of *a* that is present in *b* takes the value 1 and the part of *a* that is not present in *b* takes the value 0. Tentatively this is the visualization of `intersection(a, b) + (a − b)`. The book states the same thing as a proportion: *a* is a part of *b* to the degree that the visualization of *a* and *b* is the whole of the visualization of *a* (Equation 2.1, and section A.2 for the continuous form).
 
 ## Operations on perception, cognition and action
 
-These take no operands from the grammar and build no node.
+These build no node. The four that read and write the field are described in the appendix of [The Whole Part](background/theWholePart.epub) ("Relations").
 
 ### System1 Operations
 
 **Perception**
 
-  - **`attend`** — One look: pick one unread place in the input and fill the attended buffer with its strongest percepts. It pumps cognition one step and advances `.when`: this is the tick. Nothing is remembered yet.
-  - **`enqueue`** — The one way into STM: what was just attended becomes a new entry at the end, and its word counts as read.
-  - **`conceptualize`** — The attended buffer lights its basic concepts in the field.
-  - **`visualize`** — The reverse: the field lights the percepts of its basic concepts in the buffer.
-  - **`imagine`** — The root, taken all the way back down to percepts, fills the buffer. The root stays.
-  - **Delimiters** — Not chosen. Reading a delimiter sets a learned context that colours the choices after it.
+  - **`attend`** — One look: read one place in the input and write it to the field. It can instead highlight the root in STM that the model is working on. It pumps cognition one step and advances `.when`: this is the tick.
+  - **`conceptualize`** — The whole function: the field rises from sensation toward concepts.
+  - **`visualize`** — The part function, its reverse: the field falls from concepts toward sensation.
+  - **`enqueue`** — Transfer from the cognitive graph to the tree: the symbol of what is active in the field becomes a node in STM.
 
 **Cognition**
 
-  - **`think`** — Present the root to the field and remove it from STM.
+  - **`think`** — One serial step on the field: what the active symbol means is written back to the field.
   - **`cognize`** — Pump the recursion in cognition without a new look: the field rises through the orders and falls back, with the previous field as its delayed input. It is the same pump that `attend` drives, and it can serve as the tick as well.
-  - **`wholes`** — The rise alone. **`parts`** — the fall alone.
-  - **`next`** — Pass over the root: it moves to the end.
-  - **`remember`** — Snapshot the current STM tree into MTM at the current `.state` slot, clear STM, and advance `.state` (up to `maxStates`) so a distinct parse can be built; at `done`, single-pass exploratory scoring selects and saves **one** winning parse per stream to LTM.
-  - **`dequeue`** — Drop the root unused.
+  - **`dequeue`** — Transfer from the tree to the cognitive graph: the head tree is compiled in cognition and its result presented to the field.
+  - **`remember`** — Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field.
 
 **Action**
 
-  - **`act`** — Speak the root: take it back down to percepts, emit them in the tree's order at their places, and remove it from STM.
+  - **`act`** — Speak the tree in focus: take it back down to percepts and emit them in the tree's order at their places.
   - **`done`** — Close the row.
 
 ### System2 Operations
 
 Thought runs only on a closed sentence. One episode works on the sentence's question, its meaning with the open references left open, under a fixed budget. The same chooser picks each thought, and may conclude. A thought reads conceptual space and long-term memory (LTM); LTM is written only when the episode is kept.
 
-  - **`ask`** — Descend into an open question, and return with what was found.
   - **`query`** — Recall the best match in LTM for what is held. Concludes nothing.
   - **`bind`** — Bind one open reference to a referent from the situation or from what was recalled, under a temporary symbol that comprises both.
   - **`exist`** — The evidence a description itself carries.
-  - **`part`**, **`whole`**, **`is-a`**, **`has-a`**, **`implies`** — How far one operand is contained in the other. When kept, `is-a` teaches an identification and the others a membership.
+  - **`is-a`**, **`has-a`** — When kept, `is-a` teaches an identification and `has-a` a membership.
   - **`define`** — How nearly two operands are equal. When kept, a membership each way.
-  - **`not`**, **`non`**, **`measure`** — As on the tree, applied to the held meaning.
   - **`infer`** — Apply a held rule to a premise that matches its antecedent. The conclusion is no stronger than the premise, the match, or the rule.
   - **`inferBackward`** — Match a rule's consequent and return its antecedent as a new question.
   - **`intuit`** — The same pump as `cognize`, at the basic level only: learned intuition deposits what it expects into the field of what is known. It may prove unnecessary if `cognize` is always called.
-  - **`boundary`** — The least whole that holds both operands with nothing between them.
-  - **External, isomorphic and referential identity** — Compare two operands' wholes; their parts and wholes; their referents.
-  - **`act`** — Offer a meaning as the answer. It speaks only if the loop's `act` said nothing.
+  - **`act`** — Offer a meaning as the answer.
+
+## Probably obsolete
+
+  - **`lift`**, **`lower`** — One order up; one order down.
+  - **`imagine`** — In effect `visualize`.
+  - **`next`** — `attend` highlights the root in STM instead.
+  - **`wholes`**, **`parts`** — The single passes of `conceptualize` and `visualize`.
 
 ## Trust, narrative and `.state`
 

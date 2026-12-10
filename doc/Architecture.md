@@ -1928,7 +1928,7 @@ stands (Alec, 2026-12-07).
 similarity space such as our CS is a region of identity under a cone. So
 Sigma has, Pi is". A Sigma's entry is a membership: the kind has the member.
 A Pi's entry is identity: what falls under the row's cone is that thing.
-[The model loop](ModelLoop.md#binary-operations-on-concepts) (item 1.3,
+[The model loop](ModelLoop.md#system2-operations) (item 1.3,
 merged 2026-12-07) records the two as relations of LTM: `is-a`, "A
 definition recorded as an M1 across Π, with a concept on the left and a
 symbol on the right", and `has-a`, "Membership recorded as an M1 across Σ,
