@@ -19,6 +19,13 @@ Both `bind()` (high-order `Sigma` equivalence classes over occurrences) and `deq
 
 Because temporary bindings and compiled treelets differ across batch streams `b ∈ [0, B)` and explore/exploit trials, pool membership tensors live as per-stream runtime state (reset or restored between explore/exploit rounds and sentences), rather than as in-place mutations on shared batch-global `nn.Parameter` weights.
 
+## Physical `M0`/`M1` memory simplification
+
+Beside introducing the STM workspace operators and per-stream `Sigma`/`Pi` pools, this work physically consolidates STM, MTM, and LTM down to canonical `M0`/`M1` tensor structures in [Memory.py](../../bin/Memory.py):
+
+- Collapse `STMChunks`’s 22 separate field tensors down to minimal GPU-resident `M0` (idea/occurrence content and metadata) and `M1` (tree topology and relational edges) structures aligned with `LTM0`/`LTM1`.
+- Retire the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`) once remaining callers migrate to canonical `M0`/`M1` tensors, `ObjectStore`, `MTMRememberedBuffer`, and the per-stream `Sigma`/`Pi` pools.
+
 ## Identity, `.state`, and event space
 
 MTM retains occurrence histories (with immutable source `.where`, `.when`, and occurrence references) and manages the temporary `Sigma` pool for attention-guided `bind()`. Pool `Sigma` members are occurrences rather than bare type concepts, so unifying a coreference chain (`box → it₁ → it₂`) into one flat equivalence class `S_k = {box, it₁, it₂}` never conflates distinct objects observed in the same look.
