@@ -13,11 +13,11 @@ from nomination_fixtures import recurrent_word
 
 def placed_fixture():
     from ClauseRow import attach_clause_index
-    from Memory import STM0
+    from Memory import Ideas
     cs, cb, ps, alloc = fixture(meaning_pairs=2)
     from clock_fixtures import install
     install(cs._model)
-    store = STM0(cb.W.shape[-1], capacity=32, relation_capacity=8192)
+    store = Ideas(cb.W.shape[-1], capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(SimpleNamespace(), store, cs)
     a, b, base = word(cs, [(4,1.)]), word(cs, [(7,1.)]), word(cs, [(4,1.)])
     angles = torch.tensor([0.,10.])*math.pi/180

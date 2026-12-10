@@ -510,7 +510,7 @@ def test_40_question_form_applies_to_the_higher_order_proof(form, expected):
     from order_fixtures import force_order
     from Queries import ThoughtLTMCapability
     from QueryWork import QueryWorkBudget
-    from Memory import STM0
+    from Memory import Ideas
     from Meaning import ConceptualMeaning
     owner,(member,kind,prop)=_world((0,1,1))
     alloc=owner._concept_allocator
@@ -518,7 +518,7 @@ def test_40_question_form_applies_to_the_higher_order_proof(form, expected):
         alloc.symbol_types.setdefault(cid,set()).add('class')
     alloc.parts.add(member,kind,truth_plus=.8)
     alloc.parts.add(kind,prop,truth_plus=.6,truth_minus=.2)
-    store=STM0(owner.nDim,capacity=8)
+    store=Ideas(owner.nDim,capacity=8, address_domain='stm-v1', working=True)
     store._concept_owner=lambda:owner
     reader=ThoughtLTMCapability(store=lambda:store,equal=lambda *_:0.,tau_id=.5)
     leaf=reference_node(member)

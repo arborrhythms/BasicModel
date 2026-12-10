@@ -1,5 +1,5 @@
 """Step 1b: regions have one native owner; indexes cannot retain stale values."""
-from Memory import STM0
+from Memory import Ideas
 from chunk_fixtures import context as chunk_context
 from dataclasses import replace
 import torch
@@ -130,7 +130,7 @@ def test_stm_retains_addresses_and_reads_reinterpretation_without_a_copy():
     from test_sentence_expectation import layer, admit
     from ReferenceContext import SituationAddress
     discourse = layer()
-    store = STM0(4,capacity=8, relation_capacity=8192)
+    store = Ideas(4,capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     discourse._ltm_store = store
     observed=torch.eye(4)[:3]
     row=store.append_meaning(ConceptualMeaning.from_description(observed[0]))

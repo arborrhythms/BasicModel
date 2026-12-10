@@ -5,9 +5,9 @@ import torch
 from MeaningKernels import MeaningAction
 from Memory import MediumTermMemory
 from memory_fixtures import attach, put
-from Memory import STM0
+from Memory import Ideas
 
-ADDRESS_DOMAIN = STM0.address_domain
+ADDRESS_DOMAIN = 'stm-v1'
 from test_item20_round34_projection import record
 
 

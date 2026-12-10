@@ -148,11 +148,11 @@ def test_constituent_capacity_failure_and_invalid_local_ref_do_not_partially_wri
     assert len(store) == 0
 
 def _write_selected_observation(language, registry, entry, path):
-    from Memory import STM0
+    from Memory import Ideas
     # These coordinates (the world's concept width, _D) are conceptual
     # inputs, with no time band. The common writer retains them in working
     # memory (§17.15).
-    store = STM0(registry.space.nDim, capacity=16, percept_width=0)
+    store = Ideas(registry.space.nDim, capacity=16, percept_width=0, address_domain='stm-v1', working=True)
     from ClauseRow import attach_clause_index
     host = SimpleNamespace(languageSpace=language, grammatical_thoughts=registry)
     attach_clause_index(host, store, registry.space)

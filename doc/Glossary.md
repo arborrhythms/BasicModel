@@ -361,30 +361,40 @@ The spread of priming is that up-and-down traversal, and is no step of its
 own. The observed field is kept beside it, unchanged, as the unit delay. What is left, the trace, is what the request of `attend` reads of the
 looks before (`RequestRead.prime`).
 
-**STM.** Short-term memory: the chunks held while a sentence is read and
-thought about, some of them on a stack. The top of the stack is the most
-recent. In the source: `ShortTermMemory`.
+**Idea.** One conceptual point (intension) at *any* conceptual order (`0, 1, 2, …`),
+held as a row of an `Ideas` store (`Memory.Ideas` / `LongTermMemory` in durable
+LTM, or working nodes in `DecayingSTMState` / `STMChunks`). An idea carries its
+content and spatiotemporal coordinates (`.what`, `.where`, `.when`, `.state`),
+its conceptual `order` (`int8`, `-1` when unspecified), signed `trust`, `activity`,
+optional `referent`, `row_names` count, and episodic `episodic_concepts` /
+`episodic_values`. *(Canonical technical term for what older notes called `M0` /
+`LTM0`.)*
 
-**MTM.** Medium-term memory: where things are tried before they are kept. It
-counts what recurs and promotes concepts; from statements it makes
-concepts and the entries between them. The entries of
-a Pi and of a Sigma are tried in the same way: "small sparse pi and sigma
-matrices that operate on potential inputs. So candidates enter those
-medium-term structures easily, and are either promoted or forgotten according
-to their value as members". What it holds
-is easily promoted and easily forgotten. In the source: `MediumTermMemory`.
+**Relation.** A directed binary link between ideas, symbols, or other
+relations (`is-a`, `has-a`, `part`, `implies`/transition, or `type`), held as a
+row of a `Relations` store (`Memory.Relations`, attached as `.parts` on an
+`Ideas` store, and relational tree topology in `DecayingSTMState` / `STMChunks`).
+A relation's kind is inferred uniformly from its operands' types, orders, and
+timestamps (`Relations.infer_relation_kind`) rather than stored in separate
+per-kind classes. *(Canonical technical term for what older notes called `M1` /
+`LTM1`.)*
 
-**Candidate.** An entry or a row on trial in MTM, beside the Pi or the Sigma
-it would join. It starts at nothing, is read as an entry is, and is promoted
-or forgotten by its value as a member. A Pi's candidate is offered by what is
-found together, and is worth what both of its constituents say of it: one
-present without the other counts against it. A Sigma's candidate is offered by
-a thing found where a kind was expected. All looks in a sentence read the
-same promoted rows and entries. At sentence close, MTM weighs the observations
-from each stream’s retained reading in look and stream order. The next
-sentence can read the resulting promotions. In the source: MTM's candidate
-rows, `MTMPairRows` beside the Pi and `MTM1` beside the Sigma
-(`CandidateGrowth`).
+**STM.** Short-term memory: the decaying-activation chunks held while a
+sentence is read and thought about in a single-parent tree (`DecayingSTM` /
+`STMChunks`). The head is the live chunk with highest recency (`1.0` on enqueue
+or attend, decaying by `1/8` per cognition tick). In the source:
+`ShortTermMemory` (with working idea/relation rows in `Ideas` / `Relations`).
+
+**MTM.** Medium-term memory: manages temporary per-stream high-order `Sigma`/`Pi`
+pools (`TemporarySymbolPools`) for `bind()` identity equivalence classes and
+`dequeue()` treelet compilations, plus short-horizon object-identity,
+pending-meaning, and retrieved-LTM bookkeeping. Implicit `Pi`/`Sigma` candidate
+rows live directly on each `Layer` (`Layers.Layer`) rather than MTM candidate
+pools. In the source: `MediumTermMemory`.
+
+**Candidate.** An implicit `Pi` or `Sigma` row/entry on trial directly inside
+its owning `Layer`, starting near nothing and promoted or forgotten according to
+its value as a member.
 
 **Tie.** A word's link to an object, kept in MTM with a certainty of its own.
 An object is looked for before one is made, so two words may be tied to one
@@ -407,9 +417,12 @@ such as np, vp". A query on LTM matches against the rows' slots. In the
 source: `episodic_concepts`, `episodic_values`; four to a row, by
 `episodicConcepts`.
 
-**LTM.** Long-term memory: what is kept. Its rows hold ideas, each with the
-slots of its moment (`LTM0`), and relations between concepts (`LTM1`). It is read by content: a query matches the top of the STM stack
-against the rows, and the best row is pushed onto the stack.
+**LTM.** Long-term memory: what is kept across sentences and episodes. Its
+`Ideas` rows (`LongTermMemory`, legacy alias `LTM0`) hold ideas at any order
+alongside episodic slots of their moment, and its `Relations` rows (`.parts`,
+legacy alias `LTM1`) hold binary relations between ideas, symbols, and
+relations. It is recalled by content inner product or metadata query and
+projected into cognition / STM.
 
 ## Attention
 

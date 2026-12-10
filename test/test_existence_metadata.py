@@ -1,4 +1,4 @@
-from Memory import STM0
+from Memory import Ideas
 from dataclasses import replace
 """Complete descriptions, evidence provenance, and checkpoint ownership."""
 from types import SimpleNamespace
@@ -60,7 +60,7 @@ def test_actual_observation_writers_keep_roles_without_asserting_world_facts(mon
 
 def test_conflict_degrees_and_occurrences_survive_compaction_and_reset():
     from existence_fixtures import read_claim
-    store = STM0(6, capacity=8, relation_capacity=8192)
+    store = Ideas(6, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     first = store.append_meaning(_meaning(), trust=.8)
     second = store.append_meaning(_meaning(), trust=-.9)
     first_ref, second_ref = (store.occurrence_of(i) for i in (first,second))
@@ -76,7 +76,7 @@ def test_conflict_degrees_and_occurrences_survive_compaction_and_reset():
 
 def test_repeated_evidence_does_not_mutate_stored_support():
     from existence_fixtures import read_claim
-    store = STM0(6, capacity=8, relation_capacity=8192)
+    store = Ideas(6, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     for _ in range(4):
         row=store.append_meaning(_meaning(), trust=.4)
         assert read_claim(store,row)['support_true'] == pytest.approx(.4)
@@ -90,7 +90,7 @@ def test_live_description_owns_values_but_fact_storage_detaches():
     description = ConceptualMeaning.from_description(source)
     gradient = torch.autograd.grad(description.roles.square().sum(), source)[0]
     torch.testing.assert_close(gradient, 2 * source)
-    store = STM0(6, capacity=8, relation_capacity=8192)
+    store = Ideas(6, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     row = store.append_meaning(description,  trust=.8)
     with torch.no_grad():
         source.zero_()
@@ -114,11 +114,11 @@ def test_explicit_stm_layout_retains_all_roles(depth):
 
 def test_store_checkpoint_keeps_signed_evidence_without_a_sidecar():
     from existence_fixtures import read_claim
-    source = STM0(6, capacity=8, relation_capacity=8192)
+    source = Ideas(6, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     description = _meaning()
     row = source.append_meaning(description, trust=.85)
     state = {k:v.clone() for k,v in source.state_dict().items()}
-    restored = STM0(6, capacity=8, relation_capacity=8192)
+    restored = Ideas(6, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     restored.load_state_dict(state, strict=True)
     result = read_claim(restored,row)
     assert result['support_true'] == pytest.approx(.85)
@@ -157,7 +157,7 @@ def test_actual_model_checkpoint_preserves_signed_claim_identity(tmp_path):
 
 def test_checked_reader_keeps_both_sides_of_addressed_evidence():
     from existence_fixtures import read_claim
-    store = STM0(6, capacity=8, relation_capacity=8192)
+    store = Ideas(6, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     first=store.append_meaning(_meaning(),trust=.8)
     second=store.append_meaning(_meaning(),trust=-.9)
     positive,negative = read_claim(store,first),read_claim(store,second)

@@ -1,6 +1,6 @@
 # Proposed STM interface to cognition — Implemented (Item 1.15, 2026-12-10)
 
-> **Status:** Implemented in Phase 1 & Phase 2 (`bin/STMWorkspace.py`, `bin/TemporaryPools.py`, `bin/ValueOps.py`, `bin/CognitiveState.py`, `bin/RequestRead.py`, `bin/AttentionNetwork.py`, `bin/Memory.py`, `bin/Language.py`, `bin/ThoughtFaces.py`, `bin/SentenceAttends.py`, `bin/Models.py`, `bin/Spaces.py`). Legacy ledger/candidate-pool classes (`STM0`/`STM1`/`MTM0`/`MTM1`/`StagedIdeas`/`MTMPairRows`/`MTMLinks`) remain in place for existing consolidation/candidate callers while `MTMRememberedBuffer`, `ObjectStore`, `AttentionNetwork.mtm_*`, `STMChunks.next`, `think`, `imagine`, and `next` are retired.
+> **Status:** Implemented in Phase 1 & Phase 2 (`bin/STMWorkspace.py`, `bin/TemporaryPools.py`, `bin/ValueOps.py`, `bin/CognitiveState.py`, `bin/RequestRead.py`, `bin/AttentionNetwork.py`, `bin/Memory.py`, `bin/Language.py`, `bin/ThoughtFaces.py`, `bin/SentenceAttends.py`, `bin/Models.py`, `bin/Spaces.py`). All legacy ledger/candidate-pool classes (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `CandidateGrowth`, and `_cache` ledger views) have been retired alongside `MTMRememberedBuffer`, `ObjectStore`, `AttentionNetwork.mtm_*`, `STMChunks.next`, `think`, `imagine`, and `next`.
 
 STM is a graph operator with a symbolic workspace. Cognition processes percepts, compiles treelets, and drives motor output. STM exchanges symbols with cognition. Only `bind()` gives STM explicit access to MTM.
 
@@ -21,13 +21,13 @@ Both `bind()` (temporary binding symbols allocated from a high-order `Sigma` poo
 
 Because temporary binding symbols and compiled treelets differ across batch streams `b ∈ [0, B)` and explore/exploit trials, pool membership tensors live as per-stream runtime state (reset or restored between explore/exploit rounds and sentences), rather than as in-place mutations on shared batch-global `nn.Parameter` weights.
 
-## Physical `M0`/`M1` memory simplification
+## Physical `Ideas`/`Relations` memory simplification
 
-Beside introducing the decaying-activation STM workspace (`1.0` recency decaying `1/8` per `attend()` or `cognize()` tick, in-place chunks with single-parent trees, no shifting/copying, and no reference counts) and per-stream `Sigma`/`Pi` pools, this work simplifies operators (`apply` replacing `think`, `visualize` replacing `imagine`, retiring `next`, rule rows, and the attended buffer) and consolidates STM/MTM/LTM down to canonical `M0`/`M1` tensor structures in [Memory.py](../../bin/Memory.py):
+Beside introducing the decaying-activation STM workspace (`1.0` recency decaying `1/8` per `attend()` or `cognize()` tick, in-place chunks with single-parent trees, no shifting/copying, and no reference counts) and per-stream `Sigma`/`Pi` pools, this work simplifies operators (`apply` replacing `think`, `visualize` replacing `imagine`, retiring `next`, rule rows, and the attended buffer) and consolidates STM/MTM/LTM down to canonical `Ideas` and `Relations` tensor structures in [Memory.py](../../bin/Memory.py):
 
-- **MTM as binding-symbol manager:** Reduce MTM to creating/updating `bind()`’s temporary binding symbols in the cognitive graph and managing references to them (mapping active short-term identities/occurrences to their active binding symbol slot and lifecycle). `remember()` writes an `M` directly to LTM (tagged with the current `.state` and charged its conceptual-field reconstruction loss), retiring `ObjectStore`, `mtm_obj_proj`, and `MTMRememberedBuffer`.
-- Collapse `STMChunks`’s 22 separate field tensors down to minimal GPU-resident `M0` (idea/occurrence content and metadata) and `M1` (tree topology and relational edges) structures aligned with `LTM0`/`LTM1`.
-- Retire the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`) once remaining callers migrate to canonical `M0`/`M1` tensors, the per-stream `Sigma`/`Pi` pools, and MTM’s binding-symbol references.
+- **MTM as binding-symbol manager:** Reduce MTM to creating/updating `bind()`’s temporary binding symbols in the cognitive graph and managing references to them (mapping active short-term identities/occurrences to their active binding symbol slot and lifecycle). `remember()` writes an idea directly to LTM (tagged with the current `.state` and charged its conceptual-field reconstruction loss), retiring `ObjectStore`, `mtm_obj_proj`, and `MTMRememberedBuffer`.
+- Collapse `STMChunks`’s 22 separate field tensors down to minimal GPU-resident idea (`Ideas`) and relation (`Relations`) structures aligned with `LongTermMemory` (`Ideas`) and `Relations`.
+- Retired the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`), replacing callers with canonical `Ideas`/`Relations` tensors, the per-stream `Sigma`/`Pi` pools, and MTM’s binding-symbol references.
 
 ## Identity, `.state`, and event space
 
@@ -65,7 +65,7 @@ STM holds chunks. Each chunk is a small tree and stays where it was placed; noth
 
 At any time the chunk in focus has one root, and that tree is the derivation itself.
 
-- **One application per node.** Every combination is an operator applied to an operand, with the result held beside the application: `M1(S, M1(VP, NP))`, where a phrase-structure grammar writes `S → NP VP`.
+- **One application per node.** Every combination is an operator applied to an operand, with the result held beside the application: `Relation(S, Relation(VP, NP))`, where a phrase-structure grammar writes `S → NP VP`.
 - **Operators are concepts.** Each operator is a noun or a verb, one order above what it applies to, and is pumped through the tree operator first: “The cat jumped” is `jumped(the(cat))`.
 - **Grounded leaves.** Every leaf is an occurrence of an order-zero concept, with its source `.where` and `.when`.
 - **A tree of occurrences.** The derivation projects onto the concept graph, and the projection can fold: one concept can occur twice. A second use of the same occurrence is a `bind()`, never a second parent.

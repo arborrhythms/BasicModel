@@ -212,7 +212,12 @@ class PartClosing:
                 event = ConceptualMeaning.from_description(point,
                     bindings={'_relations': (entry[1],)} if entry[0] == RELATION else {},
                     extension=getattr(value.identity.get('result_composition'), 'extension', ()))
-                self.working.append_meaning(event, evidence=pair)
+                event_order = getattr(value, 'order', -1)
+                self.working.append_meaning(
+                    event,
+                    evidence=pair,
+                    order=-1 if event_order is None else event_order,
+                )
             if record.get('mention'):
                 mention = entry
                 if entry[0] != OCCURRENCE:

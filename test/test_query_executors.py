@@ -1,5 +1,5 @@
 """A selected checked thought preserves its declared object and effects."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 from dataclasses import replace
 
@@ -26,7 +26,7 @@ def test_content_query_keeps_all_roles_and_conflicting_fact_sources():
     for ref in refs:
         force_order(cs, ref[1], 0)
         cs._csw_concept_row(0, ref[1])
-    store = STM0(16, percept_width=0, capacity=1024, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
     from index_fixtures import one_hot_unfold
     idea = replace(_meaning(), role_refs=(refs[0], None, None))
     first = store.append_meaning(idea,  trust=0.6)
@@ -86,7 +86,7 @@ def test_removed_quantize_raises_without_symbol_snapping():
 def test_query_does_not_fill_an_unconstrained_name_from_a_held_row():
     from meaning_fixtures import unsupported as question
     cs = _cs()
-    store = STM0(16, percept_width=0, capacity=1024, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
     retained = ConceptualMeaning.from_description(torch.ones(16))
     row = store.append_meaning(retained,  evidence=(1., 0.))
     memory = SimpleNamespace(retrieved_frames=lambda **kwargs: (store.row(row),))
@@ -108,7 +108,7 @@ def test_ask_preserves_the_complete_open_question_and_schedules_same_controller(
     torch.testing.assert_close(calls[0].roles,question.roles)
     torch.testing.assert_close(result['value'].roles,question.roles)
     assert result['result_kind']=='subgoal'
-    store = STM0(16, percept_width=0, capacity=16, relation_capacity=32)
+    store = Ideas(16, percept_width=0, capacity=16, relation_capacity=32, address_domain='stm-v1', working=True)
     empty=_signature('ask','argin1').invoke(_context(_cs(), store=store),question)
     assert empty['frames']==() and empty['support_true']==empty['support_false']==0.
 

@@ -115,7 +115,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         assert all(occurrence is not None for row in context for occurrence in row)
         for b, alternative in enumerate((True, False)):
             expected = candidates[b_idx, alternative]
-            # Context reads the retained occurrence/Part view after STM1
+            # Context reads the retained occurrence/Part view after working Relations
             # dissolves; it does not retain the trial's wide operand array.
             stored = model.symbolSpace.ltm_store.meaning_of(
                 model.symbolSpace.ltm_store.location(context[b][-1]))

@@ -1,6 +1,6 @@
 """Native support reads, independent meters and sentence lifetime isolation."""
 import pytest
-from Memory import STM0
+from Memory import Ideas
 import torch
 
 

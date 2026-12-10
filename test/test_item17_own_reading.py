@@ -12,7 +12,7 @@ COUNTING = tuple(str(k) for k in range(1, 10))
 #: A sentence longer than any taught (five words and its mark; the
 #: lesson's longest is three and its mark). A sentence of seven words and
 #: its mark overflowed the thought store of this small model after a lesson
-#: (``OverflowError`` in ``STM1.add``, a first run of this pass).
+#: (``OverflowError`` in ``Relations.add``, a first run of this pass).
 LONGER = ('Who is there is Felix.',)
 #: The bounds of the two stages, in rounds over the stage's set.
 WORD_BOUND, SENTENCE_BOUND = 16, 12

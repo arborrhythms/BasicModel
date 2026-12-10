@@ -1,5 +1,5 @@
 """Item 3.0 step 1: semantic compression, tagged chains and percept time."""
-from Memory import STM0
+from Memory import Ideas
 from Occurrence import operand_name
 import copy
 from dataclasses import replace
@@ -264,7 +264,7 @@ def test_close_records_placement_and_addressed_read_finds_idea(monkeypatch):
     direction = torch.nn.functional.normalize(derived.placement[a], dim=0)
     torch.testing.assert_close(value[3:4], direction * radius)
     assert not value[4:5].any()
-    store = STM0(5, capacity=4, percept_width=0, relation_capacity=8192)
+    store = Ideas(5, capacity=4, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     row = store.append_idea(value, trust=1.)
     cue = ConceptualMeaning.from_description(value)
     assert not store.cued_rows(cue, max_candidates=4, work=QueryWorkBudget(8))['value']

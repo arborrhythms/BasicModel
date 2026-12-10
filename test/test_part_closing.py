@@ -396,7 +396,7 @@ def test_lifted_sign_is_not_mistaken_for_its_open_percept(monkeypatch):
 
 def test_retained_pair_translates_its_selected_stm_idea(monkeypatch):
     from dataclasses import replace
-    from Memory import STM0, OCCURRENCE, RELATION, SYMBOL
+    from Memory import Ideas, OCCURRENCE, RELATION, SYMBOL
     from ClauseRow import Composition
 
     f = SentenceFixture(monkeypatch)
@@ -406,7 +406,7 @@ def test_retained_pair_translates_its_selected_stm_idea(monkeypatch):
     right = Composition(template, reference=f.noun('b'))
     term = Composition(template, (left, right), operation='part')
     clause = replace(clause, composition=term)
-    source = STM0(f.store.nDim, 4, relation_capacity=16)
+    source = Ideas(f.store.nDim, 4, relation_capacity=16, address_domain='stm-v1', working=True)
     value = torch.arange(f.store.nDim, dtype=template.dtype, device=template.device) / f.store.nDim
     child = source.append_idea(value)
     head = source.parts.add((OCCURRENCE, source.row_name(child)), (SYMBOL, f.noun('b')))

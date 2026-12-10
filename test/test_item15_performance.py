@@ -364,8 +364,8 @@ def test_stm_builds_only_its_own_relation_table(monkeypatch):
         constructed.append(type(self))
         original(self, capacity)
     monkeypatch.setattr(Memory.LTM1, '__init__', observed)
-    store = Memory.STM0(4, 8, relation_capacity=16)
-    assert constructed == [Memory.STM1]
+    store = Memory.Ideas(4, 8, relation_capacity=16, address_domain='stm-v1', working=True)
+    assert constructed == [Memory.Relations]
     assert store.parts._occurrence_store() is store
 
 

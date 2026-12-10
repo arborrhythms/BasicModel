@@ -1,5 +1,5 @@
 """October 8 repair contracts; no arithmetic executor or seeded learner."""
-from Memory import STM0
+from Memory import Ideas
 from dataclasses import replace
 from generation_fixtures import undeclared_arguments
 from types import SimpleNamespace
@@ -130,7 +130,7 @@ def test_pending_relation_fills_in_place_in_both_arrival_orders(forward_first):
 
 def test_configured_store_still_raises_when_full():
     from Memory import LTM0
-    store = STM0(4, capacity=1, relation_capacity=8192)
+    store = Ideas(4, capacity=1, relation_capacity=8192, address_domain='stm-v1', working=True)
     store.append_idea(torch.ones(4))
     with pytest.raises(OverflowError, match='capacity exhausted'):
         store.append_idea(torch.zeros(4))

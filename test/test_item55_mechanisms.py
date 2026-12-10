@@ -1,5 +1,5 @@
 """§12 mechanism certificates. No learned grammar or identity gate is claimed."""
-from Memory import STM0
+from Memory import Ideas
 from dataclasses import fields
 import gc
 from pathlib import Path
@@ -549,7 +549,7 @@ def test_absences():
     import Language
     from ClauseRow import Clause
     from Memory import LTM0
-    store = STM0(4,8, relation_capacity=8192)
+    store = Ideas(4,8, relation_capacity=8192, address_domain='stm-v1', working=True)
     assert not {'timestamp','_next_ts'} & set(store.state_dict())
     assert not any(hasattr(store,name) for name in ('timestamp','_next_ts','write_timestamp','recent','_timestamp_source'))
     assert 'eternal' not in {f.name for f in fields(Clause)}

@@ -62,7 +62,7 @@ def candidate_eligible(owner, identity, record, *, kind, order, stream, allow_pr
 
 
 def chunk_candidates(owner, kind, order, stream):
-    """Read unpooled retained members through STM0/LTM0's common reader."""
+    """Read unpooled retained members through the Ideas/LongTermMemory common reader."""
     from Memory import STMChunks as chunks
     stm = getattr(owner, 'stm', None)
     if stm is None or stream is None:

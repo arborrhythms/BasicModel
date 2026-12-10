@@ -1,5 +1,5 @@
 """Document-relative addresses, re-witnessing, and versioned layout checkpoints."""
-from Memory import STM0
+from Memory import Ideas
 import copy
 import json
 from pathlib import Path

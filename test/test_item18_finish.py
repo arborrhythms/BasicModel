@@ -407,7 +407,7 @@ def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeyp
     from ThoughtReferences import evidence_pair, open_slots
     from test_normal_thought_controller import _catalog_world
     model, registry, memory, part, _whole = _catalog_world()
-    store = model.symbolSpace.ltm_store = __import__('Memory').STM0(16, percept_width=0, capacity=32, relation_capacity=8192)
+    store = model.symbolSpace.ltm_store = __import__('Memory').Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     configure_model_index(model, store)
     cue = replace(ConceptualMeaning.from_description(torch.eye(16)[0]), role_refs=(part, None, None))
     row = store.append_meaning(cue)
@@ -438,7 +438,7 @@ def test_an_empty_read_inside_a_conclusion_writes_its_operand_recursively(operat
     from ThoughtStream import integrate, write
     from test_normal_thought_controller import _catalog_world
     model, registry, _memory, part, _whole = _catalog_world()
-    store = model.symbolSpace.ltm_store = __import__('Memory').STM0(16, percept_width=0, capacity=32, relation_capacity=8192)
+    store = model.symbolSpace.ltm_store = __import__('Memory').Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     configure_model_index(model, store)
     cue = replace(ConceptualMeaning.from_description(torch.eye(16)[0]), role_refs=(part, None, None))
     row = store.append_meaning(cue)

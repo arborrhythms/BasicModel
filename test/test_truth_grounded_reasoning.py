@@ -3,7 +3,7 @@ reasoning.md): QuerySpec framing + the hard tools is_true / is_part_direct /
 evaluate. Unit tests, no trained model -- the reasoner reads a hand-built
 LTM0 and an optional model stub.
 """
-from Memory import STM0
+from Memory import Ideas
 
 import sys
 import os
@@ -69,7 +69,7 @@ class TestQuerySpec(unittest.TestCase):
 def _store(rows_ideas=(), rows_partof=()):
     """Build a LTM0. rows_ideas = [(vec, trust)]; rows_partof =
     [(np1, np2, trust)]."""
-    s = STM0(width=24 if rows_partof else 8, capacity=32, percept_width=0, relation_capacity=8192)
+    s = Ideas(width=24 if rows_partof else 8, capacity=32, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     for vec, trust in rows_ideas:
         s.append_idea(vec, trust=trust)
     for np1, np2, trust in rows_partof:

@@ -130,8 +130,8 @@ class TestLtmBounded(_LtmTestBase):
             batch=1, ltm_capacity=3,
         )
         self.layer = layer
-        from Memory import STM0
-        store = STM0(2, capacity=layer.ltm_capacity)
+        from Memory import Ideas
+        store = Ideas(2, capacity=layer.ltm_capacity, address_domain='stm-v1', working=True)
         layer._ltm_store = store
         rows = [store.append_idea(torch.full((2,), float(i+3)), trust=1.) for i in range(3)]
         rows = rows + rows

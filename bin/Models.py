@@ -5494,9 +5494,9 @@ class BaseModel(Mereology, nn.Module):
                 )
 
         # Retired occurrence columns and index caches are not restore inputs.
-        from Memory import LTM0, StagedIdeas
+        from Memory import LongTermMemory
         index_owners = [name for name, module in self.named_modules(remove_duplicate=False)
-                        if isinstance(module, LTM0) and not isinstance(module, StagedIdeas)]
+                        if isinstance(module, LongTermMemory)]
         retired_leaf_columns = {name + '.' + column for name in index_owners
             for column in ('leaf_codes', 'leaf_offsets', 'leaf_complete', 'index_stream',
                            'posting_codes', 'posting_roles', 'posting_rows',
@@ -7302,9 +7302,7 @@ class BasicModel(BaseModel):
         """
         store = getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None)
         if store is not None and hasattr(store, 'flush_pending_writes'):
-            from Memory import StagedIdeas
-            if not isinstance(store, StagedIdeas):
-                store.flush_pending_writes()
+            store.flush_pending_writes()
         for space in self.spaces:
             if hasattr(space, 'End'):
                 space.End()
@@ -7756,6 +7754,7 @@ class BasicModel(BaseModel):
                     state_code=reading.state_code,
                     dedup_state=True,
                     source_event_id=source_event_id,
+                    order=int(getattr(reading, 'order', -1)),
                 )
                 ltm_rows.append(row)
 
@@ -10027,7 +10026,8 @@ class BasicModel(BaseModel):
             )
             ltm_row = None
             if commit_ltm and root_slot >= 0 and getattr(self, "ltm", None) is not None:
-                ltm_row = self.ltm.append_idea(root.detach(), trust=1.0)
+                root_order = int(stm_state[STMChunks.ORDERS][0, root_slot].item())
+                ltm_row = self.ltm.append_idea(root.detach(), trust=1.0, order=root_order)
 
         return dict(
             root=root,

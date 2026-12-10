@@ -1052,9 +1052,9 @@ class Attends:
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
         from contextlib import nullcontext
-        from Memory import LTM0, StagedIdeas
+        from Memory import LongTermMemory
         ltm = getattr(getattr(self.model, 'symbolSpace', None), 'ltm_store', None)
-        ctx = ltm.read_only_sentence() if isinstance(ltm, LTM0) and not isinstance(ltm, StagedIdeas) else nullcontext()
+        ctx = ltm.read_only_sentence() if isinstance(ltm, LongTermMemory) else nullcontext()
         with ctx:
             return self._run_compose_loop_body()
 

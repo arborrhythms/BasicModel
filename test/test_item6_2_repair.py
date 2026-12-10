@@ -1,5 +1,5 @@
 """Constituent ownership at thought filling, before any index or write."""
-from Memory import STM0
+from Memory import Ideas
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -30,7 +30,7 @@ def test_saved_construction_binds_and_writes_the_child():
     assert resolved.constituents == (child,)
     assert not open_slots(resolved)
     assert evidence_pair(resolved) == (.8, .2)
-    store = STM0(4, capacity=8, relation_capacity=8192)
+    store = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store))
     index = write(model, resolved, row=0)
     assert len(store) == 3
@@ -52,7 +52,7 @@ def test_fill_rebases_into_nonempty_goal_and_keeps_nested_ownership():
     assert nested.constituents == (leaf,)
     assert nested.role_refs[0] == ('constituent', 0)
     assert goal.constituents == (existing,) and goal.role_refs[0] is None
-    store = STM0(4, capacity=8, relation_capacity=8192)
+    store = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store))
     idea = replace(atom(), role_refs=(resolved.role_refs[0],None,None),
         constituents=resolved.constituents, scope=(('existing',resolved.role_refs[2]),))
@@ -81,7 +81,7 @@ def test_multiple_roles_share_the_imported_child_without_reindexing_goal():
 def test_occurrence_binding_also_carries_the_supplied_constituent_table():
     child = atom(.5)
     supplied = replace(atom(), constituents=(child,))
-    store = STM0(4, capacity=8, relation_capacity=8192)
+    store = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     index = store.append_meaning(supplied,  evidence=(.8, .2))
     occurrence = store.occurrence_of(index)
     result = fill(question(atom(), (('referent', 0),)),

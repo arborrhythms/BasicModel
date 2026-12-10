@@ -312,8 +312,8 @@ def test_prior_statement_is_a_reference_candidate_before_noun_columns_exist(has_
 def test_thought_menu_checks_open_reference_types_before_choice():
     from dataclasses import replace
     from test_normal_thought_controller import _catalog_world
-    from Memory import STM0
-    ADDRESS_DOMAIN = STM0.address_domain
+    from Memory import Ideas
+    ADDRESS_DOMAIN = 'stm-v1'
     model, registry, memory, part, whole = _catalog_world()
     root = registry.form('part', part, whole)
     # An existing statement occurrence is a valid closed relation operand,

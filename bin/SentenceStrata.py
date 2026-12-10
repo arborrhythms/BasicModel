@@ -1,4 +1,4 @@
-"""The sentence trace supplies the word tree. Semantic ideas occupy STM0 and STM1."""
+"""The sentence trace supplies the word tree. Semantic ideas occupy Ideas and Relations."""
 from dataclasses import replace
 import weakref
 
@@ -6,14 +6,18 @@ import torch
 from architecture import WHERE_WIRES, WHEN_WIRES
 from torch import nn
 
-from Memory import STM0, OCCURRENCE, SYMBOL, RELATION
+from Memory import Ideas, OCCURRENCE, SYMBOL, RELATION
 from Meaning import ConceptualMeaning, require_sentence_tensor
 from ReadingIndex import ReadingIndex
 
 
-class IdeaStack(STM0):
+class IdeaStack(Ideas):
     """A trial's native semantic entries, beside its immutable word tree."""
+    address_domain = 'stm-v1'
+
     def __init__(self, *args, action_capacity=0, word_capacity=0, **kwargs):
+        kwargs.setdefault('address_domain', 'stm-v1')
+        kwargs.setdefault('working', True)
         super().__init__(*args, **kwargs)
         # A semantic binding can explicitly name the idea's referent. A
         # lexical row may have the same referent without that annotation.
@@ -47,7 +51,7 @@ class IdeaStack(STM0):
             self._operation_rows = rows = like.new_empty(self._action_capacity, *rows.shape[1:])
         return rows[:len(like)].detach().zero_()
 
-    def append_closed_idea(self, point, *, identity, evidence, entry, surprise, name):
+    def append_closed_idea(self, point, *, identity, evidence, entry, surprise, name, order=-1):
         if point.shape != (self.nDim,):
             raise ValueError('idea width differs from its store')
         require_sentence_tensor(point.isfinite().all(), 'non-finite occupied meaning role', FloatingPointError)
@@ -55,7 +59,7 @@ class IdeaStack(STM0):
         self._reserve_idea_name(name)
         first = len(self)
         try:
-            row = self._append_point(point, evidence, reference, entry, surprise, None)
+            row = self._append_point(point, evidence, reference, entry, surprise, None, order=order)
         finally:
             self.__dict__.pop('_next_row_name', None)
         self._identity_bound[first:len(self)] = identity is not None
@@ -130,7 +134,7 @@ class IdeaStack(STM0):
         count = len(concepts)
         start, end = len(self), len(self) + count
         if end > self.capacity:
-            raise OverflowError('STM0 construction capacity exhausted')
+            raise OverflowError('working Ideas construction capacity exhausted')
         if points.shape != (count, self.nDim):
             raise ValueError('word ideas must have the width of their STM store')
         require_sentence_tensor(points.isfinite().all(), 'non-finite occupied meaning role', FloatingPointError)
@@ -210,7 +214,7 @@ class Trace:
 
 
 class Tree:
-    address_domain = STM0.address_domain
+    address_domain = 'stm-v1'
 
     def __init__(self, trace, ideas):
         self._trace = trace
@@ -279,7 +283,7 @@ class Tree:
             heads[at] = OCCURRENCE, name
         from PartsOfSpeech import operation_name
         # An operand references an earlier pair or an actual idea name. Publish
-        # all pairs to this trial's STM1 together, in the original write order.
+        # all pairs to this trial's Relations together, in the original write order.
         pairs = []
         def join(left, right):
             pairs.append((left, right))
@@ -392,8 +396,9 @@ class SentenceStrata(nn.Module):
             percept_width=percept_width, relation_capacity=relation_capacity,
             episodic_concepts=episodic_concepts)
             for _ in range(self.trials*self.streams))
-        self.recent_stores = nn.ModuleList(STM0(width, self.recent, percept_width=percept_width,
-            relation_capacity=relation_capacity) for _ in range(self.streams))
+        self.recent_stores = nn.ModuleList(Ideas(width, self.recent, percept_width=percept_width,
+            relation_capacity=relation_capacity, address_domain='stm-v1', working=True)
+            for _ in range(self.streams))
         self._leases = [None] * len(self.idea_stores)
         self._traces = [None] * len(self.idea_stores)
         self._names = 0
@@ -409,7 +414,7 @@ class SentenceStrata(nn.Module):
                                 f'{len(program.actions)-len(program.leaves)}/{self.operators} operations')
         self._expire_trial(index)
         ideas = self.idea_stores[index]
-        ideas.address_domain = STM0.address_domain
+        ideas.address_domain = 'stm-v1'
         record = getattr(program, 'action_index', None)
         if record is None:
             record = ReadingIndex(program.actions, len(program.leaves), language)
@@ -435,7 +440,7 @@ class SentenceStrata(nn.Module):
 
     def trace_point(self, address):
         if isinstance(address, tuple):
-            if len(address) != 3 or address[:2] != ('ltm', STM0.address_domain):
+            if len(address) != 3 or address[:2] != ('ltm', 'stm-v1'):
                 return None
             name = address[2]
         else:

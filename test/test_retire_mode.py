@@ -1,5 +1,5 @@
 """Item 3.0 step 4: chooser opening, structural references and supplied silence."""
-from Memory import STM0
+from Memory import Ideas
 from dataclasses import fields, replace
 from types import SimpleNamespace
 import ast
@@ -112,7 +112,7 @@ def test_mode_api_and_old_semantic_layout_are_rejected():
     assert 'mode' not in ConceptualMeaning.from_description(torch.ones(4)).metadata()
     assert not hasattr(AskLayer, 'meaning_mode') and not hasattr(ThoughtReferences, 'question')
     assert 'meaning_mode' not in Grammar.RuleDef._fields
-    store = STM0(4, capacity=4, relation_capacity=8192)
+    store = Ideas(4, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     assert not hasattr(store,'semantic_extras')
 
 

@@ -1,5 +1,5 @@
 """Reference collections, state errors and the bounded shared sentence stores."""
-from Memory import STM0
+from Memory import Ideas
 from Occurrence import operand_name
 import json
 import os
@@ -372,8 +372,8 @@ def test_state_teachers_use_later_references_and_keep_stored_values_detached():
     from VerbLearning import observe
     from ModalLearning import observe as observe_modal
     from Layers import Error
-    from Memory import STM0
-    ADDRESS_DOMAIN = STM0.address_domain
+    from Memory import Ideas
+    ADDRESS_DOMAIN = 'stm-v1'
     owner, store, key, timeline, action, modifier, sources = seat(alternative=False)
     pool = owner.mtm
     previous = dict(pool.entries)
@@ -544,7 +544,7 @@ def test_unnamed_reference_reenters_a_pending_words_later_definition():
 
 def test_shared_sentence_strata_operator_references_gradients_and_expiry():
     from SentenceStrata import SentenceStrata
-    from Memory import STM0, STM1, LTM0, LTM1
+    from Memory import Ideas, Relations, LTM0, LTM1
     from OperationSeats import Seat
     from Understanding import Reading
     words = torch.rand(2, 4, requires_grad=True)
@@ -563,7 +563,7 @@ def test_shared_sentence_strata_operator_references_gradients_and_expiry():
             targets=words, end_state=words.mean(0), concept_ids=torch.tensor([10, 11]), operation_values=frames)
     a = strata.capture(reading(0), language, 0)
     b = strata.capture(reading(1), language, 0)
-    assert STM0.point_of_row is LTM0.point_of_row and STM1.references is LTM1.references
+    assert Ideas.point_of_row is LTM0.point_of_row and Relations.references is LTM1.references
     assert not hasattr(strata, 'banks')
     assert a.tree.forest()[0][1] == 0 and b.tree.forest()[0][1] == 1
     assert len(a.action_index.steps) == 3 and a.action_index.operands[2] == (0, 1)
@@ -662,7 +662,7 @@ def test_thought_trial_rollback_preserves_expired_external_references_without_re
     from Memory import LTM0
     from Meaning import ConceptualMeaning
     from ThoughtStrata import construct, write, snapshot, restore
-    external = STM0(4, capacity=4, relation_capacity=8192)
+    external = Ideas(4, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     row = external.append_idea(torch.ones(4))
     address = external.occurrence_of(row)
     stores = construct(1, 2, 4, episodic_concepts=0)

@@ -154,13 +154,13 @@ a present event to that identity, is decided in direction and is not part of
 the mechanism.
 
 **One relation records membership.** An
-LTM1 row is two tagged references, the two truth lanes and an activity,
+Relations row is two tagged references, the two truth lanes and an activity,
 $\mathrm{Part}(x, y)$, and its reading comes from its referents' types: two
 situations a conditional, a situation and a speech individual an
 attribution, an object and a word a definition, two kinds a subsumption, a
-singleton an equality. LTM1 and the taxonomy over symbols are therefore one
+singleton an equality. Relations and the taxonomy over symbols are therefore one
 structure, and its Part edges with their evidence are the membership
-evidence of the table above. An LTM0 row is one concept, an idea, and
+evidence of the table above. An Ideas row is one concept, an idea, and
 carries no identity.
 
 **Continuity at every order.** Order 1's continuity generalizes
@@ -316,7 +316,7 @@ mereological space:
 
 - **All symbols in one mereological tree.** Every symbol of every order
   lives in one structure, the rows of the Pi at each order with the Part
-  edges of `LTM1`: a form is a percept whose code is the set of its parts
+  edges of `Relations`: a form is a percept whose code is the set of its parts
   in the percept cube ([Mereology](Mereology.md)); a kind is tied to its
   members, an individual to its occurrences, a sentence to its
   constituents, by Part edges. One tree, all orders, one relation; two
@@ -389,7 +389,7 @@ class of lines parallel to a given line. The learning sequence:
 "The same side" is the symbol the mentions read to; the other sides must be
 distinct, as events at different places or times or as different identities
 in MTM; and the word is given the raised concept as its object. Each
-definition is an LTM1 row, and the raise fires when `raiseCount` (default 3)
+definition is an Relations row, and the raise fires when `raiseCount` (default 3)
 pairwise distinct members have joined the shared side (§11). An identity
 sentence composes as `part`; in thought, `define` writes it as two
 relations, `part` each way, and the raise counts the pairs `define` wrote.
@@ -434,12 +434,12 @@ MTM pool, which is input to output prediction, and is credited through the
 derivative.
 
 **Explicit and implicit definitions, judged together.** "multiple
-DEF in LTM1 can be used to train the fold being used in the symbolic
+DEF in Relations can be used to train the fold being used in the symbolic
 order loop, and that's really all we need for integration. We can keep
 the explicit and implicit definitions, and their match or mismatch is a
 judgement process, just as in human cognition." The implicit meaning is the
 concept's place in conceptual space, set by the words that occur with it.
-The explicit meaning is its definitions, LTM1 rows that give its members and
+The explicit meaning is its definitions, Relations rows that give its members and
 its classes. The fold raise collects two rows that occur in matching
 contexts under a parent one order up, and definition rows supply its
 targets. A definition is evidence for membership and the fold's reading is
@@ -461,8 +461,8 @@ space of events." Each order's concepts are placed in a space of their own:
 the context that places a row holds every order, since priming connects
 across orders, but a step moves a row only relative to rows of its own order
 (Placement, below), and a symbol's cone is tested against one order's
-concepts alone. Strata remain the structure of LTM as well: LTM0
-occurrences, LTM1 relations, the derived LTM2. Crowding is answered by the placement objective's
+concepts alone. Strata remain the structure of LTM as well: Ideas
+occurrences, Relations relations, the derived LTM2. Crowding is answered by the placement objective's
 negatives. What §9 keeps: all symbols in the one mereological tree, the Part
 edges as the record of membership, and membership read by edge, not by
 distance.
@@ -483,7 +483,7 @@ Unit tests may force a word's part of speech or order ("unit tests can
 force parts of speech").
 
 **Where a definition is stored.** A relation's stratum is read from its
-argument tags, so both "this is Felix" and "Felix is a cat" are LTM1 rows.
+argument tags, so both "this is Felix" and "Felix is a cat" are Relations rows.
 Reading each definition in the stratum of the class it builds would put the
 second in LTM2; the stratum is derived when read, so that choice changes
 reading, not storage.
@@ -493,7 +493,7 @@ reading, not storage.
 **IS is not special; a row between known concepts is a relation across
 them.** "We shouldn't mark 'is' as special, this is just a part of the
 equals() operator that will eventually store known concepts across a
-relation rather than as a single idea." A positive LTM1 row whose two
+relation rather than as a single idea." A positive Relations row whose two
 referents are both concepts of known order is a member of the whole
 only when the member is exactly one order below it, a class and its member
 as §10 defines them (`ConceptAllocator.class_member`). Any other such row is
@@ -520,7 +520,7 @@ concepts live in topological spaces; symbols do not.
 relations can happen immediately, but that will not immediately raise the
 order; it serves as evidence over many trials. This will help us
 disambiguate synonyms, indexicals, and relations of order." A relation is
-built first, in STM1 or LTM1; the row is written at the sentence close, and
+built first, in Relations or Relations; the row is written at the sentence close, and
 no single row moves an order. The raise reads the accumulated rows, by one
 rule at every order: a concept joined by positive rows, above
 `raiseEvidence` (default 0), to `raiseCount` pairwise distinct concepts at
@@ -538,7 +538,7 @@ coincide are synonyms; a word whose relata share nothing is a pointer; and
 which concept sits above which is read from whether every member of one is a
 member of the other, as `pervasion` reads the Part store. Nothing counts
 broken transitivity: a concept joined to several distinct concepts at its
-order is read off the LTM1 rows, by inspection.
+order is read off the Relations rows, by inspection.
 
 **Minting and raising are different.** `raiseCount` governs raising only.
 `conceptMintCount` governs minting only: it is the recurrence at which MTM
@@ -571,7 +571,7 @@ does and stays an MTM reference until the model has perceptual input
 
 **No forcing; the class is the raise's outcome.** When `interpret` handles a
 pointing word, the ordinary mechanism runs. "Even 'This is a / this is
-b' will create two LTM1 relations that both involve 'this', which will cause
+b' will create two Relations relations that both involve 'this', which will cause
 a raise, but eventually the ambiguity of 'this' will cause its identity to
 be empty (meaning that it could be a symbol for anything)." The word's first
 kept definition mints the identity its mention named and defines the word to

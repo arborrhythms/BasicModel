@@ -1,5 +1,5 @@
 """Item 2.7 §29: durable reuse, lexical exclusion, epoch and reading contracts."""
-from Memory import STM0
+from Memory import Ideas
 import copy
 import json
 from pathlib import Path

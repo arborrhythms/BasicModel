@@ -9,11 +9,11 @@ from nomination_fixtures import recurrent_word
 
 def world(*, meaning_pairs=2):
     from ClauseRow import attach_clause_index
-    from Memory import STM0
+    from Memory import Ideas
     from Meaning import ConceptualMeaning
     from test_review13_subspaces import fixture, word
     owner, bank, _, _ = fixture(meaning_pairs=meaning_pairs)
-    store = STM0(bank.W.shape[-1], capacity=16, relation_capacity=8192)
+    store = Ideas(bank.W.shape[-1], capacity=16, relation_capacity=8192, address_domain='stm-v1', working=True)
     owner.symbolSpace = SimpleNamespace(ltm_store=store)
     attach_clause_index(SimpleNamespace(), store, owner)
     rows = [word(owner, [(source, 1.)]) for source in (4, 7)]

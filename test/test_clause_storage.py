@@ -3,7 +3,7 @@
 The September 28 amendment keeps fixture identification evidence explicit
 beside source trust; equal numbers below are independently supplied.
 """
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 from dataclasses import replace
 
@@ -19,7 +19,7 @@ from architecture import WHERE_WIRES
 
 
 def test_end_row_has_shared_references_and_field_coordinates():
-    store = STM0(4, capacity=8, relation_capacity=8192)
+    store = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     assert not hasattr(store, 'refs')
     assert 'refs' not in store.state_dict()
     assert store.slots.shape == (8, 4)
@@ -27,10 +27,10 @@ def test_end_row_has_shared_references_and_field_coordinates():
 
 
 def test_both_evidence_poles_survive_checkpoint_separately_from_neither():
-    store = STM0(4, capacity=8, relation_capacity=8192)
+    store = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     both = store.append_idea(torch.ones(4), evidence=(.8,.8))
     neither = store.append_idea(torch.ones(4))
-    restored = STM0(4, capacity=8, relation_capacity=8192)
+    restored = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     restored.load_state_dict(store.state_dict())
     assert restored.trust[both:both+2].tolist() == pytest.approx([.8, -.8])
     assert restored.row(neither)['evidence'] == (0., 0.)
@@ -249,7 +249,7 @@ def test_addressed_end_content_preserves_each_signed_row():
     from test_query_vp_boundaries import _context
     from QueryWork import QueryWorkBudget
     cs = _cs()
-    store = STM0(8, capacity=8, percept_width=0, relation_capacity=8192)
+    store = Ideas(8, capacity=8, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     from ClauseRow import attach_clause_index
     attach_clause_index(SimpleNamespace(), store, cs)
     point = torch.arange(8.).float() / 8

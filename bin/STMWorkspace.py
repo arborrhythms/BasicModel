@@ -1,4 +1,4 @@
-"""In-place decaying-activation STM workspace over canonical M0 and M1 tensors.
+"""In-place decaying-activation STM workspace over canonical idea and relation tensors.
 
 Implements the physical decaying-activation STM specification:
 - Each chunk is a small single-parent tree living in fixed-shape ``[B, C, ...]``
@@ -21,9 +21,9 @@ import torch
 
 
 class DecayingSTMState(NamedTuple):
-    """GPU-resident M0 (idea/occurrence) and M1 (tree topology) STM tensors."""
+    """GPU-resident idea and relation (single-parent tree topology) STM tensors."""
 
-    # M0: content & immutable source occurrence metadata
+    # Ideas: content, order, & immutable source occurrence metadata
     intension: torch.Tensor    # [B, C, D]
     evidence: torch.Tensor     # [B, C, 2]
     symbol: torch.Tensor       # [B, C] long (-1 unset)
@@ -33,7 +33,7 @@ class DecayingSTMState(NamedTuple):
     tick: torch.Tensor         # [B, C] long (-1 unset)
     occurrence: torch.Tensor   # [B, C] long (-1 unset)
     recency: torch.Tensor      # [B, C] float32 (live root recency in [0, 1])
-    # M1: single-parent tree topology
+    # Relations: single-parent tree topology
     parent: torch.Tensor       # [B, C] long (-1 root/free)
     children: torch.Tensor     # [B, C, 2] long (-1 leaf/free)
     operator: torch.Tensor     # [B, C] long (-1 leaf/free)
@@ -117,10 +117,10 @@ class DecayingSTM:
         )
 
     @staticmethod
-    def m0_m1_dict(state: DecayingSTMState) -> dict[str, dict[str, torch.Tensor]]:
-        """Expose canonical ``M0`` and ``M1`` tensor views for STM."""
+    def ideas_relations_dict(state: DecayingSTMState) -> dict[str, dict[str, torch.Tensor]]:
+        """Expose canonical ``ideas`` and ``relations`` tensor views for STM."""
         return {
-            "M0": {
+            "ideas": {
                 "intension": state.intension,
                 "evidence": state.evidence,
                 "symbol": state.symbol,
@@ -131,13 +131,15 @@ class DecayingSTM:
                 "occurrence": state.occurrence,
                 "recency": state.recency,
             },
-            "M1": {
+            "relations": {
                 "parent": state.parent,
                 "children": state.children,
                 "operator": state.operator,
                 "valid": state.valid,
             },
         }
+
+    m0_m1_dict = ideas_relations_dict
 
     @staticmethod
     def roots_mask(state: DecayingSTMState) -> torch.Tensor:

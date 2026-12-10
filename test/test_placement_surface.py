@@ -113,8 +113,8 @@ def test_promotion_keeps_its_id_seed_and_has_no_higher_order_form(monkeypatch):
     cs, derived, rows, reading = lesson(monkeypatch)
     cs._symbolic_order = 3
     cb = cs.similarity_codebook
-    from Memory import STM0
-    store = STM0(cb.W.shape[-1], capacity=32, percept_width=3, relation_capacity=8192)
+    from Memory import Ideas
+    store = Ideas(cb.W.shape[-1], capacity=32, percept_width=3, relation_capacity=8192, address_domain='stm-v1', working=True)
     object.__setattr__(cs, '_clause_store_ref', weakref.ref(store))
     attach_clause_index(SimpleNamespace(), store, cs)
     values = []

@@ -169,9 +169,9 @@ def test_word_read_starts_from_factual_previous_context_and_never_forecasts_itse
     inputs=[]
     hook=head.word_predictor.register_forward_pre_hook(lambda _,args:inputs.append(tuple(v.detach().clone() for v in args)))
     try:
-        from Memory import STM0
+        from Memory import Ideas
         from test_sentence_expectation import own_store
-        own_store(head, STM0(4, capacity=head.ltm_capacity))
+        own_store(head, Ideas(4, capacity=head.ltm_capacity, address_domain='stm-v1', working=True))
         row = head._ltm_store.append_idea(torch.eye(4)[2], trust=-.8, referent=('sym', 2))
         head.include_occurrence(0, head._ltm_store.occurrence_of(row))
         word_distribution(head,words,keys,valid,torch.tensor([[0,1]]))

@@ -14,14 +14,14 @@ def _source():
 
 
 def test_55a_one_clock_and_no_second_counter_is_read_as_time():
-    from Memory import LTM0, STM0
+    from Memory import LTM0, Ideas
     names = ('model_clock', '_ModelTimeEncoding', '_model_tick', 'when_encoding.t ', 'when_age_scale',
              'age_band', 'age_interval', 'relative_idea', 'next_time')
     for file, text in _source().items():
         for name in names:
             assert name not in text, (file, name)
     # A store names its rows by a count; its time is the model's present.
-    for store in (LTM0(20, capacity=2, percept_width=16), STM0(12, 2)):
+    for store in (LTM0(20, capacity=2, percept_width=16), Ideas(12, 2, address_domain='stm-v1', working=True)):
         assert 'names_issued' in dict(store.named_buffers())
         assert not any('clock' in name for name, _ in store.named_buffers())
 

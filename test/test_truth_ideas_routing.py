@@ -120,9 +120,9 @@ class TestStmLtmTrust(unittest.TestCase):
         disc = SymbolExpectation(4, 3, 4, concept_dim=4, batch=1)
         disc.set_symbol_bank(torch.eye(disc.concept_dim))
         payload = torch.randn(3, 4)
-        from Memory import STM0
+        from Memory import Ideas
         from test_sentence_expectation import own_store
-        own_store(disc, STM0(4, capacity=disc.ltm_capacity))
+        own_store(disc, Ideas(4, capacity=disc.ltm_capacity, address_domain='stm-v1', working=True))
         disc._ltm_store.append_idea(payload[0], trust=.7)
         chain = disc.get_stm_chain(b=0)
         self.assertEqual(len(chain), 1)

@@ -1,5 +1,5 @@
 """Item 6.5 mechanism certificates; no passing seed is selected."""
-from Memory import STM0
+from Memory import Ideas
 from order_fixtures import force_order
 import itertools
 from types import SimpleNamespace
@@ -216,7 +216,7 @@ def test_unretained_innovation_cannot_change_population_cost(monkeypatch):
     from Memory import LTM0
     from Meaning import ConceptualMeaning
     columns = component_fixture()
-    store = STM0(4, capacity=8, relation_capacity=8192)
+    store = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     meaning = ConceptualMeaning.from_description(torch.eye(4)[0])
     row = store.append_meaning(meaning,    evidence=(1., 0.))
     owner = columns.owner

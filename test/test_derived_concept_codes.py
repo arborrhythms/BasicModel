@@ -4,7 +4,7 @@ The outgoing lookup/blend tests are retained in review13-settled-before.
 The settled native-subspace arithmetic is in test_review13_subspaces.py.
 """
 import pytest
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 import torch
 from torch import nn
@@ -21,7 +21,7 @@ def test_predicted_rows_do_not_cross_streams_or_read_placement_conduction():
     from Meaning import ConceptualMeaning
     cs, cb, alloc = fixture()
     a, b, c = [word(cs, [(p, 1.)]) for p in (4, 7, 8)]
-    store = STM0(3, capacity=8, relation_capacity=8192)
+    store = Ideas(3, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     cs.symbolSpace = SimpleNamespace(ltm_store=store)
     from ClauseRow import attach_clause_index
     attach_clause_index(SimpleNamespace(), store, cs)

@@ -106,10 +106,10 @@ def test_mereological_derive_cached_lookup_matches_exactly_with_zero_host_reads(
     assert torch.equal(recomputed, fresh2)
 
 
-def test_relations_remove_retain_and_mtm_links_do_zero_host_reads():
-    from Memory import LTM1, MTM1, MTMLinks, SYMBOL, LINK_IDENTITY, LINK_PENDING, _cache_inc_link, _cache_dec_link, _cache_clear_kind
+def test_relations_remove_and_retain_do_zero_host_reads():
+    from Memory import Relations
 
-    rel = LTM1(capacity=32)
+    rel = Relations(capacity=32)
     r1 = rel.add(10, 20, truth_plus=1.0)
     r2 = rel.add(20, 30, truth_plus=1.0)
     r3 = rel.add((rel.RELATION, r1), (rel.RELATION, r2), ref_kinds=(rel.RELATION, rel.RELATION), truth_plus=0.5)
@@ -147,42 +147,13 @@ def test_relations_remove_retain_and_mtm_links_do_zero_host_reads():
     assert counts == {"bool": 0, "tolist": 0, "item": 0}
     assert len(rel) == 1 and rel.find(40, 50) is None
 
-    # Test MTMLinks _cache_dec_link and _cache_clear_kind with zero host reads.
-    links = MTMLinks(capacity=32)
-    pool = SimpleNamespace(_cache=SimpleNamespace(parts=links))
-    _cache_inc_link(pool, (SYMBOL, 1), (SYMBOL, 2), LINK_IDENTITY)
-    _cache_inc_link(pool, (SYMBOL, 3), (SYMBOL, 4), LINK_PENDING)
-    _cache_inc_link(pool, (SYMBOL, 5), (SYMBOL, 6), LINK_IDENTITY)
-    links._index()
-    links._sort()
-
-    with count_host_reads() as counts:
-        _cache_dec_link(pool, (SYMBOL, 1), (SYMBOL, 2), LINK_IDENTITY)
-    assert counts == {"bool": 0, "tolist": 0, "item": 0}
-    assert links.find((SYMBOL, 1), (SYMBOL, 2)) is None
-
-    with count_host_reads() as counts:
-        _cache_clear_kind(pool, LINK_PENDING)
-    assert counts == {"bool": 0, "tolist": 0, "item": 0}
-    assert links.find((SYMBOL, 3), (SYMBOL, 4)) is None
-    assert links.find((SYMBOL, 5), (SYMBOL, 6)) is not None
-
-    # MTM1 retains the same inherited zero-host-read behavior.
-    mtm1 = MTM1(capacity=16, strength=1.0)
-    e = mtm1.add(7, 8, truth_plus=1.0)
-    assert e is not None
-    with count_host_reads() as counts:
-        mtm1.remove(7, 8)
-    assert counts == {"bool": 0, "tolist": 0, "item": 0}
-    assert len(mtm1) == 0
-
 
 def test_ltm_read_only_during_sentence_and_flushed_at_reset():
-    from Memory import LTM0, StagedIdeas
+    from Memory import Ideas, LongTermMemory
     import MemoryActivity
     from Language import SymbolSpace
 
-    store = LTM0(nDim=20, capacity=16, percept_width=16, relation_capacity=32, episodic_concepts=2)
+    store = LongTermMemory(nDim=20, capacity=16, percept_width=16, relation_capacity=32, episodic_concepts=2)
     p0 = torch.zeros(20)
     p0[0] = 1.0
     p1 = torch.zeros(20)
@@ -229,22 +200,20 @@ def test_ltm_read_only_during_sentence_and_flushed_at_reset():
     assert store.parts.find(21, 22) is not None
     assert float(store.activity[r0]) > act_before
 
-    # StagedIdeas (MTM) is NOT made read-only even if defer_writes is called on parent or itself.
-    from Memory import MediumTermMemory
-    mtm = MediumTermMemory(capacity=8, n_vectors=16)
-    staged = mtm.staging_store(store)
-    staged.defer_writes(True)
+    # Working Ideas stores are NOT made read-only even during read_only_sentence().
+    working = Ideas(20, capacity=16, percept_width=16, relation_capacity=32, episodic_concepts=2,
+                    address_domain='stm-v1', working=True)
     with store.read_only_sentence():
-        idx = staged.append_idea(p1, trust=0.5)
-        assert idx == 0 and len(staged) == 1
+        idx = working.append_idea(p1, trust=0.5)
+        assert idx == 0 and len(working) == 1
         assert len(store.pending_writes) == 0
 
     # Deferred retain_idea_batch + written_complete replays retained rows cleanly on flush.
-    staged.row_names[0] = 77
-    staged.referent[0] = 88
+    working.row_names[0] = 77
+    working.referent[0] = 88
     rows_arg = torch.tensor([0], dtype=torch.long)
-    names_arg = staged.row_names[rows_arg]
-    refs_arg = staged.referent[rows_arg]
+    names_arg = working.row_names[rows_arg]
+    refs_arg = working.referent[rows_arg]
     called_rows = []
     orig_wc = MemoryActivity.written_complete
 
@@ -257,7 +226,7 @@ def test_ltm_read_only_during_sentence_and_flushed_at_reset():
     MemoryActivity.written_complete = track_wc
     try:
         with store.read_only_sentence():
-            retained = store.retain_idea_batch([(staged, rows_arg, names_arg, refs_arg)], written=True)
+            retained = store.retain_idea_batch([(working, rows_arg, names_arg, refs_arg)], written=True)
             assert len(retained) == 0
             orig_mod_wc(store, retained)
             assert len(store) == 2

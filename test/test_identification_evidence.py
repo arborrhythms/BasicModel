@@ -1,5 +1,5 @@
 """Round 3a: testimony enters the pair; field order and both poles persist."""
-from Memory import STM0
+from Memory import Ideas
 from dataclasses import replace
 
 import pytest
@@ -46,7 +46,7 @@ def test_clause_order_and_evidence_are_stored_without_a_program():
     row = store.write_clause(clause)
     assert store.row(row)['order'] == 3
     assert store.trust[row:row+2].tolist() == pytest.approx([.75, -.5])
-    restored = STM0(4, capacity=8, relation_capacity=8192)
+    restored = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     from types import SimpleNamespace
     from ClauseRow import attach_clause_index
     attach_clause_index(SimpleNamespace(), restored, store._concept_owner())

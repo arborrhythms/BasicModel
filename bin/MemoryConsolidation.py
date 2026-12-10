@@ -90,12 +90,16 @@ def consolidate(owner, store, *, context=None, key=None, batch=0, rows=None, wri
     points = torch.nn.functional.pad(points[:, :width], (0, max(0, width - points.shape[-1])))
     plans = []
     for index, value in zip(sources, points.unbind(), strict=True):
-        reference = store.referent_of(index)
-        if reference is not None:
-            order = store.order_of_row(index)
+        stored_order = int(store.order[index]) if hasattr(store, 'order') and index < len(store.order) else -1
+        if stored_order >= 0:
+            order = stored_order
         else:
-            orders = [alloc.order_of(int(cid)) for cid in store.episodic_concepts[index].tolist() if cid >= 0]
-            order = max(orders, default=-1) + 1
+            reference = store.referent_of(index)
+            if reference is not None:
+                order = store.order_of_row(index)
+            else:
+                orders = [alloc.order_of(int(cid)) for cid in store.episodic_concepts[index].tolist() if cid >= 0]
+                order = max(orders, default=-1) + 1
         if order < 0:
             raise ValueError('an active idea refers to an unavailable concept')
         plans.append((order, value))

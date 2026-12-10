@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import torch
 
 from ClauseRow import attach_clause_index
-from Memory import LTM0, STM0
+from Memory import LTM0, Ideas
 from Spaces import ConceptualSpace
 from test_basicmodel import _populate_test_config
 
@@ -20,7 +20,7 @@ def native_store(width=4, capacity=32, points=(), *, percept_width=0, order_limi
         owner.similarity_codebook.W.sigmoid_()
     store = (LTM0(width, capacity=capacity, percept_width=percept_width,
                   episodic_concepts=episodic_concepts) if percept_width
-             else STM0(width, capacity=capacity, relation_capacity=8192))
+             else Ideas(width, capacity=capacity, relation_capacity=8192, address_domain='stm-v1', working=True))
     object.__setattr__(store, '_fixture_owner', owner)
     # The store's rows take the present of a model clock at zero.
     from clock_fixtures import install

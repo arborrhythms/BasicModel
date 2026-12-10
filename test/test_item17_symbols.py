@@ -840,7 +840,7 @@ def test_cert_c_an_operator_class_reads_its_arguments_through_symbols(lesson_at_
     for each row and no other. The formal arguments are the operator's
     signature, which bounds what it changes; it reads the conceptual
     activation, so the class may grow entries on other symbols
-    (candidate growth, :func:`CandidateGrowth.sigma_step`). Those are
+    (candidate growth, :meth:`Layers.Layer.forward_candidates`). Those are
     counted and allowed.
 
     An entry stated at the making is one the class's own path stated: the

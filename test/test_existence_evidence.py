@@ -1,5 +1,5 @@
 """Existence evidence must match the complete conceptual description."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +18,7 @@ def _description():
 def test_addressed_claims_preserve_conflicting_support():
     from existence_fixtures import read_claim
     subject = _description()[0]
-    store = STM0(6, capacity=8, relation_capacity=8192)
+    store = Ideas(6, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     positive = store.append_idea(subject, trust=.8)
     negative = store.append_idea(subject, trust=-.9)
     assert read_claim(store,positive)['support_true'] == pytest.approx(.8)

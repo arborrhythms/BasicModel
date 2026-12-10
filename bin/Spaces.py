@@ -16993,7 +16993,6 @@ class ConceptualSpace(Space):
                 store = self._closed_clause_store()
                 reference = (('ltm', store.address_domain, concept_id[1])
                              if store is not None and concept_id[0] == OCCURRENCE else concept_id)
-                store = self.mtm.idea_store(reference, store)
                 index = None if store is None else store.location(reference)
                 return -1 if index is None else store.order_of_row(index, _seen)
             if concept_id[0] in ('sym', SYMBOL, RELATION):
@@ -19873,7 +19872,7 @@ class ConceptualSpace(Space):
         identity_codes = getattr(self.similarity_codebook, 'mereology', None)
         if primary is not None and identity_codes is not None:
             # Percept location is carried separately from concept content.
-            # A positional percept must not seed signed coordinates in STM1,
+            # A positional percept must not seed signed coordinates in Relations,
             # including when the eager peer path has no indexed decode.
             source_width = int(getattr(subspace, 'nWhat', primary.shape[-1]))
             primary = F.pad(primary[..., :source_width],

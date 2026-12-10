@@ -436,7 +436,7 @@ def calibrate_model_batch_size(
             cs.mtm.transient_used.clone(),
             dict(cs.mtm.closes),
             {k: dict(v) for k, v in cs.mtm.accesses.items()},
-            tuple(cs.mtm.m1._retrieved_meta.keys()),
+            tuple(cs.mtm._retrieved_meta.keys()),
             stm_ms,
             when_time_snap,
             when_code_snap,

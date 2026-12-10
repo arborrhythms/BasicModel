@@ -185,11 +185,11 @@ def test_mtm_temporary_pools_red_balloon_timeline_and_bind():
     pools.resize_streams(4)
     assert pools.sigma_active.shape == (4, 4) and pools.pi_active.shape == (4, 2)
 
-    # MediumTermMemory exposes TemporarySymbolPools on .pools separate from .candidate_growth.
+    # MediumTermMemory exposes TemporarySymbolPools on .pools with retired candidate pools gone.
     mtm = MediumTermMemory(capacity=8, horizon=4, n_vectors=16, field_width=D, streams=2, concept_dim=D)
     assert isinstance(mtm.pools, TemporarySymbolPools)
     assert not hasattr(mtm, "objects") and not hasattr(mtm, "remembered_buffer")
-    assert mtm.candidate_growth == (None, None)
+    assert not hasattr(mtm, "candidate_growth") and not hasattr(mtm, "_cache")
     tok = mtm.open(('s', 0, 1), kind=BALLOON, when=1, value=v1)
     mtm.bind(tok, ('s', 1, 2), kind=POPPED, when=2, value=v2)
     assert int(mtm.pools.sigma_active[0].sum()) == 1
@@ -253,7 +253,7 @@ def test_stm_flat_view_and_export_m0_order():
     assert int(flat.order[0, left_c]) == 0 and int(flat.concept[0, left_c]) == 3
     assert int(flat.order[0, right_c]) == 2 and int(flat.concept[0, right_c]) == 5
 
-    stm0, stm1 = stm.export_m0_m1(stream=0)
+    stm0, stm1 = stm.export_ideas_relations(stream=0)
     assert set(stm0.order[:len(stm0)].tolist()) == {0, 1, 2}
     assert len(stm1) == 1
 

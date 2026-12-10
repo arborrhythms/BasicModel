@@ -605,7 +605,8 @@ def read(model, bank, concepts):
             point[store.when_start-WHERE_WIRES:store.when_start] = wires[turn, b]
             point[store.when_start:store.when_start+4] = when_of(bank.table[b, w], bank.width)[:, 0]
             row = store.append_idea(point, referent=None if cid < 0 else ('sym', cid),
-                trust=trust[b], entry=(episode_ids[turn, b], episode_values[turn, b]))
+                trust=trust[b], entry=(episode_ids[turn, b], episode_values[turn, b]),
+                order=(0 if cid < 0 else owner._concept_source_order(cid)))
             heads[b] = store.parts.append_occurrence(heads[b], store.row_name(row),
                                                      [r for r in held[b] if r >= 0])
     # The sentence's own: before its first leaf and after its last.

@@ -1,5 +1,5 @@
 """Free variables, stored columns, exhaustion and formation provenance (§14)."""
-from Memory import STM0
+from Memory import Ideas
 from dataclasses import replace
 from types import SimpleNamespace
 import pytest

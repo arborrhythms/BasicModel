@@ -1,5 +1,5 @@
 """Only the explicit evidence owner can admit assertions after kernel retirement."""
-from Memory import STM0
+from Memory import Ideas
 import pytest
 import torch
 from Memory import LTM0
@@ -19,7 +19,7 @@ def test_part_without_supplied_evidence_stays_unverified():
 def test_explicit_fact_admission_preserves_full_description_and_trust():
     from existence_fixtures import read_claim
     description = ConceptualMeaning.from_payload(torch.eye(6)[:3].flatten()[None],depth=1,layout='infix')
-    store = STM0(18,capacity=8,percept_width=0, relation_capacity=8192)
+    store = Ideas(18,capacity=8,percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     row = store.append_meaning(description,trust=-.8)
     result = read_claim(store,row)
     assert result['support_false'] == pytest.approx(.8)

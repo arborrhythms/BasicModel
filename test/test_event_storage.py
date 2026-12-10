@@ -30,8 +30,7 @@ def test_event_uses_its_kept_result_after_a_verb_projects_the_relation(monkeypat
     written = {}
     f.store.write_clause(clause, trust=.7, written_rows=written)
     event = written.get('root_event_occurrence') or written['root_occurrence']
-    source = f.cs.mtm.idea_store(event, f.store)
-    actual = source.slots[source.location(event)].clone()
+    actual = f.store.slots[f.store.location(event)].clone()
     if f.store.when_start is not None:
         actual[f.store.when_start:f.store.when_start+4] = result[f.store.when_start:f.store.when_start+4]
     torch.testing.assert_close(carrier(f.cs, actual), carrier(f.cs, result), rtol=0, atol=0)
@@ -49,9 +48,8 @@ def test_embedded_event_takes_its_sentences_authority(monkeypatch, trust):
     f.store.write_clause(root, trust=trust, written_rows=written)
     event = written['event_occurrence', id(child)]
     group = written['occurrence_groups'][event]
-    source = f.cs.mtm.idea_store(event, f.store)
-    assert source is not f.store and f.store.location(event) is None
-    assert [float(source.trust[source.location(row)]) for row in group] == pytest.approx(
+    assert f.store.location(event) is not None
+    assert [float(f.store.trust[f.store.location(row)]) for row in group] == pytest.approx(
         [.8*trust, -.25*trust] if trust else [0.])
 
 
@@ -64,17 +62,16 @@ def test_event_close_carries_its_own_operated_field(monkeypatch):
     clause = replace(clause, identity=dict(event=(0, 1, 0, -1, 0, True),
         result=point, result_composition=result))
     meanings = []
-    staged = f.cs.mtm.staging_store(f.store)
-    append = staged.append_meaning
+    append = f.store.append_meaning
     def capture(meaning, **kwargs):
         meanings.append(meaning)
         return append(meaning, **kwargs)
-    monkeypatch.setattr(staged, 'append_meaning', capture)
+    monkeypatch.setattr(f.store, 'append_meaning', capture)
     f.store.write_clause(clause, trust=.7)
     assert meanings[-1].extension == (field,)
 
 
-def test_staged_action_outcome_survives_restore_and_expires_with_its_participant(monkeypatch):
+def test_action_outcome_lands_in_durable_store_and_survives_mtm_restore(monkeypatch):
     from Memory import MediumTermMemory
     f = SentenceFixture(monkeypatch)
     pool = f.cs.mtm
@@ -84,7 +81,7 @@ def test_staged_action_outcome_survives_restore_and_expires_with_its_participant
     written = {}
     relation = f.store.write_clause(clause, trust=.7, written_rows=written)
     address = written['root_event_occurrence']
-    assert isinstance(relation, tuple) and f.store.location(address) is None
+    assert isinstance(relation, tuple) and f.store.location(address) is not None
     subject = f.store.append_idea(value)
     subject = f.store.occurrence_of(subject)
     pool.open(subject, kind=None, when=0, value=value)
@@ -98,40 +95,33 @@ def test_staged_action_outcome_survives_restore_and_expires_with_its_participant
     recovered.restore(saved)
     event, = recovered.entries[subject].events
     torch.testing.assert_close(recovered.event_value(event), value)
-    assert recovered.idea_store(address, f.store).row(0)['trust'] == pytest.approx(.7 * clause.evidence[0])
+    row = f.store.location(address)
+    assert row is not None
+    assert f.store.row(row)['trust'] == pytest.approx(.7 * clause.evidence[0])
     for _ in range(recovered.horizon + 1):
         recovered.close(f.store, stream=0)
-    assert recovered.idea_store(address, f.store).location(address) is None
+    assert f.store.location(address) is not None
     assert f.store.location(relation) == relation
 
 
-def test_active_mtm_idea_moves_to_ltm0_once_at_its_original_address_and_time():
-    from Memory import LTM0, MediumTermMemory
+def test_consolidated_working_idea_moves_to_ltm_with_order_and_time():
+    from Memory import Ideas, LongTermMemory, MediumTermMemory
     from RowTime import encoder
     from architecture import WHERE_WIRES, WHEN_WIRES
     pool = MediumTermMemory()
-    # Item 1.6 gave the place three axes; a native idea is at least its
-    # place and its time wide.
     width = WHERE_WIRES + WHEN_WIRES
-    durable = LTM0(width, capacity=3)
+    durable = LongTermMemory(width, capacity=3)
     durable._model_present = lambda: 9
-    staged = pool.staging_store(durable)
+    working = Ideas(width, capacity=3, address_domain='stm-v1', working=True)
     point = torch.linspace(0, 1, width)
-    working_row = staged.append_idea(point, evidence=(.8, 0.), surprise=1.)
-    name = staged.occurrence_of(working_row)
-    expected = staged.slots[working_row].clone()
-    assert torch.equal(expected[-4:], encoder().encode(9))
-    later = durable.append_idea(1 - point)
-    later_name = durable.occurrence_of(later)
-    assert name != later_name and durable.location(name) is None
+    working_row = working.append_idea(point, evidence=(.8, 0.), surprise=1., order=2)
+    name = working.row_name(working_row)
     durable._model_present = lambda: 10
-    pool.close(durable, stream=0)
-    row = durable.location(name)
-    assert row is not None and staged.location(name) is None
-    assert pool.idea_store(name, durable) is durable
-    assert torch.equal(durable.slots[row], expected)
+    row = pool.consolidate_idea(durable, working, name, (.8, 0.), None, None, 1.)
+    assert torch.equal(durable.slots[row][:width - WHEN_WIRES], point[:width - WHEN_WIRES])
+    assert torch.equal(durable.slots[row][-4:], encoder().encode(10))
     assert float(durable.trust[row]) == pytest.approx(.8)
-    pool.close(durable, stream=0)
-    assert len(durable) == 2
-    next_row = durable.append_idea(point)
-    assert durable.occurrence_of(next_row)[-1] > later_name[-1]
+    assert int(durable.order[row]) == 2
+    assert durable.order_of_row(row) == 2
+    later = durable.append_idea(1 - point)
+    assert durable.occurrence_of(later)[-1] > durable.occurrence_of(row)[-1]

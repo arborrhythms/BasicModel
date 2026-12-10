@@ -1,5 +1,5 @@
 """Basic percept boundaries, live reads, recurrence and fixed construction."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace as NS
 import torch
 import pytest
@@ -139,7 +139,7 @@ def test_recurring_basic_collection_promotes_once_without_an_order_zero_concept(
     basic, native, whole = percepts()
     owner = _cs(nS=64, dim=basic.width)
     object.__setattr__(owner, '_basic_percepts', basic)
-    store = STM0(basic.width, capacity=8, percept_width=0, relation_capacity=8192)
+    store = Ideas(basic.width, capacity=8, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(NS(), store, owner)
     owner.concept_mint_count = 3
     row = basic.reserve((0,), (0,), word=10)

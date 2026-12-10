@@ -12,7 +12,7 @@ import pytest
 import Language
 from ClauseRow import attach_clause_index
 from reading_fixtures import finish_reading
-from Memory import LTM0, STM0
+from Memory import LTM0, Ideas
 from Queries import GrammaticalThoughtRegistry
 from Understanding import Reading
 from test_cs_sparse_weights import _cs
@@ -74,7 +74,7 @@ class SentenceFixture:
         from PartsOfSpeech import PartsOfSpeech, formal_arguments
         self.language.parts_of_speech = PartsOfSpeech(formal_arguments((*self.binary, *self.unary)))
         self.store = (LTM0(width, capacity=64, percept_width=percept_width) if percept_width >= WHERE_WIRES + 4
-                      else STM0(width, capacity=64, percept_width=percept_width, relation_capacity=8192))
+                      else Ideas(width, capacity=64, percept_width=percept_width, relation_capacity=8192, address_domain='stm-v1', working=True))
         self.model = SimpleNamespace(languageSpace=self.language, grammatical_thoughts=self.registry)
         attach_clause_index(self.model, self.store, self.cs)
 

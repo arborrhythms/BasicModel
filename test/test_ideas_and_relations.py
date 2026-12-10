@@ -1,0 +1,200 @@
+"""Tests for canonical Ideas/Relations stores, any-order Ideas, and legacy class retirement."""
+import collections
+import importlib
+from types import SimpleNamespace
+import pytest
+import torch
+
+
+def test_retired_legacy_classes_and_ledger_views_absent():
+    import Memory
+
+    retired = (
+        "STM0",
+        "STM1",
+        "MTM0",
+        "MTM1",
+        "StagedIdeas",
+        "MTMPairRows",
+        "MTMLinks",
+        "_TokenLedgerView",
+        "_NameLedgerView",
+        "_PendingLedgerView",
+        "_SightingLedgerView",
+        "_PlacementLedgerView",
+        "LINK_IDENTITY",
+        "LINK_PENDING",
+        "LINK_RETRIEVED",
+        "LINK_PERCEPT",
+        "LINK_SYMBOL",
+        "_cache_inc_link",
+        "_cache_dec_link",
+        "_cache_clear_kind",
+    )
+    for name in retired:
+        assert not hasattr(Memory, name), f"{name} must not exist in Memory"
+
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("CandidateGrowth")
+
+    mtm = Memory.MediumTermMemory(capacity=4, n_vectors=8)
+    for attr in (
+        "_cache",
+        "_ledger_views",
+        "m0",
+        "m1",
+        "staged",
+        "relations",
+        "candidate_growth",
+        "m1_pairs",
+        "pair_relations",
+        "candidates",
+        "idea_store",
+        "reserve_relation_pools",
+        "staging_store",
+        "_close_staged_ideas",
+        "_staged_ideas",
+    ):
+        assert not hasattr(mtm, attr), f"MediumTermMemory.{attr} must be retired"
+    assert isinstance(mtm.entries, dict)
+    assert isinstance(mtm.names, dict)
+    assert isinstance(mtm.pending, dict)
+    assert isinstance(mtm.sightings, collections.defaultdict)
+    assert isinstance(mtm._placement_contexts, dict)
+
+
+def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoint():
+    from Memory import Ideas, LongTermMemory, MediumTermMemory
+    from Meaning import ConceptualMeaning
+    from architecture import WHERE_WIRES, WHEN_WIRES
+
+    width = WHERE_WIRES + WHEN_WIRES + 8
+    store = LongTermMemory(width, capacity=16, percept_width=WHERE_WIRES + WHEN_WIRES, relation_capacity=16)
+
+    # Stored orders across -1, 0, 1, 2, 3 without needing referent fallback when order >= 0.
+    rows = []
+    for k, ord_val in enumerate((-1, 0, 1, 2, 3)):
+        vec = torch.zeros(width)
+        vec[WHERE_WIRES + WHEN_WIRES + k] = 1.0
+        idx = store.append_idea(vec, trust=0.8, order=ord_val)
+        rows.append(idx)
+        assert int(store.order[idx]) == ord_val
+        expected_resolved = 0 if ord_val == -1 else ord_val
+        assert store.order_of_row(idx) == expected_resolved
+
+    # Verify _ensure_observations cache uses the stored order column.
+    store._ensure_observations()
+    assert store._coordinate_counts.shape == (4, width)
+    assert float(store._coordinate_counts[3, WHERE_WIRES + WHEN_WIRES + 4]) == 1.0
+
+    # recall_intension(..., order=k) matches strictly the requested conceptual order.
+    for k in (0, 1, 2, 3):
+        query = torch.zeros(width)
+        query[WHERE_WIRES + WHEN_WIRES + (k + 1)] = 1.0
+        scores, indices = store.recall_intension(query, order=k, min_score=0.1)
+        assert int(indices[0]) == rows[k + 1] and float(scores[0]) > 0.9
+        assert bool((indices[1:] == -1).all())
+
+    # Checkpoint roundtrip preserves order, and missing 'order' backfills to -1.
+    saved = {k: v.clone() for k, v in store.state_dict().items()}
+    reloaded = LongTermMemory(width, capacity=16, percept_width=WHERE_WIRES + WHEN_WIRES, relation_capacity=16)
+    reloaded.load_state_dict(saved)
+    assert reloaded.order[:5].tolist() == [-1, 0, 1, 2, 3]
+
+    legacy_saved = {k: v.clone() for k, v in saved.items() if k != "order"}
+    backfilled = LongTermMemory(width, capacity=16, percept_width=WHERE_WIRES + WHEN_WIRES, relation_capacity=16)
+    backfilled.load_state_dict(legacy_saved)
+    assert backfilled.order[:5].tolist() == [-1, -1, -1, -1, -1]
+
+    # compact_rows preserves remaining orders and resets unused tail entries to -1.
+    store.compact_rows([rows[2], rows[4]])
+    assert len(store) == 2
+    assert store.order[:2].tolist() == [1, 3]
+    assert bool((store.order[2:] == -1).all())
+
+    # reset() clears order entries back to -1.
+    store.reset()
+    assert len(store) == 0
+    assert bool((store.order == -1).all())
+
+    # Working Ideas -> MediumTermMemory.consolidate_idea -> LongTermMemory retains order.
+    working = Ideas(width, capacity=8, percept_width=0, relation_capacity=8, address_domain="stm-v1", working=True)
+    m = ConceptualMeaning.from_description(torch.ones(width) * 0.5)
+    w_row = working.append_meaning(m, order=3)
+    assert int(working.order[w_row]) == 3
+    mtm = MediumTermMemory(capacity=4, n_vectors=8)
+    ltm_row = mtm.consolidate_idea(store, working, working.row_name(w_row), (0.9, 0.0), None, None, 1.0)
+    assert int(store.order[ltm_row]) == 3
+
+    # retain_idea_batch copies order directly across working Ideas -> LongTermMemory.
+    w2 = working.append_idea(torch.ones(width) * 0.25, trust=0.7, order=2)
+    rows_t = torch.tensor([w2], dtype=torch.long)
+    retained = store.retain_idea_batch([(working, rows_t, working.row_names[rows_t], working.referent[rows_t])])
+    assert len(retained) == 1
+    assert int(store.order[list(retained)[0]]) == 2
+
+
+def test_memory_consolidation_prefers_stored_order():
+    import MemoryConsolidation
+    from part_fixtures import native_store
+
+    store, _ = native_store(width=4, capacity=16, order_limit=4, episodic_concepts=1)
+    idx = store.append_idea(torch.tensor([1.0, 0.5, 0.0, 0.0]), trust=1.0, surprise=0.95, order=2)
+    owner = store._concept_owner()
+    alloc = owner._concept_allocator
+    promoted = MemoryConsolidation.consolidate(owner, store, rows=[idx], written_now=True)
+    assert len(promoted) == 1
+    symbol = store.referent_of(idx)[1]
+    assert alloc.order_of(symbol) == 2
+
+    # With stored order == -1 and an empty episodic slot row, falls back to concrete order 0.
+    idx_unset = store.append_idea(torch.tensor([0.2, 0.8, 0.0, 0.0]), trust=1.0, surprise=0.95, order=-1)
+    promoted2 = MemoryConsolidation.consolidate(owner, store, rows=[idx_unset], written_now=True)
+    assert len(promoted2) == 1
+    symbol2 = store.referent_of(idx_unset)[1]
+    assert alloc.order_of(symbol2) == 0
+
+
+def test_relations_infer_kind_and_stm_exports_and_retrieved_cache():
+    from Memory import Ideas, MediumTermMemory, OCCURRENCE, Relations, ShortTermMemory
+    from STMWorkspace import DecayingSTM
+
+    # Relations.infer_relation_kind accepts ideas= cleanly.
+    ideas = Ideas(8, capacity=8, address_domain="stm-v1", working=True)
+    r0 = ideas.append_idea(torch.ones(8), trust=1.0, order=0)
+    r1 = ideas.append_idea(torch.ones(8), trust=1.0, order=1)
+    rel = ideas.parts
+    e0 = rel.add((OCCURRENCE, ideas.row_name(r0)), (OCCURRENCE, ideas.row_name(r1)), truth_plus=1.0)
+    e1 = rel.add(5, 6, truth_plus=1.0)
+    kinds = rel.infer_relation_kind([e0, e1], ideas=ideas)
+    assert kinds.shape == (2,)
+    assert int(kinds[1]) == int(rel.infer_relation_kind([e1], m0=ideas)[0])
+
+    # ShortTermMemory.export_ideas_relations produces working Ideas and Relations.
+    stm = ShortTermMemory(batch=1, capacity=4, concept_dim=6, nodes=8).to("cpu")
+    with torch.no_grad():
+        stm._live_buffer[0, 0] = torch.ones(6)
+        stm._live_buffer[0, 1] = torch.ones(6) * 2.0
+        stm._live_buffer[0, 2] = torch.ones(6) * 3.0
+        stm._live_chunk_children[0, 2] = torch.tensor([0, 1])
+        stm._live_chunk_stack[0, 2] = 0
+        stm._live_depth[0] = 1
+    out_ideas, out_rels = stm.export_ideas_relations(stream=0)
+    assert isinstance(out_ideas, Ideas) and out_ideas._working_mode
+    assert isinstance(out_rels, Relations)
+    assert len(out_ideas) == 3 and len(out_rels) == 1
+
+    # DecayingSTM.ideas_relations_dict returns canonical 'ideas' and 'relations' keys.
+    ws_state = DecayingSTM.empty(1, max_chunks=4, width=6)
+    state = DecayingSTM.ideas_relations_dict(ws_state)
+    assert "ideas" in state and "relations" in state
+
+    # MediumTermMemory retrieved cache works directly without _cache ledger views.
+    mtm = MediumTermMemory(capacity=3, horizon=2, n_vectors=8)
+    assert mtm.cache_retrieved(("ltm", "name-v1", 1), stream=0)
+    assert mtm.cache_retrieved(("sym", 12), stream=0)
+    assert set(mtm.retrieved(stream=0)) == {("ltm", "name-v1", 1), ("sym", 12)}
+    mtm.evict_retrieved(("ltm", "name-v1", 1))
+    assert mtm.retrieved(stream=0) == (("sym", 12),)
+    mtm.clear_retrieved(stream=0)
+    assert mtm.retrieved(stream=0) == ()

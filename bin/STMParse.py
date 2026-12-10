@@ -1,8 +1,8 @@
 """The parse written by the chooser, with static names in each trial's carry.
 
 Heads use Memory's native typed references. Occurrences name input columns;
-the close translates them to located STM0 names. Each structural column owns
-two STM1 rows, so an application needs neither allocation nor a host read.
+the close translates them to located Ideas names. Each structural column owns
+two Relations rows, so an application needs neither allocation nor a host read.
 """
 import torch
 
@@ -84,7 +84,7 @@ def roots(state):
 
 
 def copy_pairs(pairs, roots, words, names, order):
-    """One host close: translate reachable, already-written pairs into STM1.
+    """One host close: translate reachable, already-written pairs into Relations.
 
     Compact in column order, preserving the native allocator's write order.
     This walks references; it does not replay choices or a reduction stack.

@@ -32,8 +32,8 @@ def same(actual, expected):
 
 
 def address(number):
-    from Memory import STM0
-    ADDRESS_DOMAIN = STM0.address_domain
+    from Memory import Ideas
+    ADDRESS_DOMAIN = 'stm-v1'
     return 'ltm', ADDRESS_DOMAIN, number
 
 
