@@ -29,6 +29,27 @@ Time-ordered retrieval over an equivalence class’s members (taking the latest 
 
 Occurrences from the same look keep distinct occurrence references. Binding lets attention form a temporary equivalence class over occurrences while preserving observed particulars. Generalization can disregard a different distinction: two objects with separate histories can satisfy the same intension for a particular action.
 
+## STM as decaying activation
+
+STM holds chunks. Each chunk is a small tree and stays where it was placed; nothing is shifted or copied.
+
+- **Recency.** A chunk's root carries a recency activity, separate from the conceptual activation that evidence reads. It is set to 1 when the chunk is enqueued or attended.
+- **Decay.** Each tick advanced by `attend()` lowers every chunk's recency by 1/8. A chunk at zero is released with its tree.
+- **Order and capacity.** The head is the most active chunk, and stack order is recency of attention. With one chunk enqueued or refreshed per tick, at most eight are held; no separate limit is imposed.
+- **Remembering.** Attending to an earlier chunk restores its recency to 1 and makes it the head. Its source `.where` and `.when` are unchanged, so position says when it was last attended and `.when` says when it was observed.
+- **Ownership.** A tree is moved, never copied. Every node has one parent, so release needs no reference counts. A reused occurrence is reached through `bind()`.
+- **The head only.** Operations act on the head. An application that needs an earlier chunk attends to it first.
+- **Without temporal delay.** A decrement of 1 leaves the present chunk alone: unary operations only, and no application across two `.when`s.
+
+## Root as a small tree grounded at order 0
+
+At any time the chunk in focus has one root, and that tree is the derivation itself.
+
+- **One application per node.** Every combination is an operator applied to an operand, with the result held beside the application: `M1(S, M1(VP, NP))`, where a phrase-structure grammar writes `S → NP VP`.
+- **Operators are concepts.** Each operator is a noun or a verb, one order above what it applies to, and is pumped through the tree operator first: “The cat jumped” is `jumped(the(cat))`.
+- **Grounded leaves.** Every leaf is an occurrence of an order-zero concept, with its source `.where` and `.when`.
+- **A tree of occurrences.** The derivation projects onto the concept graph, and the projection can fold: one concept can occur twice. A second use of the same occurrence is a `bind()`, never a second parent.
+
 ## Acceptance checks
 
 - From identical starting states, run `enqueue → drop → attend` and `enqueue → dequeue → attend`. Both advance one tick. Only the second compiles the head treelet in cognition and presents a result symbol (propagated on the next `attend`).
@@ -36,6 +57,10 @@ Occurrences from the same look keep distinct occurrence references. Binding lets
 - Read “The box was empty. I put bricks in it. Then I moved it.” After `bind(box, it₁)` and `bind(it₁, it₂)`, all three occurrences share one flat high-order `Sigma` equivalence class while retaining their respective observation ticks. Time-ordered retrieval recovers both the box and its filled condition at the move, while retaining its earlier empty condition.
 - Give “it bit me” two plausible antecedents. Keep the cat and dog source place and tick unchanged. Across explore/exploit rounds (or distinct `.state` understandings), one reading binds the mention into the cat’s temporary `Sigma` equivalence class and the other into the dog’s with no cross-round leakage.
 - Observe two boxes in one look. Either can hold the bricks. Move just one and ask which moved. Both qualify for containment, while moving one binds only the moved occurrence into the motion event so only the moved occurrence answers which moved.
+- Enqueue one chunk and advance eight ticks without attending to it: it is released at the eighth. Attend to it at the fourth tick: it is the head, its source `.where` and `.when` are unchanged, and it is held for eight ticks more.
+- Enqueue one chunk on each of nine ticks: eight are held and the first is released. No node has two parents at any tick.
+- Read “The cat jumped.” The chunk in focus has one root, whose node holds both the result and the application that made it; every leaf is an order-zero occurrence carrying its source place and tick.
+- Set the decrement to 1: one chunk is held, and no application joins two chunks.
 
 ## Philosophical reading
 
