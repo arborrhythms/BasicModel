@@ -90,14 +90,13 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 18. `attend` and `visualize` overwrite a unit that was not enqueued; the word stays unread and nothing reports it.
 19. `apply` removes its entry for good, while what it added to the field lasts only until the row's next look replaces the field.
 
-24. **`remember` takes account of `.state`.** The page says it need not: `.state` is part of the perception by then. In the code `remember` runs only while a `.state` slot is free (`maxStates`), tags what it keeps with the active `.state` code, and advances the slot.
-
 **Naming**
 
 20. `act` is one name for three things with one running flag: the loop's operator, a thought, and the generate walk's terminal.
 21. *Boundary* is the percept-cover rule, the least-whole thought, an asymmetry measure in `Ops`, and the closed sentence at which thought is allowed.
 22. Subtraction clips at zero and division by zero gives zero, so neither is invertible there; the arithmetic layers' shared docstring calls them commutative.
 23. The grammar's header says a structural rule "also supplies one checked thought operator"; its thought list, and the code, say a structural declaration never authorizes thought.
+24. **`remember` takes account of `.state`.** The page says it need not: `.state` is part of the perception by then. In the code `remember` runs only while a `.state` slot is free (`maxStates`), tags what it keeps with the active `.state` code, and advances the slot.
 
 ## Retired from the complete grammar
 
