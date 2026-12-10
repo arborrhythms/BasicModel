@@ -18,8 +18,6 @@
   ],
   "rules": [
    "S -> S",
-   "F -> intersection.forward(F)",
-   "F -> union.forward(F)",
    "symbolize_argout1 -> symbolize.forward(symbolize_argin1)",
    "interpret_argout1 -> interpret.forward(interpret_argin1)",
    "sign_argout1 -> sign.forward(sign_argin1)",
@@ -29,8 +27,8 @@
    "ask_argout1 -> ask.forward(ask_argin1)",
    "not_argout1 -> not.forward(not_argin1)",
    "non_argout1 -> non.forward(non_argin1)",
-   "intersection_argout1 -> intersection.forward(intersection_argin1, intersection_argin2)",
-   "union_argout1 -> union.forward(union_argin1, union_argin2)",
+   "conjunction_argout1 -> conjunction.forward(conjunction_argin1, conjunction_argin2)",
+   "disjunction_argout1 -> disjunction.forward(disjunction_argin1, disjunction_argin2)",
    "pending_argout1 -> pending.forward(pending_argin1)",
    "lift_argout1 -> lift.forward(lift_argin1)",
    "add_argout1 -> add.forward(add_argin1, add_argin2)",
@@ -60,8 +58,8 @@
    "ask_argin1 -> ask.reverse(ask_argout1)",
    "not_argin1 -> not.reverse(not_argout1)",
    "non_argin1 -> non.reverse(non_argout1)",
-   "intersection_argin1,intersection_argin2 -> intersection.reverse(intersection_argout1)",
-   "union_argin1,union_argin2 -> union.reverse(union_argout1)",
+   "conjunction_argin1,conjunction_argin2 -> conjunction.reverse(conjunction_argout1)",
+   "disjunction_argin1,disjunction_argin2 -> disjunction.reverse(disjunction_argout1)",
    "lift_argin1 -> lift.reverse(lift_argout1)",
    "add_argin1,add_argin2 -> add.reverse(add_argout1)",
    "subtract_argin1,subtract_argin2 -> subtract.reverse(subtract_argout1)",
@@ -93,46 +91,6 @@
     null,
     null,
     null
-   ],
-   [
-    "intersection",
-    "intersection",
-    1,
-    "F",
-    [
-     "F"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "field"
-    ],
-    false,
-    null,
-    null,
-    "intersection"
-   ],
-   [
-    "union",
-    "union",
-    1,
-    "F",
-    [
-     "F"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "field"
-    ],
-    false,
-    null,
-    null,
-    "union"
    ],
    [
     "symbolize",
@@ -298,7 +256,7 @@
     [
      "field"
     ],
-    false,
+    true,
     null,
     null,
     "not"
@@ -324,48 +282,48 @@
     "non"
    ],
    [
-    "intersection",
-    "intersection",
+    "conjunction",
+    "conjunction",
     2,
-    "intersection_argout1",
+    "conjunction_argout1",
     [
-     "intersection_argin1",
-     "intersection_argin2"
+     "conjunction_argin1",
+     "conjunction_argin2"
     ],
     0,
     [],
     null,
     null,
     [
-     "field",
-     "field"
+     "symbol",
+     "symbol"
     ],
-    true,
+    false,
     null,
     null,
-    "intersection"
+    "conjunction"
    ],
    [
-    "union",
-    "union",
+    "disjunction",
+    "disjunction",
     2,
-    "union_argout1",
+    "disjunction_argout1",
     [
-     "union_argin1",
-     "union_argin2"
+     "disjunction_argin1",
+     "disjunction_argin2"
     ],
     0,
     [],
     null,
     null,
     [
-     "field",
-     "field"
+     "symbol",
+     "symbol"
     ],
-    true,
+    false,
     null,
     null,
-    "union"
+    "disjunction"
    ],
    [
     "pending",
@@ -985,44 +943,44 @@
     "non"
    ],
    [
-    "intersection",
-    "intersection",
+    "conjunction",
+    "conjunction",
     1,
-    "intersection_argin1,intersection_argin2",
+    "conjunction_argin1,conjunction_argin2",
     [
-     "intersection_argout1"
+     "conjunction_argout1"
     ],
     0,
     [],
     null,
     null,
     [
-     "field"
+     "symbol"
     ],
     false,
     null,
     null,
-    "intersection"
+    "conjunction"
    ],
    [
-    "union",
-    "union",
+    "disjunction",
+    "disjunction",
     1,
-    "union_argin1,union_argin2",
+    "disjunction_argin1,disjunction_argin2",
     [
-     "union_argout1"
+     "disjunction_argout1"
     ],
     0,
     [],
     null,
     null,
     [
-     "field"
+     "symbol"
     ],
     false,
     null,
     null,
-    "union"
+    "disjunction"
    ],
    [
     "lift",
@@ -1766,6 +1724,10 @@
    "visualize",
    "wholes",
    "cognize",
+   "extend",
+   "intend",
+   "intersection",
+   "union",
    "nothing",
    "everything",
    "remember",
@@ -1796,8 +1758,6 @@
   ],
   "reverse_rules": [
    "(('S',), 'projectReverse', ('S',))",
-   "(('F',), 'intersectionReverse', ('F',))",
-   "(('F',), 'unionReverse', ('F',))",
    "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
    "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))",
    "(('sign_argin1',), 'signReverse', ('sign_argout1',))",
@@ -1807,8 +1767,8 @@
    "(('ask_argin1',), 'askReverse', ('ask_argout1',))",
    "(('not_argin1',), 'not', ('not_argout1',))",
    "(('non_argin1',), 'nonReverse', ('non_argout1',))",
-   "(('intersection_argin1', 'intersection_argin2'), 'intersectionReverse', ('intersection_argout1',))",
-   "(('union_argin1', 'union_argin2'), 'unionReverse', ('union_argout1',))",
+   "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
+   "(('disjunction_argin1', 'disjunction_argin2'), 'disjunctionReverse', ('disjunction_argout1',))",
    "(('pending_argin1',), 'pendingReverse', ('pending_argout1',))",
    "(('lift_argin1',), 'liftReverse', ('lift_argout1',))",
    "(('add_argin1', 'add_argin2'), 'addReverse', ('add_argout1',))",

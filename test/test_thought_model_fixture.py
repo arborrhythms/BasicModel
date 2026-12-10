@@ -39,9 +39,6 @@ def force_requested_thought(model):
 
 
 def model_for(cs, store=None):
-    import torch
-    with torch.no_grad():
-        cs.similarity_codebook.W.sigmoid_()
     grammar = Grammar()
     grammar.load_from_grammar_file('complete.grammar')
     registry = GrammaticalThoughtRegistry.install(cs, grammar)

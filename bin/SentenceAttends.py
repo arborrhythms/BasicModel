@@ -2102,7 +2102,10 @@ class Attends:
                         chooser.__dict__['_learned_needs_pair_cache'] = (left.device, needs_pair)
                     else:
                         needs_pair = needs_pair_cache[1]
-                    rule_exec = free[:, None] & torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
+                    executable = torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
+                    swaps = torch.cat((chooser._pair_rewrite_rules, needs_pair.new_zeros(chooser.r_apply)))
+                    executable = torch.where(swaps[None], STMChunks.binary_roots(held_stack).any(-1)[:, None], executable)
+                    rule_exec = free[:, None] & executable
         elif self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)

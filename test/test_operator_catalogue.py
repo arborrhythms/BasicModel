@@ -443,6 +443,18 @@ def test_part_and_converse_keep_the_encompassing_chart_operand():
     torch.testing.assert_close(WholeLayer()(whole, part), whole)
 
 
+def test_has_a_reads_the_member_in_the_whole():
+    from ThoughtFaces import has_a, part
+    member = torch.tensor([.2, .1])
+    whole = torch.tensor([.9, .7])
+    forward = has_a(None, dict(argin1=whole, argin2=member))
+    expected = part(None, dict(argin1=member, argin2=whole))
+    converse = has_a(None, dict(argin1=member, argin2=whole))
+    torch.testing.assert_close(forward['value'], expected['value'])
+    assert forward['support_true'] == expected['support_true']
+    assert forward['support_true'] != converse['support_true']
+
+
 if __name__ == '__main__':
     # Run the documented cases through pytest's normal fixture and parameter machinery.
     raise SystemExit(pytest.main(['-q', '--tb=short', *linked_operator_cases()]))

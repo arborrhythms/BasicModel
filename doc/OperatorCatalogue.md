@@ -66,7 +66,7 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 
 **Declared and not run**
 
-1. **`not` is not on the loop's compose menu.** `NotLayer` is marked `field_only`, and a `field_only` rule without `stm="field"` is skipped when the menu is built. `non` and `measure` are on it. `not` is on the generate menu only.
+1. **Resolved (2026-12-10).** The compose grammar declares `not` as a unary STM field operation. Its menu entry follows the existing unary rules.
 2. **`swap` has no generate operator.** The generate catalogue drops rules that keep their pair.
 3. **The `<operator>` lists do nothing**, apart from counting the Delimiters. The loop's operators are fixed in `LanguageSpace`. So `parts` under `<thought>` and `wholes` under `<compose>` are the same kind of thing: both are loop field operators, and `parts` is not a thought.
 4. **The Delimiters are not choices** and take no round, though they are listed as loop controls. All sixteen are one learned mixture; none has an effect of its own.
@@ -75,10 +75,10 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 
 **Does something other than what is declared**
 
-7. **`has-a` is scored one way and written the other.** `is-a` and `has-a` share one executor that scores "I1 is part of I2". At commit `has-a` (like `whole`) has its operands exchanged, so *bicycle has wheel* is written as wheel-in-bicycle on evidence computed for bicycle-in-wheel. `whole` is exchanged before scoring by its `permutation`; `has-a` has none.
+7. **Resolved (2026-12-10).** Both evidence scoring and consolidation read *bicycle has wheel* as wheel-in-bicycle.
 8. **`exist` reads no memory.** The grammar says it looks up evidence in LTM. It returns the size of the description's own lanes. An LTM reader for existence is written and granted to no thought.
 9. **`part`, `is-a`, `has-a` and `implies` in thought never give evidence against**, and read neither LTM nor the taxonomy. The reader of stored part rows belongs to the retired `isPart`.
-10. **`swap` does not exchange the two newest entries.** It exchanges the children of the best-matching binary node anywhere in the tree, and leaves that node's value as it was. Its two legality checks also differ: one asks for a held binary node, the other for two entries.
+10. **Root transposition (2026-12-10).** The execution and legality checks both look for a binary root on the STM vine. The chosen root exchanges its children and recomputes its value when its operator has a child-only kernel. Context-dependent values follow the same retained-value convention as tree evaluation.
 11. **`whole` is the converse of `part` only in flat mode.** Laid out, both are headed by I1 with separate learned maps, and `permutation` reaches neither compose nor generate.
 12. **The eight mereological relations are one operation on the tree** (the mean). `stm="field"` only admits them to the menu; no layer reads a field because of it.
 13. **`intuit` ignores its operand**, and reports an evidence pair that is always (0, 0).

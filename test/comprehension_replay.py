@@ -35,7 +35,10 @@ class Reads:
             # Address the same recorded call when the reader already has its integer.
             if self.prefix == 'bank' and name == 'lookup_rows' and type(args[0]) is int:
                 args = (torch.tensor(args[0], dtype=torch.long), *args[1:])
-            return self.calls[self.prefix + '.' + RECORDED_AS.get(name, name)][key((args, kwargs))]
+            method = self.prefix + '.' + RECORDED_AS.get(name, name)
+            if method not in self.calls:
+                raise AssertionError(f'replay requested an unrecorded input: {method}')
+            return self.calls[method][key((args, kwargs))]
         return read
 
 

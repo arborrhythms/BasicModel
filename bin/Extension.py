@@ -210,6 +210,11 @@ def _referent_profile(owner, start_set, rows, max_depth=8):
 def restrict(owner, candidate, reference, operation):
     if owner is None or candidate.missing or reference.missing:
         return ConceptSet(candidate.ids, torch.zeros_like(candidate.values), True)
+    if operation in ('part', 'whole') and not len(reference.ids):
+        # Projecting an empty reference yields zero evidence on every seat.
+        # The candidate can still carry evidence against itself.
+        values = torch.stack((candidate.values, reference.aligned(candidate.ids)), 1)
+        return ConceptSet(candidate.ids, reduce(values, operation='intersection', dim=1))
     from FieldProjection import inventory
     rows = inventory(owner)
     if not rows:
