@@ -117,7 +117,8 @@ def test_matching_witnessed_context_opens_next_order_with_context_in_support():
     kinds = _candidates(cs, order=1)
     assert len(kinds) == 1
     assert set(next(iter(kinds.values())).support) == {a, b, c, d}
-    assert cs.mtm.promote_candidates(cs) == []
+    from FamiliarTier import promote_candidates
+    assert promote_candidates(cs) == []
 
 
 def test_count_mints_once_with_weighted_definition_form_and_released_transient():
@@ -130,9 +131,11 @@ def test_count_mints_once_with_weighted_definition_form_and_released_transient()
         transient = pool.entries[key].transient
         _close(cs)
         if count < cs.concept_mint_count-1:
-            assert pool.promote_candidates(cs) == []
+            from FamiliarTier import promote_candidates
+            assert promote_candidates(cs) == []
     expected = centroid(cs, support)
-    minted = pool.promote_candidates(cs)
+    from FamiliarTier import promote_candidates
+    minted = promote_candidates(cs)
     assert len(minted) == 1 and pool.entries[key].symbol == minted[0]
     assert pool.entries[key].transient is None
     assert not pool.transient_used[transient-int(pool.transient_ids[0])]
@@ -143,7 +146,7 @@ def test_count_mints_once_with_weighted_definition_form_and_released_transient()
     torch.testing.assert_close(cs.similarity_codebook.trust.content[row], expected)
     from ConceptPlacement import seed
     torch.testing.assert_close(cs.similarity_codebook.W[row], seed(minted[0], expected))
-    assert pool.promote_candidates(cs) == []
+    assert promote_candidates(cs) == []
     assert pointers == (pool.transient_ids.data_ptr(), pool.transient_used.data_ptr(), cs.similarity_codebook.W.data_ptr())
 
 
@@ -154,11 +157,12 @@ def test_both_corner_refines_and_cannot_mint_until_it_leaves_the_horizon():
         key = observe_candidate(cs, 1, {rows[0][1]: 1., rows[1][1]: 1.}, pair=(1., 1.))
         _close(cs)
     assert cs.mtm.entries[key].refinement['stale'] == 2
-    assert cs.mtm.promote_candidates(cs) == []
+    from FamiliarTier import promote_candidates
+    assert promote_candidates(cs) == []
     for _ in range(3):
         key = observe_candidate(cs, 1, {rows[0][1]: 1., rows[1][1]: 1.})
         _close(cs)
-    assert cs.mtm.promote_candidates(cs)
+    assert promote_candidates(cs)
 
 
 def test_gate_off_is_inert_and_nonfinite_field_fails_loud():
@@ -205,7 +209,8 @@ def test_cover_merges_by_maximum_and_does_not_reinitialize_learned_edges():
     for _ in range(3):
         key = observe_candidate(cs, 1, {rows[0][1]: .3, rows[1][1]: .2})
         _close(cs)
-    cid = cs.mtm.promote_candidates(cs)[0]
+    from FamiliarTier import promote_candidates
+    cid = promote_candidates(cs)[0]
     row = cs._concept_row_of(cid)
     from symbol_fixtures import weigh
     weigh(cs, cs.concept_entries(row, rows[0][1])[0], 4.)

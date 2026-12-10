@@ -1,21 +1,21 @@
 # Nested occurrence retention
 
-`LTM0` is the occurrence store and `LTM1` its relation stratum. An `LTM1` row
-is two tagged references, each to an `LTM0` occurrence (a row named by its
-time), a symbol or another `LTM1` row, and its kind is read from its
-referents. An `LTM0` row's `referent` may also name another row by its time.
-There is no sentence row: a sentence that is not a relation is one `LTM0`
-idea whatever its operands, and what it leaves unresolved (an open slot, a
+`LongTermMemory` (`Ideas`) is the occurrence store and `Relations` its relation stratum. A `Relations` row
+is two tagged references, each to an idea occurrence (a row named by its
+count), a symbol or another `Relations` row, and its kind is read from its
+referents. An `Ideas` row's `referent` may also name another row by its count.
+There is no sentence row: a sentence that is not a relation is one `Ideas`
+row whatever its operands, and what it leaves unresolved (an open slot, a
 pending name, a forward reference) is held in MTM while it is pending, never
 stored as a chain. A sentence that asserts a relation (`part`, `whole`,
-`implies`) is an `LTM1` pair, and a relation over a relation is a chain of
+`implies`) is a `Relations` pair, and a relation over a relation is a chain of
 pairs whose top row is the sentence. Nesting is therefore a chain of
 references, and retention must keep every row that a retained row reaches.
 
-`LTM0` is the durable owner of ideas: each row is named by its time, which
-rises strictly, and keeps its own idea, trust, referent and entry.
-`LTM0.read_structure()` follows the actual chain
-references of `LTM1` (an idea stores no derivation) and derives a bounded
+`LongTermMemory` (`Ideas`) is the durable owner of ideas: each row is named by a count,
+and keeps its own idea, trust, referent, order (`int8`, `-1` or `>= 0`), and entry.
+`Ideas.read_structure()` follows the actual chain
+references of `Relations` (an idea stores no derivation) and derives a bounded
 detached view from those records; it does not create another semantic store,
 learned parameter, or reference-count table. Ordered role edges retain
 repetition, while a shared child is visited once. Each row keeps its own
@@ -32,12 +32,12 @@ What a row left pending is held in MTM, not beside the row, and adds no edge
 to the structure.
 
 The bounded reader (`read_structure`), append validation
-(`_validate_local_references`, `LTM1.add`) and checkpoint validation
-(`LTM0.validate_checkpoint`, the `LTM1` load) are in [Memory](../bin/Memory.py).
+(`_validate_local_references`, `Relations.add`) and checkpoint validation
+(`LongTermMemory.validate_checkpoint`, the `Relations` load) are in [Memory](../bin/Memory.py).
 
 ## Live roots, and no withdrawal
 
-The forgetting pass keeps, whatever their activity, the rows an `LTM1` row
+The forgetting pass keeps, whatever their activity, the rows a `Relations` row
 references and everything those reach, the rows another row names as its
 referent, and the live roots: the rows held by the last understanding, the
 ordinary thought history and the expectation context

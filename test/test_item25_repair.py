@@ -1,5 +1,5 @@
 """Stage 2 repair: bounded full-memory reads and actual R/A gradient receipts."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 import torch
 import pytest
@@ -16,7 +16,7 @@ def meaning(values, *, width=8, scope=(), bindings=()):
 
 
 def test_small_cued_window_reads_explicit_references_without_role_matching(tmp_path, monkeypatch):
-    store = STM0(8, capacity=32, percept_width=0, relation_capacity=8192)
+    store = Ideas(8, capacity=32, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     values = ((1., 0.), (1., 0.), (1., 0.), (1., 0.), (1., 1.), (1., 1.),
               (1., 2.), (0., 1.), (1., 0.), (1., 0.), (1., 3.), (1., 0.))
     for index, value in enumerate(values):
@@ -45,7 +45,7 @@ def test_small_cued_window_reads_explicit_references_without_role_matching(tmp_p
 
 
 def test_two_thousand_rows_read_only_given_references_and_charge_returns(tmp_path):
-    store = STM0(8, capacity=2000, percept_width=0, relation_capacity=8192)
+    store = Ideas(8, capacity=2000, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     for index in range(2000):
         store.append_meaning(meaning((1., 0.) if index in (20, 1777) else (0., 1.)))
     before = {name: (buffer.data_ptr(), tuple(buffer.shape)) for name, buffer in store.named_buffers()}

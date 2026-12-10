@@ -13,11 +13,11 @@ from nomination_fixtures import recurrent_word
 
 def placed_fixture():
     from ClauseRow import attach_clause_index
-    from Memory import STM0
+    from Memory import Ideas
     cs, cb, ps, alloc = fixture(meaning_pairs=2)
     from clock_fixtures import install
     install(cs._model)
-    store = STM0(cb.W.shape[-1], capacity=32, relation_capacity=8192)
+    store = Ideas(cb.W.shape[-1], capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(SimpleNamespace(), store, cs)
     a, b, base = word(cs, [(4,1.)]), word(cs, [(7,1.)]), word(cs, [(4,1.)])
     angles = torch.tensor([0.,10.])*math.pi/180
@@ -167,7 +167,8 @@ def test_allocation_certificate_has_no_inventory_square_or_dense_candidate_table
     with AllocationRead():
         for _ in range(3):
             _observe(cs,{rows[0][1]:1.,rows[1][1]:1.,rows[2][1]:1.})
-        cs.mtm.promote_candidates(cs)
+        from FamiliarTier import promote_candidates
+        promote_candidates(cs)
         saved = cs.mtm.state()
         cs.mtm.restore(saved)
     assert all(isinstance(entry.support,dict) and len(entry.support)<=cs.mtm.field_width
@@ -188,7 +189,8 @@ def test_opposite_observations_in_the_horizon_also_refuse_promotion():
         key=observe_candidate(cs,1,{rows[0][1]:1., rows[1][1]:1.},pair=pair)
         _close(cs)
     assert cs.mtm.entries[key].count == 3
-    assert not cs.mtm.promote_candidates(cs)
+    from FamiliarTier import promote_candidates
+    assert not promote_candidates(cs)
 
 
 def test_same_field_readings_keep_both_lanes_without_counting_twice():
@@ -205,7 +207,8 @@ def test_same_field_readings_keep_both_lanes_without_counting_twice():
     for _ in range(2):
         observe_candidate(cs, 1, support)
         _close(cs)
-    assert not cs.mtm.promote_candidates(cs)
+    from FamiliarTier import promote_candidates
+    assert not promote_candidates(cs)
 
 
 def test_candidate_count_tracks_observations_when_the_open_read_crosses_its_horizon():
@@ -232,7 +235,8 @@ def test_candidate_promotion_keeps_weighted_definition_and_no_inherited_place_or
         key = observe_candidate(cs, 1, {a:2.,b:1.})
         _close(cs)
     pointers = cb.W.data_ptr(), cb.mereology.placement.data_ptr()
-    symbol, = cs.mtm.promote_candidates(cs)
+    from FamiliarTier import promote_candidates
+    symbol, = promote_candidates(cs)
     row = cs._concept_row_of(symbol)
     assert cs.mtm.entries[key].symbol == symbol
     # The mint states the support's members and gives them no value: each
@@ -257,7 +261,8 @@ def test_kept_close_restricts_promotion_to_active_streams():
     @kept_close
     def update(model, state, sid, active):
         assert cs._mtm_active_streams == set(active.nonzero().flatten().tolist())
-        return cs.mtm.promote_candidates(cs)
+        from FamiliarTier import promote_candidates
+        return promote_candidates(cs)
     assert update(model, None, 0, torch.tensor([False,False])) == []
     assert len(update(model, None, 0, torch.tensor([True,False]))) == 1
     pending = [entry for entry in cs.mtm.entries.values() if entry.symbol is None]

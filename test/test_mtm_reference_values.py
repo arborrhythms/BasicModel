@@ -1,5 +1,5 @@
 """Before the first event, MTM reads its references' current meanings."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +12,7 @@ def _references():
     from Meaning import ConceptualMeaning
     from test_review13_subspaces import fixture, word
     owner, bank, _, _ = fixture(meaning_pairs=2)
-    store = STM0(7, capacity=8, relation_capacity=8192)
+    store = Ideas(7, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
     owner.symbolSpace = SimpleNamespace(ltm_store=store)
     attach_clause_index(SimpleNamespace(), store, owner)
     rows = [word(owner, [(source, 1.)]) for source in (4, 7)]

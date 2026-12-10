@@ -19,35 +19,9 @@ from ValueOps import remember_to_ltm
 import torch
 from torch.nn import functional as F
 
-from BasicPercepts import reading_scope
+from BasicPercepts import WHERE_WIRES, attended_capacity, reading_scope
+from MotorCortex import empty_canvas, paint_canvas
 from RequestRead import at_rows, spread_once
-
-
-def _stage_lexical_vocabulary(owner, batch, device, dtype):
-    """Stage known lexical rows, codes, weights, and meaning offset once per walk."""
-    if not (hasattr(owner, 'interpret') and hasattr(owner, 'similarity_codebook')):
-        empty_rows = torch.empty(0, dtype=torch.long, device=device)
-        return empty_rows, torch.empty((0, 0), dtype=dtype, device=device), None, None
-    rows = sorted({
-        int(row)
-        for row in owner.concept_rows_for_ids(owner.interpret.lexical_identities())
-        if owner.word_surface_for_row(row)
-    })
-    width = getattr(getattr(owner.similarity_codebook, 'mereology', None), 'percept_event_width', None)
-    if not rows:
-        d_model = int(getattr(owner, 'concept_dim', 0) or getattr(owner.similarity_codebook, 'dim', 0) or 0)
-        return (
-            torch.empty(0, dtype=torch.long, device=device),
-            torch.empty((0, d_model), dtype=dtype, device=device),
-            None,
-            width,
-        )
-    ids = torch.tensor(rows, dtype=torch.long, device=device)
-    codes = owner.similarity_codebook.lookup_rows(ids[None], streams=True).detach()
-    codes = owner.interpret.lexical_atoms(ids[None], codes)[0].to(device=device, dtype=dtype).detach()
-    heat = owner.relevance_weights(batch=batch) if hasattr(owner, 'relevance_weights') else None
-    weights = None if heat is None else heat.gather(1, ids[None].expand(batch, -1)).to(device=device, dtype=dtype).detach()
-    return ids, codes, weights, width
 
 
 def _readback_scores_bank(flat_values, codes, *, meaning_start=None):
@@ -439,25 +413,8 @@ class LookFields(Sequence):
                     surprise=None if surprise is None else surprise[turn])
 
 
-def _propagate_staged_pool(pool_carry, gate, bind_slots, compile_slots):
-    """Promote staged ``dequeue()`` Pi symbol activations into ``CognitiveState`` tail slice."""
-    if pool_carry is None or compile_slots <= 0:
-        return pool_carry
-    pool_tail, staged_ev, staged_pending, staged_cursor = pool_carry
-    fire = gate.reshape(-1).bool() & staged_pending
-    c_idx = (staged_cursor % max(1, compile_slots))[:, None]
-    slots = torch.arange(compile_slots, device=pool_tail.device)[None]
-    w_mask = (fire[:, None] & (slots == c_idx)).unsqueeze(-1)
-    cur_comp = pool_tail[:, bind_slots:bind_slots + compile_slots, :]
-    next_comp = torch.where(
-        w_mask,
-        staged_ev[:, None, :].to(device=pool_tail.device, dtype=pool_tail.dtype).expand_as(cur_comp),
-        cur_comp,
-    )
-    next_tail = torch.cat((pool_tail[:, :bind_slots, :], next_comp), dim=1)
-    next_pending = staged_pending & ~fire
-    next_cursor = torch.where(fire, (staged_cursor + 1) % max(1, compile_slots), staged_cursor)
-    return (next_tail, staged_ev, next_pending, next_cursor)
+def _pool_tail_of(pool_carry):
+    return pool_carry[0] if isinstance(pool_carry, tuple) else pool_carry
 
 
 class LookInputs(NamedTuple):
@@ -472,19 +429,17 @@ class LookInputs(NamedTuple):
     previous: torch.Tensor | None
     history: STMAttendHistory
 
-    def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0, compile_slots=0):
+    def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0):
         """Return the unified symbolic :class:`CognitiveState` view of this round."""
         from CognitiveState import CognitiveState
 
         base = self.current
         op_t = base if opened is None else opened
         b_slots = max(0, int(bind_slots))
-        c_slots = max(0, int(compile_slots))
-        tail = b_slots + c_slots
-        if tail_seats is not None and tail > 0:
+        if tail_seats is not None and b_slots > 0:
             ts = tail_seats.to(device=base.device, dtype=base.dtype)
             symbols = torch.cat((base, ts), dim=1)
-            pad_zeros = base.new_zeros((base.shape[0], tail, base.shape[2]))
+            pad_zeros = base.new_zeros((base.shape[0], b_slots, base.shape[2]))
             return CognitiveState(
                 symbols=symbols,
                 primed=torch.cat((self.memory, pad_zeros), dim=1),
@@ -493,7 +448,6 @@ class LookInputs(NamedTuple):
                 opened=torch.cat((op_t, pad_zeros), dim=1),
                 base_symbols=int(base.shape[1]),
                 bind_slots=b_slots,
-                compile_slots=c_slots,
             )
         return CognitiveState(
             symbols=base,
@@ -505,7 +459,7 @@ class LookInputs(NamedTuple):
 
     def with_cognitive(self, cog):
         """Return an updated ``LookInputs`` reflecting ``cog``'s symbolic tensors."""
-        if cog.base_symbols == 0 and cog.bind_slots == 0 and cog.compile_slots == 0:
+        if cog.base_symbols == 0 and cog.bind_slots == 0:
             return self._replace(
                 current=cog.symbols,
                 memory=cog.primed,
@@ -890,107 +844,103 @@ class Attends:
             return int(start_round)
         return 0
 
-    def _generate(self, readings):
-        """Generate the entry ``act`` takes down to the basic percepts, the way a
-        look reads them up taken back (Alec, 2026-12-07: "so that motor
-        cortex is an exact analog of the somatosensory cortex"). ``readings``
-        is what the entry holds (:meth:`Memory.STMChunks.act`): each leaf a
-        column of its rows of the first Pi, their activity and its ``.where``
-        wires. Each column is read up to its concepts as a look's field is
-        (:func:`slot_readings`) and those concepts are taken down the model's
-        way back (:func:`Salience.reverse`) to every basic percept; the
-        strongest of them are what ``act`` emits, at what the way back
-        gave them, at the leaf's ``.where``. A column whose concepts give no
-        basic percept a presence is empty. Every weight on the way keeps its
-        gradient."""
-        percepts, activity, where = readings
-        B, C, A = percepts.shape
-        rows, values = self._way_back(readings)
-        generated, strength = strongest(rows, values.reshape(len(rows), B * C))
-        filled = (percepts >= 0).any(-1)[..., None]
-        return (torch.where(filled, generated.reshape(B, C, A), -1),
-                strength.reshape(B, C, A).to(activity) * filled, where)
-
-    def _act(self, stm, acting, painted):
-        """``act`` in the rows ``acting``: the root, with what is under it, is
-        generated down to the basic percepts and painted beside what is
-        already painted (``painted``, :meth:`Memory.STMChunks.paint`), in the
-        tree's order (:meth:`Memory.STMChunks.spoken`). Each leaf that kept
-        its percepts is generated from them (:meth:`_generate`); each leaf
-        that holds a value alone, a part a reverse rule left, is said as the
-        known word nearest its value (:meth:`_say`) in its own place among
-        them. A node with children is spoken by its leaves and never painted
-        itself (Alec, 2026-12-08: "Raw values are allowed at intermediate
-        notes, but not at leaf nodes, because we share the langauge
-        corpus"). Uses the vocabulary staged in :meth:`begin` so both eager
-        and compiled ``while_loop`` captures speak value-only leaves."""
-        emitted = self._generate(STMChunks.act(stm, acting))
-        s = self._walk_state
-        lex_rows = None if s is None else getattr(s, 'lex_rows', None)
-        can_say = (lex_rows is None and not torch.compiler.is_compiling()) or (
-            lex_rows is not None and lex_rows.numel() > 0
-        )
-        if can_say:
-            unspoken = STMChunks.unspoken(stm, acting)
-            if torch.compiler.is_compiling() or bool(unspoken[2].any()):
-                alone = unspoken[2]
-                emitted = tuple(torch.where(alone.reshape(*alone.shape, *([1] * (old.ndim - 2))), new.to(old), old)
-                                for old, new in zip(emitted, self._say(unspoken)))
-        return STMChunks.paint(painted, emitted)
-
-    def _say(self, unspoken):
-        """Leaves that hold a value alone (:meth:`Memory.STMChunks.unspoken`:
-        values ``[B, K, D]``, ``.where`` bands, present ``[B, K]``) said as
-        words of the shared language: each value is read as the known word
-        nearest it from the staged lexical vocabulary (matching
-        :func:`Generative.lexical_candidates` readback scores), and that word's
-        concept alone is taken down the way back (:func:`Salience.reverse`)
-        to the basic percepts, the strongest of them, as :meth:`_generate`
-        takes a leaf's concepts. The word is a hard choice; its presence is
-        one with the straight-through gradient of its readback score, so the
-        value is taught by what was said. Returns readings as
-        :meth:`_generate` gives them, ``[B, K, A]`` each."""
+    def _act(self, inputs, acting, painted, *, buffer=None, pool_tail=None):
+        """``act()`` as a client of live symbols: map live ``CognitiveState``
+        (both base symbols and reserved ``bind``/``dequeue`` tail seats) via the
+        learned :class:`MotorCortex.MotorNetwork` into one motor brush stroke and
+        accumulate it onto the ``MotorCortex`` canvas ``painted``. Never pops or
+        requires STM entries, so details understood in live cognition are spoken
+        even when omitted from STM / saved WFFs."""
+        from CognitiveState import CognitiveState
         from Salience import reverse
-        owner = self._walk_state.owner
+
         s = self._walk_state
-        values, where, present = unspoken
-        B, K, D = values.shape
-        V = int(owner.nVectors)
-        lex_rows = getattr(s, 'lex_rows', None)
-        if lex_rows is None:
-            lex_rows, lex_codes, lex_weights, meaning_start = _stage_lexical_vocabulary(
-                owner, B, values.device, values.dtype)
+        owner = s.owner
+        if isinstance(inputs, CognitiveState):
+            cog = inputs
+            where = None
         else:
-            lex_codes = s.lex_codes
-            lex_weights = s.lex_weights
-            meaning_start = s.lex_meaning_start
-        rows = range(len(owner.basic_percepts.index))
-        concepts = values.new_zeros(V + 1, B * K, 2)
-        if lex_rows.numel() > 0:
-            raw_scores = _readback_scores_bank(
-                values.reshape(B * K, D), lex_codes, meaning_start=meaning_start
-            ).reshape(B, K, -1)
-            rank_scores = raw_scores.detach()
-            if lex_weights is not None:
-                rank_scores = rank_scores * lex_weights[:, None, :].to(rank_scores)
-            best_idx = rank_scores.argmax(dim=-1)
-            best_row = lex_rows.index_select(0, best_idx.reshape(-1)).reshape(B, K)
-            best_score = raw_scores.gather(-1, best_idx[..., None])[..., 0]
-            row = torch.where(present & (best_row >= 0), best_row, V)
-            presence = 1 + best_score - best_score.detach()
-            flat_presence = torch.stack(
-                (presence.reshape(-1), torch.zeros(B * K, device=values.device, dtype=presence.dtype)), -1
+            tail_active = pool_tail is not None and s.bind_slots > 0
+            cog = inputs.cognitive_state(
+                s.held,
+                tail_seats=pool_tail if tail_active else None,
+                bind_slots=s.bind_slots if tail_active else 0,
             )
-            concepts = concepts.scatter(
-                0, row.reshape(1, B * K, 1).expand(1, B * K, 2), flat_presence[None].to(concepts)
+            where = inputs.where
+            if buffer is not None and buffer.percepts is not None and buffer.activity is not None:
+                has_sensory = (buffer.percepts >= 0).any(-1)
+                if torch.compiler.is_compiling() or bool(has_sensory.any()):
+                    all_rows = torch.arange(int(owner.nVectors), device=cog.symbols.device)
+                    sensory = _buffer_concepts(
+                        owner,
+                        AttendBuffer(None, buffer.percepts, buffer.activity, None, None),
+                        all_rows,
+                        cog.symbols,
+                        include_delay=False,
+                    ).squeeze(2).transpose(0, 1).to(cog.symbols)
+                    sw = sensory.shape[1]
+                    base_sym = cog.symbols
+                    for_blended = torch.where(
+                        has_sensory[:, None],
+                        0.5 * (base_sym[:, :sw, 0] + sensory[:, :, 0]),
+                        base_sym[:, :sw, 0],
+                    )
+                    blended = torch.stack((for_blended, base_sym[:, :sw, 1]), dim=-1)
+                    cog = cog._replace(symbols=torch.cat((blended, base_sym[:, sw:]), dim=1))
+
+        motor_net = getattr(s, 'motor_network', None)
+        text_grid = getattr(s, 'motor_text_grid', None)
+        if motor_net is not None:
+            stroke = motor_net.stroke(
+                owner,
+                cog,
+                where=where,
+                count=painted[3],
+                capacity=painted[0].shape[1],
+                acting=acting,
+                text_grid=text_grid,
             )
-        concepts = concepts.reshape(V + 1, B, K, 2)
-        lit = reverse(owner, concepts[:V], rows, charted=True)                       # [R, B, K]
-        said, strength = strongest(rows, lit.reshape(len(rows), B * K))
-        A = said.shape[-1]
-        filled = (present & (concepts[:V, ..., 0] != 0).any(0))[..., None]
-        return (torch.where(filled, said.reshape(B, K, A), -1),
-                strength.reshape(B, K, A).to(values) * filled, where * filled)
+        else:
+            sym = cog.symbols[:, :int(owner.nVectors), :]
+            B = int(sym.shape[0])
+            rows = range(len(owner.basic_percepts.index))
+            lit = reverse(owner, sym.transpose(0, 1).unsqueeze(2), rows, charted=True, present_only=True)
+            percepts, strength = strongest(rows, lit.squeeze(2))
+            act_mask = acting.reshape(-1).bool().to(percepts.device)
+            percepts = torch.where(act_mask[:, None], percepts, -1)
+            strength = torch.where(act_mask[:, None], strength, 0)
+            if text_grid is not None and text_grid.shape[0] > 0:
+                grid = text_grid.to(device=sym.device, dtype=sym.dtype)
+                if where is not None and where.shape[-1] == 2:
+                    w_span = where[:, 0, :] if where.ndim > 2 else where
+                    valid_w = (w_span[:, 0] >= 0).to(sym.device)
+                    idx = w_span[:, 0].to(device=sym.device, dtype=torch.long).clamp(0, grid.shape[0] - 1)
+                    stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
+                    c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
+                        0, grid.shape[0] - 1
+                    )
+                    stroke_where = torch.where(valid_w[:, None], grid.index_select(0, idx), grid.index_select(0, c_idx))
+                elif where is not None and where.shape[-1] == WHERE_WIRES:
+                    w_in = (where[:, 0, :] if where.ndim > 2 else where).to(device=sym.device, dtype=sym.dtype)
+                    valid_w = w_in.ne(0).any(-1)
+                    stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
+                    c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
+                        0, grid.shape[0] - 1
+                    )
+                    stroke_where = torch.where(valid_w[:, None], w_in, grid.index_select(0, c_idx))
+                else:
+                    stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
+                    c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
+                        0, grid.shape[0] - 1
+                    )
+                    stroke_where = grid.index_select(0, c_idx)
+            elif where is not None and where.shape[-1] == WHERE_WIRES:
+                stroke_where = (where[:, 0, :] if where.ndim > 2 else where).to(device=sym.device, dtype=sym.dtype)
+            else:
+                stroke_where = sym.new_zeros((B, WHERE_WIRES))
+            stroke_where = torch.where(act_mask[:, None], stroke_where.to(percepts.device), 0)
+            stroke = (percepts[:, None, :], strength[:, None, :].to(sym.dtype), stroke_where[:, None, :].to(sym.dtype))
+        return paint_canvas(painted, stroke)
 
     def _way_back(self, readings):
         """What an entry holds, taken down to the basic percepts: the rows
@@ -1029,9 +979,30 @@ class Attends:
         current = inputs.current
         field = current.transpose(0, 1).unsqueeze(2)
         rows = torch.arange(field.shape[0], device=field.device)
+        quantize = bool(getattr(self._walk_state, 'quantize_unidentified', True))
         if name == 'apply':
-            presented = IntensionProcess.present_stm_root(owner, stm, current)
+            presented = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
             field = IntensionProcess.apply(owner, field, presented, combine='add')
+        elif name == 'extend':
+            field = IntensionProcess.extend(owner, field, stm=stm, quantize_unidentified=quantize)
+        elif name == 'intend':
+            field = IntensionProcess.intend(owner, field)
+        elif name in ('intersection', 'union'):
+            rhs_prev = (
+                inputs.previous.transpose(0, 1).unsqueeze(2).to(field)
+                if inputs.previous is not None else torch.zeros_like(field)
+            )
+            if stm is not None:
+                stm_seed = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
+                rhs_stm = IntensionProcess.extend(owner, stm_seed)
+                rooted = STMChunks.root(stm) >= 0
+                rhs = torch.where(rooted[None, :, None, None], rhs_stm, rhs_prev)
+            else:
+                rhs = rhs_prev
+            field = (
+                IntensionProcess.graph_intersection(field, rhs)
+                if name == 'intersection' else IntensionProcess.graph_union(field, rhs)
+            )
         elif name == 'nothing':
             field = torch.zeros_like(field)
         elif name == 'everything':
@@ -1101,9 +1072,9 @@ class Attends:
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
         from contextlib import nullcontext
-        from Memory import LTM0, StagedIdeas
+        from Memory import LongTermMemory
         ltm = getattr(getattr(self.model, 'symbolSpace', None), 'ltm_store', None)
-        ctx = ltm.read_only_sentence() if isinstance(ltm, LTM0) and not isinstance(ltm, StagedIdeas) else nullcontext()
+        ctx = ltm.read_only_sentence() if isinstance(ltm, LongTermMemory) else nullcontext()
         with ctx:
             return self._run_compose_loop_body()
 
@@ -1215,26 +1186,35 @@ class Attends:
             count = torch.zeros_like(self.present, dtype=torch.long)
             slots = (count - 1, count, count)
             buffer = self._open_buffer()
+            B_init = len(self.present)
             if grammar[2][0] is not None:
                 # Nothing is painted yet: readings of no node, and none counted.
                 tree = grammar[2][0]
                 none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
                 buffer = buffer._replace(painted=(*none, torch.zeros_like(tree[STMChunks.DEPTH])))
-            self._eager_turn_int = None if capturing else 0
-            B_init = len(self.present)
-            mtm_pools = getattr(getattr(s.owner, 'mtm', None), 'pools', None)
-            if mtm_pools is not None and (s.bind_slots + s.compile_slots) > 0:
-                pool_tail = mtm_pools.tail_activations(
-                    B_init, device=inputs.current.device, dtype=inputs.current.dtype
+            elif s.has_act:
+                buffer = buffer._replace(
+                    painted=empty_canvas(
+                        B_init,
+                        max(8, s.W),
+                        attended_capacity(),
+                        WHERE_WIRES,
+                        device=inputs.current.device,
+                        dtype=inputs.current.dtype,
+                    )
                 )
-                pool_carry = (
-                    pool_tail,
-                    inputs.current.new_zeros((B_init, 2)),
-                    torch.zeros((B_init,), dtype=torch.bool, device=inputs.current.device),
-                    torch.zeros((B_init,), dtype=torch.long, device=inputs.current.device),
+            self._eager_turn_int = None if capturing else 0
+            bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
+            stm0 = grammar[2][0]
+            if bind_links is not None and s.bind_slots > 0:
+                d_pool = (int(stm0[STMChunks.BUFFER].shape[-1])
+                          if stm0 is not None else int(getattr(s.owner, 'concept_dim', bind_links.width)))
+                pool_carry = bind_links.initial_loop_carry(
+                    B_init, width=d_pool, device=inputs.current.device, dtype=inputs.current.dtype
                 )
             else:
                 pool_carry = None
+            s.quantize_unidentified = (pool_carry is None)
             if s.has_remember and grammar[2][0] is not None:
                 stm0 = grammar[2][0]
                 d_stm = int(stm0[STMChunks.BUFFER].shape[-1])
@@ -1346,7 +1326,6 @@ class Attends:
                 if grammar[2][0] is not None:
                     stm_l = STMChunks.tick_decay(grammar[2][0], rows, decay=0.125)
                     grammar = (*grammar[:2], (stm_l, *grammar[2][1:]), *grammar[3:])
-                pool_carry = _propagate_staged_pool(pool_carry, rows, s.bind_slots, s.compile_slots)
             else:
                 B_rows = len(rows)
                 history = inputs.history
@@ -1371,19 +1350,18 @@ class Attends:
             if has_push:
                 word_at = torch.where(pushing, word, word_at)
             if has_tree:
+                names = self.model.languageSpace.TREE_OPERATORS
+                if buffer.painted is not None and (not capturing or 'act' in enabled_tree):
+                    acting = tree == names.index('act')
+                    if acting_any := (capturing or bool(acting.any())):
+                        buffer = buffer._replace(
+                            painted=self._act(inputs, acting, buffer.painted, buffer=buffer, pool_tail=_pool_tail_of(pool_carry))
+                        )
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
-                    names = self.model.languageSpace.TREE_OPERATORS
                     rooted = STMChunks.root(stm) >= 0
-                    # The three ways an entry leaves STM, each taking the root
-                    # with what is under it: ``act`` and ``apply`` use it,
-                    # ``dequeue`` compiles/retires it.
-                    leaving = rooted & ((tree == names.index('act')) | (tree == names.index('apply'))
-                                        | (tree == names.index('dequeue')))
-                    if buffer.painted is not None and (not capturing or 'act' in enabled_tree):
-                        acting = (tree == names.index('act')) & rooted
-                        if capturing or bool(acting.any()):
-                            buffer = buffer._replace(painted=self._act(stm, acting, buffer.painted))
+                    # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
+                    leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue')))
                     for name in self.model.languageSpace.FIELD_OPERATORS:
                         if capturing and name not in enabled_tree:
                             continue
@@ -1392,49 +1370,49 @@ class Attends:
                             inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
                             if name == 'cognize':
                                 stm = STMChunks.tick_decay(stm, selected, decay=0.125)
-                                pool_carry = _propagate_staged_pool(pool_carry, selected, s.bind_slots, s.compile_slots)
-                    if not capturing or 'dequeue' in enabled_tree:
+                    if not capturing or {'apply', 'dequeue'} & enabled_tree:
+                        applying = (tree == names.index('apply')) & rooted
                         dequeuing = (tree == names.index('dequeue')) & rooted
-                        if capturing or bool(dequeuing.any()):
+                        activating = applying | dequeuing
+                        if capturing or bool(activating.any()):
                             root_slot = STMChunks.root(stm).clamp_min(0)
+                            root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
                             root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
+                            root_order = STMChunks.parse_read(stm[STMChunks.ORDERS], root_slot)
                             root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
+                            root_act = STMChunks.parse_read(stm[STMChunks.ACTIVATIONS], root_slot)
+                            root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)
+                            root_left = STMChunks.parse_read(stm[STMChunks.CHILDREN], root_slot)[..., 0]
+                            presence = torch.stack((root_act, torch.zeros_like(root_act)), dim=-1)
                             fallback_ev = root_truth.new_tensor((1.0, 0.0)).expand_as(root_truth)
-                            compile_ev = torch.where(
-                                (root_truth.abs().sum(-1, keepdim=True) > 0), root_truth, fallback_ev
+                            deq_ev = torch.where(
+                                root_truth.abs().sum(-1, keepdim=True) > 0,
+                                root_truth,
+                                torch.where(root_act.unsqueeze(-1) > 0, presence, fallback_ev),
+                            ).to(inputs.current)
+                            V_cur = inputs.current.shape[1]
+                            known_base = (root_row >= 0) & (root_row < V_cur) & ((root_named > 0) | (root_left < 0))
+                            direct_gate = dequeuing & known_base
+                            v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
+                            sym_mask = direct_gate[:, None, None] & (
+                                v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
                             )
-                            if pool_carry is not None and s.compile_slots > 0:
-                                pool_tail, staged_ev, staged_pending, staged_cursor = pool_carry
-                                pool_carry = (
-                                    pool_tail,
-                                    torch.where(dequeuing[:, None], compile_ev.to(staged_ev), staged_ev),
-                                    staged_pending | dequeuing,
-                                    staged_cursor,
+                            next_symbols = torch.where(
+                                sym_mask, torch.maximum(inputs.current, deq_ev[:, None, :]), inputs.current
+                            )
+                            inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols))
+                            novel_gate = activating & ~known_base
+                            if isinstance(pool_carry, tuple):
+                                from TemporaryPools import BindSymbolLinks
+                                pool_carry = BindSymbolLinks.allocate_in_carry(
+                                    pool_carry, novel_gate,
+                                    intension=root_vec, order=root_order, evidence=deq_ev,
                                 )
-                            if not capturing and bool(dequeuing.any()):
-                                mtm_pools = getattr(getattr(s.owner, 'mtm', None), 'pools', None)
-                                if mtm_pools is not None and s.compile_slots > 0:
-                                    flat_k = STMChunks.flat_view(stm)
-                                    for b_idx in dequeuing.nonzero(as_tuple=False).flatten().tolist():
-                                        if b_idx >= mtm_pools.batch_size:
-                                            continue
-                                        if not bool((~mtm_pools.pi_active[b_idx]).any()):
-                                            mtm_pools.pi_active[b_idx].zero_()
-                                        valid_k = flat_k.valid[b_idx]
-                                        l_int = flat_k.intension[b_idx, valid_k]
-                                        l_sym = flat_k.concept[b_idx, valid_k]
-                                        try:
-                                            mtm_pools.compile_treelet(
-                                                b_idx,
-                                                leaves_intension=l_int,
-                                                leaves_symbol=l_sym,
-                                                result_intension=root_vec[b_idx].detach(),
-                                                result_evidence=compile_ev[b_idx].detach(),
-                                                base_symbols=int(s.owner.nVectors),
-                                            )
-                                        except OverflowError:
-                                            pass
-                    if not capturing or {'act', 'apply', 'dequeue'} & enabled_tree:
+                            else:
+                                composed_deq = dequeuing & ~known_base
+                                if capturing or bool(composed_deq.any()):
+                                    inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
+                    if not capturing or {'apply', 'dequeue'} & enabled_tree:
                         stm = STMChunks.dequeue(stm, leaving)
                     if rem_carry is not None and (not capturing or 'remember' in enabled_tree):
                         rem_count, rem_vecs, rem_truth, rem_orders, rem_valid, rem_loss_sum, rem_loss_count = rem_carry
@@ -1616,7 +1594,11 @@ class Attends:
             self._eager_turn_int = None
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
         self._remember_records = final_rem_carry
-        self._final_pool_tail = None if final_pool_carry is None else final_pool_carry[0]
+        self._final_pool_tail = _pool_tail_of(final_pool_carry)
+        if not torch.compiler.is_compiling() and isinstance(final_pool_carry, tuple):
+            mtm_bl = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
+            if mtm_bl is not None:
+                mtm_bl.sync_from_carry(final_pool_carry)
         if save_prefix:
             self._prefix_checkpoints = prefix_checkpoints
             self._final_receipts = receipts
@@ -1829,19 +1811,6 @@ class Attends:
             self.observed_readings = self.prior.observed_readings
         found_where, found_code = self.observed_readings
         V = int(owner.nVectors)
-        from SentenceField import inventory
-        def located(field, index=None):
-            return at_rows(inventory(owner, field), field, V, B, index)
-        held = located(opened) if opened is not None else own.new_zeros((B, V, 2))
-        memory = torch.zeros_like(held)
-        primed = self._opening_primed(model, owner, B, held) if owner.percept_delay else None
-        if primed is not None:
-            # The opening is look zero: the first look reads its trace.
-            memory = primed[1]
-        if self.supplied is None:
-            from LookForecast import OccurrenceCredit
-            self.look_credit = (self.prior.look_credit.fork() if self.prior is not None and self.prior.look_credit is not None
-                                else OccurrenceCredit(owner, bank, choose_extent=False))
         compiling = torch.compiler.is_compiling()
         regions = None if compiling else getattr(model, '_compiled_sentence_regions', None)
         lang = getattr(model, 'languageSpace', None)
@@ -1861,18 +1830,32 @@ class Attends:
                 or (hasattr(lang, 'enabled_tree_operators') and 'act' in lang.enabled_tree_operators())
             )
         )
-        lex_rows, lex_codes, lex_weights, lex_meaning_start = (
-            _stage_lexical_vocabulary(owner, B, own.device, own.dtype)
-            if has_act
-            else (torch.empty(0, dtype=torch.long, device=own.device), None, None, None)
-        )
+        from SentenceField import inventory
+        def located(field, index=None):
+            return at_rows(inventory(owner, field), field, V, B, index, detach=not (has_field_ops or has_act))
+        held = located(opened) if opened is not None else own.new_zeros((B, V, 2))
+        memory = torch.zeros_like(held)
+        primed = self._opening_primed(model, owner, B, held) if owner.percept_delay else None
+        if primed is not None:
+            # The opening is look zero: the first look reads its trace.
+            memory = primed[1]
+        if self.supplied is None:
+            from LookForecast import OccurrenceCredit
+            self.look_credit = (self.prior.look_credit.fork() if self.prior is not None and self.prior.look_credit is not None
+                                else OccurrenceCredit(owner, bank, choose_extent=False))
+        reg = getattr(bank, 'registry', None)
+        ranges = getattr(reg, '_ranges', None)
+        if reg is not None and ranges is not None and 'text' in ranges:
+            t0, t1 = ranges['text']
+            motor_text_grid = reg.grid[t0:t1].detach().to(device=own.device, dtype=own.dtype)
+        else:
+            motor_text_grid = None
         cb = getattr(owner, 'similarity_codebook', None)
         codebook_w = (cb.W[:int(owner.nVectors)].detach()
                       if cb is not None and getattr(cb, 'W', None) is not None else None)
         mtm_store = getattr(owner, 'mtm', None)
-        mtm_pools = getattr(mtm_store, 'pools', None)
-        bind_slots = int(mtm_pools.bind_slots) if mtm_pools is not None else 0
-        compile_slots = int(mtm_pools.compile_slots) if mtm_pools is not None else 0
+        bind_links = getattr(mtm_store, 'bind_links', None)
+        bind_slots = int(bind_links.bind_slots) if bind_links is not None else 0
         present_any = bool(self.present.any())
         self._attention_units_cache = None
         from types import SimpleNamespace
@@ -1881,16 +1864,14 @@ class Attends:
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
             read=model.request_read, attention_network=getattr(model, 'attention_network', None),
+            motor_network=getattr(model, 'motor_network', None),
+            motor_text_grid=motor_text_grid,
             held=held,
             attention_proj_active=attention_proj_active,
             has_remember=has_remember,
-            lex_rows=lex_rows,
-            lex_codes=lex_codes,
-            lex_weights=lex_weights,
-            lex_meaning_start=lex_meaning_start,
+            has_act=has_act,
             codebook_w=codebook_w,
             bind_slots=bind_slots,
-            compile_slots=compile_slots,
             present_any=present_any,
             stream=torch.arange(B, device=own.device),
             word_slots=torch.arange(W, device=own.device)[None],
@@ -1920,12 +1901,11 @@ class Attends:
                                        own.new_zeros(B, state.chooser.d_model), where,
                                        None if forecasts is None else forecasts.observations, self.opening_before,
                                        observation.look_history)
-        init_tail = (mtm_pools.tail_activations(B, device=own.device, dtype=own.dtype)
-                     if mtm_pools is not None and (bind_slots + compile_slots) > 0 else None)
+        init_tail = (bind_links.tail_activations(B, device=own.device, dtype=own.dtype)
+                     if bind_links is not None and bind_slots > 0 else None)
         observation.set_cognitive_state(self._look_inputs.cognitive_state(
             held, tail_seats=init_tail,
             bind_slots=(bind_slots if init_tail is not None else 0),
-            compile_slots=(compile_slots if init_tail is not None else 0),
         ))
         # The percepts the last sentence's pushes kept in STM go: they are
         # of another bank.
@@ -2058,16 +2038,21 @@ class Attends:
         has_room = STMChunks.room(held_stack) if held_stack is not None else torch.ones_like(open_rows)
         can_evict = (held_stack[STMChunks.DEPTH] > 0) if held_stack is not None else torch.zeros_like(open_rows)
         push_open = open_rows & (buffer.unit >= 0) & (has_room | can_evict)
-        # act, apply, dequeue, and remember require a root.
+        # ``apply``, ``dequeue``, and ``remember`` require a root; ``act`` reads live
+        # cognition and paints a brush stroke while the MotorCortex canvas has room.
         tree_open = None
         rooted = (open_rows & (STMChunks.root(held_stack) >= 0)
                   if held_stack is not None else torch.zeros_like(open_rows))
+        has_motor_room = (
+            (open_rows & (buffer.painted[3] < buffer.painted[0].shape[1]))
+            if buffer.painted is not None else open_rows
+        )
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
             ready = dict(
                 dequeue=rooted,
                 apply=rooted,
-                act=rooted,
+                act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
                 remember=rooted if rem_carry is not None else torch.zeros_like(rooted),
             )
@@ -2137,12 +2122,11 @@ class Attends:
             else:
                 lit = lit_symbols(s.owner, inputs.current)
                 self._lit_symbols_cache = (lit_key, inputs.current, cb_w, lit)
-        pool_tail = None if pool_carry is None else pool_carry[0]
+        pool_tail = _pool_tail_of(pool_carry)
         cog = inputs.cognitive_state(
             s.held,
             tail_seats=pool_tail,
             bind_slots=(s.bind_slots if pool_tail is not None else 0),
-            compile_slots=(s.compile_slots if pool_tail is not None else 0),
         )
         att_net = getattr(s, 'attention_network', None)
         use_att_net = (
@@ -2313,7 +2297,8 @@ class Attends:
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)
-        next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows), detach=not s.has_field_ops)
+        next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows),
+                             detach=not (s.has_field_ops or s.has_act))
         percepts, kept, where = self._seen(observation, bank, lit, looked, where, rows)
         prediction = surprise = costs = None
         measurements = {}
@@ -2414,13 +2399,14 @@ class Attends:
         choice = dict(pushed, scores=words.detach())
         if Attends._should_record_look_requests(self.model):
             choice['request'] = request.detach()
+        slot = index.clamp_min(0)
+        is_delim = found & state.delimiters[stream, slot]
         if model.languageSpace.delimiter_names:
-            slot = index.clamp_min(0)
-            seen = found & state.delimiters[stream, slot]
             surface = model._staged_concepts_in.reshape(len(rows), -1)
             start = state.spans[stream, slot, 0].clamp(0, surface.shape[1] - 1)
             delimiter_context = model.languageSpace.read_delimiter(
-                delimiter_context, surface[stream, start], seen)
+                delimiter_context, surface[stream, start], is_delim)
+        next_field = torch.where((found & ~is_delim)[:, None, None], next_field, inputs.current)
         return rounds, LookInputs(own, memory, None if primed is None else primed[0],
                                  next_field, delimiter_context, where, observations, before, history), (
                                      entry, choice, costs, unit, fragment_leaf, percepts, kept, rows, index)
@@ -2496,9 +2482,9 @@ class Attends:
         opened = self._opening['field']
         s = self._walk_state
         if self.model.languageSpace.motor_output_enabled():
-            from Understanding import MotorField
+            from Understanding import MotorCortex
             if self._painted is None:
-                return MotorField.silent(opened)
+                return MotorCortex.silent(opened)
             return slot_readings(self.model, *self._painted[:3], motor=True)
         if s is None or self._held is None or not s.bank.token.shape[1]:
             # No bank, or a bank of no occurrence (an image alone): what
@@ -2540,7 +2526,6 @@ class Attends:
                 s.held,
                 tail_seats=pool_tail,
                 bind_slots=(s.bind_slots if pool_tail is not None else 0),
-                compile_slots=(s.compile_slots if pool_tail is not None else 0),
             ))
             history = self._look_inputs.history
             if self._field_count and self.model.training and s.forecasts is not None:
@@ -2779,8 +2764,8 @@ def slot_readings(model, percepts, activity, wires, *, motor=False):
     knowing, binding, _, _, _ = bound_content(owner, perception)
     args = binding[2], knowing, where, when, None, wires * filled[..., None]
     if motor:
-        from Understanding import MotorField
-        return MotorField(*args, motor_activity=held)
+        from Understanding import MotorCortex
+        return MotorCortex(*args, motor_activity=held)
     return HeldField(*args)
 
 

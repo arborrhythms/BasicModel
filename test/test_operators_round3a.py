@@ -1,5 +1,5 @@
 """Identity by construction, dense binding only, and trust as an evidence pair."""
-from Memory import STM0
+from Memory import Ideas
 import copy
 import pytest
 import torch
@@ -142,7 +142,7 @@ def test_numeric_mm_keeps_its_original_geometry():
 def test_trust_to_pair_and_negation(trust, polarity, expected):
     from Memory import LTM0
     from Meaning import ConceptualMeaning
-    store = STM0(4, capacity=4, relation_capacity=8192)
+    store = Ideas(4, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     meaning = ConceptualMeaning(torch.ones(3,4), torch.tensor([True,False,False]),
                                  polarity=polarity)
     row = store.append_meaning(meaning, trust=trust)

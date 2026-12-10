@@ -211,11 +211,11 @@ def test_reference_match_readers_use_the_shared_function():
     import ast
     import inspect
     import textwrap
-    from Memory import STMChunks, MediumTermMemory
+    from Memory import STMChunks, ReferenceLedger
     from ReferenceClose import ReferenceClose
     import MemoryLink
     import FieldProjection
-    readers = (STMChunks.bind_menu, MediumTermMemory.merge, ReferenceClose.score_order,
+    readers = (STMChunks.bind_menu, ReferenceLedger.merge, ReferenceClose.score_order,
                ReferenceClose.individuals, MemoryLink.menu, MemoryLink.link, FieldProjection._point_seed)
     for caller, callee in ((FieldProjection.wholes, FieldProjection._project),
                            (FieldProjection._project, FieldProjection._point_seed)):

@@ -519,7 +519,7 @@ def withheld_names(owner, targets, extent):
     if targets is None or extent is None or 'word_bytes' not in targets:
         return None
     forms = targets.get('withheld_form_rows')
-    pool = getattr(getattr(owner, 'mtm', None), 'word_pool', None)
+    pool = getattr(owner, 'word_pool', None)
     if forms is None or pool is None:
         return None
     hidden = targets['draw'].forms.any(-1)

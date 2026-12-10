@@ -91,10 +91,6 @@
     <start name="relative_truth">implies.O1</start>
 
     <compose>
-      <!-- Typed attention candidates; no predefined surface or generate face. -->
-      <rule operands="field">F = intersection(F)</rule>
-      <rule operands="field">F = union(F)</rule>
-
       <!-- Loop controls. Each choice takes one round. The act terminal is also
            available during generation. -->
       <operator>attend</operator>
@@ -105,6 +101,10 @@
       <operator>visualize</operator>
       <operator>wholes</operator>
       <operator>cognize</operator>
+      <operator>extend</operator>
+      <operator>intend</operator>
+      <operator>intersection</operator>
+      <operator>union</operator>
       <operator>nothing</operator>
       <operator>everything</operator>
       <operator>remember</operator>
@@ -165,18 +165,12 @@
       <rule>O1 = not(I1)</rule>
       <rule>O1 = non(I1)</rule>
 
-      <!-- Boolean / lattice connectives. The lattice pair on the bivector
-           cone: intersection = RadMin / lattice-min (ADJ mask / meet on NP,
-           noun-noun intersection); union = RadMax / lattice-max (OR-region),
-           its dual (renamed from "join" 2026-07-05). and/or = conjunction /
-           disjunction (product binding and probabilistic sum, 6.8 §12).
-           Disjunction combines magnitudes a+b-ab and normalizes x+y-x*y.
-           The reverse uses the
-           codebook recommender (Ops._binary_op_recommend). -->
-      <!-- §27.1: <rule>O1 = conjunction(I1, I2)</rule> -->
-      <!-- §27.1: <rule>O1 = disjunction(I1, I2)</rule> -->
-      <rule stm="field">O1 = intersection(I1, I2)</rule>
-      <rule stm="field">O1 = union(I1, I2)</rule>
+      <!-- Boolean / lattice connectives:
+           conjunction / disjunction operate on ideas / intensions in STM
+           (producing a new intension); intersection / union operate directly on
+           live graph node extensions as loop controls above. -->
+      <rule>O1 = conjunction(I1, I2)</rule>
+      <rule>O1 = disjunction(I1, I2)</rule>
 
       <!-- Arithmetic concept ops: sum is the mean (a+b)/2 and the additive
            composition control; product is a*b. Structural chunk still adds.
@@ -282,10 +276,8 @@
       <rule>I1 = not(O1)</rule>
       <rule>I1 = non(O1)</rule>
 
-      <!-- §27.1: <rule>I1, I2 = conjunction(O1)</rule> -->
-      <!-- §27.1: <rule>I1, I2 = disjunction(O1)</rule> -->
-      <rule>I1, I2 = intersection(O1)</rule>
-      <rule>I1, I2 = union(O1)</rule>
+      <rule>I1, I2 = conjunction(O1)</rule>
+      <rule>I1, I2 = disjunction(O1)</rule>
 
       <!-- §27.1: <rule>I1, I2 = sum(O1)</rule> -->
       <!-- §27.1: <rule>I1, I2 = product(O1)</rule> -->

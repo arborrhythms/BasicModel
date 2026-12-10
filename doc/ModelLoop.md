@@ -47,7 +47,7 @@ On each round the model chooses one operator from one menu, reading cognition, t
 
 #### Expected STM traversal for comprehension
 
-Words arrive by `attend` and enter STM by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` removes a finished node, `remember` keeps it, and `act` writes what is active to motor cortex.
+Words arrive by `attend` and enter STM by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` keeps it, and `act` writes what is active to motor cortex.
 
 ### System2 Operations
 
@@ -105,10 +105,10 @@ An operator is classified by what it acts on. Ideas and fields are the two sides
 | Kind | Acts on | Operators |
 | --- | --- | --- |
 | Sensory | The sensory cortex | `attend`, `analyse`, `synthesize` |
-| Graph | The cognitive graph, over all orders | `cognize`, `imagine`, `intuit`, `wholes`, `parts`, `lift`, `lower` |
+| Graph | The cognitive graph, over all orders | `cognize`, `imagine`, `intuit`, `wholes`, `parts`, `extend`, `intend`, `lift`, `lower` |
 | Level | Σ and Π at one level | `conceptualize`, `visualize`, `symbolize`, `interpret` |
-| Idea | The intension of a concept | Mereological operators, identities, `noun`, `verb`, `implies`, arithmetic |
-| Field | The extension of a concept | `apply`, `bind`, `negate`, `ignore`, `nothing`, `everything`, `measure`, `sign` |
+| Idea | The intension of a concept | `conjunction`, `disjunction`, mereological operators, identities, `noun`, `verb`, `implies`, arithmetic |
+| Field | The extension of a concept | `apply`, `bind`, `intersection`, `union`, `negate`, `ignore`, `nothing`, `everything`, `measure`, `sign` |
 | STM | Short-term memory | `enqueue`, `dequeue` |
 
 Three operators, `act`, `remember` and `done`, compute nothing new and exist for their side effect ([Side-effect operators](#side-effect-operators)).
@@ -136,6 +136,8 @@ These act on the graph over all its orders.
 | `intuit` | The pump of `cognize` at the basic level only. It may prove unnecessary if `cognize` is always called. |
 | `wholes` | The whole function over all orders. |
 | `parts` | The part function over all orders. |
+| `extend` | Illuminate the parts and the wholes of an active concept, or of the STM root, each independently and with no spread to siblings. |
+| `intend` | The inverse of `extend`: bring the spread activation back to the single peak concept. |
 | `lift` | Project a selected symbol one order higher. |
 | `lower` | Project a selected symbol one order lower. |
 
@@ -154,12 +156,12 @@ Four operators run Σ and Π at a given level. They permit a finer analysis than
 
 These act on ideas. Each computes a new idea at the order of its operands. In generation an operator runs backwards, from a result to its operands.
 
-**Mereological operators.** Each takes two ideas. They follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology").
+**Mereological operators.** Each takes two ideas. They follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology"). The meet and the join exist at two levels: `conjunction` and `disjunction` act on ideas in STM and produce a new intension, while `intersection` and `union` act on the live activations of the graph and are [field operators](#field-operators).
 
 | Operator | Result |
 | --- | --- |
-| `intersection` | The common part: (least for, greatest against). |
-| `union` | The common whole: (greatest for, least against). |
+| `conjunction` | The meet of two ideas: (least for, greatest against). |
+| `disjunction` | The join of two ideas: (greatest for, least against). |
 | `part` | One operand as a part of the other. |
 | `whole` | The converse of `part`. |
 | `overlap` | Common parts. |
@@ -216,7 +218,9 @@ These act on the field. `apply` and `bind` are the unary and the binary operatio
 | Operator | Arity | Definition |
 | --- | --- | --- |
 | `apply` | 1 | Present an idea to the field: its symbols become active. It replaces `think`. |
-| `bind` | 2 | Join two elements whose identities are one. It can create a temporary symbol, at an order high enough to comprise both, that stands for the two as one thing. |
+| `bind` | 2 | Join two elements whose identities are one. MTM links a temporary symbol, at an order high enough to comprise both, that stands for the two as one thing, and deletes it when it is no longer used. |
+| `intersection` | 2 | The meet, (least for, greatest against), of the live activation of the graph with the incoming extension from STM. |
+| `union` | 2 | The join, (greatest for, least against), of the same two. |
 | `negate` | 1 | Exchange the two lanes. Spelt `not` in the code. |
 | `ignore` | 1 | Clear both lanes and keep the form. Spelt `non` in the code. |
 | `nothing` | 0 | Darken the field: clear symbolic activation across it. |
@@ -231,13 +235,13 @@ STM is an adjunct to cognition, and operates it.
 | Operator | Definition |
 | --- | --- |
 | `enqueue` | Add the specified node, or the active one, to STM. |
-| `dequeue` | Remove it from STM. |
+| `dequeue` | The inverse of `enqueue`: return the head to cognition and remove it from STM. A known concept lights its own symbol; a newly composed idea is given a temporary concept in MTM. |
 
 ### Side-effect operators
 
 | Operator | Definition |
 | --- | --- |
-| `act` | Write the activation on the graph to motor cortex. Motor cortex writes to the output at the end of the round. |
+| `act` | Write the activation on the graph to motor cortex, as one stroke. Strokes accumulate over the rounds, and motor cortex writes to the output when the sentence closes. STM is left untouched. |
 | `remember` | Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field. It takes no account of `.state`: by then `.state` is already part of what was perceived. |
 | `done` | Close the row. |
 
@@ -281,12 +285,13 @@ A loop operator takes no operands. It acts on the rows of the batch that chose i
 | `enqueue` | The unit in the buffer | A unit in the buffer, and room in STM or an entry to evict | STM, activation |
 | `dequeue` | The root | A root | STM |
 | `apply` | The root | A root | STM, activation |
-| `act` | The root | A root | STM, activation |
+| `act` | The live symbols | Room in motor cortex | STM, activation |
 | `remember` | The root | A root | STM |
 | `conceptualize` | The buffer | Percepts in the buffer | Activation |
 | `visualize` | The field, or the root | Nothing | STM, activation |
 | `imagine` | The field | Nothing | STM, activation |
-| `parts`, `wholes`, `cognize` | The field | Nothing | Activation |
+| `parts`, `wholes`, `cognize`, `extend`, `intend` | The field | Nothing | Activation |
+| `intersection`, `union` | The field and the root | Nothing | Activation |
 | `noun`, `verb` | The field | Nothing | Activation |
 | `nothing`, `everything` | Nothing | Nothing | Activation |
 | `done` | Nothing | Nothing | Nothing |
@@ -298,7 +303,7 @@ A tree rule takes its operands from nodes of the STM tree and leaves its result 
 | Signature | Operators |
 | --- | --- |
 | `O1 = f(I1)` | `symbolize`, `interpret`, `sign`, `ask`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure` |
-| `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `intersection`, `union`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
+| `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
 | `O1, O2 = f(I1, I2)` | `swap` |
 | `U = f(U, U)` | `boundary`, `synthesize`, on percepts |
 

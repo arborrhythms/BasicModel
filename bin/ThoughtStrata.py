@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import torch
 
-from Memory import STM0, OCCURRENCE, RELATION
+from Memory import Ideas, OCCURRENCE, RELATION
 from Meaning import ConceptualMeaning
 
 
@@ -84,12 +84,12 @@ class StoreRow:
             self._live_mask[place] = True
         return store
 
-    def m0_of(self, place):
-        """Canonical STM0 (M0) store at tree place ``place``."""
+    def ideas_of(self, place):
+        """Canonical working Ideas store at tree place ``place``."""
         return self[place]
 
-    def m1_of(self, place):
-        """Canonical STM1 (M1) relation store at tree place ``place``."""
+    def relations_of(self, place):
+        """Canonical working Relations store at tree place ``place``."""
         return self[place].parts
 
     def live_mask(self):
@@ -132,7 +132,8 @@ def construct(batch, chunks, width, *, episodic_concepts, entries=None):
     # content and pair seats.
     seats = 4 * int(chunks if entries is None else entries)
     def make():
-        return STM0(width, seats, percept_width=0, relation_capacity=seats, episodic_concepts=episodic_concepts)
+        return Ideas(width, seats, percept_width=0, relation_capacity=seats,
+                     episodic_concepts=episodic_concepts, address_domain='stm-v1', working=True)
     return tuple(StoreRow(chunks, make) for _ in range(batch))
 
 
@@ -157,8 +158,8 @@ def _resize(store, capacity):
     external = getattr(store, '_external_memory', None)
     generation = store.generation
     parts = store.parts
-    STM0.__init__(store, width, capacity, percept_width=0, relation_capacity=capacity,
-                  episodic_concepts=store.episodic_capacity)
+    Ideas.__init__(store, width, capacity, percept_width=0, relation_capacity=capacity,
+                   episodic_concepts=store.episodic_capacity, address_domain='stm-v1', working=True)
     # Deferred activity and trial snapshots address the pair-store object.
     # Reconstruct its buffers without replacing that owner with a new one.
     type(parts).__init__(parts, capacity)
@@ -186,9 +187,9 @@ def write(store, meaning, *, key):
         _resize(store, count)
     store.expire()
     store.to(device=meaning.roles.device, dtype=meaning.roles.dtype)
-    def append(point, bindings, entry=None):
+    def append(point, bindings, entry=None, order=-1):
         value = ConceptualMeaning.from_description(point.detach()).annotated(bindings=bindings)
-        row = store.append_meaning(value, entry=entry)
+        row = store.append_meaning(value, entry=entry, order=order)
         return OCCURRENCE, store.row_name(row)
     def retain(value):
         children = [retain(child) for child in value.constituents]
@@ -205,8 +206,10 @@ def write(store, meaning, *, key):
         entry = tree_entry(store, value.extension) if value.extension else None
         role_flags = value.role_mask_flags() if hasattr(value, 'role_mask_flags') else tuple(bool(x) for x in value.role_mask.tolist())
         first, *remaining = [i for i, v in enumerate(role_flags) if v]
+        raw_order = getattr(value, 'order', -1)
+        item_order = -1 if raw_order is None else int(raw_order)
         root = append(value.roles[first],
-            {'_role_mask': role_flags, '_metadata': metadata}, entry=entry)
+            {'_role_mask': role_flags, '_metadata': metadata}, entry=entry, order=item_order)
         operands = [append(value.roles[role], {}) for role in remaining]
         for child in (*operands, *children):
             # The pair store was emptied above (store.expire), so the tree's

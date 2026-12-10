@@ -21127,6 +21127,17 @@ _SIGMA_PI4_EXPORTS = frozenset({
     'unit_apply_t',
 })
 
+@torch.no_grad()
+def demote_check(sparse_layers=(), *, min_abs_weight: float = 1e-3):
+    """Run dormant sparse-entry demotion across ``sparse_layers`` that support it."""
+    removed = {}
+    for idx, layer in enumerate(sparse_layers):
+        demote = getattr(layer, 'demote_rows', None)
+        if callable(demote):
+            removed[idx] = int(demote(min_abs_weight=min_abs_weight))
+    return removed
+
+
 def __getattr__(name):
     if name in _MOVED_TO_LANGUAGE:
         import Language

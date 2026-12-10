@@ -236,10 +236,11 @@ def test_later_candidate_reads_a_promoted_classes_order_after_epoch_withdrawal()
     begin(model)
 
     def promote(order, support):
+        from FamiliarTier import promote_candidates
         for _ in range(cs.concept_mint_count):
             observe_candidate(cs,order,support)
             _close(cs)
-        symbol, = cs.mtm.promote_candidates(cs)
+        symbol, = promote_candidates(cs)
         return symbol
 
     lower = promote(1,{a:2.,b:1.})
@@ -255,6 +256,7 @@ def test_later_candidate_reads_a_promoted_classes_order_after_epoch_withdrawal()
     assert observe_candidate(cs,1,{a:2.,b:1.}) is None
     assert {r for r in store.parts.parts((SYMBOL,lower))} == {
         (SYMBOL,cs.concept_id_at_row(a)),(SYMBOL,cs.concept_id_at_row(b))}
-    assert not cs.mtm.promote_candidates(cs)
+    from FamiliarTier import promote_candidates
+    assert not promote_candidates(cs)
     assert promote(1,{lower_row:2.,c:1.}) == upper
     assert store.parts.find((SYMBOL,lower),(SYMBOL,upper)) is not None

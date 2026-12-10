@@ -1,5 +1,5 @@
 """The public legacy kernel must retain evidence beyond its lookup leaf."""
-from Memory import STM0
+from Memory import Ideas
 from collections.abc import Mapping
 
 import pytest
@@ -27,7 +27,7 @@ def _occurrences(value):
 def test_checked_result_retains_addressed_occurrences_and_both_degrees():
     from existence_fixtures import read_claim
     meaning = ConceptualMeaning.from_payload(torch.eye(6)[:3].flatten()[None],depth=1,layout='infix')
-    store = STM0(18,capacity=8,percept_width=0, relation_capacity=8192)
+    store = Ideas(18,capacity=8,percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     rows = [store.append_meaning(meaning,trust=degree) for degree in (.8,-.9)]
     expected = {store.occurrence_of(i) for i in rows}
     results = [read_claim(store,i) for i in rows]
@@ -39,7 +39,7 @@ def test_checked_result_retains_addressed_occurrences_and_both_degrees():
 def test_consolidated_prediction_reads_the_one_idea_presence():
     from types import SimpleNamespace
     from Layers import SymbolExpectation
-    store = STM0(18, capacity=8, percept_width=0, relation_capacity=8192)
+    store = Ideas(18, capacity=8, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     roles = torch.eye(6)[:3].flatten()[None]
     store.append_meaning(ConceptualMeaning.from_payload(roles, depth=1, layout='infix'),
                          trust=.8)

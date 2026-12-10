@@ -532,7 +532,7 @@ class ClauseRows:
         from ThoughtReferences import bindings
         if not isinstance(clause,Clause):
             raise TypeError('write_clause requires a completed field')
-        if hasattr(self, '_defer_ltm0_op') and self._defer_ltm0_op(
+        if hasattr(self, '_defer_idea_op') and self._defer_idea_op(
             'write_clause', clause, trust=trust, stream=stream, evidence=evidence,
             written_rows=written_rows, episode=episode, surprise=surprise,
             stm_idea=stm_idea, stm_head=stm_head,
@@ -561,8 +561,8 @@ class ClauseRows:
             pair = value.evidence if evidence is None or not sentence else evidence
             return source_evidence(tuple(pair), source_weight)
         def root_pair(pair, sentence, kind):
-            from Memory import LTM0
-            if sentence and kind == OCCURRENCE and isinstance(self, LTM0):
+            from Memory import LongTermMemory
+            if sentence and kind == OCCURRENCE and isinstance(self, LongTermMemory):
                 from FieldLogic import measured_difference
                 if len(pair) != 2 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in pair):
                     raise ValueError('semantic evidence requires two finite poles in [0, 1]')
@@ -613,17 +613,10 @@ class ClauseRows:
                 events[id(value)] = entry_kind, point
                 if point is not None:
                     staged_needed += idea_count(pair)
-        # A thought's private construction stays in that thought until it is
-        # retained. Only the owning sentence store can release results to MTM.
-        stage_events = staged_needed and self is owner._closed_clause_store()
-        if not stage_events:
-            needed += staged_needed
+        needed += staged_needed
         if len(self) + needed > self.capacity:
             raise ClauseCapacityError(f'LTM0 construction capacity exhausted before close: '
                                       f'{len(self)} occupied + {needed} needed > {self.capacity}')
-        staged = owner.mtm.staging_store(self) if stage_events else self
-        if stage_events and len(staged) + staged_needed > staged.capacity:
-            raise ClauseCapacityError('MTM idea capacity exhausted before close')
         before_rows = len(self)
         rows, occurrences, mentions, event_occurrences = {}, {}, {}, {}
         def location(entry):
@@ -655,10 +648,16 @@ class ClauseRows:
                     extension=getattr(value.identity.get('result_composition'), 'extension', ()))
                 from EpisodicMemory import for_meaning
                 event_episode = for_meaning(self, compacted) if compacted.extension else None
-                event_row = staged.append_meaning(compacted,evidence=pair,entry=event_episode)
-                event_occurrences[id(value)] = staged.occurrence_of(event_row)
-                closing.occurrence_groups[staged.occurrence_of(event_row)] = tuple(
-                    staged.occurrence_of(index) for index in range(event_row, len(staged)))
+                event_order = getattr(value, 'order', -1)
+                event_row = self.append_meaning(
+                    compacted,
+                    evidence=pair,
+                    entry=event_episode,
+                    order=-1 if event_order is None else event_order,
+                )
+                event_occurrences[id(value)] = self.occurrence_of(event_row)
+                closing.occurrence_groups[self.occurrence_of(event_row)] = tuple(
+                    self.occurrence_of(index) for index in range(event_row, len(self)))
             if record.get('mention'):
                 mention = entry
                 if entry[0] != OCCURRENCE:

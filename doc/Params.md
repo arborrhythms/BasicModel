@@ -109,7 +109,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `omissionHorizon` | positive int | `1024` | Sentence horizon for the visible/omitted accuracy averages at both omission sizes. Both rates and all four averages travel in checkpoints. |
 | `generateBudget` | positive int | `32` | Architecture capacity of each free output and sentence-decoder generation walk. Fixed at model construction; its output, action, residual and feature arrays are allocated to this trip count before the walk. Exhaustion reports pending work and retains its per-lane frontier residual. Recorded input derivations keep their full structural trace capacity independently. |
 | `wordSurfaceCapacity` | positive int | `64` | Maximum raw bytes in one word, fixed at construction independently of sentence input length and word count. Targets have this width; candidate byte tables reserve one additional EOS position. Bytes remain `uint8`. A longer surface raises before staging; no clipping or resizing. Native walk banks carry terminal presence and primitive support without copying the raw byte slab. |
-| `ltmWindow` | positive int | `1024` | Rows per batch when episodic query ranks the full retained LTM0 history. Other bounded LTM readers use the most recent window. Each query operand is matched against the entries in each batch, order by order and never reduced across orders or rows (`EpisodicMemory.matches`), and the question's operators combine the results as they combine sets. Only the best `max_records` rows are materialized; explicitly addressed rows are read within the same limit. |
+| `ltmWindow` | positive int | `1024` | Rows per batch when episodic query ranks the full retained `LongTermMemory` (`Ideas`) history. Other bounded LTM readers use the most recent window. Each query operand is matched against the entries in each batch, order by order and never reduced across orders or rows (`EpisodicMemory.matches`), and the question's operators combine the results as they combine sets. Only the best `max_records` rows are materialized; explicitly addressed rows are read within the same limit. |
 | `reconstructFromIdea` | bool | `false` | Legacy evaluation selection of recovered word ideas instead of the single-slot seed. Tied mode always returns its owned completed reconstruction, independently of this flag, and never enters the free generate chart ([Models.py](../bin/Models.py)). |
 | `modifierEigEdit` | bool | `false` | Direct `LiftLayer` helper flag for the modifier's sparse eigenvalue edit. The live `modifier` grammar operator force-builds the same zero-init projection, so ordinary grammar use does not depend on this flag. When enabled for plain `LiftLayer`, a modifier modifies a composed VP by `a2 = atanh(vp) + p_vp * delta_mod`, masked by the VP's own eigen-signature. Default off keeps plain `LiftLayer` byte-identical. |
 | `mereologyRaise` | bool | `false` | Enable native meronomy binding and the conceptual refine/raise decision. Beyond order-1 symbolization, a raise requires a both reading with discontiguous retained support after stalled learning; counts never trigger it. |
@@ -249,28 +249,28 @@ low-water fraction must be below high water, and the four activity settings
 lie in $[0, 1]$.
 
 Forgetting reads one number, a row's **activity** in $[0, 1]$, in both tables
-of LTM: an `LTM0` row (an idea) and an `LTM1` row (a relation pair). A write
+of LTM: an `Ideas` row (`LongTermMemory`, an idea at any order) and a `Relations` row (a relation pair). A write
 sets it from the sentence's surprise, or to `activityDefault` where the
 surprise is unknown; each access raises it by `activityStep`, up to one; each
 pass multiplies it by `activityDecay`. A pass that finds a table at
 `forgetHighWater` of its capacity drops its least active rows until occupancy
-falls to `forgetLowWater`; among equals the older row goes first (an `LTM0`
-row is named by its time), so the same state always drops the same rows. A row
-at activity one is never lowered or dropped, and neither is a row that an
-`LTM1` row references, a row that another row names as its referent, or a live
+falls to `forgetLowWater`; among equals the older row goes first (an `Ideas`
+row is named monotonically), so the same state always drops the same rows. A row
+at activity one is never lowered or dropped, and neither is a row that a
+`Relations` row references, a row that another row names as its referent, or a live
 thought or expectation root.
-An `LTM0` row whose activity reaches `activityPromotion` is promoted to a
+An `Ideas` row whose activity reaches `activityPromotion` is promoted to a
 concept: the minted concept becomes the row's referent and the row's activity
 becomes one. See [STM](STM.md#10-ltm-as-the-chain-of-stm-end-states),
 "Forgetting".
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `forgetting` | bool | `true` | Enable the activity pass over `LTM0` and `LTM1` and boundary concept reclamation. Capacity warnings remain visible. |
+| `forgetting` | bool | `true` | Enable the activity pass over `Ideas` (`LongTermMemory`) and `Relations` and boundary concept reclamation. Capacity warnings remain visible. |
 | `activityDefault` | unitInterval | `0.5` | Activity of a row written with no known surprise; a row written with a known surprise takes the surprise. |
 | `activityStep` | unitInterval | `0.1` | Rise of a row's activity at each access, capped at one. |
 | `activityDecay` | unitInterval | `0.9` | Factor applied to each row's activity at each pass; activity one is not lowered. |
-| `activityPromotion` | unitInterval | `0.9` | Activity at which an `LTM0` row is promoted to a concept. |
+| `activityPromotion` | unitInterval | `0.9` | Activity at which an `Ideas` row is promoted to a concept. |
 | `forgetHighWater` | float | `0.9` | Occupancy fraction of a table at which a pass drops rows. |
 | `forgetLowWater` | float | `0.7` | Occupancy fraction a pass drops to; rows that cannot be dropped can prevent reaching it, with a warning. |
 | `forgetMinInterval` | int | `256` | Minimum completed sentence presentations between unpressured passes. High-water pressure in either LTM table overrides it at a closed boundary. |
@@ -413,9 +413,9 @@ Grammatical lift/lower own their chart maps.
 | `intuitLayers` | int | `1` | Pi and Sigma pairs of `intuit`'s map. |
 | `fragmentBias` | float in $[0, 1]$ | `0` | The multi-word read, an option off by default. Probability that, at a look whose word begins a run of two or three unread known words that the kept reading made one constituent, the grammar takes that run as one leaf read at one time through the idea stack (`FragmentRead`), with no composition over its words. At `0` nothing of the read runs: no read, no teaching and no take. Above `0` the read is also taught, by the composed value of the constituent (`expectation.fragment`) and by the class it filled (`expectation.fragment_class`). No form, row or symbol is made for a run. |
 | `wordTieCapacity` | positive int | `256` | Room for the ties of words to objects kept in MTM (`WordTies`). A tie holds its own certainty; the weakest tie is forgotten when room is needed. Read by the source and not yet declared in the schema. |
-| `candidateCapacity` | positive int | `64` | Room of each medium-term matrix of candidate entries beside a Pi or a Sigma (`CandidateGrowth`). Read by the source and not yet declared in the schema. |
-| `candidatePenalty` | float $\ge 0$ | `0.2` | The penalty a candidate entry must earn its weight against (`MediumTermMemory.penalty`, shared by MTM's candidate rows); measured as the middle of the strengths (.1 to .3) at which the trials make exactly the right entries. Read by the source and not yet declared in the schema. |
-| `candidateThings` | positive int | `64` | The most things (symbols whose members are all present) a look reads Sigma offers over, a fixed width of each look's offer grid (`CandidateGrowth.sigma_step`). A look with more things present raises. |
+| `candidateCapacity` | positive int | `64` | Candidate pool capacity beside a `Pi` or `Sigma` layer (`Layers.Layer.enable_candidates`, formerly retired `CandidateGrowth`). Read by the source and not yet declared in the schema. |
+| `candidatePenalty` | float $\ge 0$ | `0.2` | L1 sparsity/gate penalty for implicit `Pi`/`Sigma` candidate entries (`Layers.Layer`). Read by the source and not yet declared in the schema. |
+| `candidateThings` | positive int | `64` | Maximum active symbols admitted into a look's implicit candidate pool. Read by the source and not yet declared in the schema. |
 | `structureReadThreshold` | float $\ge 0$ | `0.001` | The weight at or above which thought reads an entry of a Sigma or a Pi as present (`StructureRead`: `parts`, `wholes`). Read by the source and not yet declared in the schema. |
 | `ideaHidden` | positive int | `64` | Width of the hidden layer of the read to a point, from the observed order-zero field, both lanes, to one point of a code's width. Built only on the conceptual space that owns the concepts, and only where sentences are comprehended. |
 | `ideaLayers` | positive int | `1` | Pi and Sigma pairs of the read to a point. |
@@ -532,10 +532,10 @@ Grammar infrastructure (SyntacticLayers, TruthLayer). Lives outside
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `syntacticHiddenDim` | int | `64` | SyntacticLayer MLP hidden size. |
-| `truthMaxEntries` | int | `1024` | Capacity of the truth view: `TruthLayer.sync_from_ltm` takes the latest `truthMaxEntries` LTM0 rows whose trust is not zero, each represented at its trust. A row is a truth by its nonzero trust alone. |
+| `truthMaxEntries` | int | `1024` | Capacity of the truth view: `TruthLayer.sync_from_ltm` takes the latest `truthMaxEntries` `LongTermMemory` (`Ideas`) rows whose trust is not zero, each represented at its trust. A row is a truth by its nonzero trust alone. |
 | `ltmCapacity` | int | `1024` | Capacity of the shared LTM occurrence store and bounded inter-sentence history. The `.when` ladder uses `RowTime.HORIZON`, independently of this reservation. An explicit value takes precedence over `truthMaxEntries` for LTM; `truthMaxEntries` sizes the truth activation view. The store raises when full. MM_math_chain reserves 131,072 rows for its seventeen graded presentations; exhaustion still raises. See [STM.md Section 10](STM.md#10-ltm-as-the-chain-of-stm-end-states). |
-| `episodicConcepts` | nonnegative int | `4` | Number of an LTM0 row's slots beside its idea: concepts of the sentence's field of understanding, over all orders, each with its value, in one flat list with no order axis (`episodic_concepts`, `episodic_values`). A value's sign is its lane, and contradictory lanes occupy separate slots. `0` stores none. Recall matches a question against the slots order by order, never reducing across orders, ranks positive relevance with newer rows first among equals, and pushes the best row onto the STM stack. |
-| `relationCapacity` | positive int | `8192` | Fixed `SymbolSpace` shared-ID `LTM1` reservation, wired through both `ConceptAllocator` and `LTM0`. It must cover the highest handle, not only occupied membership records. Construction and strict checkpoint restore check this shape; exhaustion raises before allocation. |
+| `episodicConcepts` | nonnegative int | `4` | Number of an `Ideas` row's slots beside its idea: concepts of the sentence's field of understanding, over all orders, each with its value, in one flat list with no order axis (`episodic_concepts`, `episodic_values`). A value's sign is its lane, and contradictory lanes occupy separate slots. `0` stores none. Recall matches a question against the slots order by order, never reducing across orders, ranks positive relevance with newer rows first among equals, and pushes the best row onto the STM stack. |
+| `relationCapacity` | positive int | `8192` | Fixed `SymbolSpace` shared-ID `Relations` reservation, wired through both `ConceptAllocator` and `LongTermMemory`. It must cover the highest handle, not only occupied membership records. Construction and strict checkpoint restore check this shape; exhaustion raises before allocation. |
 | `equalityWitnessCapacity` | positive int | `8192` | Fixed `SymbolSpace` first-equality-witness row reservation in `ConceptAllocator.singleton_values`; independent of relation storage. Snapshots use the actual conceptual width. No live resizing. |
 | `downwardGeneration` | bool | `false` | Emit a codebook head via `SymbolSpace.reconstruct()` and stash on `self._predicted_head`. |
 | `language.interpretation` | float | `0.5` | Soft-interpolation weight between forward and generation directions. |

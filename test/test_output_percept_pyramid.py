@@ -27,7 +27,7 @@ def _variant_answer(template, text):
 
 
 def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch, eager_reading):
-    from Understanding import MotorField
+    from Understanding import MotorCortex
     model = echo_model(tmp_path, monkeypatch, rules=SPOKEN)
     # The echo returns the words read: the loop forces no enqueue (572b84e38b)
     # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
@@ -64,7 +64,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     def scored(output, targets):
         result = score(output, targets)
         if output.texts == ('Felix.',):
-            untouched_motor = MotorField(
+            untouched_motor = MotorCortex(
                 output.answer_field.concept_ids,
                 torch.zeros_like(output.answer_field.evidence),
                 torch.full_like(output.answer_field.where, -1),
@@ -137,10 +137,31 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
+        names = model.languageSpace.TREE_OPERATORS
+        chooser = model._stm_reducer()
+        orig_choose = chooser.choose_look
+        from reading_fixtures import push_action, pushing
         for index, text in enumerate(texts):
-            # Each reading is supplied an act for each of the two words.
+            # Interleave act() right after each attended/enqueued word so live cognition
+            # paints that word as a MotorCortex brush stroke at its live .where place.
             with monkeypatch.context() as reading:
-                supplied(model, reading, ['act', 'act'])
+                painted_flag = [0]
+
+                def interleave_act(key, can_attend, **options):
+                    push = pushing(chooser, options, can_attend)
+                    action = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
+                    if bool(can_attend.any()) and not bool(push.any()) and painted_flag[0] > 0:
+                        action = torch.full_like(action, push_action(chooser, options) + 1 + names.index('act'))
+                        painted_flag[0] = 0
+                    elif bool(push.any()):
+                        painted_flag[0] = 1
+                    elif not bool(can_attend.any()) and painted_flag[0] > 0:
+                        action = torch.full_like(action, push_action(chooser, options) + 1 + names.index('act'))
+                        painted_flag[0] = 0
+                    options['replay_action'] = action
+                    return orig_choose(key, can_attend, **options)
+
+                reading.setattr(chooser, 'choose_look', interleave_act)
                 batch = echo(model, index, text, train=False, optimizer=None)
             assert answer_text(batch.outputPred).replace('\x00', ' ') == text
             answer = model._last_answer_construction

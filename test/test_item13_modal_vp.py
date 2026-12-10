@@ -74,7 +74,7 @@ def test_durable_clause_keeps_measured_claim_and_available_episode_poles(monkeyp
     fixture = SentenceFixture(monkeypatch, percept_width=WHERE_WIRES + WHEN_WIRES)
     store = LTM0(fixture.cs.nDim, capacity=8, percept_width=WHERE_WIRES + WHEN_WIRES, episodic_concepts=2)
     attach_clause_index(fixture.model, store, fixture.cs)
-    clause = fixture.clause(('union', 'cat', 'mouse'))
+    clause = fixture.clause(('disjunction', 'cat', 'mouse'))
     identity = torch.tensor([fixture.words['cat'][1]])
     coordinates = torch.zeros(1, 1, 2, dtype=torch.long)
     for poles in ((0., 0.), (.8, .8), (.8, .5)):

@@ -160,9 +160,9 @@ def close(model, fields, *, sentence, ready, images=None, pending=None, readings
                 program = readings[row]
                 if program is not None:
                     tree = program.tree
-                    mtm = model._concept_owner().mtm
+                    from ReadingMemory import read_occurrences
                     options['operands'] = tuple(tree.ideas.raw_meaning_of(slot)
-                        for slot, _, address in mtm.read_occurrences(tree.ideas, tree.trace.head)
+                        for slot, _, address in read_occurrences(model._concept_owner(), tree.ideas, tree.trace.head)
                         if address is not None)
             result = model.run_selected_thought(field.query if field.query is not None else field.meaning, row=row,
                 work_budget=getattr(model, 'attention_budget', 32), **options)

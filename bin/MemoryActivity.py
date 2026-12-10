@@ -59,14 +59,14 @@ def accessed(store, rows):
 
 
 def _ltm_write_owner_for(store):
-    from Memory import LTM0, StagedIdeas
+    from Memory import LongTermMemory
     if not getattr(store, '_writes_deferred', False):
         return None, False
-    if isinstance(store, LTM0) and not isinstance(store, StagedIdeas):
+    if isinstance(store, LongTermMemory):
         return store, False
     owner_ref = store.__dict__.get('_ltm_write_owner')
     owner = None if owner_ref is None else owner_ref()
-    if owner is not None and not isinstance(owner, StagedIdeas):
+    if owner is not None:
         return owner, True
     return None, False
 

@@ -1,6 +1,6 @@
 from definition_fixtures import class_over
 """Accessible-mind boundaries, exact cue indices, and retrieval effects."""
-from Memory import STM0
+from Memory import Ideas
 from order_fixtures import force_order
 from types import SimpleNamespace
 
@@ -41,7 +41,7 @@ def test_thought_effect_uses_cached_row_identity(monkeypatch):
     model = install(SimpleNamespace(conceptualSpace=cs, _concept_owner=lambda: cs))
     from ClauseRow import attach_clause_index
     from dataclasses import replace
-    store = STM0(16, percept_width=0, capacity=32, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(SimpleNamespace(), store, cs)
     meaning = replace(_meaning(),role_refs=(('sym',member),None,None))
     address = store.append_meaning(meaning)
@@ -63,7 +63,7 @@ def test_thought_effect_uses_cached_row_identity(monkeypatch):
 
 def test_cue_fan_is_charged_and_scope_filters_before_ranking():
     from QueryWork import QueryWorkBudget
-    store = STM0(16, percept_width=0, capacity=32, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     for i in range(12):
         store.append_meaning(_meaning(scope={"region": "selected" if i in (2, 3) else "elsewhere"}))
     work = QueryWorkBudget(5)
@@ -114,7 +114,7 @@ def test_query_retrieves_an_addressed_old_frame_without_an_implicit_write():
     from dataclasses import replace
     from test_cs_symbol_table import _cs
     from test_query_vp_boundaries import _context, _signature
-    store = STM0(16, percept_width=0, capacity=32, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     fact = _meaning()
     oldest = store.append_meaning(fact, trust=.2)
     for _ in range(20):
@@ -157,7 +157,7 @@ def test_thought_retrieval_keeps_history_and_restores_episode_knowing(monkeypatc
     from test_normal_thought_controller import _catalog_world
     from Queries import ThoughtResult
     model, registry, memory, part, whole = _catalog_world()
-    store = model.symbolSpace.ltm_store = STM0(16, percept_width=0, capacity=32, relation_capacity=8192)
+    store = model.symbolSpace.ltm_store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     fact = replace(ConceptualMeaning.from_description(torch.eye(16)[0]),
                    role_refs=(part, None, None))
     from MemoryIndex import configure_model_index
@@ -228,7 +228,7 @@ def test_higher_order_retrieval_seeds_discontinuous_members_only():
     from clock_fixtures import install
     model = install(SimpleNamespace(conceptualSpace=cs, _concept_owner=lambda: cs))
     from ClauseRow import attach_clause_index
-    store = STM0(16, percept_width=0, capacity=32, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(SimpleNamespace(), store, cs)
     address = store.append_meaning(held)
     assert not store.push_recalled(store.row(address),stream=0,work=QueryWorkBudget(32))
@@ -292,7 +292,7 @@ def test_nested_writes_are_shared_across_batch_positions():
     from dataclasses import replace
     child = _meaning()
     parent = child
-    store = STM0(16, percept_width=0, capacity=4, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     index = store.append_meaning(parent, )
     assert not hasattr(store, 'index_stream')
     first = store.cued_rows(child, references=(store.occurrence_of(index),), stream=0)['value']

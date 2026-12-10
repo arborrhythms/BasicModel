@@ -113,8 +113,8 @@ def test_promotion_keeps_its_id_seed_and_has_no_higher_order_form(monkeypatch):
     cs, derived, rows, reading = lesson(monkeypatch)
     cs._symbolic_order = 3
     cb = cs.similarity_codebook
-    from Memory import STM0
-    store = STM0(cb.W.shape[-1], capacity=32, percept_width=3, relation_capacity=8192)
+    from Memory import Ideas
+    store = Ideas(cb.W.shape[-1], capacity=32, percept_width=3, relation_capacity=8192, address_domain='stm-v1', working=True)
     object.__setattr__(cs, '_clause_store_ref', weakref.ref(store))
     attach_clause_index(SimpleNamespace(), store, cs)
     values = []
@@ -138,7 +138,8 @@ def test_promotion_keeps_its_id_seed_and_has_no_higher_order_form(monkeypatch):
     placed = derived.placement_witnesses > 0
     key = derived.reading_key(reading)
     cs._mtm_placement_contexts = {0: (context,key)}
-    actions = cs.mtm.promote_candidates(cs)
+    from FamiliarTier import promote_candidates
+    actions = promote_candidates(cs)
     assert actions
     symbol = cs.mtm.entries[addresses[0]].symbol
     row = cs._concept_row_of(symbol)

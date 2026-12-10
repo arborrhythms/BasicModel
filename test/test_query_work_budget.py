@@ -1,5 +1,5 @@
 """All selected thought work consumes one shared allowance before its read."""
-from Memory import STM0
+from Memory import Ideas
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -91,7 +91,7 @@ def test_addressed_truth_reads_share_one_budget_without_renewal(monkeypatch):
     cs._csw_concept_row(0, ref[1])
     meaning = replace(ConceptualMeaning.from_description(torch.ones(16)),
                       role_refs=(ref, None, None))
-    store = STM0(16, percept_width=0, capacity=1024, relation_capacity=8192)
+    store = Ideas(16, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
     append_content(store, meaning, trust=.6)
     append_content(store, meaning, trust=-.4)
     read, original = [], store.row

@@ -317,7 +317,8 @@ def said_words(model, program, stream, met):
     words = []
     # The delimiters the pairs hold ride after the word they follow.
     before, runs, after = store.parts.runs_after(head)
-    for (row, concept, address), run in zip(owner.mtm.read_occurrences(store, head), runs, strict=True):
+    from ReadingMemory import read_occurrences
+    for (row, concept, address), run in zip(read_occurrences(owner, store, head), runs, strict=True):
         if address is None:
             # The word is not said; what was read after it still is.
             if words:
@@ -483,9 +484,9 @@ def select_fields(fields, winners, *, indices=None):
     # The selected field is of the kind of those it is selected from.
     kind = type(fields[0]) if all(type(field) is type(fields[0]) for field in fields) else ConceptualField
     width = max(fields[index].evidence.shape[2] for index in checked)
-    from Understanding import MotorField
+    from Understanding import MotorCortex
     retained = {}
-    if kind is MotorField:
+    if kind is MotorCortex:
         rows = max(field.motor_activity.shape[0] for field in fields)
         activities = [F.pad(field.motor_activity.transpose(0, 1)[:, :, :width],
                             (0, width - min(width, field.motor_activity.shape[2]),

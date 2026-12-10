@@ -157,7 +157,9 @@ def record(store, point, cue, stamp):
         ids[0], values[0] = cue, 1.
         entry = ids, values
     reference = None if cue is None else ('sym', cue)
-    row = store.append_idea(point, trust=1., referent=reference, entry=entry)
+    owner = store.owner()
+    idea_order = 0 if cue is None or owner is None else owner._concept_source_order(cue)
+    row = store.append_idea(point, trust=1., referent=reference, entry=entry, order=idea_order)
     from RowTime import write_time
     write_time(store, row, stamp)
     return store.row_name(row)

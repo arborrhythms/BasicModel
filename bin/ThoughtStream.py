@@ -549,8 +549,18 @@ def write(model, meaning, *, row, _active=None, _bound=None):
     else:
         active.remove(id(meaning))
     from EpisodicMemory import for_meaning
+    alloc = None if owner is None else getattr(owner, '_concept_allocator', None)
+    idea_order = -1
+    if alloc is not None and meaning.role_refs:
+        for role_ref in meaning.role_refs:
+            cid = role_ref[1] if isinstance(role_ref, tuple) and len(role_ref) == 2 and role_ref[0] == 'sym' else role_ref
+            if isinstance(cid, int) and cid > 0:
+                ord_val = alloc.order_of(cid)
+                if ord_val >= 0:
+                    idea_order = ord_val
+                    break
     result = store.append_meaning(meaning, evidence=evidence_pair(meaning),
-                                  entry=for_meaning(store,meaning))
+                                  entry=for_meaning(store,meaning), order=idea_order)
     if result is not None and result != -1:
         mtm = None if owner is None else owner.mtm
         token = None if mtm is None or identity is None else mtm.token_of(identity)

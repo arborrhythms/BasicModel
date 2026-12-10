@@ -1,5 +1,5 @@
 """Basic percept boundaries, live reads, recurrence and fixed construction."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace as NS
 import torch
 import pytest
@@ -139,7 +139,7 @@ def test_recurring_basic_collection_promotes_once_without_an_order_zero_concept(
     basic, native, whole = percepts()
     owner = _cs(nS=64, dim=basic.width)
     object.__setattr__(owner, '_basic_percepts', basic)
-    store = STM0(basic.width, capacity=8, percept_width=0, relation_capacity=8192)
+    store = Ideas(basic.width, capacity=8, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(NS(), store, owner)
     owner.concept_mint_count = 3
     row = basic.reserve((0,), (0,), word=10)
@@ -152,10 +152,12 @@ def test_recurring_basic_collection_promotes_once_without_an_order_zero_concept(
             value=point, where=None, when=clock, stream=0)
         assert collection is None or key == collection
         collection = key
+        from FamiliarTier import promote_candidates
         owner.mtm.close(store, stream=0)
-        owner.mtm.promote_candidates(owner)
+        promote_candidates(owner)
         assert int(basic.count) == int(clock == 2)
-    owner.mtm.promote_candidates(owner)
+    from FamiliarTier import promote_candidates
+    promote_candidates(owner)
     assert int(basic.count) == 1 and basic.promoted[row]
     assert set(owner._concept_allocator.symbol_types) == concept_ids
     receipt('basic-recurrence', dict(closes=3, promoted_rows=1, new_order_zero_concepts=0,

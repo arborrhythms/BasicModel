@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from Forgetting import ForgettingConfig, forget, model_boundary
-from Memory import LTM0, STM0
+from Memory import LTM0, Ideas
 from Meaning import ConceptualMeaning
 from nomination_fixtures import recurrent_word
 from architecture import WHERE_WIRES, WHEN_WIRES
@@ -62,7 +62,7 @@ def test_trigger_interval_and_age_select_oldest_without_moving_addresses(boundar
 
 
 def test_ideas_forget_lower_surprise_at_equal_trust_and_age():
-    store = STM0(4, capacity=2, relation_capacity=8192)
+    store = Ideas(4, capacity=2, relation_capacity=8192, address_domain='stm-v1', working=True)
     meaning = ConceptualMeaning.from_description(torch.tensor([1., 0., 0., 0.]))
     for surprise in (.9, .05):
         store.append_meaning(meaning, trust=.5, surprise=surprise)
@@ -91,7 +91,7 @@ def test_protected_and_live_roots_survive_and_block_unsafe_target():
 
 
 def linked_store():
-    store = STM0(4, capacity=4, percept_width=0, relation_capacity=8192)
+    store = Ideas(4, capacity=4, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     child = append(store, 0, trust=0.)
     ref = store.occurrence_of(child)
     parent = store.append_meaning(replace(ConceptualMeaning.from_description(torch.ones(4)),

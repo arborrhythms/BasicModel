@@ -682,7 +682,8 @@ def test_no_op_keeps_the_form_then_binds_and_acquires_a_kind(monkeypatch, tmp_pa
     assert owner.mtm.token_of(occurrence) == token
     assert owner.mtm.entries[token].kind == owner.null_concept_id
     assert torch.equal(owner.mtm.value_of(token), form)
-    assert not owner.mtm.promote_candidates(owner)
+    from FamiliarTier import promote_candidates
+    assert not promote_candidates(owner)
     # The no-op has no inverse operation. Read-back is its retained form.
     assert decisions[1] == 'no_op'
     assert torch.equal(site['node'].composition.point, reading.leaves[1])

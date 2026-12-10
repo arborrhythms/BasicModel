@@ -6655,7 +6655,7 @@ class MLPTransformChooser(nn.Module):
             added = getattr(self, 'field_menu_rows', 0)
             if (name in ('menu_embedding', 'menu_head') and torch.is_tensor(saved) and saved.ndim == 2
                     and saved.shape[1:] == own.shape[1:] and 0 < saved.shape[0] < own.shape[0]
-                    and own.shape[0] - saved.shape[0] in (1, 2, max(1, added - 1), added, added + 1, added + 2)):
+                    and 0 < own.shape[0] - saved.shape[0] <= added + 2):
                 state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
             elif saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
@@ -12480,7 +12480,11 @@ class LanguageSpace(nn.Module):
     # ``1/8`` STM recency decay on ``attend``/``cognize`` replacing ``next``).
     # ``visualize`` projects either the active symbolic field or the focused STM
     # root top-down into the attended sensory buffer without consuming the tree;
-    # ``nothing`` and ``everything`` darken or illuminate the symbolic field.
+    # ``extend`` illuminates parts (``.reverse()``) and wholes (``.forward()``);
+    # ``intend`` triangulates the spreading-activation peak back to one concept;
+    # ``intersection`` and ``union`` combine the live graph field with the incoming
+    # STM extension (or previous field); ``nothing`` and ``everything`` darken or
+    # illuminate the symbolic field.
     DIRECTED_RELATIONS = ('is-a', 'has-a')
     # ``imagine`` is the general top-down operation: the active concepts fall
     # through every order and fill the attended sensory buffer. ``noun`` and
@@ -12489,8 +12493,8 @@ class LanguageSpace(nn.Module):
     # The menu's embeddings are positional, so later operators come after
     # ``remember`` and no earlier column moves.
     LATER_FIELD_OPERATORS = ('imagine', 'noun', 'verb')
-    FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything',
-                       *LATER_FIELD_OPERATORS)
+    FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'extend', 'intend',
+                       'intersection', 'union', 'nothing', 'everything', *LATER_FIELD_OPERATORS)
     TREE_OPERATORS = ('act', 'dequeue', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'remember',
                       *LATER_FIELD_OPERATORS)
     # ``enqueue`` puts the unit a row's last look took, what the percept
@@ -15121,9 +15125,7 @@ class SymbolSpace(Space):
     def Reset(self, batch=None, hard=True):
         store = getattr(self, 'ltm_store', None)
         if store is not None and hasattr(store, 'flush_pending_writes'):
-            from Memory import StagedIdeas
-            if not isinstance(store, StagedIdeas):
-                store.flush_pending_writes()
+            store.flush_pending_writes()
         if hard:
             self._clear_word_references(batch)
         return self.subspace.Reset(batch=batch, hard=hard)

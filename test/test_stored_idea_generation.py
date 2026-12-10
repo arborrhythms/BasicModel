@@ -1,5 +1,5 @@
 """Stored ideas invert from dictionaries and live wholes, without input traces."""
-from Memory import STM0
+from Memory import Ideas
 from types import MethodType, SimpleNamespace
 
 import torch
@@ -142,7 +142,7 @@ def test_nontaxonomic_cue_does_not_enter_concept_order_reader(reference):
     from Memory import LTM0
     from Meaning import ConceptualMeaning
     from Taxonomy import concept_reference
-    store = STM0(4, capacity=2, relation_capacity=8192)
+    store = Ideas(4, capacity=2, relation_capacity=8192, address_domain='stm-v1', working=True)
     cue = ConceptualMeaning(torch.ones(3, 4), torch.tensor([True, False, False]),
                             role_refs=(reference, None, None))
     # Content reads do not unfold or send reference-shaped values to an

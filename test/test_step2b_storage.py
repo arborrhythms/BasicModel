@@ -1,5 +1,5 @@
 """Storage-only 2b contracts; no parsing or learning claim."""
-from Memory import STM0
+from Memory import Ideas
 import copy
 
 import pytest
@@ -55,12 +55,12 @@ def test_live_zero_evidence_question_opens_after_its_row_is_written(relative, pa
 
 
 def test_zero_trust_is_kept_without_a_mode_or_kind_column():
-    store = STM0(4, capacity=4, relation_capacity=8192)
+    store = Ideas(4, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     question = ConceptualMeaning.from_description(torch.ones(4))
     row = store.append_meaning(question)
     state = copy.deepcopy(store.state_dict())
     assert 'grammatical_mode' not in state and not hasattr(store, 'MODES')
-    restored = STM0(4, capacity=4, relation_capacity=8192)
+    restored = Ideas(4, capacity=4, relation_capacity=8192, address_domain='stm-v1', working=True)
     restored.load_state_dict(state)
     for owner in (store, restored):
         assert owner.row(row)['evidence'] == (0., 0.)
@@ -78,7 +78,7 @@ def test_held_content_without_a_thought_signature_has_no_expectation_holes(relat
     model, registry, _, part, whole = _catalog_world()
     meaning = registry.form('part', part, whole)
     from test_cs_symbol_table import _D  # the world's concept width
-    store = STM0(_D, capacity=64, percept_width=0, relation_capacity=8192)
+    store = Ideas(_D, capacity=64, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     model.symbolSpace.ltm_store = store
     configure_model_index(model, store)
     discourse = SymbolExpectation(4, 8, _D, concept_dim=_D)
@@ -124,7 +124,7 @@ def test_pending_forgetting_pressure_survives_restore_below_high_water():
                         retained_occurrences=tuple(store.occurrence_of(i) for i in (2, 3)))
     assert report['after'] == 3 and store.index_of_row(parent[2]) is None
     assert store.index_of_row(child[2]) is not None and bool(store.forget_pending)
-    restored = STM0(4, capacity=4, percept_width=0, relation_capacity=8192)
+    restored = Ideas(4, capacity=4, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     restored.load_state_dict(store.state_dict())
     assert bool(restored.forget_pending)
     report = forget(restored, cfg, document_boundary=True)

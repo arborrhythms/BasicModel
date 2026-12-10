@@ -6,9 +6,9 @@ import torch
 
 def prepare(model, state):
     """Validate every legacy store before any destination module is loaded."""
-    from Memory import LTM0, StagedIdeas
+    from Memory import LongTermMemory
     stores=[(name+'.' if name else '',module) for name,module in model.named_modules(remove_duplicate=False)
-            if isinstance(module,LTM0) and not isinstance(module,StagedIdeas)]
+            if isinstance(module, LongTermMemory)]
     for prefix,store in stores:
         if prefix+'slots' in state:
             store.validate_checkpoint(state,prefix)
@@ -19,9 +19,9 @@ def prepare(model, state):
 
 def finish_legacy(model, extras):
     """Move retained identities to referent, pending bindings to MTM, and discard provenance."""
-    from Memory import LTM0, StagedIdeas, OCCURRENCE
+    from Memory import LongTermMemory, OCCURRENCE
     modules=dict(model.named_modules())
-    stores=[module for module in modules.values() if isinstance(module,LTM0) and not isinstance(module,StagedIdeas)]
+    stores=[module for module in modules.values() if isinstance(module, LongTermMemory)]
     old={}
     for store in stores:
         for key,tick in store.__dict__.get('_legacy_times',{}).items():

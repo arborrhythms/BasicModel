@@ -20,14 +20,14 @@ def _supply_source_reading(model, monkeypatch):
 
 
 def test_working_tree_bulk_write_preserves_handles_and_duplicate_activity():
-    from Memory import STM1, OCCURRENCE, RELATION, SYMBOL
+    from Memory import Relations, OCCURRENCE, RELATION, SYMBOL
     # Seat 2 is an external relation. Seat 3 becomes an operator symbol
     # while writing. The repeated spelling has distinct occurrence names.
     branch = [((SYMBOL, 3), (OCCURRENCE, 17)),
               ((OCCURRENCE, 18), (RELATION, 0)),
               ((SYMBOL, 7), (RELATION, 1))]
     for pairs in (branch, [*branch, branch[0]]):
-        together, reference = STM1(12), STM1(12)
+        together, reference = Relations(12), Relations(12)
         for parts in (together, reference):
             parts.handle_reserved = lambda seat: seat == 2
         expected = []
@@ -102,7 +102,7 @@ def test_batch_word_write_matches_individual_ideas_and_their_gradients():
 
 @pytest.mark.usefixtures('taught_models')
 def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_reading):
-    from Memory import STM1, OCCURRENCE, RELATION
+    from Memory import Relations, OCCURRENCE, RELATION
     import ReadingMemory
     import SentenceField
 
@@ -112,7 +112,7 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
         nominate(model, ('This is Felix.', 'What is this?', 'Felix Felix.'))
         durable = model.symbolSpace.ltm_store
         owner = model._concept_owner()
-        append, commit = STM1.append_occurrence, ReadingMemory.commit
+        append, commit = Relations.append_occurrence, ReadingMemory.commit
         reconstruct = SentenceField.reconstruction
         arriving, retained, surfaces = {}, [], []
         times = []
@@ -163,7 +163,7 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
                             for row in result.materialize().reshape(len(args[1].where), -1).tolist())
             return result
 
-        monkeypatch.setattr(STM1, 'append_occurrence', appended)
+        monkeypatch.setattr(Relations, 'append_occurrence', appended)
         monkeypatch.setattr(ReadingMemory, 'commit', committed)
         monkeypatch.setattr(SentenceField, 'reconstruction', reconstructed)
         # The closing mark, learned as the space is, is a delimiter: no leaf.
@@ -241,7 +241,8 @@ def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypat
                 applications.append(name)
         assert read_pair(head) == sequence([expected[root] for root in index.roots])
         owner = model._concept_owner()
-        held = list(owner.mtm.read_occurrences(store, head))
+        from ReadingMemory import read_occurrences
+        held = list(read_occurrences(owner, store, head))
         assert len(held) == len(concepts)
         assert Counter(cid for _, cid, _ in held) == Counter(concepts)
         for row, cid, address in held:
@@ -365,9 +366,9 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
 
 
 def test_reduced_head_copies_only_reachable_payload_and_original_stamp():
-    from Memory import LTM0, STM0, OCCURRENCE, RELATION, SYMBOL
+    from Memory import LTM0, Ideas, OCCURRENCE, RELATION, SYMBOL
     from ReadingMemory import commit
-    source = STM0(16, capacity=4, relation_capacity=32)
+    source = Ideas(16, capacity=4, relation_capacity=32, address_domain='stm-v1', working=True)
     source.append_idea(torch.ones(16))
     row = source.append_idea(torch.arange(16.), referent=('sym', 7), trust=.75)
     name = source.row_name(row)
@@ -396,7 +397,7 @@ def test_reduced_head_copies_only_reachable_payload_and_original_stamp():
 
 def test_retained_occurrence_references_survive_stm_expiry_and_restore():
     import weakref
-    from Memory import LTM0, STM0, OCCURRENCE
+    from Memory import LTM0, Ideas, OCCURRENCE
     from ReadingMemory import commit
     destination = LTM0(16, capacity=4, relation_capacity=16)
     previous = destination.append_idea(torch.ones(16), referent=('sym', 12))
@@ -422,9 +423,9 @@ def test_retained_occurrence_references_survive_stm_expiry_and_restore():
 
 def test_bad_head_in_later_stream_cannot_partly_commit_batch():
     import pytest
-    from Memory import LTM0, STM0, OCCURRENCE
+    from Memory import LTM0, Ideas, OCCURRENCE
     from ReadingMemory import commit
-    source = STM0(16, capacity=2, relation_capacity=8)
+    source = Ideas(16, capacity=2, relation_capacity=8, address_domain='stm-v1', working=True)
     row = source.append_idea(torch.ones(16))
     target = LTM0(16, capacity=2, relation_capacity=8)
     with pytest.raises(ValueError, match="unavailable"):
@@ -433,10 +434,10 @@ def test_bad_head_in_later_stream_cannot_partly_commit_batch():
 
 
 def test_retaining_shared_relation_reuses_last_seat_across_streams():
-    from Memory import LTM0, STM0, RELATION, SYMBOL
+    from Memory import LTM0, Ideas, RELATION, SYMBOL
     from ReadingMemory import commit
-    first = STM0(16, capacity=1, relation_capacity=8)
-    second = STM0(16, capacity=1, relation_capacity=8)
+    first = Ideas(16, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
+    second = Ideas(16, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
     target = LTM0(16, capacity=1, relation_capacity=3)
     roots = []
     for source, handle in ((first, 2), (second, 4)):
@@ -452,9 +453,9 @@ def test_retaining_shared_relation_reuses_last_seat_across_streams():
 
 def test_reserved_relation_handle_overflow_leaves_earlier_stream_untouched():
     import pytest
-    from Memory import LTM0, STM0, OCCURRENCE, RELATION, SYMBOL
+    from Memory import LTM0, Ideas, OCCURRENCE, RELATION, SYMBOL
     from ReadingMemory import commit
-    source = STM0(16, capacity=1, relation_capacity=8)
+    source = Ideas(16, capacity=1, relation_capacity=8, address_domain='stm-v1', working=True)
     idea = source.append_idea(torch.ones(16))
     link = source.parts.add((SYMBOL, 7), (SYMBOL, 8))
     target = LTM0(16, capacity=2, relation_capacity=3)
@@ -465,9 +466,9 @@ def test_reserved_relation_handle_overflow_leaves_earlier_stream_untouched():
 
 
 def test_retained_pairs_follow_a_store_supplied_handle_allocator():
-    from Memory import LTM0, STM0, SYMBOL, RELATION
+    from Memory import LTM0, Ideas, SYMBOL, RELATION
     from ReadingMemory import commit
-    source = STM0(16, capacity=2, relation_capacity=16)
+    source = Ideas(16, capacity=2, relation_capacity=16, address_domain='stm-v1', working=True)
     target = LTM0(16, capacity=2, relation_capacity=16)
     child = source.parts.add((SYMBOL, 20), (SYMBOL, 21))
     root = source.parts.add((RELATION, child), (SYMBOL, 42))
@@ -479,8 +480,8 @@ def test_retained_pairs_follow_a_store_supplied_handle_allocator():
 
 
 def test_completed_idea_uses_the_winning_value_and_the_closing_clock():
-    from Memory import STM0, LTM0
-    working = STM0(16, capacity=1)
+    from Memory import Ideas, LTM0
+    working = Ideas(16, capacity=1, address_domain='stm-v1', working=True)
     value = torch.arange(16.) / 12
     source = working.append_idea(value)
     expected, actual = (LTM0(16, capacity=2) for _ in range(2))
@@ -489,9 +490,8 @@ def test_completed_idea_uses_the_winning_value_and_the_closing_clock():
     pair = (.75, .25)
     reference = ('sym', 9)
     expected.append_idea(value, evidence=pair, referent=reference, surprise=.4)
-    from Memory import MediumTermMemory
-    root = MediumTermMemory().consolidate_idea(actual, working, working.row_name(source),
-                                               pair, reference, None, .4)
+    root = actual.consolidate_idea(working, working.row_name(source),
+                                   pair, reference, None, .4)
     assert root == 0 and len(expected) == len(actual) == 2
     for column in expected.columns:
         assert torch.equal(getattr(expected, column), getattr(actual, column)), column

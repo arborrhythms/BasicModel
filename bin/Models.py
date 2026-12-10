@@ -2633,6 +2633,8 @@ class BaseModel(Mereology, nn.Module):
         install_request_read(self)
         from AttentionNetwork import install as install_attention_network
         install_attention_network(self)
+        from MotorCortex import install as install_motor_network
+        install_motor_network(self)
 
         _autoload_env = os.environ.get("BASIC_AUTOLOAD")
         _autoload = bool(_t("autoload"))
@@ -2695,6 +2697,7 @@ class BaseModel(Mereology, nn.Module):
             *(getattr(cs, 'idea_stack', None) for cs in getattr(self, 'conceptualSpaces', ()))])
         output = parameters([getattr(self, 'outputSpace', None),
             getattr(self, 'answer_attention', None),
+            getattr(self, 'motor_network', None),
             *(getattr(cs, 'intuition', None) for cs in getattr(self, 'conceptualSpaces', ())),
             *(getattr(cs, 'intuit_map', None) for cs in getattr(self, 'conceptualSpaces', ()))])
         synthesis = getattr(self, 'synthesis_parameters', None)
@@ -3105,7 +3108,7 @@ class BaseModel(Mereology, nn.Module):
         # the ``self.spaces`` walk above misses their params -- collect them
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
-        for _att_name in ("answer_attention", "request_read", "attention_network", "percept_expectation"):
+        for _att_name in ("answer_attention", "request_read", "attention_network", "motor_network", "percept_expectation"):
             _att = getattr(self, _att_name, None)
             if _att is not None:
                 for p in _att.parameters():
@@ -4510,11 +4513,17 @@ class BaseModel(Mereology, nn.Module):
                         and any(memory._what_slots) else None)
         mtm = getattr(self, "mtm", None)
         mtm_state = mtm.state() if mtm is not None else None
-        if not conceptual and not wholes and what_history is None and mtm_state is None:
+        owner_fn = getattr(self, "_concept_owner", None)
+        owner_obj = owner_fn() if callable(owner_fn) else (
+            self.conceptualSpaces[-1] if getattr(self, "conceptualSpaces", None) else None)
+        lex_state = (owner_obj.word_lexicon_state()
+                     if owner_obj is not None and hasattr(owner_obj, "word_lexicon_state") else None)
+        if not conceptual and not wholes and what_history is None and mtm_state is None and lex_state is None:
             return None
         return {
             "version": 3,
             "mtm": mtm_state,
+            "word_lexicon": lex_state,
             "conceptual_spaces": conceptual,
             "whole_properties": wholes,
             "what_history": what_history,
@@ -4671,6 +4680,11 @@ class BaseModel(Mereology, nn.Module):
         if _mtm is not None and "mtm" in extras and extras["mtm"] is not None:
             _mtm.restore(extras["mtm"], device=_mtm_dev)
             _mtm_restored = True
+        _lex_state = extras.get("word_lexicon")
+        if _lex_state is None:
+            _lex_state = extras.get("mtm")
+        if _legacy_owner is not None and hasattr(_legacy_owner, "restore_word_lexicon_state") and _lex_state is not None:
+            _legacy_owner.restore_word_lexicon_state(_lex_state, device=_mtm_dev)
         for cs, entry in entries:
             if not _mtm_restored and _mtm is not None and cs is _legacy_owner:
                 if 'mtm' in entry:
@@ -4679,6 +4693,11 @@ class BaseModel(Mereology, nn.Module):
                 if 'last_epoch_mtm' in entry:
                     _mtm.restore(entry['last_epoch_mtm'], device=_mtm_dev)
                     _mtm_restored = True
+            if _lex_state is None and _legacy_owner is not None and cs is _legacy_owner and hasattr(_legacy_owner, "restore_word_lexicon_state"):
+                for k_leg in ('word_lexicon', 'mtm', 'last_epoch_mtm'):
+                    if k_leg in entry and entry[k_leg] is not None:
+                        _legacy_owner.restore_word_lexicon_state(entry[k_leg], device=_mtm_dev)
+                        break
             if 'epoch_mtm' in entry:
                 warnings.warn('checkpoint: discarded retired initial MTM history')
             if entry.get('pending_definitions'):
@@ -4897,6 +4916,9 @@ class BaseModel(Mereology, nn.Module):
         if getattr(self, 'request_read', None) is not None:
             for name, value in self.request_read.state_dict().items():
                 state.setdefault('request_read.' + name, value.clone())
+        if getattr(self, 'motor_network', None) is not None:
+            for name, value in self.motor_network.state_dict().items():
+                state.setdefault('motor_network.' + name, value.clone())
 
         retired_attention = [key for key in state if key.startswith(
             ('candidate_attention.', 'attention_context.', 'request_start.',
@@ -5487,9 +5509,9 @@ class BaseModel(Mereology, nn.Module):
                 )
 
         # Retired occurrence columns and index caches are not restore inputs.
-        from Memory import LTM0, StagedIdeas
+        from Memory import LongTermMemory
         index_owners = [name for name, module in self.named_modules(remove_duplicate=False)
-                        if isinstance(module, LTM0) and not isinstance(module, StagedIdeas)]
+                        if isinstance(module, LongTermMemory)]
         retired_leaf_columns = {name + '.' + column for name in index_owners
             for column in ('leaf_codes', 'leaf_offsets', 'leaf_complete', 'index_stream',
                            'posting_codes', 'posting_roles', 'posting_rows',
@@ -7295,9 +7317,7 @@ class BasicModel(BaseModel):
         """
         store = getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None)
         if store is not None and hasattr(store, 'flush_pending_writes'):
-            from Memory import StagedIdeas
-            if not isinstance(store, StagedIdeas):
-                store.flush_pending_writes()
+            store.flush_pending_writes()
         for space in self.spaces:
             if hasattr(space, 'End'):
                 space.End()
@@ -7506,7 +7526,7 @@ class BasicModel(BaseModel):
         # owners. Reconstruct the exact form through its native definition
         # reference, while retaining the object's code for conceptual reads.
         book = owner.similarity_codebook
-        pool = getattr(getattr(owner, 'mtm', None), 'word_pool', None)
+        pool = getattr(owner, 'word_pool', None)
         percepts = getattr(self.perceptualSpace, '_forward_input', None) or {}
         if pool is not None and pool.stored_spellings and 'pool_word_ids' in percepts:
             from WordConceptPool import candidate_bytes
@@ -7749,6 +7769,7 @@ class BasicModel(BaseModel):
                     state_code=reading.state_code,
                     dedup_state=True,
                     source_event_id=source_event_id,
+                    order=int(getattr(reading, 'order', -1)),
                 )
                 ltm_rows.append(row)
 
@@ -9443,8 +9464,8 @@ class BasicModel(BaseModel):
             field = scalar_fields[0]
             carriers['image_field'] = replace(field, evidence=field.evidence.clone())
         records = tuple(getattr(self, '_sentence_understandings', {}).values())
-        motor_field = (self._kept_field_at_done(records[-1].sentence)
-                       if records and self.languageSpace.motor_output_enabled() else None)
+        motor_cortex = (self._kept_field_at_done(records[-1].sentence)
+                        if records and self.languageSpace.motor_output_enabled() else None)
         return Understanding(
             perceptual_context=perceptual,
             conceptual_state=conceptual,
@@ -9455,7 +9476,7 @@ class BasicModel(BaseModel):
             answer_seed=answer_seed,
             sentence_states=sentence_states,
             sentence_records=records,
-            motor_field=motor_field,
+            motor_cortex=motor_cortex,
             sentence_fields=sentence_fields,
             input_reconstruction=input_reconstruction,
         )
@@ -10020,7 +10041,8 @@ class BasicModel(BaseModel):
             )
             ltm_row = None
             if commit_ltm and root_slot >= 0 and getattr(self, "ltm", None) is not None:
-                ltm_row = self.ltm.append_idea(root.detach(), trust=1.0)
+                root_order = int(stm_state[STMChunks.ORDERS][0, root_slot].item())
+                ltm_row = self.ltm.append_idea(root.detach(), trust=1.0, order=root_order)
 
         return dict(
             root=root,
@@ -11234,15 +11256,15 @@ class BasicModel(BaseModel):
             return construction
         self._last_output_comparison=None
         self._last_output_walk_trace=None
-        motor = understanding.motor_field
+        motor = understanding.motor_cortex
         if motor is not None and field is None:
             field = motor
-        from Understanding import MotorField
-        explicit_motor = isinstance(field, MotorField)
+        from Understanding import MotorCortex
+        explicit_motor = isinstance(field, MotorCortex)
         if understanding.sentence_records and not explicit_motor:
             if field is None:
                 field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
-            field = MotorField.silent(field)
+            field = MotorCortex.silent(field)
             explicit_motor = field is not None
         if not self.answers_text:
             # No bytes are made: the answer is its values alone, read from
@@ -11359,8 +11381,8 @@ class BasicModel(BaseModel):
     def _unread_output_field(self, sid):
         opened = self._sentence_open_fields.get(sid)
         if self.languageSpace.motor_output_enabled():
-            from Understanding import MotorField
-            return MotorField.silent(opened)
+            from Understanding import MotorCortex
+            return MotorCortex.silent(opened)
         return opened
 
     def _kept_field_at_done(self, sentence):
@@ -11412,12 +11434,12 @@ class BasicModel(BaseModel):
             elif isinstance(value,str) and single:
                 # The single output is the reconstruction's own reversal, so
                 # it is charged as the reconstruction is, at the requested byte place.
-                # An untouched MotorField represents an uninitialized motor
+                # An untouched MotorCortex represents an uninitialized motor
                 # cortex and pays the noise penalty (> emitted silence).
                 from SentenceField import answer_charge
-                from Understanding import MotorField
+                from Understanding import MotorCortex
                 field = construction.answer_field
-                if isinstance(field, MotorField):
+                if isinstance(field, MotorCortex):
                     ma = field.motor_activity
                     painted = ma is not None and ma.shape[1] > row and bool(ma[:, row].any())
                 else:
@@ -13422,7 +13444,7 @@ class BasicModel(BaseModel):
             isp._ar_bank_valid = None
             return
         owner = self._concept_owner()
-        pool = getattr(getattr(owner, 'mtm', None), 'word_pool', None)
+        pool = getattr(owner, 'word_pool', None)
         native = getattr(getattr(self, 'perceptualSpace', None), '_forward_input', None) or {}
         if pool is not None and 'pool_word_ids' in native and pool.stored_spellings:
             from WordConceptPool import candidate_bytes
@@ -13462,7 +13484,7 @@ class BasicModel(BaseModel):
         percepts = getattr(self.perceptualSpace, '_forward_input', None) or {}
         if 'pool_word_ids' in percepts:
             from WordConceptPool import candidate_bytes
-            data, valid = candidate_bytes(owner.mtm.word_pool, self.perceptualSpace.form_links,
+            data, valid = candidate_bytes(owner.word_pool, self.perceptualSpace.form_links,
                 rows, active, self.word_surface_capacity, percepts['unit_longest'])
         else:
             # Models without a form table retain the definition's spelling.
@@ -15287,7 +15309,7 @@ class BasicModel(BaseModel):
                 # rows of order zero as they stand now: rows taken since the
                 # last delivery (a place's concept, say) are no longer
                 # offered. A model with no pool is not given one here.
-                if getattr(self._concept_owner().mtm, 'word_pool', None) is not None:
+                if getattr(self._concept_owner(), 'word_pool', None) is not None:
                     from WordConceptPool import prepare as prepare_word_pool
                     prepare_word_pool(self)
             ps._staged_unit_longest = (getattr(self, '_delivery_longest', None)
@@ -17170,6 +17192,8 @@ class BasicModel(BaseModel):
                     self.__dict__[_tensor_key] = None
             if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
                 self.request_read.clear_caches()
+            if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
+                self.motor_network.clear_caches()
         else:
             for b, done in enumerate(hard_eos):
                 if not done:
@@ -17188,6 +17212,8 @@ class BasicModel(BaseModel):
                 self.__dict__.pop(_scratch_key, None)
             if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
                 self.request_read.clear_caches()
+            if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
+                self.motor_network.clear_caches()
         # Clear the per-row eos diagnostic. ``_end_of_stream`` is a
         # host-side ``list[bool]`` post-§8c; resize lazily if the cursor
         # batch grew beyond the AR forward()'s previous sizing.
@@ -22247,7 +22273,8 @@ class BasicModel(BaseModel):
                 ideas.to(device=partial.leaves.device, dtype=partial.leaves.dtype)
                 ideas.prepare(store, partial.tree, {})
                 partial.tree.write_edges(ideas, concepts, partial.symbol_where, partial.symbol_when, self.languageSpace)
-                head, = self._concept_owner().mtm.consolidate_heads([ideas], [partial.tree.trace.head], store)
+                from ReadingMemory import commit
+                head, = commit([ideas], [partial.tree.trace.head], store)
                 from Memory import OCCURRENCE
                 from Occurrence import operand_name
                 row_addresses[b] = operand_name(head[1]) if head[0] == OCCURRENCE else head[1]
@@ -22322,13 +22349,12 @@ class BasicModel(BaseModel):
                         derived = getattr(owner.similarity_codebook, 'mereology', None)
                         context, key = ((None, None) if derived is None else
                                         derived.observe_close(entries[b], b, with_key=True))
-                        owner.mtm.record_placement_context(b, context, key)
+                        owner.record_placement_context(b, context, key)
                         consolidate(owner, store, context=context, key=key, batch=b)
                 if row is not None and row != -1 and retain:
                     disc.include_occurrence(b, store.occurrence_of(row),
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
-        owner_mtm = getattr(self._concept_owner(), 'mtm', None)
         pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
         if store is not None and pending_rem is not None:
             rem_vecs, rem_truth, rem_orders, rem_valid = pending_rem
@@ -22340,7 +22366,7 @@ class BasicModel(BaseModel):
                 for r_i in range(n_rem):
                     if not bool(rem_valid[b, r_i]):
                         continue
-                    res = remember_to_ltm(
+                    remember_to_ltm(
                         store,
                         rem_vecs[b, r_i],
                         rem_vecs[b, r_i],
@@ -22348,9 +22374,6 @@ class BasicModel(BaseModel):
                         order=int(rem_orders[b, r_i].item()),
                         source_event_id=(('sentence', int(sid)), b),
                     )
-                    if owner_mtm is not None:
-                        for row_written in res['rows']:
-                            owner_mtm.cache_retrieved(('ltm', store.address_domain, row_written), stream=b)
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
             self.conceptualSpace.stm.model_state.publish_heads(self._sentence_ticks[int(sid)], roots)
@@ -22361,7 +22384,8 @@ class BasicModel(BaseModel):
         # One promotion boundary after every active stream's placement.
         if bool(active.any()):
             owner = self._concept_owner()
-            owner.mtm.promote_candidates(owner)
+            from FamiliarTier import promote_candidates
+            promote_candidates(owner)
         fields = []
         registry = _boundary_registry(self)
         from ThoughtClosing import closing_question

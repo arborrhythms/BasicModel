@@ -1,0 +1,252 @@
+"""Tests for live-symbol act(), MotorNetwork, and accumulating MotorCortex."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+os.environ.setdefault("BASICMODEL_DEVICE", "cpu")
+
+import pytest
+import torch
+
+_ROOT = Path(__file__).resolve().parent.parent
+_BIN = _ROOT / "bin"
+if str(_BIN) not in sys.path:
+    sys.path.insert(0, str(_BIN))
+
+from CognitiveState import CognitiveState  # noqa: E402
+from MotorCortex import MotorNetwork, empty_canvas, paint_canvas  # noqa: E402
+from Understanding import MotorCortex  # noqa: E402
+from reading_fixtures import use_eager_reading  # noqa: E402
+from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
+from test_item18_expect import lesson  # noqa: E402
+
+
+def _small_model(tmp_path, monkeypatch, *, rules="attend done enqueue act remember dequeue apply"):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    use_eager_reading(monkeypatch)
+    return _tiny_canonical_model(
+        tmp_path,
+        monkeypatch,
+        batch_size=1,
+        concept_rows=64,
+        dimension=16,
+        ltm_capacity=32,
+        language_overrides={"rulesAvailable": rules},
+    )
+
+
+def _known_rows(model):
+    owner = model._concept_owner()
+    return sorted({
+        row
+        for cid in owner.interpret.lexical_identities()
+        if (row := owner._concept_row_of(cid)) is not None and owner.word_surface_for_row(row)
+    })
+
+
+def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weights(tmp_path, monkeypatch):
+    from BasicPercepts import WHERE_WIRES
+    from test_item17_places import nominate
+
+    model = _small_model(tmp_path, monkeypatch)
+    try:
+        nominate(model, ("alpha", "beta"))
+        owner = model._concept_owner()
+        mnet = model.motor_network
+        assert isinstance(mnet, MotorNetwork)
+        # Non-zero tail_proj so tail gradients flow cleanly into pool_tail.
+        with torch.no_grad():
+            mnet.tail_proj.weight.fill_(0.05)
+
+        V = int(owner.nVectors)
+        rows = _known_rows(model)
+        assert len(rows) >= 2
+        sym_leaf = torch.zeros(1, V, 2, requires_grad=True)
+        one_hot = torch.zeros(1, V, 2)
+        one_hot[0, rows[0], 0] = 0.8
+        opened = sym_leaf + one_hot
+        tail = torch.full((1, 4, 2), 0.25, requires_grad=True)
+        cog = CognitiveState.from_open(opened, bind_slots=4)
+        cog = cog._replace(symbols=torch.cat((opened, tail), dim=1), primed=torch.cat((opened, tail), dim=1))
+
+        count = torch.zeros(1, dtype=torch.long)
+        where = torch.zeros(1, WHERE_WIRES)
+        stroke = mnet.stroke(
+            owner,
+            cog,
+            where=where,
+            count=count,
+            capacity=8,
+            acting=torch.tensor([True]),
+            text_grid=model.where_registry.grid[:4],
+        )
+        percepts, activity, stroke_where = stroke
+        assert percepts.shape[:2] == (1, 1)
+        assert bool((percepts >= 0).any())
+        assert bool((activity > 0).any())
+
+        loss = activity.sum() + stroke_where.sum()
+        loss.backward()
+        assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
+        assert tail.grad is not None and bool(tail.grad.ne(0).any())
+        assert mnet.first.weight.grad is not None and bool(mnet.first.weight.grad.ne(0).any())
+        assert mnet.tail_proj.weight.grad is not None and bool(mnet.tail_proj.weight.grad.ne(0).any())
+        assert mnet.emit_query.weight.grad is not None and bool(mnet.emit_query.weight.grad.ne(0).any())
+        assert mnet.where_head.weight.grad is not None and bool(mnet.where_head.weight.grad.ne(0).any())
+    finally:
+        model.End()
+
+
+def test_motor_network_owned_by_output_and_checkpoint_compatible(tmp_path, monkeypatch):
+    import Models
+
+    orig_load = Models.BaseModel.load_weights
+    model = lesson(tmp_path, monkeypatch, "attend done enqueue act")
+    try:
+        opt = model.getOptimizer()
+        opt_ids = {id(p) for pg in opt.param_groups for p in pg["params"]}
+        owners = model.objective_parameter_groups(opt)
+        output_ids = {id(p) for p in owners["output"]}
+        other_ids = {
+            id(p)
+            for key in ("expectation", "attention", "reconstruction")
+            for p in owners[key]
+        }
+        for p in model.motor_network.parameters():
+            if p.requires_grad:
+                assert id(p) in opt_ids
+                assert id(p) in output_ids
+                assert id(p) not in other_ids
+
+        # Restore original load_weights if lesson()'s test fixture stubbed it.
+        monkeypatch.setattr(Models.BaseModel, "load_weights", orig_load)
+        # Simulate a pre-MotorNetwork checkpoint missing motor_network.* keys.
+        ckpt = tmp_path / "legacy.ckpt"
+        model.save_weights(str(ckpt))
+        payload = torch.load(ckpt, weights_only=False)
+        for k in [k for k in list(payload["state_dict"]) if k.startswith("motor_network.")]:
+            payload["state_dict"].pop(k)
+        torch.save(payload, ckpt)
+        assert model.load_weights(str(ckpt), strict=True, require_match=True)
+    finally:
+        model.End()
+
+
+def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_stm(tmp_path, monkeypatch):
+    from AgeChart import Question
+    from Assessment import _text_row
+    from SentenceAttends import Attends
+    from What import What
+    from reading_fixtures import push_action, pushing
+    from test_item17_places import nominate
+
+    model = _small_model(tmp_path, monkeypatch, rules="attend done enqueue remember act")
+    try:
+        nominate(model, ("alpha", "beta"))
+        rows = _known_rows(model)
+        assert len(rows) >= 2
+        row_a, row_b = rows[0], rows[1]
+
+        chooser = model._stm_reducer()
+        orig_choose = chooser.choose_look
+        names = model.languageSpace.TREE_OPERATORS
+        script = ["remember", "act", "act"]
+
+        def scripted_choice(key, can_attend, **options):
+            push = pushing(chooser, options, can_attend)
+            action = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
+            if not bool(push.any() | can_attend.any()) and script:
+                op = script.pop(0)
+                assert bool(options["tree_open"][:, names.index(op)].all()), op
+                action = torch.full_like(action, push_action(chooser, options) + 1 + names.index(op))
+            options["replay_action"] = action
+            return orig_choose(key, can_attend, **options)
+
+        # Inject a live-cognition symbol (row_b) omitted from STM/WFF right after remember() clears STM.
+        orig_act = Attends._act
+        injected = []
+
+        def act_with_omitted_detail(self, inputs, acting, painted, *, buffer=None, pool_tail=None):
+            boost = torch.zeros_like(inputs.current)
+            boost[0, row_b, 0] = 1.0
+            boosted = inputs.with_cognitive(inputs.cognitive_state().with_symbols(inputs.current + boost))
+            injected.append(float(boosted.current[0, row_b, 0].detach()))
+            return orig_act(self, boosted, acting, painted, buffer=buffer, pool_tail=pool_tail)
+
+        monkeypatch.setattr(chooser, "choose_look", scripted_choice)
+        monkeypatch.setattr(Attends, "_act", act_with_omitted_detail)
+
+        model.motor_network = None  # Pure symbol->percept readback from live cognition.
+        reading = model.understand(model.inputSpace.prepInput(["alpha"]))
+        assert len(injected) == 2
+        assert isinstance(reading.motor_cortex, MotorCortex)
+        assert reading.motor_cortex.motor_activity.shape[2] >= 2
+        assert bool(reading.motor_cortex.motor_activity[:, 0, 0].any())
+        assert bool(reading.motor_cortex.motor_activity[:, 0, 1].any())
+
+        derivation = model._resolve_answer(reading, What.inference(0))
+        construction = model.reverseOutput(reading, derivation)
+        assert construction.texts[0]
+
+        # Output earns credit independently via _output_target_cost even when STM was cleared.
+        script[:] = ["remember", "act"]
+        model.train()
+        reading_train = model.understand(model.inputSpace.prepInput(["alpha"]))
+        deriv_train = model._resolve_answer(reading_train, What.inference(0))
+        const_train = model.reverseOutput(reading_train, deriv_train)
+        cost = model._output_target_cost(const_train, ["alpha beta"])
+        assert float(cost[0].detach()) > 0 and cost.requires_grad
+
+        # Assessment also routes through the MotorCortex output cleanly.
+        script[:] = ["remember", "act"]
+        score = _text_row(model, [Question("alpha", "alpha")])
+        assert "cases" in score
+    finally:
+        model.End()
+
+
+def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
+    from SentenceAttends import strongest
+    from BasicPercepts import WHERE_WIRES
+    from test_item17_places import nominate
+
+    model = _small_model(tmp_path, monkeypatch)
+    try:
+        nominate(model, ("alpha", "beta"))
+        owner = model._concept_owner()
+        mnet = model.motor_network
+        V = int(owner.nVectors)
+        B = 2
+        cog = CognitiveState.from_open(torch.rand(B, V, 2), bind_slots=4)
+        canvas = empty_canvas(B, 4, 2, WHERE_WIRES, device=cog.symbols.device, dtype=cog.symbols.dtype)
+        acting = torch.tensor([True, True])
+        text_grid = model.where_registry.grid[:4]
+
+        def step(symbols, percepts, activity, where, count):
+            c_state = cog.with_symbols(symbols)
+            motor_concepts, stroke_where = mnet.project_concepts(
+                c_state, count=count, capacity=4, text_grid=text_grid
+            )
+            # Compile-safe direct canvas update check using project_concepts + paint_canvas.
+            rows = torch.arange(len(owner.basic_percepts.index), device=symbols.device)
+            p_ids = rows[:2].reshape(1, 1, 2).expand(B, 1, 2)
+            p_act = motor_concepts[:, :2, 0].reshape(B, 1, 2)
+            p_act = torch.where(acting[:, None, None], p_act, 0.0)
+            p_ids = torch.where(acting[:, None, None], p_ids, -1)
+            stroke_w = torch.where(acting[:, None, None], stroke_where[:, None, :], 0.0)
+            return paint_canvas((percepts, activity, where, count), (p_ids, p_act, stroke_w))
+
+        compiled = torch.compile(step, fullgraph=True, backend="eager")
+        eager_out = step(cog.symbols, *canvas)
+        comp_out = compiled(cog.symbols, *canvas)
+        for e_t, c_t in zip(eager_out, comp_out):
+            torch.testing.assert_close(e_t, c_t)
+        assert int(comp_out[3][0]) == 1 and int(comp_out[3][1]) == 1
+        assert strongest(range(2), torch.ones(2, 1))[0].numel() > 0
+    finally:
+        model.End()

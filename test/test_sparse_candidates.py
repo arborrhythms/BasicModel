@@ -90,12 +90,12 @@ def test_sparse_pi4_candidates_promote_demote_and_load_checkpoint():
     layer.promote_candidates(target_rows=[1], top_k=4, min_concentration=0.5, min_weight=0.1)
     assert not torch.equal(layer.candidate_weight[0].detach(), reset_0)
 
-    # MTM.demote_check removes dormant non-diagonal sparse entries whose weight drops below min_abs_weight.
+    # Layers.demote_check removes dormant non-diagonal sparse entries whose weight drops below min_abs_weight.
     layer.add(1, 3, weight=1.0)  # isolated diagonal
     layer.add(1, 4, weight=1e-4)  # off-diagonal dormant entry
     assert layer.find(1, 4) is not None
-    mtm = MediumTermMemory(capacity=8, n_vectors=16)
-    removed = mtm.demote_check([layer], min_abs_weight=1e-3)
+    from Layers import demote_check
+    removed = demote_check([layer], min_abs_weight=1e-3)
     assert removed[0] >= 1
     assert layer.find(1, 4) is None
 
@@ -151,10 +151,10 @@ def test_sparse_sigma4_candidates_promote_demote_and_load_checkpoint():
     assert torch.all(opt.state[layer.candidate_weight]["exp_avg_sq"][1] == 0)
     assert torch.equal(opt.state[layer.candidate_weight]["exp_avg"][0], slot0_exp_avg_before)
 
-    # Make an entry dormant and verify MTM.demote_check cleans it up.
+    # Make an entry dormant and verify Layers.demote_check cleans it up.
     place = layer.add_read(4, 6)
     layer.set_w(place, 1e-4)
-    mtm = MediumTermMemory(capacity=8, n_vectors=16)
-    removed = mtm.demote_check([layer], min_abs_weight=1e-3)
+    from Layers import demote_check
+    removed = demote_check([layer], min_abs_weight=1e-3)
     assert removed[0] >= 1
     assert 6 not in layer.reads(4)

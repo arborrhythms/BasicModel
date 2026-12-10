@@ -1,5 +1,5 @@
 """Declared sentence banks and one-stream short-term addressing."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 

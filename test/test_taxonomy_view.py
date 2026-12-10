@@ -1,5 +1,5 @@
 """A bounded derived taxonomy view reads only conceptual reference records."""
-from Memory import STM0
+from Memory import Ideas
 from types import SimpleNamespace
 
 import pytest
@@ -58,7 +58,7 @@ def test_percept_codes_vector_overlap_and_world_rows_are_not_taxonomy_edges():
     cs, (a, b, _c) = _world()
     cs.add_part(b, a)  # raw percept code, not a sym reference
     cs.add_whole(a, b)  # raw whole-space code, not a sym reference
-    cs._ltm_store = STM0(12, percept_width=0, capacity=1024, relation_capacity=8192)
+    cs._ltm_store = Ideas(12, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
     from Meaning import ConceptualMeaning
     cs._ltm_store.append_meaning(ConceptualMeaning.from_payload(
         torch.stack((torch.eye(4)[0], torch.eye(4)[2], torch.ones(4))).flatten()[None], depth=1, layout='infix'),

@@ -420,8 +420,12 @@ class HeldField(ConceptualField):
 
 
 @dataclass(frozen=True)
-class MotorField(HeldField):
-    """Emitted basic-percept strengths [percept, stream, reading] and their locations."""
+class MotorCortex(HeldField):
+    """Brush-stroke buffer accumulated by ``act()`` across rounds until close.
+
+    Holds emitted basic-percept strengths ``[percept, stream, reading]`` and
+    their ``.where`` locations; expressed at sentence close as output.
+    """
     motor_activity: Any = None
 
     def scaled_at_locations(self, weights):
@@ -431,7 +435,7 @@ class MotorField(HeldField):
 
     @classmethod
     def silent(cls, opened):
-        """An empty motor field on the current batch and output geometry."""
+        """An empty motor cortex on the current batch and output geometry."""
         if opened is None:
             return None
         return cls(opened.concept_ids, torch.zeros_like(opened.evidence),
@@ -460,7 +464,7 @@ class Understanding:
     input_reconstruction: InputReconstruction | None = field(
         default=None, repr=False, compare=False)
 
-    motor_field: MotorField | None = field(default=None, repr=False, compare=False)
+    motor_cortex: MotorCortex | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "sentence_states", tuple(self.sentence_states))

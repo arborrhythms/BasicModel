@@ -456,10 +456,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     is_held = getattr(field, 'is_held', None)
     if is_held is None:
         is_held = isinstance(field, HeldField)
-    from Understanding import MotorField
+    from Understanding import MotorCortex
     is_motor = getattr(field, 'is_motor', None)
     if is_motor is None:
-        is_motor = isinstance(field, MotorField)
+        is_motor = isinstance(field, MotorCortex)
     if prepared_basic is None:
         rows = list(range(len(basic.index)))
         kept = basic.kept_percept(rows)[0]
@@ -636,8 +636,8 @@ def reverse(model, sub, field, *, _core_fn=None):
     cs, registry = model._concept_owner(), model.where_registry
     cs.install_order_zero()
     from SentenceField import field_concepts
-    from Understanding import HeldField, MotorField
-    is_motor = isinstance(field, MotorField)
+    from Understanding import HeldField, MotorCortex
+    is_motor = isinstance(field, MotorCortex)
     is_held = isinstance(field, HeldField)
     concepts = field.evidence if is_motor else field_concepts(cs, field)
     basic = cs.basic_percepts

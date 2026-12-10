@@ -483,7 +483,7 @@ address can be decoded when needed.
 
 Codebook identity remains the row index within its owning codebook. The
 registry adds a distinct location range for each owner; it does not replace
-that identity. An `LTM0` row is named by its time ("Occurrence addresses"
+that identity. An `Ideas` row is named by its time ("Occurrence addresses"
 below). `.when` carries the stamp of the model's one clock; `.where` retains
 the input/percept location. No recall selects rows by their stored band; the
 chooser and the operators compare a stamp with the present by the comparator
@@ -1079,7 +1079,7 @@ order of their streams, and no row records its stream, document, origin or
 kind. No read is scoped to a document, and a sentence read again is a new row.
 
 **One history across epochs.** An epoch gives the weights another opportunity
-to learn from the same text; it rewinds no memory. LTM0's rows, LTM1's
+to learn from the same text; it rewinds no memory. Ideas's rows, Relations's
 relations and MTM are kept across the epoch boundary, the model clock
 continues, and a sentence read again in the next epoch is written as a new
 row at a later time. The learned weights, optimizer state and minted concepts
@@ -1097,7 +1097,7 @@ occurrence record.
 
 ### Trust of a row
 
-Every `LTM0` row has one `trust`, a signed number from -1 to 1: above zero the
+Every `Ideas` row has one `trust`, a signed number from -1 to 1: above zero the
 statement is held true to that degree, below zero it is held false, and at
 zero it lights nothing. The idea is not scaled by it. Its source fixes it when
 the row is written:
@@ -1108,7 +1108,7 @@ the row is written:
 - A kept thought is written at what its premises give, the least on each lane. A conclusion with evidence on both lanes is written as two rows, so that no row nets one lane against the other.
 
 A relation a sentence writes takes the same number on the lane of its sign, in
-`LTM1`'s two lanes. No writer changes a stored row's `trust`, and nothing
+`Relations`'s two lanes. No writer changes a stored row's `trust`, and nothing
 withdraws a row: a supplied truth is kept and dropped by its activity like any
 row, a list sent again is written again, and a checkpoint restore withdraws
 nothing. A valid source, an authority or a speaker's trusted definition, adds
@@ -1197,7 +1197,7 @@ end-to-end alongside the model weights.
 
 **Checkpoint layouts.** A checkpoint loads only into the layout and
 capacities it was saved with, or through a declared migration that reports
-what it changed or dropped (for example LTM0 schema 16, whose rows keep their
+what it changed or dropped (for example Ideas schema 16, whose rows keep their
 idea, time, signed trust and the strongest of their entry while every other
 column is dropped with a warning naming it). Each store
 records a layout or schema version; a missing or unsupported version, a
@@ -1442,7 +1442,7 @@ as opaque always, so of course keep its parts together"); a row promoted to a
 concept keeps its stamp. No boundary puts the clock back, so a presentation
 repeated in a later epoch receives later stamps.
 
-Each `LTM0` row keeps, beside its idea, which is semantic memory, a few
+Each `Ideas` row keeps, beside its idea, which is semantic memory, a few
 *slots*, which are episodic memory: up to `episodicConcepts` (default four),
 each one concept of the row's moment with its value, of any order, in one
 flat list with no order axis (`EpisodicMemory.select`; columns
@@ -1454,7 +1454,7 @@ sentence dominant such as np, vp, ?"). No place is stored, and slots are
 detached from training. The kept close hands a sentence's slots, taken from
 the kept path's field of understanding, to the row it writes; a kept
 thought's row fills its slots from its own extension
-(`EpisodicMemory.for_meaning`). A close that writes only an `LTM1` relation
+(`EpisodicMemory.for_meaning`). A close that writes only an `Relations` relation
 keeps no slot. The columns follow compaction, forgetting and checkpoints with
 their rows.
 
@@ -1606,7 +1606,7 @@ understanding ("Recall and answers" below): the brightest row of the window,
 its relevance times the absolute value of its `trust`, on the lane of the
 trust's sign. Rows are never summed, a row at trust zero lights nothing, and
 missing evidence is unknown. `ConceptualMeaning` is an
-owned value; `LTM0` remains the durable evidence owner.
+owned value; `Ideas` remains the durable evidence owner.
 [Lookup](../bin/reasoning.py#L156),
 [value](../bin/Meaning.py#L67),
 [store](../bin/Memory.py).
@@ -1814,7 +1814,7 @@ other percepts) is discovered by substitution: concepts that fill the same
 context on different occasions. A kind over objects that cannot yet be
 witnessed rests on testimony: the closing writes the asserted part row ("cats
 are animals") between the object concepts the words resolve to, with the
-source's trust kept on the `LTM1` row, never on the edge; it is taught as a
+source's trust kept on the `Relations` row, never on the edge; it is taught as a
 Sigma edge from that row (`DefinitionFold`). Substitution in a context ("the
 cat / the dog sat on the mat") is evidence of a word's part of speech or
 sense, never of an object's kind. A relation between higher-order symbols
@@ -1930,8 +1930,8 @@ Sigma has, Pi is". A Sigma's entry is a membership: the kind has the member.
 A Pi's entry is identity: what falls under the row's cone is that thing.
 [The model loop](ModelLoop.md#system2-operations) (item 1.3,
 merged 2026-12-07) records the two as relations of LTM: `is-a`, "A
-definition recorded as an M1 across Π, with a concept on the left and a
-symbol on the right", and `has-a`, "Membership recorded as an M1 across Σ,
+definition recorded as an Relations across Π, with a concept on the left and a
+symbol on the right", and `has-a`, "Membership recorded as an Relations across Σ,
 with a symbol on the left and a concept on the right". These are what the
 pass replays: an `is-a` teaches the symbol's Pi over the concept, a `has-a`
 the concept's Sigma over the symbol. Alec's earlier sentence gave "an apple
@@ -2079,7 +2079,7 @@ As built for item 1.35:
   `SparsePi4` with cached consolidation SVD + Cauchy refinement,
   `candidateNodes=8`, and `forget_zeroed()`. `PartClosing` queues durable
   assertions for post-sentence `Consolidation` replay (`consolidationRepeats=16`),
-  which replays both `has-a` and `is-a` relations against LTM1 trust and removes
+  which replays both `has-a` and `is-a` relations against Relations trust and removes
   zeroed off-diagonal weights across all three sparse stores (`Consolidation.run_on_space`).
 
 **Decided after the list of open points (Alec, 2026-12-07).**
@@ -2463,7 +2463,7 @@ Not and Sigma ("C. Parse time" above).
 Document addresses from the corpus cursor reset only the affected row's
 transient prediction context. Soft boundaries retain it; hard resets and
 checkpoint restoration start it cold. Provisioning and internal thought run
-with external observations suspended. The context names retained `LTM0` rows
+with external observations suspended. The context names retained `Ideas` rows
 by their times; no estimate is written as a row.
 [Expectation retention](ExpectationRetention.md) specifies the pair.
 
@@ -2513,7 +2513,7 @@ a rule by address, derives the consequent or opens the antecedent as a
 subgoal, and records its supports and ordered witnesses. Path support uses
 minimum, alternatives use maximum, and negation exchanges lanes. The answer
 reader (`ThoughtAnswer.accepted`) requires inference, recall, pervasion,
-perception or intuition provenance. A kept derived idea goes to LTM0 at the
+perception or intuition provenance. A kept derived idea goes to Ideas at the
 trust its premises give, the least on each lane, and is forgotten by its
 activity like any row. The supplied referent's
 trial cost adds content coverage error to the text cost.
@@ -2757,14 +2757,14 @@ and the reconstruction audit").
 
 ### Occurrence addresses
 
-An `LTM0` row is named by its time: `LTM0.row_name` decodes the row's `.when`
+An `Ideas` row is named by its time: `Ideas.row_name` decodes the row's `.when`
 band to its tick, and a reference to the row is `('ltm', 'time-v1', tick)`. A
 row's time is the model's present, or one more than the last row's time where
 the present is not later, so times rise strictly, the rows lie in time order
-and `LTM0.index_of_row` finds a row by binary search, before and after a
+and `Ideas.index_of_row` finds a row by binary search, before and after a
 forgetting pass has dropped others. A relation's end that is a sentence row
 holds that row's time. No address key, hash, counter or index is stored. An
-`LTM1` row is named by its handle; `-1` remains the absent-reference sentinel.
+`Relations` row is named by its handle; `-1` remains the absent-reference sentinel.
 
 ### Determiners and relation declarations
 
@@ -2816,7 +2816,7 @@ menu features teach the generate walk's rows of the one chooser, owned by
 output, through the departure credit. Reconstruction restores the same walk's three residual lanes and
 departure credit on reconstruction/R.
 
-`DefinitionFold` reads actual witnessed members and both LTM1 evidence poles,
+`DefinitionFold` reads actual witnessed members and both Relations evidence poles,
 with DEF names as provenance. It teaches sigma's independent lanes toward the
 maximum of its detached current reading and the member's bounded evidence.
 Missing lanes teach nothing; repeated witnesses join by maximum. Sparse additions
@@ -2881,7 +2881,7 @@ parts, and joins implicit and explicit evidence at the close. The calculus is in
 
 The generation residual's chart and exactness threshold are in
 [GradientFlow](GradientFlow.md), "The generation residual". Recall reads one
-bounded window: content recall ranks the newest `ltmWindow` `LTM0` rows
+bounded window: content recall ranks the newest `ltmWindow` `Ideas` rows
 (default 1024) by their entries, and a cued read takes explicit references
 and the relations naming the cue's concepts, then the recalled rows, up to
 `ltmWindow` candidates ([Params](Params.md)).
@@ -2889,9 +2889,9 @@ and the relations naming the cue's concepts, then the recalled rows, up to
 ### Class membership and the counted raise
 
 An order-0 concept denotes situated content over percepts. Its location can
-distinguish one occurrence from another. An affirmed LTM1 row between symbols with recorded orders
+distinguish one occurrence from another. An affirmed Relations row between symbols with recorded orders
 supplies a structural member only when it is exactly one order below its
-whole. This rule includes order zero. A self-reference stays in LTM1 and contributes
+whole. This rule includes order zero. A self-reference stays in Relations and contributes
 no recursive constituent. Within a class, a recorded symbol contributes to
 the extension and the definition fold when it is one
 order below the whole. An equal-order row between abstract concepts retains
@@ -2909,7 +2909,7 @@ subject while the shared side awaits its count. The resulting class is one
 order above its members. When a named concept is raised to a class, the old
 concept keeps its word and the class gets the same word; interpretation reads
 the class, and `lower` reads the old concept. The
-individual members remain available in LTM1. The epoch observation records
+individual members remain available in Relations. The epoch observation records
 the two kept operands in sentence order, including an unresolved operand
 when a side acquired no symbol.
 
@@ -2934,19 +2934,19 @@ more mentions than seats. The clock advances once when the close finishes.
 
 Percept expectation selects active percepts on both paths. Concept expectation selects active concepts on the parallel pass. The compose and thought choosers receive their ordinary reconstruction and output credit through departure. Supplied answers train the output readers. Percept and concept expectation train against their own detached observations.
 
-### LTM0 occurrence rows
+### Ideas occurrence rows (`LongTermMemory`)
 
-`LTM0` is the occurrence store and `LTM1` its relation stratum; `LTM2` denotes
+`LongTermMemory` (`Ideas`) is the occurrence store and `Relations` its relation stratum; higher-order nesting denotes
 relations over relations. No sentence row exists: a
-sentence is one `LTM0` idea when it compresses (the verb phrase applied to its
-subject, one vector understood directly), else an `LTM1` chain whose top row
-is the sentence; at the kept close `ClauseRows.write_clause` writes an `LTM1`
+sentence is one `Ideas` row when it compresses (the verb phrase applied to its
+subject, one vector understood directly), else a `Relations` chain whose top row
+is the sentence; at the kept close `ClauseRows.write_clause` writes a `Relations`
 row only for a relation the sentence asserts or a composition that an
 unresolved reference leaves open. The stores' layout is in [STM](STM.md).
 
-An `LTM0` row is a kept sentence's or a kept thought's idea, in six columns: `slots`, the idea, whose `.when` band holds the row's `time`; `trust`, one signed number ("Trust of a row" above); `referent`, one optional reference to what the idea is of, a concept or another row by its time, written from the reference the close selected and by promotion; the slots, `episodic_concepts` and `episodic_values` (see "When" above); and `activity` ("Activity, forgetting and promotion" below). A row has no origin, kind, stream, document, source text or stored order. Its order is the order of the concept its referent names, and an idea with no referent is concrete. Two ideas can have one extension, as a kind of one member and that member leave equal slots; the referent tells them apart. The working clause keeps the order produced by its grammar. What is pending, an open question's slots, a forward reference, a name awaiting its referent, is held in MTM while it is pending, never in a row. A row is named by its time ("Occurrence addresses" above), so asserting the same content again writes a new row.
+An `Ideas` row in `LongTermMemory` is a kept sentence's or a kept thought's idea, in eight registered columns: `slots`, the idea, whose `.when` band holds the row's `time`; `trust`, one signed number ("Trust of a row" above); `referent`, one optional reference to what the idea is of, a concept or another row by its name, written from the reference the close selected and by promotion; `order`, an `int8` conceptual order (`-1` when unset/concrete or `>= 0` for any order); the slots, `episodic_concepts` and `episodic_values` (see "When" above); `row_names`; and `activity` ("Activity, forgetting and promotion" below). A row has no origin, kind, stream, document, or source text. When `order >= 0`, `order_of_row` reads it directly before falling back to the order of the concept its referent names (and concrete when neither is present). Two ideas can have one extension, as a kind of one member and that member leave equal slots; the referent tells them apart. The working clause keeps the order produced by its grammar. What is pending, an open question's slots, a forward reference, a name awaiting its referent, is held in MTM while it is pending, never in a row. A row is named monotonically ("Occurrence addresses" above), so asserting the same content again writes a new row.
 
-**LTM1 relation rows.** An `LTM1` row is one relation, $Part(x, y)$, in five columns: two tagged references (`refs`, `ref_kinds`; each a row by its time, a symbol or another relation), the two trust lanes (`truth_plus`, `truth_minus`) and `activity`. Writing a pair again merges its lanes by per-lane maximum and counts as an access. No kind is stored, and no relation carries an operator. Its readings follow from the types of its two arguments (`LTM1.readings`): two situations give a conditional, a situation and a speech individual an attribution, an object and a word a definition, two kinds a subsumption, a singleton on the right an equality, and two spatial arguments parthood; retrieval context chooses among the readings the arguments permit. A relation over a relation is permitted, and every endpoint is written before the row that uses it (`relation_order`, a cache rebuilt from the rows). Part rows between symbols are the class-membership evidence of the taxonomy (`Priming.part_edges`). With `architecture.ideaTransitions` (off by default) each idea kept at a sentence's commit is linked to the idea kept just before it in the same stream, by a row of this same store whose first reference is the earlier idea and whose second is the later. Such a row carries a mark (`LTM1.transition_rows`) and is read as neither a part nor a kind, so it gives no concept an order or a member. It is a relation (M1) over ideas (M0). A hard reset of the stream begins a new chain, a forgotten idea's links are dropped with it, and the marks are saved with a checkpoint. Nothing counts or reads the links yet. They are the order relation over symbols as it is first kept, what followed what ([Orders](Orders.md), §13).
+**Relation rows.** A `Relations` row is one relation, $Part(x, y)$, in five columns: two tagged references (`refs`, `ref_kinds`; each an occurrence row by its name, a symbol or another relation), the two trust lanes (`truth_plus`, `truth_minus`) and `activity`. Writing a pair again merges its lanes by per-lane maximum and counts as an access. No kind is stored, and no relation carries an operator. Its readings follow from the types of its two arguments (`Relations.readings`): two situations give a conditional, a situation and a speech individual an attribution, an object and a word a definition, two kinds a subsumption, a singleton on the right an equality, and two spatial arguments parthood; retrieval context chooses among the readings the arguments permit. A relation over a relation is permitted, and every endpoint is written before the row that uses it (`relation_order`, a cache rebuilt from the rows). Part rows between symbols are the class-membership evidence of the taxonomy (`Priming.part_edges`). With `architecture.ideaTransitions` (off by default) each idea kept at a sentence's commit is linked to the idea kept just before it in the same stream, by a row of this same store whose first reference is the earlier idea and whose second is the later. Such a row carries a mark (`Relations.transition_rows`) and is read as neither a part nor a kind, so it gives no concept an order or a member. It is a relation (`Relations`) over ideas (`Ideas`). A hard reset of the stream begins a new chain, a forgotten idea's links are dropped with it, and the marks are saved with a checkpoint. Nothing counts or reads the links yet. They are the order relation over symbols as it is first kept, what followed what ([Orders](Orders.md), §13).
 
 ### Recognition across presentations
 
@@ -2956,7 +2956,7 @@ An MTM occurrence keeps its first available word reading when `MediumTermMemory.
 
 `FamiliarTier.promote_identity` names a token by its introducing word and any explicit defining word. If those words already denote exactly one identity at the promoted order, active or remembered after its definition was forgotten, the token joins that identity and nothing is minted; if they denote two or more, promotion raises before it changes the token or takes a seat. A reading of a name whose definition was forgotten returns its unique remembered denotation through `InterpretLayer.referent` and writes no definition; the kept close grounds it again.
 
-**Activity, forgetting and promotion.** Every row of either store has one `activity` from 0 to 1. A write sets it to `activityDefault` (0.5), since no sentence is estimated and a close has no surprise to set it from. An access adds `activityStep` (0.1): a row a recall returns, a relation read as evidence, a pair written again; a read on a path that is not kept does not count. A forgetting pass (`Forgetting.forget`), at a document boundary, at an epoch's start and on a serving write that finds a store over its high water, multiplies every value below one by `activityDecay` (0.9); where a store holds more than `forgetHighWater` (0.9) of its capacity, it drops the least active rows down to `forgetLowWater` (0.7), never a row that a kept row or relation refers to. A value of one is never lowered and its row never dropped. An `LTM0` row whose activity reaches `activityPromotion` (0.9) is promoted once (`MemoryConsolidation.consolidate`): its idea, with its time band zeroed, becomes a new concept, written as the row's referent, and its activity is set to one. The concept's order is its referent's where the row had one, and one above the greatest order among its entry's concepts where it had none. Its meaning is placed at the promoting close. A row read often enough therefore becomes a concept, and a row never read again fades.
+**Activity, forgetting and promotion.** Every row of either store has one `activity` from 0 to 1. A write sets it to `activityDefault` (0.5), since no sentence is estimated and a close has no surprise to set it from. An access adds `activityStep` (0.1): a row a recall returns, a relation read as evidence, a pair written again; a read on a path that is not kept does not count. A forgetting pass (`Forgetting.forget`), at a document boundary, at an epoch's start and on a serving write that finds a store over its high water, multiplies every value below one by `activityDecay` (0.9); where a store holds more than `forgetHighWater` (0.9) of its capacity, it drops the least active rows down to `forgetLowWater` (0.7), never a row that a kept row or relation refers to. A value of one is never lowered and its row never dropped. An `Ideas` row whose activity reaches `activityPromotion` (0.9) is promoted once (`MemoryConsolidation.consolidate`): its idea, with its time band zeroed, becomes a new concept, written as the row's referent, and its activity is set to one. The concept's order is its referent's where the row had one, and one above the greatest order among its entry's concepts where it had none. Its meaning is placed at the promoting close. A row read often enough therefore becomes a concept, and a row never read again fades.
 
 ### Reference dependencies and closing deadlines
 
@@ -3018,11 +3018,11 @@ Every reference between sentences points back. A row is written when its sentenc
 
 Relations learned over words that are not yet stable come to encode false statements, and such a relation must not become a word's definition. Trust therefore keeps two kinds of value apart: each concept's trust, its radius $x_1, x_2, \ldots$, and each relation's own stored value $x_3$, what its closes wrote. A relation's authority is $\min(x_1, x_2, \ldots) \times x_3$, the least trusted of its endpoints scaling its stored pair: a relation requires its ideas to be defined. No operator contributes a factor ("No gate on an operator" below). Authority follows learning with no second reading. With `trustViews` 3, a Part row with an endpoint concept seen once ($x_1 = 1 - e^{-1/3} \approx 0.28$) reads $0.28\,x_3$, and every row that depends on it reads no more; after three agreeing views of that concept it reads $0.63\,x_3$; if its stability later falls, the row and every row above it fall with it, in order. An object reached through a read word is at trust one ("which we should set at 1 for now, along with the object-concept's trust"): its radius does not rise by views, and a word's mapping to it is at one. The composition is a minimum, not a product, so that a relation is not weakened for having more operands.
 
-A concept's trust is its **for-lane** length, $\ell=(\mathrm{agreement}/\mathrm{views})(1-e^{-\mathrm{views}/\mathrm{trustViews}})$, or zero with no view. The length measures how well the concept is learned, both how often it has been seen and how stable it is, since each occurrence arrives with slightly different parts and wholes: the first factor is the mean agreement of its views, and the second rises with their number. Fixed-capacity, checkpointed `views` counts kept content observations and `agreement` sums request coverage against the unscaled content. A view of empty stored content has agreement one; the first nonempty view becomes its stability reference, and subsequent views use coverage. This rule grants no identity association by empty containment. Observing a view allocates no LTM0 or LTM1 row; structural relations and forgetting do not change the counters. The content column retains its unscaled magnitude and its for direction follows training, so trust does not feed back into its evidence. The form band is untouched. Placement writes direction times radius to the for lane; the against lane retains its written evidence, zero for an ordinary placement. `lengths[:,1]` stays as captured or zero. After every optimizer step the trust projection (`ConceptTrust.project`) rescales only the for lane, to its stored radius, and leaves against coordinates alone, so training moves a concept's direction and never its length. Thus a placed stored concept with no against evidence reads support `(radius, 0)`, and negation exchanges the two poles. An unplaced row has zero for coordinates while operand trust reads its stored radius. Frozen concepts and the null-concept retain their built trust lengths. Operand trust comes from a seated, tracked concept row; otherwise an operand contributes one. Meaning charts track their concept rows, and explicit class views on whole conceptual charts can also allocate tracked radii. A chart without a meaning band carries no concept trust: observation and projection are inert, its operands contribute one, and `Queries.extent` continues to read the whole-value norm. A seated tracked concept with no views contributes zero; a seatless word contributes one even to its own named row.
+A concept's trust is its **for-lane** length, $\ell=(\mathrm{agreement}/\mathrm{views})(1-e^{-\mathrm{views}/\mathrm{trustViews}})$, or zero with no view. The length measures how well the concept is learned, both how often it has been seen and how stable it is, since each occurrence arrives with slightly different parts and wholes: the first factor is the mean agreement of its views, and the second rises with their number. Fixed-capacity, checkpointed `views` counts kept content observations and `agreement` sums request coverage against the unscaled content. A view of empty stored content has agreement one; the first nonempty view becomes its stability reference, and subsequent views use coverage. This rule grants no identity association by empty containment. Observing a view allocates no Ideas or Relations row; structural relations and forgetting do not change the counters. The content column retains its unscaled magnitude and its for direction follows training, so trust does not feed back into its evidence. The form band is untouched. Placement writes direction times radius to the for lane; the against lane retains its written evidence, zero for an ordinary placement. `lengths[:,1]` stays as captured or zero. After every optimizer step the trust projection (`ConceptTrust.project`) rescales only the for lane, to its stored radius, and leaves against coordinates alone, so training moves a concept's direction and never its length. Thus a placed stored concept with no against evidence reads support `(radius, 0)`, and negation exchanges the two poles. An unplaced row has zero for coordinates while operand trust reads its stored radius. Frozen concepts and the null-concept retain their built trust lengths. Operand trust comes from a seated, tracked concept row; otherwise an operand contributes one. Meaning charts track their concept rows, and explicit class views on whole conceptual charts can also allocate tracked radii. A chart without a meaning band carries no concept trust: observation and projection are inert, its operands contribute one, and `Queries.extent` continues to read the whole-value norm. A seated tracked concept with no views contributes zero; a seatless word contributes one even to its own named row.
 
 At the grammatical close, a relation's stored poles (`truth_plus`, `truth_minus`) receive the sentence's two evidence lanes weighted once by the source. The external source supplies the signed weight during `clause_assertions`. A reader with zero evidence on both lanes contributes zero at every source weight. Later closes can raise either stored lane through an independent maximum. Two fixed-capacity cache columns, `effective_plus` and `effective_minus`, rebuilt from the rows and never checkpointed, hold the stored pair times the minimum of the endpoints' trusts. A seated concept on a tracked chart contributes its stored positive-lane radius. A seatless identity, an operand on an untracked chart, a non-concept occurrence or an open region contributes one. A relation endpoint contributes the larger of its effective poles.
 
-`relation_order` is a preallocated cache of live row handles, with every relation endpoint before the row that uses it, rebuilt from the rows after a load. Writes preserve that order, and retention packs the surviving order without renumbering handles. Cycles and dangling row endpoints raise. At the close boundary, and before an authority read if a radius has since changed, LTM1 recomputes the effective columns in this order. `ConceptTrust.revision` and stored-pair changes invalidate this derived evidence. `LTM1.evidence` is the common authority read, and it counts as an access of the row. A row's effective poles cannot exceed a row endpoint's larger effective pole; a radius falling can lower all rows above it while their stored evidence stays unchanged.
+`relation_order` is a preallocated cache of live row handles, with every relation endpoint before the row that uses it, rebuilt from the rows after a load. Writes preserve that order, and retention packs the surviving order without renumbering handles. Cycles and dangling row endpoints raise. At the close boundary, and before an authority read if a radius has since changed, Relations recomputes the effective columns in this order. `ConceptTrust.revision` and stored-pair changes invalidate this derived evidence. `Relations.evidence` is the common authority read, and it counts as an access of the row. A row's effective poles cannot exceed a row endpoint's larger effective pole; a radius falling can lower all rows above it while their stored evidence stays unchanged.
 
 Recorded membership also constructs concept order, seats, class initializers and placement. Those construction readers use stored observations: a new concept needs its seat and direction before it can supply a radius. `ConceptAllocator.records`, `PartClosing.observe_members`, `FamiliarTier.class_members`, the supervised `DefinitionFold` teacher and mereological placement's `Priming.part_edges(authority=False)` serve that construction. Query priming uses the default effective authority. Forgetting never changes stored evidence: removing a row is distinct from merging another close.
 
@@ -3037,7 +3037,7 @@ fit is candidate coverage of direction times radius; radius still records
 ConceptTrust agreement. Empty measurable classes have zero definiteness, and
 charts unable to take conceptual views report none. These measurements scale
 no row and gate nothing. No relation records the operation that composed it:
-`LTM1` has no operation or operator column, and the naming writer
+`Relations` has no operation or operator column, and the naming writer
 `Interpret.define` writes its pair like any other writer, its authority the
 stored pair times the least of word and object trust.
 
@@ -3077,8 +3077,8 @@ At the kept sentence boundary, observed members are collected across active stre
 over each row's STM tree (the vine counted from the head, the end linked to the
 head, `stmCapacity` entries on the vine in `2 x stmCapacity` places, nothing held off the tree; [STM](STM.md#1-stm-data-model)),
 `ShortTermMemory` and its live buffers and shift/reduce scorer,
-`MediumTermMemory` with `Name`, `Token`, `Timeline` and `Event`, and `LTM0` and
-`LTM1`. `OccurrenceRows`, `ClauseRows` and `EntryRead` are read/write mixins in
+`MediumTermMemory` with `Name`, `Token`, `Timeline` and `Event`, and `Ideas` and
+`Relations`. `OccurrenceRows`, `ClauseRows` and `EntryRead` are read/write mixins in
 their own modules. The kept close is the boundary at which all three
 stores change together; trial updates to STM are functional until retained.
 The stores subclass the stateless `MemoryStore` to share tensor snapshot
@@ -3199,7 +3199,7 @@ The architecture is a dual-process model, and the distinction is structural, not
 
 **Origin.** MTM is Kahneman, Treisman and Gibbs's object file: a file opened for an occurrence and kept while later occurrences prove to be the same thing, by continuity of place and time and by likeness, at every level it operates on, the perceptual level included: tracking a thing through occlusion and motion is the object file, and the same linking by continuity is what MTM does on basic-level percepts. A file holds references (Heim's file cards, Kamp's discourse referents) and a state of affairs (below). The grounding is in [Philosophy](Philosophy.md), the section on object files and file cards.
 
-**One link, every level, one use.** MTM links occurrences into collections by one `link` function with no branch on order: basic-level percept occurrences (a percept with parts and wholes), order-0 states into chains, order-1 mentions into identities. A collection is a connected path: a time window and likeness enforced, place and continuity scored. Joining states makes an extended event, joining mentions an extended noun; identities at different orders are never joined. Its contents are not strictly conceptual, since basic percepts are perceptual, but its use is one thing at every level: a development stage for conceptual space. A collection that recurs (`concept_mint_count` times within `horizon`) promotes one order up by the one promotion rule: a recurring basic-level collection to a `BasicPercepts` row, which replaces admission as the writer of basic percepts; a recurring chain to a chained event concept; an identity to a noun concept, with the path written as membership rows into LTM1. "It serves to develop candidates for next-order concepts always ... it has no use except as a development stage for conceptual space." A thing that persists through a chain of events is a noun candidate, which is how event identity helps create nouns.
+**One link, every level, one use.** MTM links occurrences into collections by one `link` function with no branch on order: basic-level percept occurrences (a percept with parts and wholes), order-0 states into chains, order-1 mentions into identities. A collection is a connected path: a time window and likeness enforced, place and continuity scored. Joining states makes an extended event, joining mentions an extended noun; identities at different orders are never joined. Its contents are not strictly conceptual, since basic percepts are perceptual, but its use is one thing at every level: a development stage for conceptual space. A collection that recurs (`concept_mint_count` times within `horizon`) promotes one order up by the one promotion rule: a recurring basic-level collection to a `BasicPercepts` row, which replaces admission as the writer of basic percepts; a recurring chain to a chained event concept; an identity to a noun concept, with the path written as membership rows into Relations. "It serves to develop candidates for next-order concepts always ... it has no use except as a development stage for conceptual space." A thing that persists through a chain of events is a noun candidate, which is how event identity helps create nouns.
 
 **MTM and the stages.** The input reconstruction reads no MTM state: acceptance check 2 empties STM and MTM before the open, and promoted rows persist in their tables, so MTM's effect on perception is at promotion time, never at inference. Thinking and output read MTM: reading is interpretation, interpretation is grammar; words resolve to pending tokens, and prepended symbols present a token's value computed from its references to the next sentence (with the re-read, so that a later answer credits the verb that produced the value). MTM is thus involved in thought and action only: not that the percept level never has files, but that the reconstruction of the input does not depend on them. The hand-off is one way: thought passes order-zero concepts down to the decoder, and the percept side never addresses MTM.
 
@@ -3215,27 +3215,27 @@ The architecture is a dual-process model, and the distinction is structural, not
 
 The mechanism is described under "When" in [One where, one when, many whats](#one-where-one-when-many-whats-the-field-attention-and-the-two-modes); this subsection places it in the two systems.
 
-**Two sides of every store.** Everything a store holds has two parts: the part located by its `.where` and `.when` is episodic in Tulving's sense, and the concept part is semantic; the concept index with `LTM1`'s edges is the semantic store proper, and promotion, by recurrence in MTM and by activity in `LTM0`, is consolidation. Every memory structure (LTM, MTM, STM) therefore holds both, and an LTM row's slots hold concepts of its moment rather than its percepts, of any order (below).
+**Two sides of every store.** Everything a store holds has two parts: the part located by its `.where` and `.when` is episodic in Tulving's sense, and the concept part is semantic; the concept index with `Relations`'s edges is the semantic store proper, and promotion, by recurrence in MTM and by activity in `Ideas`, is consolidation. Every memory structure (LTM, MTM, STM) therefore holds both, and an LTM row's slots hold concepts of its moment rather than its percepts, of any order (below).
 
 | store | concept side | episodic side |
 |---|---|---|
 | STM | the ideas and relations of `STMChunks` | the attended `PerceptField` (`ConceptualSpace._percept_field`) |
 | MTM | identity collections and their timelines | collections of basic percepts (`member_kind` `'percept'`, order $-1$) |
-| LTM | `LTM0` ideas, `LTM1` relations and the minted concepts | the slots beside each `LTM0` row's idea: up to `episodicConcepts`, each one concept of the row's moment with its value signed by its lane (`episodic_concepts`, `episodic_values`), at the row's `.when` |
+| LTM | `Ideas` ideas, `Relations` relations and the minted concepts | the slots beside each `Ideas` row's idea: up to `episodicConcepts`, each one concept of the row's moment with its value signed by its lane (`episodic_concepts`, `episodic_values`), at the row's `.when` |
 
 **Why concepts, not percepts.** An episode keeps concepts, and its percepts are reached through them. The evidence favours this: the hippocampal store is an index over high-level, object-level codes (Teyler and DiScenna 1986; Teyler and Rudy 2007; Murray and Bussey 1999); animals keep a few items bound to place and time (Clayton and Dickinson 1998; Luck and Vogel 1997; Cowan 2001); remembering reinstates sensory detail through the concept, and surface form fades before meaning (Wheeler, Petersen and Buckner 2000; Sachs 1967). A row's slots are the reading of its moment, not perceptual memory: a percept that had no concept when it was seen leaves no memory, a recall reverses the concepts' definitions as they stand at the recall, and the exact witness is not kept. Each slot keeps one lane, its value signed by the lane, so no slot nets the lane for against the lane against, and a concept read as neither leaves no reference. Fields and semantic truth rows keep both poles. Storing concepts also lets System 1 reconstruct a recalled moment with `reverse` alone, without compose or generate.
 
 **Which system writes and which reads.**
 
 - *System 1 supplies it and System 2 narrows it.* `EpisodicMemory.stage` fills the slots from the kept path's field of understanding: the set the kept compose tree's `compose_extend` calls leave over the sentence's activations, which the open attention pass (`FamiliarTier.open_sentence`) and the input's knowing supply ("Extend and the field of understanding" below). So a row's slots are a few concepts of knowing, as the sentence's operators left them, kept; which of them fill the slots is not settled, and they are not the most active.
-- *System 2's boundary keeps it.* `BasicModel._commit_sentence` hands the slots to `ClauseRows.write_clause` with the row its kept close writes; a kept thought's row fills its slots from its own extension (`EpisodicMemory.for_meaning`). A close that writes only an `LTM1` relation keeps no slot.
+- *System 2's boundary keeps it.* `BasicModel._commit_sentence` hands the slots to `ClauseRows.write_clause` with the row its kept close writes; a kept thought's row fills its slots from its own extension (`EpisodicMemory.for_meaning`). A close that writes only an `Relations` relation keeps no slot.
 - *System 2 returns to it, and what returns is System 1's state.* A recall by content in the thought loop (`ThoughtLTMCapability.query`) matches the end of the STM tree's vine against the window's rows by their slots and pushes the best row at the end of the vine (`EntryRead.push_recalled`), with its stored stamp, where thought reads it. "Query should be a match against the most recent STM ... The result will push the top LTM result onto the STM stack."
-- *Memory is read by content and by reference* (the thought grammar's recall, `infer` over `LTM1`, the taxonomy, the minted concepts). No read selects rows by time: `.when` stays as model time and as content inside an idea, and only a row's slots come back as a field.
+- *Memory is read by content and by reference* (the thought grammar's recall, `infer` over `Relations`, the taxonomy, the minted concepts). No read selects rows by time: `.when` stays as model time and as content inside an idea, and only a row's slots come back as a field.
 - *No learning rides on a slot.* It is stored detached, and a review books no loss of its own.
 
 **Limits.**
 
-1. Slots are written only with an `LTM0` row, and review needs the thought loop: the loop with no thinking step has no episodic memory.
+1. Slots are written only with an `Ideas` row, and review needs the thought loop: the loop with no thinking step has no episodic memory.
 2. An episode is reached by its content; a `.where` bracket on the recall and a duration between two episodes are open ([FutureWork §7](FutureWork.md#7-episodic-memory-a-few-active-indices-beside-each-row)).
 3. Promotion reads a row's slots only for the order of a row with no referent, one above the greatest order among its concepts; MTM's promotion by recurrence works over its own collections.
 
@@ -3249,11 +3249,11 @@ The compose-time bind menu and kept-close reference menu apply the same collecti
 
 Reference is resolved in two stages, as in human reading: an immediate bond to a salient candidate as the word arrives (Tanenhaus et al. 1995; Garrod and Sanford 1994), and resolution at the clause end, which can undo the bond (Kintsch 1988). The compose-time `bind` choice is the bond; the kept close's reference menu, including the arrival plan that fills a pending forward reference from the phrases arriving in the same sentence, is the resolution, so no separate binding pass exists, and a cataphoric reference stays open until a licensed phrase arrives (Kazanina et al. 2007). Surface identity never decides the option set: a same-form earlier occurrence is one candidate among the others, and the scored menu decides. An elided role, a reference site with no word, takes as its content what the role's retained witnesses describe (`ReferenceClose.expected_content`): once participants have filled that role of the predicate at least the verbs' recurrence count, the site reads the maximum of their latest descriptions, so `link` has a candidate for it; where no witness established the role, the site supplies no identifying content.
 
-Recurrence promotes one order above the members through the common membership writer (`MemoryPaths.membership`), which writes one `LTM1` row from each member to the new concept. Idea members use `OCCURRENCE`; events already represented by native relations retain `RELATION`, with no duplicate idea row. A recurring basic collection writes a durable `BasicPercepts` row. Consecutive state links give their stable participants ordinary mention witnesses, so nouns use the same threshold. A name for a member does not automatically name the higher-order collection formed from its repeated uses.
+Recurrence promotes one order above the members through the common membership writer (`MemoryPaths.membership`), which writes one `Relations` row from each member to the new concept. Idea members use `OCCURRENCE`; events already represented by native relations retain `RELATION`, with no duplicate idea row. A recurring basic collection writes a durable `BasicPercepts` row. Consecutive state links give their stable participants ordinary mention witnesses, so nouns use the same threshold. A name for a member does not automatically name the higher-order collection formed from its repeated uses.
 
-`STM0` and `LTM0` are both `IdeaRows`, and `STM1` subclasses `LTM1`; their storage and reads are shared and their retention differs. A sentence's tree is the trace of its read and is written as no row or pair: `ReadingIndex` works out once, for a path, each recorded action's operands, parent and word, and `SentenceStrata.Trace` keeps the actions, the leaves and each operation's operands and result (`operation_values`). `Tree` and `CompositionView` answer from the trace; a node's address is the trace's first name plus its action, and the close's marks on a node are kept with the trace. The sentence's idea is held beside its tree in the path's `IdeaStack`, an `STM0` with the layout of an `LTM0` row, under the tree's index: each row comprehension stages there is named by the address of the node it comes from ([STM](STM.md#1-stm-data-model)). The recent buffer remains `stmCapacity` (eight by default). At the kept close the trace and its idea stack expire with their trial, and LTM0 and LTM1 hold only the compacted idea and semantic relations. No relation in LTM carries an operator, and an operator is never an occurrence, an application row or a membership row in LTM; rows are added to the stores only with strong justification. `Reading` and `Composition` expose views, and thought chunks retain views of the same stores. Reconstruction, conditioning and memory therefore read the shared structure.
+Working stores and durable `LongTermMemory` both instantiate `Memory.Ideas` and `Memory.Relations`; their storage and reads are shared and their retention differs (`address_domain='stm-v1', working=True` vs durable `name-v1`). A sentence's tree is the trace of its read and is written as no row or pair: `ReadingIndex` works out once, for a path, each recorded action's operands, parent and word, and `SentenceStrata.Trace` keeps the actions, the leaves and each operation's operands and result (`operation_values`). `Tree` and `CompositionView` answer from the trace; a node's address is the trace's first name plus its action, and the close's marks on a node are kept with the trace. The sentence's idea is held beside its tree in the path's `IdeaStack`, a working `Ideas` store under the tree's index: each row comprehension stages there is named by the address of the node it comes from ([STM](STM.md#1-stm-data-model)). The recent buffer remains `stmCapacity` (eight by default). At the kept close the trace and its idea stack expire with their trial, and `LongTermMemory` (`Ideas` and `Relations`) holds only the compacted idea and semantic relations. No relation in LTM carries an operator, and an operator is never an occurrence, an application row or a membership row in LTM; rows are added to the stores only with strong justification. `Reading` and `Composition` expose views, and thought chunks retain views of the same stores. Reconstruction, conditioning and memory therefore read the shared structure.
 
-A generative realization from a retained idea requires no input derivation. A syntactic inverse need not be exact, nor recover the original wording, tree or witnesses: decoding is generative matching. From one retained LTM0 idea, the active concepts and each verb's available inverse, the walk proposes constituents and judges their recomposition against the idea, so a sentence can be unfolded after its input STM and derivation are gone. Replaying a known application reads its recorded action context, and a free candidate is checked in its own proposed object basis and verb group. An exact conditional inverse, when its witnesses happen to be present, is one proposal and never a requirement; unknown operands make a search problem rather than a decoding failure, while a broken calculation, such as a missing record on replay or a non-finite value, still raises.
+A generative realization from a retained idea requires no input derivation. A syntactic inverse need not be exact, nor recover the original wording, tree or witnesses: decoding is generative matching. From one retained Ideas idea, the active concepts and each verb's available inverse, the walk proposes constituents and judges their recomposition against the idea, so a sentence can be unfolded after its input STM and derivation are gone. Replaying a known application reads its recorded action context, and a free candidate is checked in its own proposed object basis and verb group. An exact conditional inverse, when its witnesses happen to be present, is one proposal and never a requirement; unknown operands make a search problem rather than a decoding failure, while a broken calculation, such as a missing record on replay or a non-finite value, still raises.
 
 A hard reset expires the recent stores, the sentence traces with their idea stacks, and the thought stores; no boundary withdraws a retained occurrence or relation. Trial rollback within an epoch restores the already admitted shared context without importing it as a new durable checkpoint; durable imports still validate external references.
 
@@ -3411,7 +3411,7 @@ promotes a concept, whose row has its own symbol.
 concepts: coverage by the one match (`ConceptualMatch.match`), then the fold through definitions; the
 key of a field is its evidence-weighted centroid (`FieldProjection.key`). A
 file with examination and field operators but no vector operators has its own
-field-only R + A close (`Examination.run`): the kept field writes one `LTM0`
+field-only R + A close (`Examination.run`): the kept field writes one `Ideas`
 row, its key, with concepts of the field in the row's slots.
 
 ### Extend and the field of understanding
@@ -3449,7 +3449,7 @@ position. Attention and the query on LTM are two readers with two keys:
 | | Its key | What it searches | By |
 | --- | --- | --- | --- |
 | Attention | the concepts it wants, the request | the percepts of the sentence, their what and their where | the weights of the way up, carried downward ([One attention](#one-attention)) |
-| The query on LTM | the question's field of concepts | the rows of LTM, by `LTM0`'s slots | a match of concepts, order by order |
+| The query on LTM | the question's field of concepts | the rows of LTM, by `Ideas`'s slots | a match of concepts, order by order |
 
 A question is extended like any sentence, and its field of understanding,
 the concepts the question's operators leave with their values on the two
@@ -3483,7 +3483,7 @@ its relevance times the absolute value of its `trust`, on the lane of the
 trust's sign. Rows are never summed, and a row only like the claim, at a
 relevance below one, is reasoning from analogy, which does not make the
 claim deductively true. *Pervasion* is coverage from a higher order: a
-trusted relation in `LTM1` between the subject's kind and the property's
+trusted relation in `Relations` between the subject's kind and the property's
 class, at the least trust along the path (`ExtendedRecall.pervasion`,
 through `Taxonomy.capture_taxonomy`), never gathered from the kind's known
 members. The positive form is read on the lane for and the negative form on

@@ -1,7 +1,7 @@
 """Native percept/property insertion; a word and its object are concepts of CS."""
 
 from __future__ import annotations
-from Memory import STM0
+from Memory import Ideas
 
 import os
 import sys
@@ -51,7 +51,7 @@ def _idea_store(model):
     from ClauseRow import attach_clause_index
     from Memory import LTM0
     owner = model._concept_owner()
-    store = STM0(int(owner.outputShape[-1]), capacity=8, percept_width=0, relation_capacity=8192)
+    store = Ideas(int(owner.outputShape[-1]), capacity=8, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     attach_clause_index(model, store, owner)
     return store
 

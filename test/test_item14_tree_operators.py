@@ -1,14 +1,8 @@
-"""Compose-loop tree controls and motor output: ``enqueue`` puts the
-attended unit in STM, and the oldest STM entry leaves it by one of three
-operators: ``act`` takes it down the way back to the motor field and emits
-it, ``think`` presents it to cognition, ``dequeue`` drops it unused (Alec,
-2026-12-08: "we have think() operation, which is an apply of the last
-element in the queue to cognition, and an act(), which is an apply of that
-same element to the motor cortex. We can also dequeue(), which is a drop().
-But those are the three options for elements leaving stm, and enqueue is the
-one way in from sensory cortex."). ``imagine`` lights the attended buffer
-with an STM entry taken down the way back and leaves it (Alec,
-2026-12-07)."""
+"""Compose-loop tree controls and motor output: ``enqueue`` puts the attended
+unit in STM, ``apply``/``dequeue``/``remember`` act on the STM root, and ``act``
+is a client of live symbols (:class:`CognitiveState`) whose learned
+:class:`MotorCortex.MotorNetwork` paints brush strokes into the accumulating
+:class:`Understanding.MotorCortex` buffer until sentence close."""
 import pytest
 import torch
 
@@ -132,7 +126,6 @@ def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
 
 
 def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkeypatch):
-    record = generated(monkeypatch)
     trees = read(tmp_path, monkeypatch, ['dequeue'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
@@ -140,101 +133,99 @@ def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkey
     assert leaves(after) == order[1:]
     assert int(C.root(after)[0]) == order[1]
     # Drop does not use the entry (Alec, 2026-12-08: "Drop will not use
-    # it"): nothing is generated and nothing is emitted.
-    assert record == []
+    # it"): nothing is emitted to MotorCortex.
     assert filled(painted[-1]) == []
     length, _ = answers[-1]
     assert int(length[0]) == 0
 
 
-def generated(monkeypatch):
-    """Record what each act generated: what the entry held and what the
-    way back gave, row 0's filled columns."""
+def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
     from SentenceAttends import Attends
-    original, record = Attends._generate, []
+    from CognitiveState import CognitiveState
 
-    def generate(self, readings):
-        record.append(None)                      # generating: the way back is this entry's
-        result = original(self, readings)
-        record[-1] = (filled((readings[0],)), filled((result[0],)))
-        return result
-    monkeypatch.setattr(Attends, '_generate', generate)
-    return record
+    seen_cog = []
+    orig_act = Attends._act
 
+    def wrapped_act(self, inputs, acting, painted_buf, *, buffer=None, pool_tail=None):
+        s = self._walk_state
+        tail_active = pool_tail is not None and s.bind_slots > 0
+        cog = inputs if isinstance(inputs, CognitiveState) else inputs.cognitive_state(
+            s.held,
+            tail_seats=pool_tail if tail_active else None,
+            bind_slots=s.bind_slots if tail_active else 0,
+        )
+        seen_cog.append(cog.symbols.detach().clone())
+        return orig_act(self, inputs, acting, painted_buf, buffer=buffer, pool_tail=pool_tail)
 
-def test_act_speaks_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
-    record = generated(monkeypatch)
+    monkeypatch.setattr(Attends, '_act', wrapped_act)
     trees = read(tmp_path, monkeypatch, ['act'])
     before, after = trees[-2], trees[-1]
-    order = leaves(before)
-    (held, made), = record
-    # The oldest entry, the root with what is under it, is taken down the
-    # way back to the motor field and emitted (Alec, 2026-12-08: "act() maps
-    # through motor cortex and is routed to text or intensity outputs from
-    # there").
-    assert held == [of(before, order[0])]
-    assert made and filled(painted[-1]) == made
-    # ... and it leaves STM (Alec, 2026-12-08: "yes, and both use it").
-    assert leaves(after) == order[1:]
-    assert int(C.root(after)[0]) == order[1]
-    # The answer's length, as the path's cost reads it, is the columns act
-    # painted, of every column the output can be painted in.
+    assert seen_cog and bool((seen_cog[0] > 0).any())
+    assert filled(painted[-1])
+    # Live-symbol act() paints MotorCortex and leaves STM intact.
+    assert leaves(after) == leaves(before)
+    assert int(C.root(after)[0]) == int(C.root(before)[0])
     length, capacity = answers[-1]
-    assert int(length[0]) == len(made) and capacity == painted[-1][0].shape[1]
+    assert int(length[0]) == 1 and capacity == painted[-1][0].shape[1]
 
 
-def test_an_acted_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp_path, monkeypatch):
+def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path, monkeypatch):
     import Salience
+    from MotorCortex import MotorNetwork
     from SentenceAttends import strongest
-    reverse, calls = Salience.reverse, []
+
+    reverse, orig_proj, calls = Salience.reverse, MotorNetwork.project_concepts, []
+    last_concepts = []
+
+    def projected(self, cognitive_state, **kwargs):
+        motor_concepts, stroke_where = orig_proj(self, cognitive_state, **kwargs)
+        last_concepts.append(motor_concepts.detach().clone())
+        return motor_concepts, stroke_where
 
     def recorded(owner, concepts, rows, **kwargs):
         values = reverse(owner, concepts, rows, **kwargs)
-        if record and record[-1] is None:
-            calls.append((kwargs, concepts, len(rows), values))
+        if last_concepts and concepts.shape[:2] == (int(owner.nVectors), values.shape[1]):
+            calls.append((kwargs, concepts.detach(), len(rows), values.detach()))
         return values
+
+    monkeypatch.setattr(MotorNetwork, 'project_concepts', projected)
     monkeypatch.setattr(Salience, 'reverse', recorded)
-    record = generated(monkeypatch)
     read(tmp_path, monkeypatch, ['act'])
-    (kwargs, concepts, count, values), = calls
-    assert kwargs == {'charted': True}
-    # Every basic percept is asked, of concepts the entry's percepts lit.
+    assert last_concepts and calls
+    kwargs, concepts, count, values = calls[-1]
+    assert kwargs == {'charted': True, 'present_only': True}
     assert values.shape[0] == count and bool((concepts > 0).any())
-    column = values[:, 0].amax(-1)
-    ids, _ = strongest(range(count), column[:, None])
-    assert record[0][1] == [tuple(ids[0].tolist())]
+    ids, _ = strongest(range(count), values[:, 0].amax(-1)[:, None])
+    assert filled(painted[-1]) == [tuple(ids[0].tolist())]
 
 
-def test_two_acts_speak_two_entries_oldest_first(tmp_path, monkeypatch):
-    record = generated(monkeypatch)
+def test_two_acts_accumulate_two_brush_strokes_leaving_stm(tmp_path, monkeypatch):
     trees = read(tmp_path, monkeypatch, ['act', 'act'])
-    before = trees[-3]
-    order = leaves(before)
-    assert [held for held, _ in record] == [[of(before, slot)] for slot in order[:2]]
-    assert filled(painted[-1]) == [column for _, made in record for column in made]
-    assert leaves(trees[-1]) == order[2:]
+    before, after = trees[-3], trees[-1]
+    assert leaves(after) == leaves(before)
+    assert len(filled(painted[-1])) == 2
+    length, capacity = answers[-1]
+    assert int(length[0]) == 2 and capacity == painted[-1][0].shape[1]
 
 
-def test_entries_are_emitted_oldest_first(tmp_path, monkeypatch):
-    record = generated(monkeypatch)
-    trees = read(tmp_path, monkeypatch, ['act', 'act', 'act'])
-    before = trees[-4]
-    assert [held for held, _ in record] == [[of(before, slot)] for slot in leaves(before)]
-    assert filled(painted[-1]) == [column for _, made in record for column in made]
+def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'act', 'act'])
     assert leaves(trees[-1]) == []
+    assert len(filled(painted[-1])) == 2
+    length, _ = answers[-1]
+    assert int(length[0]) == 2
 
 
-def test_two_dequeues_compile_in_order(tmp_path, monkeypatch):
-    record = generated(monkeypatch)
-    trees = read(tmp_path, monkeypatch, ['dequeue', 'act'])
-    before = trees[-3]
-    assert record[0][0] == [of(before, leaves(before)[1])]
-    assert filled(painted[-1]) == record[0][1]
+def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'act'])
+    assert leaves(trees[-1]) == []
+    assert len(filled(painted[-1])) == 1
 
 
-def test_act_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
+def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypatch):
+    # Canvas width matches STMChunks.nodes(entries) = 16; the 17th act has no room.
     with pytest.raises(AssertionError, match='act'):
-        read(tmp_path, monkeypatch, ['act', 'act', 'act', 'act'])
+        read(tmp_path, monkeypatch, ['act'] * 17)
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
@@ -327,7 +318,8 @@ def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch)
     from Language import LanguageSpace
     assert LanguageSpace.TREE_OPERATORS == (
         'act', 'dequeue', 'apply', 'conceptualize', 'visualize',
-        'parts', 'wholes', 'cognize', 'nothing', 'everything', 'remember',
+        'parts', 'wholes', 'cognize', 'extend', 'intend',
+        'intersection', 'union', 'nothing', 'everything', 'remember',
         'imagine', 'noun', 'verb',
     )
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
@@ -354,7 +346,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
             question = What.inference(0)
             answer = model.resolveAnswer(heard, question)
             assert filled(painted[-1])
-            expected = single_output(model, answer, heard.motor_field)
+            expected = single_output(model, answer, heard.motor_cortex)
             assert expected.texts[0]
             model.End()
             # The supplied actions are exhausted. This row never acts.
@@ -372,14 +364,14 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
         model.End()
 
 
-def test_motor_fields_retain_each_streams_emitted_percepts_and_gradients():
+def test_motor_cortex_retains_each_streams_emitted_percepts_and_gradients():
     from SentenceField import select_fields
-    from Understanding import MotorField
+    from Understanding import MotorCortex
     def field(activity):
         rows, batch, width = activity.shape
         where = torch.zeros(batch, width, 2, dtype=torch.long)
-        return MotorField(torch.arange(1), torch.zeros(1, batch, width, 2),
-                          where, where, None, motor_activity=activity)
+        return MotorCortex(torch.arange(1), torch.zeros(1, batch, width, 2),
+                           where, where, None, motor_activity=activity)
 
     first = torch.rand(2, 2, 1, requires_grad=True)
     second = torch.rand(3, 2, 2, requires_grad=True)
@@ -584,22 +576,12 @@ def acting(tmp_path, monkeypatch):
     return model, seen[-1], trees[-1]
 
 
-def vocabulary(looks):
-    """The rows of the known words, the shared language's, and each word's
-    code as the lexical retrieval reads it, ``[rows, D]``."""
-    owner = looks._walk_state.owner
-    rows = sorted({row for cid in owner.interpret.lexical_identities()
-                   if (row := owner._concept_row_of(cid)) is not None and owner.word_surface_for_row(row)})
-    ids = torch.tensor(rows)[None]
-    codes = owner.interpret.lexical_atoms(ids, owner.similarity_codebook.lookup_rows(ids, streams=True).detach())
-    return rows, codes[0]
-
-
 def said(looks, row):
     """What a word says: its concept alone taken down the way back to the
     basic percepts, the strongest of them."""
     import Salience
     from SentenceAttends import strongest
+
     owner = looks._walk_state.owner
     concepts = torch.zeros(int(owner.nVectors), 1, 1, 2)
     concepts[row, 0, 0, 0] = 1.
@@ -609,179 +591,79 @@ def said(looks, row):
     return tuple(ids[0].tolist())
 
 
-def valued(*values):
-    """A tree of one row whose entries hold ``values`` and no percepts."""
-    gate = torch.tensor([True])
-    tree = C.empty(1, 8, values[0].shape[-1])
-    for value in values:
-        tree = C.deposit(tree, value[None], gate)[0]
-    return tree
+def vocabulary(looks):
+    """The rows of the known words and their one-hot symbol activations."""
+    owner = looks._walk_state.owner
+    rows = sorted({row for cid in owner.interpret.lexical_identities()
+                   if (row := owner._concept_row_of(cid)) is not None and owner.word_surface_for_row(row)})
+    return rows
+
+
+def cognitive_with_row(looks, row, *, strength=1.0, requires_grad=False):
+    from CognitiveState import CognitiveState
+
+    owner = looks._walk_state.owner
+    V = int(owner.nVectors)
+    opened = torch.zeros(1, V, 2)
+    if requires_grad:
+        opened = opened.detach().clone()
+        mask = torch.zeros(1, V, 2)
+        mask[0, row, 0] = strength
+        base = torch.zeros(1, V, 2, requires_grad=True)
+        symbols = base + mask
+        return CognitiveState(symbols=symbols, primed=symbols, observed=symbols, previous=None, opened=opened), base
+    opened[0, row, 0] = strength
+    return CognitiveState.from_open(opened), None
 
 
 def unpainted(tree):
     return (*C.held_percepts(tree, torch.zeros_like(C.held(tree))), torch.zeros_like(tree[C.DEPTH]))
 
 
-def test_a_leaf_with_a_value_near_a_taught_word_speaks_that_word(tmp_path, monkeypatch):
+def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monkeypatch):
     model, looks, tree = acting(tmp_path, monkeypatch)
     try:
         gate = torch.tensor([True])
-        rows, codes = vocabulary(looks)
+        rows = vocabulary(looks)
         assert len(rows) == 3
-        for row, code in zip(rows, codes):
-            value = code + .01 * torch.rand_like(code)
-            entry = valued(value)
-            assert C.unspoken(entry, gate)[2].tolist() == [[True] + [False] * (C.unspoken(entry, gate)[2].shape[1] - 1)]
-            painted = looks._act(entry, gate, unpainted(entry))
-            assert filled(painted) == [said(looks, row)]
-            assert int(painted[3][0]) == 1
+        model.motor_network = None
+        looks._walk_state.motor_network = None
+        cog, _ = cognitive_with_row(looks, rows[1])
+        painted_out = looks._act(cog, gate, unpainted(tree))
+        assert filled(painted_out) == [said(looks, rows[1])]
+        assert int(painted_out[3][0]) == 1
     finally:
         model.End()
 
 
-def test_a_leaf_between_two_words_speaks_one_known_word_and_no_blend(tmp_path, monkeypatch):
-    model, looks, tree = acting(tmp_path, monkeypatch)
-    try:
-        rows, codes = vocabulary(looks)
-        words = {said(looks, row) for row in rows}
-        assert len(words) == len(rows), 'each word says something of its own'
-        blend = .5 * (codes[0] + codes[1])
-        entry = valued(blend)
-        painted = looks._act(entry, torch.tensor([True]), unpainted(entry))
-        spoken = filled(painted)
-        assert len(spoken) == 1 and spoken[0] in words
-    finally:
-        model.End()
-
-
-def test_an_entry_with_kept_percepts_is_spoken_from_them_alone(tmp_path, monkeypatch):
+def test_direct_act_accumulates_sequential_strokes_and_keeps_gradients(tmp_path, monkeypatch):
     model, looks, tree = acting(tmp_path, monkeypatch)
     try:
         gate = torch.tensor([True])
-        assert not bool(C.unspoken(tree, gate)[2].any())
-        with torch.no_grad():
-            expected = C.paint(unpainted(tree), looks._generate(C.act(tree, gate)))
-            painted = looks._act(tree, gate, unpainted(tree))
-        for got, want in zip(painted, expected):
-            assert torch.equal(got, want)
+        rows = vocabulary(looks)
+        assert model.motor_network is not None
+        cog, sym_leaf = cognitive_with_row(looks, rows[0], requires_grad=True)
+        canvas = unpainted(tree)
+        capacity = canvas[0].shape[1]
+        canvas = looks._act(cog, gate, canvas)
+        canvas = looks._act(cog, gate, canvas)
+        assert int(canvas[3][0]) == 2 and canvas[0].shape[1] == capacity
+        assert len(filled(canvas)) == 2
+        canvas[1].sum().backward()
+        assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
+        assert model.motor_network.first.weight.grad is not None
     finally:
         model.End()
 
 
-def test_a_split_entry_is_spoken_as_two_known_words_in_order(tmp_path, monkeypatch):
+def test_direct_act_respects_inactive_stream_mask(tmp_path, monkeypatch):
     model, looks, tree = acting(tmp_path, monkeypatch)
     try:
-        gate = torch.tensor([True])
-        rows, codes = vocabulary(looks)
-        # The second word first: the order said is the split's, not the
-        # vocabulary's.
-        rows = [rows[1], rows[0]]
-        entry = valued(torch.full_like(codes[0], .5), codes[2])
-        entry = C.split(entry, gate, codes[1:2], codes[0:1], gate)
-        painted = unpainted(entry)
-        capacity = painted[0].shape[1]
-        for _ in range(2):
-            painted = looks._act(entry, gate, painted)
-            entry = C.dequeue(entry, gate)
-        assert filled(painted) == [said(looks, row) for row in rows]
-        # The answer's length is the two columns painted, of the same
-        # columns as before.
-        assert int(painted[3][0]) == 2 and painted[0].shape[1] == capacity
-        # The entry that stood after the split entry is next.
-        assert int(entry[C.DEPTH][0]) == 1
-    finally:
-        model.End()
-
-
-def test_a_spoken_leaf_keeps_a_gradient_to_its_value(tmp_path, monkeypatch):
-    model, looks, tree = acting(tmp_path, monkeypatch)
-    try:
-        gate = torch.tensor([True])
-        # Near the word, not on it: at the word its readback score is at
-        # its greatest and has no slope.
-        code = vocabulary(looks)[1][0]
-        value = (code + .05 * torch.rand_like(code)).requires_grad_(True)
-        entry = valued(value)
-        painted = looks._act(entry, gate, unpainted(entry))
-        assert painted[1].requires_grad
-        painted[1].sum().backward()
-        assert value.grad is not None and bool(value.grad.ne(0).any())
-    finally:
-        model.End()
-
-
-def kept(entry, tree, slot, gate):
-    """``entry`` with a leaf pushed that holds what ``tree``'s ``slot`` holds:
-    its value, its ``.where`` and the percepts a look kept in it."""
-    entry, at = C.deposit(entry, tree[C.BUFFER][:, slot], gate, where=tree[C.WHERE][:, slot])
-    return C.hold(entry, tree[C.PERCEPTS][:, slot], tree[C.PERCEPT_ACTIVITY][:, slot], gate, at)[0]
-
-
-def joined(entry, gate):
-    """The two newest entries of ``entry`` composed into one node."""
-    from types import SimpleNamespace
-    newest, older = C.at(entry), C.at(entry, 1)
-    batch = torch.arange(len(gate))
-    candidate = .5 * (entry[C.BUFFER][batch, newest] + entry[C.BUFFER][batch, older])
-    one = torch.ones(len(gate), dtype=torch.long)
-    choice = SimpleNamespace(applied=gate, kind=one, position=torch.zeros_like(one), candidate=candidate,
-                             order=None, head_role=None, stack_arity=2 * one, identity=None, chunk=None)
-    return C.apply_choice(entry, choice)
-
-
-def test_a_value_leaf_between_two_word_leaves_is_spoken_in_the_trees_order(tmp_path, monkeypatch):
-    """One entry whose leaves are, in the tree's order, a word that kept its
-    percepts, a leaf that holds a value alone, and another word that kept its
-    percepts: ``act`` speaks the three in that order, each as it speaks alone."""
-    model, looks, tree = acting(tmp_path, monkeypatch)
-    try:
-        gate = torch.tensor([True])
-        rows, codes = vocabulary(looks)
-        first, last = leaves(tree)[0], leaves(tree)[2]
-        width = tree[C.BUFFER].shape[-1]
-        # Pushed in the tree's order: first, the value, last; the two newest
-        # joined, then that node with the first.
-        entry = kept(C.empty(1, 8, width), tree, first, gate)
-        entry = C.deposit(entry, codes[1][None], gate)[0]
-        entry = joined(joined(kept(entry, tree, last, gate), gate), gate)
-        assert int(entry[C.DEPTH][0]) == 1
-        alone = []
-        for single in (kept(C.empty(1, 8, width), tree, first, gate), valued(codes[1]),
-                       kept(C.empty(1, 8, width), tree, last, gate)):
-            with torch.no_grad():
-                alone += filled(looks._act(single, gate, unpainted(single)))
-        assert len(alone) == 3 and alone[1] == said(looks, rows[1])
-        with torch.no_grad():
-            painted = looks._act(entry, gate, unpainted(entry))
-        assert filled(painted) == alone
-        assert int(painted[3][0]) == 3
-    finally:
-        model.End()
-
-
-def test_staged_act_speaks_value_leaves_without_lexical_candidates(tmp_path, monkeypatch):
-    """Staged vocabulary allows ``_act`` to speak value-only leaves without
-    calling ``Generative.lexical_candidates`` and under compile simulation."""
-    import Generative
-    model, looks, _tree = acting(tmp_path, monkeypatch)
-    try:
-        gate = torch.tensor([True])
-        rows, codes = vocabulary(looks)
-        assert looks._walk_state.lex_rows.numel() == len(rows)
-
-        def fail_lexical(*args, **kwargs):
-            raise AssertionError("Generative.lexical_candidates should not be called with staged vocab")
-
-        monkeypatch.setattr(Generative, 'lexical_candidates', fail_lexical)
-        value = codes[1] + 0.02 * torch.rand_like(codes[1])
-        entry = valued(value)
-        painted = looks._act(entry, gate, unpainted(entry))
-        assert filled(painted) == [said(looks, rows[1])]
-        assert int(painted[3][0]) == 1
-
-        monkeypatch.setattr(torch.compiler, 'is_compiling', lambda: True)
-        painted_compiled = looks._act(entry, gate, unpainted(entry))
-        assert filled(painted_compiled) == filled(painted)
+        rows = vocabulary(looks)
+        cog, _ = cognitive_with_row(looks, rows[0])
+        canvas = looks._act(cog, torch.tensor([False]), unpainted(tree))
+        assert filled(canvas) == []
+        assert int(canvas[3][0]) == 0
     finally:
         model.End()
 

@@ -11,9 +11,8 @@ word's. No concept is made over the two, and both keep order zero.
 ``interpret`` of the word is then the intensity; before, it is no object.
 
 The model is the naming model of item 1.6 (``test_item16_naming``). The
-stages are lettered, since M0 and M1 name the tiers of memory (M0 the
-ideas: ``STM0``, ``MTM0``, ``LTM0``; M1 the relations: ``STM1``, ``MTM1``,
-``LTM1``), and each prints what it measured:
+stages are lettered across the canonical ``Ideas`` and ``Relations``
+tiers of memory, and each prints what it measured:
 
 - A: the two concepts, of the two classes, each known alone, and neither
   reads the other;
@@ -48,34 +47,22 @@ def concepts(model):
 def tiers(model, word, intensity):
     """What each tier of memory holds of the two concepts.
 
-    M0, the ideas: the rows of ``LTM0``, how many name the word's concept in
-    a slot, how many the intensity's, how many both, and the ideas MTM has
-    staged. M1, the relations: ``word < intensity`` and ``intensity < word``
-    in ``LTM1`` (each relation's row, or ``None``), and the rows on trial in
-    MTM (``MTM1`` beside the Sigma, the pair rows beside the Pi) that hold
-    both. ``STM0`` and ``STM1`` are a sentence's, and are not kept between
-    readings.
+    Ideas (`LongTermMemory`): how many rows name the word's concept in a slot,
+    how many name the intensity's, and how many name both. Relations (`Relations`):
+    ``word < intensity`` and ``intensity < word`` in the concept allocator.
     """
     from Spaces import _concept_alloc_of
     owner = model._concept_owner()
     alloc = _concept_alloc_of(owner)
     ideas = model.symbolSpace.ltm_store
     slots = ideas.episodic_concepts[:len(ideas)].tolist()
-    staged = owner.mtm.__dict__.get('_staged_ideas')
 
-    def on_trial(pool):
-        if pool is None or not len(pool):
-            return 0
-        return sum(1 for pair in pool.refs[:len(pool)].tolist() if word in pair and intensity in pair)
     return dict(
-        M0=dict(LTM0=len(ideas), naming_word=sum(word in row for row in slots),
-                naming_intensity=sum(intensity in row for row in slots),
-                naming_both=sum(word in row and intensity in row for row in slots),
-                MTM0=0 if staged is None else len(staged)),
-        M1=dict(LTM1=dict(word_in_intensity=alloc.parts.find(word, intensity),
-                          intensity_in_word=alloc.parts.find(intensity, word)),
-                MTM1=on_trial(getattr(owner.mtm, '_candidate_relations', None)),
-                MTM_pairs=on_trial(getattr(owner.mtm, '_candidate_pairs', None))))
+        Ideas=dict(LTM=len(ideas), naming_word=sum(word in row for row in slots),
+                   naming_intensity=sum(intensity in row for row in slots),
+                   naming_both=sum(word in row and intensity in row for row in slots)),
+        Relations=dict(LTM=dict(word_in_intensity=alloc.parts.find(word, intensity),
+                                intensity_in_word=alloc.parts.find(intensity, word))))
 
 
 def mutual(model, word, intensity):
@@ -178,7 +165,7 @@ def test_a_a_word_and_an_intensity_of_two_classes(taught):
           f"{intensity}; alone: {alone}")
     assert word is not None and intensity is not None and word != intensity
     assert alone['orders'] == (0, 0)
-    assert alone['tiers']['M1']['LTM1'] == dict(word_in_intensity=None, intensity_in_word=None)
+    assert alone['tiers']['Relations']['LTM'] == dict(word_in_intensity=None, intensity_in_word=None)
     assert not alone['classes']
     assert alone['mutual'] == dict(each_reads_the_other=False, objects=(), interpreted=None)
 

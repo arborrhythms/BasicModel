@@ -1,6 +1,6 @@
 from definition_fixtures import class_over
 """Structural operator faces and boundary thought use the same native VP."""
-from Memory import STM0
+from Memory import Ideas
 from order_fixtures import force_order
 from dataclasses import replace
 from types import SimpleNamespace
@@ -100,7 +100,7 @@ def test_forming_candidates_does_not_mint_or_write_memory_after_setup():
 
 def test_unary_end_read_keeps_full_description_through_an_existing_occurrence():
     cs, registry, a, b, _ = _world()
-    store = STM0(cs.nDim, percept_width=0, capacity=1024, relation_capacity=8192)
+    store = Ideas(cs.nDim, percept_width=0, capacity=1024, relation_capacity=8192, address_domain='stm-v1', working=True)
     description = ConceptualMeaning.from_description(torch.arange(1., cs.nDim + 1.) / cs.nDim)
     description = replace(description, scope={'place': 'workshop'}, role_refs=(a, None, None))
     index = store.append_meaning(description, trust=.75)

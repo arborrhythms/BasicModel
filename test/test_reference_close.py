@@ -8,7 +8,7 @@ import torch
 from order_fixtures import force_order
 
 from ClauseRow import Clause, Composition, attach_clause_index
-from Memory import LTM0, STM0
+from Memory import LTM0, Ideas
 from Meaning import ConceptualMeaning
 from ReferenceClose import ReferenceClose
 from ReferenceContext import SituationFrame
@@ -25,7 +25,7 @@ def fixture(*, percept=False):
     width = WHERE_WIRES + WHEN_WIRES + 4 if percept else 12
     owner = _cs(nS=512, order=3, dim=width)
     store = (LTM0(width, capacity=512, percept_width=WHERE_WIRES + WHEN_WIRES) if percept
-             else STM0(width, capacity=512, relation_capacity=8192))
+             else Ideas(width, capacity=512, relation_capacity=8192, address_domain='stm-v1', working=True))
     import weakref
     object.__setattr__(owner, "_clause_store_ref", weakref.ref(store))
     resolver = owner.components.reference_close
@@ -474,7 +474,7 @@ def test_kept_journal_supplies_np_content_predicate_and_positional_provenance(mo
     assert f.store.row(f.store.index_of_row(occurrence))['order'] == f.cs._concept_source_order(kind) == description_order-1
     # This unclocked grammar fixture is working memory (§17.15). Copy its
     # admitted runtime state; legacy durable migration has separate coverage.
-    restored = STM0(16, capacity=64, relation_capacity=8192)
+    restored = Ideas(16, capacity=64, relation_capacity=8192, address_domain='stm-v1', working=True)
     restored.restore_runtime_state(f.store.state_dict())
     assert not hasattr(restored, 'refs') and 'refs' not in restored.state_dict()
     torch.testing.assert_close(restored.slots, f.store.slots, rtol=0, atol=0)

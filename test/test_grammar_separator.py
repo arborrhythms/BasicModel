@@ -250,8 +250,8 @@ def test_a_run_of_delimiters_is_held_in_order_and_the_rest_counted():
 
 
 def test_short_term_pairs_hold_the_run_between_their_children():
-    from Memory import STM1, OCCURRENCE
-    parts = STM1(8)
+    from Memory import Relations, OCCURRENCE
+    parts = Relations(8)
     head = None
     for name, between in ((1, None), (2, (7,)), (3, (7, 9))):
         head = parts.append_occurrence(head, (OCCURRENCE, name), between)

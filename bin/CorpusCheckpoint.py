@@ -60,6 +60,7 @@ def collect(model):
                         metadata={key: int(getattr(module, key)) for key in STM_META})
              for name, module in stm_owners(model).items()},
         mtm=model.mtm.state(),
+        word_lexicon=model._concept_owner().word_lexicon_state(),
         document_covers=detached(getattr(model, '_document_covers', {})),
         curriculum_batches=int(getattr(model, '_curriculum_batches', 0)))
 
@@ -153,6 +154,10 @@ def restore(model, state):
         for key, value in raw_stm[name]['metadata'].items():
             setattr(module, key, value)
     model.mtm.restore(mtm_saved, device=model._concept_owner().similarity_codebook.W.device)
+    model._concept_owner().restore_word_lexicon_state(
+        state.get('word_lexicon', mtm_saved),
+        device=model._concept_owner().similarity_codebook.W.device,
+    )
     if context is not None:
         expectation.ensure_batch(context['batch'])
         device = next(expectation.parameters()).device

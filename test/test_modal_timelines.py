@@ -32,8 +32,8 @@ def same(actual, expected):
 
 
 def address(number):
-    from Memory import STM0
-    ADDRESS_DOMAIN = STM0.address_domain
+    from Memory import Ideas
+    ADDRESS_DOMAIN = 'stm-v1'
     return 'ltm', ADDRESS_DOMAIN, number
 
 
@@ -390,7 +390,8 @@ def test_promotion_folds_only_actual_events_and_document_end_keeps_ideas(monkeyp
         _,frame,row,_=close(f,recording(f,tree,(frame,)),(frame,),position=position)
         # This direct resolver fixture supplies the model's per-sentence
         # promotion boundary after the close and its placement work.
-        f.cs.mtm.promote_candidates(f.cs)
+        from FamiliarTier import promote_candidates
+        promote_candidates(f.cs)
         ideas.append(f.store.occurrence_of(row))
     entry=f.cs.mtm.entries[token]
     assert entry.symbol is not None and len(entry.occurrences)==3

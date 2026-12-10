@@ -14,9 +14,9 @@ from Understanding import ConceptualField
 
 
 def test_working_relations_respect_episodic_handles_after_row_and_buffer_writes():
-    from Memory import STM0
+    from Memory import Ideas
 
-    store = STM0(12, 3, percept_width=12, episodic_concepts=2, relation_capacity=16)
+    store = Ideas(12, 3, percept_width=12, episodic_concepts=2, relation_capacity=16, address_domain='stm-v1', working=True)
     point = torch.zeros(12)
     store.append_idea(point)
     store.episodic_concepts[0, 0] = 1

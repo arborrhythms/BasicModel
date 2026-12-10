@@ -21,7 +21,7 @@ def test_known_concept_read_preserves_the_parameter_magnitude():
 
 def test_promoting_a_candidate_initializes_only_its_new_row():
     from test_attention_promotion import _fixture, _close
-    from FamiliarTier import observe_candidate, centroid
+    from FamiliarTier import observe_candidate, centroid, promote_candidates
     cs, rows = _fixture()
     support = {row: 1. for _, row in rows[:2]}
     for _ in range(3):
@@ -30,7 +30,7 @@ def test_promoting_a_candidate_initializes_only_its_new_row():
     W = cs.similarity_codebook.W
     before = W.detach().clone()
     expected = centroid(cs, support)
-    discovered = cs.mtm.promote_candidates(cs)
+    discovered = promote_candidates(cs)
     assert len(discovered) == 1
     row = cs._concept_row_of(discovered[0])
     keep = torch.arange(len(W)) != row

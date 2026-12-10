@@ -68,7 +68,8 @@ def test_token_promotes_at_three_sentences_with_the_occurrence_fold_and_keeps_it
         row = store.write_clause(prepared,
                                   written_rows=written)
         resolver.commit(plan, row, written, document='consolidation', position=position, training=False)
-        owner.mtm.promote_candidates(owner)
+        from FamiliarTier import promote_candidates
+        promote_candidates(owner)
         return store.location(written[('occurrence', id(plan['items'][0]['written_node']))]), plan
     first, _ = actual(mention(atoms[0], reference=kind))
     token = store.occurrence_of(first)

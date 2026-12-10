@@ -10,8 +10,8 @@ row in the region with its own trust, and the match binds the free
 variable. Derived truth applies a premise to a rule (an implication, an
 equality or a parthood), and the conclusion's pair is the minimum along the
 path in each lane. The two lanes are never netted, so a region reached both
-ways keeps both and prompts refinement. Rows live in LTM0, the occurrence
-store, and LTM1, its relation stratum.
+ways keeps both and prompts refinement. Rows live in Ideas, the occurrence
+store, and Relations, its relation stratum.
 
 Every completed field is offered one root thought episode at its close
 (`ThoughtClosing.close`). A field with a free variable is always thought about
@@ -51,7 +51,7 @@ copula can bind directly to that row's addressed column and fill it.
 | `isTrue(P)`: ended row's pair, trust and witnesses | `exist(P)`: conceptual presence and its pair |
 | `isPart(a,b)`: LTM and taxonomy parthood | `part(a,b)`: containment content and pair |
 | `isWhole(a,b)`: `isPart(b,a)` | `whole(a,b)`: `part(b,a)` |
-| `isEqual(a,b)`: LTM1 equality relations (membership in a singleton) and references | none: an identity is `part` each way, which `define(a,b)` writes as two relations |
+| `isEqual(a,b)`: Relations equality relations (membership in a singleton) and references | none: an identity is `part` each way, which `define(a,b)` writes as two relations |
 | `infer(premise, rule)`: the rule chunk's consequent from the premise chunk by identity, membership, equality or instantiation, with the path-minimum pair, or its antecedent opened as a subgoal | `implies(P,Q)`: containment of regions and pair |
 
 `bind` (a selected reference site, evidence `reference`), `inferBackward`
@@ -92,7 +92,7 @@ identity or membership; there is no further unification.
 
 Time adds no relation kind: a relation's readings come only from the types of
 its two referents (conditional, attribution, definition, subsumption, equality,
-part; `LTM1.readings`). Before and after are read from the events themselves,
+part; `Relations.readings`). Before and after are read from the events themselves,
 an identity's timeline or the rows' stamps, and cause is a conditional between
 two situations whose stamps run from antecedent to consequent:
 `relation_evidence` skips an implication whose antecedent was stamped after its
@@ -117,7 +117,7 @@ each lane, and the answer's pair is the minimum over the parts in each lane
 (`Intuition.pervade`): pervasion is complete only when every part carries the
 property, and a mixed object (furry outside, not inside) keeps both lanes
 rather than averaging them. The result carries evidence kind `pervasion`. The
-explicit route is the chain: `query` recalls rows from LTM1 and the taxonomy,
+explicit route is the chain: `query` recalls rows from Relations and the taxonomy,
 `infer` follows them, and the pair is the minimum along the path. At the close
 `Intuition.judge` joins an explicit proof and a pervasion proof of the same
 proposition by the per-lane maximum: agreement fills one lane, and disagreement
@@ -138,7 +138,7 @@ A question with no open operand is read on its region, its field of
 understanding over the rows of memory (`ExtendedRecall.matches`), in two
 ways kept apart. Existence is the brightest row in the region: its relevance
 times the size of its trust, on the lane of the trust's sign, never summed
-with another row. Pervasion is a trusted relation in LTM1 between the
+with another row. Pervasion is a trusted relation in Relations between the
 subject's kind and the property's class, the least along the path
 (`ExtendedRecall.pervasion`, through `Taxonomy.capture_taxonomy`), never
 gathered from the kind's known members. A deduction takes the claim's
@@ -160,7 +160,7 @@ Every result becomes a serial slot with its content, pair, witnesses and
 producing operation. Chains bind those slots: the `a < b`, `b < c` fixture
 performs two queries and concludes `a < c` with both source references.
 Modus ponens requires an antecedent witness as well as the implication.
-A kept conclusion is an LTM0 row named by its time, at the trust its premises
+A kept conclusion is an Ideas row named by its time, at the trust its premises
 give, the least on each lane; a conclusion with evidence on both lanes is
 written as two rows, the one held true first. A row has no kind and no origin,
 and no trust is changed after it is written. No second semantic store or
@@ -239,7 +239,7 @@ put to use, and thought is intuition that has been checked.
 firing it, and `infer` takes each firing as a candidate ("the existing logic can be introduced as implication"). The knowing $K$ is
 the question's order-zero content, the working values MTM prepends for the
 stream and, within a third of the remaining work, the order-zero concepts
-active in the last observed knowing field. The rules are the LTM1 rows that
+active in the last observed knowing field. The rules are the Relations rows that
 reference the concepts the expected field holds active, taken in descending
 order of expected activation (`ConceptSpread.rule_order`), with nonzero
 evidence and within the work meter
@@ -766,8 +766,8 @@ generate; these act at a completed boundary.
 | `isTrue`, `inferBackward` | kept |
 | `not`, `non` | "as before" |
 | `bind`, `exist`, `infer`, `intuit` | |
-| `part/whole/implies` | "*creates* an STM1" |
-| `define` | "creates two STM1" |
+| `part/whole/implies` | "*creates* an Relations" |
+| `define` | "creates two Relations" |
 
 `define` is how an identity is written: two relations, `part` each way.
 
@@ -783,7 +783,7 @@ is given as itself. An entry is read as present above a low threshold, a
 key measured under the penalty on the entries, since a literal that
 survives the penalty has a small weight. A read is serial, is charged to
 the work budget as the queries are, and moves nothing. `isPart`'s proofs
-keep `LTM1`'s part table as their evidence.
+keep `Relations`'s part table as their evidence.
 The strength of expectation is not a tool: "drop gain, we can set that as
 expectationGain on the model."
 

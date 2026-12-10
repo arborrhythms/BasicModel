@@ -163,11 +163,11 @@ def test_unpublished_timeline_cannot_survive_as_a_recent_identity(monkeypatch):
 def test_prepend_transients_do_not_prime_or_place_and_promoted_symbol_registers(monkeypatch):
     from test_placement_surface import lesson
     from ClauseRow import attach_clause_index
-    from Memory import STM0
+    from Memory import Ideas
     from Models import BasicModel
     import weakref
     cs,derived,rows,reading = lesson(monkeypatch)
-    store = STM0(cs.similarity_codebook.W.shape[-1],capacity=32,percept_width=derived.percept_width, relation_capacity=8192)
+    store = Ideas(cs.similarity_codebook.W.shape[-1],capacity=32,percept_width=derived.percept_width, relation_capacity=8192, address_domain='stm-v1', working=True)
     object.__setattr__(cs,'_clause_store_ref',weakref.ref(store))
     attach_clause_index(SimpleNamespace(),store,cs)
     entries = SymbolEntries(1,2,8,store.nDim)

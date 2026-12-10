@@ -1,5 +1,5 @@
 """Regressions for Claude's repair-candidate review; no selected initialization."""
-from Memory import STM0
+from Memory import Ideas
 import copy
 import json
 from dataclasses import replace
@@ -66,7 +66,7 @@ def test_non_marks_do_not_change_default_activity_without_an_estimate():
     ordinary = ConceptualMeaning(roles, torch.tensor([True, False, False]))
     withheld = replace(ordinary, bindings={'_withheld_symbols': ((1, tuple(keys[1].tolist())),)})
     for observation in (ordinary, withheld):
-        store = STM0(4, capacity=8, relation_capacity=8192)
+        store = Ideas(4, capacity=8, relation_capacity=8192, address_domain='stm-v1', working=True)
         row = store.append_meaning(observation)
         assert float(store.activity[row]) == pytest.approx(.5)
         torch.testing.assert_close(store.slots[row], roles[0])

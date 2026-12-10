@@ -212,7 +212,12 @@ class PartClosing:
                 event = ConceptualMeaning.from_description(point,
                     bindings={'_relations': (entry[1],)} if entry[0] == RELATION else {},
                     extension=getattr(value.identity.get('result_composition'), 'extension', ()))
-                self.working.append_meaning(event, evidence=pair)
+                event_order = getattr(value, 'order', -1)
+                self.working.append_meaning(
+                    event,
+                    evidence=pair,
+                    order=-1 if event_order is None else event_order,
+                )
             if record.get('mention'):
                 mention = entry
                 if entry[0] != OCCURRENCE:
@@ -483,8 +488,7 @@ class PartClosing:
                 and (entry is not None or not term.extension)):
             # A closed idea has no outstanding MTM teaching operands. The
             # selected STM row already contains the result of the numerical fold.
-            row = self.owner.mtm.consolidate_idea(destination, *stm_idea, pair,
-                                                  marks.get('_identity'), entry, surprise)
+            row = destination.consolidate_idea(*stm_idea, pair, marks.get('_identity'), entry, surprise)
         else:
             content=term.point
             if 'percept_value' in record or term.operation=='sign':

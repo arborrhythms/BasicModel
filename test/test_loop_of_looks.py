@@ -205,7 +205,7 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
 
 def test_explorations_keep_the_winning_fields_and_both_forecast_gradients():
     from types import SimpleNamespace
-    from CandidateGrowth import GrowthTrial
+    from LookForecast import ForecastTrial
     from Memory import ModelState
 
     streams, concepts = 2, 3
@@ -215,7 +215,7 @@ def test_explorations_keep_the_winning_fields_and_both_forecast_gradients():
     model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
     trials, losses = [], []
     for _ in range(3):
-        trial = object.__new__(GrowthTrial)
+        trial = object.__new__(ForecastTrial)
         trial.owner = owner
         trial.expected = torch.rand_like(owner._expected_knowing)
         loss = torch.rand(2, streams, requires_grad=True)
@@ -223,7 +223,7 @@ def test_explorations_keep_the_winning_fields_and_both_forecast_gradients():
         trials.append(trial)
         losses.append(loss)
     winners = torch.tensor([2, 0])
-    GrowthTrial.keep_forecasts(model, trials, winners)
+    ForecastTrial.keep_forecasts(model, trials, winners)
     expected = torch.stack((trials[2].expected[0], trials[0].expected[1]))
     torch.testing.assert_close(owner._expected_knowing, expected, rtol=0, atol=0)
     cost, seen = stm.look_costs

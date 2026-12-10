@@ -3,7 +3,7 @@
 The old root-only tests remain a labelled compatibility/benchmark baseline.
 These tests exercise the production structured predictor and boundary owner.
 """
-from Memory import STM0
+from Memory import Ideas
 import copy
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +23,7 @@ def layer(batch=1, consolidated=False):
     result.set_symbol_bank(torch.eye(result.concept_dim))
     result.set_symbol_bank(torch.eye(4))
     if consolidated:
-        own_store(result, STM0(4, capacity=32, relation_capacity=8192))
+        own_store(result, Ideas(4, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True))
     return result
 
 
@@ -41,7 +41,7 @@ def own_store(model, store):
 def admit(model, value, *, document="a", b=0, symbols=(), activations=()):
     """Supply a retained idea to the native recent-situation writer."""
     if model._ltm_store is None:
-        own_store(model, STM0(model.concept_dim, capacity=model.ltm_capacity))
+        own_store(model, Ideas(model.concept_dim, capacity=model.ltm_capacity, address_domain='stm-v1', working=True))
     model.begin_document(b, document)
     point = value.reshape(-1, model.concept_dim)[0]
     index = model._ltm_store.append_idea(point, trust=1.)

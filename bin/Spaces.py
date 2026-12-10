@@ -12680,12 +12680,17 @@ class ConceptualSpace(Space):
         if name == "mtm":
             ConceptualSpace.mtm.fset(self, value)
             return
+        if name == "word_pool":
+            ConceptualSpace.word_pool.fset(self, value)
+            return
+        if name == "word_ties":
+            ConceptualSpace.word_ties.fset(self, value)
+            return
+        if name == "word_sightings":
+            ConceptualSpace.word_sightings.fset(self, value)
+            return
         if name == "_mtm_placement_contexts":
-            mtm = self.mtm
-            if mtm is not None:
-                mtm.set_placement_contexts(value)
-            else:
-                self.__dict__["_mtm_placement_contexts_fallback"] = value
+            self._lexicon().placement_contexts = value
             return
         if name == "CSsub":
             sub_ps = self._modules.get("_subspaceForPS")
@@ -12777,20 +12782,63 @@ class ConceptualSpace(Space):
     def terminalConceptualSpace_ref(self, value):
         self.__dict__["_terminalConceptualSpace_ref_override"] = value
 
+    def _lexicon(self):
+        lex = self.__dict__.get("_word_lexicon")
+        if lex is None:
+            from WordConceptPool import WordLexicon
+            lex = WordLexicon()
+            self.__dict__["_word_lexicon"] = lex
+        return lex
+
+    @property
+    def word_pool(self):
+        return self._lexicon().word_pool
+
+    @word_pool.setter
+    def word_pool(self, value):
+        self._lexicon().word_pool = value
+
+    @property
+    def word_ties(self):
+        return self._lexicon().word_ties
+
+    @word_ties.setter
+    def word_ties(self, value):
+        self._lexicon().word_ties = value
+
+    @property
+    def word_sightings(self):
+        return self._lexicon().sightings
+
+    @word_sightings.setter
+    def word_sightings(self, value):
+        self._lexicon().set_sightings(value)
+
+    def sight_word(self, key, reading):
+        return self._lexicon().sight(key, reading)
+
+    def placement_contexts(self):
+        return self._lexicon().placement_contexts
+
+    def record_placement_context(self, batch, context, key):
+        self._lexicon().record_placement_context(batch, context, key)
+
+    def set_placement_contexts(self, value):
+        self._lexicon().placement_contexts = value
+
+    def word_lexicon_state(self):
+        return self._lexicon().state()
+
+    def restore_word_lexicon_state(self, state, *, device=None):
+        self._lexicon().restore(state, device=device)
+
     @property
     def _mtm_placement_contexts(self):
-        mtm = self.mtm
-        if mtm is not None:
-            return mtm.placement_contexts()
-        return self.__dict__.setdefault("_mtm_placement_contexts_fallback", {})
+        return self._lexicon().placement_contexts
 
     @_mtm_placement_contexts.setter
     def _mtm_placement_contexts(self, value):
-        mtm = self.mtm
-        if mtm is not None:
-            mtm.set_placement_contexts(value)
-        else:
-            self.__dict__["_mtm_placement_contexts_fallback"] = value
+        self._lexicon().placement_contexts = value
 
     @property
     def stm(self):
@@ -16993,7 +17041,6 @@ class ConceptualSpace(Space):
                 store = self._closed_clause_store()
                 reference = (('ltm', store.address_domain, concept_id[1])
                              if store is not None and concept_id[0] == OCCURRENCE else concept_id)
-                store = self.mtm.idea_store(reference, store)
                 index = None if store is None else store.location(reference)
                 return -1 if index is None else store.order_of_row(index, _seen)
             if concept_id[0] in ('sym', SYMBOL, RELATION):
@@ -17440,10 +17487,10 @@ class ConceptualSpace(Space):
         form adds to; a reading is one sentence of one stream."""
         if reading is None:
             raise ValueError('a nomination counts readings: name the reading')
-        count = self.mtm.sight(key, reading)
+        count = self.sight_word(key, reading)
         if count < self.concept_mint_count:
             return False
-        self.mtm.sightings.pop(key, None)
+        self.word_sightings.pop(key, None)
         return True
 
     def prebuild_operator_concepts(self, names):
@@ -19873,7 +19920,7 @@ class ConceptualSpace(Space):
         identity_codes = getattr(self.similarity_codebook, 'mereology', None)
         if primary is not None and identity_codes is not None:
             # Percept location is carried separately from concept content.
-            # A positional percept must not seed signed coordinates in STM1,
+            # A positional percept must not seed signed coordinates in Relations,
             # including when the eager peer path has no indexed decode.
             source_width = int(getattr(subspace, 'nWhat', primary.shape[-1]))
             primary = F.pad(primary[..., :source_width],
@@ -20101,6 +20148,7 @@ class ConceptualSpace(Space):
             "version": 3,
             "role": "conceptual_structure",
             "mtm": self.mtm.state(),
+            "word_lexicon": self.word_lexicon_state(),
             "placement": self.similarity_codebook.placement_extras(),
         }
         fold_support = getattr(self, "_concept_fold_support", None)
@@ -20123,6 +20171,8 @@ class ConceptualSpace(Space):
 
         self.similarity_codebook.load_placement_extras(extras.get('placement'))
         self.mtm.restore(extras.get('mtm'), device=self.similarity_codebook.W.device)
+        self.restore_word_lexicon_state(extras.get('word_lexicon', extras.get('mtm')),
+                                        device=self.similarity_codebook.W.device)
         if extras.get('recurring_readings'):
             raise ValueError('item 3.0 placement requires angular recurrence in the LTM0 checkpoint')
         # Legacy document provenance is not a membership reader. Covers
