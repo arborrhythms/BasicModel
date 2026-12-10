@@ -102,7 +102,8 @@ def test_basic_model_xml_parameter_hierarchy_and_retired_scorer(tmp_path):
         assert chooser_params > attention_params > max(ce_params, pe_params, se_params)
 
         # Legacy checkpoint containing retired answer_attention.scorer & old request_read shapes loads cleanly.
-        legacy = {k: v.clone() for k, v in model.state_dict().items()}
+        # Replace the legacy entries in the mapping without copying unrelated tensors.
+        legacy = model.state_dict()
         legacy['answer_attention.scorer.0.weight'] = torch.zeros(16, 4)
         legacy['answer_attention.scorer.0.bias'] = torch.zeros(16)
         legacy['request_read.stack_weight'] = torch.zeros(64, 128)

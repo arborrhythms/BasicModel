@@ -71,6 +71,29 @@ Scoped work split off `main` (`3fdd8670b1`, after Item 1.4 cleanup and `origin/i
 
 ## Open issues
 
+- **Post-Item-1.15 CPU sweep on `6356e45e9` with the local checkpoint-test fix (2026-12-10).**
+  All 8,592 selected cases have outcomes across five bounded receipts: 8,027 passed, 199 failed,
+  355 skipped, 8 expected failures and 3 unexpected passes. Of the 199 failures, 140 also failed
+  in the `ab7adc88c9` baseline and 59 were newly reported. Forty-six previous failures now pass.
+  The 59 include six newly reported failures each in `test_unified_thought_controller.py` and
+  `test_item17_symbols.py`, and four each in `test_thought_intuition.py` and `test_explore_prefix_skip.py`.
+  The local case-by-case comparison and receipt list are in `output/tests/post-item115-6356-summary.json`.
+  - **Initial memory stop.**
+  Of 8,592 collected cases, 626 finished (603 passed, 21 skipped, 2 failed) and 7,966 had no final outcome.
+  Worker 004 reached 8.16 GiB against its 8 GiB cap during
+  `test_cognitive_state_and_attention_network.py::test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network`.
+  The runner exited 137 and aborted the other worker. Both completed failures were already present on
+  `ab7adc88c9`: `test_chooser_architecture.py::test_default_grammar_head_preserves_legacy_weights_rng_and_outputs`
+  at widths 4 and 12. This partial run cannot establish a suite-wide change in failures.
+  Local receipt: `output/tests/20261210-104612-44be74/result.json`.
+  - The ownership and stage-2c hierarchy tests now reuse checkpoint tensor storage when editing legacy keys.
+    Both strict-load tests passed on this Mac within the original 8 GiB cap (worker peaks 6.80 and 6.77 GiB).
+    `BasicModel.xml` already uses automatic training batch size. These checks do not run a training batch.
+    Local receipt: `output/tests/20261210-110912-1af81a/result.json`.
+  - During the continuation, the admitted-object case in `test_relation_closing.py` reached
+    8.03 GiB in a shared worker and passed in a fresh worker at 3.91 GiB under the same cap.
+    The last continuation finished all 2,366 remaining cases. No case remained stopped on memory.
+
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
 `main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
 

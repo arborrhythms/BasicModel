@@ -241,8 +241,9 @@ def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network(
         assert len({id(p) for p in owners["attention"]} & {id(p) for p in owners["reconstruction"]}) == 0
 
         # Legacy checkpoints lacking attention_network.* OR carrying retired mtm_* keys load cleanly.
+        # This migration changes checkpoint keys only. Keep tensor storage shared.
         legacy = {
-            k: v.clone()
+            k: v
             for k, v in model.state_dict().items()
             if not k.startswith("attention_network.")
         }
