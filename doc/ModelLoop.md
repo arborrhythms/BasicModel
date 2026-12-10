@@ -2,174 +2,326 @@
 
 The Basic Model is a model of mind built as a cognitive graph: percepts rise into concepts, and symbols hold the concepts. It does not work by predictive processing. It is not trained to guess what comes next; what it says is read from what it perceives and what it remembers. That allows the development of psychological personas whose minds are free of hallucination and of relative truth.
 
-The model runs in a loop after an input is presented. It first takes in the whole input with open attention. Then, one operation at a time, it attends, remembers, composes, thinks and acts, until it closes the sentence. Once the sentence is closed it may think about it. For the full specification of the single-MLP attention inputs and outputs, see [Attention](Attention.md).
+This document defines the loop the model runs on an input, the attention network that drives the loop, and the operators the loop can choose.
 
-A concept has an intension, its *idea*, and an extension, its *field*; the field is the space of symbolic activations. Short-term memory (STM) holds up to eight chunks, each a small tree; the one most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)). Other terms are in the [Glossary](Glossary.md).
+## Terms
 
-## One Open Attention Round
+| Term | Definition |
+| --- | --- |
+| Concept | A node of the cognitive graph. It has an intension and an extension. |
+| Idea | The intension of a concept. |
+| Field | The extension of a concept: the space of symbolic activations. An activation has two lanes, written (for, against). |
+| Order | The level of a concept in the graph. Order rises by one every time step, so one order up is one tick later. |
+| STM | Short-term memory: up to eight chunks, each a small tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)). |
+| MTM, LTM | Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered. |
+| Round | One choice of one operator. |
+| Row | One sentence of the batch, from its first round to `done`. |
 
-The model takes one broad reading of the input before choosing a focus.
+Other terms are in the [Glossary](Glossary.md).
 
-- **Bottom-up cognition.** Percepts (what, where, when) light candidate concepts, and concepts light the symbols that hold them. Location is carried, so like content at two places stays apart.
-- **The delayed state.** In animal cognition the open look uses the current observation alone, and the delayed state has no part in it. Otherwise the delayed state takes part as well.
-- **What it leaves.** Cognition active, and through it the field. Nothing reaches STM, and no choice is spent.
+## The loop
 
-## Multiple Focussed Attention Rounds
+After an input is presented the model runs three phases in order.
 
-On each round the model chooses one operation from one menu, reading cognition, the field and STM. Each operator takes one round.
+| Phase | Rounds | What it does |
+| --- | --- | --- |
+| Open attention | one | Reads the whole input broadly. No operator is chosen. |
+| Focussed attention | many | Chooses one operator per round until the row closes. |
+| Thought | a fixed budget | Works on the closed sentence's question. |
 
-- **Legality is learned.** Any operation may be chosen. One whose precondition fails does nothing and is charged.
-- **Availability grows with age.** Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operations on perception and cognition later.
-- **Ending.** A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty.
-- **Cost.** Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, and for the load it puts on memory.
+### One Open Attention Round
 
-The operations are grouped by what they act on. Ideas and fields are the two sides of a concept, so their operators are operations on cognition.
+The model takes one broad reading of the input before it chooses a focus.
 
-- **Sensory cortex** — `attend`, `imagine`, `analyse`, `synthesize`
-- **Cognition**, the cognitive graph — `cognize`, `imagine`, `intuit`, `wholes`, `parts`, `lift`, `lower`
-  - **One level** — `conceptualize`, `visualize`, `symbolize`, `interpret`
-  - **Idea**, the intension — the mereological operators, nouns and verbs, `implies`, arithmetic
-  - **Field**, the extension — `apply`, `bind`, `negate`, `ignore`, `measure`, `sign`
-- **STM**, the adjunct that operates cognition — `enqueue`, `dequeue`, `remember`, `done`
-- **Motor cortex** — `act`
+| Aspect | Rule |
+| --- | --- |
+| Direction | Bottom-up. Percepts (what, where, when) light candidate concepts, and concepts light the symbols that hold them. |
+| Location | Carried, so like content at two places stays apart. |
+| Delayed state | Excluded in animal cognition, where the open look uses the current observation alone. Otherwise it takes part. |
+| Result | Cognition active, and through it the field. Nothing reaches STM, and no choice is spent. |
 
-### Expected STM traversal for comprehension
+### Multiple Focussed Attention Rounds
 
-Words arrive by `attend` and enter STM by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operation steps through the chunks. `dequeue` removes a finished node, `remember` keeps it, and `act` writes what is active to motor cortex.
+On each round the model chooses one operator from one menu, reading cognition, the field and STM.
 
-## Sensory cortex operators
+| Aspect | Rule |
+| --- | --- |
+| Legality | Learned. Any operator may be chosen; one whose precondition fails does nothing and is charged. |
+| Availability | Grows with age. Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operators on perception and cognition later. |
+| Ending | A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty. |
+| Cost | Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, and for the load it puts on memory. |
+
+#### Expected STM traversal for comprehension
+
+Words arrive by `attend` and enter STM by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` removes a finished node, `remember` keeps it, and `act` writes what is active to motor cortex.
+
+### System2 Operations
+
+Thought runs only on a closed sentence. One episode works on the sentence's question, that is its meaning with the open references left open, under a fixed budget. The same chooser picks each thought, and may conclude. A thought reads conceptual space and LTM; LTM is written only when the episode is kept. The thought operators are defined under [Thought operators](#thought-operators).
+
+## Attention
+
+One network, evaluated once per round, both chooses the round's operator and, when that operator is `attend`, says where to look. The full specification is in [Attention](Attention.md); the tables below summarize it.
+
+### Inputs
+
+The trunk reads the state of the round and produces one hidden state *h*.
+
+| Input | Content |
+| --- | --- |
+| Cognition, present | The open activation over the concept rows, on both lanes. |
+| Cognition, primed | The delayed priming trace over the same rows. |
+| Words left | Whether unread words remain in the sentence. |
+| Place | The last attended `.where` start and extent, and the `.when` band. |
+| STM | The held tree nodes (intension, evidence, order, activity, whether each holds an operator or a child) and the depth of the vine. |
+| Temporary pools | The activations of the temporary Σ pool that `bind` fills and the temporary Π pool that `dequeue` fills. |
+
+The operator head reads *h* and three further inputs.
+
+| Input | Content |
+| --- | --- |
+| Tree key | A summary of the active STM root, with any recent delimiter context. |
+| Loop context | Depth, room, the pending unit, and whether there is a root. |
+| Pending structure | The operators and arguments waiting in STM. |
+
+### Outputs
+
+| Output | Consumer | Content |
+| --- | --- | --- |
+| *h* | Both heads | The shared hidden state of the round. |
+| Operator scores | The chooser | One score per operator on the menu. The chooser masks them for legality and takes one. An operator is selected by attending to its place on the `.where` axis. |
+| Sensory request | The look | Used when `attend` is chosen: what to ask for, and the `.where` start, `.where` end and `.when` of the look. |
+
+## Operators
+
+### Kinds
+
+An operator is classified by what it acts on. Ideas and fields are the two sides of a concept, so their operators are operations on cognition.
+
+| Kind | Acts on | Operators |
+| --- | --- | --- |
+| Sensory | The sensory cortex | `attend`, `imagine`, `analyse`, `synthesize` |
+| Graph | The cognitive graph, over all orders | `cognize`, `imagine`, `intuit`, `wholes`, `parts`, `lift`, `lower` |
+| Level | Σ and Π at one level | `conceptualize`, `visualize`, `symbolize`, `interpret` |
+| Idea | The intension of a concept | Mereological operators, identities, `noun`, `verb`, `implies`, arithmetic |
+| Field | The extension of a concept | `apply`, `bind`, `negate`, `ignore`, `nothing`, `everything`, `measure`, `sign` |
+| STM | Short-term memory | `enqueue`, `dequeue` |
+
+Three operators compute nothing new and exist for their side effect.
+
+| Operator | Side effect |
+| --- | --- |
+| `act` | Writes to motor cortex, which writes to the output. |
+| `remember` | Writes to LTM. |
+| `done` | Closes the row. |
+
+### Sensory operators
 
 Two operators fill the sensory cortex, one from each side. Two more guide the percepts in work they already do with primitive guidance.
 
-- **`attend`** — Fill the sensory cortex from the input: one look at one place. It can instead highlight the root in STM that the model is working on. It pumps cognition one step and advances `.when`: this is the tick.
-- **`imagine`** — Fill the sensory cortex from the active conceptual state.
-- **`analyse`** — Tell the percepts when to divide wholes.
-- **`synthesize`** — Tell the percepts when to combine parts.
+| Operator | Definition |
+| --- | --- |
+| `attend` | Fill the sensory cortex from the input: one look at one place. Alternatively, highlight the root in STM that the model is working on. `attend` pumps cognition one step and advances `.when`; this is the tick. |
+| `imagine` | Fill the sensory cortex from the active conceptual state. |
+| `analyse` | Tell the percepts when to divide wholes. Not yet a loop operator in the code. |
+| `synthesize` | Tell the percepts when to combine parts. Not yet a loop operator in the code. |
 
-## Cognition operators
+### Cognition operators
 
-These drive the cognitive graph.
+#### Graph operators
 
-- **`cognize`** — The general bottom-up operation on the graph: activity rises through the orders, with the previous state as its delayed input. It does not involve thinking. It is the same pump that `attend` drives, and it can serve as the tick as well.
-- **`imagine`** — The general top-down operation on the graph: activity falls from the active concepts to the sensory cortex.
-- **`intuit`** — The same pump as `cognize`, at the basic level only. It may prove unnecessary if `cognize` is always called.
-- **`wholes`** — The whole function over multiple orders. `conceptualize` is the same function at one level.
-- **`parts`** — The part function over multiple orders. `visualize` is the same function at one level.
-- **`lift`** — Project a selected symbol one order higher.
-- **`lower`** — Project a selected symbol one order lower.
+These act on the graph over all its orders.
 
-### One level
+| Operator | Definition |
+| --- | --- |
+| `cognize` | The general bottom-up operation: activity rises through the orders, with the previous state as its delayed input. It does not involve thinking. It is the pump that `attend` drives, and can serve as the tick. |
+| `imagine` | The general top-down operation: activity falls from the active concepts through every order to the sensory cortex. |
+| `intuit` | The pump of `cognize` at the basic level only. It may prove unnecessary if `cognize` is always called. |
+| `wholes` | The whole function over all orders. |
+| `parts` | The part function over all orders. |
+| `lift` | Project a selected symbol one order higher. |
+| `lower` | Project a selected symbol one order lower. |
 
-Four words name the running of Σ and Π at a given level. They allow a finer-grained analysis than the graph does, and they do not place their results in the graph, although they use its layers. Conceptualization, visualization, symbolization and interpretation are defined in the appendix of [The Whole Part](background/theWholePart.epub) ("Relations").
+#### Level operators
 
-- **`conceptualize`** — The Σ layer at one level: the whole function.
-- **`visualize`** — The inverse Σ layer: the part function.
-- **`symbolize`** — The Π layer: select the word for an active object.
-- **`interpret`** — The inverse Π layer: select the object for an active word.
+Four operators run Σ and Π at a given level. They permit a finer analysis than the graph operators do. They use the graph's layers and do not place their results in the graph. Conceptualization, visualization, symbolization and interpretation are defined in the appendix of [The Whole Part](background/theWholePart.epub) ("Relations").
 
-### Idea operators
+| Operator | Layer | Definition |
+| --- | --- | --- |
+| `conceptualize` | Σ | The whole function at one level. |
+| `visualize` | Σ⁻¹ | The part function at one level. |
+| `symbolize` | Π | Select the word for an active object. |
+| `interpret` | Π⁻¹ | Select the object for an active word. |
 
-These act on ideas, the intensions of concepts. Each computes a new idea at the order of its operands. In generation an operator runs backwards, from a result to its operands.
+#### Idea operators
 
-#### Mereological operators
+These act on ideas. Each computes a new idea at the order of its operands. In generation an operator runs backwards, from a result to its operands.
 
-Each takes two ideas and computes a new idea at that order. The two operands should be held in STM: otherwise `apply` has to create them in the graph as nodes, which is expensive for temporaries. That optimization is to be learned, not hard-wired.
+**Mereological operators.** Each takes two ideas. They follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology").
 
-Sometimes an operation such as parthood is carried out in the graph instead, because its arguments already exist there as nodes. A binary operation cannot return a value within the graph. Its result can be computed, though, and represented as input: it is `imagine`d, so that the network processes it as input and not as activation over the set of nodes.
+| Operator | Result |
+| --- | --- |
+| `intersection` | The common part: (least for, greatest against). |
+| `union` | The common whole: (greatest for, least against). |
+| `part` | One operand as a part of the other. |
+| `whole` | The converse of `part`. |
+| `overlap` | Common parts. |
+| `underlap` | Common wholes. |
+| `complement` | One operand less the other. |
+| `connected` | Overlap, or a shared boundary. |
+| `boundary` | The least whole that holds both operands with nothing between them. |
 
-The operators follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology").
+The two operands should be held in STM. Otherwise `apply` has to create them in the graph as nodes, which is expensive for temporaries. That optimization is to be learned, not hard-wired.
 
-- **`intersection`** — The common part: (least for, greatest against).
-- **`union`** — The common whole: (greatest for, least against).
-- **`part`** — One operand as a part of the other.
-- **`whole`** — The converse of `part`.
-- **`overlap`** — Common parts.
-- **`underlap`** — Common wholes.
-- **`complement`** — One operand less the other.
-- **`connected`** — Overlap, or a shared boundary.
-- **`boundary`** — The least whole that holds both operands with nothing between them.
-- **`internalIdentity`** — The two have the same parts (Equation 3.11).
-- **`externalIdentity`** — The two have the same wholes (Equation 3.12).
-- **`isomorphicIdentity`** — Both at once. The book calls this mereological identity (Equation 3.13, section 2.3.3).
-- **`referentialIdentity`** — Two references are equal, or their referents are referentially identical (Equation 3.14, section 2.4.3).
+An operation such as parthood may instead be carried out in the graph, when its arguments already exist there as nodes. A binary operation cannot return a value within the graph. Its result is therefore computed and represented as input: it is `imagine`d, so that the network processes it as input and not as activation over the set of nodes.
 
-The four identities are graph operations: each compares what the graph holds below, above, or at the referents of its two operands.
+**Identities.** The four identities are graph operations. Each compares what the graph holds below, above, or at the referents of its two operands.
 
-#### Nouns and verbs
+| Operator | Holds when | The Whole Part |
+| --- | --- | --- |
+| `internalIdentity` | The two have the same parts. | Equation 3.11 |
+| `externalIdentity` | The two have the same wholes. | Equation 3.12 |
+| `isomorphicIdentity` | Both hold. The book calls this mereological identity. | Equation 3.13, section 2.3.3 |
+| `referentialIdentity` | Two references are equal, or their referents are referentially identical. | Equation 3.14, section 2.4.3 |
 
-Every operator is itself a noun or a verb. Both are learned implicitly.
+**Nouns and verbs.** Every operator is itself a noun or a verb. Both are learned implicitly. Because order and time are one axis, the two are distinguished by the orders of their sources.
 
-The order of the graph rises by one every time step, so order and time are one axis: one order up is one tick later. A noun and a verb are told apart by the orders of their sources.
+| Kind | Reads | Consequence |
+| --- | --- | --- |
+| Noun | One order. | All its sources come from one tick. |
+| Verb | Two adjacent orders: the noun as it was, at order *k* on the last tick, and the noun as it is, at order *k*+1 on this one. | It sits one order above the earlier noun and level with the later one, and so carries the one into the other. While it is active the noun is processed differently than it otherwise would be. |
 
-- A **noun** reads one order. All its sources come from one tick.
-- A **verb** reads two adjacent orders: the noun as it was, at order *k* on the last tick, and the noun as it is, at order *k*+1 on this one. Reading two orders is reading two times. The verb therefore sits one order above the earlier noun and level with the later one, which is how it carries the one into the other. While it is active, the noun is processed differently than it otherwise would be.
+The code measures the same distinction by time. `concept_temporal_arity` marks a concept as a noun when all its edges lie in the present tick, and as a verb when it reads the delayed state, directly or through a concept that does. The delay is the only edge that brings the previous tick's order into the current one. The two tests would differ only for a concept that read two orders within one tick, without the delay.
 
-The code measures the same thing. `concept_temporal_arity` marks a concept as a noun when all its edges lie in the present tick, and as a verb when it reads the delayed state, directly or through a concept that does. The delay is the only edge that brings the previous tick's order into the current one. The two tests would differ only for a concept that read two orders within one tick, without the delay.
-
-An example, as the intended reading. In *the cat jumped*, *cat* is a noun: it is formed at one order, from what one tick shows. *jumped* is a verb one order up: it holds the cat of the last tick beside the cat of this one, and stands for the change between them. With *jumped* active, the same *cat* is carried from its earlier state to its later one, where alone it would simply be recognized.
+Example, as the intended reading. In *the cat jumped*, *cat* is a noun: it is formed at one order, from what one tick shows. *jumped* is a verb one order up: it holds the cat of the last tick beside the cat of this one, and stands for the change between them. With *jumped* active, the same *cat* is carried from its earlier state to its later one; alone it would simply be recognized.
 
 Surface transformations are verbs of the same kind. Markers, delimiters, tense and aspect each sit one order above the nodes they change. Past tense sits on top of a verb and adds a *d* to its end; at a lower level of the tree the same verb turns *see* into *saw*.
 
-Two operators isolate the active symbol in each case.
+| Operator | Definition |
+| --- | --- |
+| `noun` | Keep the one strongest active noun and darken the rest of the field. |
+| `verb` | Keep the one strongest active verb and darken the rest of the field. |
 
-- **`noun`** — Keep the one strongest active noun and darken the rest of the field.
-- **`verb`** — Keep the one strongest active verb and darken the rest of the field.
+L1 regularization should leave only one symbol active per noun or verb, so that the strongest is the only one. It remains open how a verb's effect on its noun is measured.
 
-L1 regularization should leave only one symbol active per noun or verb, so that the strongest is the only one. Still open: how a verb's effect on its noun is measured.
+**Relation and arithmetic.**
 
-#### Relation and arithmetic
+| Operator | Definition |
+| --- | --- |
+| `implies` | An antecedent and a consequent, kept in that order. The consequent does not fire. |
+| `add` | Sum, on each lane alone. |
+| `subtract` | Difference, on each lane alone. |
+| `multiply` | Product, on each lane alone. |
+| `divide` | Quotient, on each lane alone. |
 
-- **`implies`** — An antecedent and a consequent, kept in that order. The consequent does not fire.
-- **`add`** — Arithmetic sum, on each lane alone.
-- **`subtract`** — Difference, likewise.
-- **`multiply`** — Product, likewise.
-- **`divide`** — Quotient, likewise.
+#### Field operators
 
-### Field operators
+These act on the field. `apply` and `bind` are the unary and the binary operation within the tree that have an effect on the graph. MTM handles both, to manage any temporary nodes they create.
 
-These act on the field, the space of symbolic activations. An activation has two lanes, written (for, against). `apply` and `bind` are the unary and the binary operation within the tree that have an effect on the graph; MTM handles both, to manage any temporary nodes they create.
+| Operator | Arity | Definition |
+| --- | --- | --- |
+| `apply` | 1 | Present an idea to the field: its symbols become active. It replaces `think`. |
+| `bind` | 2 | Join two elements whose identities are one. It can create a temporary symbol, at an order high enough to comprise both, that stands for the two as one thing. |
+| `negate` | 1 | Exchange the two lanes. Spelt `not` in the code. |
+| `ignore` | 1 | Clear both lanes and keep the form. Spelt `non` in the code. |
+| `nothing` | 0 | Darken the field: clear symbolic activation across it. |
+| `everything` | 0 | Illuminate the field: set full activation across it. |
+| `measure` | 1 | Cancel the evidence the lanes share; the remainder stays on the stronger lane. |
+| `sign` | 1 | Follow a word to what it entails. A synonym for `entails`. |
 
-- **`apply`** — Unary. Present an idea to the field: its symbols become active. It replaces `think`.
-- **`bind`** — Binary. Join two elements whose identities are one. It can create a temporary symbol, at an order high enough to comprise both, that stands for the two as one thing.
-- **`negate`** (`not`) — Exchange the two lanes.
-- **`ignore`** (`non`) — Clear both lanes and keep the form.
-- **`nothing`** — Darken the field: clear symbolic activation across it.
-- **`everything`** — Illuminate the field: set full activation across it.
-- **`measure`** — Cancel the evidence the lanes share; the remainder stays on the stronger lane.
-- **`sign`** — Follow a word to what it entails. A synonym for `entails`.
-
-## STM operators
+### STM operators
 
 STM is an adjunct to cognition, and operates it.
 
-- **`enqueue`** — Add the specified node, or the active one, to STM.
-- **`dequeue`** — Remove it from STM.
-- **`remember`** — Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field.
-- **`done`** — Close the row.
+| Operator | Definition |
+| --- | --- |
+| `enqueue` | Add the specified node, or the active one, to STM. |
+| `dequeue` | Remove it from STM. |
 
-## Motor cortex operators
+### Side-effect operators
 
-- **`act`** — Write the activation on the graph to motor cortex. Motor cortex writes to the output at the end of the round.
+| Operator | Definition |
+| --- | --- |
+| `act` | Write the activation on the graph to motor cortex. Motor cortex writes to the output at the end of the round. |
+| `remember` | Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field. |
+| `done` | Close the row. |
 
-## Value operations
+### Value operations
 
 Some operations must return a value, such as a truth value, and a graph has no logical return. The result is therefore visualized: it is cast into perceptible space, where it can be read like anything else that is perceived.
 
-- **`ask`** — Return the truth value at the region of conceptual space that a sentence specifies.
-- **`part`** — `part(a, b)` cannot hand back a number between −1 and 1. Its answer is a visualization in which the part of *a* that is present in *b* takes the value 1 and the part of *a* that is not present in *b* takes the value 0. Tentatively this is the visualization of `intersection(a, b) + (a − b)`. The book states the same thing as a proportion: *a* is a part of *b* to the degree that the visualization of *a* and *b* is the whole of the visualization of *a* (Equation 2.1, and section A.2 for the continuous form).
+| Operation | Returned as |
+| --- | --- |
+| `ask` | The truth value at the region of conceptual space that a sentence specifies. |
+| `part` | A visualization in which the part of *a* that is present in *b* takes the value 1, and the part of *a* that is not present in *b* takes the value 0. |
 
-## System2 Operations
+`part(a, b)` cannot hand back a number between −1 and 1. Tentatively its answer is the visualization of `intersection(a, b) + (a − b)`. The book states the same thing as a proportion: *a* is a part of *b* to the degree that the visualization of *a* and *b* is the whole of the visualization of *a* (Equation 2.1, and section A.2 for the continuous form).
 
-Thought runs only on a closed sentence. One episode works on the sentence's question, its meaning with the open references left open, under a fixed budget. The same chooser picks each thought, and may conclude. A thought reads conceptual space and long-term memory (LTM); LTM is written only when the episode is kept.
+### Thought operators
 
-- **`query`** — Recall the best match in LTM for what is held. Concludes nothing.
-- **`exist`** — The evidence a description itself carries.
-- **`is-a`** — When kept, teaches an identification.
-- **`has-a`** — When kept, teaches a membership.
-- **`define`** — How nearly two operands are equal. When kept, a membership each way.
-- **`infer`** — Apply a held rule to a premise that matches its antecedent. The conclusion is no stronger than the premise, the match, or the rule.
-- **`inferBackward`** — Match a rule's consequent and return its antecedent as a new question.
-- **`act`** — Offer a meaning as the answer.
+These run in the thought phase, on a closed sentence.
+
+| Operator | Definition |
+| --- | --- |
+| `query` | Recall the best match in LTM for what is held. Concludes nothing. |
+| `exist` | The evidence a description itself carries. |
+| `is-a` | When kept, teaches an identification. |
+| `has-a` | When kept, teaches a membership. |
+| `define` | How nearly two operands are equal. When kept, a membership each way. |
+| `infer` | Apply a held rule to a premise that matches its antecedent. The conclusion is no stronger than the premise, the match, or the rule. |
+| `inferBackward` | Match a rule's consequent and return its antecedent as a new question. |
+| `act` | Offer a meaning as the answer. |
+
+## Operator arguments in the code
+
+An operator exists in the code in one of three forms, and each form takes its arguments differently. `I1` and `I2` are inputs and `O1` is the output, as [the grammar](../data/complete.grammar) writes them.
+
+### Loop operators
+
+A loop operator takes no operands. It acts on the rows of the batch that chose it, and reads its arguments from the state of the round. The names are those of `LanguageSpace` in [Language.py](../bin/Language.py); the stores are those each operator declares it writes.
+
+| Operator | Reads | Requires | Writes |
+| --- | --- | --- | --- |
+| `attend` | The sensory request | Nothing | STM, activation |
+| `enqueue` | The unit in the buffer | A unit in the buffer, and room in STM or an entry to evict | STM, activation |
+| `dequeue` | The root | A root | STM |
+| `apply` | The root | A root | STM, activation |
+| `act` | The root | A root | STM, activation |
+| `remember` | The root | A root, and a free `.state` | STM |
+| `conceptualize` | The buffer | Percepts in the buffer | Activation |
+| `visualize` | The field, or the root | Nothing | STM, activation |
+| `imagine` | The field | Nothing | STM, activation |
+| `parts`, `wholes`, `cognize` | The field | Nothing | Activation |
+| `noun`, `verb` | The field | Nothing | Activation |
+| `nothing`, `everything` | Nothing | Nothing | Activation |
+| `done` | Nothing | Nothing | Nothing |
+
+### Tree rules
+
+A tree rule takes its operands from nodes of the STM tree and leaves its result as a node. In generation the same rule runs from the result to the operands.
+
+| Signature | Operators |
+| --- | --- |
+| `O1 = f(I1)` | `symbolize`, `interpret`, `sign`, `ask`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure` |
+| `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `intersection`, `union`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
+| `O1, O2 = f(I1, I2)` | `swap` |
+| `U = f(U, U)` | `boundary`, `synthesize`, on percepts |
+
+`whole` is `part` with its operands exchanged. `bind`, `symbolize` and `pending` take `I1` as their head, and `surface` takes `I2`.
+
+### Thoughts
+
+A thought takes one or two operands, each of a stated kind.
+
+| Operand kinds | Thoughts |
+| --- | --- |
+| A meaning | `act`, `bind`, `not`, `non`, `measure`, `intuit` |
+| A description | `ask`, `query` |
+| A concept | `exist` |
+| Two concepts | `part`, `is-a`, `has-a`, `define`, `implies`, `boundary`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
+| Two references | `infer` |
+
+`whole` is `part`, and `inferBackward` is `infer`, each with its two operands exchanged.
 
 ## Online verb learning and sleep
 
@@ -179,4 +331,11 @@ Nouns and verbs are both learned implicitly. That learning may be speeded up in 
 
 *Sleep* is the offline phase and includes memory consolidation. It is scheduled apart from sentence boundaries. In sleep, verbs train on recorded transitions that name the verb and both states. An inferred state is not an observed target, and replay adds no trust.
 
-For every spelling with its test, and for where the code departs from this page, see the [Operator Catalogue](OperatorCatalogue.md).
+## Further reading
+
+| Document | Content |
+| --- | --- |
+| [Attention](Attention.md) | The attention network in full: shapes, weights and optimizer ownership. |
+| [Operator Catalogue](OperatorCatalogue.md) | Every spelling with its test, and where the code departs from this page. |
+| [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) | STM as decaying activation, the temporary pools, and `.state`. |
+| [Glossary](Glossary.md) | Terms. |
