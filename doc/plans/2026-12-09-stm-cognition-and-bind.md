@@ -49,6 +49,72 @@ The stories one point of view supplies are all given the same coordinate on `.st
 
 `.state` is the fifth dimension of a concept, the one dimension beyond space and time. It is the space of multiple interpretations: different accounts of one event, alternative parses, puns, and the thousand words for one picture. The presumption is that reality is described by how this space varies across accounts and narratives, much as a wave equation describes its system in higher dimensions.
 
+## `.state` as the trace of attention (proposed, not implemented)
+
+This section records a design agreed on 2026-12-10. The code does not yet behave this way; the differences are listed at its end. It refines the two sections above: `.state` is no longer one ordinate assigned to a reading, and the narrative ordinate of "Trust, narrative and `.state`" is deferred to a later spec.
+
+### Principle
+
+`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept interacts with the observer, that is at `attend`. Every basic concept has room for it, and it is written as an affix only at the time of attention. Open attention leaves it unset: what is not attended is not collapsed.
+
+### Presence, use and admission
+
+| Quantity | Form | Where it lives |
+| --- | --- | --- |
+| Presence | An unsigned scalar | The percept, on the way up and on the way back |
+| Use | Two lanes: as positive evidence, as negative evidence | Computed from the weights above the percept |
+| Admission | The sum of the two lanes | Selection into the sensory cortex |
+| Evidence for and against | Two lanes | Concepts only |
+
+- A percept is present to some degree and is never negative. The sign belongs to the edge: one presence counts for a concept that reads it by a positive weight and against a concept that reads it by a negative one.
+- A percept's *use* is how much the concepts active now use it as positive evidence, and how much as negative. The two are kept in separate lanes. They are not netted, neither within a concept nor across concepts.
+- `.state` is the use of a percept at the time it was attended: a pair in 0..1.
+
+| `.state` | Meaning |
+| --- | --- |
+| (0, 0) | Unattended: open attention. |
+| (1, 0) | Sought: its presence counts for what is active. |
+| (0, 1) | Avoided: its presence counts against what is active. |
+| (1, 1) | Conflict: it counts both ways. |
+
+- A percept is admitted to the sensory cortex by the sum of its two lanes. Strong evidence in either direction makes it important, and conflict makes it most important.
+- The direction travels with the percept as `.state`. It never decides whether the percept is seen.
+- On `attend`, the request has both lanes: what is looked for and what is looked away from. Both are learned, and occurrences are ranked by their sum.
+- On the way back (`visualize`, `imagine`), a concept's positive and negative contributions go down the Σ in separate lanes and reach each percept as its use.
+
+### Selection only
+
+Attention selects; it does not weigh. The observer decides where a question is put to the field and where it is not. The evidence alone decides the answer. Two observers with the same evidence therefore collapse it the same way, and no degree of seeking can tilt a result.
+
+Collapse is `measure` applied to the lanes: what the two share is cancelled, and the remainder is certainty. Open attention admits every interpretation, conflicting ones included; focus builds certainty by eliminating conflicting evidence.
+
+Comparing use with presence gives four cases.
+
+| Use | Present | Absent |
+| --- | --- | --- |
+| Sought | Confirmation | Miss |
+| Avoided | Violation | Confirmed absence |
+
+### Memory
+
+`.state` is not stored in LTM. A memory holds what was seen without the stance that fixed it, and is attended afresh at each recall. No de-duplication by `.state` is needed. Of the sentences an episode produces, `remember` keeps the one that best reconstructs the field of the open-attention pass.
+
+### Where the code differs now
+
+- The way back nets the lanes: each concept is reduced to for minus against (`Salience.rows_asked`), each percept receives one signed number, and only percepts above zero are admitted (`SentenceAttends.strongest`). Evidence against suppresses a percept, and conflict cancels to nothing.
+- The request's against lane is fixed at zero (`RequestRead.request`): a look can seek and cannot turn away.
+- Percepts carry state wires only when `architecture.parallelState` is on. It is off by default, and when on the wires are filled at production with equally spaced or supplied ordinates, not at `attend`.
+- Each complete explore path is stamped with an ordinate when the sentence closes, and the modal-readings path writes a state code to LTM.
+
+### Deferred
+
+- A narrative ordinate that keeps apart two accounts that differ without being opposed. Two lanes do not provide one.
+- `.state` for a truth set a user supplies at startup, where the supplied trust would be the starting certainty.
+
+### Reading
+
+Determinacy arises only where an expectation meets evidence. Evidence alone does not collapse: the open pass holds all of it and stays undetermined. Expectation alone is collapse onto nothing, which is hallucination. This is collapse in the epistemic sense, a field of admitted possibilities narrowed by an observer, and is no claim about physics.
+
 ## STM as decaying activation
 
 STM holds chunks. Each chunk is a small tree and stays where it was placed; nothing is shifted or copied.

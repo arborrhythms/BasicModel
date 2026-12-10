@@ -14,6 +14,7 @@ This document defines the loop the model runs on an input, the attention network
 - **MTM, LTM** — Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered.
 - **Round** — One choice of one operator.
 - **Row** — One sentence of the batch, from its first round to `done`.
+- **`.state`** — The trace attention leaves on a percept: how it was sought and how it was avoided ([State](#state)).
 
 Other terms are in the [Glossary](Glossary.md).
 
@@ -33,6 +34,7 @@ The model takes one broad reading of the input before it chooses a focus.
 - **Location** — Carried, so like content at two places stays apart.
 - **Delayed state** — Excluded in animal cognition, where the open look uses the current observation alone. Otherwise it takes part.
 - **Result** — Cognition active, and through it the field. Nothing reaches STM, and no choice is spent.
+- **State** — Unset. What is not attended is not collapsed.
 
 ### Multiple Focussed Attention Rounds
 
@@ -74,6 +76,25 @@ One network, evaluated once per round, both chooses the round's operator and, wh
 - ***h***, to both heads — The shared hidden state of the round.
 - **Operator scores**, to the chooser — One score per operator on the menu. The chooser masks them for legality and takes one. An operator is selected by attending to its place on the `.where` axis.
 - **Sensory request**, to the look — Used when `attend` is chosen: what to ask for, and the `.where` start, `.where` end and `.when` of the look.
+
+## State
+
+`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `attend`. This section states the design; the code does not yet behave this way, and the [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists where it differs.
+
+- **Presence** — An unsigned scalar on the percept, on the way up and on the way back. A percept is never negative.
+- **Sign** — Belongs to the edge. One presence counts for a concept that reads it by a positive weight and against a concept that reads it by a negative one.
+- **Use** — How much the concepts active now use a percept as positive evidence, and how much as negative. Two lanes, kept apart and never netted.
+- **`.state`** — The use of a percept at the time it was attended: a pair in 0..1.
+  - (0, 0) — unattended: open attention.
+  - (1, 0) — sought: its presence counts for what is active.
+  - (0, 1) — avoided: its presence counts against what is active.
+  - (1, 1) — conflict: it counts both ways.
+- **Admission** — A percept enters the sensory cortex by the sum of its two lanes. Strong evidence in either direction makes it important, and conflict most of all. The direction travels with the percept as `.state` and never decides whether it is seen.
+- **Selection only** — Attention decides where a question is put to the field; the evidence alone decides the answer. Two observers with the same evidence collapse it the same way.
+- **Collapse** — `measure` applied to the lanes. What the two share is cancelled, and the remainder is certainty. Open attention admits every interpretation; focus builds certainty by eliminating conflicting evidence.
+- **Memory** — `.state` is not stored in LTM. A memory holds what was seen without the stance that fixed it.
+
+Determinacy arises only where an expectation meets evidence. Evidence alone does not collapse, and expectation alone is hallucination.
 
 ## Operators
 
