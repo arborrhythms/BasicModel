@@ -36,6 +36,14 @@ Time-ordered retrieval over an equivalence class’s members (taking the latest 
 
 Occurrences from the same look keep distinct occurrence references. Binding lets attention form a temporary equivalence class over occurrences while preserving observed particulars. Generalization can disregard a different distinction: two objects with separate histories can satisfy the same intension for a particular action.
 
+## Trust, narrative and `.state`
+
+A user can load a set of truths into LTM with a degree of trust. LTM trains the network on them up to that degree and no further.
+
+The stories one point of view supplies are all given the same coordinate on `.state`, apart from every other source. The concepts that belong to that source therefore cohere, and its narrative comes to be recognized as one thing: a worldline in `.state`.
+
+`.state` is the fifth dimension of a concept, the one dimension beyond space and time. It is the space of multiple interpretations: different accounts of one event, alternative parses, puns, and the thousand words for one picture. The presumption is that reality is described by how this space varies across accounts and narratives, much as a wave equation describes its system in higher dimensions.
+
 ## STM as decaying activation
 
 STM holds chunks. Each chunk is a small tree and stays where it was placed; nothing is shifted or copied.
