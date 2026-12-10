@@ -2725,12 +2725,7 @@ class BaseModel(Mereology, nn.Module):
         walk = getattr(language, 'generate_parameters', None)
         generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
         att_net = getattr(self, 'attention_network', None)
-        mtm_enc = parameters([
-            getattr(att_net, 'mtm_slot', None),
-            getattr(att_net, 'mtm_proj', None),
-            getattr(att_net, 'mtm_obj_proj', None),
-        ])
-        attention = parameters([getattr(self, 'request_read', None)]) | mtm_enc
+        attention = parameters([getattr(self, 'request_read', None)])
         att_net_dispatch = parameters([att_net]) - attention
         compose = (parameters([getattr(operation, 'chooser', None)]) - generate) | att_net_dispatch
         compose_policy = set(compose)
@@ -7331,8 +7326,7 @@ class BasicModel(BaseModel):
                         if torch.is_tensor(value) and value.grad_fn is not None:
                             setattr(trace, attr, value.detach())
         for name in ('_sentence_symbol_field', '_reading_symbol_result', '_sentence_target',
-                     '_last_sentence_field', '_wordline_states', '_last_mtm_flushed_rows',
-                     '_selected_mtm_slots'):
+                     '_last_sentence_field', '_wordline_states', '_pending_direct_remembers'):
             if name in self.__dict__:
                 self.__dict__[name] = None
         rr = self.__dict__.get('request_read') or getattr(self, 'request_read', None)
@@ -17151,7 +17145,7 @@ class BasicModel(BaseModel):
                 "_reading_lesson_reports", "_path_comparisons", "_last_open_attention",
                 "_sentence_field_report", "_last_field_cost", "_last_sentence_understanding",
                 "_last_sentence_field", "_wordline_states", "_reference_close_audit",
-                "_last_mtm_flushed_rows", "_selected_mtm_slots",
+                "_pending_direct_remembers",
                 "_last_output_walk_trace", "_last_output_comparison", "_last_thought_comparison",
                 "_last_answer_target",
                 "_what_pending", "_what_policy_records", "_what_root_symbols",
@@ -17190,8 +17184,7 @@ class BasicModel(BaseModel):
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
                 "_sentence_departure", "_sentence_trial_costs", "_sentence_winners",
                 "_reading_lesson_reports", "_path_comparisons", "_reference_close_audit",
-                "_last_sentence_field", "_wordline_states", "_last_mtm_flushed_rows",
-                "_selected_mtm_slots",
+                "_last_sentence_field", "_wordline_states", "_pending_direct_remembers",
             ):
                 self.__dict__.pop(_scratch_key, None)
             if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
@@ -22337,16 +22330,31 @@ class BasicModel(BaseModel):
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
         owner_mtm = getattr(self._concept_owner(), 'mtm', None)
-        selected_slots = self.__dict__.pop('_selected_mtm_slots', None)
-        if store is not None and owner_mtm is not None and owner_mtm.remembered_buffer() is not None:
-            self._last_mtm_flushed_rows = owner_mtm.flush_remembered_to_ltm(
-                store,
-                active=active,
-                source_event_id=('sentence', int(sid)),
-                final_stm=state[0],
-                selected_slot=selected_slots,
-                clear=True,
-            )
+        pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
+        if store is not None and pending_rem is not None:
+            rem_vecs, rem_truth, rem_orders, rem_valid = pending_rem
+            from ValueOps import remember_to_ltm, state_code_table
+            B_rem, S_rem = rem_valid.shape
+            table = state_code_table(S_rem, device=rem_vecs.device, dtype=rem_vecs.dtype)
+            for b in range(B_rem):
+                if active is not None and not bool(active[b]):
+                    continue
+                for s_i in range(S_rem):
+                    if not bool(rem_valid[b, s_i]):
+                        continue
+                    res = remember_to_ltm(
+                        store,
+                        rem_vecs[b, s_i],
+                        rem_vecs[b, s_i],
+                        state_code=table[s_i],
+                        evidence=rem_truth[b, s_i],
+                        order=int(rem_orders[b, s_i].item()),
+                        dedup_state=True,
+                        source_event_id=(('sentence', int(sid)), b),
+                    )
+                    if owner_mtm is not None:
+                        for row_written in res['rows']:
+                            owner_mtm.cache_retrieved(('ltm', store.address_domain, row_written), stream=b)
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
             self.conceptualSpace.stm.model_state.publish_heads(self._sentence_ticks[int(sid)], roots)
@@ -23514,136 +23522,60 @@ class BasicModel(BaseModel):
                     if supervised_sentence and single and _active_explore:
                         from WalkTrials import ThoughtTrialState
                         entry_state = ThoughtTrialState(self)
-                    first_mtm = (
-                        None
-                        if torch.compiler.is_compiling() or not look_trials or look_trials[0] is None
-                        else getattr(look_trials[0], '_remembered_mtm', None)
+                    self._mtm_exploratory_active = False
+                    self._last_exploratory_mode = (
+                        'single_pass' if self.single_pass_explore else 'multi_pass'
                     )
-                    mtm_exploratory = first_mtm is not None and bool(first_mtm.slot_valid.any())
-                    self._mtm_exploratory_active = mtm_exploratory
-                    self._last_exploratory_mode = ('mtm_single_pass' if mtm_exploratory else
-                                                   'single_pass' if self.single_pass_explore else 'multi_pass')
-                    mtm_candidates = None
-                    if mtm_exploratory:
-                        from Memory import MTMRememberedBuffer, STMChunks
-                        final_rooted = STMChunks.root(first[0]) >= 0
-                        valid_slots = [
-                            s_i
-                            for s_i in range(int(first_mtm.slot_valid.shape[1]))
-                            if bool(first_mtm.slot_valid[:, s_i].any())
-                        ]
-                        mtm_candidates = []
-                        if bool(final_rooted.any()):
-                            mtm_candidates.append((first, -1, final_rooted))
-                        for s_i in valid_slots:
-                            mat_stm = MTMRememberedBuffer.materialize_slot(first_mtm, s_i, first[0])
-                            mtm_candidates.append(
-                                ((mat_stm, first[1], first[2]), s_i, first_mtm.slot_valid[:, s_i])
-                            )
-                        self._publish_sentence_scratch(mtm_candidates[0][0])
-                        score(mtm_candidates[0][0], False)
-                    else:
-                        score(first, False)
-                if mtm_exploratory and mtm_candidates and len(mtm_candidates) > 1:
-                    neg_one = torch.full((B,), -1, dtype=torch.long, device=words.device)
-                    zeros_l = torch.zeros((B,), dtype=torch.long, device=words.device)
-                    no_narrow = torch.zeros((B,), dtype=torch.bool, device=words.device)
-                    for cand_path, _slot_id, _cand_valid in mtm_candidates[1:]:
-                        draw = dict(
-                            walk=neg_one,
-                            rounds=zeros_l,
-                            walk_count=zeros_l,
-                            walk_rounds=zeros_l,
-                            narrowing=no_narrow,
-                            attention_round=neg_one,
-                            compose_round=neg_one,
-                            bind_round=neg_one,
-                            thought_round=neg_one,
-                            output_round=neg_one,
-                            close_round=neg_one,
-                            round=neg_one,
-                            mtm_exploratory=True,
-                        )
+                    score(first, False)
+                fork_choices = []
+                if single and _active_explore:
+                    from SentenceCredit import departure
+                    attention_menu, eligible, menus = greedy_departures()
+                    compose_slots = torch.arange(eligible.shape[1], device=words.device)
+                    for _ in range(_active_explore):
+                        compose_round = None if self.single_pass_explore else fork.choose(draws)
+                        draw = departure(attention_menu, eligible, active=present,
+                            sentence_ids=sentence_ids, sentence=sid, compose_round=compose_round,
+                            used=draws, **menus)
                         draws.append(draw)
-                        self._sentence_departure = draw
-                        if speculative:
-                            native_paths.append(native_paths[0])
-                            native_carries.append(native_carries[0])
-                            native_paths[0].publish(self)
-                        attention_trials.append(attention_trials[0])
-                        field_trials.append(field_trials[0])
-                        look_trials.append(look_trials[0])
-                        compound_trials.append(compound_trials[0])
-                        with trial_scope(reuse=True):
+                        fork_choices.append((fork.slot, fork.state, fork.latches,
+                                             fork.inverse_prefix, fork.word, fork.action))
+                reading_flags = (
+                    [False] * len(draws) if self.single_pass_explore else
+                    [True] * len(draws) if torch.compiler.is_compiling() or not draws
+                    else (torch.stack([(d['walk'] >= 0) & (d['walk'] < 3) for d in draws]).any(1)).tolist()
+                )
+                for path_index, draw in enumerate(draws):
+                    if path_index:
+                        self._publish_sentence_scratch(complete_paths[0].state)
+                    (fork.slot, fork.state, fork.latches,
+                     fork.inverse_prefix, fork.word, fork.action) = fork_choices[path_index]
+                    self._sentence_departure = draw
+                    reading = reading_flags[path_index]
+                    with trial_scope(reuse=not reading):
+                        if reading:
+                            candidate = compose(first)
+                        else:
+                            candidate = first
+                            if speculative:
+                                native_paths.append(native_paths[0])
+                                native_carries.append(native_carries[0])
+                                native_paths[0].publish(self)
+                            attention_trials.append(attention_trials[0])
+                            field_trials.append(field_trials[0])
+                            look_trials.append(look_trials[0])
+                            compound_trials.append(compound_trials[0])
                             self._sentence_trial = 'explore'
-                            self._publish_sentence_scratch(cand_path)
-                            score(cand_path, True, reuse=True)
-                else:
-                    fork_choices = []
-                    if single and _active_explore and not mtm_exploratory:
-                        from SentenceCredit import departure
-                        attention_menu, eligible, menus = greedy_departures()
-                        compose_slots = torch.arange(eligible.shape[1], device=words.device)
-                        for _ in range(_active_explore):
-                            compose_round = None if self.single_pass_explore else fork.choose(draws)
-                            draw = departure(attention_menu, eligible, active=present,
-                                sentence_ids=sentence_ids, sentence=sid, compose_round=compose_round,
-                                used=draws, **menus)
-                            draws.append(draw)
-                            fork_choices.append((fork.slot, fork.state, fork.latches,
-                                                 fork.inverse_prefix, fork.word, fork.action))
-                    reading_flags = (
-                        [False] * len(draws) if self.single_pass_explore else
-                        [True] * len(draws) if torch.compiler.is_compiling() or not draws
-                        else (torch.stack([(d['walk'] >= 0) & (d['walk'] < 3) for d in draws]).any(1)).tolist()
-                    )
-                    for path_index, draw in enumerate(draws):
-                        if path_index:
-                            self._publish_sentence_scratch(complete_paths[0].state)
-                        (fork.slot, fork.state, fork.latches,
-                         fork.inverse_prefix, fork.word, fork.action) = fork_choices[path_index]
-                        self._sentence_departure = draw
-                        reading = reading_flags[path_index]
-                        with trial_scope(reuse=not reading):
-                            if reading:
-                                candidate = compose(first)
-                            else:
-                                candidate = first
-                                if speculative:
-                                    native_paths.append(native_paths[0])
-                                    native_carries.append(native_carries[0])
-                                    native_paths[0].publish(self)
-                                attention_trials.append(attention_trials[0])
-                                field_trials.append(field_trials[0])
-                                look_trials.append(look_trials[0])
-                                compound_trials.append(compound_trials[0])
-                                self._sentence_trial = 'explore'
-                                if fork is not None and not self.single_pass_explore:
-                                    fork.start(dict(draw, narrowing=draw['narrowing']))
-                            score(candidate, True, reuse=not reading)
+                            if fork is not None and not self.single_pass_explore:
+                                fork.start(dict(draw, narrowing=draw['narrowing']))
+                        score(candidate, True, reuse=not reading)
                 if look_trials and look_trials[0] is not None:
                     look_trials[0]._prefix_checkpoints = None
                     look_trials[0]._final_receipts = None
                 from SentenceCredit import path_comparison
-                if mtm_exploratory and mtm_candidates:
-                    for k_idx, (_cp, _sid_c, cand_valid) in enumerate(mtm_candidates):
-                        invalid_c = present & ~cand_valid.to(device=present.device, dtype=torch.bool)
-                        if bool(invalid_c.any()):
-                            cost_parts[k_idx] = torch.where(
-                                invalid_c[:, None],
-                                cost_parts[k_idx].new_tensor([1e9, 0.0, 0.0])[None, :],
-                                cost_parts[k_idx],
-                            )
                 parts = torch.stack(cost_parts, 1)
                 audit = path_comparison(parts, present)
                 selected = audit['winner']
-                if mtm_exploratory and mtm_candidates:
-                    slot_ids = torch.tensor(
-                        [c[1] for c in mtm_candidates], dtype=torch.long, device=selected.device
-                    )
-                    self._selected_mtm_slots = slot_ids.index_select(0, selected)
-                else:
-                    self._selected_mtm_slots = None
                 # The host readers of retained trees share one publication.
                 # An absent page has no objective or thought and carries the
                 # exploit state through the existing stream interfaces.
@@ -23868,23 +23800,35 @@ class BasicModel(BaseModel):
                         observe_omission(self, sid, path.observation['order_zero_reverse'], active=selected == index)
                 from FragmentRead import leaf_positions
                 self._sentence_fragment_leaves = leaf_positions(self, look_trials, selected)
-                if not torch.compiler.is_compiling() and look_trials:
-                    mtm_bufs = [getattr(t, '_remembered_mtm', None) for t in look_trials]
-                    if any(b is not None for b in mtm_bufs):
-                        if len(mtm_bufs) == 1:
-                            win_mtm = mtm_bufs[0]
+                self._pending_direct_remembers = None
+                if look_trials:
+                    rem_recs = [getattr(t, '_remember_records', None) for t in look_trials]
+                    if any(r is not None for r in rem_recs):
+                        if len(rem_recs) == 1:
+                            win_rem = rem_recs[0]
                         else:
-                            from Memory import MTMRememberedBuffer
-                            first_valid = next(b for b in mtm_bufs if b is not None)
-                            def _empty_like_mtm():
-                                return tuple(torch.zeros_like(t) for t in first_valid)
-                            win_mtm = MTMRememberedBuffer(*select_paths(
-                                [tuple(b) if b is not None else _empty_like_mtm() for b in mtm_bufs],
+                            first_r = next(r for r in rem_recs if r is not None)
+                            def _empty_like_rem():
+                                return tuple(torch.zeros_like(t) for t in first_r)
+                            win_rem = tuple(select_paths(
+                                [r if r is not None else _empty_like_rem() for r in rem_recs],
                                 selected,
                             ))
-                        owner_mtm = getattr(self._concept_owner(), 'mtm', None)
-                        if owner_mtm is not None:
-                            owner_mtm.record_remembered(win_mtm)
+                        _s_idx, r_vecs, r_truth, r_orders, r_valid, r_loss_sum, r_loss_count = win_rem
+                        has_rem = present & (r_loss_count > 0)
+                        if torch.compiler.is_compiling() or bool(has_rem.any()):
+                            mean_rem_loss = r_loss_sum / r_loss_count.clamp_min(1).to(r_loss_sum.dtype)
+                            close_errors.error(
+                                'memory.remember_reconstruction',
+                                mean_rem_loss,
+                                1.0,
+                                mask=has_rem,
+                                category='reconstruction',
+                            )
+                        if not torch.compiler.is_compiling() and bool(r_valid.any()):
+                            self._pending_direct_remembers = (
+                                r_vecs.detach(), r_truth.detach(), r_orders.detach(), r_valid.detach()
+                            )
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:

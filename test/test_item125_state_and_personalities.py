@@ -158,8 +158,9 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     assert not torch.allclose(encoded[0], encoded[-1], atol=0.5)
 
     state = STMChunks.empty(2, 4, 8, percepts=2)
-    assert len(state) == len(STMChunks.FIELDS) == 22
+    assert len(state) == len(STMChunks.FIELDS) == 23
     assert STMChunks.STATE == 21
+    assert STMChunks.RECENCY == 22
     assert state[STMChunks.STATE].shape == (2, 8, 2)
     st_list = list(state)
     st_list[STMChunks.STACK] = st_list[STMChunks.STACK].clone()

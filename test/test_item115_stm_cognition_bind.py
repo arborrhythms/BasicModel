@@ -413,3 +413,114 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     assert int(arity[higher_verb]) == 2
     assert bool(cs.is_noun_concept_mask()[noun_row]) and not bool(cs.is_verb_concept_mask()[noun_row])
     assert bool(cs.is_verb_concept_mask()[verb_row]) and bool(cs.is_verb_concept_mask()[higher_verb])
+
+
+def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, monkeypatch):
+    """End-to-end live-loop check on BasicModel: attend 1/8 recency decay,
+    dequeue() -> TemporarySymbolPools Pi -> CognitiveState.compile_slice propagation,
+    and bind() -> CognitiveState.bind_slice -> AttentionNetwork tail sensitivity."""
+    from Language import LanguageSpace
+    from SentenceAttends import Attends
+    from reading_fixtures import push_action, pushing, use_eager_reading
+    from test_compiled_word_chunk import _tiny_canonical_model
+    from test_item17_places import nominate
+    from test_item18_expect import read
+
+    use_eager_reading(monkeypatch)
+    model = _tiny_canonical_model(
+        tmp_path,
+        monkeypatch,
+        batch_size=1,
+        concept_rows=64,
+        dimension=16,
+        ltm_capacity=64,
+        language_overrides={"rulesAvailable": "attend done enqueue dequeue apply cognize nothing everything"},
+        architecture_overrides={"stmSentenceReset": True, "explorePaths": 1},
+    )
+    try:
+        nominate(model, ("alpha", "beta"))
+        owner = model._concept_owner()
+        assert hasattr(owner.mtm, "pools") and not hasattr(owner.mtm, "objects")
+
+        chooser = model._stm_reducer()
+        choose_look = chooser.choose_look
+        names = LanguageSpace.TREE_OPERATORS
+        deq_idx = names.index("dequeue")
+        nothing_idx = names.index("nothing")
+        cog_idx = names.index("cognize")
+        script = ["enqueue", "dequeue", "cognize", "nothing"]
+        pushed_once = False
+        seen_tail_after_cognize = []
+        seen_recency = []
+
+        orig_choose = Attends._choose_round
+
+        def spy_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
+                      pool_carry=None, rem_carry=None):
+            if held_stack is not None and int(held_stack[0].shape[0]) > 0:
+                from Memory import STMChunks
+                if len(held_stack) > STMChunks.RECENCY:
+                    seen_recency.append(float(held_stack[STMChunks.RECENCY][0].max().item()))
+            if pool_carry is not None and int(pool_carry[0].shape[1]) > owner.mtm.pools.bind_slots:
+                seen_tail_after_cognize.append(pool_carry[0][:, owner.mtm.pools.bind_slots:].clone())
+            return orig_choose(
+                self, state, rounds, inputs, held_stack, slots, grammar, buffer,
+                pool_carry=pool_carry, rem_carry=rem_carry,
+            )
+
+        def scripted(key, can_attend, **options):
+            nonlocal pushed_once
+            push = pushing(chooser, options, can_attend)
+            push_col = int(push_action(chooser, options))
+            tree_open = options["tree_open"]
+            if bool(push.any()) and not pushed_once:
+                pushed_once = True
+                action = can_attend.long().new_full(can_attend.shape, push_col)
+            elif pushed_once and "dequeue" in script and bool(tree_open[0, deq_idx]):
+                script.remove("dequeue")
+                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + deq_idx)
+            elif pushed_once and "cognize" in script:
+                script.remove("cognize")
+                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + cog_idx)
+            elif pushed_once and "nothing" in script:
+                script.remove("nothing")
+                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + nothing_idx)
+            elif bool(can_attend.any()):
+                action = torch.zeros_like(can_attend, dtype=torch.long)
+            else:
+                action = torch.ones_like(can_attend, dtype=torch.long)
+            options["replay_action"] = action
+            return choose_look(key, can_attend, **options)
+
+        monkeypatch.setattr(Attends, "_choose_round", spy_round)
+        monkeypatch.setattr(chooser, "choose_look", scripted)
+
+        with torch.no_grad():
+            read(model, "alpha beta")
+
+        assert int(owner.mtm.pools.pi_active[0].sum()) >= 1
+        assert any(float(t.abs().sum()) > 0.0 for t in seen_tail_after_cognize)
+        cog = model.conceptualSpace.stm.model_state.cognitive_state
+        assert float(cog.symbols[0, :cog.effective_base].abs().sum()) == 0.0  # darkened by nothing()
+        assert cog.compile_slots == owner.mtm.pools.compile_slots
+        assert float(cog.compile_slice.abs().sum()) > 0.0
+
+        # bind() surfaces directly in CognitiveState.bind_slice and shifts RequestRead output.
+        seat, _slot = owner.mtm.pools.bind(
+            0,
+            {"occ_id": 10, "intension": torch.ones(int(owner.concept_dim)), "tick": 1},
+            {"occ_id": 11, "intension": torch.ones(int(owner.concept_dim)), "tick": 2},
+            base_symbols=int(owner.nVectors),
+        )
+        assert seat >= int(owner.nVectors)
+        tail = owner.mtm.pools.tail_activations(1, device=cog.symbols.device, dtype=cog.symbols.dtype)
+        with torch.no_grad():
+            model.request_read.tail_proj.weight.fill_(0.2)
+            h_before = model.attention_network.encode_round(cog, torch.ones(1, dtype=torch.bool))
+            cog_bound = owner.mtm.pools.sync_to_cognitive_state(cog)
+            assert float(cog_bound.bind_slice.abs().sum()) > 0.0
+            h_after = model.attention_network.encode_round(cog_bound, torch.ones(1, dtype=torch.bool))
+            assert not torch.allclose(h_before, h_after)
+            _ = tail
+    finally:
+        model.End()

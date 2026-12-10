@@ -143,6 +143,15 @@ def _fit_field_target(target: torch.Tensor, source_dim: int) -> torch.Tensor:
     return target.detach()
 
 
+def state_code_table(max_states: int, *, device=None, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+    """Return ``[S, 2]`` ``StateEncoding`` quadrature coordinates for ``S`` states."""
+    from Spaces import StateEncoding, state_ordinates
+
+    S = max(1, int(max_states))
+    coords = state_ordinates(S, device=device, dtype=dtype)
+    return StateEncoding().encode(coords).to(device=device, dtype=dtype)
+
+
 def remember_to_ltm(
     ltm_store: Any,
     idea_intension: torch.Tensor,
@@ -153,7 +162,10 @@ def remember_to_ltm(
     symbol_decoder: Optional[Callable[[torch.Tensor], torch.Tensor] | torch.Tensor] = None,
     referent: Optional[tuple[str, int]] = None,
     order: int = -1,
-    source_event_id: Optional[int] = None,
+    source_event_id: Optional[Any] = None,
+    evidence: Optional[torch.Tensor] = None,
+    dedup_state: bool = True,
+    gate: Optional[torch.Tensor] = None,
 ) -> dict[str, Any]:
     """Write ``idea_intension`` directly to LTM and score conceptual-field reconstruction loss."""
     batched = idea_intension.ndim >= 2
@@ -167,7 +179,6 @@ def remember_to_ltm(
         reconstructed = symbol_decoder(idea)
     elif torch.is_tensor(symbol_decoder):
         dec = symbol_decoder.to(device=idea.device, dtype=idea.dtype)
-        # Accept [D, V] or [V, D]
         if dec.shape[0] == idea.shape[-1]:
             reconstructed = idea @ dec
         else:
@@ -184,28 +195,49 @@ def remember_to_ltm(
     else:
         reconstructed_cmp = reconstructed
 
-    reconstruction_loss = F.mse_loss(reconstructed_cmp, field_target)
+    per_item_mse = (reconstructed_cmp - field_target).square().mean(dim=-1)
+    if gate is not None:
+        g = gate.reshape(-1).to(device=idea.device, dtype=idea.dtype)
+        reconstruction_loss = (per_item_mse * g).sum() / g.sum().clamp_min(1.0)
+    else:
+        reconstruction_loss = per_item_mse.mean()
 
     written_rows: list[int] = []
     if ltm_store is not None:
         B = int(idea.shape[0])
+        gate_bool = None if gate is None else gate.reshape(-1).bool()
+        ord_tensor = order if torch.is_tensor(order) else None
         for b in range(B):
+            if gate_bool is not None and not bool(gate_bool[b]):
+                continue
             sc = None
             if state_code is not None:
                 sc = state_code[b] if state_code.ndim >= 2 else state_code
+            ev_pair = None
+            if evidence is not None:
+                ev_b = evidence[b] if evidence.ndim >= 2 else evidence
+                if float(ev_b.abs().sum()) > 0:
+                    ev_pair = (float(ev_b[0].clamp(0.0, 1.0)), float(ev_b[1].clamp(0.0, 1.0)))
+            ord_b = int(ord_tensor[b].item()) if ord_tensor is not None else int(order)
+            ev_id = (source_event_id, b) if (isinstance(source_event_id, tuple) and B > 1 and not (len(source_event_id) == 2 and isinstance(source_event_id[1], int) and isinstance(source_event_id[0], tuple))) else source_event_id
+            if len(ltm_store) + 2 > ltm_store.capacity or len(ltm_store) >= ltm_store.capacity:
+                continue
             row = ltm_store.append_idea(
                 idea[b].detach(),
                 trust=float(trust),
+                evidence=ev_pair,
                 referent=referent,
-                order=int(order),
+                order=ord_b,
                 state_code=sc,
-                dedup_state=False,
-                source_event_id=source_event_id,
+                dedup_state=bool(dedup_state),
+                source_event_id=ev_id,
             )
-            written_rows.append(int(row))
+            if row is not None:
+                written_rows.append(int(row))
 
     return {
         "rows": tuple(written_rows),
+        "per_item_loss": per_item_mse,
         "reconstruction_loss": reconstruction_loss,
         "reconstructed_field": reconstructed_cmp,
     }

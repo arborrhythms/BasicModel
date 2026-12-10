@@ -37,10 +37,13 @@ def reverse_bind(result, leaves):
 def part(context, arguments):
     from Queries import _vector
     from Layers import Ops
+    from ValueOps import visualize_part
     left, right = (_vector(context, arguments[role]) for role in ('argin1', 'argin2'))
     residual = Ops.part(left, right).detach()
     support = float(Ops.part(left, right, scalar=True))
-    return pair(residual, support, result_kind='concept', evidence_kind='meronymy')
+    res = pair(residual, support, result_kind='concept', evidence_kind='meronymy')
+    res['visualization'] = visualize_part(left.detach(), right.detach())
+    return res
 
 
 def is_part(context, arguments):
@@ -146,6 +149,8 @@ def query(context, arguments):
 def ask(context, arguments):
     from dataclasses import replace
     from ThoughtReferences import has_open_slots, bindings
+    from Queries import _vector
+    from ValueOps import visualize_ask
     requested = arguments['argin1']
     if has_open_slots(requested) and callable(context.continuation):
         found = returned_subgoal(context.continuation(requested))
@@ -153,7 +158,13 @@ def ask(context, arguments):
         references = tuple(ref for _, ref in context.operand_references if ref and ref[0] == 'ltm')
         found = context.ltm.query(requested, max_records=context.max_records,
                                      work=context.work, references=references)
-    return dict(found, requested_meaning=requested)
+    out = dict(found, requested_meaning=requested)
+    q_vec = _vector(context, requested)
+    if torch.is_tensor(q_vec):
+        val = out.get('value')
+        field = val if torch.is_tensor(val) and val.shape == q_vec.shape else q_vec
+        out['visualization'] = visualize_ask(field.detach(), q_vec.detach())
+    return out
 
 
 def returned_subgoal(result):

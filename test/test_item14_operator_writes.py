@@ -115,9 +115,10 @@ def test_every_operator_of_the_menu_declares_what_it_writes(built):
     assert language._operator_writes.shape == (len(names), len(STORES))
     declared = {name: language.writes(name) for name in names}
     print({name: sorted(stores) for name, stores in declared.items()})
-    # done writes nothing; next moves the row's place in its tree and no more.
+    # done writes nothing; nothing/everything darken/illuminate the activation store.
     assert declared['done'] == frozenset()
-    assert declared['next'] == {STORE_STM}
+    assert declared['nothing'] == {STORE_ACTIVATION}
+    assert declared['everything'] == {STORE_ACTIVATION}
     assert declared['attend'] == {STORE_STM, STORE_ACTIVATION}
     rules = [rule.method_name for group in (language._compose_binary_rules, language._compose_unary_rules)
              for rule in group]

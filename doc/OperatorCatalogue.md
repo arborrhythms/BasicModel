@@ -12,7 +12,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
 | Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internaIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
-| Loop controls | `attend`, `enqueue`, `dequeue`, `imagine`, `think`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `next`, `remember`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
+| Loop controls | `attend`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `nothing`, `everything`, `remember`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on a closed sentence.
 
@@ -38,14 +38,13 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` | T2 and S2. Agreement of wholes; of parts and wholes; of referents. | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
 | `attend` | P. One look replaces the attended buffer. | [test_each_look_records_its_request_and_the_where_and_code_of_its_word](../test/test_item17_tree_attend_trial.py) |
 | `enqueue` | P. The buffer's unit becomes a leaf at the end of the vine. | [test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts](../test/test_item14_single_output.py) |
-| `conceptualize`, `visualize` | P. Buffer to field through one Σ; field back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
-| `imagine` | P. The root, taken all the way back, lights the buffer; it stays. | [test_imagine_is_the_way_back_from_the_root_to_every_basic_percept](../test/test_item14_tree_operators.py) |
+| `conceptualize`, `visualize` | P. Buffer to field through one Σ; field or rooted STM entry back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
 | `Delimiter1–Delimiter16` | P. A delimiter read sets a learned context for the chooser. | [test_each_delimiter_can_supply_its_own_context](../test/test_item135_delimiters.py) |
-| `think` | C. Present the root to the field and remove it. | [test_think_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
-| `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay. | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
-| `next` | C. The root moves to the end of the vine. | [test_next_carries_the_root_with_what_is_under_it](../test/test_item14_stm_tree.py) |
-| `remember` | C. Snapshot STM to MTM at the current `.state`, clear STM, and advance `.state`; one winner saved to LTM at `done`. | [test_remember_snapshots_stm_to_mtm_advances_state_and_flushes_to_ltm](../test/test_mtm_remember_and_states.py) |
-| `dequeue` | C. Drop the root; it is used for nothing. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
+| `apply` | C. Present the root to the field and remove it. | [test_apply_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
+| `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay (`attend`/`cognize` decay STM recency by `1/8`). | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
+| `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
+| `remember` | C. Snapshot STM root at current `.state`, clear STM, charge conceptual-field reconstruction loss, and commit directly to `LTM0` on close. | [test_remember_writes_directly_to_ltm_with_state_and_recon_loss](../test/test_mtm_remember_and_states.py) |
+| `dequeue` | C. Compile head treelet into the temporary `Pi` pool (staged for next `attend`/`cognize`) and remove it from STM. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
 | `act` | A and S2. Paint the root on the motor field and remove it; in thought, record an emission. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
 | `query` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
@@ -85,9 +84,9 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 **Says nothing when it does nothing**
 
 16. `visualize`, `parts`, `wholes` and `cognize` have no precondition and no cost: a chooser can spend the whole budget on them unpenalised.
-17. `act` removes the root even when nothing is painted (no column left, or the way back lights nothing; under a captured loop, an entry held only by value). `next` with one entry is a silent no-op.
-18. `attend`, `imagine` and `visualize` overwrite a unit that was not enqueued; the word stays unread and nothing reports it.
-19. `think` removes its entry for good, while what it added to the field lasts only until the row's next look replaces the field.
+17. `act` removes the root even when nothing is painted (no column left, or the way back lights nothing; under a captured loop, an entry held only by value).
+18. `attend` and `visualize` overwrite a unit that was not enqueued; the word stays unread and nothing reports it.
+19. `apply` removes its entry for good, while what it added to the field lasts only until the row's next look replaces the field.
 
 **Naming**
 

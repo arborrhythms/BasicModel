@@ -76,7 +76,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine think conceptualize visualize parts wholes cognize'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -95,13 +95,22 @@ def leaves(tree):
     return [slot for slot in C.leaf_order(tree)[0].tolist() if slot >= 0]
 
 
-def test_next_taken_by_a_round_puts_the_root_at_the_end(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['next'])
-    before, after = trees[-2], trees[-1]
-    order = leaves(before)
-    assert len(order) == 3
-    assert leaves(after) == order[1:] + order[:1]
-    assert int(C.root(after)[0]) == order[1]
+def test_nothing_and_everything_darken_and_illuminate_field(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from SentenceAttends import Attends, LookInputs
+    from test_cs_sparse_weights import _cs
+    owner = _cs(nS=16, order=1)
+    field = torch.full((2, owner.nVectors, 2), 0.4)
+    inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    sel = torch.tensor([True, False])
+    darkened, _ = Attends._field_step(looks, 'nothing', sel, None, inputs, None)
+    assert float(darkened.current[0].abs().sum()) == 0.0
+    torch.testing.assert_close(darkened.current[1], field[1])
+    lit, _ = Attends._field_step(looks, 'everything', sel, None, inputs, None)
+    torch.testing.assert_close(lit.current[0, :, 0], torch.ones(owner.nVectors))
+    torch.testing.assert_close(lit.current[0, :, 1], torch.zeros(owner.nVectors))
+    torch.testing.assert_close(lit.current[1], field[1])
 
 
 def filled(readings):
@@ -215,9 +224,9 @@ def test_entries_are_emitted_oldest_first(tmp_path, monkeypatch):
     assert leaves(trees[-1]) == []
 
 
-def test_next_changes_which_entry_act_takes(tmp_path, monkeypatch):
+def test_two_dequeues_compile_in_order(tmp_path, monkeypatch):
     record = generated(monkeypatch)
-    trees = read(tmp_path, monkeypatch, ['next', 'act'])
+    trees = read(tmp_path, monkeypatch, ['dequeue', 'act'])
     before = trees[-3]
     assert record[0][0] == [of(before, leaves(before)[1])]
     assert filled(painted[-1]) == record[0][1]
@@ -233,27 +242,24 @@ def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
         read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'dequeue'])
 
 
-def test_think_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
+def test_apply_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
     from SentenceAttends import Attends
     step, presented = Attends._field_step, []
 
     def recorded(self, name, selected, stm, inputs, buffer):
-        if name == 'think' and bool(selected.any()):
+        if name == 'apply' and bool(selected.any()):
             presented.append(int(C.root(stm)[0]))
             result = step(self, name, selected, stm, inputs, buffer)
             presented.append(not torch.equal(result[0].current[0], inputs.current[0]))
             return result
         return step(self, name, selected, stm, inputs, buffer)
     monkeypatch.setattr(Attends, '_field_step', recorded)
-    trees = read(tmp_path, monkeypatch, ['think'])
+    trees = read(tmp_path, monkeypatch, ['apply'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
-    # The root, the oldest entry, is what is presented to cognition (Alec,
-    # 2026-12-08: "an apply of the last element in the queue to
-    # cognition") ...
+    # The root, the oldest entry, is what is presented to cognition ...
     assert presented == [order[0], True]
-    # ... and then it leaves STM ("yes, and both use it"); nothing is
-    # emitted.
+    # ... and then it leaves STM; nothing is emitted.
     assert leaves(after) == order[1:]
     assert filled(painted[-1]) == []
 
@@ -263,9 +269,9 @@ def attended(buffer):
     return buffer.percepts[0].tolist(), buffer.activity[0]
 
 
-def test_imagine_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['imagine'])
-    # The entry stays where it was: imagining does not consume the thought.
+def test_visualize_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['visualize'])
+    # The entry stays where it was: visualizing does not consume the thought.
     assert leaves(trees[-1]) == leaves(trees[-2]) and len(leaves(trees[-1])) == 3
     for field in (C.PERCEPTS, C.STACK, C.DEPTH):
         assert torch.equal(trees[-1][field], trees[-2][field])
@@ -276,10 +282,10 @@ def test_imagine_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkey
     assert filled(painted[-1]) == []
 
 
-def test_imagine_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, monkeypatch):
+def test_visualize_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, monkeypatch):
     import Salience
     from SentenceAttends import Attends, strongest
-    reverse, imagine, calls, inside = Salience.reverse, Attends._imagine, [], []
+    reverse, viz, calls, inside = Salience.reverse, Attends._visualize_entry, [], []
 
     def recorded(owner, concepts, rows, **kwargs):
         values = reverse(owner, concepts, rows, **kwargs)
@@ -287,17 +293,17 @@ def test_imagine_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, 
             calls.append((kwargs, concepts, len(rows), values))
         return values
 
-    def imagining(self, readings):
+    def visualizing(self, readings):
         inside.append(filled((readings[0],)))
         try:
-            return imagine(self, readings)
+            return viz(self, readings)
         finally:
             inside.append(None)
     monkeypatch.setattr(Salience, 'reverse', recorded)
-    monkeypatch.setattr(Attends, '_imagine', imagining)
-    trees = read(tmp_path, monkeypatch, ['imagine'])
+    monkeypatch.setattr(Attends, '_visualize_entry', visualizing)
+    trees = read(tmp_path, monkeypatch, ['visualize'])
     before = trees[-2]
-    # What is imagined is the root, the oldest entry, with what is under it.
+    # What is visualized is the root, the oldest entry, with what is under it.
     assert inside[0] == [of(before, leaves(before)[0])]
     (kwargs, concepts, count, values), = calls
     assert kwargs == {'charted': True}
@@ -310,26 +316,22 @@ def test_imagine_is_the_way_back_from_the_root_to_every_basic_percept(tmp_path, 
     torch.testing.assert_close(activity, strength[0].to(activity))
 
 
-def test_next_changes_which_entry_is_imagined(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['imagine'])
+def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
+    read(tmp_path, monkeypatch, ['visualize'])
     first = attended(buffers[-1])[0]
-    trees = read(tmp_path, monkeypatch, ['next', 'imagine'])
-    assert leaves(trees[-1]) == leaves(trees[-2])
+    read(tmp_path, monkeypatch, ['dequeue', 'visualize'])
     assert attended(buffers[-1])[0] != first
 
 
-def test_imagine_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
-    with pytest.raises(AssertionError, match='imagine'):
-        read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'imagine'])
-
-
-def test_the_loop_holds_no_retain_drop_or_push(tmp_path, monkeypatch):
+def test_the_loop_holds_no_retain_drop_push_think_imagine_or_next(tmp_path, monkeypatch):
     from Language import LanguageSpace
-    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue', 'imagine',
-                                            'think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'remember')
+    assert LanguageSpace.TREE_OPERATORS == (
+        'act', 'dequeue', 'apply', 'conceptualize', 'visualize',
+        'parts', 'wholes', 'cognize', 'nothing', 'everything', 'remember',
+    )
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson
-    for gone in ('retain', 'drop', 'push'):
+    for gone in ('retain', 'drop', 'push', 'think', 'imagine', 'next'):
         with pytest.raises(ValueError, match='rulesAvailable'):
             lesson(tmp_path, monkeypatch, f'attend done {gone}').End()
 
@@ -416,9 +418,9 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
     finally:
         model.End()
 
-@pytest.mark.parametrize('operation', ['conceptualize', 'visualize', 'parts', 'wholes', 'cognize'])
+@pytest.mark.parametrize('operation', ['conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything'])
 def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
-    trees = read(tmp_path, monkeypatch, ['imagine', operation])
+    trees = read(tmp_path, monkeypatch, ['visualize', operation])
     before, after = trees[-2:]
     assert torch.equal(before[C.STACK], after[C.STACK])
     assert filled(painted[-1]) == []
@@ -534,7 +536,7 @@ def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(mo
     assert pump(inputs._replace(current=primed)).current[0, delayed, 0] > 0
 
 
-def test_think_presents_a_named_root_with_its_two_evidence_lanes():
+def test_apply_presents_a_named_root_with_its_two_evidence_lanes():
     from types import SimpleNamespace
     from SentenceAttends import Attends, LookInputs
     from test_cs_sparse_weights import _cs, _mint_row
@@ -547,7 +549,7 @@ def test_think_presents_a_named_root_with_its_two_evidence_lanes():
     tree, _ = C.deposit(C.empty(1, 2, value.shape[-1]), value, gate, order=0,
                         row=row, named=True, truth=torch.tensor([.6, .4]))
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
-    result, _ = Attends._field_step(looks, 'think', gate, tree, opened, None)
+    result, _ = Attends._field_step(looks, 'apply', gate, tree, opened, None)
     expected = field.clone()
     expected[0, row] = torch.tensor([.6, .4])
     torch.testing.assert_close(result.current, expected)
@@ -566,7 +568,7 @@ def acting(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item17_places import nominate
     from test_item18_expect import lesson, read
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine think'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue apply visualize'), taught_cut())
     nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
     trees, seen = supplied(model, monkeypatch, []), []
     end = Attends.end

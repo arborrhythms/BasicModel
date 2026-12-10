@@ -77,7 +77,7 @@ def test_basic_model_xml_retires_episodic_concepts():
         assert model.ltm.episodic_capacity == 0
         assert model.ltm.episodic_concepts.shape[1] == 0
         assert model.ltm.episodic_values.shape[1] == 0
-        assert hasattr(model.mtm, 'objects')
+        assert hasattr(model.mtm, 'pools') and not hasattr(model.mtm, 'objects')
     finally:
         model.End()
         model.symbolSpace.soft_reset()
@@ -144,53 +144,58 @@ def test_ltm1_is_operator_free_and_infers_relation_kinds():
     assert int(m1.infer_relation_kind(k_id_sym, m0=m0)) == REL_ISA
 
 
-def test_mtm_object_store_red_balloon_timeline_and_bind():
-    from Memory import MediumTermMemory, ObjectStore
+def test_mtm_temporary_pools_red_balloon_timeline_and_bind():
+    from Memory import MediumTermMemory
+    from TemporaryPools import TemporarySymbolPools
 
     D = 8
-    store = ObjectStore(streams=2, capacity=8, width=D, timeline_capacity=8)
-    RED, BALLOON, FULL, POPPED, TRASHED = 10, 11, 12, 13, 14
+    pools = TemporarySymbolPools(batch_size=2, bind_slots=4, compile_slots=2, max_members=8, width=D)
+    BALLOON, POPPED, TRASHED = 11, 13, 14
 
-    v1 = torch.tensor([1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])  # sentence 1: full red balloon
+    v1 = torch.tensor([1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])  # sentence 1: red balloon
     v2 = torch.tensor([0.7, 0.1, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0])  # sentence 2: popped balloon
     v3 = torch.tensor([0.6, 0.0, 0.9, 1.0, 0.0, 0.0, 0.0, 0.0])  # sentence 3: threw it in trash
 
-    oid, slot, existed = store.bind(0, v1, concepts=(RED, BALLOON, FULL), m0_ref=1, when=10)
-    assert not existed and oid == 1 and slot == 0
+    seat, slot = pools.bind(
+        0,
+        {"occ_id": 1, "intension": v1, "predicate": v1, "tick": 10},
+        {"occ_id": 2, "intension": v2, "predicate": v2, "tick": 20},
+        base_symbols=16,
+    )
+    assert seat == 16 and slot == 0
+    pools.bind(
+        0,
+        {"occ_id": 2, "intension": v2, "predicate": v2, "tick": 20},
+        {"occ_id": 3, "intension": v3, "predicate": v3, "tick": 30},
+        base_symbols=16,
+    )
 
-    oid2, slot2, existed2 = store.bind(0, v2, concepts=(BALLOON, POPPED), m0_ref=2, when=20)
-    assert existed2 and oid2 == oid and slot2 == slot
-
-    oid3, slot3, existed3 = store.bind(0, v3, concepts=(POPPED, TRASHED), m0_ref=3, when=30)
-    assert existed3 and oid3 == oid and slot3 == slot
-
-    tl = store.timeline_of(0, oid)
-    assert tl is not None
-    assert tl['times'].tolist() == [10, 10, 10, 20, 20, 30, 30]
-    assert tl['concepts'].tolist() == [RED, BALLOON, FULL, BALLOON, POPPED, POPPED, TRASHED]
-    assert tl['m0_refs'].tolist() == [1, 1, 1, 2, 2, 3, 3]
-    # Monotonic time enforcement on out-of-order write
-    store.update_object(0, oid, concepts=(TRASHED,), m0_ref=4, when=5)
-    assert int(store.timeline_of(0, oid)['times'][-1]) == 30
+    tl = pools.query_timeline(0, 1, by_occ=True)
+    assert tl["slot"] == slot
+    assert [m["occ_id"] for m in tl["occurrences"]] == [1, 2, 3]
+    assert [m["tick"] for m in tl["occurrences"]] == [10, 20, 30]
+    torch.testing.assert_close(tl["earliest"]["predicate"], v1)
+    torch.testing.assert_close(tl["latest"]["predicate"], v3)
+    assert pools.query_timeline(0, 2, by_occ=True, at_tick=20)["latest"]["occ_id"] == 2
 
     # Stream 1 stays completely independent; resize and reset clean.
-    assert store.timeline_of(1, oid) is None
-    store.reset(torch.tensor([True, False]))
-    assert store.timeline_of(0, oid) is None
-    store.resize_streams(4)
-    assert store.valid.shape == (4, 8) and store.timeline_concept.shape == (4, 8, 8)
+    assert pools.binding_slot_of(1, 1) == -1
+    pools.reset([0])
+    assert pools.binding_slot_of(0, 1) == -1
+    pools.resize_streams(4)
+    assert pools.sigma_active.shape == (4, 4) and pools.pi_active.shape == (4, 2)
 
-    # MediumTermMemory exposes ObjectStore on .objects separate from .candidate_growth.
+    # MediumTermMemory exposes TemporarySymbolPools on .pools separate from .candidate_growth.
     mtm = MediumTermMemory(capacity=8, horizon=4, n_vectors=16, field_width=D, streams=2, concept_dim=D)
-    assert isinstance(mtm.objects, ObjectStore)
+    assert isinstance(mtm.pools, TemporarySymbolPools)
+    assert not hasattr(mtm, "objects") and not hasattr(mtm, "remembered_buffer")
     assert mtm.candidate_growth == (None, None)
     tok = mtm.open(('s', 0, 1), kind=BALLOON, when=1, value=v1)
     mtm.bind(tok, ('s', 1, 2), kind=POPPED, when=2, value=v2)
-    assert int(mtm.objects.valid[0].sum()) == 1
-    bound_id = int(mtm.objects.object_ids[0, 0])
-    mtm_tl = mtm.objects.timeline_of(0, bound_id)
-    assert POPPED in mtm_tl['concepts'].tolist()
-    assert BALLOON in mtm_tl['concepts'].tolist()
+    assert int(mtm.pools.sigma_active[0].sum()) == 1
+    mtm_tl = mtm.pools.query_timeline(0, 0)
+    assert [m["occ_id"] for m in mtm_tl["occurrences"]] == [int(mtm.entries[tok].transient), 2]
+    _ = TRASHED
 
 
 def test_stm_flat_view_and_export_m0_order():

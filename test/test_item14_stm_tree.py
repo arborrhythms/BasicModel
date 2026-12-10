@@ -191,49 +191,43 @@ def test_the_root_is_the_head_of_the_vine():
     assert int(root[1]) == -1
 
 
-def test_next_puts_the_root_at_the_end_of_the_vine():
-    """``next`` is push(drop): the root leaves the head and stands at the
-    end, so a reader of the root meets each entry in turn and comes round."""
-    state = three()
+def test_tick_decay_and_lowest_recency_root():
+    """``attend`` and ``cognize`` linearly decay STM recency by ``1/8`` per tick,
+    and full-STM replacement evicts the lowest-recency root (and its subtree)."""
+    state = empty()
     gate = torch.tensor([True, False])
-    seen = []
-    for _ in range(4):
-        seen.append(int(state[C.ORDERS][0, C.root(state)[0]]))
-        state = C.next(state, gate)
-    assert seen == [10, 11, 12, 10]
-    assert read_order(state, 0) == [11, 12, 10]
-    assert read_order(state, 1) == [10, 11, 12]
-    assert int(state[C.DEPTH][0]) == 3
-
-
-def test_next_carries_the_root_with_what_is_under_it():
-    state = three()
-    gate = torch.tensor([True, True])
-    state = push(C.next(C.next(state, gate), gate), 13, gate)
-    # The vine reads 12, 10, 11, 13: a binary rule joins 11 and 13 at its end.
-    state = C.apply_choice(state, choice(1, gate))
-    state = C.next(C.next(state, gate), gate)
-    assert read_order(state) == [11, 13, 12, 10]
-    assert int(state[C.DEPTH][0]) == 3
-
-
-def test_next_with_one_entry_or_none_changes_nothing():
-    one = push(empty(), 10, torch.tensor([True, False]))
-    after = C.next(one, torch.tensor([True, True]))
-    assert all(torch.equal(a, b) for a, b in zip(after, one))
+    state, n0 = C.deposit(state, word(10), gate, order=10)
+    assert float(state[C.RECENCY][0, n0[0]]) == pytest.approx(1.0)
+    for _ in range(2):
+        state = C.tick_decay(state, gate, decay=0.125)
+    assert float(state[C.RECENCY][0, n0[0]]) == pytest.approx(0.75)
+    assert float(state[C.RECENCY][1, n0[1]].item()) == 0.0
+    state, n1 = C.deposit(state, word(11), gate, order=11)
+    assert float(state[C.RECENCY][0, n1[0]]) == pytest.approx(1.0)
+    assert int(C.lowest_recency_root(state)[0]) == int(n0[0])
+    # Full vine replacement evicts lowest-recency root on gated rows when replace_lowest_recency=True.
+    full = empty()
+    g_all = torch.tensor([True, True])
+    for tok in range(20, 28):
+        full, _ = C.deposit(full, word(tok), g_all, order=tok)
+    full = C.tick_decay(full, torch.tensor([True, False]), decay=0.125)
+    full, inserted = C.deposit(full, word(99), torch.tensor([True, False]), order=99, replace_lowest_recency=True)
+    assert int(inserted[0]) >= 0
+    assert 99 in read_order(full, 0) and 20 not in read_order(full, 0)
+    assert read_order(full, 1) == list(range(20, 28))
 
 
 def test_dequeue_removes_the_root_and_what_is_under_it():
     state = three()
     gate = torch.tensor([True, True])
+    # Leaves 10, then 11, then 12; apply binary rule over (11, 12) so vine holds 10 then composed node,
+    # then dequeue drops 10 (the root) leaving the composed node on stream 0.
     state = C.apply_choice(state, choice(1, gate))
-    # The vine reads 10, then the node over 11 and 12.
-    state = C.next(state, gate)
     held = int(C.held(state)[0].sum())
     state = C.dequeue(state, torch.tensor([True, False]))
-    assert read_order(state, 0) == [10] and int(state[C.DEPTH][0]) == 1
-    assert int(C.held(state)[0].sum()) == held - 3
-    assert read_order(state, 1) == [11, 12, 10]
+    assert read_order(state, 0) == [11, 12] and int(state[C.DEPTH][0]) == 1
+    assert int(C.held(state)[0].sum()) == held - 1
+    assert read_order(state, 1) == [10, 11, 12]
 
 
 def test_dequeue_with_an_empty_tree_changes_nothing():
@@ -244,7 +238,6 @@ def test_dequeue_with_an_empty_tree_changes_nothing():
 def test_soft_reset_clears_the_tree():
     state = three()
     state = C.apply_choice(state, choice(1, torch.tensor([True, True])))
-    state = C.next(state, torch.tensor([True, True]))
     state = C.soft_reset_rows(state, torch.tensor([True, False]))
     assert int(C.held(state)[0].sum()) == 0 and int(state[C.DEPTH][0]) == 0
     assert int((state[C.READ][0] > 0).sum()) == 0
@@ -274,17 +267,18 @@ def test_kept_close_leaves_one_node():
     assert read_order(state) == [12]
 
 
-def test_next_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
+def test_apply_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
     from Language import Grammar, LanguageSpace
     from test_item17_places import model_for
-    listed = Grammar._read_loop_operators(SimpleNamespace(), {'operator': ['attend', 'done', 'next']}, 'compose')
-    assert listed == ('attend', 'done', 'next')
-    assert 'next' in LanguageSpace.TREE_OPERATORS
+    listed = Grammar._read_loop_operators(SimpleNamespace(), {'operator': ['attend', 'done', 'apply']}, 'compose')
+    assert listed == ('attend', 'done', 'apply')
+    assert 'apply' in LanguageSpace.TREE_OPERATORS
+    assert 'next' not in LanguageSpace.TREE_OPERATORS
     model = model_for(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
-        assert 'next' in language.rule_names
-        assert bool(language.runs('next'))
+        assert 'apply' in language.rule_names
+        assert bool(language.runs('apply'))
     finally:
         model.End()
 
@@ -367,14 +361,14 @@ def test_act_reads_the_root_and_paint_puts_it_beside_what_was_painted():
     assert painted[3].tolist() == [1, 0]
     assert int(painted[0][0, 0, 0]) == first and bool((painted[0][0, 1:] < 0).all())
     assert bool((painted[0][1] < 0).all())
-    state = C.next(state, gate)
+    state = C.dequeue(state, gate)
     second = int(C.root(state)[0])
     painted = C.paint(painted, C.act(state, gate))
     assert painted[3].tolist() == [2, 1]
     assert painted[0][0, :2, 0].tolist() == [first, second]
     assert int(painted[0][1, 0, 0]) == second
-    # The root is read and stays.
-    assert int(state[C.DEPTH][0]) == 3
+    # C.act leaves the tree intact; C.dequeue drops the root.
+    assert int(state[C.DEPTH][0]) == 2
 
 
 def test_a_recorded_swap_names_the_action_of_the_rule_that_made_its_node():

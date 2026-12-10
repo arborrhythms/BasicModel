@@ -52,7 +52,7 @@ def world_model(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson
     from test_item17_places import nominate
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue imagine'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue visualize'), taught_cut())
     nominate(model, WORDS)
     read, spares = list(WORDS), list(SPARES)
     while True:
@@ -105,7 +105,7 @@ def imagined(model, held):
     from SentenceAttends import Attends
     R = len(model._concept_owner().basic_percepts.index)
     with torch.no_grad():
-        rows, activity = Attends._imagine(looks_of(model), entry(held, attended_capacity()))
+        rows, activity = Attends._visualize_entry(looks_of(model), entry(held, attended_capacity()))
     field = torch.zeros(R + 1).scatter_reduce(0, torch.where(rows[0] >= 0, rows[0], R), activity[0].float(), 'amax')
     return field[:R]
 

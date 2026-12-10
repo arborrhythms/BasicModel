@@ -100,13 +100,13 @@
       <operator>attend</operator>
       <operator>enqueue</operator>
       <operator>dequeue</operator>
-      <operator>imagine</operator>
-      <operator>think</operator>
+      <operator>apply</operator>
       <operator>conceptualize</operator>
       <operator>visualize</operator>
       <operator>wholes</operator>
       <operator>cognize</operator>
-      <operator>next</operator>
+      <operator>nothing</operator>
+      <operator>everything</operator>
       <operator>remember</operator>
       <operator>act</operator>
       <operator>done</operator>

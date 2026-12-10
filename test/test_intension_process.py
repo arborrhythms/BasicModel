@@ -336,8 +336,8 @@ def test_think_additive_and_cognize_curried_step_in_field_step():
                          truth=torch.tensor([0.6, 0.2]))
     opened = LookInputs(None, None, None, field, None, None, None, None, None)
 
-    after0, _ = Attends._field_step(looks, "think", gate, tree0, opened, None)
-    after1, _ = Attends._field_step(looks, "think", gate, tree1, after0, None)
+    after0, _ = Attends._field_step(looks, "apply", gate, tree0, opened, None)
+    after1, _ = Attends._field_step(looks, "apply", gate, tree1, after0, None)
     torch.testing.assert_close(after1.current[0, rows[0]], torch.tensor([0.7, 0.1]))
     torch.testing.assert_close(after1.current[0, rows[1]], torch.tensor([0.6, 0.2]))
 

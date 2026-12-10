@@ -195,8 +195,10 @@ class RequestRead(nn.Module):
             self.stack_weight = nn.Parameter(
                 self.first.weight.new_zeros(self.width, STMChunks.request_width(*self.stack)))
 
-        # Two native place codes and the present.
+        # Two native place codes and the present, plus reserved-tail pooling.
         self.state_weight = nn.Parameter(self.first.weight.new_zeros(self.width, 2 * WHERE_WIRES + WHEN_WIRES))
+        self.tail_proj = nn.Linear(8, self.width, bias=False, device=device)
+        nn.init.zeros_(self.tail_proj.weight)
         self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
@@ -345,17 +347,36 @@ class RequestRead(nn.Module):
             # A checkpoint made before the read took the stack has no
             # ``stack_weight``: it is read at zero, as it starts.
             state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
+            state_dict.setdefault(prefix + 'tail_proj.weight', torch.zeros_like(self.tail_proj.weight))
             for name, value in self.when.named_parameters():
                 state_dict.setdefault(prefix + 'when.' + name, torch.zeros_like(value))
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
-    def units(self, x, state=None, stack=None):
+    @staticmethod
+    def _tail_features(cognitive_state, device, dtype):
+        """Compact ``[B, 8]`` summary over reserved ``bind_slice`` + ``compile_slice`` tail seats."""
+        B = int(cognitive_state.symbols.shape[0])
+        parts = []
+        for slice_t in (cognitive_state.bind_slice, cognitive_state.compile_slice):
+            if int(slice_t.shape[1]) > 0:
+                s = slice_t.detach().to(device=device, dtype=dtype)
+                parts.append(s.mean(dim=1))
+                parts.append(s.amax(dim=1))
+            else:
+                z = torch.zeros((B, 2), device=device, dtype=dtype)
+                parts.append(z)
+                parts.append(z)
+        return torch.cat(parts, dim=-1)
+
+    def units(self, x, state=None, stack=None, tail=None):
         """The read's units from ``x`` (:meth:`given`), the last look's place
         ``state`` and the STM ``stack``, a state tuple
         (:class:`Memory.STMChunks`) as the parse holds it."""
         hidden = self.first(x)
         if state is not None:
             hidden = hidden + F.linear(state.to(hidden), self.state_weight)
+        if tail is not None and hasattr(self, 'tail_proj') and self.tail_proj is not None:
+            hidden = hidden + self.tail_proj(tail.to(device=hidden.device, dtype=hidden.dtype))
         if stack is not None:
             if self.stm_proj is not None:
                 from Memory import STMChunks
@@ -377,22 +398,20 @@ class RequestRead(nn.Module):
                 hidden = hidden + F.linear(STMChunks.request_view(stack).to(hidden), self.stack_weight)
         return F.relu(hidden)
 
-    def encode_round(self, opened, memory, found, state=None, stack=None):
+    def encode_round(self, opened, memory, found, state=None, stack=None, tail=None):
         """Encode one round's shared attention state from field, memory, availability, place, and STM."""
         x = self.given(opened, memory, found)
-        if stack is None:
-            return self.units(x, state)
-        return self.units(x, state, stack)
+        return self.units(x, state, stack, tail=tail)
 
     def encode_cognitive_state(self, cognitive_state, found, state=None, stack=None):
         """Encode one round directly from a unified symbolic :class:`CognitiveState`."""
-        return self.encode_round(
-            cognitive_state.opened,
-            cognitive_state.primed,
-            found,
-            state,
-            stack,
-        )
+        base = cognitive_state.effective_base
+        has_tail = (int(cognitive_state.bind_slots) > 0) or (int(cognitive_state.compile_slots) > 0)
+        opened_b = cognitive_state.opened[:, :base, :]
+        primed_b = cognitive_state.primed[:, :base, :]
+        x = self.given(opened_b, primed_b, found)
+        tail = self._tail_features(cognitive_state, x.device, x.dtype) if has_tail else None
+        return self.units(x, state, stack, tail=tail)
 
     def request(self, h):
         """The request ``[V, B, 2]``: asked for by the logistic of its read,
@@ -520,7 +539,8 @@ def lit_symbols(owner, field):
     if field is None or codebook is None or getattr(codebook, 'W', None) is None:
         return None
     from BasicPercepts import attended_capacity
-    lanes = field.detach()
+    v_cap = min(int(field.shape[1]), int(codebook.W.shape[0]))
+    lanes = field[:, :v_cap].detach()
     K = min(attended_capacity(), lanes.shape[1])
     strength, rows = lanes.amax(-1).topk(K, -1)
     lit = strength > 0

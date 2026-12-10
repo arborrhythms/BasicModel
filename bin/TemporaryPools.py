@@ -93,28 +93,43 @@ class TemporarySymbolPools(nn.Module):
         self.register_buffer("staged_result", torch.zeros((B, D), device=device, dtype=dtype), persistent=False)
 
     @torch.no_grad()
+    def resize_streams(self, batch: int, device=None) -> None:
+        """Resize all per-stream runtime buffers to ``batch`` while preserving leading state."""
+        new_b = max(1, int(batch))
+        target_dev = self.sigma_intension.device if device is None else torch.device(device)
+        if new_b == self.batch_size and target_dev == self.sigma_intension.device:
+            return
+        keep = min(self.batch_size, new_b)
+        for name, buf in list(self.named_buffers()):
+            shape = (new_b, *buf.shape[1:])
+            if buf.dtype == torch.long:
+                fill = 0
+                if name in ("sigma_occ", "sigma_tick", "pi_symbol", "staged_slot"):
+                    fill = -1
+                fresh = torch.full(shape, fill, dtype=buf.dtype, device=target_dev)
+            elif buf.dtype == torch.bool:
+                fresh = torch.zeros(shape, dtype=buf.dtype, device=target_dev)
+            else:
+                fresh = torch.zeros(shape, dtype=buf.dtype, device=target_dev)
+            fresh[:keep].copy_(buf[:keep].to(device=target_dev, dtype=buf.dtype))
+            self.register_buffer(name, fresh, persistent=False)
+        self.batch_size = new_b
+
+    @torch.no_grad()
     def reset(self, streams: Optional[torch.Tensor | list[int]] = None) -> None:
         """Reset all (or indexed) streams back to zero membership."""
-        idx = slice(None) if streams is None else streams
-        self.sigma_weight[idx].zero_()
-        self.sigma_occ[idx].fill_(-1)
-        self.sigma_intension[idx].zero_()
-        self.sigma_evidence[idx].zero_()
-        self.sigma_where[idx].zero_()
-        self.sigma_when[idx].zero_()
-        self.sigma_tick[idx].fill_(-1)
-        self.sigma_predicates[idx].zero_()
-        self.sigma_active[idx].zero_()
-
-        self.pi_weight[idx].zero_()
-        self.pi_symbol[idx].fill_(-1)
-        self.pi_intension[idx].zero_()
-        self.pi_result[idx].zero_()
-        self.pi_evidence[idx].zero_()
-        self.pi_active[idx].zero_()
-        self.staged_slot[idx].fill_(-1)
-        self.staged_evidence[idx].zero_()
-        self.staged_result[idx].zero_()
+        neg_one_bufs = ("sigma_occ", "sigma_tick", "pi_symbol", "staged_slot")
+        if streams is None:
+            for name, buf in self.named_buffers():
+                buf.fill_(-1 if name in neg_one_bufs else 0)
+            return
+        idx = (
+            streams.nonzero(as_tuple=False).flatten()
+            if torch.is_tensor(streams) and streams.dtype == torch.bool
+            else streams
+        )
+        for name, buf in self.named_buffers():
+            buf[idx] = -1 if name in neg_one_bufs else 0
 
     def snapshot(self) -> dict[str, torch.Tensor]:
         """Clone runtime buffers for explore/exploit round branching."""
@@ -251,6 +266,30 @@ class TemporarySymbolPools(nn.Module):
         ag_act = weighted[..., 1].amax(dim=-1)
         out = torch.stack((for_act, ag_act), dim=-1)
         return out * self.sigma_active[..., None].to(out.dtype)
+
+    def pi_activations(self) -> torch.Tensor:
+        """``[B, compile_slots, 2]`` evidence over active temporary ``Pi`` compilation symbols."""
+        return self.pi_evidence * self.pi_active[..., None].to(self.pi_evidence.dtype)
+
+    def tail_activations(
+        self,
+        batch: Optional[int] = None,
+        *,
+        device=None,
+        dtype: Optional[torch.dtype] = None,
+    ) -> torch.Tensor:
+        """Combined ``[B, bind_slots + compile_slots, 2]`` reserved tail activations."""
+        tail = torch.cat((self.sigma_activations(), self.pi_activations()), dim=1)
+        if device is not None or dtype is not None:
+            tail = tail.to(device=(tail.device if device is None else device), dtype=(tail.dtype if dtype is None else dtype))
+        if batch is not None:
+            B = max(1, int(batch))
+            if tail.shape[0] < B:
+                pad = tail.new_zeros((B - tail.shape[0], tail.shape[1], tail.shape[2]))
+                tail = torch.cat((tail, pad), dim=0)
+            elif tail.shape[0] > B:
+                tail = tail[:B]
+        return tail
 
     def sync_to_cognitive_state(self, cog_state) -> Any:
         """Write current temporary ``Sigma`` activations into ``CognitiveState.bind_slice``."""

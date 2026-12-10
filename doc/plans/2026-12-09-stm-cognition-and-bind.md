@@ -1,4 +1,6 @@
-# Proposed STM interface to cognition
+# Proposed STM interface to cognition — Implemented (Item 1.15, 2026-12-10)
+
+> **Status:** Implemented in Phase 1 & Phase 2 (`bin/STMWorkspace.py`, `bin/TemporaryPools.py`, `bin/ValueOps.py`, `bin/CognitiveState.py`, `bin/RequestRead.py`, `bin/AttentionNetwork.py`, `bin/Memory.py`, `bin/Language.py`, `bin/ThoughtFaces.py`, `bin/SentenceAttends.py`, `bin/Models.py`, `bin/Spaces.py`). Legacy ledger/candidate-pool classes (`STM0`/`STM1`/`MTM0`/`MTM1`/`StagedIdeas`/`MTMPairRows`/`MTMLinks`) remain in place for existing consolidation/candidate callers while `MTMRememberedBuffer`, `ObjectStore`, `AttentionNetwork.mtm_*`, `STMChunks.next`, `think`, `imagine`, and `next` are retired.
 
 STM is a graph operator with a symbolic workspace. Cognition processes percepts, compiles treelets, and drives motor output. STM exchanges symbols with cognition. Only `bind()` gives STM explicit access to MTM.
 

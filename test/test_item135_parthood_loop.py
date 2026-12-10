@@ -24,7 +24,7 @@ import parthood_fixtures as P
 def _looks_pipeline(model):
     from SentenceAttends import AttendBuffer, LookInputs, Attends
     looks = P.looks_of(model)
-    looks._imagine = lambda readings: Attends._imagine(looks, readings)
+    looks._visualize_entry = lambda readings: Attends._visualize_entry(looks, readings)
     looks._field_step = lambda name, sel, stm, inp, buf: Attends._field_step(looks, name, sel, stm, inp, buf)
     return looks, AttendBuffer, LookInputs
 
@@ -43,7 +43,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
     from test_item17_places import nominate
     from test_item18_expect import lesson
 
-    rules = 'attend done enqueue next act dequeue imagine think conceptualize visualize parts wholes cognize intersection union part'
+    rules = 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize intersection union part'
     model = install(lesson(tmp_path, monkeypatch, rules), taught_cut())
     try:
         nominate(model, ('alpha', 'beta'))
@@ -54,16 +54,16 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         width = int(model.conceptualSpace.stm._init_concept_dim)
         cap = attended_capacity()
 
-        def imagine_concept_field(row_id):
-            lit, strength = looks._imagine(P.entry([row_id], cap))
+        def visualize_concept_field(row_id):
+            lit, strength = looks._visualize_entry(P.entry([row_id], cap))
             current = torch.zeros(1, int(owner.nVectors), 2)
             inputs = LookInputs(None, None, None, current, None, None, None, None, None)
             buf = AttendBuffer(torch.tensor([-1]), lit, strength, None)
             inputs, buf = looks._field_step('conceptualize', torch.tensor([True]), None, inputs, buf)
             return lit, strength, inputs
 
-        lit_a, str_a, inp_a = imagine_concept_field(r_alpha)
-        _, _, inp_b = imagine_concept_field(r_beta)
+        lit_a, str_a, inp_a = visualize_concept_field(r_alpha)
+        _, _, inp_b = visualize_concept_field(r_beta)
         act_a = inp_a.current[0, :oz_count, 0].detach()
         act_b = inp_b.current[0, :oz_count, 0].detach()
         c_alpha = owner.concept_of_basic_percept(r_alpha)
@@ -78,7 +78,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         only_stated(owner._concept_allocator.layer(0), both_row)
 
         joint_entry = P.entry([r_alpha, r_beta], cap)
-        lit_ab, str_ab = looks._imagine(joint_entry)
+        lit_ab, str_ab = looks._visualize_entry(joint_entry)
         inputs_ab = LookInputs(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
         buf_ab = AttendBuffer(torch.tensor([-1]), lit_ab, str_ab, None)
         inputs_ab, buf_ab = looks._field_step('conceptualize', torch.tensor([True]), None, inputs_ab, buf_ab)
@@ -92,10 +92,10 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         vec_union = Ops.union(vec_a, vec_b)
         stm = C.empty(1, 8, width, percepts=cap)
         stm, _ = C.deposit(stm, vec_union, torch.tensor([True]), order=0)
-        inputs_think = LookInputs(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
-        inputs_think, _ = looks._field_step('think', torch.tensor([True]), stm, inputs_think, buf_ab)
-        assert torch.isfinite(inputs_think.current).all()
-        assert float(inputs_think.current[0, :oz_count].detach().abs().max()) > 0.0
+        inputs_apply = LookInputs(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
+        inputs_apply, _ = looks._field_step('apply', torch.tensor([True]), stm, inputs_apply, buf_ab)
+        assert torch.isfinite(inputs_apply.current).all()
+        assert float(inputs_apply.current[0, :oz_count].detach().abs().max()) > 0.0
     finally:
         model.End()
 
@@ -120,7 +120,7 @@ def test_unscripted_chooser_attempts_parthood_questions(tmp_path, monkeypatch):
         prompt: str | None = None
         context: tuple = ()
 
-    rules = 'attend done enqueue next act dequeue imagine think conceptualize visualize parts wholes cognize intersection union part'
+    rules = 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize intersection union part'
     model = install(lesson(tmp_path, monkeypatch, rules), taught_cut())
     try:
         words = ('ab', 'cd', 'ef', 'gh')

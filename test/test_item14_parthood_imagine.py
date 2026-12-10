@@ -104,14 +104,14 @@ def test_the_harness_imagines_as_the_loop_does(world, monkeypatch):
     from test_item14_tree_operators import supplied, buffers
     from test_item18_expect import read
     world, model = world
-    original, seen = Attends._imagine, []
+    original, seen = Attends._visualize_entry, []
 
     def imagining(self, readings):
         result = original(self, readings)
         seen.append((tuple(r.clone() for r in readings), tuple(r.clone() for r in result)))
         return result
-    monkeypatch.setattr(Attends, '_imagine', imagining)
-    supplied(model, monkeypatch, ['imagine'])
+    monkeypatch.setattr(Attends, '_visualize_entry', imagining)
+    supplied(model, monkeypatch, ['visualize'])
     try:
         with torch.no_grad():
             read(model, ' '.join(P.WORDS[:3]))
@@ -120,7 +120,7 @@ def test_the_harness_imagines_as_the_loop_does(world, monkeypatch):
     (readings, (rows, activity)), = seen
     assert torch.equal(buffers[-1].percepts, rows)
     with torch.no_grad():
-        again_rows, again_activity = Attends._imagine(P.looks_of(model), readings)
+        again_rows, again_activity = Attends._visualize_entry(P.looks_of(model), readings)
     assert torch.equal(again_rows, rows)
     torch.testing.assert_close(again_activity, activity)
 

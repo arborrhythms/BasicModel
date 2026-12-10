@@ -111,7 +111,9 @@ def test_the_language_space_gives_each_operator_its_need(built):
         return {int(k) for k in kinds[names.index(name)].nonzero().flatten()}
     assert kind('attend') == {NEED_WORD}
     assert kind('done') == {NEED_NOTHING}
-    assert kind('next') == {NEED_TREE}
+    assert kind('apply') == {NEED_END}
+    assert kind('nothing') == {NEED_NOTHING}
+    assert kind('everything') == {NEED_NOTHING}
     binary = [rule.method_name for rule in language._compose_binary_rules]
     unary = [rule.method_name for rule in language._compose_unary_rules]
     ops = language.language_layer.operation_layer
@@ -143,7 +145,7 @@ def test_one_chooser_scores_every_operator_reading_the_same_tree(built):
     assert menu['scores'].shape == (1, len(language.rule_names))
     assert torch.isfinite(menu['scores']).all()
     assert menu['needs'][0, language.rule_names.index('attend')]
-    assert menu['needs'][0, language.rule_names.index('next')]
+    assert menu['needs'][0, language.rule_names.index('apply')]
     assert torch.equal(torch.isfinite(menu['logits']), menu['needs'])
     # What every operator reads is the tree's read: the same read, the same
     # scores; another tree, other scores.

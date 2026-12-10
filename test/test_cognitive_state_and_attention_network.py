@@ -225,31 +225,33 @@ def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network(
 
         optimizer = model.getOptimizer(lr=0.001)
         owners = model.objective_parameter_groups(optimizer)
-        mtm_params = {
-            id(p): p
-            for name, p in model.attention_network.named_parameters()
-            if name.startswith(("mtm_slot.", "mtm_proj.", "mtm_obj_proj."))
-        }
-        dispatch_params = {
-            id(p): p
-            for name, p in model.attention_network.named_parameters()
-            if not name.startswith(("mtm_slot.", "mtm_proj.", "mtm_obj_proj."))
-        }
-        assert mtm_params and dispatch_params
+        rr_params = {id(p): p for p in model.request_read.parameters()}
+        assert id(model.request_read.tail_proj.weight) in rr_params
+        dispatch_params = {id(p): p for p in model.attention_network.parameters()}
+        assert dispatch_params
+        assert not any(
+            n.startswith(("mtm_slot.", "mtm_proj.", "mtm_obj_proj."))
+            for n, _ in model.attention_network.named_parameters()
+        )
         assert set(dispatch_params) <= {id(p) for p in owners["compose_policy"]}
         assert set(dispatch_params) <= {id(p) for p in owners["reconstruction"]}
         assert set(dispatch_params).isdisjoint({id(p) for p in owners["attention"]})
-        assert set(mtm_params) <= {id(p) for p in owners["attention"]}
-        assert set(mtm_params).isdisjoint({id(p) for p in owners["reconstruction"]})
+        assert set(rr_params) <= {id(p) for p in owners["attention"]}
+        assert set(rr_params).isdisjoint({id(p) for p in owners["reconstruction"]})
         assert len({id(p) for p in owners["attention"]} & {id(p) for p in owners["reconstruction"]}) == 0
 
-        # Legacy checkpoints lacking attention_network.* keys load strictly without errors.
+        # Legacy checkpoints lacking attention_network.* OR carrying retired mtm_* keys load cleanly.
         legacy = {
             k: v.clone()
             for k, v in model.state_dict().items()
             if not k.startswith("attention_network.")
         }
         model.load_state_dict(legacy, strict=True)
+        with_retired_mtm = dict(model.state_dict())
+        with_retired_mtm["attention_network.mtm_slot.weight"] = torch.zeros(1, 1)
+        with_retired_mtm["attention_network.mtm_proj.weight"] = torch.zeros(1, 1)
+        with_retired_mtm["attention_network.mtm_obj_proj.weight"] = torch.zeros(1, 1)
+        model.load_state_dict(with_retired_mtm, strict=True)
     finally:
         model.End()
         model.symbolSpace.soft_reset()

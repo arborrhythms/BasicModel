@@ -12471,21 +12471,19 @@ class LanguageSpace(nn.Module):
     @classmethod
     def _canonical_op(cls, name):
         return cls.OPERATOR_ALIASES.get(name, name)
-    # The operators of the STM tree that are not rules: ``next`` puts a
-    # row's root at the end of its vine (:meth:`Memory.STMChunks.next`).
-    # ``act``, ``think`` and ``dequeue`` take the root, the oldest entry,
-    # off the tree (:meth:`Memory.STMChunks.dequeue`): ``act`` takes it down
-    # the way back to the motor field and emits it
-    # (:meth:`SentenceAttends.Attends._generate`), ``think`` presents it to
-    # cognition, ``dequeue`` drops it (Alec, 2026-12-08: "those are the three
-    # options for elements leaving stm, and enqueue is the one way in from
-    # sensory cortex").
-    # ``imagine`` takes the root down the model's way back to the basic
-    # percepts and lights the attended buffer with it; the root stays
-    # (:meth:`SentenceAttends.Attends._imagine`).
+    # The operators of the STM tree that are not rules: ``act``, ``apply`` and
+    # ``dequeue`` take the root, the oldest entry, off the tree
+    # (:meth:`Memory.STMChunks.dequeue`): ``act`` takes it down the way back to
+    # the motor field and emits it (:meth:`SentenceAttends.Attends._generate`),
+    # ``apply`` presents it to cognition, ``dequeue`` compiles the head treelet
+    # in cognition into the temporary Pi pool and removes it from STM (with
+    # ``1/8`` STM recency decay on ``attend``/``cognize`` replacing ``next``).
+    # ``visualize`` projects either the active symbolic field or the focused STM
+    # root top-down into the attended sensory buffer without consuming the tree;
+    # ``nothing`` and ``everything`` darken or illuminate the symbolic field.
     DIRECTED_RELATIONS = ('is-a', 'has-a')
-    FIELD_OPERATORS = ('think', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize')
-    TREE_OPERATORS = ('next', 'act', 'dequeue', 'imagine', *FIELD_OPERATORS, 'remember')
+    FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything')
+    TREE_OPERATORS = ('act', 'dequeue', *FIELD_OPERATORS, 'remember')
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12628,9 +12626,9 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_END] = True
             if name in arity:
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
-            if name in generate or name in self.generate_operators or name == 'next':
+            if name in generate or name in self.generate_operators:
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'dequeue', 'imagine', 'think', 'remember'):
+            if name in ('act', 'dequeue', 'apply', 'remember'):
                 kinds[i, NEED_END] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
@@ -12654,11 +12652,9 @@ class LanguageSpace(nn.Module):
                 declare(i, LOOK_WRITES)
             if name == self.ENQUEUE_OPERATOR:
                 declare(i, PUSH_WRITES)
-            if name == 'next':
+            if name in ('act', 'apply', 'dequeue', 'remember'):
                 declare(i, TREE_WRITES)
-            if name in ('act', 'think', 'dequeue', 'remember'):
-                declare(i, TREE_WRITES)
-            if name in ('imagine', 'visualize'):
+            if name == 'visualize':
                 declare(i, LOOK_WRITES)
             elif name in self.FIELD_OPERATORS:
                 declare(i, (STORE_ACTIVATION,))
