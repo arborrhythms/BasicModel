@@ -1,15 +1,16 @@
-"""Preallocated per-stream bind-link and refcount manager for temporary ``Sigma`` concepts.
+"""Preallocated per-stream temporary concept and bind-link manager.
 
-Implements MTM's narrow binding role:
-- ``bind()`` creates a temporary high-order ``Sigma`` concept over the bound
-  identities in the tree and surfaces it in the reserved tail seats of
-  :class:`CognitiveState`, while preserving immutable source ``.where``,
-  ``.when``, ``.tick``, and occurrence references for time-ordered retrieval.
+Implements MTM's narrow temporary concept & pass-through symbol table:
+- Unified temporary concept slots for both ``bind()`` (high-order ``Sigma``
+  equivalence classes over bound identities) and ``apply()`` / ``dequeue()``
+  (unquantized STM ideas allocated at a given order with a pass-through symbol
+  seat in :class:`CognitiveState`, without forcing quantization onto base
+  concepts), preserving immutable source ``.where``, ``.when``, ``.tick``, and
+  occurrence references for time-ordered retrieval.
 - Reference counting & scheduled deletion: creating or reusing a temporary
-  ``Sigma`` bind increments ``sigma_refcount``; ``release_ref`` decrements it and
-  marks ``sigma_scheduled_delete = True`` when the count reaches zero;
-  ``sweep_deleted`` clears scheduled slots on inter-sentence close or before
-  allocating a fresh slot.
+  concept increments ``sigma_refcount``; ``release_ref`` decrements it and marks
+  ``sigma_scheduled_delete = True`` when the count reaches zero; ``sweep_deleted``
+  clears scheduled slots on inter-sentence close or before allocating a fresh slot.
 - Per-stream isolation: all tensors are non-parameter runtime buffers with
   ``resize_streams()``, ``snapshot()``, ``restore()``, and ``reset()``.
 """
@@ -34,7 +35,11 @@ def _as_vec(val: Any, length: int, *, device, dtype, fill: float = 0.0) -> torch
 
 
 class BindSymbolLinks(nn.Module):
-    """Per-stream bind links, refcounts, and scheduled deletion over temporary ``Sigma`` concepts."""
+    """Per-stream temporary concepts, pass-through symbol activations, refcounts, and scheduled deletion."""
+
+    KIND_EMPTY = 0
+    KIND_BIND = 1
+    KIND_IDEA = 2
 
     def __init__(
         self,
@@ -72,6 +77,8 @@ class BindSymbolLinks(nn.Module):
         self.register_buffer("sigma_tick", torch.full((B, Kb, M), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_predicates", torch.zeros((B, Kb, M, D), device=device, dtype=dtype), persistent=False)
         self.register_buffer("sigma_active", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
+        self.register_buffer("sigma_order", torch.full((B, Kb), -1, device=device, dtype=torch.long), persistent=False)
+        self.register_buffer("sigma_kind", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_refcount", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_scheduled_delete", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
 
@@ -86,7 +93,7 @@ class BindSymbolLinks(nn.Module):
         for name, buf in list(self.named_buffers()):
             shape = (new_b, *buf.shape[1:])
             if buf.dtype == torch.long:
-                fill = -1 if name in ("sigma_occ", "sigma_tick") else 0
+                fill = -1 if name in ("sigma_occ", "sigma_tick", "sigma_order") else 0
                 fresh = torch.full(shape, fill, dtype=buf.dtype, device=target_dev)
             else:
                 fresh = torch.zeros(shape, dtype=buf.dtype, device=target_dev)
@@ -97,7 +104,7 @@ class BindSymbolLinks(nn.Module):
     @torch.no_grad()
     def reset(self, streams: Optional[torch.Tensor | list[int]] = None) -> None:
         """Reset all (or indexed) streams back to zero membership."""
-        neg_one_bufs = ("sigma_occ", "sigma_tick")
+        neg_one_bufs = ("sigma_occ", "sigma_tick", "sigma_order")
         if streams is None:
             for name, buf in self.named_buffers():
                 buf.fill_(-1 if name in neg_one_bufs else 0)
@@ -131,6 +138,8 @@ class BindSymbolLinks(nn.Module):
         self.sigma_tick[s, slot].fill_(-1)
         self.sigma_predicates[s, slot].zero_()
         self.sigma_active[s, slot] = False
+        self.sigma_order[s, slot] = -1
+        self.sigma_kind[s, slot] = self.KIND_EMPTY
         self.sigma_refcount[s, slot] = 0
         self.sigma_scheduled_delete[s, slot] = False
 
@@ -210,6 +219,7 @@ class BindSymbolLinks(nn.Module):
         o2: dict[str, Any],
         *,
         base_symbols: int = 0,
+        order: Optional[int] = None,
     ) -> tuple[int, int]:
         """Bind ``o1`` and ``o2`` into a temporary high-order ``Sigma`` concept; return ``(seat, slot)``."""
         s = int(stream)
@@ -228,11 +238,183 @@ class BindSymbolLinks(nn.Module):
             slot = int(inactive[0])
             self._clear_slot(s, slot)
             self.sigma_active[s, slot] = True
+        self.sigma_kind[s, slot] = self.KIND_BIND
+        if order is not None:
+            self.sigma_order[s, slot] = max(0, int(order))
+        else:
+            o_in = max(int(o1.get("order", -1)), int(o2.get("order", -1)))
+            if o_in >= 0:
+                self.sigma_order[s, slot] = o_in + 1
         self._append_member(s, slot, o1)
         self._append_member(s, slot, o2)
         self.sigma_refcount[s, slot] += 1
         self.sigma_scheduled_delete[s, slot] = False
         return int(base_symbols) + slot, slot
+
+    @torch.no_grad()
+    def allocate_concept(
+        self,
+        stream: int,
+        *,
+        intension: Any,
+        order: int = 0,
+        evidence: Any = (1.0, 0.0),
+        where: Any = None,
+        when: Any = None,
+        tick: int = -1,
+        occ_id: int = -1,
+        base_symbols: int = 0,
+    ) -> tuple[int, int]:
+        """Allocate a temporary concept + pass-through symbol seat for ``apply()`` / ``dequeue()``."""
+        s = int(stream)
+        if not (0 <= s < self.batch_size):
+            raise IndexError(f"stream index {s} out of range for batch_size={self.batch_size}")
+        inactive = (~self.sigma_active[s]).nonzero(as_tuple=False).flatten()
+        if not inactive.numel():
+            self.sweep_deleted(s)
+            inactive = (~self.sigma_active[s]).nonzero(as_tuple=False).flatten()
+        if not inactive.numel():
+            raise OverflowError(f"Temporary concept slots exhausted on stream {s} (bind_slots={self.bind_slots})")
+        slot = int(inactive[0])
+        self._clear_slot(s, slot)
+        self.sigma_active[s, slot] = True
+        self.sigma_kind[s, slot] = self.KIND_IDEA
+        self.sigma_order[s, slot] = max(0, int(order))
+        self.sigma_refcount[s, slot] = 1
+        self.sigma_scheduled_delete[s, slot] = False
+        self._append_member(
+            s,
+            slot,
+            {
+                "occ_id": int(occ_id),
+                "intension": intension,
+                "evidence": evidence,
+                "where": where,
+                "when": when,
+                "tick": int(tick),
+                "weight": 1.0,
+            },
+        )
+        return int(base_symbols) + slot, slot
+
+    def concept_at(self, stream: int, slot: int) -> Optional[dict[str, Any]]:
+        """Return metadata and unquantized intension for temporary concept ``slot``, if active."""
+        s = int(stream)
+        k = int(slot)
+        if not (0 <= s < self.batch_size) or not (0 <= k < self.bind_slots) or not bool(self.sigma_active[s, k]):
+            return None
+        acts = self.sigma_activations()
+        return {
+            "slot": k,
+            "kind": int(self.sigma_kind[s, k]),
+            "order": int(self.sigma_order[s, k]),
+            "intension": self.sigma_intension[s, k, 0].detach().clone(),
+            "evidence": acts[s, k].detach().clone(),
+            "where": self.sigma_where[s, k, 0].detach().clone(),
+            "when": self.sigma_when[s, k, 0].detach().clone(),
+            "tick": int(self.sigma_tick[s, k, 0]),
+            "occ_id": int(self.sigma_occ[s, k, 0]),
+            "refcount": int(self.sigma_refcount[s, k]),
+            "scheduled_delete": bool(self.sigma_scheduled_delete[s, k]),
+        }
+
+    def initial_loop_carry(
+        self,
+        batch: int,
+        *,
+        width: int,
+        device,
+        dtype: torch.dtype,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Fixed-shape 5-tensor carry for temporary concepts inside ``torch.while_loop``."""
+        B = max(1, int(batch))
+        Kb = self.bind_slots
+        D = max(1, int(width))
+        pool_tail = self.tail_activations(B, device=device, dtype=dtype)
+        pool_intension = torch.zeros((B, Kb, D), device=device, dtype=dtype)
+        pool_order = torch.full((B, Kb), -1, device=device, dtype=torch.long)
+        pool_written = torch.zeros((B, Kb), device=device, dtype=torch.bool)
+        pool_cursor = torch.zeros((B,), device=device, dtype=torch.long)
+        keep = min(B, self.batch_size)
+        if keep > 0:
+            w_copy = min(D, self.width)
+            pool_intension[:keep, :, :w_copy].copy_(
+                self.sigma_intension[:keep, :, 0, :w_copy].to(device=device, dtype=dtype)
+            )
+            pool_order[:keep].copy_(self.sigma_order[:keep].to(device=device))
+            inactive = ~self.sigma_active[:keep].to(device=device)
+            has_free = inactive.any(dim=-1)
+            first_free = torch.where(has_free, inactive.long().argmax(dim=-1), 0)
+            pool_cursor[:keep].copy_(first_free)
+        return (pool_tail, pool_intension, pool_order, pool_written, pool_cursor)
+
+    @staticmethod
+    def allocate_in_carry(
+        pool_carry: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
+        gate: torch.Tensor,
+        *,
+        intension: torch.Tensor,
+        order: torch.Tensor,
+        evidence: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Branchless fullgraph-safe allocation of a temporary concept + pass-through symbol inside ``while_loop``."""
+        pool_tail, pool_intension, pool_order, pool_written, pool_cursor = pool_carry
+        B, Kb, D = pool_intension.shape
+        dev = pool_tail.device
+        fire = gate.reshape(B).to(device=dev, dtype=torch.bool)
+        slot = pool_cursor % Kb
+        slot_mask = fire[:, None] & (torch.arange(Kb, device=dev)[None, :] == slot[:, None])
+        ev = evidence.to(device=dev, dtype=pool_tail.dtype)
+        fallback = ev.new_tensor((1.0, 0.0)).expand_as(ev)
+        ev = torch.where(ev.abs().sum(dim=-1, keepdim=True) > 0, ev, fallback)
+        vec = intension.to(device=dev, dtype=pool_intension.dtype)
+        if vec.shape[-1] > D:
+            vec = vec[..., :D]
+        elif vec.shape[-1] < D:
+            vec = torch.cat((vec, vec.new_zeros((B, D - vec.shape[-1]))), dim=-1)
+        ord_v = order.to(device=dev, dtype=pool_order.dtype).clamp_min(0)
+        next_tail = torch.where(slot_mask[..., None], ev[:, None, :], pool_tail)
+        next_int = torch.where(slot_mask[..., None], vec[:, None, :], pool_intension)
+        next_ord = torch.where(slot_mask, ord_v[:, None], pool_order)
+        next_written = pool_written | slot_mask
+        next_cursor = torch.where(fire, (slot + 1) % Kb, pool_cursor)
+        return (next_tail, next_int, next_ord, next_written, next_cursor)
+
+    @torch.no_grad()
+    def sync_from_carry(
+        self,
+        pool_carry: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
+    ) -> int:
+        """Persist any loop-allocated temporary concepts back into MTM's ``BindSymbolLinks`` table."""
+        pool_tail, pool_intension, pool_order, pool_written, _ = pool_carry
+        if not bool(pool_written.any()):
+            return 0
+        B = int(pool_written.shape[0])
+        if B > self.batch_size:
+            self.resize_streams(B, device=self.sigma_intension.device)
+        dev = self.sigma_intension.device
+        dt = self.sigma_intension.dtype
+        w_copy = min(self.width, int(pool_intension.shape[-1]))
+        count = 0
+        for s in range(B):
+            slots = pool_written[s].nonzero(as_tuple=False).flatten().tolist()
+            for slot in slots:
+                k = int(slot)
+                self._clear_slot(s, k)
+                self.sigma_active[s, k] = True
+                self.sigma_kind[s, k] = self.KIND_IDEA
+                self.sigma_order[s, k] = int(pool_order[s, k])
+                self.sigma_refcount[s, k] = 1
+                self.sigma_scheduled_delete[s, k] = False
+                self.sigma_weight[s, k, 0] = 1.0
+                self.sigma_intension[s, k, 0, :w_copy].copy_(
+                    pool_intension[s, k, :w_copy].detach().to(device=dev, dtype=dt)
+                )
+                self.sigma_evidence[s, k, 0].copy_(
+                    pool_tail[s, k].detach().to(device=dev, dtype=dt)
+                )
+                count += 1
+        return count
 
     @torch.no_grad()
     def add_ref(self, stream: int, slot_or_occ: int, *, by_occ: bool = False) -> int:
@@ -374,3 +556,6 @@ class BindSymbolLinks(nn.Module):
             "latest": (members[-1] if members else None),
             "latest_predicate": (with_pred[-1] if with_pred else (members[-1] if members else None)),
         }
+
+
+TemporaryConceptLinks = BindSymbolLinks

@@ -56,6 +56,9 @@ def test_retired_legacy_classes_and_ledger_views_absent():
         "_staged_ideas",
     ):
         assert not hasattr(mtm, attr), f"MediumTermMemory.{attr} must be retired"
+    from ReferenceLedger import ReferenceLedger
+    assert isinstance(mtm.reference_ledger, ReferenceLedger)
+    assert not any(isinstance(v, (dict, list, set)) for k, v in mtm.__dict__.items() if not k.startswith('_'))
     assert isinstance(mtm.entries, dict)
     assert isinstance(mtm.names, dict)
     assert isinstance(mtm.pending, dict)

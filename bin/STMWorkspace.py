@@ -480,8 +480,15 @@ class DecayingSTM:
         state: DecayingSTMState,
         cog_state,
         gate: Optional[torch.Tensor] = None,
+        *,
+        bind_links=None,
     ):
-        """Pop the STM head and write its concept/symbol activation directly back to ``CognitiveState``."""
+        """Pop the STM head and write its concept/symbol activation back to ``CognitiveState``.
+
+        When ``symbol < 0`` (novel/composed STM idea) and ``bind_links`` is provided, allocates a
+        temporary concept at the idea's ``order`` and activates its pass-through symbol in
+        ``CognitiveState.bind_slice`` without quantizing onto base concepts.
+        """
         next_state, info = DecayingSTM.dequeue_head(state, gate=gate)
         syms = cog_state.symbols
         V = cog_state.effective_base
@@ -489,8 +496,27 @@ class DecayingSTM:
         fallback = ev.new_tensor((1.0, 0.0)).expand_as(ev)
         ev = torch.where(ev.abs().sum(dim=-1, keepdim=True) > 0, ev, fallback)
         sym = info["symbol"].to(device=syms.device, dtype=torch.long)
-        valid_sym = info["valid"].to(device=syms.device) & (sym >= 0) & (sym < V)
+        valid_base = info["valid"].to(device=syms.device) & (sym >= 0) & (sym < V)
         indices = torch.arange(syms.shape[1], device=syms.device)[None, :, None]
-        mask = valid_sym[:, None, None] & (indices == sym.clamp(0, max(0, V - 1))[:, None, None])
+        mask = valid_base[:, None, None] & (indices == sym.clamp(0, max(0, V - 1))[:, None, None])
         updated = torch.where(mask, torch.maximum(syms, ev[:, None, :]), syms)
+        if bind_links is not None and int(cog_state.bind_slots) > 0:
+            novel = info["valid"].to(device=syms.device) & (sym < 0)
+            for b in range(int(syms.shape[0])):
+                if not bool(novel[b]):
+                    continue
+                seat, _slot = bind_links.allocate_concept(
+                    b,
+                    intension=info["intension"][b],
+                    order=max(0, int(info["order"][b].item())),
+                    evidence=ev[b],
+                    where=info["where"][b],
+                    when=info["when"][b],
+                    tick=int(info["tick"][b].item()),
+                    occ_id=int(info["occurrence"][b].item()),
+                    base_symbols=V,
+                )
+                if 0 <= seat < updated.shape[1]:
+                    updated = updated.clone()
+                    updated[b, seat] = torch.maximum(updated[b, seat], ev[b])
         return next_state, cog_state.with_symbols(updated), info

@@ -34,8 +34,13 @@ def _as_previous(previous, like):
     return previous.to(like)
 
 
-def present_stm_root(owner, stm, current):
-    """Read the oldest STM entry as a concept-field increment ``[V, B, 1, 2]``."""
+def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
+    """Read the oldest STM entry as a concept-field increment ``[V, B, 1, 2]``.
+
+    When ``quantize_unidentified=False``, unidentified/novel STM entries receive no
+    soft-quantization onto existing base concepts (they allocate a temporary concept
+    with a pass-through symbol in MTM instead).
+    """
     from ConceptualMatch import match
     from FieldProjection import seated_names
 
@@ -45,12 +50,8 @@ def present_stm_root(owner, stm, current):
     batch = torch.arange(len(root), device=root.device)
     point = stm[STMChunks.BUFFER][batch, root]
     order = stm[STMChunks.ORDERS][batch, root]
-    codes = owner.similarity_codebook.lookup_rows(rows).to(point)
-    poles = [match(point[None], codes[:, None], codebook=owner.similarity_codebook, lane=lane)[0] for lane in (0, 1)]
-    orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)
     names, live = seated_names(owner._concept_allocator, V, current)
     occupied = (names[:-1] >= 0) & live
-    matched = torch.stack(poles, -1) * ((orders[:, None] == order) & occupied[:, None])[..., None]
     address = stm[STMChunks.ROWS][batch, root]
     identified = (stm[STMChunks.NAMED][batch, root] > 0) | (stm[STMChunks.CHILDREN][batch, root, 0] < 0)
     located = (rows[:, None] == address) & occupied[:, None] & identified
@@ -59,6 +60,12 @@ def present_stm_root(owner, stm, current):
     presence = torch.stack((activation, torch.zeros_like(activation)), -1)
     evidence = torch.where(truth.ne(0).any(-1, keepdim=True), truth, presence)
     named = located[..., None] * evidence
+    if not quantize_unidentified:
+        return named.unsqueeze(2).to(current)
+    codes = owner.similarity_codebook.lookup_rows(rows).to(point)
+    poles = [match(point[None], codes[:, None], codebook=owner.similarity_codebook, lane=lane)[0] for lane in (0, 1)]
+    orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)
+    matched = torch.stack(poles, -1) * ((orders[:, None] == order) & occupied[:, None])[..., None]
     return torch.where(located.any(0)[None, :, None], named, matched).unsqueeze(2).to(current)
 
 

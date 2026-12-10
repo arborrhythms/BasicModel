@@ -32,16 +32,16 @@ The operations fall into four groups by what they act on.
 
 ### Expected STM traversal for comprehension
 
-Words arrive by `attend` and enter the tree by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operation steps through the chunks. `dequeue` transfers a concept from STM back to cognition (the inverse of `enqueue`), `act` speaks it, and `remember` keeps it.
+Words arrive by `attend` and enter the tree by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operation steps through the chunks. `dequeue` transfers a concept from STM back to cognition (the inverse of `enqueue`; novel composed ideas without a base concept allocate a temporary concept and pass-through symbol in MTM without quantizing onto base concepts), `act` speaks it, and `remember` keeps it.
 
 ## STM operators
 
 These move content between the tree and everything else. A node of the tree holds a result beside the application that made it.
 
   - **`enqueue`** — From the cognitive graph to the tree: the symbol of what is active becomes a node in STM.
-  - **`dequeue`** — From the tree to the cognitive graph: the inverse of `enqueue`, transferring the head concept back into cognition (`CognitiveState`) and removing it from STM.
+  - **`dequeue`** — From the tree to the cognitive graph: the inverse of `enqueue`, transferring the head concept back into cognition (`CognitiveState`) and removing it from STM. Known concepts light their symbol seat directly; novel composed ideas allocate a temporary concept at the idea's order in MTM (`BindSymbolLinks`) with a single pass-through symbol activation (no soft-quantization onto base concepts).
   - **`remember`** — Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field.
-  - **`bind`** — Join two elements whose identities are one. MTM links a high-order temporary `Sigma` symbol over the bound identities in the tree and reference-counts it for scheduled deletion when no longer used.
+  - **`bind`** — Join two elements whose identities are one. MTM links a high-order temporary `Sigma` symbol over the bound identities in the same temporary concept table (with a pass-through symbol in `CognitiveState`) and reference-counts it for scheduled deletion when no longer used.
   - **`act`** — Client of live symbols (`CognitiveState`): run the learned `MotorNetwork` over live symbolic activations (base symbols and reserved tail seats) and paint a brush stroke onto `MotorCortex`, accumulating strokes across rounds until sentence close writes to output. Leaves STM untouched.
   - **`done`** — Close the row.
 

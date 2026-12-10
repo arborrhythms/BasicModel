@@ -60,8 +60,8 @@ OWNER_RATCHET_LIMITS = {
     "ConceptualSpace": (10, 2),
     "SymbolSpace": (1, 0),
     "ShortTermMemory": (1, 1),
-    # 3 direct host dicts (entries, names, pending) after moving WordLexicon (sightings, word_pool, word_ties, placement_contexts) to ConceptualSpace.
-    "MediumTermMemory": (3, 0),
+    # 0 direct host dicts (all host reference dicts moved to ReferenceLedger submodule; only bind_links + reference_ledger submodules).
+    "MediumTermMemory": (0, 0),
     "LTM0": (1, 0),
 }
 MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 225
@@ -379,8 +379,10 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert set(STMChunks.IDEA_FIELDS).isdisjoint(set(STMChunks.RELATION_FIELDS))
     assert (STMChunks.OCCURRENCE, STMChunks.SYMBOL, STMChunks.RELATION) == (OCCURRENCE, SYMBOL, RELATION) == (1, 2, 3)
 
-    # Phase 3/B1: MediumTermMemory uses 3 direct host ledger dicts (entries, names, pending) + BindSymbolLinks (word lexicon & placement_contexts live on ConceptualSpace/WordLexicon).
+    # Phase 3/B2: MediumTermMemory owns BindSymbolLinks + quarantined ReferenceLedger submodules (0 raw host dicts directly on MTM).
+    from ReferenceLedger import ReferenceLedger
     mtm = MediumTermMemory(8, horizon=2, n_vectors=16, field_width=4, streams=1, concept_dim=4)
+    assert isinstance(mtm.reference_ledger, ReferenceLedger)
     assert not hasattr(mtm, "_cache") and not hasattr(mtm, "_ledger_views")
     for retired_mtm_attr in ("pools", "cache_retrieved", "retrieved", "evict_retrieved",
                              "clear_retrieved", "_retrieved_meta", "consolidate_idea",

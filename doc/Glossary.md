@@ -385,13 +385,15 @@ sentence is read and thought about in a single-parent tree (`DecayingSTM` /
 or attend, decaying by `1/8` per cognition tick). In the source:
 `ShortTermMemory` (with working idea/relation rows in `Ideas` / `Relations`).
 
-**MTM.** Medium-term memory: manages high-order temporary `Sigma` binding links
-(`BindSymbolLinks`) for `bind()` identity equivalence classes in the tree,
-reference-counting active links and scheduling unreferenced slots for deletion
-(`sweep_deleted`), plus short-horizon object-identity bookkeeping. `dequeue()`
-transfers concepts directly back from STM to cognition (`CognitiveState`),
-`query()` places LTM results into STM (not an MTM cache), and implicit
-`Pi`/`Sigma` candidate rows live directly on each `Layer` (`Layers.Layer`).
+**MTM.** Medium-term memory: manages the unified per-stream table of temporary
+concepts and pass-through symbols (`BindSymbolLinks` / `TemporaryConceptLinks`)
+shared by `bind()` (high-order temporary `Sigma` identity equivalence classes)
+and `apply()` / `dequeue()` on novel STM ideas (single pass-through symbol +
+concept activation at the idea's order without forced base quantization),
+reference-counting active slots and scheduling unreferenced ones for deletion
+(`sweep_deleted`). Legacy host-side reference/candidate/pending bookkeeping is
+quarantined in `ReferenceLedger`; `query()` places LTM results into STM, and
+implicit `Pi`/`Sigma` candidate rows live directly on each `Layer` (`Layers.Layer`).
 In the source: `MediumTermMemory`.
 
 **Candidate.** An implicit `Pi` or `Sigma` row/entry on trial directly inside

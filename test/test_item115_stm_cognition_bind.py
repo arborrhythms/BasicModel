@@ -467,6 +467,8 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
             elif pushed_once and "cognize" in script:
                 script.remove("cognize")
                 action = can_attend.long().new_full(can_attend.shape, push_col + 1 + cog_idx)
+            elif not script:
+                action = torch.ones_like(can_attend, dtype=torch.long)
             elif bool(can_attend.any()):
                 action = torch.zeros_like(can_attend, dtype=torch.long)
             else:
@@ -506,5 +508,127 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
             owner.mtm.bind_links.sweep_deleted(0)
             assert not bool(owner.mtm.bind_links.sigma_active[0, slot])
             _ = tail
+    finally:
+        model.End()
+
+
+def test_unified_temporary_concepts_allocate_for_novel_apply_dequeue_without_quantizing():
+    """Novel STM ideas allocate temporary concepts at order + pass-through symbols in CognitiveState."""
+    from TemporaryPools import TemporaryConceptLinks
+
+    B, V_base, K_bind, D = 1, 16, 4, 8
+    links = TemporaryConceptLinks(B, bind_slots=K_bind, width=D)
+    unquantized = torch.tensor([0.3, -0.7, 0.25, 0.9, -0.1, 0.4, 0.0, 0.6])
+    ev = torch.tensor([[0.75, 0.10]])
+
+    # Direct temporary concept allocation at order=2 shares the BindSymbolLinks table & refcounting.
+    seat, slot = links.allocate_concept(0, intension=unquantized, order=2, evidence=ev[0], base_symbols=V_base)
+    assert seat == V_base + slot and int(links.sigma_kind[0, slot]) == TemporaryConceptLinks.KIND_IDEA
+    assert int(links.sigma_order[0, slot]) == 2
+    rec = links.concept_at(0, slot)
+    assert rec is not None and rec["order"] == 2
+    torch.testing.assert_close(rec["intension"], unquantized)
+    assert links.release_ref(0, slot) == 0 and links.sweep_deleted(0) == 1
+    assert links.concept_at(0, slot) is None
+
+    # DecayingSTM.dequeue_to_cognitive on a novel (symbol=-1, order=2) head lights ONLY the pass-through symbol.
+    stm0 = DecayingSTM.empty(B, width=D)
+    stm1, _ = DecayingSTM.enqueue(stm0, None, intension=unquantized.unsqueeze(0), evidence=ev,
+                                  symbol=torch.tensor([-1]), order=torch.tensor([2]), tick=torch.tensor([5]))
+    dark_cog = CognitiveState.from_open(torch.zeros(B, V_base, 2), bind_slots=K_bind)
+    stm2, cog_after, desc = DecayingSTM.dequeue_to_cognitive(stm1, dark_cog, bind_links=links)
+    assert bool(desc["valid"][0]) and not bool(DecayingSTM.roots_mask(stm2).any())
+    assert float(cog_after.symbols[0, :cog_after.effective_base].abs().sum()) == 0.0
+    torch.testing.assert_close(cog_after.bind_slice[0, 0], ev[0])
+    rec2 = links.concept_at(0, 0)
+    assert rec2 is not None and rec2["order"] == 2 and rec2["kind"] == TemporaryConceptLinks.KIND_IDEA
+    torch.testing.assert_close(rec2["intension"], unquantized)
+
+
+def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantization(tmp_path, monkeypatch):
+    """On a novel composed STM idea (root_row=-1), nothing() -> apply() activates ONLY its temporary
+    concept + pass-through symbol in CognitiveState.bind_slice (no forced base-concept quantization)."""
+    from Language import LanguageSpace
+    from Memory import STMChunks
+    from SentenceAttends import Attends
+    from TemporaryPools import BindSymbolLinks
+    from reading_fixtures import use_eager_reading
+    from test_compiled_word_chunk import _tiny_canonical_model
+    from test_item17_places import nominate
+    from test_item18_expect import read
+
+    use_eager_reading(monkeypatch)
+    model = _tiny_canonical_model(
+        tmp_path,
+        monkeypatch,
+        batch_size=1,
+        concept_rows=64,
+        dimension=16,
+        ltm_capacity=64,
+        language_overrides={"rulesAvailable": "attend done apply nothing"},
+        architecture_overrides={"stmSentenceReset": True, "explorePaths": 1},
+    )
+    try:
+        nominate(model, ("alpha",))
+        owner = model._concept_owner()
+        chooser = model._stm_reducer()
+        choose_look = chooser.choose_look
+        names = LanguageSpace.TREE_OPERATORS
+        nothing_idx = names.index("nothing")
+        apply_idx = names.index("apply")
+        novel_vec = torch.linspace(-0.5, 0.5, int(owner.concept_dim)).unsqueeze(0)
+        novel_truth = torch.tensor([[0.8, 0.2]])
+        orig_body = Attends._run_compose_loop_body
+        script = ["nothing", "apply"]
+
+        def wrapped_body(self):
+            orig_open = self.compose_state[0]
+
+            def seeded_open():
+                grammar, report = orig_open()
+                stm_t = grammar[2][0]
+                if stm_t is not None:
+                    gate = torch.ones((stm_t[0].shape[0],), dtype=torch.bool, device=stm_t[0].device)
+                    vec = novel_vec.expand(stm_t[0].shape[0], -1).to(device=stm_t[0].device, dtype=stm_t[STMChunks.BUFFER].dtype)
+                    tr = novel_truth.expand(stm_t[0].shape[0], -1).to(device=stm_t[0].device, dtype=stm_t[STMChunks.TRUTH].dtype)
+                    stm_t, _ = STMChunks.deposit(stm_t, vec, gate, order=2, named=False, truth=tr)
+                    grammar = (*grammar[:2], (stm_t, *grammar[2][1:]), *grammar[3:])
+                return grammar, report
+
+            self.compose_state = (seeded_open, *self.compose_state[1:])
+            return orig_body(self)
+
+        def scripted(key, can_attend, **options):
+            from reading_fixtures import push_action
+            push_col = int(push_action(chooser, options))
+            if "nothing" in script:
+                script.remove("nothing")
+                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + nothing_idx)
+            elif "apply" in script:
+                script.remove("apply")
+                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + apply_idx)
+            elif not script:
+                action = torch.ones_like(can_attend, dtype=torch.long)
+            elif bool(can_attend.any()):
+                action = torch.zeros_like(can_attend, dtype=torch.long)
+            else:
+                action = torch.ones_like(can_attend, dtype=torch.long)
+            options["replay_action"] = action
+            return choose_look(key, can_attend, **options)
+
+        monkeypatch.setattr(Attends, "_run_compose_loop_body", wrapped_body)
+        monkeypatch.setattr(chooser, "choose_look", scripted)
+
+        with torch.no_grad():
+            read(model, "alpha")
+
+        cog = model.conceptualSpace.stm.model_state.cognitive_state
+        # Base concepts remain darkened (no soft quantization); only the pass-through symbol is lit.
+        assert float(cog.symbols[0, :cog.effective_base].abs().sum()) == 0.0
+        assert float(cog.bind_slice[0, 0, 0]) == pytest.approx(0.8, abs=1e-4)
+        assert float(cog.bind_slice[0, 0, 1]) == pytest.approx(0.2, abs=1e-4)
+        rec = owner.mtm.bind_links.concept_at(0, 0)
+        assert rec is not None and rec["kind"] == BindSymbolLinks.KIND_IDEA and rec["order"] == 2
+        torch.testing.assert_close(rec["intension"].cpu(), novel_vec[0].to(rec["intension"].dtype).cpu(), atol=1e-4, rtol=1e-4)
     finally:
         model.End()
