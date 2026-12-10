@@ -10,25 +10,26 @@ STM is a graph operator with a symbolic workspace. Cognition processes percepts,
 | `enqueue()` | Pull the symbol for the highest eligible conceptual activation into STM, carrying the source occurrence’s `.where` and `.when` even if enqueued later. |
 | `dequeue()` | Compile the head treelet directly in cognition (using a preallocated per-stream high-order `Pi` slot when novel or unpromoted) and present its result symbol to cognition. An enclosing application keeps a reference to that result. The next `attend()` propagates the write. |
 | `drop()` | Release the head treelet without compiling or presenting its result. Shared children remain available. |
-| `bind(o1, o2)` | Attention guides MTM to select antecedent occurrence `o1` using the graph context of mention `o2`. Activate a temporary equivalence class in a preallocated pool of high-order `Sigma`s by replacing zero membership with the bound occurrences as members (or adding `o2` to `o1`’s existing pool `Sigma` for flat transitivity). |
+| `bind(o1, o2)` | Attention guides MTM to select antecedent occurrence `o1` using the graph context of mention `o2`. MTM creates or updates a **temporary binding symbol** in the cognitive graph (drawn from a preallocated pool of high-order `Sigma`s and addressed in a reserved tail slice of symbol seats) by replacing zero membership with the bound short-term identities as members (or adding `o2` to `o1`’s existing binding symbol for flat transitivity). |
 | `query()`, `act()` | Request information or an action through cognition. |
 
 ## Temporary `Sigma` and `Pi` pools
 
-Both `bind()` (high-order `Sigma` equivalence classes over occurrences) and `dequeue()` (high-order `Pi` compositions compiled in cognition) operate over preallocated fixed-size pools initialized to zero membership, avoiding dynamic node allocation inside the compiled loop.
+Both `bind()` (temporary binding symbols allocated from a high-order `Sigma` pool over short-term identities/occurrences, assigned to a reserved tail slice of `CognitiveState` seats so `AttentionNetwork` reads them uniformly) and `dequeue()` (high-order `Pi` compositions compiled in cognition) operate over preallocated fixed-size pools initialized to zero membership, avoiding dynamic node allocation inside the compiled loop.
 
-Because temporary bindings and compiled treelets differ across batch streams `b ∈ [0, B)` and explore/exploit trials, pool membership tensors live as per-stream runtime state (reset or restored between explore/exploit rounds and sentences), rather than as in-place mutations on shared batch-global `nn.Parameter` weights.
+Because temporary binding symbols and compiled treelets differ across batch streams `b ∈ [0, B)` and explore/exploit trials, pool membership tensors live as per-stream runtime state (reset or restored between explore/exploit rounds and sentences), rather than as in-place mutations on shared batch-global `nn.Parameter` weights.
 
 ## Physical `M0`/`M1` memory simplification
 
-Beside introducing the STM workspace operators and per-stream `Sigma`/`Pi` pools, this work physically consolidates STM, MTM, and LTM down to canonical `M0`/`M1` tensor structures in [Memory.py](../../bin/Memory.py):
+Beside introducing the decaying-activation STM workspace (`1.0` recency decaying `1/8` per `attend()` tick, in-place chunks with single-parent trees, no shifting/copying, and no reference counts) and per-stream `Sigma`/`Pi` pools, this work physically simplifies MTM and consolidates STM/LTM down to canonical `M0`/`M1` tensor structures in [Memory.py](../../bin/Memory.py):
 
+- **MTM as binding-symbol manager:** Reduce MTM to creating/updating `bind()`’s temporary binding symbols in the cognitive graph and managing references to them (mapping active short-term identities/occurrences to their active binding symbol slot and lifecycle) alongside `.state` parses in `MTMRememberedBuffer`. Retire `ObjectStore` and `mtm_obj_proj`, while `remember()` stores an `M` directly in LTM with conceptual-field reconstruction loss.
 - Collapse `STMChunks`’s 22 separate field tensors down to minimal GPU-resident `M0` (idea/occurrence content and metadata) and `M1` (tree topology and relational edges) structures aligned with `LTM0`/`LTM1`.
-- Retire the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`) once remaining callers migrate to canonical `M0`/`M1` tensors, `ObjectStore`, `MTMRememberedBuffer`, and the per-stream `Sigma`/`Pi` pools.
+- Retire the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`) once remaining callers migrate to canonical `M0`/`M1` tensors, `MTMRememberedBuffer`, the per-stream `Sigma`/`Pi` pools, and MTM’s binding-symbol references.
 
 ## Identity, `.state`, and event space
 
-MTM retains occurrence histories (with immutable source `.where`, `.when`, and occurrence references) and manages the temporary `Sigma` pool for attention-guided `bind()`. Pool `Sigma` members are occurrences rather than bare type concepts, so unifying a coreference chain (`box → it₁ → it₂`) into one flat equivalence class `S_k = {box, it₁, it₂}` never conflates distinct objects observed in the same look.
+MTM retains only active binding-symbol references (mapping immutable source `.where`, `.when`, and short-term identity/occurrence references onto temporary binding symbols) for attention-guided `bind()`. Pool `Sigma` binding-symbol members are occurrences rather than bare type concepts, so unifying a coreference chain (`box → it₁ → it₂`) into one flat equivalence-class symbol `S_k = {box, it₁, it₂}` in the cognitive graph never conflates distinct objects observed in the same look.
 
 Time-ordered retrieval over an equivalence class’s members (taking the latest state at or before query `.when`) recovers updated conditions (filled at the move) while preserving earlier conditions (`empty` at `t₀`). Cognition supplies the relationships among histories in event space; a literal wave equation would require a separate specification of amplitudes and their evolution.
 
