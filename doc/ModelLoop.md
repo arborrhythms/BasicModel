@@ -95,10 +95,12 @@ The four identities are graph operations: each compares what the graph holds bel
 
 Every operator is itself a noun or a verb. Both are learned implicitly.
 
-- A **noun** is a symbol formed from symbols at one order only.
-- A **verb** sits one order above the nouns it can apply to. While it is active, the noun is processed differently than it otherwise would be. Being one order up, the verb has its range from the last time step present in its current domain: it sees two times, and a noun sees one.
+The order of the graph rises by one every time step, so order and time are one axis: one order up is one tick later. A noun and a verb are told apart by the orders of their sources.
 
-The code draws the line by time. `concept_temporal_arity` marks a concept as a noun when all its edges lie in the present tick, and as a verb when it reads the delayed state, directly or through a concept that does.
+- A **noun** reads one order. All its sources come from one tick.
+- A **verb** reads two adjacent orders: the noun as it was, at order *k* on the last tick, and the noun as it is, at order *k*+1 on this one. Reading two orders is reading two times. The verb therefore sits one order above the earlier noun and level with the later one, which is how it carries the one into the other. While it is active, the noun is processed differently than it otherwise would be.
+
+The code measures the same thing. `concept_temporal_arity` marks a concept as a noun when all its edges lie in the present tick, and as a verb when it reads the delayed state, directly or through a concept that does. The delay is the only edge that brings the previous tick's order into the current one. The two tests would differ only for a concept that read two orders within one tick, without the delay.
 
 An example, as the intended reading. In *the cat jumped*, *cat* is a noun: it is formed at one order, from what one tick shows. *jumped* is a verb one order up: it holds the cat of the last tick beside the cat of this one, and stands for the change between them. With *jumped* active, the same *cat* is carried from its earlier state to its later one, where alone it would simply be recognized.
 
@@ -109,7 +111,7 @@ Two operators isolate the active symbol in each case. They are proposed, and are
 - **`noun`** — Isolate the active noun: the one symbol active among those formed at a single order.
 - **`verb`** — Isolate the active verb: the one symbol active an order above the noun it applies to.
 
-L1 regularization should leave only one symbol active per noun or verb, which is what would make each isolable. This part needs a fuller specification. Still open: what `noun` and `verb` return (a node, or an activation), whether the test is the order of a symbol's sources or its use of the delay, and how a verb's effect on its noun is measured.
+L1 regularization should leave only one symbol active per noun or verb, which is what would make each isolable. This part needs a fuller specification. Still open: what `noun` and `verb` return (a node, or an activation), and how a verb's effect on its noun is measured.
 
 #### Relation and arithmetic
 
