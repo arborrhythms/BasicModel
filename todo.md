@@ -17,13 +17,18 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 ### Host & Branch Coordination Rules
 
-- **Baseline & branching:** Branch every task below directly off `origin/main` (`11f95316e8` or newer). One task per branch.
+- **Baseline & branching:** Branch every task below directly off `origin/main` (including the reconciled Item 1.1 docs commit). One task per branch.
 - **Compute split:** Codex runs CPU-only sweeps (`BASICMODEL_DEVICE=cpu`, local Mac, respecting [Testing](doc/Testing.md) worker and memory caps). Antigravity owns GPU / MPS Inductor (`MODEL_COMPILE=inductor`, `B=8` default `bf16`) runs on `ArborStudio.local`.
 - **Standing constraints:** No fixed random seeds, no skipped or `xfail` tests, no loosened tolerances, zero new `_concept_row_of(` calls outside `CONCEPTUAL` ([test_item135_symbol_access.py](test/test_item135_symbol_access.py)), and **never stage or delete** untracked iCloud duplicate `* 2.*` files (`bin/Spaces 2.py`, `doc/Glossary 2.md`, `test/test_item135_sigma_lanes 2.py`).
 
-### Assigned to Codex (this local Mac, CPU)
+### Assigned to Codex (this local Mac, CPU — independent of `.state` / `ModelLoop`)
 
-- *(Queue clear — Codex finished **X5** in `d2d64ad32a`: 8,592 cases complete, 0 stopped on memory; next CPU triage tasks will be scoped from the 199 failures in `output/tests/post-item115-6356-summary.json`, Item 1.1, and Item 0.5.)*
+- **X6 — Post-Item-1.15 Regression Triage (`branch: codex/post-item115-regressions`):**
+  - Triage and fix (or update tests asserting retired pre-1.15 interfaces for) the **59 newly reported failures** in `output/tests/post-item115-6356-summary.json`, starting with the top four clusters (`test_unified_thought_controller.py` [6], `test_item17_symbols.py` [6], `test_thought_intuition.py` [4], `test_explore_prefix_skip.py` [4]) and the remaining 39 newly failing cases. Do not change `.state` or `remember()` semantics.
+- **X7 — Non-`.state` Operator & Stale Fixture Fixes (`branch: codex/operator-and-fixture-fixes`):**
+  - Fix `ParseForest` root `swap` node-value recomputation & legality check mismatch (`test/test_item55_mechanisms.py::test_surface_inverses`; [OperatorCatalogue](doc/OperatorCatalogue.md) #10), `has-a` permutation asymmetry (#7), `not` omission from the loop compose menu (#1), and the five stale shared fixtures (`data/games/inventory.json`, `test/fixtures/when-readers-round4a0.json`, `test/test_thought_model_fixture.py:44`, `test/comprehension_replay.py`, `test/tetralemma_audit.py`).
+- **X8 — Autograd / `while_loop` Aliasing & `SourceOrder` Hidden-Word Spin (`branch: codex/autograd-aliasing-and-sourceorder`):**
+  - Fix in-place autograd violation in `GradientProjection.py:109` (`test/test_whole_paths.py`), `STMChunks.deposit` aliasing (`test/test_peer_pipeline.py::test_functional_stm_state_is_fullgraph_while_loop_safe`), and `SourceOrder` listing words dropped by `Omission.draw` (`test/test_item12_optimization.py::test_step4_cross_brick_memory_carries_across_successive_bricks`).
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
 
@@ -119,9 +124,9 @@ Standing rules:
    the question sets written for the personalities' comparisons ([Personalities](doc/Personalities.md))
    are taken into the corpus. Also pair with `Teacher()`/`Assessment()` repairs to reach assessment tiers
    on the simplified multimodal math playground.
-   - **Review of the `make test` sweep in the queue:** Triage the queued `make test` results (starting from the 199 failures in `output/tests/post-item115-6356-summary.json` / latest queued sweep) and delegate bug fixes to Claude or Codex.
-   - **Integrate the `ModelLoop` job with the clarified `.state` proposal:** Align the runtime loop and operators with [ModelLoop](doc/ModelLoop.md), [STM spec](doc/plans/2026-12-09-stm-cognition-and-bind.md), and the landed doc spec (`bfff82cbc6` / `11f95316e8`).
-   - **Precise `.state` definition:**
+   - **Review of the `make test` sweep in the queue:** Triage the queued `make test` results (starting from the 199 failures in `output/tests/post-item115-6356-summary.json` / latest queued sweep) and delegate bug fixes (**X6–X8**) to Claude or Codex.
+   - **Integrate the `ModelLoop` job with the clarified `.state` proposal:** Align the runtime loop and operators with [ModelLoop](doc/ModelLoop.md#joint-state-and-complex-wffs), [STM spec](doc/plans/2026-12-09-stm-cognition-and-bind.md#where-the-code-differs-now), [Item 1.1 §11](doc/plans/2026-11-28-item1-1-math-corpus.md#11-post-item-115-reconciliation-2026-12-10), and the landed doc spec (`bfff82cbc6` / `11f95316e8`).
+   - **Precise `.state` definition** (`.state` is determined at `attend()` wavefunction collapse, never written in `remember()`; `remember()` contributes each clause with its derivation's `.state` into the complex `S₁ AND S₂ AND S₃` WFF, replacing separate explore/exploit passes — full five-paragraph specification in [ModelLoop](doc/ModelLoop.md#joint-state-and-complex-wffs)):
      > We propose replacing separate explore and exploit passes with one operator loop that can call remember() for each interpretation it constructs. The loop starts from one open-attention observation. It can reuse a well-supported fragment, try a different attachment or binding, and submit each resulting clause with its .state. Clauses that share a fragment can refer to the same Idea. Once their operands are ready, cognition can evaluate their state-conditioned applications together.
      >
      > The result is one complex WFF built from Ideas and Relations. “Alec typed” is the one-clause case. More generally, the root can express S₁ AND S₂ AND S₃, with each clause retaining the state in which it holds. The scope of AND is what makes this work: the field supports S₁ under α and S₂ under β. That lets one sentence describe both compatible facts and alternative readings. For “I saw the man with the telescope,” the WFF can retain both attachments while a read conditioned on α or β recovers who had the telescope in that interpretation.
