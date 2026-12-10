@@ -74,7 +74,8 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     from reading_fixtures import SourceOrder
     model._attention_supplied_reading = SourceOrder()
     # The push of each word is supplied in the test only: the loop forces none.
-    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch, operation='lower')
     try:
         for _ in range(passes):
             for text in DETERMINED:
@@ -237,15 +238,9 @@ def test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed
 
 
 def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch):
-    from taught_cut import taught
-    from reading_fixtures import use_eager_reading
-    use_eager_reading(monkeypatch)
-    model = taught(lambda: lesson(tmp_path, monkeypatch))
+    model, _ = taught_lower(tmp_path, monkeypatch)
     try:
-        from nomination_fixtures import nominated_sentences
         from Spaces import _concept_alloc_of
-        raise_fragments(model)
-        nominated_sentences(model, list(DETERMINED))
         alloc = _concept_alloc_of(model._concept_owner())
 
         def state():
@@ -264,6 +259,7 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
         # A fragment is taken where its look is pushed; the push is supplied
         # in the test only (the loop forces none). The look is the chooser's.
         from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
+        take_fragment(model, monkeypatch)
         for _ in range(2):
             for text in DETERMINED:
                 read(model, text, training=True)

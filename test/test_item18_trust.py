@@ -79,6 +79,15 @@ def test_50_source_weights_the_parsed_evidence_independently_of_model_trust(trut
     model.trust = model_trust
     model._concept_owner()._trust = model_trust
     store = model.symbolSpace.ltm_store
+    # Supply an identified reading on both lanes at the same boundary as the
+    # consolidation fixtures, before the real store applies source authority.
+    from dataclasses import replace
+    record = store.write_clause
+    def identified(clause, **kwargs):
+        pair = (.8, .2)
+        kwargs['evidence'] = pair
+        return record(replace(clause, evidence=pair), **kwargs)
+    monkeypatch.setattr(store, 'write_clause', identified)
     values = (.3, -.6, 1.)
     if writer == 'store_truths':
         model.store_truths([dict(content='hello', trust=value) for value in values])
@@ -89,9 +98,10 @@ def test_50_source_weights_the_parsed_evidence_independently_of_model_trust(trut
             if key == 'architecture.truthSet' else get(key, *args, **kwargs))
         assert model.provision_ltm() == len(values)
     lesson = model._lesson_rows
-    assert len(store) == lesson + len(values)
-    assert all(0 < support < 1 and against == 0 for support, against in model._fixture_read_pairs)
-    expected = [weight * pair[0] for weight, pair in zip(values, model._fixture_read_pairs, strict=True)]
+    # The LTM occurrence stores the signed measurement of its two weighted lanes.
+    assert model._fixture_read_pairs == [(.8, .2)] * len(values)
+    expected = [weight * (.8 - .2) / (1 - (.8 * weight) * (.2 * weight)) for weight in values]
+    assert len(store) == lesson + len(expected)
     assert [store.row(index)['trust'] for index in range(lesson, len(store))] == pytest.approx(expected)
     assert all(bool(store.episodic_values[index].any()) for index in range(lesson, len(store)))
 

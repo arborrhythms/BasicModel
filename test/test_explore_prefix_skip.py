@@ -126,12 +126,12 @@ def _run_case(
         orig_run_loop = Attends._run_compose_loop
         orig_run = Attends.run
 
-        def wrapped_choose(self, state, rounds, inputs, held_stack, slots, grammar, pending):
+        def wrapped_choose(self, state, rounds, inputs, held_stack, slots, grammar, pending, **carry):
             if self.prior is None:
                 records["exploit_choose_calls"] += 1
             else:
                 records["explore_choose_calls"] += 1
-            return orig_choose(self, state, rounds, inputs, held_stack, slots, grammar, pending)
+            return orig_choose(self, state, rounds, inputs, held_stack, slots, grammar, pending, **carry)
 
         def wrapped_read(self, state, rounds, inputs, held_stack, scheduled, pushed, *args, **kwargs):
             if self.prior is None:
@@ -327,7 +327,10 @@ def _run_pair(tmp_path, *, departure_builder, texts, read_source_order=False, en
 
 
 @pytest.mark.usefixtures("taught_models")
-def test_prefix_skip_close_round_asymmetric_exact_equivalence(tmp_path):
+@pytest.mark.parametrize("amp", ["off", "bf16"])
+def test_prefix_skip_close_round_asymmetric_exact_equivalence(tmp_path, monkeypatch, amp):
+    import util
+    monkeypatch.setattr(util, "MODEL_AMP", amp)
     texts = ["alpha gamma alpha gamma", "beta delta beta delta"]
     off, on = _run_pair(
         tmp_path,
@@ -337,7 +340,9 @@ def test_prefix_skip_close_round_asymmetric_exact_equivalence(tmp_path):
     )
 
     expected_start = int(on["draw"]["close_round"].min().item())
-    assert on["start_round"] == expected_start >= 1
+    assert expected_start >= 1
+    expected_start = expected_start if amp == "off" else 0
+    assert on["start_round"] == expected_start
     assert not on["leaked_checkpoints"]
     assert on["explore_choose_calls"] == off["explore_choose_calls"] - expected_start
     assert on["explore_read_calls"] <= off["explore_read_calls"]
@@ -355,7 +360,9 @@ def test_prefix_skip_close_round_asymmetric_exact_equivalence(tmp_path):
 
 
 @pytest.mark.usefixtures("taught_models")
-def test_prefix_skip_late_departure_preserves_exact_rng_stream(tmp_path):
+def test_prefix_skip_late_departure_preserves_exact_rng_stream(tmp_path, monkeypatch):
+    import util
+    monkeypatch.setattr(util, "MODEL_AMP", "off")
     texts = ["alpha gamma alpha beta", "beta delta beta alpha"]
     off, on = _run_pair(
         tmp_path,
@@ -377,7 +384,9 @@ def test_prefix_skip_late_departure_preserves_exact_rng_stream(tmp_path):
 
 
 @pytest.mark.usefixtures("taught_models")
-def test_prefix_skip_attention_round_asymmetric_exact_equivalence(tmp_path):
+def test_prefix_skip_attention_round_asymmetric_exact_equivalence(tmp_path, monkeypatch):
+    import util
+    monkeypatch.setattr(util, "MODEL_AMP", "off")
     texts = ["alpha gamma alpha gamma", "beta delta beta delta"]
     off, on = _run_pair(
         tmp_path,
