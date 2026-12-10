@@ -782,3 +782,49 @@ def test_staged_act_speaks_value_leaves_without_lexical_candidates(tmp_path, mon
         assert filled(painted_compiled) == filled(painted)
     finally:
         model.End()
+
+
+def test_wholes_and_parts_cross_every_order_and_one_level_stops_at_the_next(monkeypatch):
+    """``wholes`` and ``parts`` run the whole and the part function over all
+    the orders in one choice: from an order-zero concept ``wholes`` lights the
+    whole of its whole, and from that ``parts`` lights the concept again. One
+    rung alone (``_concept_rung_presence``, as ``conceptualize`` runs it at a
+    level) lights the next order and nothing above it."""
+    import Spaces
+    from types import SimpleNamespace
+    from SentenceAttends import Attends, LookInputs
+    from symbol_fixtures import only_stated, readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    from test_item14_unit_delay import _keyed
+
+    _keyed(monkeypatch)
+    owner = _cs(nS=64, order=3)
+    x = _mint_row(owner, 0, 9001)
+    mid = _mint_row(owner, 1, 9101)
+    top = _mint_row(owner, 2, 9201)
+    readable(owner, x)
+    weigh(owner, owner.add_concept_edge(mid, x), 1.)
+    weigh(owner, owner.add_concept_edge(top, mid), 1.)
+    only_stated(Spaces._concept_alloc_of(owner).layer(0), mid, top)
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    selected = torch.tensor([True, False])
+
+    def project(name, field):
+        inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+        result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
+        torch.testing.assert_close(result.current[1], field[1])
+        return result.current
+
+    seed = torch.zeros(2, owner.nVectors, 2)
+    seed[:, x, 0] = .7
+    risen = project('wholes', seed)
+    assert risen[0, mid, 0] > .4 and risen[0, top, 0] > .4
+    field = seed.transpose(0, 1)[:, :, None]
+    start, end = owner.order_slice(1)
+    rung = owner._concept_rung_presence(field, start, end, inventory_rows=torch.arange(owner.nVectors),
+                                        target_order=1, previous=None)
+    assert rung.shape[0] == end - start and rung[mid - start].amax() > .4
+    seed.zero_()
+    seed[:, top, 0] = .7
+    fallen = project('parts', seed)
+    assert fallen[0, mid, 0] > .4 and fallen[0, x, 0] > .4
