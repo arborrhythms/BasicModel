@@ -73,7 +73,7 @@ A rule replaces the entries it takes with one node that keeps them as children. 
   - **`compound`** — Two constituents read as one; the head is I2.
   - **`surface`** — A surface form I1 (tense, aspect) attached to content I2; the head is I2.
   - **`swap`** — Exchange the two children of a node already built.
-  - **`bind`** — Fill an open reference with a referent chosen from outside the tree.
+  - **`bind`** — Join two elements whose identities are one. It can create a temporary symbol, at an order high enough in the tree to comprise both, that stands for the two as one thing.
   - **Mereological relations** — Each keeps both operands and is read from their fields. `overlap`: common parts. `underlap`: common wholes. `complement`: I2 less I1. `connected`: overlap or a shared boundary. Internal, external, isomorphic and referential identity: agreement of parts, of wholes, of both, and of referents.
 
 ## Operations on perception, cognition and action
@@ -84,7 +84,7 @@ These take no operands from the grammar and build no node.
 
 **Perception**
 
-  - **`attend`** — One look: pick one unread place in the input and fill the attended buffer with its strongest percepts. Nothing is remembered yet.
+  - **`attend`** — One look: pick one unread place in the input and fill the attended buffer with its strongest percepts. It pumps cognition one step and advances `.when`: this is the tick. Nothing is remembered yet.
   - **`enqueue`** — The one way into STM: what was just attended becomes a new entry at the end, and its word counts as read.
   - **`conceptualize`** — The attended buffer lights its basic concepts in the field.
   - **`visualize`** — The reverse: the field lights the percepts of its basic concepts in the buffer.
@@ -94,7 +94,7 @@ These take no operands from the grammar and build no node.
 **Cognition**
 
   - **`think`** — Present the root to the field and remove it from STM.
-  - **`cognize`** — One step of mental time: the field rises through the orders and falls back, with the previous field as its delayed input.
+  - **`cognize`** — Pump the recursion in cognition without a new look: the field rises through the orders and falls back, with the previous field as its delayed input. It is the same pump that `attend` drives, and it can serve as the tick as well.
   - **`wholes`** — The rise alone. **`parts`** — the fall alone.
   - **`next`** — Pass over the root: it moves to the end.
   - **`remember`** — Snapshot the current STM tree into MTM at the current `.state` slot, clear STM, and advance `.state` (up to `maxStates`) so a distinct parse can be built; at `done`, single-pass exploratory scoring selects and saves **one** winning parse per stream to LTM.
@@ -111,17 +111,25 @@ Thought runs only on a closed sentence. One episode works on the sentence's ques
 
   - **`ask`** — Descend into an open question, and return with what was found.
   - **`query`** — Recall the best match in LTM for what is held. Concludes nothing.
-  - **`bind`** — Fill one open reference from the situation or from what was recalled.
+  - **`bind`** — Bind one open reference to a referent from the situation or from what was recalled, under a temporary symbol that comprises both.
   - **`exist`** — The evidence a description itself carries.
   - **`part`**, **`whole`**, **`is-a`**, **`has-a`**, **`implies`** — How far one operand is contained in the other. When kept, `is-a` teaches an identification and the others a membership.
   - **`define`** — How nearly two operands are equal. When kept, a membership each way.
   - **`not`**, **`non`**, **`measure`** — As on the tree, applied to the held meaning.
   - **`infer`** — Apply a held rule to a premise that matches its antecedent. The conclusion is no stronger than the premise, the match, or the rule.
   - **`inferBackward`** — Match a rule's consequent and return its antecedent as a new question.
-  - **`intuit`** — Let learned intuition deposit what it expects into the field of what is known.
+  - **`intuit`** — The same pump as `cognize`, at the basic level only: learned intuition deposits what it expects into the field of what is known. It may prove unnecessary if `cognize` is always called.
   - **`boundary`** — The least whole that holds both operands with nothing between them.
   - **External, isomorphic and referential identity** — Compare two operands' wholes; their parts and wholes; their referents.
   - **`act`** — Offer a meaning as the answer. It speaks only if the loop's `act` said nothing.
+
+## Trust, narrative and `.state`
+
+A user can load a set of truths into LTM with a degree of trust. LTM trains the network on them up to that degree and no further.
+
+The stories one point of view supplies are all given the same coordinate on `.state`, apart from every other source. The concepts that belong to that source therefore cohere, and its narrative comes to be recognized as one thing: a worldline in `.state`.
+
+`.state` is the fifth dimension of a concept, the one dimension beyond space and time. It is the space of multiple interpretations: different accounts of one event, alternative parses, puns, and the thousand words for one picture. The presumption is that reality is described by how this space varies across accounts and narratives, much as a wave equation describes its system in higher dimensions.
 
 ## Online verb learning and sleep
 
