@@ -1778,7 +1778,8 @@ from ThoughtFaces import (act as _act, part as _conceptual_part, is_part as _sym
     infer as _infer, intuit as _intuit, is_true as _is_true, exist as _exist,
     query as _query, ask as _ask, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
     reverse_bind as _reverse_bind, define as _define, withhold as _withhold,
-    boundary as _boundary, external_identity as _external_identity,
+    boundary as _boundary, internal_identity as _internal_identity,
+    external_identity as _external_identity,
     isomorphic_identity as _isomorphic_identity, referential_identity as _referential_identity)
 
 
@@ -1826,6 +1827,9 @@ _thought_executors = (
     ThoughtExecutorDescriptor('boundary', 'conceptual-boundary', ('concept', 'concept'), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'meronymy', _boundary,
         evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'boundary_whole')),)),
+    ThoughtExecutorDescriptor('internalIdentity', 'internal-identity', ('concept', 'concept'), Mind.SERIAL,
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _internal_identity,
+        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),
     ThoughtExecutorDescriptor('externalIdentity', 'external-identity', ('concept', 'concept'), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _external_identity,
         evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),

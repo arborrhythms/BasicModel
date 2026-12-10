@@ -295,12 +295,12 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
     accepted_generate = set(("intersection union symbolize interpret part whole implies ask not non "
                              "lift lower add subtract multiply divide compound surface swap marker").split())
-    accepted_compose = accepted_generate | set("overlap underlap complement connected internaIdentity externalIdentity isomorphicIdentity referentialIdentity sign bind measure pending".split())
+    accepted_compose = accepted_generate | set("overlap underlap complement connected internalIdentity externalIdentity isomorphicIdentity referentialIdentity sign bind measure pending".split())
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
     accepted_thought = set(("ask query part whole not non bind exist define is-a has-a infer "
-                            "inferBackward intuit implies act measure boundary externalIdentity "
+                            "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
                             "isomorphicIdentity referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.ATTEND_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
@@ -360,7 +360,7 @@ LINKED_BEHAVIOR = {
     'symbolize interpret': 'test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word',
     'intersection union not non': 'test_35_operator_sets_use_the_common_two_lane_logic',
     'part whole': 'test_geometric_part_and_whole_restrict_the_first_operands_domain',
-    'internaIdentity': 'test_internal_identity_compares_all_represented_parts_in_both_directions',
+    'internalIdentity': 'test_internal_identity_compares_all_represented_parts_in_both_directions',
     'externalIdentity isomorphicIdentity referentialIdentity': 'test_identity_equations_compare_external_isomorphic_and_referential_identity',
     'overlap underlap complement connected': 'test_book_relations_return_their_witness_fields',
     'implies': 'test_closing_part_and_implies_never_ask_thought_authorization',

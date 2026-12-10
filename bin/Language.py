@@ -4574,7 +4574,7 @@ class WitnessFieldLayer(GrammarLayer):
 
 
 class InternalIdentityLayer(WitnessFieldLayer):
-    rule_name = 'internaIdentity'
+    rule_name = 'internalIdentity'
 
 
 class ExternalIdentityLayer(WitnessFieldLayer):
@@ -5010,7 +5010,7 @@ GRAMMAR_LAYER_CLASSES = {
     'whole':        WholeLayer,
     'overlap': OverlapLayer, 'underlap': UnderlapLayer,
     'complement': ComplementLayer, 'connected': ConnectedLayer,
-    'internaIdentity': InternalIdentityLayer,
+    'internalIdentity': InternalIdentityLayer,
     'externalIdentity': ExternalIdentityLayer,
     'isomorphicIdentity': IsomorphicIdentityLayer,
     'referentialIdentity': ReferentialIdentityLayer,

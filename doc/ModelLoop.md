@@ -26,10 +26,10 @@ On each round the model chooses one operation from one menu, reading cognition, 
 The operations are grouped by what they act on. Ideas and fields are the two sides of a concept, so their operators are operations on cognition.
 
 - **Sensory cortex** — `attend`, `imagine`, `analyse`, `synthesize`
-- **Cognition**, the cognitive graph — `cognize`, `imagine`, `intuit`, `bind`
+- **Cognition**, the cognitive graph — `cognize`, `imagine`, `intuit`
   - **One level** — `conceptualize`, `visualize`, `symbolize`, `interpret`
-  - **Idea**, the intension — the mereological operators, verbs and surface transformations, `implies`, arithmetic
-  - **Field**, the extension — `apply`, `negate`, `ignore`, `measure`, `sign`
+  - **Idea**, the intension — the mereological operators, nouns and verbs, `implies`, arithmetic
+  - **Field**, the extension — `apply`, `bind`, `negate`, `ignore`, `measure`, `sign`
 - **STM**, the adjunct that operates cognition — `enqueue`, `dequeue`, `remember`, `done`
 - **Motor cortex** — `act`
 
@@ -53,7 +53,6 @@ These drive the cognitive graph.
 - **`cognize`** — The general bottom-up operation on the graph: activity rises through the orders, with the previous state as its delayed input. It does not involve thinking. It is the same pump that `attend` drives, and it can serve as the tick as well.
 - **`imagine`** — The general top-down operation on the graph: activity falls from the active concepts to the sensory cortex.
 - **`intuit`** — The same pump as `cognize`, at the basic level only. It may prove unnecessary if `cognize` is always called.
-- **`bind`** — Join two elements whose identities are one. It can create a temporary symbol, at an order high enough to comprise both, that stands for the two as one thing.
 
 ### One level
 
@@ -66,11 +65,15 @@ Four words name the running of Σ and Π at a given level. They allow a finer-gr
 
 ### Idea operators
 
-These act on ideas, the intensions of concepts. Each computes a new idea at the order of its operands. Every operator is itself a noun or a verb; a verb sits one order above the nouns it applies to, ready to process them as they arrive. Concepts whose support spans nodes at one time (present-tick edges only) correspond to nouns (synchronic objects or states), whereas concepts spanning two times across orders through the temporal delay correspond to verbs (diachronic transitions or actions). In generation an operator runs backwards, from a result to its operands.
+These act on ideas, the intensions of concepts. Each computes a new idea at the order of its operands. In generation an operator runs backwards, from a result to its operands.
 
 #### Mereological operators
 
-Each takes two ideas and computes a new idea at that order. The two operands should be held in STM: otherwise `apply` has to create them in the graph as nodes, which is expensive for temporaries. That optimization is to be learned, not hard-wired. The operators follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology").
+Each takes two ideas and computes a new idea at that order. The two operands should be held in STM: otherwise `apply` has to create them in the graph as nodes, which is expensive for temporaries. That optimization is to be learned, not hard-wired.
+
+Sometimes an operation such as parthood is carried out in the graph instead, because its arguments already exist there as nodes. A binary operation cannot return a value within the graph. Its result can be computed, though, and represented as input: it is `imagine`d, so that the network processes it as input and not as activation over the set of nodes.
+
+The operators follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology").
 
 - **`intersection`** — The common part: (least for, greatest against).
 - **`union`** — The common whole: (greatest for, least against).
@@ -81,22 +84,32 @@ Each takes two ideas and computes a new idea at that order. The two operands sho
 - **`complement`** — One operand less the other.
 - **`connected`** — Overlap, or a shared boundary.
 - **`boundary`** — The least whole that holds both operands with nothing between them.
-- **Identity** — Four kinds:
-  - Internal: agreement of parts.
-  - External: agreement of wholes.
-  - Isomorphic: agreement of both.
-  - Referential: agreement of referents.
+- **`internalIdentity`** — The two have the same parts (Equation 3.11).
+- **`externalIdentity`** — The two have the same wholes (Equation 3.12).
+- **`isomorphicIdentity`** — Both at once. The book calls this mereological identity (Equation 3.13, section 2.3.3).
+- **`referentialIdentity`** — Two references are equal, or their referents are referentially identical (Equation 3.14, section 2.4.3).
 
-#### Verbs and surface transformations
+The four identities are graph operations: each compares what the graph holds below, above, or at the referents of its two operands.
 
-Markers, delimiters, tense and aspect are all surface transformations, and all are modelled as verbs in the tree. Each operates on nodes at some order of the tree and sits one order above them.
+#### Nouns and verbs
 
-- **`marker`** — A learned surface transformation of the node it sits over. Past tense sits on top of a verb and adds a *d* to its end; at a lower level of the tree the same verb turns *see* into *saw*.
-- **Delimiters** — Verbs of the same kind, applied to the span they close.
-- **`surface`** — A surface form (tense, aspect) attached to its content.
-- **`pending`** — A verb waiting for the noun it will process.
-- **`compound`** — Two constituents read as one.
-- **`swap`** — Exchange the two children of a node.
+Every operator is itself a noun or a verb. Both are learned implicitly.
+
+- A **noun** is a symbol formed from symbols at one order only.
+- A **verb** sits one order above the nouns it can apply to. While it is active, the noun is processed differently than it otherwise would be. Being one order up, the verb has its range from the last time step present in its current domain: it sees two times, and a noun sees one.
+
+The code draws the line by time. `concept_temporal_arity` marks a concept as a noun when all its edges lie in the present tick, and as a verb when it reads the delayed state, directly or through a concept that does.
+
+An example, as the intended reading. In *the cat jumped*, *cat* is a noun: it is formed at one order, from what one tick shows. *jumped* is a verb one order up: it holds the cat of the last tick beside the cat of this one, and stands for the change between them. With *jumped* active, the same *cat* is carried from its earlier state to its later one, where alone it would simply be recognized.
+
+Surface transformations are verbs of the same kind. Markers, delimiters, tense and aspect each sit one order above the nodes they change. Past tense sits on top of a verb and adds a *d* to its end; at a lower level of the tree the same verb turns *see* into *saw*.
+
+Two operators isolate the active symbol in each case. They are proposed, and are not yet in the code.
+
+- **`noun`** — Isolate the active noun: the one symbol active among those formed at a single order.
+- **`verb`** — Isolate the active verb: the one symbol active an order above the noun it applies to.
+
+L1 regularization should leave only one symbol active per noun or verb, which is what would make each isolable. This part needs a fuller specification. Still open: what `noun` and `verb` return (a node, or an activation), whether the test is the order of a symbol's sources or its use of the delay, and how a verb's effect on its noun is measured.
 
 #### Relation and arithmetic
 
@@ -108,9 +121,10 @@ Markers, delimiters, tense and aspect are all surface transformations, and all a
 
 ### Field operators
 
-These act on the field, the space of symbolic activations. An activation has two lanes, written (for, against).
+These act on the field, the space of symbolic activations. An activation has two lanes, written (for, against). `apply` and `bind` are the unary and the binary operation within the tree that have an effect on the graph; MTM handles both, to manage any temporary nodes they create.
 
-- **`apply`** — Present an idea to the field: its symbols become active. It replaces `think`.
+- **`apply`** — Unary. Present an idea to the field: its symbols become active. It replaces `think`.
+- **`bind`** — Binary. Join two elements whose identities are one. It can create a temporary symbol, at an order high enough to comprise both, that stands for the two as one thing.
 - **`negate`** (`not`) — Exchange the two lanes.
 - **`ignore`** (`non`) — Clear both lanes and keep the form.
 - **`nothing`** — Darken the field: clear symbolic activation across it.
@@ -162,6 +176,8 @@ Thought runs only on a closed sentence. One episode works on the sentence's ques
 ## Online verb learning and sleep
 
 Two adjacent observed states give one verb lesson in both directions: the verb applied to the earlier state is scored against the later, and its inverse applied to the later is scored against the earlier.
+
+Nouns and verbs are both learned implicitly. That learning may be speeded up in sleep, where the truth held in LTM is presented to the network in a training phase.
 
 *Sleep* is the offline phase and includes memory consolidation. It is scheduled apart from sentence boundaries. In sleep, verbs train on recorded transitions that name the verb and both states. An inferred state is not an observed target, and replay adds no trust.
 

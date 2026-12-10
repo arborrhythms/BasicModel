@@ -208,7 +208,7 @@ def test_internal_identity_compares_all_represented_parts_in_both_directions():
         for atom, weight in zip(atoms, weights, strict=True):
             weigh(owner, owner.add_concept_edge(kind, atom), weight)
 
-    op = GRAMMAR_LAYER_CLASSES['internaIdentity']()
+    op = GRAMMAR_LAYER_CLASSES['internalIdentity']()
     context = Context(owner=owner)
     def leaf(cid, lanes=(1., 0.)):
         return ConceptSet(torch.tensor([cid]), torch.tensor([lanes]))

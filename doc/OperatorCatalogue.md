@@ -10,8 +10,8 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | --- | --- |
 | Percept synthesis and analysis | `boundary`, `synthesize` |
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
-| Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internaIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
-| Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
+| Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
+| Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
 | Loop controls | `attend`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `nothing`, `everything`, `remember`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on a closed sentence.
@@ -34,7 +34,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `swap` | T2. Exchange the children of a held binary node. | [test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps](../test/test_stm_parse.py) |
 | `bind` | T2 and S2. Fill an open reference with a chosen referent. | [test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents](../test/test_trust_round2.py) |
 | `overlap`, `underlap`, `complement`, `connected` | T2. Common parts; common wholes; the second less the first; overlap or shared boundary. | [test_book_relations_return_their_witness_fields](../test/test_item13_stm_prediction.py) |
-| `internaIdentity` (internal identity) | T2. Agreement of the two operands' parts. | [test_internal_identity_compares_all_represented_parts_in_both_directions](../test/test_item13_stm_prediction.py) |
+| `internalIdentity` (internal identity) | T2 and S2. Agreement of the two operands' parts. | [test_internal_identity_compares_all_represented_parts_in_both_directions](../test/test_item13_stm_prediction.py) |
 | `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` | T2 and S2. Agreement of wholes; of parts and wholes; of referents. | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
 | `attend` | P. One look replaces the attended buffer. | [test_each_look_records_its_request_and_the_where_and_code_of_its_word](../test/test_item17_tree_attend_trial.py) |
 | `enqueue` | P. The buffer's unit becomes a leaf at the end of the vine. | [test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts](../test/test_item14_single_output.py) |
@@ -92,9 +92,8 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 
 20. `act` is one name for three things with one running flag: the loop's operator, a thought, and the generate walk's terminal.
 21. *Boundary* is the percept-cover rule, the least-whole thought, an asymmetry measure in `Ops`, and the closed sentence at which thought is allowed.
-22. `internaIdentity` is misspelt throughout, and is the one identity with no thought.
-23. Subtraction clips at zero and division by zero gives zero, so neither is invertible there; the arithmetic layers' shared docstring calls them commutative.
-24. The grammar's header says a structural rule "also supplies one checked thought operator"; its thought list, and the code, say a structural declaration never authorizes thought.
+22. Subtraction clips at zero and division by zero gives zero, so neither is invertible there; the arithmetic layers' shared docstring calls them commutative.
+23. The grammar's header says a structural rule "also supplies one checked thought operator"; its thought list, and the code, say a structural declaration never authorizes thought.
 
 ## Retired from the complete grammar
 

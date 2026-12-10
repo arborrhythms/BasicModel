@@ -70,7 +70,7 @@ def combine(operands, operation):
 
 DERIVED_RELATIONS = (
     'overlap', 'underlap', 'complement', 'connected',
-    'internaIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity',
+    'internalIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity',
 )
 MEREOLOGICAL = frozenset(('part', 'whole', *DERIVED_RELATIONS))
 
@@ -220,7 +220,7 @@ def restrict(owner, candidate, reference, operation):
         values = torch.stack((candidate.values, rhs.aligned(candidate.ids)), 1)
         return ConceptSet(candidate.ids, reduce(values, operation='intersection', dim=1))
     lhs = project_reference(owner, candidate, rows, downward=downward)
-    if operation == 'internaIdentity':
+    if operation == 'internalIdentity':
         return _profile_identity(owner, lhs, rhs, candidate, reference, upward=False)
     if operation == 'externalIdentity':
         return _profile_identity(owner, lhs, rhs, candidate, reference, upward=True)

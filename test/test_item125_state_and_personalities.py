@@ -65,7 +65,7 @@ def test_identity_equations_compare_external_isomorphic_and_referential_identity
     from Extension import ConceptSet, restrict
     from Queries import THOUGHT_EXECUTORS
 
-    for name in ('externalIdentity', 'isomorphicIdentity', 'referentialIdentity'):
+    for name in ('internalIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity'):
         assert name in THOUGHT_EXECUTORS
 
     cs = _cs(nS=64, order=2)
@@ -95,6 +95,13 @@ def test_identity_equations_compare_external_isomorphic_and_referential_identity
     assert float(ext_diff.values[:, 1].amax().detach()) > 0.7
     assert float(ext_diff.values[:, 1].amax().detach()) > float(ext_diff.values[:, 0].amax().detach())
 
+    # w1 and w2 hold the same parts (a, b, p); w3 holds c alone.
+    int_same = restrict(cs, cset(w1), cset(w2), 'internalIdentity')
+    int_diff = restrict(cs, cset(w1), cset(w3), 'internalIdentity')
+    assert float(int_same.values[:, 0].amax().detach()) > 0.9
+    assert float(int_same.values[:, 1].amax().detach()) < 0.1
+    assert float(int_diff.values[:, 1].amax().detach()) > float(int_diff.values[:, 0].amax().detach())
+
     iso_self = restrict(cs, cset(a), cset(a), 'isomorphicIdentity')
     iso_same_whole = restrict(cs, cset(a), cset(b), 'isomorphicIdentity')
     iso_diff_whole = restrict(cs, cset(a), cset(c), 'isomorphicIdentity')
@@ -113,6 +120,10 @@ def test_identity_equations_compare_external_isomorphic_and_referential_identity
     # Thought signatures work end-to-end.
     res_ext = _signature('externalIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', a), ('sym', b))
     assert res_ext['support_true'] > 0.9
+    res_int = _signature('internalIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', w1), ('sym', w2))
+    assert res_int['support_true'] > 0.9
+    res_int_diff = _signature('internalIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', w1), ('sym', w3))
+    assert res_int_diff['support_false'] > res_int_diff['support_true']
     res_iso = _signature('isomorphicIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', a), ('sym', a))
     assert res_iso['support_true'] > 0.9
     res_ref = _signature('referentialIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', p), ('sym', b))

@@ -351,6 +351,10 @@ def _identity_face(context, arguments, operation):
                 operands=(left, right), result_kind='concept', evidence_kind='conceptual-identity')
 
 
+def internal_identity(context, arguments):
+    return _identity_face(context, arguments, 'internalIdentity')
+
+
 def external_identity(context, arguments):
     return _identity_face(context, arguments, 'externalIdentity')
 

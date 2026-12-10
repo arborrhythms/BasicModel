@@ -48,7 +48,7 @@
    "underlap_argout1 -> underlap.forward(underlap_argin1, underlap_argin2)",
    "complement_argout1 -> complement.forward(complement_argin1, complement_argin2)",
    "connected_argout1 -> connected.forward(connected_argin1, connected_argin2)",
-   "internaIdentity_argout1 -> internaIdentity.forward(internaIdentity_argin1, internaIdentity_argin2)",
+   "internalIdentity_argout1 -> internalIdentity.forward(internalIdentity_argin1, internalIdentity_argin2)",
    "externalIdentity_argout1 -> externalIdentity.forward(externalIdentity_argin1, externalIdentity_argin2)",
    "isomorphicIdentity_argout1 -> isomorphicIdentity.forward(isomorphicIdentity_argin1, isomorphicIdentity_argin2)",
    "referentialIdentity_argout1 -> referentialIdentity.forward(referentialIdentity_argin1, referentialIdentity_argin2)",
@@ -734,13 +734,13 @@
     null
    ],
    [
-    "internaIdentity",
-    "internaIdentity",
+    "internalIdentity",
+    "internalIdentity",
     2,
-    "internaIdentity_argout1",
+    "internalIdentity_argout1",
     [
-     "internaIdentity_argin1",
-     "internaIdentity_argin2"
+     "internalIdentity_argin1",
+     "internalIdentity_argin2"
     ],
     0,
     [],
@@ -1248,6 +1248,7 @@
    "act_argout1 -> act.thought(act_argin1)",
    "measure_argout1 -> measure.thought(measure_argin1)",
    "boundary_argout1 -> boundary.thought(boundary_argin1, boundary_argin2)",
+   "internalIdentity_argout1 -> internalIdentity.thought(internalIdentity_argin1, internalIdentity_argin2)",
    "externalIdentity_argout1 -> externalIdentity.thought(externalIdentity_argin1, externalIdentity_argin2)",
    "isomorphicIdentity_argout1 -> isomorphicIdentity.thought(isomorphicIdentity_argin1, isomorphicIdentity_argin2)",
    "referentialIdentity_argout1 -> referentialIdentity.thought(referentialIdentity_argin1, referentialIdentity_argin2)"
@@ -1638,6 +1639,28 @@
     null
    ],
    [
+    "internalIdentity",
+    "internalIdentity",
+    2,
+    "internalIdentity_argout1",
+    [
+     "internalIdentity_argin1",
+     "internalIdentity_argin2"
+    ],
+    0,
+    [],
+    null,
+    null,
+    [
+     "field",
+     "field"
+    ],
+    false,
+    null,
+    null,
+    null
+   ],
+   [
     "externalIdentity",
     "externalIdentity",
     2,
@@ -1721,6 +1744,7 @@
    "act",
    "measure",
    "boundary",
+   "internalIdentity",
    "externalIdentity",
    "isomorphicIdentity",
    "referentialIdentity"
@@ -1798,7 +1822,7 @@
    "(('underlap_argin1', 'underlap_argin2'), 'underlapReverse', ('underlap_argout1',))",
    "(('complement_argin1', 'complement_argin2'), 'complementReverse', ('complement_argout1',))",
    "(('connected_argin1', 'connected_argin2'), 'connectedReverse', ('connected_argout1',))",
-   "(('internaIdentity_argin1', 'internaIdentity_argin2'), 'internaIdentityReverse', ('internaIdentity_argout1',))",
+   "(('internalIdentity_argin1', 'internalIdentity_argin2'), 'internalIdentityReverse', ('internalIdentity_argout1',))",
    "(('externalIdentity_argin1', 'externalIdentity_argin2'), 'externalIdentityReverse', ('externalIdentity_argout1',))",
    "(('isomorphicIdentity_argin1', 'isomorphicIdentity_argin2'), 'isomorphicIdentityReverse', ('isomorphicIdentity_argout1',))",
    "(('referentialIdentity_argin1', 'referentialIdentity_argin2'), 'referentialIdentityReverse', ('referentialIdentity_argout1',))"
