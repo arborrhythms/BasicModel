@@ -57,7 +57,7 @@ These drive the cognitive graph. None of them reads or writes the field directly
 
 ## Idea operators
 
-These act on ideas, the intensions of concepts. Each computes a new idea at the order of its operands. Every operator is itself a noun or a verb; a verb sits one order above the nouns it applies to, ready to process them as they arrive. In generation an operator runs backwards, from a result to its operands.
+These act on ideas, the intensions of concepts. Each computes a new idea at the order of its operands. Every operator is itself a noun or a verb; a verb sits one order above the nouns it applies to, ready to process them as they arrive. Concepts whose support spans nodes at one time (present-tick edges only) correspond to nouns (synchronic objects or states), whereas concepts spanning two times across orders through the temporal delay correspond to verbs (diachronic transitions or actions). In generation an operator runs backwards, from a result to its operands.
 
 ### Mereological operators
 
@@ -95,6 +95,7 @@ These act on the field, the space of symbolic activations.
   - **`apply`** — Present an idea to the field: its symbols become active. It replaces `think`.
   - **`negate`** (`not`) — Exchange the two lanes.
   - **`ignore`** (`non`) — Clear both lanes and keep the form.
+  - **`nothing`**, **`everything`** — Darken (clear symbolic activation) or illuminate (set full activation) across the field.
   - **`measure`** — Cancel the evidence the lanes share; the remainder stays on the stronger lane.
   - **`symbolize`** — Select the word for an active object.
   - **`interpret`** — The reverse: select the object for an active word.

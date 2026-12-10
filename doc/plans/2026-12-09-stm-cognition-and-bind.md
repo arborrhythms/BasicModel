@@ -6,26 +6,26 @@ STM is a graph operator with a symbolic workspace. Cognition processes percepts,
 
 | Operation | Effect |
 |---|---|
-| `attend()` | Pump cognition one step. Advance `.when` and the temporal delays together. Observations carry their source `.where` and observation tick `.when` without modifying `.state`. |
+| `attend()` | Pump cognition one step. Advance `.when` and the temporal delays together (including when refreshing an STM chunk), and decay every chunk's STM recency by `1/8`. Observations carry their source `.where` and observation tick `.when` without modifying `.state`. |
 | `enqueue()` | Pull the symbol for the highest eligible conceptual activation into STM, carrying the source occurrence’s `.where` and `.when` even if enqueued later. |
 | `dequeue()` | Compile the head treelet directly in cognition (using a preallocated per-stream high-order `Pi` slot when novel or unpromoted) and present its result symbol to cognition. An enclosing application keeps a reference to that result. The next `attend()` propagates the write. |
-| `drop()` | Release the head treelet without compiling or presenting its result. Shared children remain available. |
+| `nothing()`, `everything()` | Darken (clear activation) or illuminate (full activation) in the field instead of an explicit STM `drop()`; unattended STM chunks release automatically via 8-tick recency decay. |
 | `bind(o1, o2)` | Attention guides MTM to select antecedent occurrence `o1` using the graph context of mention `o2`. MTM creates or updates a **temporary binding symbol** in the cognitive graph (drawn from a preallocated pool of high-order `Sigma`s and addressed in a reserved tail slice of symbol seats) by replacing zero membership with the bound short-term identities as members (or adding `o2` to `o1`’s existing binding symbol for flat transitivity). |
 | `query()`, `act()` | Request information or an action through cognition. |
 
 ## Temporary `Sigma` and `Pi` pools
 
-Both `bind()` (temporary binding symbols allocated from a high-order `Sigma` pool over short-term identities/occurrences, assigned to a reserved tail slice of `CognitiveState` seats so `AttentionNetwork` reads them uniformly) and `dequeue()` (high-order `Pi` compositions compiled in cognition) operate over preallocated fixed-size pools initialized to zero membership, avoiding dynamic node allocation inside the compiled loop.
+Both `bind()` (temporary binding symbols allocated from a high-order `Sigma` pool over short-term identities/occurrences) and `dequeue()` (temporary high-order `Pi` compositions compiled directly in cognition when novel or unpromoted) operate over preallocated fixed-size pools initialized to zero membership, avoiding dynamic node allocation inside the compiled loop. Reserving a fixed per-stream tail slice of `CognitiveState` symbol seats for these temporary `Sigma`/`Pi` symbols lets `AttentionNetwork`, `apply`, and `enqueue` read them uniformly, retiring `ObjectStore` and `mtm_obj_proj`.
 
 Because temporary binding symbols and compiled treelets differ across batch streams `b ∈ [0, B)` and explore/exploit trials, pool membership tensors live as per-stream runtime state (reset or restored between explore/exploit rounds and sentences), rather than as in-place mutations on shared batch-global `nn.Parameter` weights.
 
 ## Physical `M0`/`M1` memory simplification
 
-Beside introducing the decaying-activation STM workspace (`1.0` recency decaying `1/8` per `attend()` tick, in-place chunks with single-parent trees, no shifting/copying, and no reference counts) and per-stream `Sigma`/`Pi` pools, this work physically simplifies MTM and consolidates STM/LTM down to canonical `M0`/`M1` tensor structures in [Memory.py](../../bin/Memory.py):
+Beside introducing the decaying-activation STM workspace (`1.0` recency decaying `1/8` per `attend()` or `cognize()` tick, in-place chunks with single-parent trees, no shifting/copying, and no reference counts) and per-stream `Sigma`/`Pi` pools, this work simplifies operators (`apply` replacing `think`, `visualize` replacing `imagine`, retiring `next`, rule rows, and the attended buffer) and consolidates STM/MTM/LTM down to canonical `M0`/`M1` tensor structures in [Memory.py](../../bin/Memory.py):
 
-- **MTM as binding-symbol manager:** Reduce MTM to creating/updating `bind()`’s temporary binding symbols in the cognitive graph and managing references to them (mapping active short-term identities/occurrences to their active binding symbol slot and lifecycle) alongside `.state` parses in `MTMRememberedBuffer`. Retire `ObjectStore` and `mtm_obj_proj`, while `remember()` stores an `M` directly in LTM with conceptual-field reconstruction loss.
+- **MTM as binding-symbol manager:** Reduce MTM to creating/updating `bind()`’s temporary binding symbols in the cognitive graph and managing references to them (mapping active short-term identities/occurrences to their active binding symbol slot and lifecycle). `remember()` writes an `M` directly to LTM (tagged with the current `.state` and charged its conceptual-field reconstruction loss), retiring `ObjectStore`, `mtm_obj_proj`, and `MTMRememberedBuffer`.
 - Collapse `STMChunks`’s 22 separate field tensors down to minimal GPU-resident `M0` (idea/occurrence content and metadata) and `M1` (tree topology and relational edges) structures aligned with `LTM0`/`LTM1`.
-- Retire the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`) once remaining callers migrate to canonical `M0`/`M1` tensors, `MTMRememberedBuffer`, the per-stream `Sigma`/`Pi` pools, and MTM’s binding-symbol references.
+- Retire the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`) once remaining callers migrate to canonical `M0`/`M1` tensors, the per-stream `Sigma`/`Pi` pools, and MTM’s binding-symbol references.
 
 ## Identity, `.state`, and event space
 
@@ -68,9 +68,16 @@ At any time the chunk in focus has one root, and that tree is the derivation its
 - **Grounded leaves.** Every leaf is an occurrence of an order-zero concept, with its source `.where` and `.when`.
 - **A tree of occurrences.** The derivation projects onto the concept graph, and the projection can fold: one concept can occur twice. A second use of the same occurrence is a `bind()`, never a second parent.
 
+## One-time (noun) vs. two-time (verb) concepts
+
+Identifying concepts whose support contains nodes at **one time** (present-tick edges only) versus nodes at **two times** (combining present and unit-delayed edges across orders) is essential for understanding the architecture:
+
+- **One-time concepts (nouns):** Synchronic objects or states whose structure and edges lie within a single `.when`.
+- **Two-time concepts (verbs):** Diachronic transitions or actions whose structure spans two times across orders via the temporal delay, enabling noun vs. verb routing directly from graph connectivity without hard-coded POS tables.
+
 ## Acceptance checks
 
-- From identical starting states, run `enqueue → drop → attend` and `enqueue → dequeue → attend`. Both advance one tick. Only the second compiles the head treelet in cognition and presents a result symbol (propagated on the next `attend`).
+- From identical starting states, run `enqueue → nothing → attend` (or let the chunk decay without `dequeue`) and `enqueue → dequeue → attend`. Both advance one tick. Only the second compiles the head treelet in cognition and presents a result symbol (propagated on the next `attend`).
 - Attend to two occurrences, then enqueue them in reverse order. Each retains its own source observation tick `.when` and place `.where`.
 - Read “The box was empty. I put bricks in it. Then I moved it.” After `bind(box, it₁)` and `bind(it₁, it₂)`, all three occurrences share one flat high-order `Sigma` equivalence class while retaining their respective observation ticks. Time-ordered retrieval recovers both the box and its filled condition at the move, while retaining its earlier empty condition.
 - Give “it bit me” two plausible antecedents. Keep the cat and dog source place and tick unchanged. Across explore/exploit rounds (or distinct `.state` understandings), one reading binds the mention into the cat’s temporary `Sigma` equivalence class and the other into the dog’s with no cross-round leakage.
