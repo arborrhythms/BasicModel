@@ -16513,6 +16513,65 @@ class ConceptualSpace(Space):
         """Whether concept ``row`` has an entry on a thing of ``source``."""
         return bool(self.concept_entries(row, source))
 
+    @torch.no_grad()
+    def concept_temporal_arity(self):
+        """Classify allocated concepts as 1-time nouns (``1``) vs 2-time verbs (``2``).
+
+        Returns an ``int8`` tensor of shape ``[nVectors]`` on ``cpu``:
+        ``0`` = unallocated, ``1`` = one-time synchronic noun (present-tick edges only),
+        ``2`` = two-time diachronic verb (spans present and unit-delayed edges,
+        directly or transitively across orders).
+        """
+        N = int(self.nVectors)
+        arity = torch.zeros(N, dtype=torch.int8)
+        alloc = getattr(self, "_concept_allocator", None)
+        ly = None if alloc is None else alloc._layers.get(0)
+        allocated_keys = () if ly is None else getattr(ly, "_tensor_row_keys", {})
+        for row in range(N):
+            if row in allocated_keys or self.concept_id_at_row(row) is not None:
+                arity[row] = 1
+
+        oz = getattr(self, "order_zero", None)
+        if oz is not None and hasattr(oz, "entry_pairs"):
+            bp_cap = int(getattr(getattr(self, "basic_percepts", None), "capacity", 0) or 0)
+            if bp_cap > 0 and int(getattr(oz, "nInput", 0) or 0) >= 2 * bp_cap:
+                for row, col in oz.entry_pairs():
+                    r = int(row)
+                    c = int(col)
+                    if 0 <= r < N and bp_cap <= c < 2 * bp_cap:
+                        arity[r] = 2
+
+        if ly is not None and getattr(ly, "orders", None):
+            has_delay_cols = bool(getattr(self, "percept_delay", False)) or int(getattr(ly, "nInput", 0) or 0) >= 2 * N + 1
+            rows_cols = list(zip(ly._rows, ly._cols))
+            for r, c in rows_cols:
+                r_i, c_i = int(r), int(c)
+                if 0 <= r_i < N and has_delay_cols and N <= c_i < 2 * N:
+                    arity[r_i] = 2
+            # Propagate two-time support upward through pass-through symbol edges across orders.
+            passes = max(1, len(self._order_caps()))
+            for _ in range(passes):
+                changed = False
+                for r, c in rows_cols:
+                    r_i = int(r)
+                    if not (0 <= r_i < N) or int(arity[r_i]) == 2:
+                        continue
+                    src = ly.pass_through_row(int(c)) if hasattr(ly, "pass_through_row") else None
+                    if src is not None and 0 <= int(src) < N and int(arity[int(src)]) == 2:
+                        arity[r_i] = 2
+                        changed = True
+                if not changed:
+                    break
+        return arity
+
+    def is_noun_concept_mask(self):
+        """Boolean ``[nVectors]`` mask for allocated one-time (synchronic) noun concepts."""
+        return self.concept_temporal_arity() == 1
+
+    def is_verb_concept_mask(self):
+        """Boolean ``[nVectors]`` mask for allocated two-time (diachronic) verb concepts."""
+        return self.concept_temporal_arity() == 2
+
     def _sparse_family_nnz(self):
         """Total edge count over the DISTINCT family layers (v3: every order
         shares ONE store, so dedup by identity before summing)."""

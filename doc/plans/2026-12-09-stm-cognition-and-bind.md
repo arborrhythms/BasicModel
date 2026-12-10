@@ -2,16 +2,16 @@
 
 STM is a graph operator with a symbolic workspace. Cognition processes percepts, compiles treelets, and drives motor output. STM exchanges symbols with cognition. Only `bind()` gives STM explicit access to MTM.
 
-`.state` is left out of `attend()` and `bind()`, continuing to reference individual understandings of the same reality (such as alternative sentence parses held in MTM), while competing event and binding interpretations can continue to run across explore/exploit rounds (`architecture.singlePassExplore=false`).
+`.state` is left out of `attend()` and `bind()`, continuing to reference individual understandings of the same reality (tagged on entries written directly to LTM by `remember()`), while competing event and binding interpretations can continue to run across explore/exploit rounds (`architecture.singlePassExplore=false`).
 
 | Operation | Effect |
 |---|---|
-| `attend()` | Pump cognition one step. Advance `.when` and the temporal delays together (including when refreshing an STM chunk), and decay every chunk's STM recency by `1/8`. Observations carry their source `.where` and observation tick `.when` without modifying `.state`. |
-| `enqueue()` | Pull the symbol for the highest eligible conceptual activation into STM, carrying the source occurrence’s `.where` and `.when` even if enqueued later. |
+| `attend()` | Pump cognition one step. Advance `.when` and the temporal delays together (including when refreshing an STM chunk), and decay every chunk's STM recency by `1/8`. Bring new bottom-up input into the lowest-recency STM slot (replacing it with recency `1.0`), carrying its source `.where` and `.when` without modifying `.state`. |
+| `enqueue()` | Pull the symbol for the highest eligible conceptual activation into the lowest-recency (or free) STM slot with recency `1.0`, carrying the source occurrence’s `.where` and `.when` even if enqueued later. |
 | `dequeue()` | Compile the head treelet directly in cognition (using a preallocated per-stream high-order `Pi` slot when novel or unpromoted) and present its result symbol to cognition. An enclosing application keeps a reference to that result. The next `attend()` propagates the write. |
-| `nothing()`, `everything()` | Darken (clear activation) or illuminate (full activation) in the field instead of an explicit STM `drop()`; unattended STM chunks release automatically via 8-tick recency decay. |
+| `nothing()`, `everything()` | Field operators to darken (clear symbolic activation) or illuminate (set full activation); unattended STM chunks release automatically via 8-tick recency decay (replacing explicit `drop()`). |
 | `bind(o1, o2)` | Attention guides MTM to select antecedent occurrence `o1` using the graph context of mention `o2`. MTM creates or updates a **temporary binding symbol** in the cognitive graph (drawn from a preallocated pool of high-order `Sigma`s and addressed in a reserved tail slice of symbol seats) by replacing zero membership with the bound short-term identities as members (or adding `o2` to `o1`’s existing binding symbol for flat transitivity). |
-| `query()`, `act()` | Request information or an action through cognition. |
+| `query()`, `act()`, `part()`, `ask()` | Request information, cast a value operation (`part`, `ask`, relations) as a visualization in perceptible space, or emit speech/action through cognition. |
 
 ## Temporary `Sigma` and `Pi` pools
 
@@ -33,11 +33,11 @@ MTM retains only active binding-symbol references (mapping immutable source `.wh
 
 Time-ordered retrieval over an equivalence class’s members (taking the latest state at or before query `.when`) recovers updated conditions (filled at the move) while preserving earlier conditions (`empty` at `t₀`). Cognition supplies the relationships among histories in event space; a literal wave equation would require a separate specification of amplitudes and their evolution.
 
-`.state` addresses individual understandings of the same reality (alternative parses held in MTM), and alternative interpretations of an event or ambiguous binding can continue to run across explore/exploit rounds (`singlePassExplore=false`) without mutating shared observations in place.
+`.state` addresses individual understandings of the same reality (written directly to LTM by `remember()`), and alternative interpretations of an event or ambiguous binding can continue to run across explore/exploit rounds (`singlePassExplore=false`) without mutating shared observations in place.
 
 Occurrences from the same look keep distinct occurrence references. Binding lets attention form a temporary equivalence class over occurrences while preserving observed particulars. Generalization can disregard a different distinction: two objects with separate histories can satisfy the same intension for a particular action.
 
-By default (`architecture.singlePassExplore=false`), when a reading produces remembered MTM slots (`.state`), each saved parse can be scored alongside the final rooted STM, and without a remembered slot, explore trials can still replay the reading and depart at eligible reading, binding, thought, or output choices. Set `architecture.singlePassExplore=true` to compose once by default and restrict unremembered explore departures to downstream thought or output choices.
+By default (`architecture.singlePassExplore=false`), explore trials can replay the reading and depart at eligible reading, binding, thought, or output choices, while each `remember()` saves a distinct `.state`-tagged `M` directly to LTM (charged its conceptual-field reconstruction loss). Set `architecture.singlePassExplore=true` to restrict unremembered explore departures to downstream thought or output choices. Visualization-valued `part` / `ask` (casting relation readouts into perceptible space) are bundled into the same Item 1.15 implementation pass.
 
 ## Trust, narrative and `.state`
 
@@ -77,7 +77,7 @@ Identifying concepts whose support contains nodes at **one time** (present-tick 
 
 ## Acceptance checks
 
-- From identical starting states, run `enqueue → nothing → attend` (or let the chunk decay without `dequeue`) and `enqueue → dequeue → attend`. Both advance one tick. Only the second compiles the head treelet in cognition and presents a result symbol (propagated on the next `attend`).
+- From identical starting states, run `enqueue → attend` (letting the chunk decay without `dequeue`) and `enqueue → dequeue → attend`. Both advance one tick. Only the second compiles the head treelet in cognition and presents a result symbol (propagated on the next `attend`).
 - Attend to two occurrences, then enqueue them in reverse order. Each retains its own source observation tick `.when` and place `.where`.
 - Read “The box was empty. I put bricks in it. Then I moved it.” After `bind(box, it₁)` and `bind(it₁, it₂)`, all three occurrences share one flat high-order `Sigma` equivalence class while retaining their respective observation ticks. Time-ordered retrieval recovers both the box and its filled condition at the move, while retaining its earlier empty condition.
 - Give “it bit me” two plausible antecedents. Keep the cat and dog source place and tick unchanged. Across explore/exploit rounds (or distinct `.state` understandings), one reading binds the mention into the cat’s temporary `Sigma` equivalence class and the other into the dog’s with no cross-round leakage.

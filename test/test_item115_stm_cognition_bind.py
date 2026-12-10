@@ -1,0 +1,415 @@
+"""Item 1.15 Phase 1 tests: decaying STM, reserved CognitiveState seats,
+temporary Sigma/Pi pools, ValueOps, LTM remember(), and 1-time/2-time concepts.
+"""
+
+from __future__ import annotations
+
+import torch
+import pytest
+
+from CognitiveState import CognitiveState
+from Memory import LTM0, WHERE_WIRES
+from STMWorkspace import DecayingSTM
+from TemporaryPools import TemporarySymbolPools
+from ValueOps import remember_to_ltm, visualize_ask, visualize_part, visualize_relation
+
+
+def _make_where(val: float, wires: int = 12) -> torch.Tensor:
+    out = torch.zeros(wires)
+    out[0] = val
+    return out
+
+
+def _make_when(tick: int, wires: int = 4) -> torch.Tensor:
+    out = torch.zeros(wires)
+    out[0] = float(tick)
+    return out
+
+
+def _occ(occ_id: int, intension: torch.Tensor, *, tick: int, where_val: float,
+         evidence=(1.0, 0.0), predicate=None) -> dict:
+    return {
+        "occ_id": occ_id,
+        "intension": intension,
+        "evidence": torch.tensor(evidence, dtype=torch.float32),
+        "where": _make_where(where_val),
+        "when": _make_when(tick),
+        "tick": tick,
+        "predicate": predicate,
+    }
+
+
+def test_check1_enqueue_attend_vs_enqueue_dequeue_attend():
+    """Check 1: both advance 1 tick; only dequeue compiles head treelet & propagates on next attend."""
+    B, V_base, K_bind, K_comp, D = 1, 16, 4, 4, 8
+    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    opened = torch.zeros(B, V_base, 2)
+    opened[0, 3, 0] = 1.0  # active symbol in cognition
+    cog0 = CognitiveState.from_open(opened, bind_slots=K_bind, compile_slots=K_comp)
+    stm0 = DecayingSTM.empty(B, width=D)
+
+    leaf = torch.ones(B, D) * 0.5
+    sym3 = torch.tensor([3])
+    stm_a, slot_a = DecayingSTM.enqueue(stm0, None, intension=leaf, symbol=sym3, tick=torch.tensor([1]))
+    assert int(slot_a[0]) >= 0
+
+    # Branch A: enqueue -> attend (chunk stays in STM and decays by 1/8; no compile seat lit)
+    pools_a = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    pools_a.restore(pools.snapshot())
+    stm_after_a = DecayingSTM.tick_decay(stm_a)
+    cog_after_a = pools_a.propagate_staged(cog0)
+    assert float(stm_after_a.recency[0, slot_a[0]]) == pytest.approx(0.875)
+    assert float(cog_after_a.compile_slice.abs().sum()) == 0.0
+
+    # Branch B: enqueue -> dequeue -> attend (head compiled into Pi pool; propagated on next attend)
+    pools_b = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    pools_b.restore(pools.snapshot())
+    stm_after_dq, desc = DecayingSTM.dequeue_head(stm_a)
+    assert bool(desc["valid"][0]) and not bool(DecayingSTM.roots_mask(stm_after_dq).any())
+    seat_idx, pi_slot = pools_b.compile_treelet(
+        0,
+        leaves_intension=desc["intension"],
+        leaves_symbol=desc["symbol"],
+        result_intension=desc["intension"][0],
+        result_evidence=torch.tensor([0.9, 0.1]),
+        base_symbols=V_base,
+    )
+    assert seat_idx == V_base + K_bind + pi_slot
+    # Before next attend: result is staged, NOT yet visible in CognitiveState.
+    assert float(cog0.symbols[0, seat_idx].abs().sum()) == 0.0
+    # Next attend advances tick and propagates compiled result into CognitiveState.
+    stm_after_b = DecayingSTM.tick_decay(stm_after_dq)
+    cog_after_b = pools_b.propagate_staged(cog0)
+    torch.testing.assert_close(cog_after_b.symbols[0, seat_idx], torch.tensor([0.9, 0.1]))
+    assert not bool(stm_after_b.valid.any())
+
+
+def test_check2_attend_two_occurrences_enqueue_reverse_order():
+    """Check 2: attending o1 then o2 and enqueuing in reverse order preserves each occurrence's .when and .where."""
+    B, D = 1, 8
+    stm = DecayingSTM.empty(B, width=D)
+    # Attend at tick 2 (where=10) and tick 5 (where=25), enqueue reverse order (o2 then o1).
+    stm, slot2 = DecayingSTM.enqueue(
+        stm, None,
+        intension=torch.ones(B, D) * 2.0,
+        symbol=torch.tensor([2]),
+        where=_make_where(25.0).unsqueeze(0),
+        when=_make_when(5).unsqueeze(0),
+        tick=torch.tensor([5]),
+        occurrence=torch.tensor([202]),
+    )
+    stm, slot1 = DecayingSTM.enqueue(
+        stm, None,
+        intension=torch.ones(B, D) * 1.0,
+        symbol=torch.tensor([1]),
+        where=_make_where(10.0).unsqueeze(0),
+        when=_make_when(2).unsqueeze(0),
+        tick=torch.tensor([2]),
+        occurrence=torch.tensor([101]),
+    )
+    s1, s2 = int(slot1[0]), int(slot2[0])
+    assert int(stm.tick[0, s1]) == 2 and float(stm.where[0, s1, 0]) == 10.0 and float(stm.when[0, s1, 0]) == 2.0
+    assert int(stm.tick[0, s2]) == 5 and float(stm.where[0, s2, 0]) == 25.0 and float(stm.when[0, s2, 0]) == 5.0
+
+
+def test_check3_box_bricks_move_transitive_bind_and_timeline():
+    """Check 3: bind(box, it1) + bind(it1, it2) unifies into one flat Sigma symbol with time-ordered retrieval."""
+    B, V_base, K_bind, K_comp, D = 1, 12, 4, 2, 8
+    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    box_vec = torch.tensor([1., 0., 0., 0., 0., 0., 0., 0.])
+    empty_pred = torch.tensor([0., 1., 0., 0., 0., 0., 0., 0.])
+    filled_pred = torch.tensor([0., 0., 1., 0., 0., 0., 0., 0.])
+    moved_pred = torch.tensor([0., 0., 0., 1., 0., 0., 0., 0.])
+
+    o_box = _occ(10, box_vec, tick=0, where_val=1.0, predicate=empty_pred)
+    o_it1 = _occ(11, box_vec * 0.5, tick=1, where_val=4.0, predicate=filled_pred)
+    o_it2 = _occ(12, box_vec * 0.5, tick=2, where_val=9.0, predicate=moved_pred)
+
+    seat1, slot1 = pools.bind(0, o_box, o_it1, base_symbols=V_base)
+    seat2, slot2 = pools.bind(0, o_it1, o_it2, base_symbols=V_base)
+    assert slot1 == slot2 and seat1 == seat2 == V_base + slot1
+
+    # Sync into CognitiveState reserved tail and verify flat equivalence class.
+    cog = CognitiveState.from_open(torch.zeros(B, V_base, 2), bind_slots=K_bind, compile_slots=K_comp)
+    cog = pools.sync_to_cognitive_state(cog)
+    assert float(cog.symbols[0, seat1, 0]) == pytest.approx(1.0)
+
+    # All three retain immutable observation ticks & places; retrieval at tick 2 recovers filled while tick 0 preserves empty.
+    hist = pools.query_timeline(0, slot1, at_tick=2)
+    assert [m["tick"] for m in hist["occurrences"]] == [0, 1, 2]
+    assert [float(m["where"][0]) for m in hist["occurrences"]] == [1.0, 4.0, 9.0]
+    torch.testing.assert_close(hist["occurrences"][0]["predicate"], empty_pred)
+    at_t1 = pools.query_timeline(0, slot1, at_tick=1)
+    torch.testing.assert_close(at_t1["latest_predicate"]["predicate"], filled_pred)
+    at_t0 = pools.query_timeline(0, slot1, at_tick=0)
+    torch.testing.assert_close(at_t0["latest_predicate"]["predicate"], empty_pred)
+
+
+def test_check4_ambiguous_antecedent_isolated_across_explore_rounds():
+    """Check 4: cat vs dog bindings for 'it bit me' stay isolated across explore/exploit snapshots."""
+    B, V_base, K_bind, K_comp, D = 1, 10, 4, 2, 6
+    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    cat_v = torch.tensor([1., 0., 0., 0., 0., 0.])
+    dog_v = torch.tensor([0., 1., 0., 0., 0., 0.])
+    it_v = torch.tensor([0.5, 0.5, 0., 0., 0., 0.])
+
+    o_cat = _occ(20, cat_v, tick=0, where_val=2.0)
+    o_dog = _occ(21, dog_v, tick=0, where_val=3.0)
+    o_it = _occ(22, it_v, tick=1, where_val=7.0)
+
+    base_snap = pools.snapshot()
+
+    # Round 1: explore binding cat -> it
+    seat_cat, slot_cat = pools.bind(0, o_cat, o_it, base_symbols=V_base)
+    cat_tl = pools.query_timeline(0, slot_cat)
+    assert [m["occ_id"] for m in cat_tl["occurrences"]] == [20, 22]
+
+    # Restore cleanly for Round 2: explore binding dog -> it (zero leakage from Round 1)
+    pools.restore(base_snap)
+    assert pools.binding_slot_of(0, 20) == -1
+    assert pools.binding_slot_of(0, 22) == -1
+    seat_dog, slot_dog = pools.bind(0, o_dog, o_it, base_symbols=V_base)
+    dog_tl = pools.query_timeline(0, slot_dog)
+    assert [m["occ_id"] for m in dog_tl["occurrences"]] == [21, 22]
+    assert pools.binding_slot_of(0, 20) == -1
+    assert seat_cat == V_base + slot_dog  # same clean pool allocation without leftover bindings
+
+
+def test_check5_two_boxes_same_look_only_moved_box_binds_motion():
+    """Check 5: two boxes observed in one look both fit containment, while move binds only the moved box."""
+    B, V_base, K_bind, K_comp, D = 1, 8, 4, 2, 6
+    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    box_proto = torch.tensor([1., 0., 0., 0., 0., 0.])
+    moved_pred = torch.tensor([0., 0., 1., 0., 0., 0.])
+
+    box_left = _occ(30, box_proto, tick=0, where_val=1.0)
+    box_right = _occ(31, box_proto, tick=0, where_val=5.0)
+    move_ref = _occ(32, moved_pred, tick=1, where_val=5.0, predicate=moved_pred)
+
+    # Bind only box_right to the motion occurrence (leaves box_left unbound to motion).
+    _, slot_moved = pools.bind(0, box_right, move_ref, base_symbols=V_base)
+    assert pools.binding_slot_of(0, 31) == slot_moved
+    assert pools.binding_slot_of(0, 32) == slot_moved
+    assert pools.binding_slot_of(0, 30) == -1
+
+
+def test_check6_eight_tick_decay_release_and_attend_refresh():
+    """Check 6: unattended chunk releases at 8th tick; attending at 4th tick refreshes for 8 ticks more."""
+    B, D = 1, 6
+    stm0, slot_t = DecayingSTM.enqueue(
+        DecayingSTM.empty(B, width=D), None,
+        intension=torch.ones(B, D),
+        where=_make_where(42.0).unsqueeze(0),
+        when=_make_when(3).unsqueeze(0),
+        tick=torch.tensor([3]),
+        occurrence=torch.tensor([99]),
+    )
+    slot = int(slot_t[0])
+
+    # Part A: advance 8 ticks unattended -> released at tick 8.
+    s = stm0
+    for tick_num in range(1, 8):
+        s = DecayingSTM.tick_decay(s)
+        assert bool(s.valid[0, slot]), f"should still be alive after {tick_num} ticks"
+    s = DecayingSTM.tick_decay(s)
+    assert not bool(s.valid[0, slot])
+
+    # Part B: advance 4 ticks, then attend -> becomes head with recency 1.0, .where/.when unchanged, lasts 8 more ticks.
+    s = stm0
+    for _ in range(4):
+        s = DecayingSTM.tick_decay(s)
+    assert float(s.recency[0, slot]) == pytest.approx(0.5)
+    s = DecayingSTM.attend_chunk(s, None, slot_t)
+    assert int(DecayingSTM.head(s)[0]) == slot
+    assert float(s.recency[0, slot]) == pytest.approx(1.0)
+    assert float(s.where[0, slot, 0]) == 42.0 and int(s.tick[0, slot]) == 3
+
+    for _ in range(7):
+        s = DecayingSTM.tick_decay(s)
+        assert bool(s.valid[0, slot])
+    s = DecayingSTM.tick_decay(s)
+    assert not bool(s.valid[0, slot])
+
+
+def test_check7_nine_ticks_holds_eight_releases_first_single_parent():
+    """Check 7: enqueue on each of 9 ticks holds 8, releases the oldest, and never gives any node 2 parents."""
+    B, D = 1, 6
+    stm = DecayingSTM.empty(B, max_chunks=8, width=D)
+    enqueued_slots = []
+    for tick in range(9):
+        stm = DecayingSTM.tick_decay(stm)
+        stm, sl = DecayingSTM.enqueue(
+            stm, None,
+            intension=torch.full((B, D), float(tick + 1)),
+            symbol=torch.tensor([tick + 10]),
+            tick=torch.tensor([tick]),
+            occurrence=torch.tensor([tick + 100]),
+            max_chunks=8,
+        )
+        enqueued_slots.append(int(sl[0]))
+        # Single-parent invariant: every held node has at most 1 parent entry pointing to it across children.
+        valid_mask = stm.valid[0]
+        children = stm.children[0][valid_mask].reshape(-1)
+        children = children[children >= 0].tolist()
+        assert len(children) == len(set(children)), "No node may have two parents"
+        assert int(DecayingSTM.roots_mask(stm).sum()) <= 8
+
+    assert int(DecayingSTM.roots_mask(stm).sum()) == 8
+    held_ticks = set(stm.tick[0][DecayingSTM.roots_mask(stm)[0]].tolist())
+    assert held_ticks == set(range(1, 9))  # tick 0 was released
+
+
+def test_check8_cat_jumped_rooted_tree_grounded_at_order0():
+    """Check 8: 'The cat jumped' root holds result beside application with grounded order-0 leaves."""
+    B, D = 1, 6
+    stm = DecayingSTM.empty(B, width=D)
+    cat_v = torch.tensor([[1., 0., 0., 0., 0., 0.]])
+    the_v = torch.tensor([[0., 1., 0., 0., 0., 0.]])
+    jumped_v = torch.tensor([[0., 0., 1., 0., 0., 0.]])
+
+    stm, cat_slot = DecayingSTM.enqueue(
+        stm, None, intension=cat_v, symbol=torch.tensor([1]), order=torch.tensor([0]),
+        where=_make_where(2.0).unsqueeze(0), when=_make_when(1).unsqueeze(0),
+        tick=torch.tensor([1]), occurrence=torch.tensor([1]),
+    )
+    the_cat_res = cat_v + 0.5 * the_v
+    stm, np_root = DecayingSTM.apply_operator(
+        stm, None,
+        op_intension=the_v, op_symbol=torch.tensor([2]), op_order=torch.tensor([1]),
+        op_where=_make_where(1.0).unsqueeze(0), op_when=_make_when(0).unsqueeze(0),
+        op_tick=torch.tensor([0]), op_occurrence=torch.tensor([2]),
+        result_intension=the_cat_res, result_order=torch.tensor([0]),
+    )
+    sent_res = the_cat_res + jumped_v
+    stm, s_root = DecayingSTM.apply_operator(
+        stm, None,
+        op_intension=jumped_v, op_symbol=torch.tensor([3]), op_order=torch.tensor([1]),
+        op_where=_make_where(3.0).unsqueeze(0), op_when=_make_when(2).unsqueeze(0),
+        op_tick=torch.tensor([2]), op_occurrence=torch.tensor([3]),
+        result_intension=sent_res, result_order=torch.tensor([1]),
+        operand_root=np_root,
+    )
+    assert int(DecayingSTM.head(stm)[0]) == int(s_root[0])
+    assert int(DecayingSTM.roots_mask(stm).sum()) == 1
+    torch.testing.assert_close(stm.intension[0, s_root[0]], sent_res[0])
+    # Children of s_root are jumped_leaf (slot) and np_root; cat_slot is grounded order-0 leaf with .where=2, tick=1.
+    l_child, r_child = stm.children[0, s_root[0]].tolist()
+    assert r_child == int(np_root[0]) and l_child >= 0
+    assert int(stm.parent[0, r_child]) == int(s_root[0])
+    assert int(stm.tick[0, cat_slot[0]]) == 1 and float(stm.where[0, cat_slot[0], 0]) == 2.0
+
+
+def test_check9_decrement_one_holds_one_chunk_disallows_cross_tick_join():
+    """Check 9: decay_step=1.0 leaves at most one chunk held and disallows binary joins across ticks."""
+    B, D = 1, 6
+    stm = DecayingSTM.empty(B, width=D)
+    stm, slot_a = DecayingSTM.enqueue(stm, None, intension=torch.ones(B, D), tick=torch.tensor([0]))
+    # Tick with decay_step=1.0 releases prior chunk before new chunk enters -> 1 chunk held.
+    stm = DecayingSTM.tick_decay(stm, decay_step=1.0)
+    assert int(DecayingSTM.roots_mask(stm).sum()) == 0
+    stm, slot_b = DecayingSTM.enqueue(stm, None, intension=torch.ones(B, D) * 2.0, tick=torch.tensor([1]))
+    assert int(DecayingSTM.roots_mask(stm).sum()) == 1
+    # Binary cross-chunk join is refused when decay_step >= 1.0.
+    stm2, joined = DecayingSTM.apply_operator(
+        stm, None,
+        op_intension=torch.zeros(B, D),
+        result_intension=torch.zeros(B, D),
+        operand_root=slot_b,
+        second_root=slot_a,
+        decay_step=1.0,
+    )
+    assert int(joined[0]) == -1 and int(DecayingSTM.roots_mask(stm2).sum()) == 1
+
+
+def test_value_ops_part_and_ask_and_remember_to_ltm():
+    """Verify visualization-valued part/ask, remember_to_ltm reconstruction loss, and compiled DecayingSTM."""
+    # 1. visualize_part matches Equation 2.1 (1 where in b, 0 where only in a)
+    a = torch.tensor([[1.0, 1.0, 1.0, 0.0]])
+    b = torch.tensor([[0.0, 1.0, 1.0, 1.0]])
+    res_part = visualize_part(a, b)
+    torch.testing.assert_close(res_part["visual"], torch.tensor([[0.0, 1.0, 1.0, 0.0]]))
+    torch.testing.assert_close(res_part["absent"], torch.tensor([[1.0, 0.0, 0.0, 0.0]]))
+    assert float(res_part["proportion"][0]) == pytest.approx(2.0 / 3.0, abs=1e-5)
+
+    # 2. visualize_ask over two-lane field
+    field = torch.tensor([[[0.8, 0.1], [0.2, 0.6], [0.0, 0.0]]])
+    q = torch.tensor([[1.0, 0.0, 0.0]])
+    asked = visualize_ask(field, q)
+    assert float(asked["truth_for"][0]) == pytest.approx(0.8)
+    assert float(asked["net"][0]) == pytest.approx(0.7)
+
+    # 3. remember_to_ltm writes direct .state-tagged M to LTM0 with reconstruction gradient
+    D = 8
+    ltm = LTM0(D + WHERE_WIRES + 4, capacity=16, percept_width=WHERE_WIRES + 4, content_width=D)
+    idea = torch.randn(1, D, requires_grad=True)
+    target_field = torch.randn(1, D)
+    state_code = torch.tensor([[1.0, 0.0]])
+    out = remember_to_ltm(ltm, idea, target_field, state_code=state_code, trust=0.75)
+    assert len(out["rows"]) == 1 and len(ltm) == 1
+    assert float(ltm.trust[out["rows"][0]]) == pytest.approx(0.75)
+    out["reconstruction_loss"].backward()
+    assert idea.grad is not None and torch.isfinite(idea.grad).all() and float(idea.grad.norm()) > 0
+
+    # 4. DecayingSTM core operations trace with fullgraph=True
+    def step_fn(state, vec):
+        state = DecayingSTM.tick_decay(state)
+        state, _ = DecayingSTM.enqueue(state, None, intension=vec)
+        state, _ = DecayingSTM.dequeue_head(state)
+        return state.valid, state.recency
+
+    compiled = torch.compile(step_fn, backend="eager", fullgraph=True)
+    stm_init = DecayingSTM.empty(2, width=4)
+    v = torch.ones(2, 4)
+    val_out, rec_out = compiled(stm_init, v)
+    assert not bool(val_out.any()) and float(rec_out.sum()) == 0.0
+
+
+def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
+    """Verify ConceptualSpace.concept_temporal_arity distinguishes present-only nouns vs delayed verbs."""
+    import Spaces
+    from definition_fixtures import with_definitions
+    from symbol_fixtures import wire_percepts
+    from test_basicmodel import _populate_test_config
+    from test_cs_sparse_weights import _mint_row
+    from util import TheXMLConfig
+
+    nP, nS, dim = 4, 64, 16
+    _populate_test_config(
+        inputDim=dim, perceptDim=dim, conceptDim=dim, symbolDim=dim,
+        wordDim=dim, outputDim=dim,
+        nInput=nP, nPercepts=nP, nConcepts=nS, nSymbols=nS,
+        nWords=nS, nOutput=nS, nWhere=0, nWhen=0,
+    )
+    TheXMLConfig.data["architecture"]["training"]["batchSize"] = 1
+    TheXMLConfig.data["architecture"]["perceptDelay"] = True
+    cs = with_definitions(
+        Spaces.ConceptualSpace([nP, dim], [nS, dim], [nS, dim], order_limit=2)
+    )
+    object.__setattr__(cs, "_symbolic_order", 2)
+    object.__setattr__(cs, "_serial", False)
+
+    noun_row = _mint_row(cs, 0, 9101)
+    verb_row = _mint_row(cs, 0, 9102)
+    higher_noun = _mint_row(cs, 1, 9103)
+    higher_verb = _mint_row(cs, 1, 9104)
+
+    cs.install_order_zero()
+    bp_cap = int(cs.basic_percepts.capacity)
+    # Noun reads only present basic percept column 0; verb also reads delayed column bp_cap + 0.
+    wire_percepts(cs, noun_row, 0)
+    wire_percepts(cs, verb_row, 0)
+    wire_percepts(cs, verb_row, bp_cap)
+
+    alloc = cs._concept_allocator
+    ly = alloc.layer(0)
+    # higher_noun reads noun_row's pass-through; higher_verb reads verb_row's pass-through (transitively 2-time)
+    ly.state(higher_noun, ly.column_of_row(noun_row))
+    ly.state(higher_verb, ly.column_of_row(verb_row))
+
+    arity = cs.concept_temporal_arity()
+    assert int(arity[noun_row]) == 1
+    assert int(arity[verb_row]) == 2
+    assert int(arity[higher_noun]) == 1
+    assert int(arity[higher_verb]) == 2
+    assert bool(cs.is_noun_concept_mask()[noun_row]) and not bool(cs.is_verb_concept_mask()[noun_row])
+    assert bool(cs.is_verb_concept_mask()[verb_row]) and bool(cs.is_verb_concept_mask()[higher_verb])
