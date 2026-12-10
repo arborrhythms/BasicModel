@@ -1024,7 +1024,7 @@ Standing rules:
   now under items 1.4 and 1.2 (Alec, 2026-11-28).
 - **Three buffers, three moves (Alec, 2026-12-07).** `attend` fills the attended buffer (Alec's name for it, 2026-12-07; his earlier "percept buffer"), `enqueue`
   puts what it holds in STM, `dequeue` takes the oldest STM entry into the output buffer, and `act`
-  emits that buffer ([ModelLoop](doc/ModelLoop.md#system1-operations)). The loop holds no `retain`,
+  emits that buffer ([ModelLoop](doc/ModelLoop.md#multiple-focussed-attention-rounds)). The loop holds no `retain`,
   `drop`, `push` or `pop`, and no motor queue apart from STM. `imagine` is the fourth move: an STM
   entry goes down the way back and lights the attended buffer, and stays on the tree.
 - **C(O) is charged on the answer's length (Alec, 2026-12-07).** "It should probably be an
@@ -1772,7 +1772,7 @@ Standing rules:
       `think` and `act` consume it. With two distinguishable entries, check the destination,
       emitted percepts and remaining queue after each action. Exercise grammar and loop
       dispatch to catch a second meaning of `act`. Reconcile the standing buffer rule above
-      and the [ModelLoop operator table and System1 descriptions](doc/ModelLoop.md#system1-operations)
+      and the [ModelLoop operator table and System1 descriptions](doc/ModelLoop.md#multiple-focussed-attention-rounds)
       with the verified behavior. Item 1.3 retains operator implementation and its per-operator tests.
    3. **Resolve references through the store that owns them.** Trace event lookup, episodic
       query, binding and spelling lookup across staging, retention and forgetting. Replace
