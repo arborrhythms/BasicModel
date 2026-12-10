@@ -16,7 +16,7 @@ def test_repeated_occurrences_keep_direct_counts_through_unary_and_clause(compil
     grammar.load_from_grammar_file('complete.grammar')
     rules = {operation_name(rule): rule for rule in grammar.rules_upward if operation_name(rule)}
     # The clause is implies: complete.grammar retired change (28e060c45e).
-    binary = tuple(rules[name] for name in ('intersection', 'compound', 'implies'))
+    binary = tuple(rules[name] for name in ('conjunction', 'compound', 'implies'))
     unary = (rules['marker'],)
     _, parts, ids = argument_inventory(formal_arguments((*binary, *unary)), count=3)
     # Arbitrary, distinct prior geometric scores expose a wrong occurrence gather.
@@ -70,7 +70,7 @@ def test_repeated_occurrences_keep_direct_counts_through_unary_and_clause(compil
     parts.observe_kept(program, binary, unary)
     delta = {word: Counter(arg for member, arg in events if member == word) for word in ids}
     assert delta[ids[0]] == Counter({'compound_argin1':1})
-    assert delta[ids[1]] == Counter({'intersection_argin1':1, 'intersection_argin2':1, 'intersection_argout1':2, 'compound_argin2':2, 'compound_argout1':2, 'marker_argin1':2, 'marker_argout1':2, 'implies_argin1':2})
+    assert delta[ids[1]] == Counter({'conjunction_argin1':1, 'conjunction_argin2':1, 'conjunction_argout1':2, 'compound_argin2':2, 'compound_argout1':2, 'marker_argin1':2, 'marker_argout1':2, 'implies_argin1':2})
     assert delta[ids[2]] == Counter({'implies_argin2':1})
     increments = Counter(arg for _, arg in events)
     assert view_counts(parts) == {arg: initial[arg] + increments[arg] for arg in parts.arguments}

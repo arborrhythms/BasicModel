@@ -318,7 +318,8 @@ def test_the_loop_holds_no_retain_drop_push_think_imagine_or_next(tmp_path, monk
     from Language import LanguageSpace
     assert LanguageSpace.TREE_OPERATORS == (
         'act', 'dequeue', 'apply', 'conceptualize', 'visualize',
-        'parts', 'wholes', 'cognize', 'nothing', 'everything', 'remember',
+        'parts', 'wholes', 'cognize', 'extend', 'intend',
+        'intersection', 'union', 'nothing', 'everything', 'remember',
     )
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson

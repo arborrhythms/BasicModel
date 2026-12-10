@@ -26,9 +26,9 @@ The operations fall into four groups by what they act on.
 | Group | Acts on | Operators |
 | --- | --- | --- |
 | STM | the tree | `enqueue`, `dequeue`, `remember`, `bind`, `act`, `done` |
-| Cognition | the cognitive graph | `attend`, `conceptualize`, `visualize`, `cognize`, `intuit` |
-| Idea | ideas, at their order | the mereological operators, verbs and surface transformations, `implies`, arithmetic |
-| Field | symbolic activations | `apply`, `negate`, `ignore`, `measure`, `symbolize`, `interpret`, `sign` |
+| Cognition | the cognitive graph | `attend`, `conceptualize`, `visualize`, `cognize`, `extend`, `intend`, `intuit` |
+| Idea | ideas, at their order | `conjunction`, `disjunction`, the mereological operators, verbs and surface transformations, `implies`, arithmetic |
+| Field | symbolic activations | `apply`, `intersection`, `union`, `nothing`, `everything`, `negate`, `ignore`, `measure`, `symbolize`, `interpret`, `sign` |
 
 ### Expected STM traversal for comprehension
 
@@ -53,6 +53,8 @@ These drive the cognitive graph. None of them reads or writes the field directly
   - **`conceptualize`** — The whole function: activity rises from sensation toward concepts.
   - **`visualize`** — The part function, its reverse: activity falls from concepts toward sensation.
   - **`cognize`** — Pump the recursion in cognition without a new look: activity rises through the orders and falls back, with the previous state as its delayed input. It is the same pump that `attend` drives, and it can serve as the tick as well.
+  - **`extend`** — Illuminate both parts (`.reverse()`) and wholes (`.forward()`) independently from an active concept or STM root without sideways sibling bleed.
+  - **`intend`** — Triangulate spreading activation across `extend` back to the single peak concept (inverse of `extend`).
   - **`intuit`** — The same pump at the basic level only. It may prove unnecessary if `cognize` is always called.
 
 ## Idea operators
@@ -61,10 +63,10 @@ These act on ideas, the intensions of concepts. Each computes a new idea at the 
 
 ### Mereological operators
 
-Each takes two ideas and computes a new idea at that order. They follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology").
+Each takes two ideas and computes a new idea at that order. They follow [The Whole Part](background/theWholePart.epub), where visualization makes parts by intersection and conceptualization makes wholes by union (appendix, "Mereology"). Graph-node operations use `intersection` and `union` directly on `CognitiveState` (with `visualize` projecting shared activation back to sensory input as overlap), while idea-level lattice operations in STM use `conjunction` and `disjunction`:
 
-  - **`intersection`** — The common part: (least for, greatest against).
-  - **`union`** — The common whole: (greatest for, least against).
+  - **`conjunction`** — Idea meet in STM: `(least for, greatest against)` / coordinate product, producing a new intension.
+  - **`disjunction`** — Idea join in STM: `(greatest for, least against)` / probabilistic sum, producing a new intension.
   - **`part`** — One operand as a part of the other. **`whole`** — the converse.
   - **`overlap`** — Common parts. **`underlap`** — common wholes.
   - **`complement`** — One operand less the other.
@@ -92,6 +94,7 @@ Markers, delimiters, tense and aspect are all surface transformations, and all a
 These act on the field, the space of symbolic activations.
 
   - **`apply`** — Present an idea to the field: its symbols become active. It replaces `think`.
+  - **`intersection`**, **`union`** — Bilattice meet `(min for, max against)` and join `(max for, min against)` on live graph activations (`CognitiveState`) against the incoming STM extension (or prior field). Together with `visualize()`, LTM/cognition can observe graph overlap back as sensory input.
   - **`negate`** (`not`) — Exchange the two lanes.
   - **`ignore`** (`non`) — Clear both lanes and keep the form.
   - **`nothing`**, **`everything`** — Darken (clear symbolic activation) or illuminate (set full activation) across the field.

@@ -9,10 +9,10 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Phase | Operations |
 | --- | --- |
 | Percept synthesis and analysis | `boundary`, `synthesize` |
-| Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
+| Compose and generate | `conjunction`, `disjunction`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
 | Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internaIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
-| Loop controls | `attend`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `nothing`, `everything`, `remember`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
+| Loop controls | `attend`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on a closed sentence.
 
@@ -25,7 +25,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `marker` | T1. Shift the lanes by the form; keep the form. | [test_86_marker_preserves_form_and_has_an_exact_selected_inverse](../test/test_item18_marker.py) |
 | `pending` | T1. Mark an operator awaiting its operand. | [test_pending_preserves_the_operator_cue](../test/test_operator_catalogue.py) |
 | `ask` | T1 and S2. Mark a question; in thought, descend into it. | [test_ask_preserves_the_complete_open_question_and_schedules_same_controller](../test/test_query_executors.py) |
-| `intersection`, `union`, `not`, `non` | T2: (min for, max against); (max for, min against). T1 and S2: exchange the lanes; clear them. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
+| `conjunction`, `disjunction`, `not`, `non` | T2: idea/intension (min for, max against); (max for, min against). T1 and S2: exchange the lanes; clear them. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
 | `add`, `subtract`, `multiply`, `divide` | T2. Arithmetic in the chart, on each lane alone. | [test_71_arithmetic_is_in_the_chart_on_each_lane](../test/test_item18_operators_a.py) |
 | `part`, `whole` | T2 and S2. Ordered parthood, and its converse; in thought, graded containment. | [test_geometric_part_and_whole_restrict_the_first_operands_domain](../test/test_item13_stm_prediction.py) |
 | `implies` | T2 and S2. Ordered antecedent and consequent; in thought, containment. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
@@ -42,6 +42,8 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `Delimiter1–Delimiter16` | P. A delimiter read sets a learned context for the chooser. | [test_each_delimiter_can_supply_its_own_context](../test/test_item135_delimiters.py) |
 | `apply` | C. Present the root to the field and remove it. | [test_apply_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay (`attend`/`cognize` decay STM recency by `1/8`). | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
+| `extend`, `intend` | C. Illuminate parts (`.reverse()`) and wholes (`.forward()`) independently; triangulate spreading activation back to peak concept. | [test_extend_illuminates_parts_and_wholes_without_sibling_bleed](../test/test_graph_idea_homomorphism.py) |
+| `intersection`, `union` | C. Bilattice intersection/union directly on live graph node activations in `CognitiveState` (and incoming STM extension); `visualize` reads overlap as input. | [test_graph_intersection_union_and_overlap_with_visualize](../test/test_graph_idea_homomorphism.py) |
 | `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
 | `remember` | C. Snapshot STM root at current `.state`, clear STM, charge conceptual-field reconstruction loss, and commit directly to `LongTermMemory` (`Ideas`) on close. | [test_remember_writes_directly_to_ltm_with_state_and_recon_loss](../test/test_mtm_remember_and_states.py) |
 | `dequeue` | C. Transfer the head entry's symbol back into cognition (`CognitiveState`) and remove it from STM; inverse of `enqueue`. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
@@ -66,7 +68,7 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 2. **`swap` has no generate operator.** The generate catalogue drops rules that keep their pair.
 3. **The `<operator>` lists do nothing**, apart from counting the Delimiters. The loop's operators are fixed in `LanguageSpace`. So `parts` under `<thought>` and `wholes` under `<compose>` are the same kind of thing: both are loop field operators, and `parts` is not a thought.
 4. **The Delimiters are not choices** and take no round, though they are listed as loop controls. All sixteen are one learned mixture; none has an effect of its own.
-5. **`F = intersection(F)` and `F = union(F)`** are parsed and then skipped; no dispatcher was found for them.
+5. **Resolved (2026-12-10):** `intersection` and `union` on graph activations (`CognitiveState`) moved to canonical loop controls in [complete.grammar](../data/complete.grammar) alongside `extend` and `intend`, while idea-level lattice rules on intensions use `conjunction` and `disjunction`.
 6. **The `PartSpace` rules are parsed and read by nothing**; `boundary` there has no layer.
 
 **Does something other than what is declared**

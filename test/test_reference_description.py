@@ -51,8 +51,10 @@ def test_ordinary_description_keeps_its_phrase_and_scores_by_containment(monkeyp
     resolver = f.cs.components.reference_close
     # Force only the parse's head annotation. Both use the same native union;
     # this is a mechanism certificate, not a claim about learned parsing.
-    f.binary = tuple(rule._replace(head_role=head_role) if rule.method_name == 'union'
-                     else rule for rule in f.binary)
+    f.binary = tuple(
+        rule._replace(method_name='union', surface_name='union', head_role=head_role)
+        if rule.method_name == 'disjunction' else rule for rule in f.binary
+    )
     f.language._compose_binary_rules = f.binary
     for word in ('a', 'red', 'ball', 'blue', 'the', 'rolls'):
         f.noun(word, order=1 if word in ('red','ball','blue') else 0)
@@ -112,7 +114,7 @@ def test_description_promotion_does_not_define_its_derived_reading(monkeypatch):
     f = SentenceFixture(monkeypatch)
     resolver = f.cs.components.reference_close
     # A non-lexical field has a native derived kind but no word reading.
-    _, plan = close_sentence(resolver, phrase(f, 'lower', ('union', 'red', 'ball'), lexical=False))
+    _, plan = close_sentence(resolver, phrase(f, 'lower', ('disjunction', 'red', 'ball'), lexical=False))
     item, = plan['items']
     token = f.cs.mtm.token_of(item['reference'])
     reading = f.cs.mtm.reading_of(token)

@@ -68,7 +68,7 @@ def _at_concepts(owner, request):
     return own[:, :, None]
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False):
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -108,7 +108,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
 
     room = store._room
     pi = store.symbol_table.pi
-    tiny = torch.finfo(values.dtype).tiny
+    log_dtype = torch.float32 if values.dtype in (torch.float16, torch.bfloat16) else values.dtype
+    tiny = torch.finfo(log_dtype).tiny
     compiling = torch.compiler.is_compiling()
     delayed_trace = values.new_zeros(N + 1, *values.shape[1:]) if return_delayed else None
     for order, sigma in reversed(list(zip(store._order_of_sigma, store.orders))):
@@ -128,20 +129,23 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         use_four_route = (not sigma.negation.scale) or (getattr(sigma, 'four_routes', None) is not None)
         if use_four_route:
             stand = sigma.sums(lanes_sub, cols, act_rows, piles=True)
-            target = bounded_atanh(target_act, EPS_LOG) if charted else target_act
-            residual = torch.where(active_act[..., None], target - stand, 0.)
+            target = bounded_atanh(target_act.to(log_dtype), EPS_LOG) if charted else target_act.to(log_dtype)
+            residual = torch.where(active_act[..., None], target - stand.to(log_dtype), 0.).to(values.dtype)
             changed_cols, changed_vals = sigma.back_lanes(residual, act_rows)
         else:
             stand = sigma.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
             wanted = target_act[..., 0] - target_act[..., 1]
             if charted and sigma.nonlinear:
-                difference = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)
+                difference = bounded_atanh(wanted.to(log_dtype), EPS_LOG) - bounded_atanh(
+                    torch.tanh(stand.to(log_dtype)), EPS_LOG
+                )
             elif charted:
-                difference = wanted - stand.clamp(-1., 1.)
+                difference = wanted.to(log_dtype) - stand.to(log_dtype).clamp(-1., 1.)
             else:
-                difference = wanted - stand
-            if not layout['held_uniq_owners'].shape[0]:
-                # Pivot-free Sigma without four-route parameter falls back to normalized transpose.
+                difference = wanted.to(log_dtype) - stand.to(log_dtype)
+            difference = difference.to(values.dtype)
+            if transpose or not layout['held_uniq_owners'].shape[0]:
+                # Pivot-free Sigma, explicit transpose mode, or missing held pivots falls back to normalized transpose.
                 changed_cols, changed_vals = sigma.back_lanes(
                     signed_lanes(torch.where(active_act, difference, 0.)), act_rows)
             else:
@@ -168,28 +172,31 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             held_sub = store.column_lanes_of(c_cols, values, None)
         given_sub = (held_sub + c_vals).clamp_min(0.)
         # The symbols' Pi undone in the log domain, from each active symbol's
-        # lanes as they stand to the lanes given.
+        # lanes as they stand to the lanes given (in float32 for reduced precision).
         logs_sub = torch.where(
             mask.reshape(-1, *([1] * (held_sub.ndim - 1))),
-            torch.log(given_sub.clamp_min(tiny)) - torch.log(held_sub.clamp_min(tiny)),
+            torch.log(given_sub.to(log_dtype).clamp_min(tiny)) - torch.log(held_sub.to(log_dtype).clamp_min(tiny)),
             0.,
         )
         in_rows, moved_sub = pi.back_logs_at(
             torch.where(mask, changed_cols, -1),
             logs_sub,
-            transpose=use_four_route or (not layout['held_uniq_owners'].shape[0]),
+            transpose=transpose or use_four_route or (not layout['held_uniq_owners'].shape[0]),
         )
         if in_rows.shape[0]:
             if compiling:
                 valid = (in_rows >= 0) & (in_rows < room)
-                moved_full = values.new_zeros(room + 1, *values.shape[1:]).index_add(
-                    0, torch.where(valid, in_rows, room), moved_sub)[:room]
+                moved_full = values.new_zeros(room + 1, *values.shape[1:], dtype=log_dtype).index_add(
+                    0, torch.where(valid, in_rows, room), moved_sub.to(log_dtype))[:room]
                 own = values[:room]
-                updated = torch.where(moved_full == 0, own, torch.exp(torch.log(own.clamp_min(tiny)) + moved_full))
+                updated = torch.exp((torch.log(own.to(log_dtype).clamp_min(tiny)) + moved_full).clamp(-88.0, 40.0)).to(own.dtype)
+                updated = torch.where(moved_full == 0, own, updated)
                 values = torch.cat((updated, values[room:]))
             else:
                 own_sub = values.index_select(0, in_rows)
-                upd_sub = torch.where(moved_sub == 0, own_sub, torch.exp(torch.log(own_sub.clamp_min(tiny)) + moved_sub))
+                moved_log = moved_sub.to(log_dtype)
+                upd_sub = torch.exp((torch.log(own_sub.to(log_dtype).clamp_min(tiny)) + moved_log).clamp(-88.0, 40.0)).to(own_sub.dtype)
+                upd_sub = torch.where(moved_log == 0, own_sub, upd_sub)
                 values = values.index_put((in_rows,), upd_sub)
     if delayed_trace is not None:
         return values, delayed_trace[:N]

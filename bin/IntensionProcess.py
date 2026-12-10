@@ -87,7 +87,7 @@ def apply(owner, state, operand, *, combine="add"):
     raise ValueError(f"unsupported apply combine mode: {combine!r}")
 
 
-def process(owner, current, *, previous=None, present_only=False, include_wholes=True, include_parts=True):
+def process(owner, current, *, previous=None, present_only=False, include_wholes=True, include_parts=True, transpose=False):
     """Run one `.forward()` pass over the cognition graph from ``current``."""
     field = _as_field(current)
     store = owner._concept_allocator.layer(0)
@@ -105,7 +105,7 @@ def process(owner, current, *, previous=None, present_only=False, include_wholes
             )
             field = torch.cat((field[:start], torch.maximum(field[start:end], risen), field[end:]))
     if include_parts:
-        field = Salience.above(owner, field, charted=True, previous=prev)
+        field = Salience.above(owner, field, charted=True, previous=prev, transpose=transpose)
     return field
 
 
@@ -246,6 +246,173 @@ def dual_replay_loss(
         wording = semantic.new_zeros(())
         total = semantic
     return total, semantic, wording, replayed
+
+
+def graph_intersection(left, right):
+    """Bilattice intersection ``(min for, max against)`` over graph node fields."""
+    l = _as_field(left)
+    r = _as_field(right).to(l)
+    return torch.stack((torch.minimum(l[..., 0], r[..., 0]), torch.maximum(l[..., 1], r[..., 1])), dim=-1)
+
+
+def graph_union(left, right):
+    """Bilattice union ``(max for, min against)`` over graph node fields."""
+    l = _as_field(left)
+    r = _as_field(right).to(l)
+    return torch.stack((torch.maximum(l[..., 0], r[..., 0]), torch.minimum(l[..., 1], r[..., 1])), dim=-1)
+
+
+def graph_overlap(left, right):
+    """Return intersected graph field, positive support, and normalized overlap score in ``[0, 1]``."""
+    l = _as_field(left)
+    r = _as_field(right).to(l)
+    inter = graph_intersection(l, r)
+    sup_l = (l[..., 0] - l[..., 1]).clamp_min(0.0)
+    sup_r = (r[..., 0] - r[..., 1]).clamp_min(0.0)
+    support = (inter[..., 0] - inter[..., 1]).clamp_min(0.0)
+    denom = torch.maximum(sup_l, sup_r).sum(dim=0).clamp_min(1e-6)
+    score = (support.sum(dim=0) / denom).clamp(0.0, 1.0)
+    return {"field": inter, "support": support, "score": score}
+
+
+def extend(owner, current, *, stm=None, quantize_unidentified=True):
+    """Illuminate both parts (``.reverse()``) and wholes (``.forward()``) from ``current``.
+
+    Running upward wholes and downward parts independently from the seed prevents
+    sideways bleed to sibling concepts through a shared parent. If ``stm`` is given,
+    any stream whose live field is all-zero seeds from the STM root first.
+    """
+    field = _as_field(current)
+    if stm is not None:
+        current_bv = field[:, :, 0, :].transpose(0, 1)
+        seed = present_stm_root(owner, stm, current_bv, quantize_unidentified=quantize_unidentified)
+        empty = ~(field.abs().amax(dim=(0, 2, 3), keepdim=True) > 0)
+        field = torch.where(empty, seed.to(field).expand_as(field), field)
+    up = process(owner, field, present_only=True, include_wholes=True, include_parts=False)
+    down = process(owner, field, present_only=True, include_wholes=False, include_parts=True, transpose=True)
+    return torch.maximum(up, down)
+
+
+def extend_row(owner, row, *, device=None, dtype=None):
+    """Seed one-hot concept row(s) ``row`` and return their full graph ``extend()`` field."""
+    V = int(owner.nVectors)
+    ref = owner.similarity_codebook.W
+    dev = ref.device if device is None else torch.device(device)
+    dt = ref.dtype if dtype is None else dtype
+    if isinstance(row, int):
+        idx = torch.tensor([row], dtype=torch.long, device=dev)
+    else:
+        idx = torch.as_tensor(row, dtype=torch.long, device=dev).reshape(-1)
+    B = max(1, int(idx.shape[0]))
+    valid = (idx >= 0) & (idx < V)
+    one_hot = torch.nn.functional.one_hot(idx.clamp(0, max(0, V - 1)), num_classes=V).T.to(dtype=dt)
+    for_lane = torch.where(valid[None, :], one_hot, torch.zeros_like(one_hot))
+    seed = torch.stack((for_lane, torch.zeros_like(for_lane)), dim=-1).unsqueeze(2)
+    return extend(owner, seed)
+
+
+def extend_vector(owner, point, *, order=0):
+    """Match a concept/idea vector ``[D]`` or ``[B, D]`` at ``order`` and run ``extend()``."""
+    from ConceptualMatch import match
+    from FieldProjection import seated_names
+
+    pt = point.unsqueeze(0) if point.ndim == 1 else point
+    V = int(owner.nVectors)
+    B = int(pt.shape[0])
+    rows = torch.arange(V, device=pt.device)
+    codes = owner.similarity_codebook.lookup_rows(rows).to(pt)
+    poles = [match(pt[None], codes[:, None], codebook=owner.similarity_codebook, lane=lane)[0] for lane in (0, 1)]
+    dummy = pt.new_zeros(B, V, 2)
+    names, live = seated_names(owner._concept_allocator, V, dummy)
+    occupied = (names[:-1] >= 0) & live
+    orders = torch.bucketize(rows, rows.new_tensor(owner._order_caps()).cumsum(0), right=True)
+    req = torch.as_tensor(order, device=pt.device, dtype=orders.dtype)
+    if req.ndim == 0:
+        order_mask = orders[:, None] == req
+    else:
+        order_mask = orders[:, None] == req.reshape(1, B)
+    matched = (torch.stack(poles, dim=-1) * (order_mask & occupied[:, None])[..., None]).unsqueeze(2)
+    return extend(owner, matched)
+
+
+def intend(owner, current):
+    """Spreading-activation triangulation over ``current``, selecting the peak concept."""
+    field = _as_field(current)
+    up = process(owner, field, present_only=True, include_wholes=True, include_parts=False)
+    down = process(owner, field, present_only=True, include_wholes=False, include_parts=True, transpose=True)
+    extended = torch.maximum(up, down)
+    up_for_gain = (up[..., 0] - field[..., 0]).clamp_min(0.0)
+    down_for_gain = (down[..., 0] - field[..., 0]).clamp_min(0.0)
+    up_ag_gain = (up[..., 1] - field[..., 1]).clamp_min(0.0)
+    down_ag_gain = (down[..., 1] - field[..., 1]).clamp_min(0.0)
+    propagated_net = (up_for_gain + down_for_gain) - (up_ag_gain + down_ag_gain)
+    direct_net = field[..., 0] - field[..., 1]
+    multi = (direct_net > 1e-4).sum(dim=0, keepdim=True) >= 2
+    has_prop = propagated_net.amax(dim=0, keepdim=True) > 1e-4
+    score = torch.where(multi & has_prop, propagated_net, torch.maximum(direct_net, propagated_net))
+    V = field.shape[0]
+    best_idx = score.argmax(dim=0)
+    best_val = score.amax(dim=0, keepdim=True)
+    mask = torch.nn.functional.one_hot(best_idx, num_classes=V).permute(2, 0, 1).to(dtype=extended.dtype)
+    mask = torch.where(best_val > 0, mask, torch.zeros_like(mask))
+    return extended * mask.unsqueeze(-1)
+
+
+def check_mereological_homomorphism(owner, row_a, row_b, *, order=None):
+    """Compare graph ``intersection/union(extend(A), extend(B))`` against idea ``extend(conjunction/disjunction(A, B))``."""
+    from Language import ConjunctionLayer, DisjunctionLayer
+
+    resolved_order = owner._row_order(int(row_a)) if order is None else int(order)
+    ext_a = extend_row(owner, int(row_a))
+    ext_b = extend_row(owner, int(row_b))
+    graph_inter = graph_intersection(ext_a, ext_b)
+    graph_uni = graph_union(ext_a, ext_b)
+
+    vec_a = owner.similarity_codebook.lookup_rows([int(row_a)])
+    vec_b = owner.similarity_codebook.lookup_rows([int(row_b)])
+    conj = ConjunctionLayer()
+    disj = DisjunctionLayer()
+    derived = getattr(owner.similarity_codebook, "mereology", None)
+    if derived is not None:
+        layout = (int(derived.percept_event_width), int(derived.code_width))
+        conj.meaning_layout = layout
+        disj.meaning_layout = layout
+    conj_vec = conj.compose(vec_a, vec_b)
+    disj_vec = disj.compose(vec_a, vec_b)
+    idea_inter = extend_vector(owner, conj_vec, order=resolved_order).to(graph_inter)
+    idea_uni = extend_vector(owner, disj_vec, order=resolved_order).to(graph_uni)
+
+    def _sup(f):
+        return (f[:, 0, 0, 0] - f[:, 0, 0, 1]).clamp_min(0.0)
+
+    def _metrics(g, i, limit=None):
+        gs = (_sup(g)[:limit] if limit is not None else _sup(g)).detach()
+        is_ = (_sup(i)[:limit] if limit is not None else _sup(i)).detach()
+        gs_n = gs / gs.norm().clamp_min(1e-6)
+        is_n = is_ / is_.norm().clamp_min(1e-6)
+        l1 = float((gs_n - is_n).abs().mean().item())
+        cos = float(torch.nn.functional.cosine_similarity(gs.unsqueeze(0), is_.unsqueeze(0), dim=-1).item())
+        return l1, cos
+
+    o0_end = int(owner.order_slice(0)[1])
+    c_l1, c_cos = _metrics(graph_inter, idea_inter)
+    d_l1, d_cos = _metrics(graph_uni, idea_uni)
+    _, parts_c_cos = _metrics(graph_inter, idea_inter, limit=o0_end)
+    _, parts_d_cos = _metrics(graph_uni, idea_uni, limit=o0_end)
+    return {
+        "conjunction_l1": c_l1,
+        "conjunction_cosine": c_cos,
+        "disjunction_l1": d_l1,
+        "disjunction_cosine": d_cos,
+        "parts_conjunction_cosine": parts_c_cos,
+        "parts_disjunction_cosine": parts_d_cos,
+        "graph_overlap_score": float(graph_overlap(ext_a, ext_b)["score"].detach().reshape(-1)[0].item()),
+        "idea_conjunction_support": float(_sup(idea_inter).detach().sum().item()),
+        "graph_inter": graph_inter,
+        "idea_inter": idea_inter,
+        "graph_union": graph_uni,
+        "idea_union": idea_uni,
+    }
 
 
 def prepare_compiled(owner, device=None):

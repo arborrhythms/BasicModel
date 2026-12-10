@@ -271,7 +271,7 @@ def test_implies_splits_by_its_balanced_reverse(tmp_path, monkeypatch):
 # keeps one operand and drops the other (``part``, ``whole``), or folds two
 # operands into one many-to-one (the lattice and arithmetic faces), or reads
 # the native cases (``compound``).
-NO_REVERSE = ('part', 'whole', 'intersection', 'union', 'add', 'subtract', 'multiply', 'divide', 'compound')
+NO_REVERSE = ('part', 'whole', 'conjunction', 'disjunction', 'add', 'subtract', 'multiply', 'divide', 'compound')
 
 
 def test_a_face_with_no_reverse_leaves_the_row_unchanged(tmp_path, monkeypatch):

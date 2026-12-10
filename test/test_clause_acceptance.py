@@ -34,7 +34,7 @@ class SentenceFixture:
         self.grammar.load_from_grammar_file('complete.grammar')
         monkeypatch.setattr(Language, 'TheGrammar', self.grammar)
         self.registry = GrammaticalThoughtRegistry.install(self.cs, self.grammar)
-        self.binary = tuple(r for r in self.grammar.rules_upward if r.arity == 2 and r.space_role == 'CS')
+        self.binary = tuple(r for r in self.grammar.rules_upward if r.arity == 2 and r.space_role in ('CS', 'SS'))
         # This point-only journal fixture has no percept/meaning split. The
         # learned marker's block contract is tested by its native fixture.
         self.unary = tuple(r for r in self.grammar.rules_upward
@@ -172,7 +172,7 @@ def test_05_verb_over_completed_part_closes_an_idea_without_operator_edges(monke
 
 def test_completed_relative_predicate_is_fused_into_its_idea(monkeypatch):
     f = SentenceFixture(monkeypatch)
-    predicate = ('union',('part','cats','animals'),'present')
+    predicate = ('disjunction',('part','cats','animals'),'present')
     clause = f.clause(application(application(predicate, 'mice'), 'he'))
     row = f.store.write_clause(clause,trust=.5)
     assert isinstance(row,int) and len(f.store) == 1

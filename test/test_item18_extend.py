@@ -41,6 +41,7 @@ def test_34_missing_extension_face_fails_at_load(monkeypatch):
     ('not', [[.1,.4],[0.,1.]]),
     ('non', [[0.,0.],[0.,0.]]),
     ('conjunction', [[.4,.7],[0.,.2]]),
+    ('disjunction', [[.8,.1],[1.,0.]]),
 ])
 def test_35_operator_sets_use_the_common_two_lane_logic(name, expected):
     from Language import GRAMMAR_LAYER_CLASSES
@@ -146,9 +147,9 @@ def test_35_native_compose_journal_extends_in_order_without_wholes(monkeypatch):
     from Understanding import ConceptualField
     import FieldProjection
     f=SentenceFixture(monkeypatch)
-    program=f.program(('intersection',('union','lamp','lantern'),'bright'))
+    program=f.program(('conjunction',('disjunction','lamp','lantern'),'bright'))
     calls=[]
-    for name in ('union','intersection'):
+    for name in ('disjunction','conjunction'):
         op=f.ops[name]
         original=op.compose_extend
         def checked(*args,_name=name,_original=original,**kwargs):
@@ -165,7 +166,7 @@ def test_35_native_compose_journal_extends_in_order_without_wholes(monkeypatch):
                       [[[1.,0.],[0.,0.],[1.,0.]]]]),
         torch.tensor([[[0,7],[8,16],[17,26]]]),torch.tensor([[[0,1],[0,1],[0,1]]]),None)
     root,=reading(model,program,field,0,torch.arange(3))
-    assert calls == ['union','intersection']
+    assert calls == ['disjunction','conjunction']
     torch.testing.assert_close(root.field.values[:,0],torch.tensor([.7,0.,1.]))
 
 
@@ -245,7 +246,7 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     from ThoughtReferences import fill,with_slots,open_slots
     from Understanding import ConceptualField
     f=SentenceFixture(monkeypatch)
-    clause=f.clause(('part','bulb',('intersection','lit','lamp')))
+    clause=f.clause(('part','bulb',('conjunction','lit','lamp')))
     subject,predicate,obj=(f.noun(word) for word in ('bulb','lit','lamp'))
     # The predicate's declared extension includes the object. Nothing is
     # inferred from a cosine or from a surface word in the implementation.
@@ -253,13 +254,13 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     row=f.store.write_clause(clause,trust=.7)
     retained=f.store.meaning_of(row)
     assert not retained.extension
-    binary=tuple(r for r in f.grammar.rules_downward if ',' in r.lhs and r.space_role == 'CS')
+    binary=tuple(r for r in f.grammar.rules_downward if ',' in r.lhs and r.space_role in ('CS', 'SS'))
     unary=tuple(r for r in f.grammar.rules_downward if ',' not in r.lhs)
     f.language._generate_binary_rules=binary;f.language._generate_unary_rules=unary
-    f.language._generate_binary_ops=tuple(f.operation(r) if r.method_name in ('part','intersection') else None for r in binary)
+    f.language._generate_binary_ops=tuple(f.operation(r) if r.method_name in ('part','conjunction') else None for r in binary)
     f.language._generate_unary_ops=(None,)*len(unary)
     part=next(i for i,r in enumerate(binary) if r.method_name == 'part')
-    intersection=next(i for i,r in enumerate(binary) if r.method_name == 'intersection')
+    conjunction=next(i for i,r in enumerate(binary) if r.method_name == 'conjunction')
     stop=len(binary)+len(unary)
     # A controlled independent generate trace. Certificate 37 separately
     # exercises acquisition of this trace through the native generate walk.
@@ -267,7 +268,7 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     leaves=ConceptualField(ids,torch.eye(3)[:,None,:,None]*torch.tensor([1.,0.]),
         torch.tensor([[[0,1],[2,5],[6,10]]]),torch.tensor([[[1,2],[1,2],[1,2]]]),None)
     model=SimpleNamespace(_concept_owner=lambda:f.cs,languageSpace=f.language)
-    trees,_field=generated(model,torch.tensor([[part,intersection,stop,stop,stop]]),torch.tensor([3]),
+    trees,_field=generated(model,torch.tensor([[part,conjunction,stop,stop,stop]]),torch.tensor([3]),
         torch.tensor([1]),leaves,
         ((('sym',subject),('sym',predicate),('sym',obj)),))
     root,=trees[0]

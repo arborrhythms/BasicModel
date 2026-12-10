@@ -979,10 +979,30 @@ class Attends:
         current = inputs.current
         field = current.transpose(0, 1).unsqueeze(2)
         rows = torch.arange(field.shape[0], device=field.device)
+        quantize = bool(getattr(self._walk_state, 'quantize_unidentified', True))
         if name == 'apply':
-            quantize = bool(getattr(self._walk_state, 'quantize_unidentified', True))
             presented = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
             field = IntensionProcess.apply(owner, field, presented, combine='add')
+        elif name == 'extend':
+            field = IntensionProcess.extend(owner, field, stm=stm, quantize_unidentified=quantize)
+        elif name == 'intend':
+            field = IntensionProcess.intend(owner, field)
+        elif name in ('intersection', 'union'):
+            rhs_prev = (
+                inputs.previous.transpose(0, 1).unsqueeze(2).to(field)
+                if inputs.previous is not None else torch.zeros_like(field)
+            )
+            if stm is not None:
+                stm_seed = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
+                rhs_stm = IntensionProcess.extend(owner, stm_seed)
+                rooted = STMChunks.root(stm) >= 0
+                rhs = torch.where(rooted[None, :, None, None], rhs_stm, rhs_prev)
+            else:
+                rhs = rhs_prev
+            field = (
+                IntensionProcess.graph_intersection(field, rhs)
+                if name == 'intersection' else IntensionProcess.graph_union(field, rhs)
+            )
         elif name == 'nothing':
             field = torch.zeros_like(field)
         elif name == 'everything':

@@ -293,7 +293,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
 
     shared = table['Compose and generate']
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
-    accepted_generate = set(("intersection union symbolize interpret part whole implies ask not non "
+    accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies ask not non "
                              "lift lower add subtract multiply divide compound surface swap marker").split())
     accepted_compose = accepted_generate | set("overlap underlap complement connected internaIdentity externalIdentity isomorphicIdentity referentialIdentity sign bind measure pending".split())
     assert rules('compose') == accepted_compose
@@ -358,7 +358,7 @@ LINKED_BEHAVIOR = {
     'boundary': 'test_boundary_thought_finds_contiguous_whole_and_rejects_intruder',
     'synthesize': 'test_synthesis_analysis_recomposes_the_percept',
     'symbolize interpret': 'test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word',
-    'intersection union not non': 'test_35_operator_sets_use_the_common_two_lane_logic',
+    'conjunction disjunction not non': 'test_35_operator_sets_use_the_common_two_lane_logic',
     'part whole': 'test_geometric_part_and_whole_restrict_the_first_operands_domain',
     'internaIdentity': 'test_internal_identity_compares_all_represented_parts_in_both_directions',
     'externalIdentity isomorphicIdentity referentialIdentity': 'test_identity_equations_compare_external_isomorphic_and_referential_identity',
@@ -386,6 +386,8 @@ LINKED_BEHAVIOR = {
     'apply': 'test_apply_presents_the_oldest_entry_and_removes_it',
     'conceptualize visualize': 'test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows',
     'parts wholes cognize': 'test_field_directions_and_one_pump_delay',
+    'extend intend': 'test_extend_illuminates_parts_and_wholes_without_sibling_bleed',
+    'intersection union': 'test_graph_intersection_union_and_overlap_with_visualize',
     'nothing everything': 'test_nothing_and_everything_darken_and_illuminate_field',
     'is-a has-a': 'test_directed_definition_queues_one_bridge',
     'act': 'test_act_reads_live_symbols_without_popping_stm',

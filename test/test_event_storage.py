@@ -43,7 +43,7 @@ def test_embedded_event_takes_its_sentences_authority(monkeypatch, trust):
     child = f.clause(('part', 'member', 'kind'))
     child = replace(child, evidence=(.8, .25), identity=dict(
         event=(0, 1, 0, -1, 0, True), result=child.composition.children[1].point))
-    root = replace(f.clause(('union', 'first', 'second')), companions=(child,))
+    root = replace(f.clause(('disjunction', 'first', 'second')), companions=(child,))
     written = {}
     f.store.write_clause(root, trust=trust, written_rows=written)
     event = written['event_occurrence', id(child)]

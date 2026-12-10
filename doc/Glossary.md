@@ -196,15 +196,9 @@ wires, each wire `c` held as the pair `c` and `1 - c`.
 A concept in a reading is ternary. On values between the three, the layers
 take products and the squashed sum.
 
-**Intersection, union.** The least and the greatest of graded values. They
-are operations of the basic level, below symbols ("I like
-the intersection/union operations as subsymbolic (basic level) and
-conjunction/disjunction at the symbolic level").
+**Intersection, union (graph operators).** Bilattice meet (`(min for, max against)`) and join (`(max for, min against)`) acting directly on live cognition-graph node activations (`CognitiveState`), paired with `extend` (illuminating parts via `.reverse()` and wholes via `.forward()`) and `intend` (spreading-activation peak triangulation). Calling `visualize()` on an intersected graph field casts shared graph overlap back into perceptible sensory space as input.
 
-**Conjunction, disjunction.** The symbolic level's two: a conjunction is a row
-of a Pi, which needs all of its members, and a disjunction is a column of a
-Sigma, which any member may be enough for. There is no third pair named `and`
-and `or`.
+**Conjunction, disjunction (idea operators).** Binary compose/generate operations on ideas/intensions in STM (`ConjunctionLayer`, `DisjunctionLayer`), producing a new intension rather than directly mutating graph activations. After taxonomic placement trials, `extend(conjunction(A, B))` converges toward `intersection(extend(A), extend(B))` and `extend(disjunction(A, B))` converges toward `union(extend(A), extend(B))`, testing that the graph's mereology has been imposed on conceptual-space codes. There is no third pair named `and` and `or`.
 
 **Quaternary logic.** The logic of two lanes: true, false, neither, and both.
 Evidence is quaternary. "Both" is never a concept's value at one percept: it

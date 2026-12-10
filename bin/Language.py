@@ -6655,7 +6655,7 @@ class MLPTransformChooser(nn.Module):
             added = getattr(self, 'field_menu_rows', 0)
             if (name in ('menu_embedding', 'menu_head') and torch.is_tensor(saved) and saved.ndim == 2
                     and saved.shape[1:] == own.shape[1:] and 0 < saved.shape[0] < own.shape[0]
-                    and own.shape[0] - saved.shape[0] in (1, 2, max(1, added - 1), added, added + 1, added + 2)):
+                    and 0 < own.shape[0] - saved.shape[0] <= added + 2):
                 state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
             elif saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
@@ -12480,9 +12480,13 @@ class LanguageSpace(nn.Module):
     # ``1/8`` STM recency decay on ``attend``/``cognize`` replacing ``next``).
     # ``visualize`` projects either the active symbolic field or the focused STM
     # root top-down into the attended sensory buffer without consuming the tree;
-    # ``nothing`` and ``everything`` darken or illuminate the symbolic field.
+    # ``extend`` illuminates parts (``.reverse()``) and wholes (``.forward()``);
+    # ``intend`` triangulates the spreading-activation peak back to one concept;
+    # ``intersection`` and ``union`` combine the live graph field with the incoming
+    # STM extension (or previous field); ``nothing`` and ``everything`` darken or
+    # illuminate the symbolic field.
     DIRECTED_RELATIONS = ('is-a', 'has-a')
-    FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything')
+    FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'extend', 'intend', 'intersection', 'union', 'nothing', 'everything')
     TREE_OPERATORS = ('act', 'dequeue', *FIELD_OPERATORS, 'remember')
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
