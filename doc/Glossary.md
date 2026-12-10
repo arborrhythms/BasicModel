@@ -10,6 +10,13 @@ System 2 on *symbols*. Both belong to cognition. For example, learning a
 movement as a unit from repeated experience can occur in System 1. Referring
 to that movement by name also engages System 2.
 
+**Basic Model.** A model of mind built as a cognitive graph: percepts rise
+into concepts, and symbols hold the concepts. It does not work by predictive
+processing. It is not trained to guess what comes next; what it says is read
+from what it perceives and what it remembers. Expectation may select among
+what the evidence admits and never fills in what the evidence does not
+supply.
+
 ## The layers
 
 **Pi.** A matrix whose rows are products. A row's value in a reading is the
@@ -100,6 +107,8 @@ hyperconic regions of them".
 "Percepts" said of what the conceptual layers take in means both *basic
 percepts* and *symbols* (Alec, 2026-11-27): each is found or not found, and
 each has an activation that an order above can read.
+A percept's *presence* is an unsigned number: a percept is never negative,
+on the way up or on the way back (Alec, 2026-12-10).
 
 **Basic.** Of order zero. A *basic percept* is one row of the first Pi over
 its *parts* and its *properties*. It is an occurrence, an event: "all of
@@ -121,6 +130,11 @@ that the objects form a kind". What its Sigma reads are
 rows of a Pi, basic percepts and symbols. From a statement such as "Felix is
 a cat" MTM makes a link of part to whole or of member to kind, depending on
 the orders of the two.
+
+**Idea, field.** The two sides of a concept. The *idea* is its intension.
+The *field* is its extension: the space of symbolic activations. An operator
+on ideas computes a new idea at the order of its operands; an operator on the
+field changes what is active.
 
 **Symbol.** A row of a Pi: a thing, as a region of sameness about one
 concept. Every concept has its symbol, made with the concept's row; the
@@ -160,6 +174,19 @@ one order higher that ranges over both.
 Order zero has room for as many concepts as there are basic percepts, and
 each order above has half the room of the one below.
 
+**Noun, verb.** The order of the graph rises by one every time step, so
+order and time are one axis: one order up is one tick later. A *noun* reads
+one order, and all its sources come from one tick. A *verb* reads two
+adjacent orders, the noun as it was and the noun as it is; it sits one order
+above the earlier noun and level with the later one, and carries the one into
+the other. Both are learned implicitly. The source measures the same
+distinction by time (`concept_temporal_arity`): a concept is a noun when all
+its edges lie in the present tick, and a verb when it reads the *unit delay*,
+directly or through a concept that does. The operators `noun` and `verb` keep
+the one strongest active concept of the kind and darken the rest of the
+field. Markers, delimiters, tense and aspect are verbs: surface
+transformations that sit one order above the nodes they change.
+
 ## Evidence and logic
 
 **Lane.** A symbol's evidence is two numbers from 0 to 1: evidence for, and
@@ -169,6 +196,9 @@ and gives the Sigma that value and its not-value; a Sigma reads no pair of
 lanes. A percept's code has no lanes: it is read for, to a
 degree within 0 to 1, and nothing is read against it. A place and a time are
 wires, each wire `c` held as the pair `c` and `1 - c`.
+The sign of evidence belongs to the *entry*: one presence counts for a
+concept that reads it by a positive weight and against a concept that reads
+it by a negative one. A percept's *use* does have two lanes (see *State*).
 
 **Negation.** Three different things, which the model keeps apart.
 
@@ -306,6 +336,45 @@ one structure, read by `Taxonomy.capture_taxonomy`.
 
 **Application and cognitive round.** In STM execution, `apply` presents one reference to the current operation. The operation can hold that reference for its next operand. `cognize` advances the recurrent CS and SS state by one mental step. A pair of operand presentations can share a step. The [model loop](ModelLoop.md#expected-stm-traversal-for-comprehension) specifies where the pump occurs.
 
+**Operator.** One thing the loop can choose in a round. An operator is
+classified by what it acts on: the sensory cortex (`attend`, `analyse`,
+`synthesize`), the cognitive graph over all orders (`cognize`, `imagine`,
+`intuit`, `wholes`, `parts`, `lift`, `lower`), Sigma and Pi at one level
+(`conceptualize`, `visualize`, `symbolize`, `interpret`), an *idea* (the
+mereological operators, the identities, `noun`, `verb`, `implies`,
+arithmetic), the *field* (`apply`, `bind`, `negate`, `ignore`, `nothing`,
+`everything`, `measure`, `sign`), or STM (`enqueue`, `dequeue`). Three exist
+for their side effect: `act` writes to motor cortex, `remember` writes to
+LTM, `done` closes the row. Each operator, that is each round, has a small
+cost. The [model loop](ModelLoop.md) defines each; the
+[operator catalogue](OperatorCatalogue.md) gives its spelling and its test.
+`apply` replaces the former `think`, and there is no `next`: `attend`
+highlights the root in STM that the model is working on.
+
+**Cognize, imagine.** The two general operations on the graph. `cognize` is
+bottom-up: activity rises through the orders, with the previous state as its
+delayed input, and it does not involve thinking. `imagine` is top-down:
+activity falls from the active concepts through every order and fills the
+sensory cortex. `wholes` and `parts` are the whole and the part function over
+all orders; `conceptualize` and `visualize` are the same functions at one
+level and do not place their results in the graph. `lift` and `lower`
+project a selected symbol one order higher or lower.
+
+**Identity.** Four graph operations, after *The Whole Part*. Two things are
+*internally* identical when they have the same parts, *externally* identical
+when they have the same wholes, *isomorphically* identical when both hold
+(the book's mereological identity), and *referentially* identical when two
+references are equal or their referents are referentially identical. In the
+source: `internalIdentity`, `externalIdentity`, `isomorphicIdentity`,
+`referentialIdentity`, each both a rule on the tree and a thought.
+
+**Value operation.** An operation that must return a value, such as a truth
+value. A graph has no logical return, so the result is visualized: it is
+cast into perceptible space and read like anything else that is perceived.
+`ask` and `part` are such. A binary operation carried out in the graph on
+arguments that already exist there as nodes has its result `imagine`d, so
+that the network takes it as input and not as activation over the nodes.
+
 **Grammar.** A set of operators, each taking meanings and giving a meaning,
 with a chooser that picks the next operator. The model has three, and all
 three belong to the mind that has symbols: "compose, think, and generate
@@ -362,8 +431,13 @@ own. The observed field is kept beside it, unchanged, as the unit delay. What is
 looks before (`RequestRead.prime`).
 
 **STM.** Short-term memory: the chunks held while a sentence is read and
-thought about, some of them on a stack. The top of the stack is the most
-recent. In the source: `ShortTermMemory`.
+thought about. Each chunk is a small tree and stays where it was placed;
+a tree is moved, never copied. A chunk's root carries a recency, set to 1
+when the chunk is enqueued or attended and lowered by 1/8 at each tick, so
+at most eight are held and a chunk at zero is released. The *head* is the
+chunk most recently attended, and operators act on the head alone. STM is an
+adjunct to cognition, and operates it: `enqueue` adds the active node and
+`dequeue` removes it. In the source: `ShortTermMemory`, `STMChunks`.
 
 **MTM.** Medium-term memory: where things are tried before they are kept. It
 counts what recurs and promotes concepts; from statements it makes
@@ -408,8 +482,12 @@ source: `episodic_concepts`, `episodic_values`; four to a row, by
 `episodicConcepts`.
 
 **LTM.** Long-term memory: what is kept. Its rows hold ideas, each with the
-slots of its moment (`LTM0`), and relations between concepts (`LTM1`). It is read by content: a query matches the top of the STM stack
-against the rows, and the best row is pushed onto the stack.
+slots of its moment (`LTM0`), and relations between concepts (`LTM1`). It is read by content: a query matches the head of STM
+against the rows, and the best row is brought to STM.
+`remember` stores an idea in LTM and is charged in proportion to how far the
+intension fails to reconstruct the conceptual field. It takes no account of
+`.state`, and `.state` is not stored: a memory holds what was seen without
+the stance that fixed it (Alec, 2026-12-10).
 
 ## Attention
 
@@ -421,10 +499,47 @@ of the sentence, and the first look of a sentence takes all of it at once.
 There is one act of attention, `attend`; nothing forbids an act, and what was
 read is lowered, not removed.
 
-**Request.** What `attend` gives: a mask over all concepts, on two lanes,
-learned. It starts at the concept "words" alone. A look carries it down the
+**Request.** What `attend` gives: a mask over all concepts, on two lanes.
+The for lane, what is looked for, is learned. The against lane, what is
+looked away from, is fixed at nothing in the source (`RequestRead.request`);
+by design it is learned as well (see *State*). It starts at the concept "words" alone. A look carries it down the
 matrices of the way up as the *salience map*, onto what each percept is and
 onto where it is.
+
+**Open attention, focussed attention.** The two kinds of round. The one
+open round reads the whole input broadly: nothing is masked, no operator is
+chosen, nothing reaches STM, and no `.state` is set. Each focussed round
+chooses one operator from one menu; when the operator is `attend`, the look
+is narrowed by the request. In animal cognition the open look uses the
+current observation alone; otherwise the delayed state takes part.
+
+**Attention network.** One network, evaluated once per round, that both
+chooses the round's operator and, for `attend`, gives the request. It reads
+cognition present and primed, whether words remain, the last place, STM and
+the temporary pools, and gives one score per operator and the sensory
+request. In the source: `AttentionNetwork`; see [Attention](Attention.md).
+
+**State.** `.state` is the trace attention leaves on a percept. `.where` and
+`.when` are stamped when a percept is produced; `.state` is stamped when it
+meets the observer, at `attend` (Alec, 2026-12-10). It is the percept's *use*
+at that time: how much the concepts then active use it as positive evidence,
+and how much as negative. The two are kept in separate lanes, each from 0 to
+1, and are never netted. Nothing on both is unattended, the open round; the
+first alone is sought; the second alone is avoided; both is conflict. A
+percept is admitted to the sensory cortex by the sum of the two lanes, so
+strong evidence either way makes it important, and the direction travels
+with it without deciding whether it is seen. This is the design; the source
+does not yet behave so (the
+[STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists the
+differences). A narrative ordinate, which would keep apart two accounts that
+differ without being opposed, is left to a later specification.
+
+**Collapse.** The loss of one lane to the other: `measure` cancels what the
+two lanes share, and the remainder is certainty. Attention selects and does
+not weigh. It decides where a question is put to the field, and the evidence
+alone decides the answer, so two observers with the same evidence collapse
+it the same way. Evidence alone does not collapse, and expectation alone is
+hallucination. The sense is epistemic, and no claim about physics.
 
 **Bank.** The one lookup of a sentence's percepts, held on the device for all
 of that sentence's looks. It holds the sentence's *field of percepts*; a look
@@ -489,6 +604,9 @@ the way down, and what drives it is conceptual attention: a request over
 concepts carried down onto the what and the where, "over both particles and
 properties". It reads the same matrices as the way up, by
 their transposes, and has no weights of its own.
+The operators `analyse` and `synthesize` are to tell the percepts when to
+divide wholes and when to combine parts, work the percepts already do with
+primitive guidance. Neither is yet an operator of the loop in the source.
 
 ## The assessment
 
