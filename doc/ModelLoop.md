@@ -100,29 +100,22 @@ An operator is classified by what it acts on. Ideas and fields are the two sides
 
 | Kind | Acts on | Operators |
 | --- | --- | --- |
-| Sensory | The sensory cortex | `attend`, `imagine`, `analyse`, `synthesize` |
+| Sensory | The sensory cortex | `attend`, `analyse`, `synthesize` |
 | Graph | The cognitive graph, over all orders | `cognize`, `imagine`, `intuit`, `wholes`, `parts`, `lift`, `lower` |
 | Level | Σ and Π at one level | `conceptualize`, `visualize`, `symbolize`, `interpret` |
 | Idea | The intension of a concept | Mereological operators, identities, `noun`, `verb`, `implies`, arithmetic |
 | Field | The extension of a concept | `apply`, `bind`, `negate`, `ignore`, `nothing`, `everything`, `measure`, `sign` |
 | STM | Short-term memory | `enqueue`, `dequeue` |
 
-Three operators compute nothing new and exist for their side effect.
-
-| Operator | Side effect |
-| --- | --- |
-| `act` | Writes to motor cortex, which writes to the output. |
-| `remember` | Writes to LTM. |
-| `done` | Closes the row. |
+Three operators, `act`, `remember` and `done`, compute nothing new and exist for their side effect ([Side-effect operators](#side-effect-operators)).
 
 ### Sensory operators
 
-Two operators fill the sensory cortex, one from each side. Two more guide the percepts in work they already do with primitive guidance.
+`attend` fills the sensory cortex from the input. The graph operator `imagine` fills it from the other side, from the active conceptual state. `analyse` and `synthesize` guide the percepts in work they already do with primitive guidance.
 
 | Operator | Definition |
 | --- | --- |
 | `attend` | Fill the sensory cortex from the input: one look at one place. Alternatively, highlight the root in STM that the model is working on. `attend` pumps cognition one step and advances `.when`; this is the tick. |
-| `imagine` | Fill the sensory cortex from the active conceptual state. |
 | `analyse` | Tell the percepts when to divide wholes. Not yet a loop operator in the code. |
 | `synthesize` | Tell the percepts when to combine parts. Not yet a loop operator in the code. |
 
@@ -135,7 +128,7 @@ These act on the graph over all its orders.
 | Operator | Definition |
 | --- | --- |
 | `cognize` | The general bottom-up operation: activity rises through the orders, with the previous state as its delayed input. It does not involve thinking. It is the pump that `attend` drives, and can serve as the tick. |
-| `imagine` | The general top-down operation: activity falls from the active concepts through every order to the sensory cortex. |
+| `imagine` | The general top-down operation: activity falls from the active concepts through every order and fills the sensory cortex. |
 | `intuit` | The pump of `cognize` at the basic level only. It may prove unnecessary if `cognize` is always called. |
 | `wholes` | The whole function over all orders. |
 | `parts` | The part function over all orders. |
