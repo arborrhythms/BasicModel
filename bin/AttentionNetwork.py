@@ -46,7 +46,6 @@ class AttentionNetwork(nn.Module):
         where_registry=None,
         *,
         loop_context_dim: Optional[int] = None,
-        max_states: int = 4,
     ):
         super().__init__()
         self.__dict__['_request_read_ref'] = weakref.ref(request_read)
@@ -60,7 +59,6 @@ class AttentionNetwork(nn.Module):
         if loop_context_dim is None:
             loop_context_dim = int(getattr(operation_layer, 'LOOP_CONTEXT_DIM', 6))
         self.loop_context_dim = int(loop_context_dim)
-        self.max_states = max(1, int(max_states))
         self.where_wires = int(request_read.where.out_features)
         menu_rows = getattr(operation_layer, '_menu_rows', None)
         menu_size = int(menu_rows.shape[0]) if torch.is_tensor(menu_rows) and menu_rows.numel() else 1
@@ -104,7 +102,7 @@ class AttentionNetwork(nn.Module):
         result = cls.__new__(cls)
         memo[id(self)] = result
         nn.Module.__init__(result)
-        for attr in ('width', 'd_model', 'loop_context_dim', 'where_wires', 'max_states'):
+        for attr in ('width', 'd_model', 'loop_context_dim', 'where_wires'):
             setattr(result, attr, getattr(self, attr))
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)
@@ -284,11 +282,6 @@ def install(model):
     if rr is None or op_layer is None:
         return None
     registry = getattr(model, 'where_registry', None)
-    net = AttentionNetwork(
-        rr,
-        op_layer,
-        registry,
-        max_states=int(getattr(model, 'max_states', 4) or 4),
-    )
+    net = AttentionNetwork(rr, op_layer, registry)
     model.attention_network = net
     return net

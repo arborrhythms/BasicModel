@@ -338,13 +338,12 @@ def test_value_ops_part_and_ask_and_remember_to_ltm():
     assert float(asked["truth_for"][0]) == pytest.approx(0.8)
     assert float(asked["net"][0]) == pytest.approx(0.7)
 
-    # 3. remember_to_ltm writes direct .state-tagged M to LTM0 with reconstruction gradient
+    # 3. remember_to_ltm writes M directly to LTM0 with reconstruction gradient
     D = 8
     ltm = LTM0(D + WHERE_WIRES + 4, capacity=16, percept_width=WHERE_WIRES + 4, content_width=D)
     idea = torch.randn(1, D, requires_grad=True)
     target_field = torch.randn(1, D)
-    state_code = torch.tensor([[1.0, 0.0]])
-    out = remember_to_ltm(ltm, idea, target_field, state_code=state_code, trust=0.75)
+    out = remember_to_ltm(ltm, idea, target_field, trust=0.75)
     assert len(out["rows"]) == 1 and len(ltm) == 1
     assert float(ltm.trust[out["rows"][0]]) == pytest.approx(0.75)
     out["reconstruction_loss"].backward()

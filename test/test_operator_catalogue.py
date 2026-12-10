@@ -391,7 +391,7 @@ LINKED_BEHAVIOR = {
     'act': 'test_act_speaks_the_oldest_entry_and_removes_it',
     'imagine': 'test_imagine_falls_through_every_order_and_fills_the_sensory_buffer',
     'noun verb': 'test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs',
-    'remember': 'test_remember_writes_directly_to_ltm_with_state_and_recon_loss',
+    'remember': 'test_remember_writes_directly_to_ltm_with_recon_loss',
     'done': 'test_done_without_act_leaves_motor_output_empty',
     'Delimiter1–Delimiter16': 'test_each_delimiter_can_supply_its_own_context',
 }

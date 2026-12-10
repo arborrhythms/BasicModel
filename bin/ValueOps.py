@@ -143,31 +143,25 @@ def _fit_field_target(target: torch.Tensor, source_dim: int) -> torch.Tensor:
     return target.detach()
 
 
-def state_code_table(max_states: int, *, device=None, dtype: torch.dtype = torch.float32) -> torch.Tensor:
-    """Return ``[S, 2]`` ``StateEncoding`` quadrature coordinates for ``S`` states."""
-    from Spaces import StateEncoding, state_ordinates
-
-    S = max(1, int(max_states))
-    coords = state_ordinates(S, device=device, dtype=dtype)
-    return StateEncoding().encode(coords).to(device=device, dtype=dtype)
-
-
 def remember_to_ltm(
     ltm_store: Any,
     idea_intension: torch.Tensor,
     conceptual_field: torch.Tensor,
     *,
-    state_code: Optional[torch.Tensor] = None,
     trust: float = 1.0,
     symbol_decoder: Optional[Callable[[torch.Tensor], torch.Tensor] | torch.Tensor] = None,
     referent: Optional[tuple[str, int]] = None,
     order: int = -1,
     source_event_id: Optional[Any] = None,
     evidence: Optional[torch.Tensor] = None,
-    dedup_state: bool = True,
     gate: Optional[torch.Tensor] = None,
 ) -> dict[str, Any]:
-    """Write ``idea_intension`` directly to LTM and score conceptual-field reconstruction loss."""
+    """Write ``idea_intension`` directly to LTM and score conceptual-field reconstruction loss.
+
+    The write takes no account of ``.state``. An idea already kept at the same
+    what/where/when address is not written again: its row is returned and
+    linked to ``source_event_id``.
+    """
     batched = idea_intension.ndim >= 2
     idea = idea_intension if batched else idea_intension.unsqueeze(0)
     field_target = _fit_field_target(conceptual_field, idea.shape[-1])
@@ -210,9 +204,6 @@ def remember_to_ltm(
         for b in range(B):
             if gate_bool is not None and not bool(gate_bool[b]):
                 continue
-            sc = None
-            if state_code is not None:
-                sc = state_code[b] if state_code.ndim >= 2 else state_code
             ev_pair = None
             if evidence is not None:
                 ev_b = evidence[b] if evidence.ndim >= 2 else evidence
@@ -228,8 +219,7 @@ def remember_to_ltm(
                 evidence=ev_pair,
                 referent=referent,
                 order=ord_b,
-                state_code=sc,
-                dedup_state=bool(dedup_state),
+                dedup_state=True,
                 source_event_id=ev_id,
             )
             if row is not None:

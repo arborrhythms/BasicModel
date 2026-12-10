@@ -45,7 +45,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
 | `imagine` | C and P. The field down through every order, and what it lights into the buffer. | [test_imagine_falls_through_every_order_and_fills_the_sensory_buffer](../test/test_item14_tree_operators.py) |
 | `noun`, `verb` | C. Keep the one strongest active concept that reads one time, or two; darken the rest. | [test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs](../test/test_item115_stm_cognition_bind.py) |
-| `remember` | C. Snapshot STM root at current `.state`, clear STM, charge conceptual-field reconstruction loss, and commit directly to `LTM0` on close. | [test_remember_writes_directly_to_ltm_with_state_and_recon_loss](../test/test_mtm_remember_and_states.py) |
+| `remember` | C. Snapshot the STM root, taking no account of `.state`, clear STM, charge conceptual-field reconstruction loss, and commit directly to `LTM0` on close. | [test_remember_writes_directly_to_ltm_with_recon_loss](../test/test_mtm_remember_and_states.py) |
 | `dequeue` | C. Compile head treelet into the temporary `Pi` pool (staged for next `attend`/`cognize`) and remove it from STM. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
 | `act` | A and S2. Paint the root on the motor field and remove it; in thought, record an emission. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
@@ -96,7 +96,6 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 21. *Boundary* is the percept-cover rule, the least-whole thought, an asymmetry measure in `Ops`, and the closed sentence at which thought is allowed.
 22. Subtraction clips at zero and division by zero gives zero, so neither is invertible there; the arithmetic layers' shared docstring calls them commutative.
 23. The grammar's header says a structural rule "also supplies one checked thought operator"; its thought list, and the code, say a structural declaration never authorizes thought.
-24. **`remember` takes account of `.state`.** The page says it need not: `.state` is part of the perception by then. In the code `remember` runs only while a `.state` slot is free (`maxStates`), tags what it keeps with the active `.state` code, and advances the slot.
 
 ## Retired from the complete grammar
 

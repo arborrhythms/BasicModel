@@ -15,7 +15,7 @@ import contextlib
 from typing import NamedTuple
 from collections.abc import Sequence
 from Memory import STMChunks, STMAttendHistory
-from ValueOps import remember_to_ltm, state_code_table
+from ValueOps import remember_to_ltm
 import torch
 from torch.nn import functional as F
 
@@ -1238,12 +1238,16 @@ class Attends:
             if s.has_remember and grammar[2][0] is not None:
                 stm0 = grammar[2][0]
                 d_stm = int(stm0[STMChunks.BUFFER].shape[-1])
+                # The sentence's remember records: a count, then one row per
+                # remember. The bound is fixed for the compiled loop at
+                # stmCapacity, the width of the vine.
+                rem_cap = int(STMChunks.entries(stm0))
                 rem_carry = (
                     torch.zeros((B_init,), dtype=torch.long, device=inputs.current.device),
-                    stm0[STMChunks.BUFFER].new_zeros((B_init, s.max_states, d_stm)),
-                    stm0[STMChunks.TRUTH].new_zeros((B_init, s.max_states, 2)),
-                    torch.full((B_init, s.max_states), -1, dtype=torch.long, device=inputs.current.device),
-                    torch.zeros((B_init, s.max_states), dtype=torch.bool, device=inputs.current.device),
+                    stm0[STMChunks.BUFFER].new_zeros((B_init, rem_cap, d_stm)),
+                    stm0[STMChunks.TRUTH].new_zeros((B_init, rem_cap, 2)),
+                    torch.full((B_init, rem_cap), -1, dtype=torch.long, device=inputs.current.device),
+                    torch.zeros((B_init, rem_cap), dtype=torch.bool, device=inputs.current.device),
                     stm0[STMChunks.BUFFER].new_zeros((B_init,)),
                     torch.zeros((B_init,), dtype=torch.long, device=inputs.current.device),
                 )
@@ -1305,16 +1309,6 @@ class Attends:
                     state, inputs, buffer, pushing, grammar, arrive)
                 inputs = inputs._replace(own=own)
                 receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
-                if rem_carry is not None and grammar[2][0] is not None:
-                    cur_sc = s.state_table.index_select(0, rem_carry[0].clamp(0, s.max_states - 1))
-                    stm_cur = grammar[2][0]
-                    stamped_stm = STMChunks.set_state(stm_cur, cur_sc)
-                    stm_new = tuple(
-                        torch.where(pushing.reshape(-1, *([1] * (new_t.ndim - 1))), new_t, old_t)
-                        if idx == STMChunks.STATE else old_t
-                        for idx, (old_t, new_t) in enumerate(zip(stm_cur, stamped_stm))
-                    )
-                    grammar = (*grammar[:2], (stm_new, *grammar[2][1:]), *grammar[3:])
             elif has_look:
                 # No row pushes at this round: the arrival is not run. The
                 # tree, the buffer and the bank stand, and the round's
@@ -1443,8 +1437,12 @@ class Attends:
                     if not capturing or {'act', 'apply', 'dequeue'} & enabled_tree:
                         stm = STMChunks.dequeue(stm, leaving)
                     if rem_carry is not None and (not capturing or 'remember' in enabled_tree):
-                        state_idx, rem_vecs, rem_truth, rem_orders, rem_valid, rem_loss_sum, rem_loss_count = rem_carry
-                        remembering = (tree == names.index('remember')) & rooted & (state_idx < s.max_states)
+                        rem_count, rem_vecs, rem_truth, rem_orders, rem_valid, rem_loss_sum, rem_loss_count = rem_carry
+                        # remember requires only a root. When the sentence's
+                        # records are full it does nothing, and is charged
+                        # as any operator whose precondition fails.
+                        rem_cap = rem_valid.shape[1]
+                        remembering = (tree == names.index('remember')) & rooted & (rem_count < rem_cap)
                         if capturing or bool(remembering.any()):
                             root_slot = STMChunks.root(stm).clamp_min(0)
                             root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
@@ -1462,16 +1460,16 @@ class Attends:
                             rem_loss_sum = rem_loss_sum + torch.where(remembering, per_item_loss, 0.0)
                             rem_loss_count = rem_loss_count + remembering.long()
                             slot_mask = remembering[:, None] & (
-                                torch.arange(s.max_states, device=remembering.device)[None] == state_idx[:, None]
+                                torch.arange(rem_cap, device=remembering.device)[None] == rem_count[:, None]
                             )
                             rem_vecs = torch.where(slot_mask[..., None], root_vec[:, None, :].to(rem_vecs), rem_vecs)
                             rem_truth = torch.where(slot_mask[..., None], root_truth[:, None, :].to(rem_truth), rem_truth)
                             rem_orders = torch.where(slot_mask, root_order[:, None].to(rem_orders), rem_orders)
                             rem_valid = rem_valid | slot_mask
-                            state_idx = torch.where(remembering, (state_idx + 1).clamp_max(s.max_states), state_idx)
+                            rem_count = rem_count + remembering.long()
                             stm = STMChunks.clear(stm, STMChunks.held(stm) & remembering[:, None])
                             rem_carry = (
-                                state_idx, rem_vecs, rem_truth, rem_orders, rem_valid, rem_loss_sum, rem_loss_count
+                                rem_count, rem_vecs, rem_truth, rem_orders, rem_valid, rem_loss_sum, rem_loss_count
                             )
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_reverse and getattr(self.model, 'round_reverse_rules', False):
@@ -1853,7 +1851,6 @@ class Attends:
         )
         att_proj = getattr(state.chooser, 'attention_proj', None)
         attention_proj_active = (att_proj is not None and bool(att_proj.weight.any()))
-        max_states = max(1, int(getattr(model, 'max_states', 4) or 4))
         has_remember = (
             lang is not None and hasattr(lang, 'enabled_tree_operators')
             and 'remember' in lang.enabled_tree_operators()
@@ -1872,7 +1869,6 @@ class Attends:
         cb = getattr(owner, 'similarity_codebook', None)
         codebook_w = (cb.W[:int(owner.nVectors)].detach()
                       if cb is not None and getattr(cb, 'W', None) is not None else None)
-        state_table = state_code_table(max_states, device=own.device, dtype=own.dtype)
         mtm_store = getattr(owner, 'mtm', None)
         mtm_pools = getattr(mtm_store, 'pools', None)
         bind_slots = int(mtm_pools.bind_slots) if mtm_pools is not None else 0
@@ -1887,13 +1883,11 @@ class Attends:
             read=model.request_read, attention_network=getattr(model, 'attention_network', None),
             held=held,
             attention_proj_active=attention_proj_active,
-            max_states=max_states,
             has_remember=has_remember,
             lex_rows=lex_rows,
             lex_codes=lex_codes,
             lex_weights=lex_weights,
             lex_meaning_start=lex_meaning_start,
-            state_table=state_table,
             codebook_w=codebook_w,
             bind_slots=bind_slots,
             compile_slots=compile_slots,
@@ -2075,11 +2069,7 @@ class Attends:
                 apply=rooted,
                 act=rooted,
                 conceptualize=(buffer.percepts >= 0).any(-1),
-                remember=(
-                    (rooted & (rem_carry[0] < s.max_states))
-                    if rem_carry is not None
-                    else torch.zeros_like(rooted)
-                ),
+                remember=rooted if rem_carry is not None else torch.zeros_like(rooted),
             )
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]

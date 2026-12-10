@@ -4,7 +4,7 @@
 
 STM is a graph operator with a symbolic workspace. Cognition processes percepts, compiles treelets, and drives motor output. STM exchanges symbols with cognition. Only `bind()` gives STM explicit access to MTM.
 
-`.state` is left out of `attend()` and `bind()`, continuing to reference individual understandings of the same reality (tagged on entries written directly to LTM by `remember()`), while competing event and binding interpretations can continue to run across explore/exploit rounds (`architecture.singlePassExplore=false`).
+`.state` is left out of `attend()` and `bind()`, continuing to reference individual understandings of the same reality (`remember()` takes no account of it: `.state` is part of what was perceived), while competing event and binding interpretations can continue to run across explore/exploit rounds (`architecture.singlePassExplore=false`).
 
 | Operation | Effect |
 |---|---|
@@ -25,7 +25,7 @@ Because temporary binding symbols and compiled treelets differ across batch stre
 
 Beside introducing the decaying-activation STM workspace (`1.0` recency decaying `1/8` per `attend()` or `cognize()` tick, in-place chunks with single-parent trees, no shifting/copying, and no reference counts) and per-stream `Sigma`/`Pi` pools, this work simplifies operators (`apply` replacing `think`, `visualize` replacing `imagine`, retiring `next`, rule rows, and the attended buffer) and consolidates STM/MTM/LTM down to canonical `M0`/`M1` tensor structures in [Memory.py](../../bin/Memory.py):
 
-- **MTM as binding-symbol manager:** Reduce MTM to creating/updating `bind()`’s temporary binding symbols in the cognitive graph and managing references to them (mapping active short-term identities/occurrences to their active binding symbol slot and lifecycle). `remember()` writes an `M` directly to LTM (tagged with the current `.state` and charged its conceptual-field reconstruction loss), retiring `ObjectStore`, `mtm_obj_proj`, and `MTMRememberedBuffer`.
+- **MTM as binding-symbol manager:** Reduce MTM to creating/updating `bind()`’s temporary binding symbols in the cognitive graph and managing references to them (mapping active short-term identities/occurrences to their active binding symbol slot and lifecycle). `remember()` writes an `M` directly to LTM (charged its conceptual-field reconstruction loss, taking no account of `.state`), retiring `ObjectStore`, `mtm_obj_proj`, and `MTMRememberedBuffer`.
 - Collapse `STMChunks`’s 22 separate field tensors down to minimal GPU-resident `M0` (idea/occurrence content and metadata) and `M1` (tree topology and relational edges) structures aligned with `LTM0`/`LTM1`.
 - Retire the legacy memory subclasses and Python ledger views (`STM0`, `STM1`, `MTM0`, `MTM1`, `StagedIdeas`, `MTMPairRows`, `MTMLinks`, `_TokenLedgerView`, `_NameLedgerView`, `_PendingLedgerView`, `_SightingLedgerView`, `_PlacementLedgerView`) once remaining callers migrate to canonical `M0`/`M1` tensors, the per-stream `Sigma`/`Pi` pools, and MTM’s binding-symbol references.
 
@@ -35,11 +35,11 @@ MTM retains only active binding-symbol references (mapping immutable source `.wh
 
 Time-ordered retrieval over an equivalence class’s members (taking the latest state at or before query `.when`) recovers updated conditions (filled at the move) while preserving earlier conditions (`empty` at `t₀`). Cognition supplies the relationships among histories in event space; a literal wave equation would require a separate specification of amplitudes and their evolution.
 
-`.state` addresses individual understandings of the same reality (written directly to LTM by `remember()`), and alternative interpretations of an event or ambiguous binding can continue to run across explore/exploit rounds (`singlePassExplore=false`) without mutating shared observations in place.
+`.state` addresses individual understandings of the same reality, and alternative interpretations of an event or ambiguous binding can continue to run across explore/exploit rounds (`singlePassExplore=false`) without mutating shared observations in place.
 
 Occurrences from the same look keep distinct occurrence references. Binding lets attention form a temporary equivalence class over occurrences while preserving observed particulars. Generalization can disregard a different distinction: two objects with separate histories can satisfy the same intension for a particular action.
 
-By default (`architecture.singlePassExplore=false`), explore trials can replay the reading and depart at eligible reading, binding, thought, or output choices, while each `remember()` saves a distinct `.state`-tagged `M` directly to LTM (charged its conceptual-field reconstruction loss). Set `architecture.singlePassExplore=true` to restrict unremembered explore departures to downstream thought or output choices. Visualization-valued `part` / `ask` (casting relation readouts into perceptible space) are bundled into the same Item 1.15 implementation pass.
+By default (`architecture.singlePassExplore=false`), explore trials can replay the reading and depart at eligible reading, binding, thought, or output choices, while each `remember()` saves an `M` directly to LTM (charged its conceptual-field reconstruction loss). Set `architecture.singlePassExplore=true` to restrict unremembered explore departures to downstream thought or output choices. Visualization-valued `part` / `ask` (casting relation readouts into perceptible space) are bundled into the same Item 1.15 implementation pass.
 
 ## Trust, narrative and `.state`
 

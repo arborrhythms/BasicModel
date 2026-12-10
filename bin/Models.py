@@ -1971,7 +1971,6 @@ class BaseModel(Mereology, nn.Module):
         self.measure_collapse_wordlines = bool(TheXMLConfig.get('architecture.measureCollapseWordlines', default=False))
         self.parallel_state = bool(TheXMLConfig.get('architecture.parallelState', default=False))
         self.parallel_state_width = max(1, int(TheXMLConfig.get('architecture.parallelStateWidth', default=2) or 1))
-        self.max_states = max(1, int(TheXMLConfig.get('architecture.maxStates', default=4) or 1))
         from Spaces import StateEncoding
         self.state_encoding = StateEncoding() if self.parallel_state else None
         self.stm_sentence_reset = bool(TheXMLConfig.get('architecture.stmSentenceReset', default=False))
@@ -22333,23 +22332,20 @@ class BasicModel(BaseModel):
         pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
         if store is not None and pending_rem is not None:
             rem_vecs, rem_truth, rem_orders, rem_valid = pending_rem
-            from ValueOps import remember_to_ltm, state_code_table
-            B_rem, S_rem = rem_valid.shape
-            table = state_code_table(S_rem, device=rem_vecs.device, dtype=rem_vecs.dtype)
+            from ValueOps import remember_to_ltm
+            B_rem, n_rem = rem_valid.shape
             for b in range(B_rem):
                 if active is not None and not bool(active[b]):
                     continue
-                for s_i in range(S_rem):
-                    if not bool(rem_valid[b, s_i]):
+                for r_i in range(n_rem):
+                    if not bool(rem_valid[b, r_i]):
                         continue
                     res = remember_to_ltm(
                         store,
-                        rem_vecs[b, s_i],
-                        rem_vecs[b, s_i],
-                        state_code=table[s_i],
-                        evidence=rem_truth[b, s_i],
-                        order=int(rem_orders[b, s_i].item()),
-                        dedup_state=True,
+                        rem_vecs[b, r_i],
+                        rem_vecs[b, r_i],
+                        evidence=rem_truth[b, r_i],
+                        order=int(rem_orders[b, r_i].item()),
                         source_event_id=(('sentence', int(sid)), b),
                     )
                     if owner_mtm is not None:
@@ -23814,7 +23810,7 @@ class BasicModel(BaseModel):
                                 [r if r is not None else _empty_like_rem() for r in rem_recs],
                                 selected,
                             ))
-                        _s_idx, r_vecs, r_truth, r_orders, r_valid, r_loss_sum, r_loss_count = win_rem
+                        _r_count, r_vecs, r_truth, r_orders, r_valid, r_loss_sum, r_loss_count = win_rem
                         has_rem = present & (r_loss_count > 0)
                         if torch.compiler.is_compiling() or bool(has_rem.any()):
                             mean_rem_loss = r_loss_sum / r_loss_count.clamp_min(1).to(r_loss_sum.dtype)

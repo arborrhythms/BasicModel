@@ -57,7 +57,6 @@
       <xs:element name="measureCollapseWordlines" type="xs:boolean" minOccurs="0"/>
       <xs:element name="parallelState" type="xs:boolean" minOccurs="0"/>
       <xs:element name="parallelStateWidth" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="maxStates" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="stmSentenceReset" type="xs:boolean" minOccurs="0"/>
       <xs:element name="inferenceExplorePaths" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="perspectiveExchange" type="xs:boolean" minOccurs="0"/>

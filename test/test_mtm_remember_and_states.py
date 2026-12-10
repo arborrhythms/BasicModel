@@ -1,4 +1,4 @@
-"""Tests for direct-to-LTM remember(), conceptual-field reconstruction loss, maxStates cap,
+"""Tests for direct-to-LTM remember(), its conceptual-field reconstruction loss and legality,
 and unified CognitiveState reserved-tail perception."""
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ if str(_BIN) not in sys.path:
 from CognitiveState import CognitiveState  # noqa: E402
 from Language import LanguageSpace  # noqa: E402
 from Memory import LTM0, STMChunks  # noqa: E402
-from ValueOps import remember_to_ltm, state_code_table  # noqa: E402
+from Spaces import StateEncoding, state_ordinates  # noqa: E402
+from ValueOps import remember_to_ltm  # noqa: E402
 from reading_fixtures import push_action, pushing, use_eager_reading  # noqa: E402
 from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 
@@ -46,35 +47,6 @@ def _small_model(
         language_overrides={"rulesAvailable": rules_available},
         architecture_overrides=architecture_overrides,
     )
-
-
-def test_max_states_default_and_xml_override(tmp_path, monkeypatch):
-    from util import TheXMLConfig
-
-    xsd_text = (_ROOT / "data" / "model.xsd").read_text()
-    assert '<xs:element name="maxStates" type="xs:positiveInteger" minOccurs="0"/>' in xsd_text
-    assert "<maxStates>4</maxStates>" in (_ROOT / "data" / "model.xml").read_text()
-
-    m_default = _small_model(tmp_path / "dflt", monkeypatch)
-    try:
-        assert not m_default.single_pass_explore
-        assert m_default.max_states == 4
-        assert m_default.attention_network.max_states == 4
-    finally:
-        m_default.End()
-
-    m_custom = _small_model(
-        tmp_path / "custom",
-        monkeypatch,
-        architecture_overrides={"maxStates": 3, "singlePassExplore": True},
-    )
-    try:
-        assert m_custom.single_pass_explore
-        assert m_custom.max_states == 3
-        assert m_custom.attention_network.max_states == 3
-        assert int(TheXMLConfig.get("architecture.maxStates")) == 3
-    finally:
-        m_custom.End()
 
 
 def test_single_pass_without_remember_offers_downstream_departures(tmp_path, monkeypatch):
@@ -111,10 +83,9 @@ def test_single_pass_without_remember_offers_downstream_departures(tmp_path, mon
         model.End()
 
 
-def test_remember_to_ltm_tags_state_and_charges_field_reconstruction_loss():
+def test_remember_to_ltm_writes_gated_rows_and_charges_field_reconstruction_loss():
     B, V, D = 2, 12, 8
     ltm = LTM0(D + 16, capacity=32, percept_width=16, content_width=D)
-    table = state_code_table(4, dtype=torch.float32)
     decoder = torch.randn(V, D)
     idea = torch.randn(B, D, requires_grad=True)
     field = torch.randn(B, V, 2)
@@ -124,7 +95,6 @@ def test_remember_to_ltm_tags_state_and_charges_field_reconstruction_loss():
         ltm,
         idea,
         field,
-        state_code=torch.stack((table[0], table[1])),
         symbol_decoder=decoder,
         evidence=torch.tensor([[0.9, 0.1], [0.8, 0.2]]),
         order=torch.tensor([0, 1]),
@@ -133,13 +103,17 @@ def test_remember_to_ltm_tags_state_and_charges_field_reconstruction_loss():
     )
     assert res["rows"] == (0,) and len(ltm) >= 1
     assert ltm.rows_for_source_event((("s", 0), 0)) == (0,)
-    torch.testing.assert_close(ltm._state_codes[res["rows"][0]], table[0])
+    assert getattr(ltm, "_state_codes", None) is None
+    kept = len(ltm)
+    again = remember_to_ltm(ltm, idea[:1].detach(), field[:1], symbol_decoder=decoder, source_event_id=("s", 1))
+    assert again["rows"] == (0,) and len(ltm) == kept
+    assert ltm.rows_for_source_event(("s", 1)) == (0,)
     res["reconstruction_loss"].backward()
     assert idea.grad is not None and float(idea.grad[0].abs().sum()) > 0.0
     assert float(idea.grad[1].abs().sum()) == 0.0
 
 
-def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, monkeypatch):
+def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
     from SentenceAttends import Attends
     from taught_cut import install as install_cut, taught_cut
     from test_item17_places import nominate
@@ -151,7 +125,6 @@ def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, mon
             monkeypatch,
             rules_available="attend done enqueue remember",
             architecture_overrides={
-                "maxStates": 4,
                 "stmSentenceReset": True,
                 "singlePassExplore": True,
                 "explorePaths": 1,
@@ -170,7 +143,7 @@ def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, mon
         pushed_count = 0
         remembers_done = 0
         depths_after_remember = []
-        observed_states = []
+        observed_records = []
         attends_calls = 0
         choose_round = Attends._choose_round
         orig_attends_run = Attends.run
@@ -180,7 +153,7 @@ def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, mon
             push = pushing(chooser, options, can_attend)
             push_col = int(push_action(chooser, options))
             if remembers_done < len(remember_after_pushes) and pushed_count == remember_after_pushes[remembers_done]:
-                assert bool(options["tree_open"][0, remember_idx]), "remember must be legal when rooted and below maxStates"
+                assert bool(options["tree_open"][0, remember_idx]), "remember must be legal when rooted"
                 remembers_done += 1
                 action = can_attend.long().new_full(can_attend.shape, push_col + 1 + remember_idx)
             elif bool(push.any()):
@@ -196,14 +169,15 @@ def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, mon
         def inspect_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
                           pool_carry=None, rem_carry=None):
             if rem_carry is not None:
-                s_idx, _v, _t, _o, s_valid, _ls, lc = rem_carry
-                observed_states.append((
-                    int(s_idx[0].item()),
+                count, _v, _t, _o, valid, _ls, lc = rem_carry
+                assert valid.shape[1] == model.conceptualSpace.stm.capacity
+                observed_records.append((
+                    int(count[0].item()),
                     int(held_stack[STMChunks.DEPTH][0].item()),
-                    tuple(bool(x) for x in s_valid[0].tolist()),
+                    tuple(bool(x) for x in valid[0].tolist()),
                     int(lc[0].item()),
                 ))
-                if int(s_idx[0].item()) > len(depths_after_remember):
+                if int(count[0].item()) > len(depths_after_remember):
                     depths_after_remember.append(int(held_stack[STMChunks.DEPTH][0].item()))
             return choose_round(
                 self, state, rounds, inputs, held_stack, slots, grammar, buffer,
@@ -224,14 +198,13 @@ def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, mon
         assert attends_calls == 1
         assert remembers_done == 2
         assert depths_after_remember == [0, 0]
-        assert any(s == 1 and slots[:2] == (True, False) and lc == 1 for s, _, slots, lc in observed_states)
-        assert any(s == 2 and slots[:3] == (True, True, False) and lc == 2 for s, _, slots, lc in observed_states)
+        assert any(s == 1 and slots[:2] == (True, False) and lc == 1 for s, _, slots, lc in observed_records)
+        assert any(s == 2 and slots[:3] == (True, True, False) and lc == 2 for s, _, slots, lc in observed_records)
 
         event_rows = model.ltm.rows_for_source_event((("sentence", 0), 0))
         assert len(event_rows) == 2
-        table = state_code_table(4, device=model.ltm._state_codes.device, dtype=model.ltm._state_codes.dtype)
-        torch.testing.assert_close(model.ltm._state_codes[event_rows[0]], table[0], rtol=1e-4, atol=1e-4)
-        torch.testing.assert_close(model.ltm._state_codes[event_rows[1]], table[1], rtol=1e-4, atol=1e-4)
+        assert event_rows[0] != event_rows[1]
+        assert getattr(model.ltm, "_state_codes", None) is None
         assert len(model._concept_owner().mtm.retrieved(0)) >= 2
         assert not hasattr(model._concept_owner().mtm, "remembered_buffer")
         assert not hasattr(model._concept_owner().mtm, "objects")
@@ -240,7 +213,7 @@ def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, mon
         model.End()
 
 
-def test_remember_legality_empty_stm_and_max_states_cap(tmp_path, monkeypatch):
+def test_remember_legality_needs_only_a_root_and_repeats_within_a_sentence(tmp_path, monkeypatch):
     from taught_cut import install as install_cut, taught_cut
     from test_item17_places import nominate
     from test_item18_expect import read
@@ -250,41 +223,40 @@ def test_remember_legality_empty_stm_and_max_states_cap(tmp_path, monkeypatch):
             tmp_path,
             monkeypatch,
             rules_available="attend done enqueue remember",
-            architecture_overrides={"maxStates": 1, "stmSentenceReset": True},
+            architecture_overrides={"stmSentenceReset": True},
         ),
         taught_cut(),
     )
     try:
-        nominate(model, ("alpha", "gamma"))
+        nominate(model, ("alpha", "beta", "gamma"))
         chooser = model._stm_reducer()
         choose_look = chooser.choose_look
         remember_idx = LanguageSpace.TREE_OPERATORS.index("remember")
-        saw_empty_illegal = False
-        saw_cap_illegal = False
-        did_remember = False
+        rootless_illegal = 0
+        remembers = 0
+        just_remembered = False
+        rooted = False
 
         def check_legality(key, can_attend, **options):
-            nonlocal saw_empty_illegal, saw_cap_illegal, did_remember
-            tree_open = options["tree_open"]
+            nonlocal rootless_illegal, remembers, just_remembered, rooted
+            legal = bool(options["tree_open"][0, remember_idx])
             push = pushing(chooser, options, can_attend)
             push_col = int(push_action(chooser, options))
-            if not saw_empty_illegal and not did_remember:
-                assert not bool(tree_open[0, remember_idx])
-                saw_empty_illegal = True
-                action = torch.zeros_like(can_attend, dtype=torch.long)
-            elif bool(tree_open[0, remember_idx]) and not did_remember:
-                did_remember = True
+            # remember is legal exactly when STM holds a root: never before a
+            # push, never just after a remember cleared STM, always after a push.
+            assert legal == rooted
+            if not legal:
+                rootless_illegal += 1
+            if legal:
+                remembers += 1
+                rooted, just_remembered = False, True
                 action = can_attend.long().new_full(can_attend.shape, push_col + 1 + remember_idx)
             elif bool(push.any()):
-                if did_remember:
-                    assert not bool(tree_open[0, remember_idx])
-                    saw_cap_illegal = True
+                rooted, just_remembered = True, False
                 action = can_attend.long().new_full(can_attend.shape, push_col)
             elif bool(can_attend.any()):
                 action = torch.zeros_like(can_attend, dtype=torch.long)
             else:
-                assert not bool(tree_open[0, remember_idx])
-                saw_cap_illegal = True
                 action = torch.ones_like(can_attend, dtype=torch.long)
             options["replay_action"] = action
             return choose_look(key, can_attend, **options)
@@ -293,7 +265,8 @@ def test_remember_legality_empty_stm_and_max_states_cap(tmp_path, monkeypatch):
         with torch.no_grad():
             read(model, "alpha beta gamma")
 
-        assert saw_empty_illegal and did_remember and saw_cap_illegal
+        assert remembers == 3 and just_remembered
+        assert rootless_illegal >= 4
     finally:
         model.End()
 
@@ -304,7 +277,7 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
             tmp_path / f"tail_{int(sep)}",
             monkeypatch,
             rules_available="attend done enqueue remember",
-            architecture_overrides={"maxStates": 4, "separateChooser": sep},
+            architecture_overrides={"separateChooser": sep},
         )
         try:
             att_net = model.attention_network
@@ -367,7 +340,7 @@ def test_ltm_compaction_and_long_run_scratch_cleanup(tmp_path, monkeypatch):
     model = _small_model(tmp_path, monkeypatch)
     try:
         ltm = model.ltm
-        table = state_code_table(3)
+        table = StateEncoding().encode(state_ordinates(3))
         r0 = ltm.append_idea(torch.ones(ltm.nDim), trust=0.8, state_code=table[0], source_event_id=("s", 0))
         r1 = ltm.append_idea(-torch.ones(ltm.nDim), trust=0.6, state_code=table[1], source_event_id=("s", 1))
         assert r0 == 0 and r1 == 1
