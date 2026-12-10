@@ -552,3 +552,21 @@ Historical §§1–10 above document the pre-Item-1.4 corpus audit and baseline 
    - `.state` is the two evidence lanes (sought, avoided) that attention writes on a percept at `attend()`. A percept is admitted by their sum. `remember()` neither writes `.state` nor strips it: it stores the idea as it stands.
    - Separate explore and exploit passes are replaced by one operator loop starting from open attention, reusing shared `Idea` fragments across alternative attachments or bindings, and calling `remember()` for each derived clause of one complex WFF (`S₁ AND S₂ AND S₃`) in LTM, scored for WFF validity and open-attention conceptual-field reconstruction.
    - Extend the Item 1.1 corpus and evaluation checks with ambiguous-attachment and multi-clause cases (for example, `"I saw the man with the telescope"`, and `"Alec helped Bea"` beside `"Bea helped Alec"`), verifying that each clause keeps its own ordered operands, so that who helped whom is recovered per clause, and that a question whose answer agrees across clauses draws on all of them. No label names a reading.
+6. **State attention (`architecture.openStateAttention`, on by default; Alec, 2026-12-10; to be built in the next round):** `attend()` attends to `.state` as it does to `.where` and `.when`. The request's two lanes are both learned, are kept apart on the way down, and reach each percept as two filter values, each from 0 to 1.
+   - **Filter.** Attention is a filter on each lane. A percept's presence stays unsigned; it passes through positive weights filtered by the first value and through negative weights filtered by the second. Attention adds no evidence and reweighs none: it selects which percepts enter and, for each, which way of counting may pass.
+   - **Admission.** A percept is admitted to the sensory cortex by the sum of its two values.
+   - **`.state`.** The two values are written on the percept as its `.state`, a record of the filter that was applied.
+
+     | `.state` | Meaning |
+     | --- | --- |
+     | [0, 0] | Not looked at. |
+     | [1, 0] | Open only to its counting for. |
+     | [0, 1] | Open only to its counting against. |
+     | [1, 1] | Open to how it is. |
+
+   - **Open attention.** The open pass is the unfiltered case, [1, 1] everywhere, and is the reference a focussed look is charged against by the existing reconstruction loss. One-sided filtering is therefore possible and costs something.
+   - **Soft.** The values come from the attention network and are graded, so a nearly closed lane still carries a gradient.
+   - **Recall.** A fresh percept has no `.state` until it is attended. An idea recalled from LTM carries the `.state` its looks gave it, and a later look can match on that as it matches on place and time.
+   - **Supersedes.** The reading in [ModelLoop](../ModelLoop.md#state) and [the STM spec](2026-12-09-stm-cognition-and-bind.md#state-as-the-trace-of-attention-proposed-not-implemented) in which the two lanes are presented to the network and not applied, [0, 0] is open attention, [1, 1] is conflict, and two observers with the same evidence must collapse it the same way. Those documents are to be rewritten when this is built. With the parameter off, the request keeps its present behaviour.
+   - **Code.** `RequestRead.request` (the against lane is fixed at zero), `Salience.rows_asked` and `SentenceAttends.strongest` (the lanes are netted and only values above zero admitted), and the order-zero Σ (to apply the two values to its positive and negative weights separately).
+   - **Open.** How the request's two lanes over concepts become the two values on a percept when carried down through signed weights. Two rules are reasonable and differ where a percept is wanted both ways.
