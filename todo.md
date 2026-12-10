@@ -64,6 +64,8 @@ Scoped work split off `main` (`3fdd8670b1`, after Item 1.4 cleanup and `origin/i
 4. **Reasoning via mereology & luminous conceptual space:** Advance the mereological methods incrementally and implement reading conceptual space as luminous with an associated luminosity measure (connecting to `TruthLayer.luminosity` / `TruthLayer.consistency` noted in [FutureWork](doc/FutureWork.md)).
 5. **Postpone further optimization; guard fullgraph invariants:** Defer pure-speed optimization until the architecture is settled, while guarding against `torch.compile` fullgraph regressions or graph breaks (`B=8` `fp32` MPS Inductor sanity check remains a regression gate).
 
+   - **Possible optimization — one operator loop over multiple states.** Once the architecture settles, measure how often concurrent interpretations of the same sentence choose the same expensive operator at the same step. Try batching those calls while letting each state choose independently and keeping its STM updates scoped to its reading. Compare sentence latency and per-state results with separate loops, including cases where the readings choose different operators or close at different steps.
+
 ## Open issues
 
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
