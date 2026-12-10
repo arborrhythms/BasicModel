@@ -78,7 +78,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     monkeypatch.setattr(model, '_sentence_path_cost', controlled_cost)
     perceived = []
     # The perception owner must see the committed predecessor before it is
-    # called for the next sentence. The second compose must not call it again.
+    # called for the next sentence. The second path can reuse cached positions.
     perceive = model.perceptualSpace.synthesize_word_parts
     def perception(*args, **kwargs):
         # Input staging also builds a detached reporting slab. Count the
@@ -89,7 +89,17 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
                 disc = model.symbolSpace.expectation
                 assert tuple(tuple(row) for row in disc._inter_context_occurrences) == prior_context[0]
         return perceive(*args, **kwargs)
+    explore_misses = []
     if not compiled:
+        import SentenceCompose
+        cached = SentenceCompose.cached_word_sources
+        def observe_cache(fold, cache, positions, active, **options):
+            if model._sentence_trial == 'explore':
+                streams = torch.arange(len(active), device=positions.device)
+                if bool((active & ~cache[0][positions, streams]).any()):
+                    explore_misses.append(brick_index[0])
+            return cached(fold, cache, positions, active, **options)
+        monkeypatch.setattr(SentenceCompose, 'cached_word_sources', observe_cache)
         monkeypatch.setattr(model.perceptualSpace, 'synthesize_word_parts', perception)
     # The words are read in their order (a supplied reading).
     from reading_fixtures import SourceOrder
@@ -158,7 +168,10 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         if not compiled:
             assert perceived and [count for count, _ in perceived] == sorted(count for count, _ in perceived)
             assert {count for count, _ in perceived} == {0, 1}
-            assert all(trial == 'exploit' for _, trial in perceived), perceived
+            # An alternative can reach a word the first path never enqueued.
+            # Every explore fold must correspond to one such cache miss.
+            assert [brick for brick, trial in perceived if trial == 'explore'] == explore_misses
+            assert {brick for brick, trial in perceived if trial == 'exploit'} == {0, 1}
     finally:
         model.End()
         model.symbolSpace.soft_reset()
