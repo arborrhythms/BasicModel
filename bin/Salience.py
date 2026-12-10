@@ -47,8 +47,10 @@ import torch
 
 @dataclass(frozen=True)
 class SalienceMap:
-    events: torch.Tensor      # [B, occurrences] each occurrence's salience
-    rows: torch.Tensor        # [R, B] what each basic percept's row is asked, signed
+    events: torch.Tensor                  # [B, occurrences] each occurrence's salience (sum of lanes)
+    rows: torch.Tensor                    # [R, B] net ask per basic percept row (for less against)
+    state: torch.Tensor | None = None     # [B, occurrences, 2] unsigned (sought, avoided) use
+    row_lanes: torch.Tensor | None = None # [R, B, 2] unsigned (sought, avoided) per row
 
 
 def concepts_asked(owner, request, previous=None):
@@ -236,6 +238,50 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     return sigma.back_rows(every, rows, known)
 
 
+def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
+    """Two-lane unsigned ``(sought, avoided)`` demand ``[R, ..., 2]`` at order zero."""
+    if torch.is_tensor(rows):
+        if rows.shape[0] == 0:
+            return concepts.new_zeros(0, *concepts.shape[1:-1], 2)
+    else:
+        if not len(rows):
+            return concepts.new_zeros(0, *concepts.shape[1:-1], 2)
+    n = min(len(concepts), sigma.nOutput)
+    if not sigma.negation.scale or not sigma.floating:
+        from Layers import bounded_atanh, EPS_LOG
+        sums = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
+        if charted:
+            sums[:n] = bounded_atanh(concepts[:n], EPS_LOG) if not sigma.negation.scale else (
+                torch.atanh(concepts[:n].clamp(-1.0 + 1e-6, 1.0 - 1e-6)) if sigma.nonlinear else concepts[:n]
+            )
+        else:
+            sums[:n] = concepts[:n]
+        return sigma.back_presence_lanes(sums, rows, known)
+    every_for = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
+    every_against = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
+    if charted:
+        signed_val = sigma.negation.unchart(concepts[:n], nonlinear=sigma.nonlinear)
+        every_for[:n] = signed_val.clamp_min(0.)
+        every_against[:n] = (-signed_val).clamp_min(0.)
+    else:
+        every_for[:n] = concepts[:n, ..., 0]
+        every_against[:n] = concepts[:n, ..., 1]
+    f_rows = sigma.back_rows(every_for, rows, known)
+    a_rows = sigma.back_rows(every_against, rows, known)
+    sought = f_rows.clamp_min(0.) + (-a_rows).clamp_min(0.)
+    avoided = (-f_rows).clamp_min(0.) + a_rows.clamp_min(0.)
+    return torch.stack((sought, avoided), dim=-1)
+
+
+def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, present_only=False):
+    """Two-lane way back from concepts to unsigned ``(sought, avoided)`` per basic percept row."""
+    if present_only and getattr(owner, 'percept_delay', False):
+        previous = concepts.new_zeros(*concepts.shape[:2], 2)
+    concepts = above(owner, concepts, charted=charted, previous=previous)
+    known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
+    return rows_asked_lanes(owner.order_zero, rows, concepts, charted=charted, known=known)
+
+
 def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False,
             return_delayed=False):
     """The model's way back from the concepts to the basic percepts, the one
@@ -368,20 +414,29 @@ def asked_rows(owner, rows, request, field=None, previous=None):
     return reverse(owner, _at_concepts(owner, request), rows, previous=previous)[:, :, 0]
 
 
+def asked_rows_lanes(owner, rows, request, field=None, previous=None):
+    """Two-lane unsigned ``(sought, avoided)`` demand ``[R, B, 2]`` per basic percept row."""
+    if field is not None:
+        both = both_of(field, len(request)).to(request)
+        request = request + torch.stack((both, torch.zeros_like(both)), -1)
+    return reverse_lanes(owner, _at_concepts(owner, request), rows, previous=previous)[:, :, 0, :]
+
+
 def salience(owner, bank, request, *, field=None, previous=None):
     """The salience map of ``request`` ``[V, B, 2]`` (each concept's two
-    lanes: asked for, asked against) over every occurrence of ``bank``: each
-    row's ask by the model's way back (:func:`asked_rows`, :func:`reverse`, at
-    the field ``field``) for, times its read of the occurrence (:func:`rows_read`)
-    taken back through the reading (:func:`through_the_reading`), summed
-    over the rows; a row asked below zero takes from the sum, and an
-    occurrence whose sum is below zero is given nothing. With the field,
-    each concept's both (:func:`both_of`) is added to what it is asked
-    for."""
+    lanes: asked for, asked against) over every occurrence of ``bank``.
+
+    Sought and avoided evidence are kept in separate non-negative lanes and
+    never netted: occurrence admission is the sum ``sought + avoided``, while
+    ``.state`` retains ``(sought, avoided)`` clamped to ``[0, 1]``."""
     rows = getattr(bank, 'row_ids', None)
     if rows is None:
         rows = bank.rows
-    asked = asked_rows(owner, rows, request, field, previous)
-    read = through_the_reading(rows_read(owner.basic_percepts, bank).to(asked), bank.token)
-    events = (asked[:, :, None] * read).sum(0)
-    return SalienceMap(torch.where(events >= 0, events, 0.), asked)
+    row_lanes = asked_rows_lanes(owner, rows, request, field, previous)
+    read = through_the_reading(rows_read(owner.basic_percepts, bank).to(row_lanes), bank.token)
+    occ_sought = (row_lanes[:, :, None, 0] * read).sum(0).clamp_min(0.)
+    occ_avoided = (row_lanes[:, :, None, 1] * read).sum(0).clamp_min(0.)
+    events = occ_sought + occ_avoided
+    occ_state = torch.stack((occ_sought.clamp(0., 1.), occ_avoided.clamp(0., 1.)), dim=-1)
+    return SalienceMap(events, row_lanes[..., 0] - row_lanes[..., 1],
+                       state=occ_state, row_lanes=row_lanes)

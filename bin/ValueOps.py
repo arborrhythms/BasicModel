@@ -16,6 +16,7 @@ Implements Item 1.15 Value Operations and ``remember()``:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 import torch
@@ -143,24 +144,55 @@ def _fit_field_target(target: torch.Tensor, source_dim: int) -> torch.Tensor:
     return target.detach()
 
 
+def _decode_idea_field(
+    idea: torch.Tensor,
+    symbol_decoder: Optional[Callable[[torch.Tensor], torch.Tensor] | torch.Tensor],
+) -> torch.Tensor:
+    if callable(symbol_decoder):
+        return symbol_decoder(idea)
+    if torch.is_tensor(symbol_decoder):
+        dec = symbol_decoder.to(device=idea.device, dtype=idea.dtype)
+        if dec.shape[0] == idea.shape[-1]:
+            return idea @ dec
+        return idea @ dec.transpose(-1, -2)
+    return idea
+
+
+def _align_width(pred: torch.Tensor, target_w: int) -> torch.Tensor:
+    pred_w = int(pred.shape[-1])
+    if pred_w < target_w:
+        return F.pad(pred, (0, target_w - pred_w))
+    if pred_w > target_w:
+        return pred[..., :target_w]
+    return pred
+
+
 def remember_to_ltm(
     ltm_store: Any,
     idea_intension: torch.Tensor,
     conceptual_field: torch.Tensor,
     *,
+    state_code: Optional[torch.Tensor] = None,
+    prior_ideas: Optional[torch.Tensor] = None,
+    prior_valid: Optional[torch.Tensor] = None,
     trust: float = 1.0,
     symbol_decoder: Optional[Callable[[torch.Tensor], torch.Tensor] | torch.Tensor] = None,
     referent: Optional[tuple[str, int]] = None,
     order: int = -1,
     source_event_id: Optional[Any] = None,
     evidence: Optional[torch.Tensor] = None,
+    dedup_state: bool = True,
     gate: Optional[torch.Tensor] = None,
 ) -> dict[str, Any]:
-    """Write ``idea_intension`` directly to LTM and score conceptual-field reconstruction loss.
+    """Contribute a derived clause with its ``attend()``-stamped ``.state`` to LTM.
 
-    The write takes no account of ``.state``. An idea already kept at the same
-    what/where/when address is not written again: its row is returned and
-    linked to ``source_event_id``.
+    ``remember_to_ltm`` never invents or overwrites ``.state``: when a derivation's
+    ``state_code`` is supplied, LTM stores the clause under that ``.state`` so
+    multiple interpretations (e.g. ``S₁`` under α and ``S₂`` under β) form one
+    joint-state complex WFF rather than pooling operands across readings. When
+    ``prior_ideas`` from earlier ``remember()`` calls in the same sentence are
+    supplied, reconstruction loss evaluates the cumulative ``S₁ AND S₂ ...`` WFF
+    against ``conceptual_field``.
     """
     batched = idea_intension.ndim >= 2
     idea = idea_intension if batched else idea_intension.unsqueeze(0)
@@ -169,25 +201,20 @@ def remember_to_ltm(
         field_target = field_target.unsqueeze(0)
     field_target = field_target.to(device=idea.device, dtype=idea.dtype)
 
-    if callable(symbol_decoder):
-        reconstructed = symbol_decoder(idea)
-    elif torch.is_tensor(symbol_decoder):
-        dec = symbol_decoder.to(device=idea.device, dtype=idea.dtype)
-        if dec.shape[0] == idea.shape[-1]:
-            reconstructed = idea @ dec
-        else:
-            reconstructed = idea @ dec.transpose(-1, -2)
-    else:
-        reconstructed = idea
-
     target_w = int(field_target.shape[-1])
-    pred_w = int(reconstructed.shape[-1])
-    if pred_w < target_w:
-        reconstructed_cmp = F.pad(reconstructed, (0, target_w - pred_w))
-    elif pred_w > target_w:
-        reconstructed_cmp = reconstructed[..., :target_w]
-    else:
-        reconstructed_cmp = reconstructed
+    reconstructed = _decode_idea_field(idea, symbol_decoder)
+    reconstructed_cmp = _align_width(reconstructed, target_w)
+    if prior_ideas is not None and prior_ideas.ndim >= 3 and int(prior_ideas.shape[1]) > 0:
+        B_p, K_p, D_p = prior_ideas.shape
+        prior_dec = _align_width(
+            _decode_idea_field(prior_ideas.to(device=idea.device, dtype=idea.dtype).reshape(B_p * K_p, D_p), symbol_decoder),
+            target_w,
+        ).reshape(B_p, K_p, target_w)
+        if prior_valid is not None:
+            v_mask = prior_valid.to(device=idea.device).bool()[:, :, None]
+            prior_dec = torch.where(v_mask, prior_dec, 0.0)
+        # Disjunctive / additive cover over positive components, keeping joint identity correlation
+        reconstructed_cmp = reconstructed_cmp + prior_dec.sum(dim=1)
 
     per_item_mse = (reconstructed_cmp - field_target).square().mean(dim=-1)
     if gate is not None:
@@ -204,6 +231,10 @@ def remember_to_ltm(
         for b in range(B):
             if gate_bool is not None and not bool(gate_bool[b]):
                 continue
+            sc = None
+            if state_code is not None:
+                sc_b = state_code[b] if state_code.ndim >= 2 else state_code
+                sc = sc_b.detach()
             ev_pair = None
             if evidence is not None:
                 ev_b = evidence[b] if evidence.ndim >= 2 else evidence
@@ -219,7 +250,8 @@ def remember_to_ltm(
                 evidence=ev_pair,
                 referent=referent,
                 order=ord_b,
-                dedup_state=True,
+                state_code=sc,
+                dedup_state=bool(dedup_state),
                 source_event_id=ev_id,
             )
             if row is not None:
@@ -230,4 +262,127 @@ def remember_to_ltm(
         "per_item_loss": per_item_mse,
         "reconstruction_loss": reconstruction_loss,
         "reconstructed_field": reconstructed_cmp,
+    }
+
+
+@dataclass(frozen=True)
+class ComplexWFF:
+    """State-indexed collection of clause rows in LTM belonging to one sentence WFF."""
+
+    rows: tuple[int, ...]
+    states: torch.Tensor
+    evidence: torch.Tensor
+
+
+def _resolve_wff_rows(ltm_store: Any, rows=None, source_event_id=None) -> tuple[int, ...]:
+    if rows is not None:
+        return tuple(int(r) for r in rows)
+    if source_event_id is not None and hasattr(ltm_store, "rows_for_source_event"):
+        return tuple(int(r) for r in ltm_store.rows_for_source_event(source_event_id))
+    return tuple(range(len(ltm_store)))
+
+
+def measure_in_state(
+    ltm_store: Any,
+    query_state: torch.Tensor,
+    *,
+    rows=None,
+    source_event_id=None,
+    sharpness: float = 8.0,
+) -> dict[str, Any]:
+    """Condition on ``query_state`` ``(sought, avoided)`` and apply ``measure()`` within that state."""
+    sel = _resolve_wff_rows(ltm_store, rows=rows, source_event_id=source_event_id)
+    dev = ltm_store.slots.device
+    dt = ltm_store.slots.dtype
+    if not sel:
+        empty = torch.zeros((0,), device=dev, dtype=dt)
+        return {
+            "rows": (),
+            "weights": empty,
+            "measured_evidence": torch.zeros((2,), device=dev, dtype=dt),
+            "dominant_row": -1,
+            "dominant_idea": torch.zeros((int(ltm_store.nDim),), device=dev, dtype=dt),
+        }
+    q = torch.as_tensor(query_state, device=dev, dtype=dt).reshape(-1)[:2]
+    idx = torch.tensor(sel, device=dev, dtype=torch.long)
+    state_bank = getattr(ltm_store, "_state_codes", None)
+    if state_bank is not None and len(state_bank) > int(idx.max().item()):
+        row_states = state_bank.index_select(0, idx).to(device=dev, dtype=dt)
+    else:
+        row_states = torch.zeros((len(sel), 2), device=dev, dtype=dt)
+    dist2 = (row_states - q[None, :]).square().sum(dim=-1)
+    weights = torch.exp(-float(sharpness) * dist2)
+    weights = weights / weights.sum().clamp_min(1e-6)
+
+    ev_bank = getattr(ltm_store, "row_evidence", None)
+    if ev_bank is not None:
+        ev = ev_bank.index_select(0, idx).to(device=dev, dtype=dt)
+    else:
+        ev = torch.stack(
+            (torch.ones((len(sel),), device=dev, dtype=dt), torch.zeros((len(sel),), device=dev, dtype=dt)),
+            dim=-1,
+        )
+    pooled_ev = (weights[:, None] * ev).sum(dim=0)
+    # State-internal measure(): cancel shared conflicting evidence, keep stronger lane.
+    shared = torch.minimum(pooled_ev[0], pooled_ev[1])
+    measured_ev = torch.stack((pooled_ev[0] - shared, pooled_ev[1] - shared))
+
+    weighted_net = weights * (ev[:, 0] - ev[:, 1]).abs().clamp_min(1e-6)
+    best_i = int(weighted_net.argmax().item())
+    dominant_row = sel[best_i]
+    ideas = ltm_store.slots.index_select(0, idx).to(device=dev, dtype=dt)
+    dominant_idea = ideas[best_i]
+    return {
+        "rows": sel,
+        "weights": weights,
+        "states": row_states,
+        "measured_evidence": measured_ev,
+        "dominant_row": dominant_row,
+        "dominant_idea": dominant_idea,
+    }
+
+
+def query_across_states(
+    ltm_store: Any,
+    query_idea: torch.Tensor,
+    *,
+    rows=None,
+    source_event_id=None,
+    agreement_threshold: float = 0.5,
+) -> dict[str, Any]:
+    """Evaluate a query across all `.state`-indexed clauses in a complex WFF."""
+    sel = _resolve_wff_rows(ltm_store, rows=rows, source_event_id=source_event_id)
+    dev = ltm_store.slots.device
+    dt = ltm_store.slots.dtype
+    if not sel:
+        empty = torch.zeros((0,), device=dev, dtype=dt)
+        return {
+            "rows": (),
+            "scores": empty,
+            "agrees": False,
+            "ambiguous": False,
+            "max_score": 0.0,
+            "min_score": 0.0,
+        }
+    idx = torch.tensor(sel, device=dev, dtype=torch.long)
+    ideas = ltm_store.slots.index_select(0, idx).to(device=dev, dtype=dt)
+    q = torch.as_tensor(query_idea, device=dev, dtype=dt).reshape(1, -1)
+    q_fit = q[:, :ideas.shape[-1]] if q.shape[-1] >= ideas.shape[-1] else F.pad(q, (0, ideas.shape[-1] - q.shape[-1]))
+    scores = F.cosine_similarity(ideas, q_fit.expand_as(ideas), dim=-1)
+    max_s = float(scores.max().item())
+    min_s = float(scores.min().item())
+    agrees = bool((scores >= float(agreement_threshold)).all().item())
+    ambiguous = bool((max_s >= float(agreement_threshold)) and (min_s < float(agreement_threshold)))
+    state_bank = getattr(ltm_store, "_state_codes", None)
+    states = (state_bank.index_select(0, idx).to(device=dev, dtype=dt)
+              if state_bank is not None and len(state_bank) > int(idx.max().item())
+              else torch.zeros((len(sel), 2), device=dev, dtype=dt))
+    return {
+        "rows": sel,
+        "states": states,
+        "scores": scores,
+        "agrees": agrees,
+        "ambiguous": ambiguous,
+        "max_score": max_s,
+        "min_score": min_s,
     }

@@ -141,7 +141,19 @@ def lit_rows(perception):
         perception.events.new_zeros(perception.events.shape[:2]))
 
 
-def mapped_look(model, bank, request, own, field=None, *, open=False, previous=None, field_caps=None):
+def _attended_state(sal_map, activity):
+    """Weighted ``(sought, avoided)`` ``.state`` ``[B, 2]`` from an occurrence salience map."""
+    occ_state = getattr(sal_map, 'state', None)
+    if occ_state is None or not activity.shape[1]:
+        return activity.new_zeros((len(activity), 2))
+    w = activity.clamp_min(0.).to(occ_state)
+    total = w.sum(-1, keepdim=True)
+    avg = (occ_state * w.unsqueeze(-1)).sum(1) / total.clamp_min(1e-6)
+    return torch.where(total > 0, avg, 0.).clamp(0., 1.)
+
+
+def mapped_look(model, bank, request, own, field=None, *, open=False, previous=None, field_caps=None,
+                return_state=False):
     """One look of ``request`` ``[V, B, 2]`` over ``bank`` with the occurrences'
     own activity ``own`` ``[B, occurrences]`` at the current field
     ``field`` ``[V, B, readings, 2]``: the returned field, the look's
@@ -157,10 +169,20 @@ def mapped_look(model, bank, request, own, field=None, *, open=False, previous=N
     owner = model._concept_owner()
     if open:
         reading = read_look(owner, own, bank, opening=True)
+        if return_state:
+            return reading[0], own, lit_rows(reading[1]), reading, own.new_zeros((len(own), 2))
         return reading[0], own, lit_rows(reading[1]), reading
-    share = salience(owner, bank, request, field=field, previous=previous).events
+    sal = salience(owner, bank, request, field=field, previous=previous)
+    share = sal.events
     activity = bounded(share, own)
+    basic = getattr(owner, 'basic_percepts', None) if owner is not None else None
+    if (basic is not None and getattr(basic, 'state_entries', None) is not None
+            and getattr(sal, 'state', None) is not None and getattr(bank, 'table', None) is not None):
+        from BasicPercepts import stamp_bank_state
+        bank = stamp_bank_state(bank, sal.state)
     reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps)
+    if return_state:
+        return reading[0], activity, lit_rows(reading[1]), reading, _attended_state(sal, activity)
     return reading[0], activity, lit_rows(reading[1]), reading
 
 
@@ -212,7 +234,8 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     return torch.where(found, word, unknown)
 
 
-def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None):
+def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None,
+           return_state=False):
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
@@ -225,7 +248,13 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     options = {} if previous is None else dict(previous=previous)
     if field_caps is not None:
         options['field_caps'] = field_caps
-    field, activity, lit, reading = mapped_look(model, bank, request[:rows], own, field, **options)
+    if return_state:
+        options['return_state'] = True
+        field, activity, lit, reading, look_state = mapped_look(
+            model, bank, request[:rows], own, field, **options)
+    else:
+        field, activity, lit, reading = mapped_look(model, bank, request[:rows], own, field, **options)
+        look_state = None
     width = concepts.shape[1]
     held = extent_of(bank, activity, field.evidence.shape[2])
     extent = held[:, :width] & eligible.any(-1, keepdim=True)
@@ -266,6 +295,8 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
             events=percept_out.events.detach(),
             boundaries=None if percept_out.boundaries is None else percept_out.boundaries.detach(),
         )
+    if return_state:
+        return field, extent, scores, activity, lit, percept_out, reading[2][1], look_state
     return field, extent, scores, activity, lit, percept_out, reading[2][1]
 
 
@@ -509,6 +540,9 @@ class AttendBuffer(NamedTuple):
     # (:meth:`Attends._generate`), side by side, and how many
     # (:meth:`Memory.STMChunks.paint`). ``None`` where the path has no tree.
     painted: tuple | None = None
+    # The ``(sought, avoided)`` ``.state`` stamped at the last ``attend()``
+    # look, ``[B, 2]``, or ``None``. Zero at open attention.
+    state: torch.Tensor | None = None
 
 
 class Attends:
@@ -744,7 +778,7 @@ class Attends:
                             torch.zeros_like(self.present), none)
             if fragment is not None:
                 fragment = dict(fragment, index=none)
-        return AttendBuffer(none, percepts, kept, fragment)
+        return AttendBuffer(none, percepts, kept, fragment, None, kept.new_zeros((len(self.present), 2)))
 
     def _enqueue(self, state, inputs, buffer, pushing, grammar, arrive):
         """``enqueue``: in the rows ``pushing`` the unit the buffer holds is
@@ -775,6 +809,8 @@ class Attends:
                            if torch.is_tensor(old) else old, grammar, advanced)
         stm, lang, feedback = grammar[2]
         stm, _ = STMChunks.hold(stm, percepts, activity, pushing, self._held_slot(stm, pushing, word))
+        if buffer.state is not None and stm is not None:
+            stm = STMChunks.set_slot_state(stm, self._held_slot(stm, pushing, word), buffer.state, pushing)
         grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
         own = lower(inputs.own, s.bank, word, pushing)
         record = {}
@@ -794,7 +830,7 @@ class Attends:
                             index=torch.where(pushing, -1, fragment['index']))
         elif s.fragments:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
-        buffer = AttendBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted)
+        buffer = AttendBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted, buffer.state)
         return own, buffer, grammar, receipt, pushing, word, record
 
     def _no_push(self, state, buffer):
@@ -974,7 +1010,7 @@ class Attends:
     def _field_step(self, name, selected, stm, inputs, buffer):
         """One selected projection on the physical concept seats, shared by subsequent rounds."""
         import IntensionProcess
-        from Salience import past, rows_asked
+        from Salience import past, rows_asked, rows_asked_lanes
         owner = self._walk_state.owner
         current = inputs.current
         field = current.transpose(0, 1).unsqueeze(2)
@@ -1022,7 +1058,7 @@ class Attends:
             field = IntensionProcess.process(owner, field, include_wholes=False, include_parts=True)
             if buffer is not None:
                 percepts = range(len(owner.basic_percepts.index))
-                values = rows_asked(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
+                values = rows_asked_lanes(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
                 lit, strength = strongest(percepts, values.squeeze(2))
                 buffer = buffer._replace(unit=torch.where(selected, -1, buffer.unit),
                     percepts=torch.where(selected[:, None], lit.to(buffer.percepts), buffer.percepts),
@@ -1033,7 +1069,7 @@ class Attends:
             field = torch.cat((zero, torch.zeros_like(field[width:])))
         elif name == 'visualize':
             percepts = range(len(owner.basic_percepts.index))
-            values = rows_asked(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
+            values = rows_asked_lanes(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
             lit, strength = strongest(percepts, values.squeeze(2))
             viz_fn = getattr(self, '_visualize_entry', None)
             if stm is not None and callable(viz_fn):
@@ -1300,7 +1336,7 @@ class Attends:
                                                      dict(pushed, pushed=pushing, word=word),
                                                      attended=buffer.percepts, attention_units=attention_units,
                                                      in_place=not capturing)
-                _, unit, fragment, percepts, activity, rows, index, prediction = result
+                _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result
                 # A row that made no look at this round (it pushed or took a
                 # rule) reads at its next look what its last look left: its
                 # field, its trace and its place stand.
@@ -1319,10 +1355,13 @@ class Attends:
                 if held is not None and fragment is not None:
                     held = {name: torch.where(rows.reshape(-1, *([1] * (value.ndim - 1))), fragment[name].to(value), value)
                             for name, value in held.items()}
+                next_buf_state = (buffer.state if look_state is None else (
+                    look_state.to(buffer.state) if buffer.state is None
+                    else torch.where(rows[:, None], look_state.to(buffer.state), buffer.state)))
                 buffer = AttendBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
                                     torch.where(rows[:, None], percepts, buffer.percepts),
                                     torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held,
-                                    buffer.painted)
+                                    buffer.painted, next_buf_state)
                 if grammar[2][0] is not None:
                     stm_l = STMChunks.tick_decay(grammar[2][0], rows, decay=0.125)
                     grammar = (*grammar[:2], (stm_l, *grammar[2][1:]), *grammar[3:])
@@ -1426,11 +1465,13 @@ class Attends:
                             root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
                             root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
                             root_order = STMChunks.parse_read(stm[STMChunks.ORDERS], root_slot)
-                            cur_v = inputs.current[:, :int(s.owner.nVectors), :]
+                            open_v = s.held[:, :int(s.owner.nVectors), :]
                             rem_eval = remember_to_ltm(
                                 None,
                                 root_vec,
-                                cur_v,
+                                open_v,
+                                prior_ideas=rem_vecs,
+                                prior_valid=rem_valid,
                                 symbol_decoder=s.codebook_w,
                                 gate=remembering,
                             )
@@ -1445,9 +1486,12 @@ class Attends:
                             rem_orders = torch.where(slot_mask, root_order[:, None].to(rem_orders), rem_orders)
                             rem_valid = rem_valid | slot_mask
                             rem_count = rem_count + remembering.long()
-                            stm = STMChunks.clear(stm, STMChunks.held(stm) & remembering[:, None])
+                            # Pop only the committed root so shared Idea fragments remain in STM
+                            # for subsequent clauses of the complex WFF (S₁ AND S₂ ...).
+                            stm = STMChunks.dequeue(stm, remembering)
                             rem_carry = (
-                                rem_count, rem_vecs, rem_truth, rem_orders, rem_valid, rem_loss_sum, rem_loss_count
+                                rem_count, rem_vecs, rem_truth, rem_orders, rem_valid,
+                                rem_loss_sum, rem_loss_count,
                             )
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_reverse and getattr(self.model, 'round_reverse_rules', False):
@@ -2262,10 +2306,10 @@ class Attends:
             known = state.known
 
             def _narrow_ckpt(req, cur, own_in, *opt_prev):
-                kw = {'field_caps': field_caps}
+                kw = {'field_caps': field_caps, 'return_state': True}
                 if opt_prev:
                     kw['previous'] = opt_prev[0]
-                lf, ext, wds, lkd, lt, perc, inv = narrow_field(
+                lf, ext, wds, lkd, lt, perc, inv, lstate = narrow_field(
                     model, bank, req, own_in, concepts, known, unread, cur, **kw)
                 has_wires = lf.wires is not None
                 if not captured[0]:
@@ -2281,18 +2325,19 @@ class Attends:
                         has_wires,
                         None if lf.wires is None else lf.wires.detach(),
                     ))
-                return (lf.evidence, wds, lkd, lt, lf.wires) if has_wires else (lf.evidence, wds, lkd, lt)
+                return ((lf.evidence, wds, lkd, lt, lstate, lf.wires) if has_wires
+                        else (lf.evidence, wds, lkd, lt, lstate))
 
             ckpt_args = (request, current, own, previous) if previous is not None else (request, current, own)
             out_t = checkpoint(_narrow_ckpt, *ckpt_args, use_reentrant=False, preserve_rng_state=False)
             cids, fwhere, fwhen, fpercepts, extent, perceived, inventory_rows, has_wires, cached_wires = _meta.pop()
-            evidence, words, looked, lit = out_t[:4]
-            wires = out_t[4] if has_wires else cached_wires
+            evidence, words, looked, lit, look_state = out_t[:5]
+            wires = out_t[5] if has_wires else cached_wires
             look_field = ConceptualField(cids, evidence, fwhere, fwhen, fpercepts, wires)
         else:
-            look_field, extent, words, looked, lit, perceived, inventory_rows = narrow_field(
+            look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
                 model, bank, request, own, concepts, state.known, unread, current,
-                field_caps=self._native_field_caps,
+                field_caps=self._native_field_caps, return_state=True,
                 **({} if previous is None else dict(previous=previous)))
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
@@ -2409,7 +2454,7 @@ class Attends:
         next_field = torch.where((found & ~is_delim)[:, None, None], next_field, inputs.current)
         return rounds, LookInputs(own, memory, None if primed is None else primed[0],
                                  next_field, delimiter_context, where, observations, before, history), (
-                                     entry, choice, costs, unit, fragment_leaf, percepts, kept, rows, index)
+                                     entry, choice, costs, unit, fragment_leaf, percepts, kept, rows, index, look_state)
 
     @staticmethod
     def _seen(observation, bank, lit, activity, previous, rows=None):
@@ -2689,6 +2734,8 @@ def reversed_parts(module, value, **options):
 def strongest(row_ids, values):
     from BasicPercepts import attended_capacity
     A = attended_capacity()
+    if values.ndim == 3 and values.shape[-1] == 2:
+        values = values.clamp_min(0.).sum(-1)
     R, B = values.shape
     k = min(A, R)
     if not k:

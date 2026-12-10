@@ -218,6 +218,30 @@ def has_state(table, width):
     return wires_of(table, width).shape[-2] >= WHERE_WIRES + WHEN_WIRES + STATE_WIRES
 
 
+def stamp_bank_state(bank, state_pair):
+    """Stamp unsigned ``(sought, avoided)`` ``state_pair`` ``[B, O, 2]`` onto ``bank.table``."""
+    if state_pair is None or getattr(bank, 'table', None) is None or bank.table.shape[1] == 0:
+        return bank
+    table = bank.table
+    real = (bank.span[..., 1] > bank.span[..., 0]).to(table)
+    s = state_pair.to(table).clamp(0.0, 1.0)
+    if s.ndim == 2:
+        s = s[:, None, :].expand(-1, table.shape[1], -1)
+    if s.shape[-1] != STATE_WIRES:
+        if s.shape[-1] < STATE_WIRES:
+            s = F.pad(s, (0, STATE_WIRES - s.shape[-1]))
+        else:
+            s = s[..., :STATE_WIRES]
+    s_lanes = torch.stack((s, 1.0 - s), dim=-1) * real[..., None, None]
+    tail = s_lanes.flatten(-2)
+    if has_state(table, bank.width):
+        prefix_cols = bank.width + 2 * (WHERE_WIRES + WHEN_WIRES)
+        new_table = torch.cat((table[..., :prefix_cols], tail), dim=-1)
+    else:
+        new_table = torch.cat((table, tail), dim=-1)
+    return replace(bank, table=new_table)
+
+
 def attended(bank):
     """The table (:class:`Attended`) of every occurrence of ``bank``: a
     read of the bank reads them all, each at its own activity or at the
@@ -1417,6 +1441,22 @@ class BasicPercepts(nn.Module):
             state_encoding = StateEncoding()
         value = torch.as_tensor(state_value, device=self.state_entries.device, dtype=self.state_entries.dtype)
         code = state_encoding.encode(value).to(device=self.state_entries.device, dtype=self.state_entries.dtype)
+        self.entries.begin('state_entries', int(row), torch.cat((code, 1. - code), -1))
+        self.revision += 1
+
+    def set_state_use_entry(self, row, sought, avoided):
+        """Bind basic percept ``row`` to two-lane ``(sought, avoided)`` use in ``[0, 1]^2``."""
+        if self.state_entries is None:
+            raise RuntimeError('state_entries requires state_entries parameter (parallelState)')
+        code = torch.tensor(
+            [float(sought), float(avoided)],
+            device=self.state_entries.device,
+            dtype=self.state_entries.dtype,
+        ).clamp(0.0, 1.0)
+        if code.numel() < STATE_WIRES:
+            code = F.pad(code, (0, STATE_WIRES - code.numel()))
+        else:
+            code = code[:STATE_WIRES]
         self.entries.begin('state_entries', int(row), torch.cat((code, 1. - code), -1))
         self.revision += 1
 

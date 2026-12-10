@@ -11608,8 +11608,10 @@ class BasicModel(BaseModel):
         # Filter before choosing the scoring modality: an automatic text
         # target must not displace a supplied numeric target in another row.
         values = [answer.what if answer.available and (not supervised_only or (
-            supplied and questions
-            and questions[min(b, len(questions) - 1)].relation is WhatRelation.SUPERVISED))
+            questions and (
+                questions[min(b, len(questions) - 1)].relation is WhatRelation.PAST
+                or (supplied and questions[min(b, len(questions) - 1)].relation is WhatRelation.SUPERVISED)
+            )))
             else None for b, answer in enumerate(desired)]
         silence = [answer.provenance == 'silence' and value is not None
                    for answer, value in zip(desired, values)]

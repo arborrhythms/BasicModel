@@ -296,10 +296,8 @@ def start_request(model, B=1):
 def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_path, monkeypatch):
     """A request for one word's concept returns that word alone; the
     request at its start returns both, with no reading lowered by the where
-    (certificate 33 (d)). Ported (eleventh pass): the request started at
-    "words" alone (rule 35, ``request_start``); it is now the read of rule
-    80, which starts at one small value on every concept and nothing
-    against."""
+    (certificate 33 (d)). Ported (eleventh/Item 1.1 pass): the request starts at
+    one small sought value on every concept and a smaller uniform against lane."""
     import SentenceAttends
     from test_item18_expect import read
     from taught_cut import taught_cut
@@ -328,7 +326,9 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         words = start_request(model)
         content = words[:model.request_read.rows]
         assert bool((content[..., 0] > 0).all()) and bool((content[..., 0] < 1).all())
-        assert float(content[..., 0].max() - content[..., 0].min()) == 0. and not content[..., 1].any()
+        assert float(content[..., 0].max() - content[..., 0].min()) == 0.
+        assert bool((content[..., 1] > 0).all()) and bool((content[..., 1] < content[..., 0]).all())
+        assert float(content[..., 1].max() - content[..., 1].min()) == 0.
         assert not words[model.request_read.rows:].any()
         found = {}
         for name, request in (('words', words), ('alpha', SentenceAttends.word_request(model, concepts, torch.tensor([0])))):

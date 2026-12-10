@@ -390,7 +390,7 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
         cut = train_cut(model, output, epochs)
         if cut['status'] != 'passed':
             return False
-        begin_echo_lesson(model)
+        begin_echo_lesson(model, include_act=True)
         recall = early_lessons('train')['one word']
         names = sorted({q.answer for q in recall})
         for name in names:

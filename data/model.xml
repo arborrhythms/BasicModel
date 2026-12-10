@@ -153,7 +153,7 @@
     <!-- The request's start on every concept, as log-odds: small, so that
          no occurrence's share is held at its own activity and the request
          is taught from the first look. -->
-    <requestReadStart>-5</requestReadStart>
+    <requestReadStart>-6</requestReadStart>
     <thoughtSearchExhaustion>1</thoughtSearchExhaustion>
 
     <!-- Reverse from the idea rather than replaying the forward grammar trace.

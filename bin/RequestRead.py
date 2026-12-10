@@ -176,6 +176,8 @@ class RequestRead(nn.Module):
             self.first = nn.Linear(given, self.width, device=device)
             self.ask = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
             self.ask_bias = nn.Parameter(self.first.weight.new_zeros(1))
+            self.ask_against = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
+            self.ask_against_bias = nn.Parameter(self.first.weight.new_full((1,), -8.0))
             stm_nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
             if stm_nodes > 0:
                 stm_hidden = min(32, max(8, self.width // 2))
@@ -190,6 +192,8 @@ class RequestRead(nn.Module):
             self.first = nn.Linear(given, self.width, device=device)
             self.ask = nn.Linear(self.width, self.rows, device=device)
             self.ask_bias = None
+            self.ask_against = nn.Linear(self.width, self.rows, device=device)
+            self.ask_against_bias = None
             self.stm_node = None
             self.stm_proj = None
             self.stack_weight = nn.Parameter(
@@ -202,10 +206,13 @@ class RequestRead(nn.Module):
         self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
-        for top in (self.ask, self.where, self.where_end, self.when):
+        for top in (self.ask, self.ask_against, self.where, self.where_end, self.when):
             nn.init.zeros_(top.weight)
             if top.bias is not None:
                 nn.init.zeros_(top.bias)
+        if self.ask_against.bias is not None:
+            with torch.no_grad():
+                self.ask_against.bias.fill_(-8.0)
 
     def clear_caches(self):
         """Release cached normalized codebook projections and opened/memory centroids."""
@@ -215,10 +222,15 @@ class RequestRead(nn.Module):
 
     def set_ask_start(self, value):
         val = float(value)
+        against_val = min(val - 3.0, -8.0)
         if self.concept_dim > 0:
             self.ask_bias.fill_(val)
+            if getattr(self, 'ask_against_bias', None) is not None:
+                self.ask_against_bias.fill_(against_val)
         else:
             self.ask.bias.fill_(val)
+            if getattr(self, 'ask_against', None) is not None and self.ask_against.bias is not None:
+                self.ask_against.bias.fill_(against_val)
 
     def _codebook_weights_and_inv_norm(self, device, dtype):
         cb = self._codebook_ref() if self._codebook_ref is not None else None
@@ -348,6 +360,9 @@ class RequestRead(nn.Module):
             # ``stack_weight``: it is read at zero, as it starts.
             state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
             state_dict.setdefault(prefix + 'tail_proj.weight', torch.zeros_like(self.tail_proj.weight))
+            state_dict.setdefault(prefix + 'ask_against.weight', torch.zeros_like(self.ask_against.weight))
+            if self.ask_against.bias is not None:
+                state_dict.setdefault(prefix + 'ask_against.bias', self.ask_against.bias.detach().clone())
             for name, value in self.when.named_parameters():
                 state_dict.setdefault(prefix + 'when.' + name, torch.zeros_like(value))
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
@@ -412,20 +427,24 @@ class RequestRead(nn.Module):
         return self.units(x, state, stack, tail=tail)
 
     def request(self, h):
-        """The request ``[V, B, 2]``: asked for by the logistic of its read,
-        asked against by nothing."""
+        """The request ``[V, B, 2]``: learned sought and avoided lanes over concepts."""
         if self.concept_dim > 0:
             W, inv_norm = self._codebook_weights_and_inv_norm(h.device, h.dtype)
             q = self.ask(h)
+            q_against = self.ask_against(h)
             if not torch.compiler.is_compiling() and W.numel() > 4_000_000:
                 cb = self._codebook_ref()
                 logits = _CodebookNormalizedLinear.apply(q, cb, self.rows, inv_norm) + self.ask_bias
+                logits_against = _CodebookNormalizedLinear.apply(q_against, cb, self.rows, inv_norm) + self.ask_against_bias
             else:
                 logits = _normalized_linear(q, W, inv_norm) + self.ask_bias
+                logits_against = _normalized_linear(q_against, W, inv_norm) + self.ask_against_bias
             asked = torch.sigmoid(logits).transpose(0, 1)
+            asked_against = torch.sigmoid(logits_against).transpose(0, 1)
         else:
             asked = torch.sigmoid(self.ask(h)).transpose(0, 1)
-        return torch.stack((asked, torch.zeros_like(asked)), -1)
+            asked_against = torch.sigmoid(self.ask_against(h)).transpose(0, 1)
+        return torch.stack((asked, asked_against), -1)
 
     def forward(self, units):
         """One query over concept evidence and the native location band."""

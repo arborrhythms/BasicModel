@@ -41,16 +41,17 @@ def test_request_read_flat_stm_and_geometry_param_budget():
     memory = torch.rand(B, V, 2)
     found = torch.tensor([True, False])
     loc_state = torch.randn(B, 2 * WHERE_WIRES + WHEN_WIRES)
+    tail = torch.randn(B, 8)
 
     # First exercise compiled fullgraph parity before mutating parameters/grad.
     if hasattr(torch, 'compile'):
-        def fn(o, m, f, st, *stm_t):
-            u = reader.units(reader.given(o, m, f), st, stm_t)
+        def fn(o, m, f, st, tl, *stm_t):
+            u = reader.units(reader.given(o, m, f), st, stm_t, tail=tl)
             return reader(u)
 
         compiled = torch.compile(fn, fullgraph=True, backend='eager')
-        eager_out = fn(opened, memory, found, loc_state, *s)
-        comp_out = compiled(opened, memory, found, loc_state, *s)
+        eager_out = fn(opened, memory, found, loc_state, tail, *s)
+        comp_out = compiled(opened, memory, found, loc_state, tail, *s)
         torch.testing.assert_close(comp_out, eager_out, atol=0, rtol=0)
 
     # Make stm_proj non-zero so gradients flow into stm_node too.
@@ -59,12 +60,12 @@ def test_request_read_flat_stm_and_geometry_param_budget():
         reader.ask.weight.normal_(std=0.05)
 
     x = reader.given(opened, memory, found)
-    u = reader.units(x, loc_state, s)
+    u = reader.units(x, loc_state, s, tail=tail)
     out = reader(u)
     assert out.shape == (V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2)
     assert torch.isfinite(out).all()
 
-    loss = (out[:V, :, 0].sum() + out[V:, :, 0].sum())
+    loss = (out[:V].sum() + out[V:, :, 0].sum())
     loss.backward()
     assert codebook.W.grad is None
     for pname, param in reader.named_parameters():

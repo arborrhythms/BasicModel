@@ -304,6 +304,27 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
+    def set_slot_state(state, slot, code, gate):
+        """Stamp ``.state`` coordinates ``[B, 2]`` onto ``slot`` ``[B]`` for gated rows."""
+        if len(state) <= STMChunks.STATE or code is None:
+            return state
+        cur = state[STMChunks.STATE]
+        if not torch.is_tensor(code):
+            code = torch.as_tensor(code, device=cur.device, dtype=cur.dtype)
+        else:
+            code = code.to(device=cur.device, dtype=cur.dtype)
+        if code.ndim == 1:
+            code = code[None, :].expand(cur.shape[0], -1)
+        slots = torch.arange(cur.shape[1], device=cur.device)[None]
+        s_idx = slot.reshape(-1).to(slots.device)
+        g = gate.reshape(-1).bool().to(slots.device) & (s_idx >= 0)
+        mask = (g[:, None] & (slots == s_idx[:, None])).unsqueeze(-1)
+        updated = torch.where(mask, code[:, None, :].expand_as(cur), cur)
+        result = list(state)
+        result[STMChunks.STATE] = updated
+        return tuple(result)
+
+    @staticmethod
     def named(state):
         """``[B, C]`` bool: the held nodes that hold their identity's value."""
         return STMChunks.held(state) & (state[STMChunks.NAMED] > 0)
@@ -555,7 +576,9 @@ class STMChunks:
         made = []
         # Each part is allocated at the end of the vine, so that the second
         # allocation cannot take the first's place; then the parts move to
-        # the head.
+        # the head, preserving the split root's ``.state``.
+        split_state = (STMChunks.gather(state[STMChunks.STATE], root.clamp_min(0)[:, None])[:, 0]
+                       if len(state) > STMChunks.STATE else None)
         for take, value in ((live, left), (live & binary, right)):
             depth = state[STMChunks.DEPTH]
             state, node = STMChunks.allocate_chunk(state, take)
@@ -563,6 +586,8 @@ class STMChunks:
             result[STMChunks.STACK] = STMChunks.write(state[STMChunks.STACK], node, depth, take)
             result[STMChunks.BUFFER] = STMChunks.write(state[STMChunks.BUFFER], node,
                                                        value.to(state[STMChunks.BUFFER]), take)
+            if split_state is not None and len(result) > STMChunks.STATE:
+                result[STMChunks.STATE] = STMChunks.write(result[STMChunks.STATE], node, split_state, take)
             result[STMChunks.DEPTH] = depth + take.long()
             state = tuple(result)
             made.append(node)
@@ -1071,6 +1096,11 @@ class STMChunks:
                 continue
             member = STMChunks.gather(value, source.clamp_min(0)[:, None])[:, 0]
             result[field] = STMChunks.write(value, node, member, valid)
+        if len(state) > STMChunks.STATE:
+            st_new = STMChunks.gather(state[STMChunks.STATE], newest.clamp_min(0)[:, None])[:, 0]
+            st_old = STMChunks.gather(state[STMChunks.STATE], older.clamp_min(0)[:, None])[:, 0]
+            joined_state = torch.maximum(st_new, st_old)
+            result[STMChunks.STATE] = STMChunks.write(result[STMChunks.STATE], node, joined_state, binary & valid)
         truth_action = getattr(choice, 'truth_action', None)
         if truth_action is not None:
             from FieldLogic import scoped_truth

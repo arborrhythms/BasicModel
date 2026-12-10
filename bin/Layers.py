@@ -8755,6 +8755,50 @@ class SelectedSigma(Layer):
         found = torch.where((symbols[pos] == asked)[:, None], recovered[pos], 0.)
         return found.reshape(len(asked), *sums.shape[1:-1])
 
+    def back_presence_lanes(self, sums, inputs, known=None):
+        """Order-zero transpose to unsigned two-lane ``(sought, avoided)`` percept use.
+
+        Keeps positive (for) and negative (against) evidence separated rather than
+        netting them: seeking a concept routes positive edges to ``sought`` and
+        negative edges to ``avoided``; avoiding a concept reverses the routing.
+        """
+        if self.floating:
+            raise ValueError('percept presence requires one symbol per input')
+        pairs = self._pile_layout()[4]
+        asked = torch.as_tensor(inputs, dtype=torch.long, device=sums.device).flatten()
+        if not len(pairs):
+            return sums.new_zeros(len(asked), *sums.shape[1:-1], 2)
+        routes = self._pile_routes()[:, 0].to(sums)  # [P, 2]
+        rows = pairs[:, 1]
+        symbols, at = self._pile_unique_symbols
+        if symbols.device != sums.device:
+            symbols, at = symbols.to(sums.device), at.to(sums.device)
+        routes = routes[:, None, :]
+        target = sums.reshape(self.nOutput, -1, routes.shape[-1])
+        if known is not None and len(known[0]):
+            given, ids = known
+            ids, order = torch.as_tensor(ids, device=sums.device).sort()
+            pos = torch.searchsorted(ids, symbols).clamp_max(len(ids) - 1)
+            held = (ids[pos] == symbols)[at, None, None]
+            contribution = given.to(sums)[order[pos][at]].reshape(len(at), -1, 1) * routes
+            target = target.index_add(0, rows, -torch.where(held, contribution, 0.))
+            routes = torch.where(held, 0., routes)
+        norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
+        norms = sums.new_zeros(self.nOutput, 1, 1).index_add(0, rows, routes.square().sum(-1, keepdim=True))
+        normalized = target / torch.where(norms > norm_floor, norms, 1.)
+        req_row = normalized[rows]  # [P, B_flat, 2]
+        w_pos = routes[:, :, 0].clamp_min(0.)
+        w_neg = routes[:, :, 1].clamp_min(0.)
+        req_for = req_row[:, :, 0]
+        req_against = req_row[:, :, 1]
+        sought_edge = req_for.clamp_min(0.) * w_pos + req_against.clamp_min(0.) * w_neg + (-req_for).clamp_min(0.) * w_neg + (-req_against).clamp_min(0.) * w_pos
+        avoided_edge = req_for.clamp_min(0.) * w_neg + req_against.clamp_min(0.) * w_pos + (-req_for).clamp_min(0.) * w_pos + (-req_against).clamp_min(0.) * w_neg
+        edge_lanes = torch.stack((sought_edge, avoided_edge), dim=-1)
+        recovered = sums.new_zeros(len(symbols), req_row.shape[1], 2).index_add(0, at, edge_lanes)
+        pos = torch.searchsorted(symbols, asked).clamp_max(len(symbols) - 1)
+        found = torch.where((symbols[pos] == asked)[:, None, None], recovered[pos], 0.)
+        return found.reshape(len(asked), *sums.shape[1:-1], 2)
+
     def _signed_read(self, signed, against, slots, unique, reached):
         """Each slot's sum ``[N, ...]`` of a read from the signed values
         ``signed`` and the contrary values ``against`` at its slots

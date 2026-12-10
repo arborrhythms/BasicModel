@@ -88,7 +88,8 @@ Standing rules:
   a temporary refcounted concept + pass-through symbol for novel roots without soft-quantizing onto base
   concepts); `apply` presents STM to cognition; `visualize` projects cognition/STM top-down to sensory
   percepts; `act` reads live symbols (`CognitiveState`) via `MotorNetwork` into `MotorCortex` strokes;
-  `remember` writes directly to `LTM` (`Ideas`) tagged with `.state` and conceptual-field reconstruction loss
+  `remember` stores the STM root idea as it stands directly in `LTM` (`Ideas`) — neither writing nor
+  stripping `.state` — charged its open-attention conceptual-field reconstruction loss
   ([ModelLoop](doc/ModelLoop.md), [OperatorCatalogue](doc/OperatorCatalogue.md)).
 - **C(O) is charged on the answer's length (Alec, 2026-12-07).** `minimalWFF` = `k` (0 = no length charge);
   an answer of `n` units in output buffer `N` pays `operatorCost * (e^(kn/N) - 1) / (e^k - 1)`
