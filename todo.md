@@ -13,11 +13,11 @@
 
 ## Delegated Work Queue (2026-12-10)
 
-Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, and 1.15** and Codex **X5** are landed on `main` through `d2d64ad32a`).
+Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, and 1.15** and Codex **X5** are landed on `main` through `11f95316e8`).
 
 ### Host & Branch Coordination Rules
 
-- **Baseline & branching:** Branch every task below directly off `origin/main` (`d2d64ad32a` or newer). One task per branch.
+- **Baseline & branching:** Branch every task below directly off `origin/main` (`11f95316e8` or newer). One task per branch.
 - **Compute split:** Codex runs CPU-only sweeps (`BASICMODEL_DEVICE=cpu`, local Mac, respecting [Testing](doc/Testing.md) worker and memory caps). Antigravity owns GPU / MPS Inductor (`MODEL_COMPILE=inductor`, `B=8` default `bf16`) runs on `ArborStudio.local`.
 - **Standing constraints:** No fixed random seeds, no skipped or `xfail` tests, no loosened tolerances, zero new `_concept_row_of(` calls outside `CONCEPTUAL` ([test_item135_symbol_access.py](test/test_item135_symbol_access.py)), and **never stage or delete** untracked iCloud duplicate `* 2.*` files (`bin/Spaces 2.py`, `doc/Glossary 2.md`, `test/test_item135_sigma_lanes 2.py`).
 
@@ -119,6 +119,12 @@ Standing rules:
    the question sets written for the personalities' comparisons ([Personalities](doc/Personalities.md))
    are taken into the corpus. Also pair with `Teacher()`/`Assessment()` repairs to reach assessment tiers
    on the simplified multimodal math playground.
+   - **Review of the `make test` sweep in the queue:** Triage the queued `make test` results (starting from the 199 failures in `output/tests/post-item115-6356-summary.json` / latest queued sweep) and delegate bug fixes to Claude or Codex.
+   - **Integrate the `ModelLoop` job with the clarified `.state` proposal:** Align the runtime loop and operators with [ModelLoop](doc/ModelLoop.md), [STM spec](doc/plans/2026-12-09-stm-cognition-and-bind.md), and the landed doc spec (`bfff82cbc6` / `11f95316e8`).
+   - **Precise `.state` definition:**
+     > We propose replacing separate explore and exploit passes with one operator loop that can call remember() for each interpretation it constructs. The loop starts from one open-attention observation. It can reuse a well-supported fragment, try a different attachment or binding, and submit each resulting clause with its .state. Clauses that share a fragment can refer to the same Idea. Once their operands are ready, cognition can evaluate their state-conditioned applications together.
+     >
+     > The result is one complex WFF built from Ideas and Relations. “Alec typed” is the one-clause case. More generally, the root can express S₁ AND S₂ AND S₃, with each clause retaining the state in which it holds. The scope of AND is what makes this work: the field supports S₁ under α and S₂ under β. That lets one sentence describe both compatible facts and alternative readings. For “I saw the man with the telescope,” the WFF can retain both attachments while a read conditioned on α or β recovers who had the telescope in that interpretation.
 - **1. Compiler work.** Built by Claude, side by side with item 0.5 on Codex (Alec, 2026-11-09).
    Detail of each line: [the block as it stood](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd).
    - Exit: sentences/s and peak memory at the run's batch and brick size against the July baseline,
