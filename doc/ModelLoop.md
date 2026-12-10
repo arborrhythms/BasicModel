@@ -95,7 +95,7 @@ Markers, delimiters, tense and aspect are all surface transformations, and all a
 
 These act on the field, the space of symbolic activations.
 
-  - **`apply`** — Present an idea to the field: its symbols become active. The loop's `think` does this for the tree in focus.
+  - **`apply`** — Present an idea to the field: its symbols become active. It replaces `think`.
   - **`negate`** (`not`) — Exchange the two lanes.
   - **`ignore`** (`non`) — Clear both lanes and keep the form.
   - **`measure`** — Cancel the evidence the lanes share; the remainder stays on the stronger lane.
@@ -126,7 +126,6 @@ Thought runs only on a closed sentence. One episode works on the sentence's ques
 
   - **`lift`**, **`lower`** — One order up; one order down.
   - **`imagine`** — In effect `visualize`.
-  - **`think`** — `apply`, for the tree in focus.
   - **`next`** — `attend` highlights the root in STM instead.
   - **`wholes`**, **`parts`** — The single passes of `conceptualize` and `visualize`.
 
