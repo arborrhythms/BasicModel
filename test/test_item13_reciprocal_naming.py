@@ -15,7 +15,8 @@ from test_item17_echo import answer_text
 @torch.random.fork_rng(devices=[])
 def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concept_rows):
     torch.manual_seed(13)
-    model = naming_model(tmp_path, monkeypatch, concept_rows=concept_rows, ltm_capacity=256)
+    model = naming_model(tmp_path, monkeypatch, concept_rows=concept_rows, ltm_capacity=256,
+                         episodic_concepts=4)
     use_eager_reading(monkeypatch)
     names, levels = ('two', 'five'), (50, 125)
     words = [dict(text=name, scene=None) for name in names]

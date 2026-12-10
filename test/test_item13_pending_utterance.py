@@ -60,7 +60,9 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
     contexts = torch.cat(contexts).to(keys)
     opt = torch.optim.Adam([*chooser.chooser.parameters(), *chooser.loop_context_proj.parameters()], lr=.005)
     for _ in range(300):
-        logits = chooser.menu_scores(keys + chooser.loop_context_proj(contexts), prefix).index_select(-1, columns[0])
+        logits = chooser.menu_scores(
+            keys, prefix, hidden_bias=chooser.loop_context_proj(contexts)
+        ).index_select(-1, columns[0])
         loss = torch.nn.functional.cross_entropy(logits.masked_fill(~legal, -torch.inf), actions)
         opt.zero_grad()
         loss.backward()

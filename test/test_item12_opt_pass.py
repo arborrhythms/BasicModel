@@ -136,26 +136,33 @@ def test_occurrence_credit_forecast_checkpoint_grad_parity():
         return orig_ckpt(fn, *args, **kwargs)
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(cp, "checkpoint", wrap_ckpt)
-        # Default (ckpt_flag is None) checkpoints OccurrenceCredit reverse().
+        # Default (ckpt_flag is None) skips checkpointing when B <= 4.
         g_default = torch.autograd.grad(credit.forecast(request1, field, previous1).sum(), request1)[0]
-        assert called[0] == 1
+        assert called[0] == 0
 
-        # Forced override False disables checkpointing and matches default grad.
-        cs._checkpoint_occurrence_credit = False
+        # Forced override True checkpoints B=1 and matches default grad.
+        cs._checkpoint_occurrence_credit = True
         try:
-            g_nockpt = torch.autograd.grad(credit.forecast(request1, field, previous1).sum(), request1)[0]
+            g_forced = torch.autograd.grad(credit.forecast(request1, field, previous1).sum(), request1)[0]
         finally:
             cs._checkpoint_occurrence_credit = None
         assert called[0] == 1
-        torch.testing.assert_close(g_default, g_nockpt, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(g_forced, g_default, rtol=1e-5, atol=1e-5)
 
-        # Verify B=5 also checkpoints by default with finite gradients.
+        # Default (ckpt_flag is None) checkpoints B=5 and matches uncheckpointed grad.
         req5 = torch.rand(cs.nVectors, 5, 2, requires_grad=True)
         field5 = field.expand(-1, 5, -1, -1)
         prev5 = previous1.expand(-1, 5, -1)
         g5 = torch.autograd.grad(credit.forecast(req5, field5, prev5).sum(), req5)[0]
         assert called[0] == 2
         assert torch.isfinite(g5).all()
+        cs._checkpoint_occurrence_credit = False
+        try:
+            g5_nockpt = torch.autograd.grad(credit.forecast(req5, field5, prev5).sum(), req5)[0]
+        finally:
+            cs._checkpoint_occurrence_credit = None
+        assert called[0] == 2
+        torch.testing.assert_close(g5, g5_nockpt, rtol=1e-5, atol=1e-5)
 
 
 def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
@@ -448,3 +455,44 @@ def test_selected_sigma_host_topology_under_mps_default_device():
         assert layer._back_lanes_layout(layer.value.device)[0].device == layer.value.device
     finally:
         torch.set_default_device(prev_dev)
+
+
+def test_live_modules_gate_linalg_solves_behind_naive():
+    """Item 1.2 Step 4 guard: live solver modules must gate torch.linalg solves behind naive=True."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    guarded_ops = {"solve", "solve_ex", "solve_triangular", "pinv", "lstsq"}
+    modules = (
+        "bin/PositiveEvidence.py",
+        "bin/IndependentComponents.py",
+        "bin/Language.py",
+        "bin/Layers.py",
+        "bin/MeaningKernels.py",
+        "bin/SigmaPi4.py",
+    )
+
+    def walk(node, in_naive):
+        if isinstance(node, ast.If):
+            test_src = ast.unparse(node.test)
+            branch_naive = in_naive or ("naive" in test_src and not test_src.strip().startswith("not "))
+            for child in node.body:
+                walk(child, branch_naive)
+            for child in node.orelse:
+                walk(child, in_naive)
+            return
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            fn = node.func
+            if (isinstance(fn.value, ast.Attribute) and fn.value.attr == "linalg"
+                    and isinstance(fn.value.value, ast.Name) and fn.value.value.id == "torch"
+                    and fn.attr in guarded_ops and not in_naive):
+                violations.append(f"{rel}:{node.lineno}: torch.linalg.{fn.attr}")
+        for child in ast.iter_child_nodes(node):
+            walk(child, in_naive)
+
+    violations = []
+    for rel in modules:
+        tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
+        walk(tree, False)
+    assert not violations, f"Unguarded torch.linalg solve calls found: {violations}"

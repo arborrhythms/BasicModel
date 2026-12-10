@@ -19,8 +19,8 @@
     <age>0</age>
     <separateChooser>false</separateChooser>
     <reconstructionJitter>0</reconstructionJitter>
-    <!-- Reuse the sentence reading for explore paths; false allows reading departures. -->
-    <singlePassExplore>true</singlePassExplore>
+    <!-- Allow reading-level explore passes by default; true reuses the first reading when no MTM slot is remembered. -->
+    <singlePassExplore>false</singlePassExplore>
     <explorePaths>1</explorePaths>
     <measureCollapseWordlines>false</measureCollapseWordlines>
     <parallelState>false</parallelState>

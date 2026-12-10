@@ -1964,7 +1964,7 @@ class BaseModel(Mereology, nn.Module):
         arch = cfg["architecture"]
         self._configure_generate_budget(arch.get('generateBudget', 32))
         self.separate_chooser = bool(arch.get('separateChooser', False))
-        self.single_pass_explore = bool(TheXMLConfig.get('architecture.singlePassExplore', default=True))
+        self.single_pass_explore = bool(TheXMLConfig.get('architecture.singlePassExplore', default=False))
         self.explore_paths = int(arch['explorePaths'])
         if self.explore_paths < 0:
             raise ValueError('explorePaths must be nonnegative')
@@ -11307,8 +11307,6 @@ class BasicModel(BaseModel):
             object.__setattr__(self, "_output_idea_resolved", idea_resolved)
             if torch.is_tensor(idea):
                 occupied = self._answer_occupancy(derivation, idea)
-                if emitting_rows is not None:
-                    occupied &= occupied.new_tensor([row in emitting_rows for row in range(len(occupied))])[:, None]
                 structure = understanding.sentence_records[-1] if understanding.sentence_records else None
                 # What was read between the answer's words is said between
                 # them (plan §9.17.5.13); with nothing read, none is.

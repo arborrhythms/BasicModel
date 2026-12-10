@@ -1002,15 +1002,17 @@ def test_auto_batch_size_scales_with_memory_and_caps_at_one(monkeypatch):
         monkeypatch.setenv("BASICMODEL_DEVICE", "mps")
         assert available_device_memory_bytes(torch.device("cpu")) == available_device_memory_bytes(torch.device("mps"))
         monkeypatch.delenv("BASICMODEL_DEVICE", raising=False)
-    monkeypatch.setenv("BASICMODEL_MEMORY_CAP_BYTES", str(14 * (1024 ** 3)))
+    monkeypatch.setenv("BASICMODEL_MEMORY_CAP_BYTES", str(8 * (1024 ** 3)))
     assert resolve_auto_batch_size(cfg, device=torch.device("cpu")) == 1
     monkeypatch.delenv("BASICMODEL_MEMORY_CAP_BYTES", raising=False)
 
-    # Default share=0.5 under 14 GiB cap at W=256 fits only B=1.
-    assert resolve_auto_batch_size(cfg, memory_bytes=14 * (1024 ** 3)) == 1
-    # Larger 64 GiB memory scales batchSize above 1 proportionally.
+    # Under fp32 (amp_mode="off") a 14 GiB cap at W=256 fits B=1; under bf16 default it fits >= 1.
+    assert resolve_auto_batch_size(cfg, memory_bytes=14 * (1024 ** 3), amp_mode="off") == 1
+    bf16_14g = resolve_auto_batch_size(cfg, memory_bytes=14 * (1024 ** 3))
+    assert bf16_14g >= 1
+    # Larger 64 GiB memory scales batchSize above the 14 GiB cap proportionally.
     big_bs = resolve_auto_batch_size(cfg, memory_bytes=64 * (1024 ** 3))
-    assert big_bs > 1
+    assert big_bs > bf16_14g
 
     # Respects batchMemoryShare and smaller occurrenceCapacity.
     cfg_small_w = {

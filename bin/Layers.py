@@ -5866,7 +5866,7 @@ def sigma_fold(weights, concepts, inputs, values, size):
 def sigma_sums(weights, concepts, inputs, values, size):
     """Each concept's sum before the chart, ``[size, ...]``: the sum over its
     entries of the signed weight times the input's value."""
-    terms = weights.reshape(-1, *([1] * (values.ndim - 1))) * values.index_select(0, inputs)
+    terms = weights.to(values).reshape(-1, *([1] * (values.ndim - 1))) * values.index_select(0, inputs)
     return values.new_zeros(int(size), *values.shape[1:]).index_add(0, concepts, terms)
 
 
@@ -5875,7 +5875,7 @@ def unit_apply(x, source, target, value):
     ``(source, target)``: each target gains its source's value times the
     entry. Scatters, no full matrix."""
     shape = (-1,) + (1,) * (x.ndim - 1)
-    return x.index_add(0, target, x.index_select(0, source) * value.reshape(shape))
+    return x.index_add(0, target, x.index_select(0, source) * value.to(x).reshape(shape))
 
 
 def unique_fixed(values, fill, size):

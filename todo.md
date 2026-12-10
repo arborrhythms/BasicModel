@@ -1480,7 +1480,7 @@ Standing rules:
      is squashed before the two are compared; the model as built compares inside the sum and
      learns exclusive-or exactly. Settled: the reduction above makes the comparison of the
      sums from the two squashed lanes, at every order, so the bound does not apply to it.
-- **1.3. A shared `extend()`** (built after item 1.2; [the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
+- **1.3. A shared `extend()` — Complete (2026-12-09)** (built after item 1.2; [the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
    **Integration with the item 1.4 branch, 2026-12-06:** nothing to merge. `origin/item1-3`
@@ -1793,7 +1793,7 @@ Standing rules:
      identify the owning item for any remaining defect. Item 1.35 retains consolidation
      and replay policy. Item 1.2 takes the resulting interfaces into its attention-MLP,
      graph-capture, memory-footprint and throughput work.
-- **1.25. Conceptual recursion in time and parallel readings at one time.**
+- **1.25. Conceptual recursion in time and parallel readings at one time — Complete (2026-12-09).**
   Build on the memory interfaces landed by 1.3. This changes the focussed-loop design in
   [ModelLoop](doc/ModelLoop.md#multiple-focussed-attention-rounds).
   1. **Locate concept unit delay at conceptual recursion.** At order 0 every reading has
@@ -1892,7 +1892,7 @@ Standing rules:
      Cloud runs multiple explore rounds on separate wordlines even at inference. The
      other personas default to a single understanding of a single state of affairs.
   - **Exit experiment (recorded 2026-12-09 in [Testing](doc/Testing.md)):** Ran `bin/item125_personality_eval.py` across `Heraclitus`, `Cloud`, `Shankar`, and `Erasmus`, plus wired `BaseModel._sentence_dual_replay_loss`, multi-wordline `LTM0` `source_event_id` deduplication, and `SentenceCredit` modal divergence regression tests (`test/test_item125_state_and_personalities.py`). Parallel `.state` batched explore/exploit (`[B, W, ...]`) remains intentionally deferred to serial execution per Alec (2026-12-08).
-- **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
+- **1.2. More compilation and optimization work — Complete (2026-12-09)** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
    item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on
    `ArborStudio.local` using `data/BasicModel.xml`; reconstruction still runs on every sentence
@@ -2096,6 +2096,11 @@ Standing rules:
      [FutureWork](doc/FutureWork.md#throughput-levers-for-the-serial-loop)); and open handoff
      surfaces ([handoff](doc/plans/2026-11-24-item1-5-handoff.md),
      [gates](doc/plans/2026-11-25-item1-5-claude-completion.md)).
+- **1.15. STM cognition interface and temporary `Sigma`/`Pi` pools** ([spec](doc/plans/2026-12-09-stm-cognition-and-bind.md), Alec, 2026-12-09):
+   1. Split `dequeue()` (compile the head treelet directly in cognition via a preallocated per-stream high-order `Pi` pool when novel/unpromoted, and present its result symbol propagated on the next `attend()`) from `drop()` (release the head treelet without compiling or presenting, preserving shared children).
+   2. Wire attention-guided `bind(o1, o2)` over a preallocated per-stream high-order `Sigma` equivalence-class pool over occurrences (replacing zero membership with the bound occurrences, flat transitivity on shared chains, `.when`-ordered retrieval across members, and per-stream `[B, K_pool, ...]` runtime membership state reset between explore/exploit rounds and sentences rather than mutating shared batch-global weights).
+   3. Preserve `.state` exclusively for indexing individual understandings of the same reality (`MTMRememberedBuffer`, `remember()`), keeping `<singlePassExplore>false</singlePassExplore>` default (`data/model.xml`, `bin/Models.py`) so competing event/binding interpretations run across explore/exploit rounds.
+   4. Implement and verify all 5 acceptance checks in [doc/plans/2026-12-09-stm-cognition-and-bind.md](doc/plans/2026-12-09-stm-cognition-and-bind.md) (`enqueue -> drop -> attend` vs `enqueue -> dequeue -> attend`, reverse-order enqueue keeping source `.when`/`.where`, flat transitive box/bricks/move with time-ordered retrieval, ambiguous *"it bit me"* across explore rounds without leakage, and two boxes distinguished by motion).
 - **1.1. More work on the synthetic and multimodal math corpus** (Alec, 2026-11-28;
    [brief](doc/plans/2026-11-28-item1-1-math-corpus.md)). Builds on
    what item 1.6 landed (done and integrated; its design is in [the item 1.6
@@ -2198,6 +2203,7 @@ Standing rules:
 
 - **Item 1.4 (`Verbs in the field of concepts`)** (2026-12-09): Single-loop `attend`/`enqueue`/`remember`/tree/motor `act` pipeline with compiled staged lexical vocabulary ([SentenceAttends.py](bin/SentenceAttends.py)), `<useGrammar>` removal ([Language.py](bin/Language.py)), `<requestReadStart>-5</requestReadStart>` ([model.xml](data/model.xml)), MTM+STM [Attention](doc/Attention.md), [ModelLoop](doc/ModelLoop.md), [OperatorCatalogue](doc/OperatorCatalogue.md), and [Testing](doc/Testing.md) (`316 passed, 1 xfailed` across 30 Item 1.4/looks/contract files + `38 passed` on `test_model_defaults.py` + `test_item14_tree_operators.py`, `B=8` `fp32` MPS Inductor `0` breaks / `0` OOM).
 - **Item 1.35 (`Admission by consolidation, Sigma4/Pi4 & 1.4a/1.4b`)** (2026-12-09): All 19 `test/test_item135_*.py` suites (**`124 passed, 0 failed`** on `ArborStudio.local`), including age `2.75` `remember` in [age-chart.json](data/lessons/age-chart.json), standing-order `Spaces.concept_rows_for_ids` / `symbol_lane_row_scores` cleanup in [Spaces.py](bin/Spaces.py) + [Teacher.py](bin/Teacher.py), and multi-fixation [test_item135_look_history.py](test/test_item135_look_history.py) ([Testing](doc/Testing.md)).
+- **Items 1.3, 1.25 & 1.2 Closure Sweep** (2026-12-09): Scheduled Item 1.15 ([doc/plans/2026-12-09-stm-cognition-and-bind.md](doc/plans/2026-12-09-stm-cognition-and-bind.md)), restored `singlePassExplore=false` default ([model.xml](data/model.xml), [Models.py](bin/Models.py), [ModelLoop](doc/ModelLoop.md)), fixed BF16 `index_add` in `sigma_sums`/`unit_apply` ([Layers.py](bin/Layers.py)), removed dead `emitting_rows` check ([Models.py](bin/Models.py)), added live-`linalg` AST guard ([test_item12_opt_pass.py](test/test_item12_opt_pass.py)), updated chooser/naming/batch-size tests ([test_item13_pending_utterance.py](test/test_item13_pending_utterance.py), [test_item16_naming.py](test/test_item16_naming.py), [test_item13_reciprocal_naming.py](test/test_item13_reciprocal_naming.py), [test_item12_optimization.py](test/test_item12_optimization.py)). Verified **`80 passed, 18 skipped, 0 failed`** on local 9-file Item 1.3 memory spot-checks, **`130 passed, 2 failed`** across 19 Item 1.3/1.25/1.2 suites on `ArborStudio.local` (only the 2 open voluntary-`act()` learning-gate assertions at `test_item13_reciprocal_naming.py:79` remain, alongside the ordinary-chooser `act()` parthood gate deferred to Item 1.1/1 and serial `.state` explore per Alec 2026-12-08), and `B=8` default `bf16` + `max-autotune` MPS Inductor (`0` breaks, `conflicts=0`, `0` OOM, steady `1.659 sent/s`, Brick 1 `4.007 sent/s`, `host_reads=598`, receipts in [Testing](doc/Testing.md)).
 - Items 1.6 and above are done and integrated (Alec, 2026-11-26). Their entries, and the full text of
 what this file held before it was trimmed, are in
 [DevelopmentHistory](doc/DevelopmentHistory.md#work-recorded-in-todomd-until-2026-11-26).

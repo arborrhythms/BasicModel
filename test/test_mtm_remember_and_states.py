@@ -55,7 +55,7 @@ def test_max_states_default_and_xml_override(tmp_path, monkeypatch):
 
     m_default = _small_model(tmp_path / "dflt", monkeypatch)
     try:
-        assert m_default.single_pass_explore
+        assert not m_default.single_pass_explore
         assert m_default.max_states == 4
         assert m_default.attention_network.max_states == 4
     finally:
@@ -64,10 +64,10 @@ def test_max_states_default_and_xml_override(tmp_path, monkeypatch):
     m_custom = _small_model(
         tmp_path / "custom",
         monkeypatch,
-        architecture_overrides={"maxStates": 3, "singlePassExplore": False},
+        architecture_overrides={"maxStates": 3, "singlePassExplore": True},
     )
     try:
-        assert not m_custom.single_pass_explore
+        assert m_custom.single_pass_explore
         assert m_custom.max_states == 3
         assert m_custom.attention_network.max_states == 3
         assert int(TheXMLConfig.get("architecture.maxStates")) == 3
@@ -80,7 +80,12 @@ def test_single_pass_without_remember_offers_downstream_departures(tmp_path, mon
     import SentenceCredit
     from test_item18_expect import read
 
-    model = _small_model(tmp_path, monkeypatch, rules_available="attend done enqueue")
+    model = _small_model(
+        tmp_path,
+        monkeypatch,
+        rules_available="attend done enqueue",
+        architecture_overrides={"singlePassExplore": True},
+    )
     passes, menus = [], []
     run, depart = Attends.run, SentenceCredit.departure
 
