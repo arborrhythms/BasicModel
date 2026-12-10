@@ -214,22 +214,22 @@ def test_native_omission_keeps_targets_off_the_reading_path(tmp_path, monkeypatc
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
-    def hide_second(valid, *, training):
-        omitted = torch.zeros_like(valid)
-        if training:
-            omitted[:, 1] = valid[:, 1]
+    def hide_last(valid, *, training):
+        index = torch.arange(valid.shape[1], device=valid.device)
+        last = torch.where(valid.any(-1), index, -1).amax(-1)
+        omitted = valid & (index == last[:, None])[..., None] & training
         return Draw(omitted.any(-1), omitted, torch.zeros(len(valid), dtype=torch.long))
-    monkeypatch.setattr(model.omission, 'draw', hide_second)
+    monkeypatch.setattr(model.omission, 'draw', hide_last)
     captured = []
     score = model._sentence_path_cost
     def inspect(*args, **kwargs):
         targets = model._omission_targets
-        assert targets is not None and bool(targets['draw'].forms.any())
-        ids = model.inputSpace._ar_word_part_ids[:, 1]
-        # Every part of the hidden word is -1; a slot past its parts is padding.
+        words = targets['draw'].words
+        assert bool(words.any())
+        ids = model.inputSpace._ar_word_part_ids[words]
         assert bool((ids == -1).any())
-        assert bool(((ids == -1) | ~model.inputSpace._ar_word_part_mask[:, 1]).all())
-        assert bool((model.inputSpace._ar_word_concept_ids[:, 1] == -1).all())
+        assert bool(((ids == -1) | ~model.inputSpace._ar_word_part_mask[words]).all())
+        assert bool((model.inputSpace._ar_word_concept_ids[:, :words.shape[1]][words] == -1).all())
         hidden = targets['bytes']
         assert not bool(model._staged_concepts_in[:, 0][hidden].any())
         assert bool(targets['raw'][:, 0][hidden].any())
@@ -247,6 +247,8 @@ def test_native_omission_keeps_targets_off_the_reading_path(tmp_path, monkeypatc
         return value
     monkeypatch.setattr(model, '_sentence_path_cost', inspect)
     try:
+        from nomination_fixtures import nominated_sentences
+        nominated_sentences(model, ['alpha gamma'])
         source = model.inputSpace.prepInput(['alpha gamma'])
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
                        batch_override=(source, torch.empty(1, 0)))
@@ -527,82 +529,66 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_kept_verbal_output_reaches_the_live_understanding_and_conditioner(tmp_path, monkeypatch):
-    from dataclasses import replace
-    from test_compiled_word_chunk import _tiny_canonical_model
-    from Models import SelectedThoughtResult
-    from Thoughts import ThoughtRecord
-    from QueryWork import QueryWorkBudget
-    from What import WhatAnswer
-    import WholePaths, util
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, concept_meaning_width=8,
-        training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'answerSynthesis': True, 'explorePaths': 0, 'omissionTarget': 1})
-    model._tensor_peer_while_eager = True
-    # The whole grammar is open (§17.18). Select a parametric composition
-    # for this gradient contract; the first catalog rule is logical part.
-    # The reading is supplied in source order with compound taken where it
-    # is offered: the loop's rounds choose the rules (572b84e38b), unmasked
-    # by legality, so the operation layer's rule scores no longer select it.
-    from reading_fixtures import SourceOrder, take_binary_rules
-    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
-    take_binary_rules(model, monkeypatch, operation='compound')
-    model.inputSpace.data.has_supervised_outputs = True
-    monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)
-    # An explicit continuous thought transformation isolates the graph contract
-    # from the untrained controller's choice to conclude nothing.
-    thought_inputs = []
-    def conclude(meaning, **kwargs):
-        thought_inputs.append(meaning.roles)
-        from Meaning import ConceptualMeaning
-        point = meaning.roles[meaning.role_mask].mean(0) * .7
-        value = replace(ConceptualMeaning.from_description(point),
-                        sentence_kind='idea',
-                        bindings={'_evidence_kind': 'truth', '_producing_operation': 'isTrue'})
-        # This grammar speaks when the thought executes output. Exercise
-        # that production with the live result of the transformation.
-        registry = model.grammatical_thoughts
-        request = registry.form('act', value)
-        work = QueryWorkBudget(32)
-        context = model._thought_grammar_context(request, row=0, work=work, continuation=None)
-        result = registry.execute(request, context)
-        record = ThoughtRecord(0, 0, 'thought', 0, request, operation='output', result=result)
-        return SelectedThoughtResult(value, dict(result.evidence), work, (record,), result)
-    monkeypatch.setattr(model, 'run_selected_thought', conclude)
-    observed = []
-    native = WholePaths.output
-    def output(owner, state, observation, *args, **kwargs):
-        result = native(owner, state, observation, *args, **kwargs)
-        construction = result[1]
-        parameter = owner.question_conditioners[str(owner.conceptualSpace.stm.concept_dim)].weight
-        root = thought_inputs[-1]
-        # The output trains its target loss and the three declared inverse
-        # residual lanes. A discrete terminal's byte identity alone need not
-        # vary with every coordinate of the composed meaning.
-        loss = result[0].sum() + result[2][3].sum()
-        gradients = torch.autograd.grad(loss, (root, parameter), retain_graph=True, allow_unused=True)
-        parameters = tuple(p for p in owner.parameters() if p.requires_grad)
-        upstream = torch.autograd.grad(root.square().sum(), parameters, retain_graph=True, allow_unused=True)
-        sources = tuple(p for p, g in zip(parameters, upstream) if g is not None and bool(g.abs().any()))
-        assert sources, 'the thought reads an understanding produced by model parameters'
-        sent = torch.autograd.grad(loss, sources, retain_graph=True, allow_unused=True)
-        assert any(g is not None and bool(g.abs().any()) for g in sent)
-        observed.append(tuple(g is not None and bool(g.abs().any()) for g in gradients))
-        return result
-    monkeypatch.setattr(WholePaths, 'output', output)
+def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch):
+    import WholePaths
+    from What import What, WhatAnswer
+    from reading_fixtures import SourceOrder, push_action, pushing
+    from test_motor_cortex import _small_model
+    from test_item17_places import nominate
+
+    model = _small_model(tmp_path, monkeypatch, rules="attend done enqueue act")
     try:
-        # The forms are words, nominated by MTM before this reading.
-        from nomination_fixtures import nominated_forms
-        nominated_forms(model, ['alpha beta'])
+        nominate(model, ("alpha", "beta"))
+        model.explore_paths = 0
+        # Start with a visible stroke so the supervised step exercises paint
+        # and its derivative rather than the empty-canvas noise penalty.
+        with torch.no_grad():
+            model.motor_network.emit_bias.zero_()
+        model.inputSpace.data.has_supervised_outputs = True
+        monkeypatch.setattr(model.inputSpace.data, 'what', lambda question: WhatAnswer(question, "beta"))
+        monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        chooser = model._stm_reducer()
+        choose = chooser.choose_look
+        act = model.languageSpace.TREE_OPERATORS.index('act')
+        strokes = []
+        def read_and_speak(key, can_attend, **options):
+            push = pushing(chooser, options, can_attend)
+            action = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
+            if not strokes and not bool((can_attend | push).any()):
+                assert bool(options['tree_open'][:, act].all())
+                action = torch.full_like(action, push_action(chooser, options) + 1 + act)
+                strokes.append(True)
+            options['replay_action'] = action
+            return choose(key, can_attend, **options)
+        monkeypatch.setattr(chooser, 'choose_look', read_and_speak)
+
+        symbols = []
+        encode = model.motor_network.encode_symbols
+        def capture_symbols(value):
+            symbols.append(value)
+            return encode(value)
+        monkeypatch.setattr(model.motor_network, 'encode_symbols', capture_symbols)
+        output = WholePaths.output
+        weight = model.motor_network.first.weight
+        gradients = []
+        def capture_output(*args, **kwargs):
+            cost, construction, trace = output(*args, **kwargs)
+            assert construction.trace[-1]['operation'] == 'output:single'
+            assert bool(construction.answer_field.motor_activity.any())
+            back = torch.autograd.grad(cost.sum(), (*symbols, weight), retain_graph=True, allow_unused=True)
+            live = [g for g in back[:-1] if g is not None]
+            assert live and back[-1] is not None
+            gradients.append((*live, back[-1]))
+            return cost, construction, trace
+        monkeypatch.setattr(WholePaths, 'output', capture_output)
         optimizer = model.getOptimizer(lr=.003)
+        before = weight.detach().clone()
         model.runBatch(train=True, optimizer=optimizer, batchSize=1,
-            batch_override=(model.inputSpace.prepInput(['alpha beta']), torch.empty(1, 0)))
-        assert observed == [(True, True)]
-        conditioner = model.question_conditioners[str(model.conceptualSpace.stm.concept_dim)].weight
-        assert any(p is conditioner for group in optimizer.param_groups for p in group['params'])
-        assert bool(conditioner.detach().abs().any()), 'the native sentence update trains its live conditioner'
+            questions=(What.supervised(0),),
+            batch_override=(model.inputSpace.prepInput(['alpha']), torch.empty(1, 0)))
+        assert strokes and gradients
+        assert all(bool(g.isfinite().all() & g.ne(0).any()) for pair in gradients for g in pair)
+        assert not torch.equal(before, weight)
     finally:
         model.End()
         model.symbolSpace.soft_reset()
