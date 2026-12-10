@@ -34,6 +34,7 @@ def test_trained_artifact_departs_every_eligible_sentence_round(tmp_path, monkey
     restore = BaseModel.load_weights
     torch.set_num_threads(1)
     model = make_model(tmp_path, monkeypatch)
+    model.single_pass_explore = False
     menus, observed = defaultdict(list), {}
     record = SentenceFork.record
 

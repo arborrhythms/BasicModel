@@ -165,7 +165,8 @@ def test_normal_text_reconstruction_updates_the_grammar_chooser(tmp_path, monkey
     monkeypatch.setattr(SentenceCredit, 'departure', operation_departure)
 
     torch.manual_seed(613)
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16", input_width=16)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16", input_width=16,
+                                  architecture_overrides={"singlePassExplore": False})
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model.symbol_field_loss_weight = 0.0

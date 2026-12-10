@@ -61,7 +61,7 @@ def _batch(m):
 
 @pytest.mark.usefixtures('eager_reading')
 def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
-    m = _build('<separateChooser>true</separateChooser>')
+    m = _build('<separateChooser>true</separateChooser><singlePassExplore>false</singlePassExplore>')
     optimizer = torch.optim.SGD(m.parameters(), lr=0.0)
     batch = _batch(m)
     clock0 = m.present()

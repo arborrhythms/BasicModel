@@ -55,6 +55,7 @@ def test_max_states_default_and_xml_override(tmp_path, monkeypatch):
 
     m_default = _small_model(tmp_path / "dflt", monkeypatch)
     try:
+        assert m_default.single_pass_explore
         assert m_default.max_states == 4
         assert m_default.attention_network.max_states == 4
     finally:
@@ -63,14 +64,44 @@ def test_max_states_default_and_xml_override(tmp_path, monkeypatch):
     m_custom = _small_model(
         tmp_path / "custom",
         monkeypatch,
-        architecture_overrides={"maxStates": 3},
+        architecture_overrides={"maxStates": 3, "singlePassExplore": False},
     )
     try:
+        assert not m_custom.single_pass_explore
         assert m_custom.max_states == 3
         assert m_custom.attention_network.max_states == 3
         assert int(TheXMLConfig.get("architecture.maxStates")) == 3
     finally:
         m_custom.End()
+
+
+def test_single_pass_without_remember_offers_downstream_departures(tmp_path, monkeypatch):
+    from SentenceAttends import Attends
+    import SentenceCredit
+    from test_item18_expect import read
+
+    model = _small_model(tmp_path, monkeypatch, rules_available="attend done enqueue")
+    passes, menus = [], []
+    run, depart = Attends.run, SentenceCredit.departure
+
+    def counted(self, *args, **kwargs):
+        passes.append(self)
+        return run(self, *args, **kwargs)
+
+    def observed(attention, compose, **options):
+        assert attention is None and compose.shape[1] == 0
+        assert options.get("binds") is None and options.get("closings") is None
+        menus.append((options["thought"], options["output"]))
+        return depart(attention, compose, **options)
+
+    monkeypatch.setattr(Attends, "run", counted)
+    monkeypatch.setattr(SentenceCredit, "departure", observed)
+    try:
+        read(model, "a b", training=True)
+        assert model._last_exploratory_mode == "single_pass"
+        assert len(passes) == 1 and len(menus) == model.explore_paths
+    finally:
+        model.End()
 
 
 def test_mtm_remembered_buffer_snapshots_clears_advances_and_caps():

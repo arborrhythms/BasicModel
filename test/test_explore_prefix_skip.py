@@ -31,7 +31,7 @@ def _build_pair_model(tmp_path, monkeypatch, *, explore_paths=1):
         input_width=32,
         concept_rows=32,
         training_overrides={"reconstructionPlacement": "eager"},
-        architecture_overrides={"explorePaths": explore_paths, "omissionTarget": 1},
+        architecture_overrides={"singlePassExplore": False, "explorePaths": explore_paths, "omissionTarget": 1},
     )
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False

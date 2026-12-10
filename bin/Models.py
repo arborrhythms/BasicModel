@@ -1964,6 +1964,7 @@ class BaseModel(Mereology, nn.Module):
         arch = cfg["architecture"]
         self._configure_generate_budget(arch.get('generateBudget', 32))
         self.separate_chooser = bool(arch.get('separateChooser', False))
+        self.single_pass_explore = bool(TheXMLConfig.get('architecture.singlePassExplore', default=True))
         self.explore_paths = int(arch['explorePaths'])
         if self.explore_paths < 0:
             raise ValueError('explorePaths must be nonnegative')
@@ -23433,6 +23434,7 @@ class BasicModel(BaseModel):
                     not torch.compiler.is_compiling()
                     and alternative
                     and fork is not None
+                    and not self.single_pass_explore
                     and not getattr(self, '_mtm_exploratory_active', False)
                 ):
                     if not bool((fork.taken | ~fork.selected | ~present).all()):
@@ -23481,6 +23483,11 @@ class BasicModel(BaseModel):
             def greedy_departures():
                 path = complete_paths[0]
                 self._publish_sentence_scratch(path.state)
+                downstream = dict(thought=path.thinking.eligible(present),
+                                  output=None if path.output_trace is None else path.output_trace[1])
+                if self.single_pass_explore:
+                    # Only post-reading decisions are eligible for another trial.
+                    return None, present.new_empty((B, 0)), downstream
                 trace = self._reconstruction_stack()
                 owners, _, _ = self._compose_round_owners(trace._choice_actions)
                 eligible = trace._choice_attempted & trace._choice_explorable & (owners == sid)
@@ -23490,9 +23497,8 @@ class BasicModel(BaseModel):
                 walked = look_trials[0] if look_trials else None
                 closings = (None if walked is None or not walked._round_count else
                     walked.round_column('eligible'))
-                return eligible, dict(closings=closings,
-                    binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
-                    output=None if path.output_trace is None else path.output_trace[1])
+                return greedy_attention, eligible, dict(closings=closings,
+                    binds=path.observation['bind_decisions'][0], **downstream)
 
             from LookForecast import ForecastTrial
             growth = []
@@ -23517,7 +23523,8 @@ class BasicModel(BaseModel):
                     )
                     mtm_exploratory = first_mtm is not None and bool(first_mtm.slot_valid.any())
                     self._mtm_exploratory_active = mtm_exploratory
-                    self._last_exploratory_mode = 'mtm_single_pass' if mtm_exploratory else 'multi_pass'
+                    self._last_exploratory_mode = ('mtm_single_pass' if mtm_exploratory else
+                                                   'single_pass' if self.single_pass_explore else 'multi_pass')
                     mtm_candidates = None
                     if mtm_exploratory:
                         from Memory import MTMRememberedBuffer, STMChunks
@@ -23577,16 +23584,18 @@ class BasicModel(BaseModel):
                     fork_choices = []
                     if single and _active_explore and not mtm_exploratory:
                         from SentenceCredit import departure
-                        eligible, menus = greedy_departures()
+                        attention_menu, eligible, menus = greedy_departures()
                         compose_slots = torch.arange(eligible.shape[1], device=words.device)
                         for _ in range(_active_explore):
-                            compose_round = fork.choose(draws)
-                            draws.append(departure(greedy_attention, eligible, active=present,
+                            compose_round = None if self.single_pass_explore else fork.choose(draws)
+                            draw = departure(attention_menu, eligible, active=present,
                                 sentence_ids=sentence_ids, sentence=sid, compose_round=compose_round,
-                                used=draws, **menus))
+                                used=draws, **menus)
+                            draws.append(draw)
                             fork_choices.append((fork.slot, fork.state, fork.latches,
                                                  fork.inverse_prefix, fork.word, fork.action))
                     reading_flags = (
+                        [False] * len(draws) if self.single_pass_explore else
                         [True] * len(draws) if torch.compiler.is_compiling() or not draws
                         else (torch.stack([(d['walk'] >= 0) & (d['walk'] < 3) for d in draws]).any(1)).tolist()
                     )
@@ -23611,7 +23620,7 @@ class BasicModel(BaseModel):
                                 look_trials.append(look_trials[0])
                                 compound_trials.append(compound_trials[0])
                                 self._sentence_trial = 'explore'
-                                if fork is not None:
+                                if fork is not None and not self.single_pass_explore:
                                     fork.start(dict(draw, narrowing=draw['narrowing']))
                             score(candidate, True, reuse=not reading)
                 if look_trials and look_trials[0] is not None:

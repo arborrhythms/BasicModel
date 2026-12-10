@@ -157,7 +157,7 @@ def test_two_explore_paths_credit_their_own_compose_and_attention_state(tmp_path
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'explorePaths': 2, 'omissionTarget': 1})
+        architecture_overrides={'singlePassExplore': False, 'explorePaths': 2, 'omissionTarget': 1})
     model._tensor_peer_while_eager = True
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)

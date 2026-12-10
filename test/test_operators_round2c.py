@@ -28,6 +28,7 @@ def test_zero_meaning_departures_and_one_reader_step(config,walk,monkeypatch,eag
     from SentenceFork import SentenceFork
     import SentenceCredit
     model,_,data=_fresh_model('data/'+config+'.xml')
+    model.single_pass_explore = False
     original_forward=OperationSelectionLayer.forward
     original_departure=SentenceCredit.departure
     original_record=SentenceFork.record

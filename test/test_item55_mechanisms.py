@@ -395,6 +395,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
             batch=1 if paired else 3
             model = _tiny_canonical_model(tmp_path, patch, input_width=32,
                 word_buckets='8', batch_size=batch, stm_capacity=8, concept_rows=64,
+                architecture_overrides={'singlePassExplore': False},
                 training_overrides={ 'reconstructionPlacement':'eager'})
             model._tensor_peer_while_eager = True
             from reading_fixtures import SourceOrder

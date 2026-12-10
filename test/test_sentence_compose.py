@@ -11,7 +11,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
         concept_rows=128, part_rows=64, input_width=16, training_overrides={},
         stm_capacity=3, chooser_depth=1,
-        architecture_overrides={'ltmConsolidation': True, 'conceptLayers': 2})
+        architecture_overrides={'singlePassExplore': False, 'ltmConsolidation': True, 'conceptLayers': 2})
     # Completion is a fixture for this causal mechanism test. Both winners
     # must leave a real predecessor, regardless of the untrained chooser.
     _select_completed_binary_path(model)

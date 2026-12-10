@@ -96,6 +96,7 @@ def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path,
     import SentenceCredit
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
+    model.single_pass_explore = False
     # These rounds choose among the legal operators (the menu this test
     # reads): learned legality (item 1.2, on by default) is off here.
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)

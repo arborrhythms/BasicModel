@@ -100,6 +100,7 @@ def test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit(tmp_path, mon
     # A model that has learned no grammar: its reading's operators are named.
     from test_item18_expect import READING
     model = _model(tmp_path, monkeypatch, READING)
+    model.single_pass_explore = False
     from SentenceAttention import SentenceField
     import SentenceCredit
     departure = SentenceCredit.departure
