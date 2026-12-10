@@ -130,15 +130,15 @@ def test_sentence_uses_mtm_name_across_a_change_of_visible_cover(monkeypatch, te
 
 
 def test_mtm_checkpoint_restores_word_names_and_pending_readings(device):
-    from Memory import MediumTermMemory
-    memory = MediumTermMemory()
-    memory.word_pool = WordConceptPool(20, torch.tensor([51, 52], device=device), threshold=2)
+    from WordConceptPool import WordLexicon
+    lex = WordLexicon()
+    lex.word_pool = WordConceptPool(20, torch.tensor([51, 52], device=device), threshold=2)
     forms = torch.tensor([[3, 3, 4]], device=device)
-    memory.word_pool.read(forms)
-    state = memory.state()
-    restored = MediumTermMemory()
+    lex.word_pool.read(forms)
+    state = lex.state()
+    restored = WordLexicon()
     restored.restore(state, device=device)
-    expected = memory.word_pool.read(forms)
+    expected = lex.word_pool.read(forms)
     actual = restored.word_pool.read(forms)
     assert all(torch.equal(a, b) for a, b in zip(expected, actual))
 
@@ -157,7 +157,7 @@ def test_legacy_pending_readings_keep_the_same_nomination_sentence():
     word = model.perceptualSpace._forward_input['pool_word_ids'][0, 0]
     assert int(word) > 0
     assert owner.interpret.word_for_form('love') == int(word)
-    assert ('form', 'love') not in owner.mtm.sightings
+    assert ('form', 'love') not in owner.word_sightings
 
 
 def test_no_free_concept_row_leaves_a_nomination_pending(device):

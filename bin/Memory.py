@@ -4652,8 +4652,6 @@ class MediumTermMemory(Memory):
         self.entries = {}
         self.names = {}
         self.pending = {}
-        self._sightings_map = collections.defaultdict(set)
-        self._placement_contexts = {}
         from TemporaryPools import BindSymbolLinks
         self.bind_links = BindSymbolLinks(
             batch_size=max(1, int(streams)),
@@ -4663,18 +4661,6 @@ class MediumTermMemory(Memory):
             where_wires=WHERE_WIRES,
             when_wires=4,
         )
-
-    @property
-    def sightings(self):
-        return self._sightings_map
-
-    @sightings.setter
-    def sightings(self, value):
-        normalized = collections.defaultdict(set)
-        if value:
-            for k, v in dict(value).items():
-                normalized[k] = set(v)
-        self._sightings_map = normalized
 
     def _apply(self, fn):
         # Keep host transient bookkeeping tensors pinned to CPU across model.to(device).
@@ -4707,15 +4693,6 @@ class MediumTermMemory(Memory):
     @accesses.setter
     def accesses(self, value):
         self._access_clocks.replace(value)
-
-    def placement_contexts(self):
-        return self._placement_contexts
-
-    def record_placement_context(self, batch, context, key):
-        self._placement_contexts[int(batch)] = (context, key)
-
-    def set_placement_contexts(self, value):
-        self._placement_contexts = value
 
     def hold_pending(self,reference,meaning):
         marks=dict(meaning.bindings)
@@ -4946,10 +4923,6 @@ class MediumTermMemory(Memory):
         readings = (*retained, (stream, count, *pair))
         self.entries[key] = replace(entry, readings=readings,
             count=len(readings) if entry.order is not None else entry.count)
-
-    def promote_candidates(self, owner):
-        from FamiliarTier import promote_candidates
-        return promote_candidates(owner)
 
     def reading_of(self, occurrence):
         name = self.names.get(occurrence)
@@ -5379,40 +5352,10 @@ class MediumTermMemory(Memory):
             readings=entry.readings, refinement=copy.deepcopy(entry.refinement),
             timelines=tuple(tuple(map(event_state, timeline.events))
                             for timeline in entry.timelines)) for key, entry in self.entries.items()),
-            names=tuple((mention, name.token, name.reading) for mention, name in self.names.items()),
-            sightings=tuple((key, tuple(readings)) for key, readings in self.sightings.items()),
-            word_pool=None if getattr(self, 'word_pool', None) is None else dict(
-                threshold=self.word_pool.threshold,
-                tensors={name: snapshot(value) for name, value in self.word_pool.state_dict().items()}),
-            word_ties=None if getattr(self, 'word_ties', None) is None else self.word_ties.state())
-
-    def sight(self, key, reading):
-        """Record one reading of a form not yet nominated; the number of
-        distinct readings of it."""
-        readings = self.sightings.setdefault(key, set())
-        readings.add(reading)
-        return len(readings)
+            names=tuple((mention, name.token, name.reading) for mention, name in self.names.items()))
 
     def restore(self, state, *, device=None):
         """Validate a complete pool before replacing its current context."""
-        held_pool = None if state is None else state.get('word_pool')
-        if held_pool is None:
-            self.__dict__.pop('word_pool', None)
-        else:
-            from WordConceptPool import WordConceptPool
-            tensors = held_pool['tensors']
-            self.word_pool = WordConceptPool(len(tensors['words']), tensors['symbols'],
-                                             threshold=held_pool['threshold'])
-            self.word_pool.load_state_dict(tensors)
-            self.word_pool.to(device=device)
-        self.sightings = {} if state is None else {
-            key: set(readings) for key, readings in state.get('sightings', ())}
-        held = None if state is None else state.get('word_ties')
-        if held is None:
-            self.__dict__.pop('word_ties', None)
-        else:
-            from WordTies import WordTies
-            self.word_ties = WordTies.restored(held)
         if state is None:
             if hasattr(self, 'bind_links') and self.bind_links is not None:
                 self.bind_links.reset()

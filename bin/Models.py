@@ -4514,11 +4514,17 @@ class BaseModel(Mereology, nn.Module):
                         and any(memory._what_slots) else None)
         mtm = getattr(self, "mtm", None)
         mtm_state = mtm.state() if mtm is not None else None
-        if not conceptual and not wholes and what_history is None and mtm_state is None:
+        owner_fn = getattr(self, "_concept_owner", None)
+        owner_obj = owner_fn() if callable(owner_fn) else (
+            self.conceptualSpaces[-1] if getattr(self, "conceptualSpaces", None) else None)
+        lex_state = (owner_obj.word_lexicon_state()
+                     if owner_obj is not None and hasattr(owner_obj, "word_lexicon_state") else None)
+        if not conceptual and not wholes and what_history is None and mtm_state is None and lex_state is None:
             return None
         return {
             "version": 3,
             "mtm": mtm_state,
+            "word_lexicon": lex_state,
             "conceptual_spaces": conceptual,
             "whole_properties": wholes,
             "what_history": what_history,
@@ -4675,6 +4681,11 @@ class BaseModel(Mereology, nn.Module):
         if _mtm is not None and "mtm" in extras and extras["mtm"] is not None:
             _mtm.restore(extras["mtm"], device=_mtm_dev)
             _mtm_restored = True
+        _lex_state = extras.get("word_lexicon")
+        if _lex_state is None:
+            _lex_state = extras.get("mtm")
+        if _legacy_owner is not None and hasattr(_legacy_owner, "restore_word_lexicon_state") and _lex_state is not None:
+            _legacy_owner.restore_word_lexicon_state(_lex_state, device=_mtm_dev)
         for cs, entry in entries:
             if not _mtm_restored and _mtm is not None and cs is _legacy_owner:
                 if 'mtm' in entry:
@@ -4683,6 +4694,11 @@ class BaseModel(Mereology, nn.Module):
                 if 'last_epoch_mtm' in entry:
                     _mtm.restore(entry['last_epoch_mtm'], device=_mtm_dev)
                     _mtm_restored = True
+            if _lex_state is None and _legacy_owner is not None and cs is _legacy_owner and hasattr(_legacy_owner, "restore_word_lexicon_state"):
+                for k_leg in ('word_lexicon', 'mtm', 'last_epoch_mtm'):
+                    if k_leg in entry and entry[k_leg] is not None:
+                        _legacy_owner.restore_word_lexicon_state(entry[k_leg], device=_mtm_dev)
+                        break
             if 'epoch_mtm' in entry:
                 warnings.warn('checkpoint: discarded retired initial MTM history')
             if entry.get('pending_definitions'):
@@ -7511,7 +7527,7 @@ class BasicModel(BaseModel):
         # owners. Reconstruct the exact form through its native definition
         # reference, while retaining the object's code for conceptual reads.
         book = owner.similarity_codebook
-        pool = getattr(getattr(owner, 'mtm', None), 'word_pool', None)
+        pool = getattr(owner, 'word_pool', None)
         percepts = getattr(self.perceptualSpace, '_forward_input', None) or {}
         if pool is not None and pool.stored_spellings and 'pool_word_ids' in percepts:
             from WordConceptPool import candidate_bytes
@@ -13429,7 +13445,7 @@ class BasicModel(BaseModel):
             isp._ar_bank_valid = None
             return
         owner = self._concept_owner()
-        pool = getattr(getattr(owner, 'mtm', None), 'word_pool', None)
+        pool = getattr(owner, 'word_pool', None)
         native = getattr(getattr(self, 'perceptualSpace', None), '_forward_input', None) or {}
         if pool is not None and 'pool_word_ids' in native and pool.stored_spellings:
             from WordConceptPool import candidate_bytes
@@ -13469,7 +13485,7 @@ class BasicModel(BaseModel):
         percepts = getattr(self.perceptualSpace, '_forward_input', None) or {}
         if 'pool_word_ids' in percepts:
             from WordConceptPool import candidate_bytes
-            data, valid = candidate_bytes(owner.mtm.word_pool, self.perceptualSpace.form_links,
+            data, valid = candidate_bytes(owner.word_pool, self.perceptualSpace.form_links,
                 rows, active, self.word_surface_capacity, percepts['unit_longest'])
         else:
             # Models without a form table retain the definition's spelling.
@@ -15294,7 +15310,7 @@ class BasicModel(BaseModel):
                 # rows of order zero as they stand now: rows taken since the
                 # last delivery (a place's concept, say) are no longer
                 # offered. A model with no pool is not given one here.
-                if getattr(self._concept_owner().mtm, 'word_pool', None) is not None:
+                if getattr(self._concept_owner(), 'word_pool', None) is not None:
                     from WordConceptPool import prepare as prepare_word_pool
                     prepare_word_pool(self)
             ps._staged_unit_longest = (getattr(self, '_delivery_longest', None)
@@ -22334,7 +22350,7 @@ class BasicModel(BaseModel):
                         derived = getattr(owner.similarity_codebook, 'mereology', None)
                         context, key = ((None, None) if derived is None else
                                         derived.observe_close(entries[b], b, with_key=True))
-                        owner.mtm.record_placement_context(b, context, key)
+                        owner.record_placement_context(b, context, key)
                         consolidate(owner, store, context=context, key=key, batch=b)
                 if row is not None and row != -1 and retain:
                     disc.include_occurrence(b, store.occurrence_of(row),
@@ -22372,7 +22388,8 @@ class BasicModel(BaseModel):
         # One promotion boundary after every active stream's placement.
         if bool(active.any()):
             owner = self._concept_owner()
-            owner.mtm.promote_candidates(owner)
+            from FamiliarTier import promote_candidates
+            promote_candidates(owner)
         fields = []
         registry = _boundary_registry(self)
         from ThoughtClosing import closing_question

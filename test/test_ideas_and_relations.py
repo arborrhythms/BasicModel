@@ -59,8 +59,10 @@ def test_retired_legacy_classes_and_ledger_views_absent():
     assert isinstance(mtm.entries, dict)
     assert isinstance(mtm.names, dict)
     assert isinstance(mtm.pending, dict)
-    assert isinstance(mtm.sightings, collections.defaultdict)
-    assert isinstance(mtm._placement_contexts, dict)
+    for retired_lex in ("sightings", "_sightings_map", "sight", "word_pool", "word_ties",
+                        "_placement_contexts", "placement_contexts", "record_placement_context",
+                        "set_placement_contexts", "promote_candidates"):
+        assert not hasattr(mtm, retired_lex), f"MediumTermMemory.{retired_lex} moved off MTM"
 
 
 def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoint():

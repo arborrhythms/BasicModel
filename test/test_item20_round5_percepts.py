@@ -152,10 +152,12 @@ def test_recurring_basic_collection_promotes_once_without_an_order_zero_concept(
             value=point, where=None, when=clock, stream=0)
         assert collection is None or key == collection
         collection = key
+        from FamiliarTier import promote_candidates
         owner.mtm.close(store, stream=0)
-        owner.mtm.promote_candidates(owner)
+        promote_candidates(owner)
         assert int(basic.count) == int(clock == 2)
-    owner.mtm.promote_candidates(owner)
+    from FamiliarTier import promote_candidates
+    promote_candidates(owner)
     assert int(basic.count) == 1 and basic.promoted[row]
     assert set(owner._concept_allocator.symbol_types) == concept_ids
     receipt('basic-recurrence', dict(closes=3, promoted_rows=1, new_order_zero_concepts=0,

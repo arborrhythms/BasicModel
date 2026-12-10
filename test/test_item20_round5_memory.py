@@ -754,8 +754,9 @@ def test_consecutive_state_links_witness_a_noun_without_a_separate_counter():
         member = store.occurrence_of(row)
         pool.event(noun, member, verb=1, role=0, when=close, before=atoms[0])
         owner.link(Occurrence(member, kind='state', order=0), {}, value=atoms[0], where=None, when=close, stream=0)
+        from FamiliarTier import promote_candidates
         pool.close(store, stream=0)
-        pool.promote_candidates(owner)
+        promote_candidates(owner)
     entry = pool.entries[noun]
     assert len(entry.refinement['chain_mentions']) == 3
     assert entry.symbol is not None and owner._concept_source_order(entry.symbol) == 1

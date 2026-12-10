@@ -384,7 +384,7 @@ def mixing_reference_rows(owner, words, active, witnessed):
     # A grammar leaf's historical lexical form is the witnessed alias. Keep
     # the last occurrence for each physical WORD seat, as in the host writer.
     forms = WitnessedForms(word_seats, words.forms, valid & word_live, owner.nVectors,
-                           owner.mtm.word_pool.form_labels)
+                           owner.word_pool.form_labels)
     return ((placed(basic, valid), word_ids, word_rows, placed(word_order, word_live),
              placed(object_seats, object_live), referents.clone(), referents, placed(orders, object_live)), forms)
 

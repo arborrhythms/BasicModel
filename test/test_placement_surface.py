@@ -138,7 +138,8 @@ def test_promotion_keeps_its_id_seed_and_has_no_higher_order_form(monkeypatch):
     placed = derived.placement_witnesses > 0
     key = derived.reading_key(reading)
     cs._mtm_placement_contexts = {0: (context,key)}
-    actions = cs.mtm.promote_candidates(cs)
+    from FamiliarTier import promote_candidates
+    actions = promote_candidates(cs)
     assert actions
     symbol = cs.mtm.entries[addresses[0]].symbol
     row = cs._concept_row_of(symbol)

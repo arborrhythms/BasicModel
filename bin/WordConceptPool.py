@@ -1,4 +1,4 @@
-"""MTM's word nominations, addressed by rows of the table of forms.
+"""Word nominations and lexicon state, addressed by rows of the table of forms.
 
 The caller reserves symbol names before entering a sentence. Reading chooses
 among those names on the device; no spelling, allocator, or property code is
@@ -6,8 +6,77 @@ an identity key. A percept can therefore change its visible cover without
 changing the word it names. Installing a nominated symbol's perceptual and
 semantic rows belongs to the caller, using the returned arrivals.
 """
+import collections
 import torch
 from torch import nn
+
+
+class WordLexicon:
+    """Host-side lexicon state owned by ``ConceptualSpace`` (moved off MTM):
+    ``word_pool``, ``word_ties``, word-form ``sightings``, and ``placement_contexts``.
+    """
+
+    def __init__(self):
+        self.sightings = collections.defaultdict(set)
+        self.word_pool = None
+        self.word_ties = None
+        self.placement_contexts = {}
+
+    def sight(self, key, reading):
+        """Record one reading of a form not yet nominated; return distinct count."""
+        readings = self.sightings.setdefault(key, set())
+        readings.add(reading)
+        return len(readings)
+
+    def set_sightings(self, value):
+        normalized = collections.defaultdict(set)
+        if value:
+            for k, v in dict(value).items():
+                normalized[k] = set(v)
+        self.sightings = normalized
+
+    def record_placement_context(self, batch, context, key):
+        self.placement_contexts[int(batch)] = (context, key)
+
+    @staticmethod
+    def _snapshot(value):
+        if not torch.is_tensor(value):
+            return value
+        return value.detach().cpu().clone()
+
+    def state(self):
+        return dict(
+            version=1,
+            sightings=tuple((key, tuple(readings)) for key, readings in self.sightings.items()),
+            word_pool=None if self.word_pool is None else dict(
+                threshold=self.word_pool.threshold,
+                tensors={name: self._snapshot(value) for name, value in self.word_pool.state_dict().items()},
+            ),
+            word_ties=None if self.word_ties is None else self.word_ties.state(),
+        )
+
+    def restore(self, state, *, device=None):
+        held_pool = None if state is None else state.get('word_pool')
+        if held_pool is None:
+            self.word_pool = None
+        else:
+            tensors = held_pool['tensors']
+            pool = WordConceptPool(len(tensors['words']), tensors['symbols'],
+                                   threshold=held_pool['threshold'])
+            pool.load_state_dict(tensors)
+            if device is not None:
+                pool.to(device=device)
+            self.word_pool = pool
+        self.sightings = collections.defaultdict(set)
+        if state is not None:
+            for key, readings in state.get('sightings', ()):
+                self.sightings[key] = set(readings)
+        held_ties = None if state is None else state.get('word_ties')
+        if held_ties is None:
+            self.word_ties = None
+        else:
+            from WordTies import WordTies
+            self.word_ties = WordTies.restored(held_ties)
 
 
 class WordConceptPool(nn.Module):
@@ -176,22 +245,28 @@ def prepare(model):
     if table is None or not model.word_brackets:
         return
     alloc = owner._concept_allocator
-    pool = getattr(owner.mtm, 'word_pool', None)
+    pool = getattr(owner, 'word_pool', None)
     frozen = getattr(owner, '_online_learning_frozen', False)
     matrix = alloc.layer()
     start, end = owner.order_slice(0)
     first = start + matrix._row_next.get(start, 0)
     free_rows = [row for row in range(first, end) if row not in matrix._tensor_row_keys]
     if pool is None:
-        pool = owner.mtm.word_pool = WordConceptPool(table.capacity,
-            table.left.new_empty(0, dtype=torch.long), threshold=owner.mtm.mint_count)
+        thresh = getattr(owner, 'concept_mint_count', None)
+        if thresh is None:
+            thresh = owner.mtm.mint_count
+        pool = owner.word_pool = WordConceptPool(table.capacity,
+            table.left.new_empty(0, dtype=torch.long), threshold=int(thresh))
     pool.to(device=table.left.device)
     if not frozen and not len(pool.symbols):
         pool.symbols = table.left.new_tensor(alloc.reserve_word_symbols(len(free_rows)), dtype=torch.long)
         # Migrate a legacy checkpoint's pending readings once, preserving the
         # naming reading. New word-major readings use only the pool's counts.
         pending = []
-        for key, readings in owner.mtm.sightings.items():
+        sightings_map = getattr(owner, 'word_sightings', None)
+        if sightings_map is None:
+            sightings_map = {}
+        for key, readings in sightings_map.items():
             if len(key) != 2 or key[0] != 'form' or not isinstance(key[1], (str, bytes)):
                 continue
             raw = bytes_of(key[1]) if isinstance(key[1], str) else key[1]
@@ -203,7 +278,7 @@ def prepare(model):
             rows = table.insert(data, table.left.new_tensor([len(raw) for _, raw, _ in pending]))
             pool.counts.index_add_(0, rows.long(), pool.counts.new_tensor([count for _, _, count in pending]))
             for key, _, _ in pending:
-                del owner.mtm.sightings[key]
+                del sightings_map[key]
     # Concept placement uses a private CPU generator seeded by the symbol's
     # name. Seed initial positions lazily in power-of-two chunks on demand.
     # They acquire physical rows only when the device nominates a word.
@@ -485,10 +560,11 @@ def stage(model, fi):
     read the pool's rows directly.
     """
     owner, ps = model._concept_owner(), model.perceptualSpace
-    pool = getattr(owner.mtm, 'word_pool', None)
+    pool = getattr(owner, 'word_pool', None)
     if pool is None or 'form_rows' not in fi:
         return False
     table = ps.form_links
+    pool.to(device=table.left.device)
     surface, units = fi['sentence_bytes'], fi['unit_spans']
     longest = min(fi['unit_longest'], surface.shape[1])
     from Spaces import _analysis_property_signature

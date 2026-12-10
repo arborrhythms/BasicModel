@@ -60,8 +60,8 @@ OWNER_RATCHET_LIMITS = {
     "ConceptualSpace": (10, 2),
     "SymbolSpace": (1, 0),
     "ShortTermMemory": (1, 1),
-    # 5 direct host dicts (entries, names, pending, _sightings_map, _placement_contexts) after retiring ledger views & MTM LTM cache.
-    "MediumTermMemory": (5, 0),
+    # 3 direct host dicts (entries, names, pending) after moving WordLexicon (sightings, word_pool, word_ties, placement_contexts) to ConceptualSpace.
+    "MediumTermMemory": (3, 0),
     "LTM0": (1, 0),
 }
 MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 225
@@ -379,16 +379,18 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert set(STMChunks.IDEA_FIELDS).isdisjoint(set(STMChunks.RELATION_FIELDS))
     assert (STMChunks.OCCURRENCE, STMChunks.SYMBOL, STMChunks.RELATION) == (OCCURRENCE, SYMBOL, RELATION) == (1, 2, 3)
 
-    # Phase 3: MediumTermMemory uses direct dict/defaultdict containers + BindSymbolLinks (no ledger views, no Pi compile pool, no LTM cache).
+    # Phase 3/B1: MediumTermMemory uses 3 direct host ledger dicts (entries, names, pending) + BindSymbolLinks (word lexicon & placement_contexts live on ConceptualSpace/WordLexicon).
     mtm = MediumTermMemory(8, horizon=2, n_vectors=16, field_width=4, streams=1, concept_dim=4)
     assert not hasattr(mtm, "_cache") and not hasattr(mtm, "_ledger_views")
     for retired_mtm_attr in ("pools", "cache_retrieved", "retrieved", "evict_retrieved",
                              "clear_retrieved", "_retrieved_meta", "consolidate_idea",
-                             "consolidate_heads", "read_occurrences", "demote_check"):
+                             "consolidate_heads", "read_occurrences", "demote_check",
+                             "sightings", "_sightings_map", "sight", "word_pool", "word_ties",
+                             "_placement_contexts", "placement_contexts", "record_placement_context",
+                             "set_placement_contexts", "promote_candidates"):
         assert not hasattr(mtm, retired_mtm_attr), f'{retired_mtm_attr} should be removed from MediumTermMemory'
     assert isinstance(mtm.entries, dict) and isinstance(mtm.names, dict)
-    assert isinstance(mtm.pending, dict) and isinstance(mtm.sightings, collections.defaultdict)
-    assert isinstance(mtm._placement_contexts, dict)
+    assert isinstance(mtm.pending, dict)
 
     # 1. Identities for bind(): open and promote.
     occ = ("ltm", "stm-v1", 0)
@@ -418,23 +420,25 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert mtm.bind_links.release_ref(0, slot) == 0
     assert bool(mtm.bind_links.sigma_scheduled_delete[0, slot])
 
-    # 3. Sightings and placement contexts.
+    # 3. WordLexicon (owned by ConceptualSpace) holds sightings and placement contexts.
     bp_tok = mtm.open(("bp", 4), kind=5, when=2, value=torch.ones(4, device="cpu"))
     assert bp_tok in mtm.entries
     mtm.forget(("bp", 4))
     assert ("bp", 4) not in mtm.names
 
-    assert mtm.sight(42, 9) == 1
-    mtm.sightings[42].add(10)
-    assert mtm.sightings[42] == {9, 10}
-    mtm.sightings[42].discard(9)
-    assert mtm.sightings[42] == {10}
+    from WordConceptPool import WordLexicon
+    lex = WordLexicon()
+    assert lex.sight(42, 9) == 1
+    lex.sightings[42].add(10)
+    assert lex.sightings[42] == {9, 10}
+    lex.sightings[42].discard(9)
+    assert lex.sightings[42] == {10}
     ctx_obj = object()
-    mtm.record_placement_context(0, ctx_obj, 13)
-    assert mtm.placement_contexts()[0] == (ctx_obj, 13)
-    del mtm._placement_contexts[0]
-    assert 0 not in mtm._placement_contexts
-    mtm.record_placement_context(0, ctx_obj, 13)
+    lex.record_placement_context(0, ctx_obj, 13)
+    assert lex.placement_contexts[0] == (ctx_obj, 13)
+    del lex.placement_contexts[0]
+    assert 0 not in lex.placement_contexts
+    lex.record_placement_context(0, ctx_obj, 13)
 
     copied_entries = copy.deepcopy(mtm.entries)
     assert type(copied_entries) is dict and tok in copied_entries
@@ -452,8 +456,8 @@ def test_memory_hierarchy_and_m0_m1_representations():
     # Verify forget/restore keep entries/names consistent.
     mtm.forget(occ)
     mtm.pending.clear()
-    mtm.sightings.clear()
-    mtm._placement_contexts.clear()
+    lex.sightings.clear()
+    lex.placement_contexts.clear()
     tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
     mtm.promote(tok, 7)
     saved_state = mtm.state()

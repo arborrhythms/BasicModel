@@ -398,7 +398,7 @@ In the source: `MediumTermMemory`.
 its owning `Layer`, starting near nothing and promoted or forgotten according to
 its value as a member.
 
-**Tie.** A word's link to an object, kept in MTM with a certainty of its own.
+**Tie.** A word's link to an object, kept on `ConceptualSpace` (`WordTies` inside `WordLexicon`) with a certainty of its own.
 An object is looked for before one is made, so two words may be tied to one
 object; what tells them apart is each tie's certainty, which rises when the
 word and the object are active together and the tie holds, and falls when it

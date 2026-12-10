@@ -426,12 +426,12 @@ def calibrate_model_batch_size(
             cs.concept_mint_count,
             getattr(cs, "admission_count", 2),
             cs.mtm.mint_count,
-            copy.deepcopy(cs.mtm.sightings),
+            copy.deepcopy(cs.word_sightings),
             copy.deepcopy(cs.mtm.entries),
             copy.deepcopy(cs.mtm.names),
             copy.deepcopy(cs.mtm.pending),
             cs.mtm.pending_step,
-            copy.deepcopy(cs.mtm.placement_contexts()),
+            copy.deepcopy(cs.placement_contexts()),
             cs.mtm.candidate_counter,
             cs.mtm.transient_used.clone(),
             dict(cs.mtm.closes),
@@ -546,12 +546,12 @@ def calibrate_model_batch_size(
             cs.concept_mint_count = cmc
             cs.admission_count = ac
             cs.mtm.mint_count = mmc
-            cs.mtm.sightings = sightings
+            cs.word_sightings = sightings
             cs.mtm.entries = entries
             cs.mtm.names = names
             cs.mtm.pending = pending
             cs.mtm.pending_step = pending_step
-            cs.mtm.set_placement_contexts(place_ctx)
+            cs.set_placement_contexts(place_ctx)
             cs.mtm.candidate_counter = cand_cnt
             cs.mtm.transient_used.copy_(trans_used)
             cs.mtm.closes = closes

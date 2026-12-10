@@ -1946,7 +1946,7 @@ class ReferenceClose(nn.Module):
         batch = int(plan.get('stream') or 0)
         context, key = ((None, None) if derived is None else
                         derived.observe_close(kept_reading, batch, with_key=True))
-        mtm.record_placement_context(batch, context, key)
+        owner.record_placement_context(batch, context, key)
         consolidate(owner, self.store, context=context, key=key, batch=batch)
         while len(mentions) > self.components.source_capacity:
             mentions.popitem(last=False)

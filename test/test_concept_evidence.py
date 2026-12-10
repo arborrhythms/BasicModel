@@ -94,13 +94,13 @@ def test_checkpoint_preserves_both_and_neither_in_occurrence_field():
 
 def test_discovered_symbol_remains_available_after_nonuse():
     from test_attention_promotion import _fixture, _close
-    from FamiliarTier import observe_candidate
+    from FamiliarTier import observe_candidate, promote_candidates
     cs, rows = _fixture()
     a, b = [r for _, r in rows[:2]]
     for _ in range(3):
         key = observe_candidate(cs, 1, {a: 1., b: 1.})
         _close(cs)
-    cid = cs.mtm.promote_candidates(cs)[0]
+    cid = promote_candidates(cs)[0]
     row = cs._concept_row_of(cid)
     for _ in range(cs.mtm.horizon+2):
         _close(cs)

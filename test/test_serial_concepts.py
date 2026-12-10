@@ -71,10 +71,11 @@ def test_update_has_one_promotion_after_placement_and_no_close_observer():
     text = inspect.getsource(BasicModel._commit_sentence)
     tree = ast.parse(textwrap.dedent(text))
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
-             and isinstance(node.func, ast.Attribute) and node.func.attr == 'promote_candidates']
+             and ((isinstance(node.func, ast.Name) and node.func.id == 'promote_candidates')
+                  or (isinstance(node.func, ast.Attribute) and node.func.attr == 'promote_candidates'))]
     assert len(calls) == 1
     assert 'if bool(active.any()):' in text
-    assert text.index('consolidate(owner') < text.index('mtm.promote_candidates')
+    assert text.index('consolidate(owner') < text.index('promote_candidates(owner)')
     assert 'derive_class_placements' not in text and 'condition(' not in text
     assert 'SerialConcepts' not in text
 

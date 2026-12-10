@@ -73,11 +73,10 @@ class WordTies:
 
 
 def ties(owner):
-    """The ties of ``owner``'s MTM, made on first use; sized by
+    """The ties of ``owner``, made on first use; sized by
     ``architecture.wordTieCapacity``."""
-    pool = owner.mtm
-    held = getattr(pool, 'word_ties', None)
+    held = getattr(owner, 'word_ties', None)
     if held is None:
         held = WordTies(TheXMLConfig.get('architecture.wordTieCapacity', default=256))
-        pool.word_ties = held
+        owner.word_ties = held
     return held
