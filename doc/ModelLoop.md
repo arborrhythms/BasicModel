@@ -42,7 +42,7 @@ These move content between the tree and everything else. A node of the tree hold
   - **`dequeue`** — From the tree to the cognitive graph: the head tree is compiled in cognition and its result presented.
   - **`remember`** — Store an M in LTM. It incurs a loss in proportion to how far the intension fails to reconstruct the conceptual field.
   - **`bind`** — Join two elements whose identities are one. It can create a temporary symbol, at an order high enough in the tree to comprise both, that stands for the two as one thing.
-  - **`act`** — Speak the tree in focus: take it back down to percepts and emit them in the tree's order at their places.
+  - **`act`** — Client of live symbols (`CognitiveState`): run the learned `MotorNetwork` over live symbolic activations (base symbols and reserved tail seats) and paint a brush stroke onto `MotorCortex`, accumulating strokes across rounds until sentence close writes to output. Leaves STM untouched.
   - **`done`** — Close the row.
 
 ## Cognition operators

@@ -2634,6 +2634,8 @@ class BaseModel(Mereology, nn.Module):
         install_request_read(self)
         from AttentionNetwork import install as install_attention_network
         install_attention_network(self)
+        from MotorCortex import install as install_motor_network
+        install_motor_network(self)
 
         _autoload_env = os.environ.get("BASIC_AUTOLOAD")
         _autoload = bool(_t("autoload"))
@@ -2696,6 +2698,7 @@ class BaseModel(Mereology, nn.Module):
             *(getattr(cs, 'idea_stack', None) for cs in getattr(self, 'conceptualSpaces', ()))])
         output = parameters([getattr(self, 'outputSpace', None),
             getattr(self, 'answer_attention', None),
+            getattr(self, 'motor_network', None),
             *(getattr(cs, 'intuition', None) for cs in getattr(self, 'conceptualSpaces', ())),
             *(getattr(cs, 'intuit_map', None) for cs in getattr(self, 'conceptualSpaces', ()))])
         synthesis = getattr(self, 'synthesis_parameters', None)
@@ -3106,7 +3109,7 @@ class BaseModel(Mereology, nn.Module):
         # the ``self.spaces`` walk above misses their params -- collect them
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
-        for _att_name in ("answer_attention", "request_read", "attention_network", "percept_expectation"):
+        for _att_name in ("answer_attention", "request_read", "attention_network", "motor_network", "percept_expectation"):
             _att = getattr(self, _att_name, None)
             if _att is not None:
                 for p in _att.parameters():
@@ -4898,6 +4901,9 @@ class BaseModel(Mereology, nn.Module):
         if getattr(self, 'request_read', None) is not None:
             for name, value in self.request_read.state_dict().items():
                 state.setdefault('request_read.' + name, value.clone())
+        if getattr(self, 'motor_network', None) is not None:
+            for name, value in self.motor_network.state_dict().items():
+                state.setdefault('motor_network.' + name, value.clone())
 
         retired_attention = [key for key in state if key.startswith(
             ('candidate_attention.', 'attention_context.', 'request_start.',
@@ -9444,8 +9450,8 @@ class BasicModel(BaseModel):
             field = scalar_fields[0]
             carriers['image_field'] = replace(field, evidence=field.evidence.clone())
         records = tuple(getattr(self, '_sentence_understandings', {}).values())
-        motor_field = (self._kept_field_at_done(records[-1].sentence)
-                       if records and self.languageSpace.motor_output_enabled() else None)
+        motor_cortex = (self._kept_field_at_done(records[-1].sentence)
+                        if records and self.languageSpace.motor_output_enabled() else None)
         return Understanding(
             perceptual_context=perceptual,
             conceptual_state=conceptual,
@@ -9456,7 +9462,7 @@ class BasicModel(BaseModel):
             answer_seed=answer_seed,
             sentence_states=sentence_states,
             sentence_records=records,
-            motor_field=motor_field,
+            motor_cortex=motor_cortex,
             sentence_fields=sentence_fields,
             input_reconstruction=input_reconstruction,
         )
@@ -11235,15 +11241,15 @@ class BasicModel(BaseModel):
             return construction
         self._last_output_comparison=None
         self._last_output_walk_trace=None
-        motor = understanding.motor_field
+        motor = understanding.motor_cortex
         if motor is not None and field is None:
             field = motor
-        from Understanding import MotorField
-        explicit_motor = isinstance(field, MotorField)
+        from Understanding import MotorCortex
+        explicit_motor = isinstance(field, MotorCortex)
         if understanding.sentence_records and not explicit_motor:
             if field is None:
                 field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
-            field = MotorField.silent(field)
+            field = MotorCortex.silent(field)
             explicit_motor = field is not None
         if not self.answers_text:
             # No bytes are made: the answer is its values alone, read from
@@ -11360,8 +11366,8 @@ class BasicModel(BaseModel):
     def _unread_output_field(self, sid):
         opened = self._sentence_open_fields.get(sid)
         if self.languageSpace.motor_output_enabled():
-            from Understanding import MotorField
-            return MotorField.silent(opened)
+            from Understanding import MotorCortex
+            return MotorCortex.silent(opened)
         return opened
 
     def _kept_field_at_done(self, sentence):
@@ -11413,12 +11419,12 @@ class BasicModel(BaseModel):
             elif isinstance(value,str) and single:
                 # The single output is the reconstruction's own reversal, so
                 # it is charged as the reconstruction is, at the requested byte place.
-                # An untouched MotorField represents an uninitialized motor
+                # An untouched MotorCortex represents an uninitialized motor
                 # cortex and pays the noise penalty (> emitted silence).
                 from SentenceField import answer_charge
-                from Understanding import MotorField
+                from Understanding import MotorCortex
                 field = construction.answer_field
-                if isinstance(field, MotorField):
+                if isinstance(field, MotorCortex):
                     ma = field.motor_activity
                     painted = ma is not None and ma.shape[1] > row and bool(ma[:, row].any())
                 else:
@@ -17171,6 +17177,8 @@ class BasicModel(BaseModel):
                     self.__dict__[_tensor_key] = None
             if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
                 self.request_read.clear_caches()
+            if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
+                self.motor_network.clear_caches()
         else:
             for b, done in enumerate(hard_eos):
                 if not done:
@@ -17189,6 +17197,8 @@ class BasicModel(BaseModel):
                 self.__dict__.pop(_scratch_key, None)
             if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
                 self.request_read.clear_caches()
+            if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
+                self.motor_network.clear_caches()
         # Clear the per-row eos diagnostic. ``_end_of_stream`` is a
         # host-side ``list[bool]`` post-§8c; resize lazily if the cursor
         # batch grew beyond the AR forward()'s previous sizing.

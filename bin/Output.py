@@ -100,7 +100,7 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
 def single_output(model, derivation, field):
     """Render one output field through the perceptual decoder.
 
-    A MotorField supplies the strengths and locations emitted by act. An
+    A MotorCortex supplies the strengths and locations painted by act. An
     ordinary conceptual field first takes the learned inverse down to basic
     percepts. Both use the same native percept spelling and placement, with
     gradients on the strengths that produced the answer.
@@ -158,8 +158,8 @@ def intensity(model, construction):
         return None
     owner = model._concept_owner()
     values = model.outputSpace.read_field(construction.answer_field, owner)
-    from Understanding import MotorField
-    if isinstance(construction.answer_field, MotorField):
+    from Understanding import MotorCortex
+    if isinstance(construction.answer_field, MotorCortex):
         spoken = construction.answer_field.motor_activity.any(dim=(0, 2))
         return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)
     if not getattr(model, 'answers_intensity', False) or not len(values) or values[0].numel() != 1:

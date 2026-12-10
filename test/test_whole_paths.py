@@ -497,7 +497,7 @@ def test_no_concluded_answer_has_no_occupied_role_or_surface(tmp_path, monkeypat
             quiet = model.reverseOutput(understanding, held)
             assert quiet.texts == ('', '')
             assert not quiet.actual.any() and not quiet.concepts.any()
-            # Alec (2026-12-08): an unpainted MotorField scores uninitialized motor-cortex noise (> 0)
+            # Alec (2026-12-08): an unpainted MotorCortex scores uninitialized motor-cortex noise (> 0)
             # even when silence is wanted, rather than zero-cost silence (see test_item14_silence_cost.py).
             assert bool((model._output_target_cost(quiet, ['', '']) > 0).all())
     finally:

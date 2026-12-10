@@ -45,7 +45,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
 | `remember` | C. Snapshot STM root at current `.state`, clear STM, charge conceptual-field reconstruction loss, and commit directly to `LTM0` on close. | [test_remember_writes_directly_to_ltm_with_state_and_recon_loss](../test/test_mtm_remember_and_states.py) |
 | `dequeue` | C. Compile head treelet into the temporary `Pi` pool (staged for next `attend`/`cognize`) and remove it from STM. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
-| `act` | A and S2. Paint the root on the motor field and remove it; in thought, record an emission. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
+| `act` | A and S2. Map live symbols (`CognitiveState`) via `MotorNetwork` into a `MotorCortex` brush stroke accumulating until close; in thought, record an emission. | [test_act_reads_live_symbols_without_popping_stm](../test/test_item14_tree_operators.py) |
 | `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
 | `query` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
 | `exist` | S2. The evidence the description itself carries. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |

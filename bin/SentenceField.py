@@ -483,9 +483,9 @@ def select_fields(fields, winners, *, indices=None):
     # The selected field is of the kind of those it is selected from.
     kind = type(fields[0]) if all(type(field) is type(fields[0]) for field in fields) else ConceptualField
     width = max(fields[index].evidence.shape[2] for index in checked)
-    from Understanding import MotorField
+    from Understanding import MotorCortex
     retained = {}
-    if kind is MotorField:
+    if kind is MotorCortex:
         rows = max(field.motor_activity.shape[0] for field in fields)
         activities = [F.pad(field.motor_activity.transpose(0, 1)[:, :, :width],
                             (0, width - min(width, field.motor_activity.shape[2]),

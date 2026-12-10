@@ -388,7 +388,7 @@ LINKED_BEHAVIOR = {
     'parts wholes cognize': 'test_field_directions_and_one_pump_delay',
     'nothing everything': 'test_nothing_and_everything_darken_and_illuminate_field',
     'is-a has-a': 'test_directed_definition_queues_one_bridge',
-    'act': 'test_act_speaks_the_oldest_entry_and_removes_it',
+    'act': 'test_act_reads_live_symbols_without_popping_stm',
     'remember': 'test_remember_writes_directly_to_ltm_with_state_and_recon_loss',
     'done': 'test_done_without_act_leaves_motor_output_empty',
     'Delimiter1–Delimiter16': 'test_each_delimiter_can_supply_its_own_context',

@@ -111,10 +111,10 @@ def test_untouched_motor_cortex_costs_more_than_emitted_silence(model):
     motor cortex (noise), both when text is wanted and when silence is wanted."""
     from dataclasses import replace
     from SentenceField import answer_charge
-    from Understanding import MotorField
+    from Understanding import MotorCortex
 
-    # Construct an untouched MotorField (motor_activity has 0 rows -> unpainted).
-    empty_motor = MotorField(
+    # Construct an untouched MotorCortex (motor_activity has 0 rows -> unpainted).
+    empty_motor = MotorCortex(
         concept_ids=torch.zeros(1, dtype=torch.long),
         evidence=torch.zeros(1, 1, 1, 2),
         where=torch.full((1, 1, 2), -1, dtype=torch.long),
