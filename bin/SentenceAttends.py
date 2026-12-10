@@ -413,27 +413,6 @@ class LookFields(Sequence):
                     surprise=None if surprise is None else surprise[turn])
 
 
-def _propagate_staged_pool(pool_carry, gate, bind_slots, compile_slots):
-    """Promote staged ``dequeue()`` Pi symbol activations into ``CognitiveState`` tail slice."""
-    if pool_carry is None or compile_slots <= 0:
-        return pool_carry
-    pool_tail, staged_ev, staged_pending, staged_cursor = pool_carry
-    fire = gate.reshape(-1).bool() & staged_pending
-    c_idx = (staged_cursor % max(1, compile_slots))[:, None]
-    slots = torch.arange(compile_slots, device=pool_tail.device)[None]
-    w_mask = (fire[:, None] & (slots == c_idx)).unsqueeze(-1)
-    cur_comp = pool_tail[:, bind_slots:bind_slots + compile_slots, :]
-    next_comp = torch.where(
-        w_mask,
-        staged_ev[:, None, :].to(device=pool_tail.device, dtype=pool_tail.dtype).expand_as(cur_comp),
-        cur_comp,
-    )
-    next_tail = torch.cat((pool_tail[:, :bind_slots, :], next_comp), dim=1)
-    next_pending = staged_pending & ~fire
-    next_cursor = torch.where(fire, (staged_cursor + 1) % max(1, compile_slots), staged_cursor)
-    return (next_tail, staged_ev, next_pending, next_cursor)
-
-
 class LookInputs(NamedTuple):
     """The field, observations and STM look history carried to the next round."""
     own: torch.Tensor
@@ -446,19 +425,17 @@ class LookInputs(NamedTuple):
     previous: torch.Tensor | None
     history: STMAttendHistory
 
-    def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0, compile_slots=0):
+    def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0):
         """Return the unified symbolic :class:`CognitiveState` view of this round."""
         from CognitiveState import CognitiveState
 
         base = self.current
         op_t = base if opened is None else opened
         b_slots = max(0, int(bind_slots))
-        c_slots = max(0, int(compile_slots))
-        tail = b_slots + c_slots
-        if tail_seats is not None and tail > 0:
+        if tail_seats is not None and b_slots > 0:
             ts = tail_seats.to(device=base.device, dtype=base.dtype)
             symbols = torch.cat((base, ts), dim=1)
-            pad_zeros = base.new_zeros((base.shape[0], tail, base.shape[2]))
+            pad_zeros = base.new_zeros((base.shape[0], b_slots, base.shape[2]))
             return CognitiveState(
                 symbols=symbols,
                 primed=torch.cat((self.memory, pad_zeros), dim=1),
@@ -467,7 +444,6 @@ class LookInputs(NamedTuple):
                 opened=torch.cat((op_t, pad_zeros), dim=1),
                 base_symbols=int(base.shape[1]),
                 bind_slots=b_slots,
-                compile_slots=c_slots,
             )
         return CognitiveState(
             symbols=base,
@@ -479,7 +455,7 @@ class LookInputs(NamedTuple):
 
     def with_cognitive(self, cog):
         """Return an updated ``LookInputs`` reflecting ``cog``'s symbolic tensors."""
-        if cog.base_symbols == 0 and cog.bind_slots == 0 and cog.compile_slots == 0:
+        if cog.base_symbols == 0 and cog.bind_slots == 0:
             return self._replace(
                 current=cog.symbols,
                 memory=cog.primed,
@@ -880,12 +856,11 @@ class Attends:
             cog = inputs
             where = None
         else:
-            tail_active = pool_tail is not None and (s.bind_slots + s.compile_slots) > 0
+            tail_active = pool_tail is not None and s.bind_slots > 0
             cog = inputs.cognitive_state(
                 s.held,
                 tail_seats=pool_tail if tail_active else None,
                 bind_slots=s.bind_slots if tail_active else 0,
-                compile_slots=s.compile_slots if tail_active else 0,
             )
             where = inputs.where
             if buffer is not None and buffer.percepts is not None and buffer.activity is not None:
@@ -1184,16 +1159,10 @@ class Attends:
                     )
                 )
             self._eager_turn_int = None if capturing else 0
-            mtm_pools = getattr(getattr(s.owner, 'mtm', None), 'pools', None)
-            if mtm_pools is not None and (s.bind_slots + s.compile_slots) > 0:
-                pool_tail = mtm_pools.tail_activations(
+            bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
+            if bind_links is not None and s.bind_slots > 0:
+                pool_carry = bind_links.tail_activations(
                     B_init, device=inputs.current.device, dtype=inputs.current.dtype
-                )
-                pool_carry = (
-                    pool_tail,
-                    inputs.current.new_zeros((B_init, 2)),
-                    torch.zeros((B_init,), dtype=torch.bool, device=inputs.current.device),
-                    torch.zeros((B_init,), dtype=torch.long, device=inputs.current.device),
                 )
             else:
                 pool_carry = None
@@ -1314,7 +1283,6 @@ class Attends:
                 if grammar[2][0] is not None:
                     stm_l = STMChunks.tick_decay(grammar[2][0], rows, decay=0.125)
                     grammar = (*grammar[:2], (stm_l, *grammar[2][1:]), *grammar[3:])
-                pool_carry = _propagate_staged_pool(pool_carry, rows, s.bind_slots, s.compile_slots)
             else:
                 B_rows = len(rows)
                 history = inputs.history
@@ -1343,14 +1311,13 @@ class Attends:
                 if buffer.painted is not None and (not capturing or 'act' in enabled_tree):
                     acting = tree == names.index('act')
                     if capturing or bool(acting.any()):
-                        pool_tail_in = None if pool_carry is None else pool_carry[0]
                         buffer = buffer._replace(
-                            painted=self._act(inputs, acting, buffer.painted, buffer=buffer, pool_tail=pool_tail_in)
+                            painted=self._act(inputs, acting, buffer.painted, buffer=buffer, pool_tail=pool_carry)
                         )
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
                     rooted = STMChunks.root(stm) >= 0
-                    # ``apply`` uses and pops the STM root; ``dequeue`` compiles/retires it.
+                    # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
                     leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue')))
                     for name in self.model.languageSpace.FIELD_OPERATORS:
                         if capturing and name not in enabled_tree:
@@ -1360,48 +1327,29 @@ class Attends:
                             inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
                             if name == 'cognize':
                                 stm = STMChunks.tick_decay(stm, selected, decay=0.125)
-                                pool_carry = _propagate_staged_pool(pool_carry, selected, s.bind_slots, s.compile_slots)
                     if not capturing or 'dequeue' in enabled_tree:
                         dequeuing = (tree == names.index('dequeue')) & rooted
                         if capturing or bool(dequeuing.any()):
                             root_slot = STMChunks.root(stm).clamp_min(0)
-                            root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
+                            root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
                             root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
                             fallback_ev = root_truth.new_tensor((1.0, 0.0)).expand_as(root_truth)
-                            compile_ev = torch.where(
+                            deq_ev = torch.where(
                                 (root_truth.abs().sum(-1, keepdim=True) > 0), root_truth, fallback_ev
+                            ).to(inputs.current)
+                            V_cur = inputs.current.shape[1]
+                            direct_gate = dequeuing & (root_row >= 0) & (root_row < V_cur)
+                            v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
+                            sym_mask = direct_gate[:, None, None] & (
+                                v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
                             )
-                            if pool_carry is not None and s.compile_slots > 0:
-                                pool_tail, staged_ev, staged_pending, staged_cursor = pool_carry
-                                pool_carry = (
-                                    pool_tail,
-                                    torch.where(dequeuing[:, None], compile_ev.to(staged_ev), staged_ev),
-                                    staged_pending | dequeuing,
-                                    staged_cursor,
-                                )
-                            if not capturing and bool(dequeuing.any()):
-                                mtm_pools = getattr(getattr(s.owner, 'mtm', None), 'pools', None)
-                                if mtm_pools is not None and s.compile_slots > 0:
-                                    flat_k = STMChunks.flat_view(stm)
-                                    for b_idx in dequeuing.nonzero(as_tuple=False).flatten().tolist():
-                                        if b_idx >= mtm_pools.batch_size:
-                                            continue
-                                        if not bool((~mtm_pools.pi_active[b_idx]).any()):
-                                            mtm_pools.pi_active[b_idx].zero_()
-                                        valid_k = flat_k.valid[b_idx]
-                                        l_int = flat_k.intension[b_idx, valid_k]
-                                        l_sym = flat_k.concept[b_idx, valid_k]
-                                        try:
-                                            mtm_pools.compile_treelet(
-                                                b_idx,
-                                                leaves_intension=l_int,
-                                                leaves_symbol=l_sym,
-                                                result_intension=root_vec[b_idx].detach(),
-                                                result_evidence=compile_ev[b_idx].detach(),
-                                                base_symbols=int(s.owner.nVectors),
-                                            )
-                                        except OverflowError:
-                                            pass
+                            next_symbols = torch.where(
+                                sym_mask, torch.maximum(inputs.current, deq_ev[:, None, :]), inputs.current
+                            )
+                            inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols))
+                            composed_gate = dequeuing & (root_row < 0)
+                            if capturing or bool(composed_gate.any()):
+                                inputs, buffer = self._field_step('apply', composed_gate, stm, inputs, buffer)
                     if not capturing or {'apply', 'dequeue'} & enabled_tree:
                         stm = STMChunks.dequeue(stm, leaving)
                     if rem_carry is not None and (not capturing or 'remember' in enabled_tree):
@@ -1580,7 +1528,7 @@ class Attends:
             self._eager_turn_int = None
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
         self._remember_records = final_rem_carry
-        self._final_pool_tail = None if final_pool_carry is None else final_pool_carry[0]
+        self._final_pool_tail = final_pool_carry
         if save_prefix:
             self._prefix_checkpoints = prefix_checkpoints
             self._final_receipts = receipts
@@ -1838,9 +1786,8 @@ class Attends:
                       if cb is not None and getattr(cb, 'W', None) is not None else None)
         state_table = state_code_table(max_states, device=own.device, dtype=own.dtype)
         mtm_store = getattr(owner, 'mtm', None)
-        mtm_pools = getattr(mtm_store, 'pools', None)
-        bind_slots = int(mtm_pools.bind_slots) if mtm_pools is not None else 0
-        compile_slots = int(mtm_pools.compile_slots) if mtm_pools is not None else 0
+        bind_links = getattr(mtm_store, 'bind_links', None)
+        bind_slots = int(bind_links.bind_slots) if bind_links is not None else 0
         present_any = bool(self.present.any())
         self._attention_units_cache = None
         from types import SimpleNamespace
@@ -1859,7 +1806,6 @@ class Attends:
             state_table=state_table,
             codebook_w=codebook_w,
             bind_slots=bind_slots,
-            compile_slots=compile_slots,
             present_any=present_any,
             stream=torch.arange(B, device=own.device),
             word_slots=torch.arange(W, device=own.device)[None],
@@ -1889,12 +1835,11 @@ class Attends:
                                        own.new_zeros(B, state.chooser.d_model), where,
                                        None if forecasts is None else forecasts.observations, self.opening_before,
                                        observation.look_history)
-        init_tail = (mtm_pools.tail_activations(B, device=own.device, dtype=own.dtype)
-                     if mtm_pools is not None and (bind_slots + compile_slots) > 0 else None)
+        init_tail = (bind_links.tail_activations(B, device=own.device, dtype=own.dtype)
+                     if bind_links is not None and bind_slots > 0 else None)
         observation.set_cognitive_state(self._look_inputs.cognitive_state(
             held, tail_seats=init_tail,
             bind_slots=(bind_slots if init_tail is not None else 0),
-            compile_slots=(compile_slots if init_tail is not None else 0),
         ))
         # The percepts the last sentence's pushes kept in STM go: they are
         # of another bank.
@@ -2115,12 +2060,11 @@ class Attends:
             else:
                 lit = lit_symbols(s.owner, inputs.current)
                 self._lit_symbols_cache = (lit_key, inputs.current, cb_w, lit)
-        pool_tail = None if pool_carry is None else pool_carry[0]
+        pool_tail = pool_carry
         cog = inputs.cognitive_state(
             s.held,
             tail_seats=pool_tail,
             bind_slots=(s.bind_slots if pool_tail is not None else 0),
-            compile_slots=(s.compile_slots if pool_tail is not None else 0),
         )
         att_net = getattr(s, 'attention_network', None)
         use_att_net = (
@@ -2520,7 +2464,6 @@ class Attends:
                 s.held,
                 tail_seats=pool_tail,
                 bind_slots=(s.bind_slots if pool_tail is not None else 0),
-                compile_slots=(s.compile_slots if pool_tail is not None else 0),
             ))
             history = self._look_inputs.history
             if self._field_count and self.model.training and s.forecasts is not None:

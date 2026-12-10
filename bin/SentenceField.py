@@ -317,7 +317,8 @@ def said_words(model, program, stream, met):
     words = []
     # The delimiters the pairs hold ride after the word they follow.
     before, runs, after = store.parts.runs_after(head)
-    for (row, concept, address), run in zip(owner.mtm.read_occurrences(store, head), runs, strict=True):
+    from ReadingMemory import read_occurrences
+    for (row, concept, address), run in zip(read_occurrences(owner, store, head), runs, strict=True):
         if address is None:
             # The word is not said; what was read after it still is.
             if words:

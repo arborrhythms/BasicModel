@@ -154,19 +154,17 @@ class MotorNetwork(nn.Module):
 
     @staticmethod
     def _tail_features(cognitive_state, device, dtype):
-        """Non-detached ``[B, 8]`` summary over reserved ``bind`` + ``compile`` tail seats."""
+        """Non-detached ``[B, 8]`` summary over reserved ``bind_slice`` temporary ``Sigma`` seats."""
         B = int(cognitive_state.symbols.shape[0])
-        parts = []
-        for slice_t in (cognitive_state.bind_slice, cognitive_state.compile_slice):
-            if int(slice_t.shape[1]) > 0:
-                s = slice_t.to(device=device, dtype=dtype)
-                parts.append(s.mean(dim=1))
-                parts.append(s.amax(dim=1))
-            else:
-                z = torch.zeros((B, 2), device=device, dtype=dtype)
-                parts.append(z)
-                parts.append(z)
-        return torch.cat(parts, dim=-1)
+        slice_t = cognitive_state.bind_slice
+        if int(slice_t.shape[1]) > 0:
+            s = slice_t.to(device=device, dtype=dtype)
+            mean_v = s.mean(dim=1)
+            max_v = s.amax(dim=1)
+            active_frac = (s > 0).to(dtype).mean(dim=1)
+            rms = s.square().mean(dim=1).clamp_min(0).sqrt()
+            return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
+        return torch.zeros((B, 8), device=device, dtype=dtype)
 
     @staticmethod
     def _cursor_features(count, capacity, batch, device, dtype):
@@ -190,7 +188,7 @@ class MotorNetwork(nn.Module):
         else:
             symbols = cognitive_state.symbols
             base = cognitive_state.effective_base
-            has_tail = (int(cognitive_state.bind_slots) > 0) or (int(cognitive_state.compile_slots) > 0)
+            has_tail = int(cognitive_state.bind_slots) > 0
             tail_feats = None
 
         w_ref = self.first.weight

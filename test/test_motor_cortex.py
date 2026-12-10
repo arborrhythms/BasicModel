@@ -71,7 +71,7 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         one_hot[0, rows[0], 0] = 0.8
         opened = sym_leaf + one_hot
         tail = torch.full((1, 4, 2), 0.25, requires_grad=True)
-        cog = CognitiveState.from_open(opened, bind_slots=2, compile_slots=2)
+        cog = CognitiveState.from_open(opened, bind_slots=4)
         cog = cog._replace(symbols=torch.cat((opened, tail), dim=1), primed=torch.cat((opened, tail), dim=1))
 
         count = torch.zeros(1, dtype=torch.long)
@@ -222,7 +222,7 @@ def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
         mnet = model.motor_network
         V = int(owner.nVectors)
         B = 2
-        cog = CognitiveState.from_open(torch.rand(B, V, 2), bind_slots=2, compile_slots=2)
+        cog = CognitiveState.from_open(torch.rand(B, V, 2), bind_slots=4)
         canvas = empty_canvas(B, 4, 2, WHERE_WIRES, device=cog.symbols.device, dtype=cog.symbols.dtype)
         acting = torch.tensor([True, True])
         text_grid = model.where_registry.grid[:4]

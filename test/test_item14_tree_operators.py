@@ -148,12 +148,11 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
 
     def wrapped_act(self, inputs, acting, painted_buf, *, buffer=None, pool_tail=None):
         s = self._walk_state
-        tail_active = pool_tail is not None and (s.bind_slots + s.compile_slots) > 0
+        tail_active = pool_tail is not None and s.bind_slots > 0
         cog = inputs if isinstance(inputs, CognitiveState) else inputs.cognitive_state(
             s.held,
             tail_seats=pool_tail if tail_active else None,
             bind_slots=s.bind_slots if tail_active else 0,
-            compile_slots=s.compile_slots if tail_active else 0,
         )
         seen_cog.append(cog.symbols.detach().clone())
         return orig_act(self, inputs, acting, painted_buf, buffer=buffer, pool_tail=pool_tail)

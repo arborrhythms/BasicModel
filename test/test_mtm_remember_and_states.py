@@ -232,7 +232,8 @@ def test_remember_writes_directly_to_ltm_with_state_and_recon_loss(tmp_path, mon
         table = state_code_table(4, device=model.ltm._state_codes.device, dtype=model.ltm._state_codes.dtype)
         torch.testing.assert_close(model.ltm._state_codes[event_rows[0]], table[0], rtol=1e-4, atol=1e-4)
         torch.testing.assert_close(model.ltm._state_codes[event_rows[1]], table[1], rtol=1e-4, atol=1e-4)
-        assert len(model._concept_owner().mtm.retrieved(0)) >= 2
+        assert not hasattr(model._concept_owner().mtm, "retrieved")
+        assert not hasattr(model._concept_owner().mtm, "_retrieved_meta")
         assert not hasattr(model._concept_owner().mtm, "remembered_buffer")
         assert not hasattr(model._concept_owner().mtm, "objects")
         assert getattr(model, "_pending_direct_remembers", None) is None
@@ -316,9 +317,9 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
             V = int(model._concept_owner().nVectors)
             D = int(model.conceptualSpace.concept_dim)
             cog_base = CognitiveState.from_open(torch.zeros((1, V, 2)))
-            cog_a = CognitiveState.from_open(torch.zeros((1, V, 2)), bind_slots=4, compile_slots=2)
+            cog_a = CognitiveState.from_open(torch.zeros((1, V, 2)), bind_slots=4)
             cog_a = cog_a.write_bind_seats(torch.ones((1, 4, 2)))
-            cog_b = cog_a.write_compile_seats(torch.tensor([[[1.0, 0.0], [0.0, 1.0]]]))
+            cog_b = cog_a.write_bind_seats(torch.tensor([[[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]]]))
             found = torch.ones(1, dtype=torch.bool)
             stm = STMChunks.empty(1, model.conceptualSpace.stm.capacity, D, percepts=2)
 

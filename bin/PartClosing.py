@@ -488,8 +488,7 @@ class PartClosing:
                 and (entry is not None or not term.extension)):
             # A closed idea has no outstanding MTM teaching operands. The
             # selected STM row already contains the result of the numerical fold.
-            row = self.owner.mtm.consolidate_idea(destination, *stm_idea, pair,
-                                                  marks.get('_identity'), entry, surprise)
+            row = destination.consolidate_idea(*stm_idea, pair, marks.get('_identity'), entry, surprise)
         else:
             content=term.point
             if 'percept_value' in record or term.operation=='sign':

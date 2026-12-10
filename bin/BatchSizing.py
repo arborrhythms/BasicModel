@@ -436,7 +436,6 @@ def calibrate_model_batch_size(
             cs.mtm.transient_used.clone(),
             dict(cs.mtm.closes),
             {k: dict(v) for k, v in cs.mtm.accesses.items()},
-            tuple(cs.mtm._retrieved_meta.keys()),
             stm_ms,
             when_time_snap,
             when_code_snap,
@@ -542,7 +541,7 @@ def calibrate_model_batch_size(
         for buf, snap in saved_pe_buffers:
             buf.copy_(snap)
         for (cs, cmc, ac, mmc, sightings, entries, names, pending, pending_step,
-             place_ctx, cand_cnt, trans_used, closes, accesses, retrieved_refs,
+             place_ctx, cand_cnt, trans_used, closes, accesses,
              stm_ms, when_time_snap, when_code_snap) in saved_cs:
             cs.concept_mint_count = cmc
             cs.admission_count = ac
@@ -557,9 +556,6 @@ def calibrate_model_batch_size(
             cs.mtm.transient_used.copy_(trans_used)
             cs.mtm.closes = closes
             cs.mtm.accesses = accesses
-            cs.mtm.clear_retrieved()
-            for r_stream, r_ref in retrieved_refs:
-                cs.mtm.cache_retrieved(r_ref, stream=r_stream)
             if stm_ms is not None:
                 if when_time_snap is not None:
                     stm_ms.when_time.copy_(when_time_snap)

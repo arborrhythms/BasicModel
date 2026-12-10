@@ -22258,7 +22258,8 @@ class BasicModel(BaseModel):
                 ideas.to(device=partial.leaves.device, dtype=partial.leaves.dtype)
                 ideas.prepare(store, partial.tree, {})
                 partial.tree.write_edges(ideas, concepts, partial.symbol_where, partial.symbol_when, self.languageSpace)
-                head, = self._concept_owner().mtm.consolidate_heads([ideas], [partial.tree.trace.head], store)
+                from ReadingMemory import commit
+                head, = commit([ideas], [partial.tree.trace.head], store)
                 from Memory import OCCURRENCE
                 from Occurrence import operand_name
                 row_addresses[b] = operand_name(head[1]) if head[0] == OCCURRENCE else head[1]
@@ -22339,7 +22340,6 @@ class BasicModel(BaseModel):
                     disc.include_occurrence(b, store.occurrence_of(row),
                         symbols=written_clauses[b].get(('symbols', id(clause)), ()),
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
-        owner_mtm = getattr(self._concept_owner(), 'mtm', None)
         pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
         if store is not None and pending_rem is not None:
             rem_vecs, rem_truth, rem_orders, rem_valid = pending_rem
@@ -22352,7 +22352,7 @@ class BasicModel(BaseModel):
                 for s_i in range(S_rem):
                     if not bool(rem_valid[b, s_i]):
                         continue
-                    res = remember_to_ltm(
+                    remember_to_ltm(
                         store,
                         rem_vecs[b, s_i],
                         rem_vecs[b, s_i],
@@ -22362,9 +22362,6 @@ class BasicModel(BaseModel):
                         dedup_state=True,
                         source_event_id=(('sentence', int(sid)), b),
                     )
-                    if owner_mtm is not None:
-                        for row_written in res['rows']:
-                            owner_mtm.cache_retrieved(('ltm', store.address_domain, row_written), stream=b)
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
             self.conceptualSpace.stm.model_state.publish_heads(self._sentence_ticks[int(sid)], roots)

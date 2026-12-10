@@ -385,12 +385,14 @@ sentence is read and thought about in a single-parent tree (`DecayingSTM` /
 or attend, decaying by `1/8` per cognition tick). In the source:
 `ShortTermMemory` (with working idea/relation rows in `Ideas` / `Relations`).
 
-**MTM.** Medium-term memory: manages temporary per-stream high-order `Sigma`/`Pi`
-pools (`TemporarySymbolPools`) for `bind()` identity equivalence classes and
-`dequeue()` treelet compilations, plus short-horizon object-identity,
-pending-meaning, and retrieved-LTM bookkeeping. Implicit `Pi`/`Sigma` candidate
-rows live directly on each `Layer` (`Layers.Layer`) rather than MTM candidate
-pools. In the source: `MediumTermMemory`.
+**MTM.** Medium-term memory: manages high-order temporary `Sigma` binding links
+(`BindSymbolLinks`) for `bind()` identity equivalence classes in the tree,
+reference-counting active links and scheduling unreferenced slots for deletion
+(`sweep_deleted`), plus short-horizon object-identity bookkeeping. `dequeue()`
+transfers concepts directly back from STM to cognition (`CognitiveState`),
+`query()` places LTM results into STM (not an MTM cache), and implicit
+`Pi`/`Sigma` candidate rows live directly on each `Layer` (`Layers.Layer`).
+In the source: `MediumTermMemory`.
 
 **Candidate.** An implicit `Pi` or `Sigma` row/entry on trial directly inside
 its owning `Layer`, starting near nothing and promoted or forgotten according to

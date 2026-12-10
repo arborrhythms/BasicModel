@@ -60,8 +60,8 @@ OWNER_RATCHET_LIMITS = {
     "ConceptualSpace": (10, 2),
     "SymbolSpace": (1, 0),
     "ShortTermMemory": (1, 1),
-    # 6 direct host dicts (entries, names, pending, _sightings_map, _placement_contexts, _retrieved_meta) after retiring ledger view wrappers.
-    "MediumTermMemory": (6, 0),
+    # 5 direct host dicts (entries, names, pending, _sightings_map, _placement_contexts) after retiring ledger views & MTM LTM cache.
+    "MediumTermMemory": (5, 0),
     "LTM0": (1, 0),
 }
 MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 225
@@ -379,9 +379,13 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert set(STMChunks.IDEA_FIELDS).isdisjoint(set(STMChunks.RELATION_FIELDS))
     assert (STMChunks.OCCURRENCE, STMChunks.SYMBOL, STMChunks.RELATION) == (OCCURRENCE, SYMBOL, RELATION) == (1, 2, 3)
 
-    # Phase 3: MediumTermMemory uses direct dict/defaultdict containers + TemporarySymbolPools (no ledger views).
-    mtm = MediumTermMemory(8, horizon=2, n_vectors=16)
+    # Phase 3: MediumTermMemory uses direct dict/defaultdict containers + BindSymbolLinks (no ledger views, no Pi compile pool, no LTM cache).
+    mtm = MediumTermMemory(8, horizon=2, n_vectors=16, field_width=4, streams=1, concept_dim=4)
     assert not hasattr(mtm, "_cache") and not hasattr(mtm, "_ledger_views")
+    for retired_mtm_attr in ("pools", "cache_retrieved", "retrieved", "evict_retrieved",
+                             "clear_retrieved", "_retrieved_meta", "consolidate_idea",
+                             "consolidate_heads", "read_occurrences", "demote_check"):
+        assert not hasattr(mtm, retired_mtm_attr), f'{retired_mtm_attr} should be removed from MediumTermMemory'
     assert isinstance(mtm.entries, dict) and isinstance(mtm.names, dict)
     assert isinstance(mtm.pending, dict) and isinstance(mtm.sightings, collections.defaultdict)
     assert isinstance(mtm._placement_contexts, dict)
@@ -401,12 +405,18 @@ def test_memory_hierarchy_and_m0_m1_representations():
     mtm.hold_pending(occ, ConceptualMeaning.from_description(torch.ones(4, device="cpu"), role_refs=(occ, None, None), bindings={'_open_references': (('referent', 0),)}))
     assert occ in mtm.pending
 
-    # 2. LTM entries retrieved with query(): cached directly in MTM._retrieved_meta.
-    assert mtm.cache_retrieved(("ltm", "name-v1", 3), stream=0)
-    assert mtm.cache_retrieved(("sym", 11), stream=0)
-    assert set(mtm.retrieved(stream=0)) == {("ltm", "name-v1", 3), ("sym", 11)}
-    mtm.forget(("ltm", "name-v1", 3))
-    assert set(mtm.retrieved(stream=0)) == {("sym", 11)}
+    # 2. High-order temporary Sigma bind_links: refcounting and scheduled deletion via close().
+    v1 = torch.ones(4, device="cpu")
+    v2 = torch.ones(4, device="cpu") * 0.5
+    seat, slot = mtm.bind_links.bind(
+        0,
+        {"occ_id": 100, "intension": v1, "predicate": v1, "tick": 1},
+        {"occ_id": 101, "intension": v2, "predicate": v2, "tick": 2},
+        base_symbols=16,
+    )
+    assert seat == 16 and int(mtm.bind_links.sigma_refcount[0, slot]) == 1
+    assert mtm.bind_links.release_ref(0, slot) == 0
+    assert bool(mtm.bind_links.sigma_scheduled_delete[0, slot])
 
     # 3. Sightings and placement contexts.
     bp_tok = mtm.open(("bp", 4), kind=5, when=2, value=torch.ones(4, device="cpu"))
@@ -435,10 +445,9 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert isinstance(ltm._transitions_last, _StreamClockTensorMap)
     assert torch.is_tensor(ltm._transitions_last._values) and torch.is_tensor(ltm._transitions_last._present)
 
-    # Verify close() expires stale retrieved entries after horizon closes.
-    for _ in range(mtm.horizon + 2):
-        mtm.close(ltm, stream=0)
-    assert mtm.retrieved(stream=0) == ()
+    # Verify close() sweeps scheduled-for-deletion bind_links slots without an MTM LTM cache.
+    mtm.close(ltm, stream=0)
+    assert not bool(mtm.bind_links.sigma_active[0, slot])
 
     # Verify forget/restore keep entries/names consistent.
     mtm.forget(occ)
@@ -453,7 +462,7 @@ def test_memory_hierarchy_and_m0_m1_representations():
     mtm.restore(saved_state)
     assert len(mtm.entries) == 1 and mtm.entries[tok].symbol == 7 and mtm.entries[tok].kind == 5
 
-    # Verify real LongTermMemory.recall_identities populates owner.mtm.retrieved.
+    # Verify LongTermMemory.recall_identities works without MTM retrieved caching.
     from Models import BaseModel
     from QueryWork import QueryWorkBudget
     from data import Data
@@ -465,8 +474,9 @@ def test_memory_hierarchy_and_m0_m1_representations():
         owner_recall = m_recall._concept_owner()
         r_idx = m_recall.ltm.append_idea(torch.zeros(m_recall.ltm.nDim), evidence=(1.0, 0.0))
         rec_frame = m_recall.ltm.row(r_idx)
-        m_recall.ltm.recall_identities([rec_frame], work=QueryWorkBudget(16), stream=0)
-        assert rec_frame["occurrence"] in owner_recall.mtm.retrieved(stream=0)
+        recalled = m_recall.ltm.recall_identities([rec_frame], work=QueryWorkBudget(16), stream=0)
+        assert isinstance(recalled, (list, tuple, dict))
+        assert not hasattr(owner_recall.mtm, "retrieved")
     finally:
         d_dev, d_str, d_be, d_m = saved_env
         torch.set_default_device(d_dev)

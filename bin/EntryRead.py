@@ -64,9 +64,6 @@ class EntryRead:
         from RowTime import encoder
         missing = []
         for frame in frames:
-            occ = frame.get('occurrence')
-            if occ is not None and hasattr(owner.mtm, 'cache_retrieved'):
-                owner.mtm.cache_retrieved(occ, stream=stream)
             pending, seen = [frame['occurrence']], set()
             tick = int(encoder().decode_index(frame['time']))
             while pending:

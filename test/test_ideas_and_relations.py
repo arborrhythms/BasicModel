@@ -117,13 +117,12 @@ def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoi
     assert len(store) == 0
     assert bool((store.order == -1).all())
 
-    # Working Ideas -> MediumTermMemory.consolidate_idea -> LongTermMemory retains order.
+    # Working Ideas -> LongTermMemory.consolidate_idea -> LongTermMemory retains order.
     working = Ideas(width, capacity=8, percept_width=0, relation_capacity=8, address_domain="stm-v1", working=True)
     m = ConceptualMeaning.from_description(torch.ones(width) * 0.5)
     w_row = working.append_meaning(m, order=3)
     assert int(working.order[w_row]) == 3
-    mtm = MediumTermMemory(capacity=4, n_vectors=8)
-    ltm_row = mtm.consolidate_idea(store, working, working.row_name(w_row), (0.9, 0.0), None, None, 1.0)
+    ltm_row = store.consolidate_idea(working, working.row_name(w_row), (0.9, 0.0), None, None, 1.0)
     assert int(store.order[ltm_row]) == 3
 
     # retain_idea_batch copies order directly across working Ideas -> LongTermMemory.
@@ -189,12 +188,30 @@ def test_relations_infer_kind_and_stm_exports_and_retrieved_cache():
     state = DecayingSTM.ideas_relations_dict(ws_state)
     assert "ideas" in state and "relations" in state
 
-    # MediumTermMemory retrieved cache works directly without _cache ledger views.
-    mtm = MediumTermMemory(capacity=3, horizon=2, n_vectors=8)
-    assert mtm.cache_retrieved(("ltm", "name-v1", 1), stream=0)
-    assert mtm.cache_retrieved(("sym", 12), stream=0)
-    assert set(mtm.retrieved(stream=0)) == {("ltm", "name-v1", 1), ("sym", 12)}
-    mtm.evict_retrieved(("ltm", "name-v1", 1))
-    assert mtm.retrieved(stream=0) == (("sym", 12),)
-    mtm.clear_retrieved(stream=0)
-    assert mtm.retrieved(stream=0) == ()
+    # MediumTermMemory manages high-order temporary Sigma bind links with refcounting & scheduled deletion (no LTM cache).
+    from TemporaryPools import BindSymbolLinks
+    mtm = MediumTermMemory(capacity=3, horizon=2, n_vectors=8, field_width=6, streams=1, concept_dim=6)
+    assert isinstance(mtm.bind_links, BindSymbolLinks)
+    for retired_attr in ("cache_retrieved", "retrieved", "evict_retrieved", "clear_retrieved",
+                         "_retrieved_meta", "consolidate_idea", "consolidate_heads", "read_occurrences",
+                         "demote_check", "pools"):
+        assert not hasattr(mtm, retired_attr)
+    v1 = torch.tensor([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    v2 = torch.tensor([0.5, 1.0, 0.0, 0.0, 0.0, 0.0])
+    seat, slot = mtm.bind_links.bind(
+        0,
+        {"occ_id": 10, "intension": v1, "predicate": v1, "tick": 1},
+        {"occ_id": 11, "intension": v2, "predicate": v2, "tick": 2},
+        base_symbols=8,
+    )
+    assert seat == 8 and int(mtm.bind_links.sigma_refcount[0, slot]) == 1
+    assert not bool(mtm.bind_links.sigma_scheduled_delete[0, slot])
+    mtm.bind_links.add_ref(0, slot)
+    assert int(mtm.bind_links.sigma_refcount[0, slot]) == 2
+    assert mtm.bind_links.release_ref(0, slot) == 1
+    assert not bool(mtm.bind_links.sigma_scheduled_delete[0, slot])
+    assert mtm.bind_links.release_ref(0, slot) == 0
+    assert bool(mtm.bind_links.sigma_scheduled_delete[0, slot])
+    mtm.bind_links.sweep_deleted(0)
+    assert not bool(mtm.bind_links.sigma_active[0, slot])
+    assert mtm.bind_links.binding_slot_of(0, 10) == -1

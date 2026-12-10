@@ -2214,6 +2214,16 @@ class Memory(MemoryStore, nn.Module):
         def append_idea(self,point,**kwargs):
             return self.append_meaning(ConceptualMeaning.from_description(self._fit(point)),**kwargs)
 
+        @torch.no_grad()
+        def consolidate_idea(self, source, name, pair, referent, episode, surprise):
+            """Copy a resolved working idea into this Ideas store."""
+            row = source.index_of_row(name)
+            if row is None:
+                raise ValueError('the selected STM idea expired before sentence close')
+            reference = self._reference_value(referent)
+            row_order = int(source.order[row]) if hasattr(source, 'order') else -1
+            return self._append_point(source.slots[row], pair, reference, episode, surprise, None, order=row_order)
+
         def _write_point(self, row, point):
             if self.__dict__.get('_working_mode', False) or getattr(point, 'requires_grad', False):
                 # Functional replacement retains the live graph of working trees.
@@ -4602,12 +4612,13 @@ class _AccessClockTensorMap(collections.abc.MutableMapping):
 
 class MediumTermMemory(Memory):
     memory_tier = 'mtm'
-    """LTM cache and minimal temporary binding/compilation symbol pool manager.
+    """Bind-link manager and legacy host close/timeline bridge.
 
-    Holds retrieved LTM references and per-stream temporary ``Sigma`` (``bind()``)
-    / ``Pi`` (``dequeue()``) symbol pools (:class:`TemporaryPools.TemporarySymbolPools`)
-    surfaced in reserved tail seats of :class:`CognitiveState`. Implicit Pi/Sigma
-    candidate pools live on :class:`Layers.Layer`, not MTM.
+    Manages per-stream bind links and reference-counted deletion scheduling for
+    temporary high-order ``Sigma`` concepts created by ``bind()``
+    (:class:`TemporaryPools.BindSymbolLinks`), surfaced in reserved tail seats
+    of :class:`CognitiveState`. Implicit Pi/Sigma candidate pools live on
+    :class:`Layers.Layer`, and LTM caching belongs to STM / ``query()``.
     """
 
     def __init__(self, capacity=64, horizon=16, *, n_vectors=1,
@@ -4643,12 +4654,10 @@ class MediumTermMemory(Memory):
         self.pending = {}
         self._sightings_map = collections.defaultdict(set)
         self._placement_contexts = {}
-        self._retrieved_meta = {}
-        from TemporaryPools import TemporarySymbolPools
-        self.pools = TemporarySymbolPools(
+        from TemporaryPools import BindSymbolLinks
+        self.bind_links = BindSymbolLinks(
             batch_size=max(1, int(streams)),
             bind_slots=min(8, max(2, int(self.capacity))),
-            compile_slots=4,
             max_members=8,
             width=max(1, int(concept_dim)),
             where_wires=WHERE_WIRES,
@@ -4680,56 +4689,8 @@ class MediumTermMemory(Memory):
 
     @torch.no_grad()
     def resize_streams(self, batch, device=None):
-        if hasattr(self, 'pools') and self.pools is not None:
-            self.pools.resize_streams(batch, device=device)
-
-    def cache_retrieved(self, reference, *, stream=None):
-        """Cache a retrieved LTM occurrence or relation reference in MTM."""
-        if not isinstance(reference, tuple):
-            return False
-        if (len(reference) == 3 and reference[0] == 'ltm' and isinstance(reference[1], str)
-                and isinstance(reference[2], int) and not isinstance(reference[2], bool) and reference[2] >= 0):
-            left = (OCCURRENCE, int(reference[2]))
-        elif (len(reference) == 2 and reference[0] == 'sym'
-              and isinstance(reference[1], int) and not isinstance(reference[1], bool)
-              and 0 < reference[1] != NULL_CONCEPT):
-            left = (SYMBOL, int(reference[1]))
-        else:
-            return False
-        stream_key = None if stream is None else int(stream)
-        stream_id = 1 if stream_key is None else stream_key + 1
-        right = (SYMBOL, stream_id)
-        tick = self.closes.get(stream_key, 0) + 1
-        meta = self._retrieved_meta
-        cache_key = (stream_key, reference)
-        if cache_key in meta:
-            old_left, old_right, _ = meta[cache_key]
-            meta[cache_key] = (old_left, old_right, tick)
-            return True
-        if len(meta) >= self.capacity:
-            oldest_key = min(meta, key=lambda k: meta[k][2])
-            meta.pop(oldest_key)
-        meta[cache_key] = (left, right, tick)
-        return True
-
-    def retrieved(self, stream=None):
-        """Return cached retrieved LTM references (all streams or one stream)."""
-        stream_key = None if stream is None else int(stream)
-        return tuple(ref for (s, ref) in self._retrieved_meta if stream is None or s == stream_key)
-
-    def evict_retrieved(self, reference):
-        """Remove any cached retrieved entries naming ``reference``."""
-        for cache_key in [k for k in self._retrieved_meta if k[1] == reference]:
-            self._retrieved_meta.pop(cache_key)
-
-    def clear_retrieved(self, stream=None):
-        """Clear cached retrieved entries across all streams or one stream."""
-        if stream is None:
-            self._retrieved_meta.clear()
-            return
-        stream_key = int(stream)
-        for cache_key in [k for k in self._retrieved_meta if k[0] == stream_key]:
-            self._retrieved_meta.pop(cache_key)
+        if hasattr(self, 'bind_links') and self.bind_links is not None:
+            self.bind_links.resize_streams(batch, device=device)
 
     @property
     def closes(self):
@@ -4755,44 +4716,6 @@ class MediumTermMemory(Memory):
 
     def set_placement_contexts(self, value):
         self._placement_contexts = value
-
-    @torch.no_grad()
-    def consolidate_idea(self, durable, source, name, pair, referent, episode, surprise):
-        """Copy a resolved working idea. Its LTM address and time belong to this close."""
-        row = source.index_of_row(name)
-        if row is None:
-            raise ValueError('the selected STM idea expired before sentence close')
-        reference = durable._reference_value(referent)
-        row_order = int(source.order[row]) if hasattr(source, 'order') else -1
-        return durable._append_point(source.slots[row], pair, reference, episode, surprise, None, order=row_order)
-
-    def consolidate_heads(self, stores, heads, durable):
-        """Retain already concluded native heads without an intermediate payload copy."""
-        from ReadingMemory import commit
-        return commit(stores, heads, durable)
-
-    def read_occurrences(self, store, head):
-        """Read live occurrences under one head and resolve their concept in the hierarchy."""
-        owner = self._owner()
-        rows = []
-        for kind, name in store.parts.leaves(head):
-            if kind == SYMBOL:
-                continue
-            if kind != OCCURRENCE:
-                raise ValueError('a memory leaf must name a symbol or an occurrence')
-            row = store.index_of_row(name)
-            if row is None:
-                raise ValueError('memory head names an expired occurrence')
-            rows.append(row)
-        if not rows:
-            return
-        # A retained head can use one occurrence several times. Gather its
-        # native reference pairs in traversal order, including repetitions.
-        pairs = store.referent.index_select(0, store.referent.new_tensor(rows))
-        for row, (tag, value) in zip(rows, pairs.tolist(), strict=True):
-            concept = value if tag == SYMBOL else None
-            address = None if concept is None else owner._concept_row_of(concept)
-            yield row, concept, address
 
     def hold_pending(self,reference,meaning):
         marks=dict(meaning.bindings)
@@ -5231,16 +5154,16 @@ class MediumTermMemory(Memory):
             pending=entry.pending and kind in (None, NULL_CONCEPT),
             count=entry.count + 1, when=when, where=self._where(where, entry.where))
         self.names[occurrence] = Name(token, reading)
-        if getattr(self, 'pools', None) is not None and self.pools.batch_size > 0:
+        if getattr(self, 'bind_links', None) is not None and self.bind_links.batch_size > 0:
             cid = int(kind) if isinstance(kind, int) and 0 <= kind != NULL_CONCEPT else -1
             m0_ref = (int(occurrence[2]) if isinstance(occurrence, tuple) and len(occurrence) == 3
                       and isinstance(occurrence[2], int) else -1)
             vec = (value if torch.is_tensor(value) and value.ndim == 1
-                   and self.pools.width > 0 else None)
+                   and self.bind_links.width > 0 else None)
             if vec is not None or cid >= 0 or m0_ref >= 0:
                 access = self.accesses.get(token)
                 stream_key = next(reversed(access), None) if access else None
-                stream = 0 if stream_key is None else max(0, min(self.pools.batch_size - 1, int(stream_key)))
+                stream = 0 if stream_key is None else max(0, min(self.bind_links.batch_size - 1, int(stream_key)))
                 when_int = (int(when.reshape(-1)[0]) if torch.is_tensor(when) and when.numel()
                             else (0 if when is None else int(when)))
                 obj_hint = entry.symbol if entry.symbol is not None else entry.transient
@@ -5250,7 +5173,7 @@ class MediumTermMemory(Memory):
                 )
                 occ_id = m0_ref if m0_ref >= 0 else abs(hash(occurrence)) % 1_000_000_000
                 try:
-                    self.pools.bind(
+                    self.bind_links.bind(
                         stream,
                         {"occ_id": ant_id, "intension": vec, "where": entry.where, "tick": when_int},
                         {"occ_id": occ_id, "intension": vec, "where": where, "tick": when_int},
@@ -5348,7 +5271,6 @@ class MediumTermMemory(Memory):
             self.entries[token] = replace(entry, occurrences=uses, refinement=refinement, timelines=tuple(
                 Timeline(tuple(event for event in timeline.events if event.occurrence != occurrence))
                 for timeline in entry.timelines))
-        self.evict_retrieved(occurrence)
 
     def merge(self, token, into, *, when):
         """Join a pending object without moving the antecedent's existing uses."""
@@ -5434,9 +5356,8 @@ class MediumTermMemory(Memory):
             if readings != entry.readings:
                 self.entries[key] = replace(entry, readings=readings,
                     count=len(readings) if entry.order is not None else entry.count)
-        for cache_key in [k for k, rec in self._retrieved_meta.items()
-                          if k[0] == stream and count - rec[2] > self.horizon]:
-            self._retrieved_meta.pop(cache_key)
+        if getattr(self, 'bind_links', None) is not None:
+            self.bind_links.sweep_deleted(stream)
 
     def state(self):
         """Checkpoint only committed values; export owns every tensor copy."""
@@ -5493,14 +5414,13 @@ class MediumTermMemory(Memory):
             from WordTies import WordTies
             self.word_ties = WordTies.restored(held)
         if state is None:
-            if hasattr(self, 'pools') and self.pools is not None:
-                self.pools.reset()
+            if hasattr(self, 'bind_links') and self.bind_links is not None:
+                self.bind_links.reset()
             self.entries, self.names, self.pending = {}, {}, {}
             self.pending_step = 0
             self.closes, self.accesses = {}, {}
             self.transient_used.zero_()
             self.candidate_counter = 0
-            self.clear_retrieved()
             return
         if not isinstance(state, dict) or state.get('version') not in (8, 9, 10, 11, 12, 13, 14):
             raise ValueError('unsupported MTM transient pool version')
@@ -5651,7 +5571,6 @@ class MediumTermMemory(Memory):
                 or not torch.equal(used.cpu(), torch.tensor([int(identity) in claimed for identity in self.transient_ids], device='cpu'))):
             raise ValueError('identity checkpoint transient assignments are inconsistent')
         self.transient_used.copy_(used.cpu())
-        self.clear_retrieved()
         self.entries, self.names = entries, names
         self.pending = copy.deepcopy(state.get('pending', {}))
         self.pending_step = int(state.get('pending_step', 0))
@@ -5660,16 +5579,6 @@ class MediumTermMemory(Memory):
         self.migration_report = dict(source=state['version'], target=12,
             dropped_values=sum(len(record['timelines']) for record in state['entries']) if state['version'] < 12 else 0,
             dropped_event_after=sum(len(timeline[0]) for record in state['entries'] for timeline in record['timelines']) if state['version'] < 12 else 0)
-
-    @torch.no_grad()
-    def demote_check(self, sparse_layers=(), *, min_abs_weight: float = 1e-3):
-        """Run dormant sparse-entry demotion across ``sparse_layers`` that support it."""
-        removed = {}
-        for idx, layer in enumerate(sparse_layers):
-            demote = getattr(layer, 'demote_rows', None)
-            if callable(demote):
-                removed[idx] = int(demote(min_abs_weight=min_abs_weight))
-        return removed
 
     @torch.no_grad()
     def pack_free_transient_ids(self, device=None):

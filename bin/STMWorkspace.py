@@ -440,7 +440,7 @@ class DecayingSTM:
         state: DecayingSTMState,
         gate: Optional[torch.Tensor] = None,
     ) -> tuple[DecayingSTMState, dict[str, torch.Tensor]]:
-        """Extract the head treelet descriptor and release it from STM."""
+        """Pop the head concept from STM so its activation returns to cognition (inverse of enqueue)."""
         B, C = state.valid.shape
         dev = state.intension.device
         g = (torch.ones((B,), device=dev, dtype=torch.bool)
@@ -474,3 +474,23 @@ class DecayingSTM:
         }
         next_state = DecayingSTM.release_subtree(state, head_mask)
         return next_state, info
+
+    @staticmethod
+    def dequeue_to_cognitive(
+        state: DecayingSTMState,
+        cog_state,
+        gate: Optional[torch.Tensor] = None,
+    ):
+        """Pop the STM head and write its concept/symbol activation directly back to ``CognitiveState``."""
+        next_state, info = DecayingSTM.dequeue_head(state, gate=gate)
+        syms = cog_state.symbols
+        V = cog_state.effective_base
+        ev = info["evidence"].to(device=syms.device, dtype=syms.dtype)
+        fallback = ev.new_tensor((1.0, 0.0)).expand_as(ev)
+        ev = torch.where(ev.abs().sum(dim=-1, keepdim=True) > 0, ev, fallback)
+        sym = info["symbol"].to(device=syms.device, dtype=torch.long)
+        valid_sym = info["valid"].to(device=syms.device) & (sym >= 0) & (sym < V)
+        indices = torch.arange(syms.shape[1], device=syms.device)[None, :, None]
+        mask = valid_sym[:, None, None] & (indices == sym.clamp(0, max(0, V - 1))[:, None, None])
+        updated = torch.where(mask, torch.maximum(syms, ev[:, None, :]), syms)
+        return next_state, cog_state.with_symbols(updated), info

@@ -241,7 +241,8 @@ def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypat
                 applications.append(name)
         assert read_pair(head) == sequence([expected[root] for root in index.roots])
         owner = model._concept_owner()
-        held = list(owner.mtm.read_occurrences(store, head))
+        from ReadingMemory import read_occurrences
+        held = list(read_occurrences(owner, store, head))
         assert len(held) == len(concepts)
         assert Counter(cid for _, cid, _ in held) == Counter(concepts)
         for row, cid, address in held:
@@ -489,9 +490,8 @@ def test_completed_idea_uses_the_winning_value_and_the_closing_clock():
     pair = (.75, .25)
     reference = ('sym', 9)
     expected.append_idea(value, evidence=pair, referent=reference, surprise=.4)
-    from Memory import MediumTermMemory
-    root = MediumTermMemory().consolidate_idea(actual, working, working.row_name(source),
-                                               pair, reference, None, .4)
+    root = actual.consolidate_idea(working, working.row_name(source),
+                                   pair, reference, None, .4)
     assert root == 0 and len(expected) == len(actual) == 2
     for column in expected.columns:
         assert torch.equal(getattr(expected, column), getattr(actual, column)), column

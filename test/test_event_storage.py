@@ -105,10 +105,9 @@ def test_action_outcome_lands_in_durable_store_and_survives_mtm_restore(monkeypa
 
 
 def test_consolidated_working_idea_moves_to_ltm_with_order_and_time():
-    from Memory import Ideas, LongTermMemory, MediumTermMemory
+    from Memory import Ideas, LongTermMemory
     from RowTime import encoder
     from architecture import WHERE_WIRES, WHEN_WIRES
-    pool = MediumTermMemory()
     width = WHERE_WIRES + WHEN_WIRES
     durable = LongTermMemory(width, capacity=3)
     durable._model_present = lambda: 9
@@ -117,7 +116,7 @@ def test_consolidated_working_idea_moves_to_ltm_with_order_and_time():
     working_row = working.append_idea(point, evidence=(.8, 0.), surprise=1., order=2)
     name = working.row_name(working_row)
     durable._model_present = lambda: 10
-    row = pool.consolidate_idea(durable, working, name, (.8, 0.), None, None, 1.)
+    row = durable.consolidate_idea(working, name, (.8, 0.), None, None, 1.)
     assert torch.equal(durable.slots[row][:width - WHEN_WIRES], point[:width - WHEN_WIRES])
     assert torch.equal(durable.slots[row][-4:], encoder().encode(10))
     assert float(durable.trust[row]) == pytest.approx(.8)

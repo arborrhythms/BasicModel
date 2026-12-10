@@ -620,7 +620,7 @@ def read(model, bank, concepts):
     if credit is not None:
         credit.register(model.errors)
     durable = model.symbolSpace.ltm_store
-    committed = owner.mtm.consolidate_heads(stores, heads, durable)
+    committed = commit(stores, heads, durable)
     from Occurrence import operand_name
     observation.publish_heads(model.present(), [
         -1 if head is None else operand_name(head[1]) if head[0] == OCCURRENCE else head[1]
@@ -629,3 +629,25 @@ def read(model, bank, concepts):
         if head is not None:
             owner.mtm.close(durable, stream=b)
     return committed
+
+
+def read_occurrences(owner, store, head):
+    """Read live occurrences under one head and resolve their concept in the hierarchy."""
+    from Memory import OCCURRENCE, SYMBOL
+    rows = []
+    for kind, name in store.parts.leaves(head):
+        if kind == SYMBOL:
+            continue
+        if kind != OCCURRENCE:
+            raise ValueError('a memory leaf must name a symbol or an occurrence')
+        row = store.index_of_row(name)
+        if row is None:
+            raise ValueError('memory head names an expired occurrence')
+        rows.append(row)
+    if not rows:
+        return
+    pairs = store.referent.index_select(0, store.referent.new_tensor(rows))
+    for row, (tag, value) in zip(rows, pairs.tolist(), strict=True):
+        concept = value if tag == SYMBOL else None
+        address = None if concept is None else owner._concept_row_of(concept)
+        yield row, concept, address

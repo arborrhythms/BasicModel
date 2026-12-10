@@ -354,19 +354,17 @@ class RequestRead(nn.Module):
 
     @staticmethod
     def _tail_features(cognitive_state, device, dtype):
-        """Compact ``[B, 8]`` summary over reserved ``bind_slice`` + ``compile_slice`` tail seats."""
+        """Compact ``[B, 8]`` summary over reserved ``bind_slice`` temporary ``Sigma`` seats."""
         B = int(cognitive_state.symbols.shape[0])
-        parts = []
-        for slice_t in (cognitive_state.bind_slice, cognitive_state.compile_slice):
-            if int(slice_t.shape[1]) > 0:
-                s = slice_t.detach().to(device=device, dtype=dtype)
-                parts.append(s.mean(dim=1))
-                parts.append(s.amax(dim=1))
-            else:
-                z = torch.zeros((B, 2), device=device, dtype=dtype)
-                parts.append(z)
-                parts.append(z)
-        return torch.cat(parts, dim=-1)
+        slice_t = cognitive_state.bind_slice
+        if int(slice_t.shape[1]) > 0:
+            s = slice_t.detach().to(device=device, dtype=dtype)
+            mean_v = s.mean(dim=1)
+            max_v = s.amax(dim=1)
+            active_frac = (s > 0).to(dtype).mean(dim=1)
+            rms = s.square().mean(dim=1).clamp_min(0).sqrt()
+            return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
+        return torch.zeros((B, 8), device=device, dtype=dtype)
 
     def units(self, x, state=None, stack=None, tail=None):
         """The read's units from ``x`` (:meth:`given`), the last look's place
@@ -406,7 +404,7 @@ class RequestRead(nn.Module):
     def encode_cognitive_state(self, cognitive_state, found, state=None, stack=None):
         """Encode one round directly from a unified symbolic :class:`CognitiveState`."""
         base = cognitive_state.effective_base
-        has_tail = (int(cognitive_state.bind_slots) > 0) or (int(cognitive_state.compile_slots) > 0)
+        has_tail = int(cognitive_state.bind_slots) > 0
         opened_b = cognitive_state.opened[:, :base, :]
         primed_b = cognitive_state.primed[:, :base, :]
         x = self.given(opened_b, primed_b, found)

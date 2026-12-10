@@ -77,7 +77,7 @@ def test_basic_model_xml_retires_episodic_concepts():
         assert model.ltm.episodic_capacity == 0
         assert model.ltm.episodic_concepts.shape[1] == 0
         assert model.ltm.episodic_values.shape[1] == 0
-        assert hasattr(model.mtm, 'pools') and not hasattr(model.mtm, 'objects')
+        assert hasattr(model.mtm, 'bind_links') and not hasattr(model.mtm, 'objects')
     finally:
         model.End()
         model.symbolSpace.soft_reset()
@@ -146,10 +146,10 @@ def test_ltm1_is_operator_free_and_infers_relation_kinds():
 
 def test_mtm_temporary_pools_red_balloon_timeline_and_bind():
     from Memory import MediumTermMemory
-    from TemporaryPools import TemporarySymbolPools
+    from TemporaryPools import BindSymbolLinks
 
     D = 8
-    pools = TemporarySymbolPools(batch_size=2, bind_slots=4, compile_slots=2, max_members=8, width=D)
+    pools = BindSymbolLinks(batch_size=2, bind_slots=4, max_members=8, width=D)
     BALLOON, POPPED, TRASHED = 11, 13, 14
 
     v1 = torch.tensor([1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])  # sentence 1: red balloon
@@ -178,22 +178,32 @@ def test_mtm_temporary_pools_red_balloon_timeline_and_bind():
     torch.testing.assert_close(tl["latest"]["predicate"], v3)
     assert pools.query_timeline(0, 2, by_occ=True, at_tick=20)["latest"]["occ_id"] == 2
 
+    # Refcounting (two binds -> refcount 2) and scheduled deletion sweep cleanly.
+    assert int(pools.sigma_refcount[0, slot]) == 2
+    assert pools.release_ref(0, slot) == 1
+    assert not bool(pools.sigma_scheduled_delete[0, slot])
+    assert pools.release_ref(0, slot) == 0
+    assert bool(pools.sigma_scheduled_delete[0, slot])
+    pools.sweep_deleted(0)
+    assert not bool(pools.sigma_active[0, slot])
+
     # Stream 1 stays completely independent; resize and reset clean.
     assert pools.binding_slot_of(1, 1) == -1
     pools.reset([0])
     assert pools.binding_slot_of(0, 1) == -1
     pools.resize_streams(4)
-    assert pools.sigma_active.shape == (4, 4) and pools.pi_active.shape == (4, 2)
+    assert pools.sigma_active.shape == (4, 4)
 
-    # MediumTermMemory exposes TemporarySymbolPools on .pools with retired candidate pools gone.
+    # MediumTermMemory exposes BindSymbolLinks on .bind_links with retired candidate/cache/Pi pools gone.
     mtm = MediumTermMemory(capacity=8, horizon=4, n_vectors=16, field_width=D, streams=2, concept_dim=D)
-    assert isinstance(mtm.pools, TemporarySymbolPools)
+    assert isinstance(mtm.bind_links, BindSymbolLinks)
+    assert not hasattr(mtm, "pools") and not hasattr(mtm, "_retrieved_meta")
     assert not hasattr(mtm, "objects") and not hasattr(mtm, "remembered_buffer")
     assert not hasattr(mtm, "candidate_growth") and not hasattr(mtm, "_cache")
     tok = mtm.open(('s', 0, 1), kind=BALLOON, when=1, value=v1)
     mtm.bind(tok, ('s', 1, 2), kind=POPPED, when=2, value=v2)
-    assert int(mtm.pools.sigma_active[0].sum()) == 1
-    mtm_tl = mtm.pools.query_timeline(0, 0)
+    assert int(mtm.bind_links.sigma_active[0].sum()) == 1
+    mtm_tl = mtm.bind_links.query_timeline(0, 0)
     assert [m["occ_id"] for m in mtm_tl["occurrences"]] == [int(mtm.entries[tok].transient), 2]
     _ = TRASHED
 

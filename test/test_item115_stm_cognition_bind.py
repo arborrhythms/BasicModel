@@ -1,5 +1,5 @@
 """Item 1.15 Phase 1 tests: decaying STM, reserved CognitiveState seats,
-temporary Sigma/Pi pools, ValueOps, LTM remember(), and 1-time/2-time concepts.
+BindSymbolLinks high-order temporary Sigmas, ValueOps, LTM remember(), and 1-time/2-time concepts.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import pytest
 from CognitiveState import CognitiveState
 from Memory import LTM0, WHERE_WIRES
 from STMWorkspace import DecayingSTM
-from TemporaryPools import TemporarySymbolPools
+from TemporaryPools import BindSymbolLinks
 from ValueOps import remember_to_ltm, visualize_ask, visualize_part, visualize_relation
 
 
@@ -40,47 +40,31 @@ def _occ(occ_id: int, intension: torch.Tensor, *, tick: int, where_val: float,
 
 
 def test_check1_enqueue_attend_vs_enqueue_dequeue_attend():
-    """Check 1: both advance 1 tick; only dequeue compiles head treelet & propagates on next attend."""
-    B, V_base, K_bind, K_comp, D = 1, 16, 4, 4, 8
-    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    """Check 1: both advance 1 tick; dequeue is inverse of enqueue and transfers head symbol back to CognitiveState."""
+    B, V_base, K_bind, D = 1, 16, 4, 8
     opened = torch.zeros(B, V_base, 2)
     opened[0, 3, 0] = 1.0  # active symbol in cognition
-    cog0 = CognitiveState.from_open(opened, bind_slots=K_bind, compile_slots=K_comp)
+    cog0 = CognitiveState.from_open(opened, bind_slots=K_bind)
     stm0 = DecayingSTM.empty(B, width=D)
 
     leaf = torch.ones(B, D) * 0.5
+    ev = torch.tensor([[0.85, 0.15]])
     sym3 = torch.tensor([3])
-    stm_a, slot_a = DecayingSTM.enqueue(stm0, None, intension=leaf, symbol=sym3, tick=torch.tensor([1]))
+    stm_a, slot_a = DecayingSTM.enqueue(stm0, None, intension=leaf, evidence=ev, symbol=sym3, tick=torch.tensor([1]))
     assert int(slot_a[0]) >= 0
 
-    # Branch A: enqueue -> attend (chunk stays in STM and decays by 1/8; no compile seat lit)
-    pools_a = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
-    pools_a.restore(pools.snapshot())
+    # Branch A: enqueue -> attend (chunk stays in STM and decays by 1/8; base cognition unchanged)
     stm_after_a = DecayingSTM.tick_decay(stm_a)
-    cog_after_a = pools_a.propagate_staged(cog0)
     assert float(stm_after_a.recency[0, slot_a[0]]) == pytest.approx(0.875)
-    assert float(cog_after_a.compile_slice.abs().sum()) == 0.0
+    assert float(cog0.bind_slice.abs().sum()) == 0.0
 
-    # Branch B: enqueue -> dequeue -> attend (head compiled into Pi pool; propagated on next attend)
-    pools_b = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
-    pools_b.restore(pools.snapshot())
-    stm_after_dq, desc = DecayingSTM.dequeue_head(stm_a)
+    # Branch B: enqueue -> dequeue -> attend (head symbol transfers back into darkened CognitiveState, no Pi pool)
+    dark_cog = CognitiveState.from_open(torch.zeros(B, V_base, 2), bind_slots=K_bind)
+    stm_after_dq, cog_after_dq, desc = DecayingSTM.dequeue_to_cognitive(stm_a, dark_cog)
     assert bool(desc["valid"][0]) and not bool(DecayingSTM.roots_mask(stm_after_dq).any())
-    seat_idx, pi_slot = pools_b.compile_treelet(
-        0,
-        leaves_intension=desc["intension"],
-        leaves_symbol=desc["symbol"],
-        result_intension=desc["intension"][0],
-        result_evidence=torch.tensor([0.9, 0.1]),
-        base_symbols=V_base,
-    )
-    assert seat_idx == V_base + K_bind + pi_slot
-    # Before next attend: result is staged, NOT yet visible in CognitiveState.
-    assert float(cog0.symbols[0, seat_idx].abs().sum()) == 0.0
-    # Next attend advances tick and propagates compiled result into CognitiveState.
+    torch.testing.assert_close(cog_after_dq.symbols[0, 3], ev[0])
+    assert cog_after_dq.bind_slots == K_bind
     stm_after_b = DecayingSTM.tick_decay(stm_after_dq)
-    cog_after_b = pools_b.propagate_staged(cog0)
-    torch.testing.assert_close(cog_after_b.symbols[0, seat_idx], torch.tensor([0.9, 0.1]))
     assert not bool(stm_after_b.valid.any())
 
 
@@ -114,8 +98,8 @@ def test_check2_attend_two_occurrences_enqueue_reverse_order():
 
 def test_check3_box_bricks_move_transitive_bind_and_timeline():
     """Check 3: bind(box, it1) + bind(it1, it2) unifies into one flat Sigma symbol with time-ordered retrieval."""
-    B, V_base, K_bind, K_comp, D = 1, 12, 4, 2, 8
-    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    B, V_base, K_bind, D = 1, 12, 4, 8
+    pools = BindSymbolLinks(B, bind_slots=K_bind, width=D)
     box_vec = torch.tensor([1., 0., 0., 0., 0., 0., 0., 0.])
     empty_pred = torch.tensor([0., 1., 0., 0., 0., 0., 0., 0.])
     filled_pred = torch.tensor([0., 0., 1., 0., 0., 0., 0., 0.])
@@ -130,7 +114,7 @@ def test_check3_box_bricks_move_transitive_bind_and_timeline():
     assert slot1 == slot2 and seat1 == seat2 == V_base + slot1
 
     # Sync into CognitiveState reserved tail and verify flat equivalence class.
-    cog = CognitiveState.from_open(torch.zeros(B, V_base, 2), bind_slots=K_bind, compile_slots=K_comp)
+    cog = CognitiveState.from_open(torch.zeros(B, V_base, 2), bind_slots=K_bind)
     cog = pools.sync_to_cognitive_state(cog)
     assert float(cog.symbols[0, seat1, 0]) == pytest.approx(1.0)
 
@@ -147,8 +131,8 @@ def test_check3_box_bricks_move_transitive_bind_and_timeline():
 
 def test_check4_ambiguous_antecedent_isolated_across_explore_rounds():
     """Check 4: cat vs dog bindings for 'it bit me' stay isolated across explore/exploit snapshots."""
-    B, V_base, K_bind, K_comp, D = 1, 10, 4, 2, 6
-    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    B, V_base, K_bind, D = 1, 10, 4, 6
+    pools = BindSymbolLinks(B, bind_slots=K_bind, width=D)
     cat_v = torch.tensor([1., 0., 0., 0., 0., 0.])
     dog_v = torch.tensor([0., 1., 0., 0., 0., 0.])
     it_v = torch.tensor([0.5, 0.5, 0., 0., 0., 0.])
@@ -177,8 +161,8 @@ def test_check4_ambiguous_antecedent_isolated_across_explore_rounds():
 
 def test_check5_two_boxes_same_look_only_moved_box_binds_motion():
     """Check 5: two boxes observed in one look both fit containment, while move binds only the moved box."""
-    B, V_base, K_bind, K_comp, D = 1, 8, 4, 2, 6
-    pools = TemporarySymbolPools(B, bind_slots=K_bind, compile_slots=K_comp, width=D)
+    B, V_base, K_bind, D = 1, 8, 4, 6
+    pools = BindSymbolLinks(B, bind_slots=K_bind, width=D)
     box_proto = torch.tensor([1., 0., 0., 0., 0., 0.])
     moved_pred = torch.tensor([0., 0., 1., 0., 0., 0.])
 
@@ -417,8 +401,8 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
 
 def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, monkeypatch):
     """End-to-end live-loop check on BasicModel: attend 1/8 recency decay,
-    dequeue() -> TemporarySymbolPools Pi -> CognitiveState.compile_slice propagation,
-    and bind() -> CognitiveState.bind_slice -> AttentionNetwork tail sensitivity."""
+    dequeue() returning STM concept directly back to CognitiveState (after nothing() darkens),
+    and bind() -> BindSymbolLinks refcount/scheduled-delete + CognitiveState.bind_slice -> AttentionNetwork."""
     from Language import LanguageSpace
     from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing, use_eager_reading
@@ -440,7 +424,8 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
     try:
         nominate(model, ("alpha", "beta"))
         owner = model._concept_owner()
-        assert hasattr(owner.mtm, "pools") and not hasattr(owner.mtm, "objects")
+        assert hasattr(owner.mtm, "bind_links")
+        assert not hasattr(owner.mtm, "pools") and not hasattr(owner.mtm, "objects")
 
         chooser = model._stm_reducer()
         choose_look = chooser.choose_look
@@ -448,9 +433,8 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         deq_idx = names.index("dequeue")
         nothing_idx = names.index("nothing")
         cog_idx = names.index("cognize")
-        script = ["enqueue", "dequeue", "cognize", "nothing"]
+        script = ["enqueue", "nothing", "dequeue", "cognize"]
         pushed_once = False
-        seen_tail_after_cognize = []
         seen_recency = []
 
         orig_choose = Attends._choose_round
@@ -461,8 +445,6 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
                 from Memory import STMChunks
                 if len(held_stack) > STMChunks.RECENCY:
                     seen_recency.append(float(held_stack[STMChunks.RECENCY][0].max().item()))
-            if pool_carry is not None and int(pool_carry[0].shape[1]) > owner.mtm.pools.bind_slots:
-                seen_tail_after_cognize.append(pool_carry[0][:, owner.mtm.pools.bind_slots:].clone())
             return orig_choose(
                 self, state, rounds, inputs, held_stack, slots, grammar, buffer,
                 pool_carry=pool_carry, rem_carry=rem_carry,
@@ -476,15 +458,15 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
             if bool(push.any()) and not pushed_once:
                 pushed_once = True
                 action = can_attend.long().new_full(can_attend.shape, push_col)
+            elif pushed_once and "nothing" in script:
+                script.remove("nothing")
+                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + nothing_idx)
             elif pushed_once and "dequeue" in script and bool(tree_open[0, deq_idx]):
                 script.remove("dequeue")
                 action = can_attend.long().new_full(can_attend.shape, push_col + 1 + deq_idx)
             elif pushed_once and "cognize" in script:
                 script.remove("cognize")
                 action = can_attend.long().new_full(can_attend.shape, push_col + 1 + cog_idx)
-            elif pushed_once and "nothing" in script:
-                script.remove("nothing")
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + nothing_idx)
             elif bool(can_attend.any()):
                 action = torch.zeros_like(can_attend, dtype=torch.long)
             else:
@@ -498,29 +480,31 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         with torch.no_grad():
             read(model, "alpha beta")
 
-        assert int(owner.mtm.pools.pi_active[0].sum()) >= 1
-        assert any(float(t.abs().sum()) > 0.0 for t in seen_tail_after_cognize)
+        assert len(seen_recency) >= 1
         cog = model.conceptualSpace.stm.model_state.cognitive_state
-        assert float(cog.symbols[0, :cog.effective_base].abs().sum()) == 0.0  # darkened by nothing()
-        assert cog.compile_slots == owner.mtm.pools.compile_slots
-        assert float(cog.compile_slice.abs().sum()) > 0.0
+        # dequeue() restored STM's symbol activation directly into base CognitiveState after nothing() darkened it.
+        assert float(cog.symbols[0, :cog.effective_base].abs().sum()) > 0.0
 
-        # bind() surfaces directly in CognitiveState.bind_slice and shifts RequestRead output.
-        seat, _slot = owner.mtm.pools.bind(
+        # bind() surfaces directly in CognitiveState.bind_slice, shifts AttentionNetwork, and releases/sweeps via BindSymbolLinks.
+        seat, slot = owner.mtm.bind_links.bind(
             0,
             {"occ_id": 10, "intension": torch.ones(int(owner.concept_dim)), "tick": 1},
             {"occ_id": 11, "intension": torch.ones(int(owner.concept_dim)), "tick": 2},
             base_symbols=int(owner.nVectors),
         )
         assert seat >= int(owner.nVectors)
-        tail = owner.mtm.pools.tail_activations(1, device=cog.symbols.device, dtype=cog.symbols.dtype)
+        tail = owner.mtm.bind_links.tail_activations(1, device=cog.symbols.device, dtype=cog.symbols.dtype)
         with torch.no_grad():
             model.request_read.tail_proj.weight.fill_(0.2)
             h_before = model.attention_network.encode_round(cog, torch.ones(1, dtype=torch.bool))
-            cog_bound = owner.mtm.pools.sync_to_cognitive_state(cog)
+            cog_bound = owner.mtm.bind_links.sync_to_cognitive_state(cog)
             assert float(cog_bound.bind_slice.abs().sum()) > 0.0
             h_after = model.attention_network.encode_round(cog_bound, torch.ones(1, dtype=torch.bool))
             assert not torch.allclose(h_before, h_after)
+            assert owner.mtm.bind_links.release_ref(0, slot) == 0
+            assert bool(owner.mtm.bind_links.sigma_scheduled_delete[0, slot])
+            owner.mtm.bind_links.sweep_deleted(0)
+            assert not bool(owner.mtm.bind_links.sigma_active[0, slot])
             _ = tail
     finally:
         model.End()
