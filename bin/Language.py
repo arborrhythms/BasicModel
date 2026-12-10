@@ -12482,8 +12482,17 @@ class LanguageSpace(nn.Module):
     # root top-down into the attended sensory buffer without consuming the tree;
     # ``nothing`` and ``everything`` darken or illuminate the symbolic field.
     DIRECTED_RELATIONS = ('is-a', 'has-a')
-    FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything')
-    TREE_OPERATORS = ('act', 'dequeue', *FIELD_OPERATORS, 'remember')
+    # ``imagine`` is the general top-down operation: the active concepts fall
+    # through every order and fill the attended sensory buffer. ``noun`` and
+    # ``verb`` isolate the one strongest active concept that reads one time,
+    # or two (:meth:`Spaces.ConceptualSpace.concept_temporal_arity`).
+    # The menu's embeddings are positional, so later operators come after
+    # ``remember`` and no earlier column moves.
+    LATER_FIELD_OPERATORS = ('imagine', 'noun', 'verb')
+    FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything',
+                       *LATER_FIELD_OPERATORS)
+    TREE_OPERATORS = ('act', 'dequeue', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'remember',
+                      *LATER_FIELD_OPERATORS)
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12654,6 +12663,8 @@ class LanguageSpace(nn.Module):
                 declare(i, PUSH_WRITES)
             if name in ('act', 'apply', 'dequeue', 'remember'):
                 declare(i, TREE_WRITES)
+            if name == 'imagine':
+                declare(i, LOOK_WRITES)
             if name == 'visualize':
                 declare(i, LOOK_WRITES)
             elif name in self.FIELD_OPERATORS:

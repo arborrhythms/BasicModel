@@ -12,7 +12,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
 | Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
-| Loop controls | `attend`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `nothing`, `everything`, `remember`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
+| Loop controls | `attend`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on a closed sentence.
 
@@ -43,6 +43,8 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `apply` | C. Present the root to the field and remove it. | [test_apply_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay (`attend`/`cognize` decay STM recency by `1/8`). | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
 | `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
+| `imagine` | C and P. The field down through every order, and what it lights into the buffer. | [test_imagine_falls_through_every_order_and_fills_the_sensory_buffer](../test/test_item14_tree_operators.py) |
+| `noun`, `verb` | C. Keep the one strongest active concept that reads one time, or two; darken the rest. | [test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs](../test/test_item115_stm_cognition_bind.py) |
 | `remember` | C. Snapshot STM root at current `.state`, clear STM, charge conceptual-field reconstruction loss, and commit directly to `LTM0` on close. | [test_remember_writes_directly_to_ltm_with_state_and_recon_loss](../test/test_mtm_remember_and_states.py) |
 | `dequeue` | C. Compile head treelet into the temporary `Pi` pool (staged for next `attend`/`cognize`) and remove it from STM. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
 | `act` | A and S2. Paint the root on the motor field and remove it; in thought, record an emission. | [test_act_speaks_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |

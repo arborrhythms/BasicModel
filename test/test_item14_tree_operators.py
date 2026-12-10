@@ -76,7 +76,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything imagine noun verb'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -323,15 +323,16 @@ def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
     assert attended(buffers[-1])[0] != first
 
 
-def test_the_loop_holds_no_retain_drop_push_think_imagine_or_next(tmp_path, monkeypatch):
+def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch):
     from Language import LanguageSpace
     assert LanguageSpace.TREE_OPERATORS == (
         'act', 'dequeue', 'apply', 'conceptualize', 'visualize',
         'parts', 'wholes', 'cognize', 'nothing', 'everything', 'remember',
+        'imagine', 'noun', 'verb',
     )
     assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson
-    for gone in ('retain', 'drop', 'push', 'think', 'imagine', 'next'):
+    for gone in ('retain', 'drop', 'push', 'think', 'next'):
         with pytest.raises(ValueError, match='rulesAvailable'):
             lesson(tmp_path, monkeypatch, f'attend done {gone}').End()
 
@@ -418,13 +419,14 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
     finally:
         model.End()
 
-@pytest.mark.parametrize('operation', ['conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything'])
+@pytest.mark.parametrize('operation', ['conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything',
+                                       'imagine', 'noun', 'verb'])
 def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
     trees = read(tmp_path, monkeypatch, ['visualize', operation])
     before, after = trees[-2:]
     assert torch.equal(before[C.STACK], after[C.STACK])
     assert filled(painted[-1]) == []
-    if operation == 'visualize':
+    if operation in ('visualize', 'imagine'):
         assert int(buffers[-1].unit[0]) == -1
     else:
         torch.testing.assert_close(buffers[-1].activity, buffers[-2].activity)
@@ -828,3 +830,44 @@ def test_wholes_and_parts_cross_every_order_and_one_level_stops_at_the_next(monk
     seed[:, top, 0] = .7
     fallen = project('parts', seed)
     assert fallen[0, mid, 0] > .4 and fallen[0, x, 0] > .4
+
+
+def test_imagine_falls_through_every_order_and_fills_the_sensory_buffer(monkeypatch):
+    """``imagine`` is the general top-down operation: from a concept two
+    orders up, activity falls to the order-zero concept under it, and that
+    concept's percept is what the attended buffer then holds. The unselected
+    row keeps its field and its buffer."""
+    import Spaces
+    from types import SimpleNamespace
+    from BasicPercepts import attended_capacity
+    from SentenceAttends import Attends, AttendBuffer, LookInputs
+    from basic_fixtures import feature
+    from symbol_fixtures import only_stated, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    from test_item14_unit_delay import _keyed
+
+    _keyed(monkeypatch, on=False)
+    owner = _cs(nS=64, order=3)
+    x = _mint_row(owner, 0, 9001)
+    mid = _mint_row(owner, 1, 9101)
+    top = _mint_row(owner, 2, 9201)
+    feature(owner, x, 'ps', 123, size=1.)
+    percept, = [p for p, _ in owner.order_zero.entries(x) if p < len(owner.basic_percepts.index)]
+    weigh(owner, owner.add_concept_edge(mid, x), 1.)
+    weigh(owner, owner.add_concept_edge(top, mid), 1.)
+    only_stated(Spaces._concept_alloc_of(owner).layer(0), mid, top)
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
+    selected = torch.tensor([True, False])
+    seed = torch.zeros(2, owner.nVectors, 2)
+    seed[:, top, 0] = .7
+    inputs = LookInputs(None, None, None, seed, None, None, None, None, None)
+    ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
+    activity = torch.zeros(2, attended_capacity())
+    buf = AttendBuffer(torch.tensor([17, 18]), ids, activity, None)
+    result, seen = Attends._field_step(looks, 'imagine', selected, None, inputs, buf)
+    assert result.current[0, mid, 0] > .4 and result.current[0, x, 0] > .4
+    torch.testing.assert_close(result.current[1], seed[1])
+    assert seen.unit.tolist() == [-1, 18]
+    assert seen.activity[0, seen.percepts[0] == percept].sum() > 0
+    torch.testing.assert_close(seen.percepts[1], ids[1])
+    torch.testing.assert_close(seen.activity[1], activity[1])

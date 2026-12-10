@@ -1036,6 +1036,26 @@ class Attends:
             field = torch.zeros_like(field)
         elif name == 'everything':
             field = torch.stack((torch.ones_like(field[..., 0]), torch.zeros_like(field[..., 1])), dim=-1)
+        elif name in ('noun', 'verb'):
+            # Isolate the one strongest active concept of the kind: a noun
+            # reads one time, a verb two. Every other seat goes dark.
+            arity = owner.concept_temporal_arity().to(field.device)[:field.shape[0]]
+            kind = (arity == (1 if name == 'noun' else 2))[:, None, None]
+            strength = torch.where(kind, field[..., 0], torch.full_like(field[..., 0], -1.))
+            best = strength.argmax(0, keepdim=True)
+            keep = kind & (rows[:, None, None] == best) & (field[..., 0] > 0)
+            field = torch.where(keep[..., None], field, torch.zeros_like(field))
+        elif name == 'imagine':
+            # The general top-down operation: the active concepts fall through
+            # every order, and what they light fills the sensory buffer.
+            field = IntensionProcess.process(owner, field, include_wholes=False, include_parts=True)
+            if buffer is not None:
+                percepts = range(len(owner.basic_percepts.index))
+                values = rows_asked(owner.order_zero, percepts, field, charted=True, known=past(owner, field[..., 0]))
+                lit, strength = strongest(percepts, values.squeeze(2))
+                buffer = buffer._replace(unit=torch.where(selected, -1, buffer.unit),
+                    percepts=torch.where(selected[:, None], lit.to(buffer.percepts), buffer.percepts),
+                    activity=torch.where(selected[:, None], strength.to(buffer.activity), buffer.activity))
         elif name == 'conceptualize':
             zero = _buffer_concepts(owner, buffer, rows, current, include_delay=True)
             width = zero.shape[0]

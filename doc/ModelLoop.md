@@ -110,12 +110,12 @@ An example, as the intended reading. In *the cat jumped*, *cat* is a noun: it is
 
 Surface transformations are verbs of the same kind. Markers, delimiters, tense and aspect each sit one order above the nodes they change. Past tense sits on top of a verb and adds a *d* to its end; at a lower level of the tree the same verb turns *see* into *saw*.
 
-Two operators isolate the active symbol in each case. They are proposed, and are not yet in the code.
+Two operators isolate the active symbol in each case.
 
-- **`noun`** — Isolate the active noun: the one symbol active among those formed at a single order.
-- **`verb`** — Isolate the active verb: the one symbol active an order above the noun it applies to.
+- **`noun`** — Keep the one strongest active noun and darken the rest of the field.
+- **`verb`** — Keep the one strongest active verb and darken the rest of the field.
 
-L1 regularization should leave only one symbol active per noun or verb, which is what would make each isolable. This part needs a fuller specification. Still open: what `noun` and `verb` return (a node, or an activation), and how a verb's effect on its noun is measured.
+L1 regularization should leave only one symbol active per noun or verb, so that the strongest is the only one. Still open: how a verb's effect on its noun is measured.
 
 #### Relation and arithmetic
 

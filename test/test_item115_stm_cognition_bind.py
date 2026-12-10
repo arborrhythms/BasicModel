@@ -414,6 +414,30 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     assert bool(cs.is_noun_concept_mask()[noun_row]) and not bool(cs.is_verb_concept_mask()[noun_row])
     assert bool(cs.is_verb_concept_mask()[verb_row]) and bool(cs.is_verb_concept_mask()[higher_verb])
 
+    # ``noun`` and ``verb`` isolate the one strongest active concept of the kind.
+    from types import SimpleNamespace
+    from SentenceAttends import Attends, LookInputs
+    looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=cs))
+    selected = torch.tensor([True, False])
+    field = torch.zeros(2, cs.nVectors, 2)
+    for row, strength in ((noun_row, .6), (higher_noun, .8), (verb_row, .9), (higher_verb, .5)):
+        field[:, row, 0] = strength
+    field[:, noun_row, 1] = .2
+    inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+    for name, kept in (('noun', higher_noun), ('verb', verb_row)):
+        result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
+        lit = result.current[0, :, 0].nonzero().flatten().tolist()
+        assert lit == [kept]
+        torch.testing.assert_close(result.current[0, kept], field[0, kept])
+        assert not result.current[0, :, 1].count_nonzero()
+        torch.testing.assert_close(result.current[1], field[1])
+    # Nothing of the kind active: the field goes dark, and no seat is invented.
+    only_verbs = torch.zeros(2, cs.nVectors, 2)
+    only_verbs[:, verb_row, 0] = .9
+    dark, _ = Attends._field_step(looks, 'noun', selected, None,
+                                  LookInputs(None, None, None, only_verbs, None, None, None, None, None), None)
+    assert not dark.current[0].count_nonzero()
+
 
 def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, monkeypatch):
     """End-to-end live-loop check on BasicModel: attend 1/8 recency decay,
