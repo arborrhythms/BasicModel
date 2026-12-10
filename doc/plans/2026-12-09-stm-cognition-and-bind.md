@@ -4,7 +4,7 @@
 
 STM is a graph operator with a symbolic workspace. Cognition processes percepts, compiles treelets, and drives motor output. STM exchanges symbols with cognition. Only `bind()` gives STM explicit access to MTM.
 
-`.state` is stamped at every `attend()` via wavefunction collapse (the direction of attention), never written or assigned in `remember()`. Rather than running separate explore/exploit passes, one operator loop starts from open attention, reuses shared `Idea` fragments across alternative attachments or bindings, and calls `remember()` to contribute each derived clause together with its derivation's `.state` into one complex WFF (`S₁ AND S₂ AND S₃`) in LTM ([Joint state and complex WFFs](../ModelLoop.md#joint-state-and-complex-wffs)).
+`.state` is the two evidence lanes that attention writes on a percept at `attend()`. It is muxed into concepts from there, and `remember()` neither writes it nor strips it: it stores the idea as it stands. Rather than running separate explore/exploit passes, one operator loop starts from open attention, reuses shared `Idea` fragments across alternative attachments or bindings, and calls `remember()` for each derived clause of one complex WFF (`S₁ AND S₂ AND S₃`) in LTM ([One loop and complex WFFs](../ModelLoop.md#one-loop-and-complex-wffs)).
 
 | Operation | Effect |
 |---|---|
@@ -35,13 +35,15 @@ MTM retains only active binding-symbol references (mapping immutable source `.wh
 
 Time-ordered retrieval over an equivalence class’s members (taking the latest state at or before query `.when`) recovers updated conditions (filled at the move) while preserving earlier conditions (`empty` at `t₀`). Cognition supplies the relationships among histories in event space; a literal wave equation would require a separate specification of amplitudes and their evolution.
 
-`.state` answers under which understanding of an event a complete relation holds (for example, `"Alec helped Bea"` under α vs. `"Bea helped Alec"` under β, or alternative attachments of `"I saw the man with the telescope"`), without mutating shared open-attention observations in place.
+`.state` is not a label for a reading. Alternative readings (the two attachments of `"I saw the man with the telescope"`, or `"Alec helped Bea"` beside `"Bea helped Alec"`) are kept as whole clauses of one WFF, each with its ordered operands, without mutating shared open-attention observations in place. Their `.state` differs only where their looks differed.
 
 Occurrences from the same look keep distinct occurrence references. Binding lets attention form a temporary equivalence class over occurrences while preserving observed particulars. Generalization can disregard a different distinction: two objects with separate histories can satisfy the same intension for a particular action.
 
-Separate explore/exploit passes are replaced by one operator loop (Item 1.1 target; runtime migration from `SentenceFork` / `singlePassExplore` tracked in [Where the code differs now](#where-the-code-differs-now)): starting from one open-attention observation, the loop can reuse a well-supported `Idea` fragment, try another attachment or binding, and call `remember()` to contribute each clause together with its `.state` into one complex WFF (`S₁ AND S₂ AND S₃`), charged its open-attention conceptual-field reconstruction loss. Visualization-valued `part` / `ask` (casting relation readouts into perceptible space) are bundled into the same Item 1.15 implementation pass.
+Separate explore/exploit passes are replaced by one operator loop (Item 1.1 target; runtime migration from `SentenceFork` / `singlePassExplore` tracked in [Where the code differs now](#where-the-code-differs-now)): starting from one open-attention observation, the loop can reuse a well-supported `Idea` fragment, try another attachment or binding, and call `remember()` for each clause of one complex WFF (`S₁ AND S₂ AND S₃`), charged its open-attention conceptual-field reconstruction loss. Visualization-valued `part` / `ask` (casting relation readouts into perceptible space) are bundled into the same Item 1.15 implementation pass.
 
 ## Trust, narrative and `.state`
+
+*Superseded in part (Alec, 2026-12-10): `.state` is only the two evidence lanes written at `attend()`, described in the next section. The coordinate for a source or a narrative described here is not part of that design and is left to a later specification.*
 
 A user can load a set of truths into LTM with a degree of trust. LTM trains the network on them up to that degree and no further.
 
@@ -51,7 +53,7 @@ The stories one point of view supplies are all given the same coordinate on `.st
 
 ## `.state` as the trace of attention (proposed, not implemented)
 
-This section records the unified `ModelLoop` `.state` design ([Joint state and complex WFFs](../ModelLoop.md#joint-state-and-complex-wffs)). The runtime code does not yet behave this way across all paths; the four remaining implementation deltas are listed at the end of this section.
+This section records the unified `ModelLoop` `.state` design ([One loop and complex WFFs](../ModelLoop.md#one-loop-and-complex-wffs)). The runtime code does not yet behave this way across all paths; the four remaining implementation deltas are listed at the end of this section.
 
 ### Principle
 
@@ -97,18 +99,20 @@ Comparing use with presence gives four cases.
 
 ### Memory
 
-`.state` is not written or assigned in `remember()`. It is stamped when a percept meets the observer at `attend()` (wavefunction collapse), and `remember()` contributes each derived clause together with its derivation's `.state` directly into one complex WFF (`S₁ AND S₂ AND S₃`) in LTM, preserving shared `Idea` fragments and joint operand correlations (`"S₁ holds under α, and S₂ holds under β"`). A later `measure()` within α recovers who helped whom, while questions that agree across states draw on both. The sentence is scored for WFF validity and how faithfully the remembered WFF reconstructs the open-attention conceptual field.
+`remember()` neither writes `.state` nor strips it. The two lanes are written on the percept at `attend()`, pass into the concepts with everything else, and are transformed as the concepts combine. By the time STM holds a sentence, what remains of them is part of the idea, and `remember()` stores that idea as it stands. Called once per clause, it builds one complex WFF (`S₁ AND S₂ AND S₃`) in LTM, preserving shared `Idea` fragments and each relation's ordered operands. The sentence is scored for WFF validity and how faithfully the remembered WFF reconstructs the open-attention conceptual field.
+
+There is one `.state`. No label names a reading: two readings differ in `.state` only where they were reached by different looks.
 
 ### Where the code differs now
 
 1. **Two-lane `(sought, avoided)` admission & `.state` stamping at `attend()`:** The way back still nets the lanes (`Salience.rows_asked` reduces concepts to `for - against`, `SentenceAttends.strongest` drops negative values, and `RequestRead.request` fixes the against-lane at zero). `architecture.parallelState` is off by default, and `.state` is not yet stamped at `attend()` on every look.
-2. **STM & `remember()` runtime semantics (`bin/SentenceAttends.py`, `bin/ValueOps.py`):** `SentenceAttends.py` still runs tuple `STMChunks` rather than `DecayingSTM` (`bin/STMWorkspace.py`), clears all of STM on `remember()` (preventing shared `Idea` fragment reuse across clauses), and strips `.state` instead of contributing `(clause, .state)` entries into one complex `S₁ AND S₂ AND S₃` WFF.
+2. **STM & `remember()` runtime semantics (`bin/SentenceAttends.py`, `bin/ValueOps.py`):** `SentenceAttends.py` still runs tuple `STMChunks` rather than `DecayingSTM` (`bin/STMWorkspace.py`), clears all of STM on `remember()` (preventing shared `Idea` fragment reuse across clauses), and keeps each record apart, with no operator that joins clauses into one complex `S₁ AND S₂ AND S₃` WFF without pooling them. Once `.state` is written at `attend()`, `remember()` needs no change to carry it.
 3. **Single operator loop (`bin/Models.py`):** `Models.py` still executes separate serial explore/exploit passes (`for path_index, draw in enumerate(draws):` / `SentenceFork`) rather than one operator loop calling `remember()` across alternative attachments/bindings in one verbose sentence.
 4. **Live `dequeue()` transfer (`bin/SentenceAttends.py`):** `dequeue()` still drops the oldest STM entry unused (`test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing`) instead of transferring the head back to `CognitiveState` (allocating a temporary refcounted MTM concept + pass-through symbol for novel ideas).
 
 ### Deferred
 
-- A narrative ordinate that keeps apart two accounts that differ without being opposed. Two lanes do not provide one.
+- A coordinate for a source or a narrative. `.state` is not one.
 - `.state` for a truth set a user supplies at startup, where the supplied trust would be the starting certainty.
 
 ### Reading

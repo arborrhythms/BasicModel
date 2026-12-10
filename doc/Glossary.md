@@ -494,9 +494,9 @@ legacy alias `LTM1`) hold binary relations between ideas, symbols, and
 relations. It is recalled by content inner product or metadata query and
 projected into cognition / STM.
 `remember` stores an idea in LTM and is charged in proportion to how far the
-intension fails to reconstruct the conceptual field. It takes no account of
-`.state`, and `.state` is not stored: a memory holds what was seen without
-the stance that fixed it (Alec, 2026-12-10).
+intension fails to reconstruct the conceptual field. It neither writes `.state` nor strips it: the two lanes
+written at `attend` are by then part of the idea's concepts, and the idea is
+stored as it stands (Alec, 2026-12-10).
 
 ## Attention
 
@@ -540,8 +540,10 @@ strong evidence either way makes it important, and the direction travels
 with it without deciding whether it is seen. This is the design; the source
 does not yet behave so (the
 [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists the
-differences). A narrative ordinate, which would keep apart two accounts that
-differ without being opposed, is left to a later specification.
+differences). From the percept the two lanes are muxed into the concepts that read it and
+are transformed as those concepts combine. There is one `.state`: no label
+names a reading, and two readings differ in it only where they were reached
+by different looks.
 
 **Collapse.** The loss of one lane to the other: `measure` cancels what the
 two lanes share, and the remainder is certainty. Attention selects and does

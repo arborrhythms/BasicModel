@@ -38,16 +38,16 @@ The model takes one broad reading of the input before it chooses a focus.
 
 ### Multiple Focussed Attention Rounds
 
-There are no separate explore and exploit passes. On each round one operator loop chooses one operator from one menu, reading cognition, the field and STM, building one complex WFF (`S₁ AND S₂ AND S₃`) from one open-attention observation by calling `remember` for each clause it constructs while reusing shared `Idea` fragments across clauses ([Joint state and complex WFFs](#joint-state-and-complex-wffs)).
+There are no separate explore and exploit passes. On each round one operator loop chooses one operator from one menu, reading cognition, the field and STM. From one open-attention observation it can build one complex WFF, `S₁ AND S₂ AND S₃`, calling `remember` for each clause and reusing the fragments the clauses share ([One loop and complex WFFs](#one-loop-and-complex-wffs)).
 
 - **Legality** — Learned. Any operator may be chosen; one whose precondition fails does nothing and is charged.
 - **Availability** — Grows with age. Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operators on perception and cognition later.
 - **Ending** — A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty.
-- **Cost** — Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for failing to validate its WFF or reconstruct the open-attention conceptual field. Because the sentence is scored for WFF validity and reconstitution of the conceptual field, richer multi-clause descriptions naturally recruit distinct attention-encoded `.state`s.
+- **Cost** — Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for a WFF that is not valid or does not reconstruct the open-attention conceptual field.
 
 #### Expected STM traversal for comprehension
 
-Words arrive by `attend` and enter STM by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` contributes the constructed clause (retaining its derivation's `.state`) without clearing shared `Idea` fragments needed by later clauses, and `act` writes what is active to motor cortex.
+Words arrive by `attend` and enter STM by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` keeps the constructed clause without clearing the fragments that later clauses share, and `act` writes what is active to motor cortex.
 
 ### System2 Operations
 
@@ -92,21 +92,20 @@ One network, evaluated once per round, both chooses the round's operator and, wh
 - **Admission** — A percept enters the sensory cortex by the sum of its two lanes. Strong evidence in either direction makes it important, and conflict most of all. The direction travels with the percept as `.state` and never decides whether it is seen.
 - **Selection only** — Attention decides where a question is put to the field; the evidence alone decides the answer. Two observers with the same evidence collapse it the same way.
 - **Collapse** — `measure` applied to the lanes. What the two share is cancelled, and the remainder is certainty. Open attention admits every interpretation; focus builds certainty by eliminating conflicting evidence.
-- **Memory** — `.state` is not written or assigned in `remember`; it is already stamped at `attend` (wavefunction collapse) by the direction of attention. `remember` contributes each derived clause together with the `.state` under which its derivation supports it into the complex WFF (`S₁` under α, `S₂` under β) and LTM, preserving joint correlations across operands rather than pooling marginals across states.
+- **Memory** — `remember` neither writes `.state` nor strips it. The two lanes are written on the percept at `attend`, pass into the concepts with everything else, and are transformed as the concepts combine. By the time STM holds a sentence, what remains of them is part of the idea, and `remember` stores that idea as it stands.
+- **One `.state`** — There is no label that names a reading. Two readings of one sentence differ in `.state` only where they were reached by different looks, which sought and avoided different things. Where the looks were the same, the readings are told apart by their structure.
 
 Determinacy arises only where an expectation meets evidence. Evidence alone does not collapse, and expectation alone is hallucination.
 
-### Joint state and complex WFFs
+### One loop and complex WFFs
 
-We propose replacing separate explore and exploit passes with one operator loop that can call `remember()` for each interpretation it constructs. The loop starts from one open-attention observation. It can reuse a well-supported fragment, try a different attachment or binding, and submit each resulting clause with its `.state`. Clauses that share a fragment can refer to the same Idea. Once their operands are ready, cognition can evaluate their state-conditioned applications together.
+Separate explore and exploit passes are to be replaced by one operator loop that can call `remember` for each interpretation it constructs. The loop starts from one open-attention observation. It can reuse a well-supported fragment, try a different attachment or binding, and submit each resulting clause. Clauses that share a fragment refer to the same Idea.
 
-The result is one complex WFF built from Ideas and Relations. “Alec typed” is the one-clause case. More generally, the root can express S₁ AND S₂ AND S₃, with each clause retaining the state in which it holds. The scope of AND is what makes this work: the field supports S₁ under α and S₂ under β. That lets one sentence describe both compatible facts and alternative readings. For “I saw the man with the telescope,” the WFF can retain both attachments while a read conditioned on α or β recovers who had the telescope in that interpretation.
+The result is one complex WFF built from Ideas and Relations. "Alec typed" is the one-clause case. More generally the root expresses S₁ AND S₂ AND S₃. One sentence can therefore hold both compatible facts and alternative readings: for "I saw the man with the telescope", the WFF can retain both attachments.
 
-The proposed `.state` coordinate answers a question that `.where` and `.when` leave open: under which understanding of the event does this relation hold? “Alec typed a sentence” and “Alec pressed a sequence of keys” can describe the same act, at the same place and time, at different levels of detail. Both descriptions may be accurate. Giving each a state lets the graph retain what each contributes and share the Ideas they have in common. In that sense, `.state` serves as a fifth dimension of the model’s event space. Its values distinguish readings. The numerical distance between two state labels need carry no meaning of its own.
+A relation is kept whole, with its ordered operands. If the field supports both "Alec helped Bea" and "Bea helped Alec", pooling the people and the verb loses who helped whom; two whole clauses under AND do not. Each clause carries the `.state` its own looks wrote, because that is already part of its concepts. The row is scored for the validity of the WFF and for how well it reconstructs the open-attention conceptual field.
 
-Physics offers a reason to preserve the joint state. Imagine two particles moving in opposite directions along a line. Across many trials, each particle is equally likely to move left or right. Those two individual summaries discard the most informative fact: whenever one goes left, the other goes right. Language has the same problem. If the field supports “Alec helped Bea” under α and “Bea helped Alec” under β, pooling the people and the verb loses who helped whom. A state belongs with the complete relation, including its ordered operands. During training, both readings can carry weight while preserving that correlation. This property already exists in classical joint distributions. Quantum superposition adds relative phase and interference, which would require further structure in the model. [IBM Quantum Learning on classical correlations](https://quantum.cloud.ibm.com/learning/en/courses/basics-of-quantum-information/multiple-systems/classical-information) · [IBM Quantum Learning on superposition](https://quantum.cloud.ibm.com/learning/en/modules/quantum-mechanics/superposition-with-qiskit)
-
-That gives `remember()` a precise role in the single loop. Each call contributes a clause together with the state under which its derivation supports it. The complex WFF asserts “S₁ holds under α, and S₂ holds under β.” A later `measure()` within α can ask who helped whom. A question whose answer agrees across states—“Did someone help?”—can draw on both. A question whose answer differs can preserve that ambiguity until further evidence favors a reading. This is the justification for combining exploration and exploitation in one sentence: the graph can learn from what the readings agree on while remembering exactly where they part company.
+This is the design. The code still runs separate passes (`architecture.singlePassExplore`), and no operator yet joins remembered clauses without pooling them: `conjunction` is the meet of two ideas.
 
 ## Operators
 
@@ -254,7 +253,7 @@ STM is an adjunct to cognition, and operates it.
 | Operator | Definition |
 | --- | --- |
 | `act` | Write the activation on the graph to motor cortex, as one stroke. Strokes accumulate over the rounds, and motor cortex writes to the output when the sentence closes. STM is left untouched. |
-| `remember` | Contribute a derived clause together with the `.state` stamped by its `attend` derivation into the complex WFF (`S₁ AND S₂ AND S₃`) and LTM. `remember` does not write `.state`, preserves joint operand correlations under that `.state`, and incurs a loss in proportion to how far the WFF fails to reconstruct the open-attention conceptual field. |
+| `remember` | Store the idea at the root in LTM, as it stands. It neither writes `.state` nor strips it: the two lanes written at `attend` are by then part of the idea's concepts. It may be called once for each clause of a complex WFF, and incurs a loss in proportion to how far the WFF fails to reconstruct the open-attention conceptual field. |
 | `done` | Close the row. |
 
 ### Value operations
