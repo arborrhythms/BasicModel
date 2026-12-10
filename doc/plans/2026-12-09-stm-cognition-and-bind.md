@@ -36,6 +36,8 @@ Time-ordered retrieval over an equivalence class’s members (taking the latest 
 
 Occurrences from the same look keep distinct occurrence references. Binding lets attention form a temporary equivalence class over occurrences while preserving observed particulars. Generalization can disregard a different distinction: two objects with separate histories can satisfy the same intension for a particular action.
 
+By default (`architecture.singlePassExplore=false`), when a reading produces remembered MTM slots (`.state`), each saved parse can be scored alongside the final rooted STM, and without a remembered slot, explore trials can still replay the reading and depart at eligible reading, binding, thought, or output choices. Set `architecture.singlePassExplore=true` to compose once by default and restrict unremembered explore departures to downstream thought or output choices.
+
 ## Trust, narrative and `.state`
 
 A user can load a set of truths into LTM with a degree of trust. LTM trains the network on them up to that degree and no further.

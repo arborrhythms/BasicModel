@@ -2,9 +2,6 @@
 
 The model runs in a loop after an input is presented. It first takes in the whole input with open attention. Then, one operation at a time, it attends, remembers, composes, thinks and acts, until it closes the sentence. Once the sentence is closed it may think about it. For the full specification of the single-MLP attention inputs and outputs, see [Attention](Attention.md).
 
-By default (`architecture.singlePassExplore=false`), when a reading produces remembered MTM slots (`.state`), each saved parse can be scored alongside the final rooted STM, and without a remembered slot, explore trials can still replay the reading and depart at eligible reading, binding, thought, or output choices (matching the [proposed STM, cognition, and pool-based binding spec](plans/2026-12-09-stm-cognition-and-bind.md)). Set `architecture.singlePassExplore=true` to compose once by default and restrict unremembered explore departures to downstream thought or output choices.
-
-
 Evidence has two lanes, written (for, against). A concept has an intension, its *idea*, and an extension, its *field*; the field is the space of symbolic activations. Short-term memory (STM) holds up to eight chunks, each a small tree; the one most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)). Other terms are in the [Glossary](Glossary.md).
 
 ## One Open Attention Round
