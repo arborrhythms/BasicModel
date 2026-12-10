@@ -6,16 +6,14 @@ This document defines the loop the model runs on an input, the attention network
 
 ## Terms
 
-| Term | Definition |
-| --- | --- |
-| Concept | A node of the cognitive graph. It has an intension and an extension. |
-| Idea | The intension of a concept. |
-| Field | The extension of a concept: the space of symbolic activations. An activation has two lanes, written (for, against). |
-| Order | The level of a concept in the graph. Order rises by one every time step, so one order up is one tick later. |
-| STM | Short-term memory: up to eight chunks, each a small tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)). |
-| MTM, LTM | Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered. |
-| Round | One choice of one operator. |
-| Row | One sentence of the batch, from its first round to `done`. |
+- **Concept** — A node of the cognitive graph. It has an intension and an extension.
+- **Idea** — The intension of a concept.
+- **Field** — The extension of a concept: the space of symbolic activations. An activation has two lanes, written (for, against).
+- **Order** — The level of a concept in the graph. Order rises by one every time step, so one order up is one tick later.
+- **STM** — Short-term memory: up to eight chunks, each a small tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)).
+- **MTM, LTM** — Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered.
+- **Round** — One choice of one operator.
+- **Row** — One sentence of the batch, from its first round to `done`.
 
 Other terms are in the [Glossary](Glossary.md).
 
@@ -23,33 +21,27 @@ Other terms are in the [Glossary](Glossary.md).
 
 After an input is presented the model runs three phases in order.
 
-| Phase | Rounds | What it does |
-| --- | --- | --- |
-| Open attention | one | Reads the whole input broadly. No operator is chosen. |
-| Focussed attention | many | Chooses one operator per round until the row closes. |
-| Thought | a fixed budget | Works on the closed sentence's question. |
+- **Open attention** (one round) — Reads the whole input broadly. No operator is chosen.
+- **Focussed attention** (many rounds) — Chooses one operator per round until the row closes.
+- **Thought** (a fixed budget) — Works on the closed sentence's question.
 
 ### One Open Attention Round
 
 The model takes one broad reading of the input before it chooses a focus.
 
-| Aspect | Rule |
-| --- | --- |
-| Direction | Bottom-up. Percepts (what, where, when) light candidate concepts, and concepts light the symbols that hold them. |
-| Location | Carried, so like content at two places stays apart. |
-| Delayed state | Excluded in animal cognition, where the open look uses the current observation alone. Otherwise it takes part. |
-| Result | Cognition active, and through it the field. Nothing reaches STM, and no choice is spent. |
+- **Direction** — Bottom-up. Percepts (what, where, when) light candidate concepts, and concepts light the symbols that hold them.
+- **Location** — Carried, so like content at two places stays apart.
+- **Delayed state** — Excluded in animal cognition, where the open look uses the current observation alone. Otherwise it takes part.
+- **Result** — Cognition active, and through it the field. Nothing reaches STM, and no choice is spent.
 
 ### Multiple Focussed Attention Rounds
 
 On each round the model chooses one operator from one menu, reading cognition, the field and STM.
 
-| Aspect | Rule |
-| --- | --- |
-| Legality | Learned. Any operator may be chosen; one whose precondition fails does nothing and is charged. |
-| Availability | Grows with age. Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operators on perception and cognition later. |
-| Ending | A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty. |
-| Cost | Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, and for the load it puts on memory. |
+- **Legality** — Learned. Any operator may be chosen; one whose precondition fails does nothing and is charged.
+- **Availability** — Grows with age. Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operators on perception and cognition later.
+- **Ending** — A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty.
+- **Cost** — Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, and for the load it puts on memory.
 
 #### Expected STM traversal for comprehension
 
@@ -61,36 +53,27 @@ Thought runs only on a closed sentence. One episode works on the sentence's ques
 
 ## Attention
 
-One network, evaluated once per round, both chooses the round's operator and, when that operator is `attend`, says where to look. The full specification is in [Attention](Attention.md); the tables below summarize it.
+One network, evaluated once per round, both chooses the round's operator and, when that operator is `attend`, says where to look. The full specification is in [Attention](Attention.md); the lists below summarize it.
 
 ### Inputs
 
-The trunk reads the state of the round and produces one hidden state *h*.
-
-| Input | Content |
-| --- | --- |
-| Cognition, present | The open activation over the concept rows, on both lanes. |
-| Cognition, primed | The delayed priming trace over the same rows. |
-| Words left | Whether unread words remain in the sentence. |
-| Place | The last attended `.where` start and extent, and the `.when` band. |
-| STM | The held tree nodes (intension, evidence, order, activity, whether each holds an operator or a child) and the depth of the vine. |
-| Temporary pools | The activations of the temporary Σ pool that `bind` fills and the temporary Π pool that `dequeue` fills. |
-
-The operator head reads *h* and three further inputs.
-
-| Input | Content |
-| --- | --- |
-| Tree key | A summary of the active STM root, with any recent delimiter context. |
-| Loop context | Depth, room, the pending unit, and whether there is a root. |
-| Pending structure | The operators and arguments waiting in STM. |
+- The trunk reads the state of the round and produces one hidden state *h*.
+  - **Cognition, present** — The open activation over the concept rows, on both lanes.
+  - **Cognition, primed** — The delayed priming trace over the same rows.
+  - **Words left** — Whether unread words remain in the sentence.
+  - **Place** — The last attended `.where` start and extent, and the `.when` band.
+  - **STM** — The held tree nodes (intension, evidence, order, activity, whether each holds an operator or a child) and the depth of the vine.
+  - **Temporary pools** — The activations of the temporary Σ pool that `bind` fills and the temporary Π pool that `dequeue` fills.
+- The operator head reads *h* and three further inputs.
+  - **Tree key** — A summary of the active STM root, with any recent delimiter context.
+  - **Loop context** — Depth, room, the pending unit, and whether there is a root.
+  - **Pending structure** — The operators and arguments waiting in STM.
 
 ### Outputs
 
-| Output | Consumer | Content |
-| --- | --- | --- |
-| *h* | Both heads | The shared hidden state of the round. |
-| Operator scores | The chooser | One score per operator on the menu. The chooser masks them for legality and takes one. An operator is selected by attending to its place on the `.where` axis. |
-| Sensory request | The look | Used when `attend` is chosen: what to ask for, and the `.where` start, `.where` end and `.when` of the look. |
+- ***h***, to both heads — The shared hidden state of the round.
+- **Operator scores**, to the chooser — One score per operator on the menu. The chooser masks them for legality and takes one. An operator is selected by attending to its place on the `.where` axis.
+- **Sensory request**, to the look — Used when `attend` is chosen: what to ask for, and the `.where` start, `.where` end and `.when` of the look.
 
 ## Operators
 
@@ -179,10 +162,8 @@ An operation such as parthood may instead be carried out in the graph, when its 
 
 **Nouns and verbs.** Every operator is itself a noun or a verb. Both are learned implicitly. Because order and time are one axis, the two are distinguished by the orders of their sources.
 
-| Kind | Reads | Consequence |
-| --- | --- | --- |
-| Noun | One order. | All its sources come from one tick. |
-| Verb | Two adjacent orders: the noun as it was, at order *k* on the last tick, and the noun as it is, at order *k*+1 on this one. | It sits one order above the earlier noun and level with the later one, and so carries the one into the other. While it is active the noun is processed differently than it otherwise would be. |
+- **Noun** — Reads one order. All its sources come from one tick.
+- **Verb** — Reads two adjacent orders: the noun as it was, at order *k* on the last tick, and the noun as it is, at order *k*+1 on this one. It sits one order above the earlier noun and level with the later one, and so carries the one into the other. While it is active the noun is processed differently than it otherwise would be.
 
 The code measures the same distinction by time. `concept_temporal_arity` marks a concept as a noun when all its edges lie in the present tick, and as a verb when it reads the delayed state, directly or through a concept that does. The delay is the only edge that brings the previous tick's order into the current one. The two tests would differ only for a concept that read two orders within one tick, without the delay.
 
@@ -326,9 +307,7 @@ Nouns and verbs are both learned implicitly. That learning may be speeded up in 
 
 ## Further reading
 
-| Document | Content |
-| --- | --- |
-| [Attention](Attention.md) | The attention network in full: shapes, weights and optimizer ownership. |
-| [Operator Catalogue](OperatorCatalogue.md) | Every spelling with its test, and where the code departs from this page. |
-| [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) | STM as decaying activation, the temporary pools, and `.state`. |
-| [Glossary](Glossary.md) | Terms. |
+- [Attention](Attention.md) — The attention network in full: shapes, weights and optimizer ownership.
+- [Operator Catalogue](OperatorCatalogue.md) — Every spelling with its test, and where the code departs from this page.
+- [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) — STM as decaying activation, the temporary pools, and `.state`.
+- [Glossary](Glossary.md) — Terms.
