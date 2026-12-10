@@ -32,11 +32,12 @@ def recorded(model, monkeypatch):
             opened.append(dict(reads=len(reads), choices=len(choices)))
         return attend(model, given, open=open)
 
-    def read_units(self, x, state=None, stack=None):
-        result = units(self, x, state, stack)
+    def read_units(self, x, state=None, stack=None, tail=None):
+        result = units(self, x, state, stack, tail=tail)
         reads.append(dict(x=x.detach().clone(), state=None if state is None else state.detach().clone(),
                           stack=None if stack is None else tuple(v.detach().clone() for v in stack),
-                          units=result.detach().clone()))
+                          tail=None if tail is None else tail.detach().clone(), units=result.detach().clone(),
+                          amp=torch.is_autocast_enabled(x.device.type), dtype=torch.get_autocast_dtype(x.device.type)))
         return result
 
     def looked(self, stack=None, **kwargs):
@@ -70,10 +71,10 @@ def same(a, b):
     return all(torch.equal(u, v) for u, v in zip(a, b))
 
 
-def request(model, x, state, stack):
+def request(model, x, state, stack, tail=None):
     from SentenceAttends import attend
     read = model.request_read
-    return attend(model, read.units(x, state, stack))
+    return attend(model, read.units(x, state, stack, tail=tail))
 
 
 def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_path, monkeypatch):
@@ -238,10 +239,11 @@ def test_c_at_its_start_the_request_is_as_without_the_stack(tmp_path, monkeypatc
             assert looks and all(entry['stack'] is not None for entry in looks)
             with torch.no_grad():
                 for entry in looks:
-                    without = reader.units(entry['x'], entry['state'])
-                    assert torch.equal(entry['units'], without)
-                    assert torch.equal(request(model, entry['x'], entry['state'], entry['stack']),
-                                       request(model, entry['x'], entry['state'], None))
+                    with torch.autocast(entry['x'].device.type, dtype=entry['dtype'], enabled=entry['amp']):
+                        without = reader.units(entry['x'], entry['state'], tail=entry['tail'])
+                        assert torch.equal(entry['units'], without)
+                        assert torch.equal(request(model, entry['x'], entry['state'], entry['stack'], entry['tail']),
+                                           request(model, entry['x'], entry['state'], None, entry['tail']))
             print(text, 'looks', len(looks), 'depths', [int(e['stack'][STMChunks.DEPTH][0]) for e in looks],
                   'units with the stack equal the units without it')
     finally:

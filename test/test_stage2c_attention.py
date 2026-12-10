@@ -9,7 +9,6 @@ def test_request_read_flat_stm_and_geometry_param_budget():
     from RequestRead import RequestRead
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES
 
-    torch.manual_seed(0)
     B, V, D, H, C = 2, 10000, 32, 64, 4
 
     class DummyCodebook:
@@ -59,7 +58,7 @@ def test_request_read_flat_stm_and_geometry_param_budget():
         reader.ask.weight.normal_(std=0.05)
 
     x = reader.given(opened, memory, found)
-    u = reader.units(x, loc_state, s)
+    u = reader.units(x, loc_state, s, tail=torch.randn(B, reader.tail_proj.in_features))
     out = reader(u)
     assert out.shape == (V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2)
     assert torch.isfinite(out).all()

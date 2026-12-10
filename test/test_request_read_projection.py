@@ -65,7 +65,26 @@ def test_given_reads_both_fields_from_native_bank_in_bf16():
     for opened_grad in (True, False):
         result = reader.given(opened.bfloat16().requires_grad_(opened_grad), memory.bfloat16(), found)
         torch.testing.assert_close(result, expected.bfloat16())
-        assert reader._inv_norm_cache[1].data_ptr() == book.W.data_ptr()
+        bank = reader._inv_norm_cache[1]
+        assert bank.dtype == book.W.dtype
+        assert bank.data_ptr() != book.W.data_ptr()
+
+
+def test_request_backward_uses_forward_bank_after_online_update():
+    book = torch.nn.Module()
+    book.register_buffer("W", torch.randn(4201, 257))
+    reader = RequestRead(len(book.W), 8, concept_dim=257, codebook=book)
+    with torch.no_grad():
+        reader.ask.weight.normal_()
+    h = torch.randn(3, 8, dtype=torch.bfloat16, requires_grad=True)
+    with torch.autocast("cpu", torch.bfloat16):
+        output = reader.request(h)
+        upstream = torch.randn_like(output)
+        expected, = torch.autograd.grad(output, h, upstream, retain_graph=True)
+        book.W.neg_()
+        actual, = torch.autograd.grad(output, h, upstream)
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+        assert not torch.equal(reader.request(h), output)
 
 
 def test_bf16_normalized_linear_has_a_smaller_peak(tmp_path):

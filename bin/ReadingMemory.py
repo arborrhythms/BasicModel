@@ -649,5 +649,5 @@ def read_occurrences(owner, store, head):
     pairs = store.referent.index_select(0, store.referent.new_tensor(rows))
     for row, (tag, value) in zip(rows, pairs.tolist(), strict=True):
         concept = value if tag == SYMBOL else None
-        address = None if concept is None else owner._concept_row_of(concept)
+        address = None if concept is None else owner.symbol_seat(concept)
         yield row, concept, address

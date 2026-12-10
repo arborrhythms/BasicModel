@@ -73,7 +73,7 @@ def test_free_trial_uses_no_reference_or_offsets_and_keeps_identity_audit(monkey
         assert terms['reconstruction_order_zero.pyramid']['trained']
         assert 'reconstruction_reverse.pyramid' not in terms
         credit = getattr(model, '_last_compose_score_function', None)
-        if credit is not None and credit['advantage'].ne(0).any():
+        if credit is not None and credit['non_tied'].any():
             assert 'output.compose_score_function' in terms
         audit = model.ownership_gradient_diagnostics(optimizer)
         assert audit['conflicts'] == 0 and audit['mode'] == 'projection'

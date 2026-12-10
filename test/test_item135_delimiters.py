@@ -70,7 +70,7 @@ def test_each_delimiter_can_supply_its_own_context():
         torch.testing.assert_close(result[1], previous[1])
 
 def test_old_tree_flags_and_chooser_embeddings_keep_their_places(tmp_path, monkeypatch):
-    model = running(tmp_path, monkeypatch, 'attend imagine think')
+    model = running(tmp_path, monkeypatch, 'attend dequeue remember')
     try:
         language = model.languageSpace
         chooser = language.language_layer.operation_layer.chooser
