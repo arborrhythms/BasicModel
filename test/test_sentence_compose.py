@@ -11,10 +11,11 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
         concept_rows=128, part_rows=64, input_width=16, training_overrides={},
         stm_capacity=3, chooser_depth=1,
-        architecture_overrides={'singlePassExplore': False, 'ltmConsolidation': True, 'conceptLayers': 2})
+        architecture_overrides={'singlePassExplore': False, 'ltmConsolidation': True, 'conceptLayers': 2,
+                                'omissionTarget': 1})
     # Completion is a fixture for this causal mechanism test. Both winners
     # must leave a real predecessor, regardless of the untrained chooser.
-    _select_completed_binary_path(model)
+    _select_completed_binary_path(model, operation='conjunction')
     # This certificate compares two readings. The whole-path menu can also
     # depart later; restrict this fixture's draw to its reading walks.
     import SentenceCredit
@@ -105,7 +106,8 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     from reading_fixtures import SourceOrder
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     # The push of each word is supplied in the test only: the loop forces none.
-    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch, operation='conjunction')
     original = model._sentence_train_step
     def step(loss):
         events.append(('step', float(loss.detach())))
