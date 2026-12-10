@@ -271,7 +271,8 @@ def stage_input(model):
     if native_spans_available:
         from WordSurfaces import reading_forms
         byte_surface, units = fi['sentence_bytes'], fi['unit_spans']
-        spans, ids = reading_forms(byte_surface, units, active)
+        observed = fi.get('observed_units')
+        spans, ids = reading_forms(byte_surface, units, active if observed is None else active & observed)
     if pool_words is not None:
         if not native_spans_available:
             raise ValueError('MTM word names require their native occurrence spans')

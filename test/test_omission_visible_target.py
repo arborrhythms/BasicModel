@@ -58,3 +58,27 @@ def test_hidden_target_is_the_visible_reading(tmp_path, monkeypatch):
     finally:
         model.End()
         model.symbolSpace.soft_reset()
+
+
+@pytest.mark.usefixtures('taught_models')
+def test_source_order_excludes_wholly_omitted_word(tmp_path, monkeypatch):
+    from reading_fixtures import SourceOrder
+    model = _model(tmp_path, monkeypatch)
+    positions = []
+
+    class Reading(SourceOrder):
+        def positions(self, forms, spans):
+            rows = super().positions(forms, spans)
+            positions.extend(rows)
+            return rows
+
+    monkeypatch.setattr(model, '_attention_supplied_reading', Reading(), raising=False)
+    try:
+        _present(model, monkeypatch, 'alpha gamma', None)
+        assert positions and all(0 in row and 2 in row for row in positions)
+        positions.clear()
+        _present(model, monkeypatch, 'alpha gamma', 2)
+        assert positions and all(0 in row and 2 not in row for row in positions)
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()

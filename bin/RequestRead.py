@@ -234,7 +234,7 @@ class RequestRead(nn.Module):
         bank_dtype = (raw_W.dtype if bf16
                       and raw_W.numel() > _PROJECTION_TILE_ELEMENTS else dtype)
         if torch.compiler.is_compiling():
-            W = raw_W.to(device=device, dtype=bank_dtype)
+            W = raw_W.to(device=device, dtype=bank_dtype, copy=raw_W.numel() <= 4_000_000)
             inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
             return W, inv_norm
         key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
@@ -245,7 +245,7 @@ class RequestRead(nn.Module):
         inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
         # Snapshot small codebooks so in-place writes never bump the saved tensor version;
         # large codebooks avoid the ~500 MiB duplicate via _CodebookNormalizedLinear.
-        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W and bank_dtype == dtype) else W
+        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W) else W
         self._inv_norm_cache = (key, cached_W, inv_norm)
         return cached_W, inv_norm
 

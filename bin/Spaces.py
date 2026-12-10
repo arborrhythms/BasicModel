@@ -11411,6 +11411,10 @@ class PartSpace(Space):
             "native_indices": torch.where(seen & (surface != 0), self.byte_store_rows[surface], -1),
             "native_part_spans": torch.where(seen[..., None], torch.stack((places, places + 1), -1), 0),
         }
+        if hiding:
+            # Keep the original spans for reconstruction, but a completely
+            # omitted unit offers no percept to either a supplied or a free look.
+            self._forward_input['observed_units'] = (part_mask & ~hidden_forms).any(-1)
         return self.subspace
 
     def _embed_radix(self, upstream_vspace):
