@@ -131,9 +131,14 @@ def residual(registry, trace, active, owner):
             side='R' if owner == 'reconstruction' else 'A')
 
 
+def _has_answer_supervision(model):
+    fn = getattr(model, '_has_answer_supervision', None)
+    return bool(fn()) if callable(fn) else bool(model.inputSpace.data.has_supervised_outputs)
+
+
 def output(model, state, observation, sid, active, registry, *, trace=None, departure=None, reuse=None):
     """The single reader takes a thought answer, or the numeric sentence state."""
-    if not model.inputSpace.data.has_supervised_outputs:
+    if not _has_answer_supervision(model):
         return None, None, None
     if not model.answer_synthesis:
         observation['answer_field'] = observation['record'].understanding_field
@@ -317,7 +322,7 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
     reading = compiling or base is None or bool(((draw['walk'] >= 0) & (draw['walk'] < 3)).any())
     rethink_rows = active if base is None else active & (draw['walk'] >= 0) & (draw['walk'] <= WALKS.index('thought'))
     rethink = compiling or bool(rethink_rows.any())
-    supervised = bool(model.inputSpace.data.has_supervised_outputs)
+    supervised = _has_answer_supervision(model)
     conceptual = (model._concept_owner() if hasattr(model, '_concept_owner')
                   else getattr(model, 'conceptualSpace', None))
     field_attrs = ('_percept_field', '_cs_field_where', '_cs_field_when',

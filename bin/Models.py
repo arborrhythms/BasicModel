@@ -11155,8 +11155,14 @@ class BasicModel(BaseModel):
         reference_orders = reference_ids.new_zeros(1 + capacity)
         reference_orders[1:len(reference_table)] = reference_ids.new_tensor([
             max(0, owner._concept_source_order(ref)) for ref in reference_table[1:]])
+        if budget != self._walk_budget():
+            from GenerateOccupation import bank as _gen_bank
+            _fb = _gen_bank(self.languageSpace)
+            walk_fn = lambda *a, **kw: self._output_generate_walk(*a, **dict(kw, forecast_bank=_fb))
+        else:
+            walk_fn = self._compiled_output_walk()
         walk = (
-            self._compiled_output_walk()(
+            walk_fn(
                 self._walk_operand(idea, infix_rows=infix_rows, occupied=occupied), budget, False,
                 None, False,
                 None if bank is None else bank.codes.detach(),
@@ -11371,12 +11377,19 @@ class BasicModel(BaseModel):
         self._last_answer_construction = construction
         return construction
 
+    def _has_answer_supervision(self):
+        """True when the dataset supplies supervised outputs or the caller
+        explicitly asked a ``What.past`` question for this batch."""
+        data = getattr(getattr(self, "inputSpace", None), "data", None)
+        return bool(data is not None and data.has_supervised_outputs) or bool(
+            getattr(self, "_explicit_past_answer_questions", False))
+
     def _reads_done_field(self):
         """Whether an answer reads the field at ``done``
         (:meth:`SentenceAttends.Attends.field_at_done`): where answers are
         supervised and the answer is one output or carries its values."""
         return bool(self.languageSpace.motor_output_enabled()) or (
-            self.inputSpace.data.has_supervised_outputs and (self.answers_intensity or self.languageSpace.answers_once()))
+            self._has_answer_supervision() and (self.answers_intensity or self.languageSpace.answers_once()))
 
     def _unread_output_field(self, sid):
         opened = self._sentence_open_fields.get(sid)
@@ -15935,7 +15948,7 @@ class BasicModel(BaseModel):
         self.__dict__.pop("_path_comparisons", None)
         self._sentence_departure = None
         self._sentence_answer_questions = ()
-        self._sentence_answer_cost = None
+        self._explicit_past_answer_questions = False
         self._sentence_run_active = True
         self._sentence_field = None
         self._sentence_inverse_candidates = None
@@ -16003,6 +16016,7 @@ class BasicModel(BaseModel):
             self._sentence_training = False
             self._sentence_supplied_answers = None
             self._sentence_answer_questions = ()
+            self._explicit_past_answer_questions = False
             self._sentence_answer_cost = None
             self._sentence_run_active = False
             self._sentence_codes_snapshotted = False
@@ -16154,6 +16168,11 @@ class BasicModel(BaseModel):
             trial_mode=trial_mode,
         )
         self._sentence_answer_questions = what_questions
+        self._explicit_past_answer_questions = (
+            questions is not None
+            and not getattr(self, "_curriculum_generated_questions", False)
+            and any(q.relation is WhatRelation.PAST for q in what_questions)
+        )
 
         # Without composition each input row is a sentence. Composing paths
         # advance before each present sentence slot's word perception instead;
@@ -16391,13 +16410,15 @@ class BasicModel(BaseModel):
                 # when a complete realization is available to score.
                 def score_answer(construction):
                     desired=tuple(self.inputSpace.data.what(q) for q in what_questions)
-                    values=tuple(a.what if a.available and q.relation is WhatRelation.SUPERVISED else None
+                    values=tuple(a.what if a.available and (
+                        q.relation is WhatRelation.SUPERVISED or (
+                            self._has_answer_supervision() and q.relation is WhatRelation.PAST)) else None
                                  for q,a in zip(what_questions,desired))
                     return self._output_target_cost(construction,values)
                 _what_answers = self._what_or_think(
                     what_questions, inputTensor, executor=_fwd,
                     record=record_trial, score=(score_answer if train and trial_mode != 'predict'
-                        and self.inputSpace.data.has_supervised_outputs else None))
+                        and self._has_answer_supervision() else None))
                 _forward_result = _what_answers[0].execution
                 (forwardInput, symbols, predictions,
                  _) = self._publish_compiled_sentence_state(_forward_result)
@@ -17930,16 +17951,20 @@ class BasicModel(BaseModel):
                     sentence_index=step, source_rows=source_rows,
                     training=training)
                 self._thought_document_ends = tuple(hard_eos)
-                result, _ = self.runBatch(
-                    train=training, batchNum=step,
-                    batchSize=B_step, split=split,
-                    optimizer=optimizer,
-                    batch_override=(inputTensor, outputTensor),
-                    progress=progress_frac,
-                    questions=_cur_questions,
-                    trial_mode=_trial_mode,
-                    source_rows=source_rows,
-                )
+                self._curriculum_generated_questions = _cur_questions is not None
+                try:
+                    result, _ = self.runBatch(
+                        train=training, batchNum=step,
+                        batchSize=B_step, split=split,
+                        optimizer=optimizer,
+                        batch_override=(inputTensor, outputTensor),
+                        progress=progress_frac,
+                        questions=_cur_questions,
+                        trial_mode=_trial_mode,
+                        source_rows=source_rows,
+                    )
+                finally:
+                    self._curriculum_generated_questions = False
                 if result is not None:
                     record(result)
                 self._thought_document_ends = ()
@@ -23539,7 +23564,7 @@ class BasicModel(BaseModel):
                 return trial.active(self, B)
 
             try:
-                supervised_sentence = bool(self.inputSpace.data.has_supervised_outputs)
+                supervised_sentence = self._has_answer_supervision()
                 with trial_scope():
                     first = compose(None)
                     if supervised_sentence and single and _active_explore:
@@ -23813,7 +23838,7 @@ class BasicModel(BaseModel):
                     ThoughtTrialState.keep([path.effects for path in complete_paths], selected, indices=winner_indices)
                 self._sentence_order_zero_field = None
                 from WholePaths import keep_output, think_kept
-                if not self.inputSpace.data.has_supervised_outputs:
+                if not self._has_answer_supervision():
                     publish(self, field)
                     think_kept(self, complete_paths, selected, sid, present, active_winners=active_winners)
                 keep_output(self, complete_paths, selected, sid, active_winners=active_winners)

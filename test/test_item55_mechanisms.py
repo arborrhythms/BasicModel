@@ -388,8 +388,10 @@ def _native_step_comparison(tmp_path, monkeypatch):
     import SentenceCredit
     from test_compiled_word_chunk import _tiny_canonical_model
     from ReferenceContext import reference_requests
+    from reading_fixtures import use_eager_reading
     for extra in ('swap','question'):
         with monkeypatch.context() as patch:
+            use_eager_reading(patch)
             paired=extra!='question'
             batch=1 if paired else 3
             model = _tiny_canonical_model(tmp_path, patch, input_width=32,
@@ -460,7 +462,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
             departure = SentenceCredit.departure
             def replay(*a,**k):
                 draw = departure(*a,**k)
-                for key in ('bind_round', 'thought_round', 'output_round'):
+                for key in ('bind_round', 'thought_round', 'output_round', 'close_round'):
                     draw[key] = torch.full_like(draw[key], -1)
                 draw.update(walk=torch.zeros_like(draw['walk']),
                     narrowing=torch.ones_like(draw['narrowing']),

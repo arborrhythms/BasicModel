@@ -308,3 +308,69 @@ def test_what_past_scored_under_supervised_only_and_educate_enables_act(tmp_path
 
     educate_src = (_BIN / "educate.py").read_text()
     assert "begin_echo_lesson(model, include_act=True)" in educate_src
+
+
+def test_explicit_what_past_trains_single_sentence_output_path(tmp_path, monkeypatch):
+    """Explicit What.past activates WholePaths.output single-sentence training even when has_supervised_outputs is False."""
+    use_eager_reading(monkeypatch)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=32, dimension=8, ltm_capacity=16)
+    try:
+        from Assessment import begin_echo_lesson
+
+        begin_echo_lesson(model, include_act=True)
+        model.answer_synthesis = True
+        data = model.inputSpace.data
+        data.train_input = ["Ash.", "What was there?"]
+        data.source_addresses = {
+            "train": [{"document": 0, "sentence": 0}, {"document": 0, "sentence": 1}]
+        }
+        data.text_answers = None
+        data.has_supervised_outputs = False
+
+        optimizer = model.getOptimizer()
+        model.train()
+        model.begin_presentation()
+        src0 = model.inputSpace.prepInput(["Ash."])
+        model._thought_document_ends = (False,)
+        model.runBatch(
+            train=False,
+            batchNum=0,
+            batchSize=1,
+            split="train",
+            questions=(What.present(0),),
+            batch_override=(src0, torch.empty(1, 0, device=src0.device)),
+        )
+
+        import WholePaths
+
+        output_costs = []
+        orig_output = WholePaths.output
+
+        def spy_output(*args, **kwargs):
+            res = orig_output(*args, **kwargs)
+            output_costs.append(res[0])
+            return res
+
+        monkeypatch.setattr(WholePaths, "output", spy_output)
+        model.begin_presentation()
+        src1 = model.inputSpace.prepInput(["What was there?"])
+        model._thought_document_ends = (True,)
+        batch, _ = model.runBatch(
+            train=True,
+            optimizer=optimizer,
+            batchNum=1,
+            batchSize=1,
+            split="train",
+            questions=(What.past(1),),
+            batch_override=(src1, torch.empty(1, 0, device=src1.device)),
+        )
+        assert batch is not None
+        assert model._single_sentence_steps > 0
+        assert model._single_backward_calls > 0
+        assert output_costs and output_costs[0] is not None and float(output_costs[0].detach().max()) > 0.0
+        assert model._answer_target_texts == ["Ash."]
+        assert float(model._last_primary_costs["answer_construction"].detach()) > 0.0
+        assert model._kept_path_output is not None
+    finally:
+        model._thought_document_ends = ()
+        model.End()
