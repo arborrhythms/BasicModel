@@ -48,7 +48,6 @@ class Path:
     construction: object = None
     output_trace: object = None
     draw: object = None
-    compose_forced_slots: object = None
     attention_words: object = None
     trial: object = None
 
@@ -319,7 +318,8 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
     from SentenceCredit import WALKS, components
     from ThoughtClosing import close
     compiling = torch.compiler.is_compiling()
-    reading = compiling or base is None or bool(((draw['walk'] >= 0) & (draw['walk'] < 3)).any())
+    # A trial reuses the first path's reading and its cost.
+    reading = compiling or base is None
     rethink_rows = active if base is None else active & (draw['walk'] >= 0) & (draw['walk'] <= WALKS.index('thought'))
     rethink = compiling or bool(rethink_rows.any())
     supervised = _has_answer_supervision(model)
@@ -345,9 +345,6 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
                 if term.get('objective') != 'output' and not name.startswith('output.')}
             expectation = base.parts[:, 1]
         if reading:
-            from ReferenceClose import decision_tensors
-            observation['bind_decisions'] = decision_tensors(
-                observation.get('reference_plans', ()), observation['record'].root)
             # This path's field at done, for the single output (output),
             # and its compose loop's operators, for its cost.
             observation['done_field'] = model.__dict__.get('_sentence_done_field')
@@ -429,14 +426,12 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
         effects = ThoughtTrialState(model) if supervised else None
         parts = components(registry, expectation, observation['record'].root.sum(-1)*0,
                            answer=answer_part(model.languageSpace, cost))
-        forced = (getattr(model, '_compose_forced_slots', None) if reading else base.compose_forced_slots)
         attention = (getattr(model, '_attention_words', None) if reading else base.attention_words)
         trial = PathTrial.capture(model)
         trial.cost_registry = registry
-        trial.compose_forced_slots = forced
         trial.attention_words = attention
         return Path(state, rebuilt, observation, registry, parts, thinking, effects, before_output,
-                    construction, output_trace, draw, forced, attention, trial=trial)
+                    construction, output_trace, draw, attention, trial=trial)
     finally:
         if before is not None:
             before.restore()
@@ -459,20 +454,10 @@ def credit(model, exploit, path, active, *, schedule=None):
     draw = path.draw
     costs = torch.stack((exploit.parts[:, 0] + exploit.parts[:, 2],
                          path.parts[:, 0] + path.parts[:, 2]), -1)
-    reading = path.attention_words
     first, other = exploit.output_trace, path.output_trace
     if schedule is None:
-        schedule = dict(attention=reading is not None and bool((draw['attention_round'] >= 0).any()),
-                        output=first is not None and other is not None and bool((draw['output_round'] >= 0).any()),
+        schedule = dict(output=first is not None and other is not None and bool((draw['output_round'] >= 0).any()),
                         thoughts=draw['thought_round'].tolist())
-    if reading is not None and schedule['attention']:
-        at = torch.arange(reading.actions.shape[1], device=costs.device)[None]
-        chosen = active[:, None] & (at == draw['attention_round'][:, None]) & (reading.proposal > 0)
-        rounds = (draw['walk_count'] * draw['walk_rounds'])[:, None]
-        correction = rounds / torch.where(chosen, reading.proposal, 1.)
-        policy, _ = score_function(reading.probabilities, correction, chosen, costs)
-        path.registry.add('attention.outcome', policy,
-            category='output', objective='attention', side='A')
     if first is not None and other is not None and schedule['output']:
         audit = dict(departure=draw['output_round'], greedy=first[0], explore=other[0],
             eligible=first[1], costs=costs, proposal_rounds=draw['walk_count'] * draw['walk_rounds'])
@@ -686,11 +671,10 @@ def output_only(model, understanding, questions, *, score=None):
         effects = [ThoughtTrialState(model)]
         B = len(first.actual)
         active = torch.ones(B, dtype=torch.bool, device=first.actual.device)
-        empty = active[:, None][:, :0]
         costs.append(first.actual.new_zeros(B) if score is None else score(first))
         explores = model.explore_paths if model.training and torch.is_grad_enabled() and score is not None else 0
         for _ in range(explores):
-            draws.append(departure(None, empty, active=active, output=traces[0][1], used=draws))
+            draws.append(departure(active=active, output=traces[0][1], used=draws))
         # Each explored path is walked by the same process as the first: from
         # the entry state, by its own walk, and its effects are the state
         # that walk left. A path that departs nowhere is the first path.

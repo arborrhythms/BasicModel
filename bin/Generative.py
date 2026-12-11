@@ -546,14 +546,6 @@ class LiveConstituents:
         return self.codes.detach().clone(), self.valid.clone()
 
     @torch.no_grad()
-    def restore(self, snapshot, rows):
-        codes,valid=snapshot
-        if codes.shape!=self.codes.shape or valid.shape!=self.valid.shape:
-            raise ValueError('inverse candidates must retain the constructed STM capacity')
-        self.codes.copy_(torch.where(rows[:,None,None],codes,self.codes))
-        self.valid.copy_(torch.where(rows[:,None],valid,self.valid))
-
-    @torch.no_grad()
     def observe(self, state, rows, support):
         from Memory import STMChunks
         indices = STMChunks.stack_indices(state)

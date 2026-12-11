@@ -33,13 +33,7 @@ def test_margin_and_ownership_observe_the_same_actual_steps():
     assert decomposition['start']['true_pair_in_shortlist_rate'] == 1.
     assert decomposition['end']['undos'] > 0
     assert decomposition['end']['weights'] == [1., 0., 0., 0., 0.]
-    steps=run_audit['compose_score_function_steps']
-    assert len(steps)==4
-    assert all(row['sampling_scale']==row['W']*row['R_walk']*row['K'] for row in steps)
-    assert all(row['W']==sum(n > 0 for n in row['eligible_walk_counts']) for row in steps)
     assert run_audit['chooser_logit_ranges']['1']['calls']>0
-    assert all(row.get('gradient_max_error',0.)<2e-6 for row in steps)
-    assert all(row.get('finite_difference',{}).get('error',0.)<2e-6 for row in steps)
     assert len(run_audit['reader_weights']) == 1
     assert run_audit['storage_after_training']['sentence_rows'] == 4
     assert run_audit['storage_after_training']['witness_counts'] == [1] * 4

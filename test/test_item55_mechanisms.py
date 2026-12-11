@@ -378,14 +378,14 @@ def test_surface_inverses(tmp_path, monkeypatch):
 
 
 def _native_step_comparison(tmp_path, monkeypatch):
-    """Two real paired walks differ by one controlled, content-preserving step.
+    """Two real walks differ by one controlled, content-preserving step.
 
-    The fixture controls the route, not the cost or comparison. Replaying both
-    walks from their start makes the additional step independently auditable.
-    The route is supplied at the loop's chooser, where the single loop takes
-    its rules; the grammar runs the rule the round took.
+    The fixture controls the route, not the cost or comparison. The paired
+    walks are two streams of one batch reading the same sentence, so the
+    additional step is independently auditable. The route is supplied at the
+    loop's chooser, where the single loop takes its rules; the grammar runs
+    the rule the round took.
     """
-    import SentenceCredit
     from test_compiled_word_chunk import _tiny_canonical_model
     from ReferenceContext import reference_requests
     from reading_fixtures import use_eager_reading
@@ -393,13 +393,12 @@ def _native_step_comparison(tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             use_eager_reading(patch)
             paired=extra!='question'
-            batch=1 if paired else 3
+            batch=2 if paired else 3
             model = _tiny_canonical_model(tmp_path, patch, input_width=32,
                 word_buckets='8', batch_size=batch, stm_capacity=8, concept_rows=64,
-                architecture_overrides={'singlePassExplore': False, 'omissionTarget': 1},
+                architecture_overrides={'omissionTarget': 1},
                 training_overrides={ 'reconstructionPlacement':'eager'})
             model._tensor_peer_while_eager = True
-            model._allow_prefix_resume = False
             from reading_fixtures import SourceOrder
             patch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
             model.inputSpace.data.has_supervised_outputs = False
@@ -413,14 +412,14 @@ def _native_step_comparison(tmp_path, monkeypatch):
             # round. Swap exchanges the sides of a node a binary rule made,
             # so it follows one.
             if paired:
-                closes = dict(exploit=('add', 'add'), explore=('add', extra, 'add'))
-                route = lambda trial, b: ({}, closes[trial])
+                closes = (('add', 'add'), ('add', extra, 'add'))
+                route = lambda b: ({}, closes[b])
             else:
                 # The marks are no words and are not pushed: two entries are
                 # held at the close, and surface, whose inverse needs no
                 # marker, makes both nodes.
                 after = (('surface', 'swap'), ('surface',), ('surface',))
-                route = lambda trial, b: ({2: after[b]}, ('surface',))
+                route = lambda b: ({2: after[b]}, ('surface',))
             from reading_fixtures import pushing, push_action
             chooser = model._stm_reducer()
             choose_look = chooser.choose_look
@@ -431,15 +430,14 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 rules = options.get('rules')
                 if rules is None:
                     return choose_look(key, can_attend, **options)
-                trial = model._sentence_trial
-                if walk.get('trial') != trial or walk.get('closed'):
-                    walk.update(trial=trial, closed=False, pushed=[0] * batch,
+                if not walk or walk.get('closed'):
+                    walk.update(closed=False, pushed=[0] * batch,
                                 queue=[[] for _ in range(batch)], closing=[False] * batch)
                 looks = 2 + len(chooser.fragment_kinds)
                 push, pushes = pushing(chooser, options, can_attend), push_action(chooser, options)
                 action = torch.ones_like(can_attend, dtype=torch.long)
                 for b in range(batch):
-                    words, close = route(trial, b)
+                    words, close = route(b)
                     queue = walk['queue'][b]
                     if bool(push[b]):
                         walk['pushed'][b] += 1
@@ -451,7 +449,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                         queue[:] = close
                     if queue:
                         column = names.index(queue.pop(0))
-                        assert bool(rules[b, column]), (trial, b, names[column], walk['pushed'][b])
+                        assert bool(rules[b, column]), (b, names[column], walk['pushed'][b])
                         action[b] = looks + column
                     elif bool(can_attend[b]):
                         action[b] = 0
@@ -459,17 +457,6 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 options['replay_action'] = action
                 return choose_look(key, can_attend, **options)
             patch.setattr(chooser, 'choose_look', round_choice)
-            departure = SentenceCredit.departure
-            def replay(*a,**k):
-                draw = departure(*a,**k)
-                for key in ('bind_round', 'thought_round', 'output_round', 'close_round'):
-                    draw[key] = torch.full_like(draw[key], -1)
-                draw.update(walk=torch.zeros_like(draw['walk']),
-                    narrowing=torch.ones_like(draw['narrowing']),
-                    attention_round=torch.full_like(draw['attention_round'],-1),
-                    compose_round=torch.full_like(draw['compose_round'],-1))
-                return draw
-            patch.setattr(SentenceCredit,'departure',replay)
             observe = model._sentence_observation
             def capture(*a,**k):
                 result = observe(*a,**k)
@@ -491,11 +478,11 @@ def _native_step_comparison(tmp_path, monkeypatch):
             try:
                 # The taught cut divides at the space and not before a mark,
                 # so each mark is set apart to be a unit of its own.
-                inputs = model.inputSpace.prepInput(['alpha alpha alpha'] if paired else
+                inputs = model.inputSpace.prepInput(['alpha alpha alpha'] * 2 if paired else
                     ['is Felix here ?','Felix is here .','is Felix here ?'])
                 model.runBatch(train=paired, optimizer=model.getOptimizer(lr=0.) if paired else None,
                     batchSize=batch,batch_override=(inputs,torch.empty(batch,0)),
-                    document_keys=('cost',) if paired else ('question','declarative','control'))
+                    document_keys=('plain','stepped') if paired else ('question','declarative','control'))
                 if not paired:
                     programs=observed[0]['observed_entries']
                     assert int((programs[0].actions[:,0]==3).sum())==1
@@ -527,18 +514,13 @@ def _native_step_comparison(tmp_path, monkeypatch):
                             assert observed[0]['reading_objects'][word] is None
                     torch.testing.assert_close(recovered[record.word_valid],expected[record.word_valid])
                     continue
-                audit = model._last_sentence_credit
-                # Compare the two totals in their own chart. Subtracting
-                # two rounded sentence costs loses bits of the 0.01 step.
-                # Round 6 retires the iterations surcharge. The changed
-                # order-zero face now supplies reconstruction cost directly.
+                # The order-zero face supplies reconstruction cost directly:
+                # a step carries no surcharge of its own.
                 assert "reconstruction.iterations" not in model._sentence_cost_registry._terms
-                observations = observed[:2]
-                programs = [entry['observed_entries'][0] for entry in observations]
+                programs = observed[0]['observed_entries']
                 steps = [(program.actions[:, 0] > 0).sum() for program in programs]
                 assert (steps[1] - steps[0]).item() == 1
-                programs = [entry['observed_entries'][0] for entry in observed[:2]]
-                assert int((programs[1].actions[:,0] == (3 if extra=='swap' else 2)).sum()) == 1
+                assert int((programs[1].actions[:,0] == 3).sum()) == 1
                 for program in programs:
                     reference_requests(language, program.actions,leaf_orders=program.leaf_orders)
                 torch.testing.assert_close(programs[0].end_state,programs[1].end_state,rtol=0,atol=0)

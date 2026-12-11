@@ -150,14 +150,12 @@ class ComposeRounds(NamedTuple):
 class SentenceReading:
     """One path's reading of a sentence, advanced look by look."""
     def __init__(self, chooser, keys, spans, known, poles, limit, width, history, *,
-                 exploit=None, departure=None, replay_until=None, delimiters=None):
+                 delimiters=None):
         self.chooser, self.keys, self.spans = chooser, keys, spans
         self.known, self.native_poles, self.limit = known, poles, limit
         # The units the cut stands alone: looked at and read, never pushed.
         self.delimiters = torch.zeros_like(known) if delimiters is None else delimiters
-        self.width, self.exploit = width, exploit
-        self.departure = spans.new_full((len(keys),), -1) if departure is None else departure
-        self.replay_until = self.departure if replay_until is None else replay_until
+        self.width = width
         self.accepted = torch.zeros_like(known)
         self.descended = torch.zeros_like(known)
         self.values = torch.zeros_like(keys)
@@ -203,13 +201,9 @@ def occurrence_probabilities(scores):
     return logits.softmax(-1) * live
 
 
-def select_occurrence(probabilities, *, sample, replay=None, masked=None, return_proposal=False):
+def select_occurrence(probabilities, *, sample, replay=None):
     """Sample the policy in training, take its mode in evaluation, and draw equal modes fairly."""
     weights = probabilities.detach()
-    if masked is not None:
-        eligible = torch.arange(weights.shape[1], device=weights.device) != masked[:, None]
-        alternatives = weights * eligible
-        weights = torch.where(alternatives.any(-1, keepdim=True), alternatives, weights)
     live = weights.any(-1, keepdim=True)
     if not sample:
         weights = (weights == weights.amax(-1, keepdim=True)).to(weights) * live
@@ -226,17 +220,7 @@ def select_occurrence(probabilities, *, sample, replay=None, masked=None, return
         if replay is not None:
             # A supplied reading may explicitly request a word absent from the policy.
             index = torch.where(replay >= 0, replay, index)
-    if not return_proposal:
-        return index
-    proposal = weights.new_zeros(len(index))
-    if masked is not None:
-        departed = (masked >= 0) & (index >= 0) & (index != masked)
-        if replay is not None:
-            departed &= replay < 0
-        mass = weights.sum(-1)
-        selected = weights.gather(1, index.clamp_min(0)[:, None])[:, 0]
-        proposal = torch.where(departed, selected / torch.where(departed, mass, 1.), 0.)
-    return index, proposal
+    return index
 
 
 def read_code_field(codes, valid=None):

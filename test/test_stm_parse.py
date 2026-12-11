@@ -99,11 +99,10 @@ def test_chooser_heads_match_replay_for_unequal_partial_rows(device, compiled):
         assert int((pairs[row, 1::2, 0, 0] == SYMBOL).sum()) == sum(kind in (1, 2) for kind, _, _ in steps)
 
 
-def test_mixed_winners_keep_whole_parse_and_fork_restoration(device):
-    from SentenceFork import select_rows, snapshot
+def test_mixed_winners_keep_whole_parse(device):
+    from SentenceCompose import select_rows
     state, pairs, order = batch(device)
-    original = (state, (pairs, order))
-    saved = snapshot(original, live=False)
+    saved = (tuple(value.detach().clone() for value in state), (pairs.detach().clone(), order.detach().clone()))
     replaced = (tuple(value.clone() for value in state), (pairs.clone(), order.clone()))
     replaced[0][STMChunks.HEADS].zero_()
     replaced[1][0].zero_()

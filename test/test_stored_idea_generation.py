@@ -203,35 +203,6 @@ def test_live_inverse_snapshot_is_bounded_detached_and_excludes_singletons():
     assert set(snapshot.__dict__) == {'words', 'word_valid', 'codes', 'valid'}
 
 
-def test_sentence_fork_carries_each_rows_inverse_prefix_without_aliasing(monkeypatch):
-    from Generative import LiveConstituents
-    from SentenceFork import SentenceFork
-    words = torch.zeros(2, 1, 4)
-    field = LiveConstituents(words, torch.zeros(2, 1, dtype=torch.bool), 2)
-    field.codes[:, -1] = torch.tensor([[1., 2., 3., 4.], [5., 6., 7., 8.]])
-    field.valid[:, -1] = True
-    fork = SentenceFork(torch.tensor([True, True]))
-    fork.inverse_candidates = field
-    draws = iter((torch.tensor([0., 0.]), torch.tensor([.9, .1])))
-    monkeypatch.setattr(torch, 'rand_like', lambda *args, **kwargs: next(draws))
-    choice = SimpleNamespace(valid=torch.tensor([True, True]),
-        alternative_count=torch.ones(2, dtype=torch.long), action=torch.zeros(2, dtype=torch.long))
-    fork.record(choice, torch.tensor(0), (words,), word=torch.tensor(0), latches=())
-    field.codes[:, -1] += 10
-    fork.record(choice, torch.tensor(1), (words,), word=torch.tensor(1), latches=())
-    # Row 0 departs at the first choice, row 1 at the second. Neither may
-    # inherit a constituent formed later in the greedy continuation.
-    field.codes[:, -1] += 10
-    assert fork.slot.tolist() == [0, 1]
-    assert fork.inverse_prefix[0][:, -1].tolist() == [[1., 2., 3., 4.], [15., 16., 17., 18.]]
-    assert not fork.inverse_prefix[0].requires_grad
-    trial = LiveConstituents(words, field.word_valid, 2)
-    trial.restore(field.snapshot(), torch.tensor([False, True]))  # bind-only row
-    trial.restore(fork.inverse_prefix, torch.tensor([True, False]))  # compose departure
-    assert trial.codes[:, -1].tolist() == [[1., 2., 3., 4.], [25., 26., 27., 28.]]
-    assert trial.valid.tolist() == [[False, True], [False, True]]
-
-
 def test_type_family_snapshot_uses_learned_membership_and_row_local_priming():
     from Generative import primed_type_families
     codes = torch.eye(5)

@@ -23,12 +23,11 @@ class ForcedDecompositionGrammar:
         self.records = []
 
     def __enter__(self):
-        from SentenceFork import SentenceFork
         from Models import BasicModel
         self.stack = ExitStack()
         language = self.model.languageSpace
         layer = language.language_layer.operation_layer
-        begin, batch = SentenceFork.begin_word, BasicModel.runBatch
+        arrive, batch = self.model._attention_sentence_payload, BasicModel.runBatch
         choose, forward, select = language.choose_operation, layer.forward, layer.select_logits
         resolver = self.model._concept_owner().components.reference_close
         select_reference = resolver.select
@@ -79,9 +78,10 @@ class ForcedDecompositionGrammar:
                 return None
             return select_reference(choices, logits, forward_identity=forward_identity,
                                     individuals=individuals)
-        def begin_word(fork, word, latches):
-            self.word = int(word)
-            return begin(fork, word, latches)
+        def arriving(payload, index, **kwargs):
+            # The word each row's newest arrival read.
+            self.word = index
+            return arrive(payload, index, **kwargs)
         def run_batch(model, *args, **kwargs):
             data = model.inputSpace.data
             self.texts = [getattr(data, kwargs['split']+'_input')[row] for row in kwargs['source_rows']]
@@ -101,8 +101,7 @@ class ForcedDecompositionGrammar:
         def choose_logits(logits, **kwargs):
             result = select(logits, **kwargs)
             chosen, probabilities, legal = result[:3]
-            fork = getattr(self.model, '_compose_fork', None)
-            if self.data is None or fork is None:
+            if self.data is None:
                 return result
             state, active, context = self.current
             scope = context['reference_scope']
@@ -130,8 +129,6 @@ class ForcedDecompositionGrammar:
             for b in range(len(chosen)):
                 if not bool(active[b]):
                     continue
-                excluded = kwargs.get('masked_action')
-                departure = excluded is not None and int(excluded[b]) >= 0
                 depth = int(state[1][b])
                 unary_position = min(depth, 2) - 1
                 right = names.get(int(scope[b,0,1]), set())
@@ -145,6 +142,9 @@ class ForcedDecompositionGrammar:
                         left = left | names.get(int(scope[b,1,WORD]),set())
                 bare = identity_state and int(scope[b,0,SOURCE]) < 0
                 last = int(self.model.inputSpace._word_active_mask[b].nonzero()[-1])
+                arrived = torch.as_tensor(self.word).reshape(-1)
+                word = int(arrived[b if arrived.numel() > 1 else 0])
+                ending = bool(context.get('closing', False)) or word >= last
                 question = self.texts[b].rstrip().endswith('?')
                 operation = None
                 if identity_state and right.intersection(self.reference_orders) and bare:
@@ -170,7 +170,7 @@ class ForcedDecompositionGrammar:
                     operation = 'verb'
                 elif depth > 1 and 'plus' in right and (int(scope[b,0,0]) & 8) and not left.intersection({'is', 'plus'}):
                     operation = 'change'
-                elif self.word >= last and depth > 1:
+                elif ending and depth > 1:
                     # Surface markers occupy the surface operation's first
                     # role. Reverse the two stack operands before attaching a
                     # trailing marker, preserving the noun's recorded bind.
@@ -179,18 +179,12 @@ class ForcedDecompositionGrammar:
                     elif 'plus' in left: operation = 'verb'
                     elif 'plus' in right: operation = 'change'
                     else: operation = 'equal'
-                elif self.word >= last and depth == 1 and question:
+                elif ending and depth == 1 and question:
                     prior = context.get('previous_unary')
                     ask = next(i for i,r in enumerate(language._compose_unary_rules) if r.method_name=='ask')
                     if prior is None or int(prior[b,0]) != ask:
                         operation = 'ask'
                 allowed = torch.isfinite(logits[b])
-                if departure:
-                    allowed = allowed.clone()
-                    allowed[int(excluded[b])] = False
-                    eligible = kwargs.get('departure_eligible')
-                    if eligible is not None:
-                        allowed &= eligible[b]
                 if operation is None:
                     candidates = [len(logits[b])-1] if bool(allowed[-1]) else []
                 else:
@@ -254,13 +248,13 @@ class ForcedDecompositionGrammar:
                     candidates.sort(key=rank, reverse=True)
                 if candidates:
                     chosen[b] = candidates[0]
-                    self.records.append(dict(row=b,word=self.word,operation=operation,
-                        action=int(chosen[b]),forced_departure=departure,
+                    self.records.append(dict(row=b,word=word,operation=operation,
+                        action=int(chosen[b]),
                         scope=scope[b,:depth].tolist(),
                         left=sorted(left),right=sorted(right)))
                 legal[b] = bool(allowed[chosen[b]])
             return result
-        for owner,name,value in ((SentenceFork,'begin_word',begin_word),
+        for owner,name,value in ((self.model,'_attention_sentence_payload',arriving),
                                  (BasicModel,'runBatch',run_batch),
                                  (language,'choose_operation',choose_operation),
                                  (layer,'forward',operation), (layer,'select_logits',choose_logits),

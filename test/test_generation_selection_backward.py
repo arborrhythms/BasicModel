@@ -78,7 +78,7 @@ def test_losing_output_residual_has_no_answer_exposure(dtype):
         registries.append(SimpleNamespace(registry=registry))
     parts = torch.tensor([[[0.,0.,0.],[0.,0.,1.]]],dtype=dtype)
     costs, weights = objectives(registries, parts, torch.ones(1,dtype=torch.bool),
-        [dict(compose_round=torch.tensor([-1]))])
+        [dict(output_round=torch.tensor([-1]))])
     assert weights.tolist() == [[1.,0.]]
     sum(costs.values()).backward()
     assert torch.isfinite(weight.grad).all()
@@ -170,7 +170,7 @@ def test_only_the_kept_sentence_understanding_has_a_pullback(streams):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_native_mixed_sentence_keeps_one_live_composition_per_stream(tmp_path, monkeypatch, eager_reading):
+def test_native_sentence_keeps_one_live_composition_per_stream(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from SentenceUnderstanding import SentenceUnderstanding
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
@@ -180,26 +180,10 @@ def test_native_mixed_sentence_keeps_one_live_composition_per_stream(tmp_path, m
     model.inputSpace.data.has_supervised_outputs = False
     try:
         optimizer = model.getOptimizer(lr=1e-4)
-        score = model._sentence_path_cost
-        def scored(*args, **kwargs):
-            result = score(*args, **kwargs)
-            # Keep opposite streams from the actual two native composition trials.
-            registry = model._sentence_cost_registry
-            ordinary = registry.total
-            explore = model._sentence_trial == 'explore'
-            def separated(*args, **kwargs):
-                total = ordinary(*args, **kwargs)
-                if kwargs.get('objective') == 'reconstruction':
-                    fixed = total.new_tensor([0., 20.] if explore else [20., 0.])
-                    return total - total.detach() + fixed
-                return total
-            registry.total = separated
-            return result
-        monkeypatch.setattr(model, '_sentence_path_cost', scored)
         observed = []
         select = SentenceUnderstanding.select.__func__
         def checked(cls, left, right, wins, **kwargs):
-            assert wins.tolist() == [True, False] and kwargs['live']
+            assert wins.shape == (2,) and kwargs['live']
             kept = select(cls, left, right, wins, **kwargs)
             assert kept.root.requires_grad
             observed.append(kept.root.detach().clone())

@@ -142,9 +142,8 @@ def detached_state(value):
 class ComposeLessonStates:
     """Observe actual choices, never install targets in the native traversal.
 
-    A paired fork reuses its prefix. Keep that prefix's observations and replace
-    only the rows actually visited again. The current attempted mask filters
-    observations from a discarded suffix when constructing the lesson.
+    A round visited again replaces its rows' observations. The current
+    attempted mask filters the observations that construct the lesson.
     """
     def __init__(self):
         self.rounds = {}

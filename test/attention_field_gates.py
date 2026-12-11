@@ -74,10 +74,6 @@ def observation(model):
                 item['decoded_word']=words_from_leaves(read['decoded'][:,None],live.long(),bank)
             item.pop('decoded',None)
         trial.pop('support',None)
-    audit = model._last_sentence_credit
-    draw = audit['departure']
-    report['backup'] = (None if draw is None else
-                        dict(rows=draw['narrowing'].tolist()))
     return report
 
 
@@ -134,7 +130,7 @@ def run(mode,destination,epochs,control=None):
                     fields = results[-1]['stage']['fields']
                     stage = dict(stage, fields=fields, targets=[
                         ' '.join(text.split()[1:2 if i % 2 == 0 else 3]) for i,text in enumerate(fields)])
-                initial=measure(model,stage);attempted=kept=0
+                initial=measure(model,stage)
                 with (destination/(stage['name']+'.jsonl')).open('w') as log:
                     inputs=model.inputSpace.prepInput(stage['fields'])
                     for epoch in range(epochs):
@@ -143,15 +139,11 @@ def run(mode,destination,epochs,control=None):
                         with lesson(model,stage):
                             model.runBatch(train=True,optimizer=optimizer,batchSize=4,
                                 batch_override=(inputs,torch.empty(4,0)))
-                        report=observation(model);backup=report['backup']
-                        if backup is not None:
-                            attempted+=sum(backup['rows'])
-                            kept+=sum(a and b for a,b in zip(backup['rows'],report['wins']))
+                        report=observation(model)
                         log.write(json.dumps(dict(epoch=epoch+1,**report))+'\n');log.flush()
                         model.flush_word_buffers();model.dispatch_soft_reset()
                 final=measure(model,stage)
-                result=dict(stage=stage,initial=initial,final=final,departures_attempted=attempted,
-                    departures_kept=kept,elapsed_seconds=time.monotonic()-start)
+                result=dict(stage=stage,initial=initial,final=final,elapsed_seconds=time.monotonic()-start)
                 results.append(result)
                 if stage['name']=='sentence_four_words':
                     shorten = (not final['passed'] if control is None else
@@ -159,8 +151,7 @@ def run(mode,destination,epochs,control=None):
                     if shorten:
                         pending.insert(0, THREE_WORDS)
                 (destination/'results.json').write_text(json.dumps(results,indent=2)+'\n')
-                print(mode,stage['name'],final['exact_readbacks'],'/4',final['iterations'],
-                      'departures',attempted,'kept',kept,flush=True)
+                print(mode,stage['name'],final['exact_readbacks'],'/4',final['iterations'],flush=True)
         finally:
             (destination/'results.json').write_text(json.dumps(results,indent=2)+'\n')
             model.End();model.symbolSpace.soft_reset();torch._dynamo.reset()

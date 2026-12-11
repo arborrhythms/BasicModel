@@ -1,6 +1,6 @@
 # Complex WFFs: joining clauses, and retiring the sentence fork
 
-*Specification, 2026-12-10. Step 1 is built (2026-12-11, [as built](#step-1-as-built)); steps 2 and 3 are not. It gives the contract for a row that holds several clauses, `S₁ AND S₂ AND S₃`, and the order in which the separate explore and exploit passes are removed ([ModelLoop](../ModelLoop.md#one-loop-and-complex-wffs); [STM spec](2026-12-09-stm-cognition-and-bind.md#where-the-code-differs-now), item 3). Function names are those of `main` at `c819f5b6db`.*
+*Specification, 2026-12-10. All three steps are built (2026-12-11: [step 1](#step-1-as-built), [steps 2 and 3](#steps-2-and-3-as-built)). It gives the contract for a row that holds several clauses, `S₁ AND S₂ AND S₃`, and the order in which the separate explore and exploit passes are removed ([ModelLoop](../ModelLoop.md#one-loop-and-complex-wffs); [STM spec](2026-12-09-stm-cognition-and-bind.md#where-the-code-differs-now), item 3). Function names are those of `main` at `c819f5b6db`.*
 
 ## Decisions
 
@@ -223,4 +223,25 @@ Built 2026-12-11. The checks are in `test/test_item11_state_and_wff.py`.
 | Position | `Relations.position`; `append_relation(..., position=)` | 0 unordered, 1 the first operand, 2 the second. A checkpoint of before positions loads as unordered. |
 | The label | Removed | `state_code`, `dedup_state`, `_state_codes`, `_dedup_state_row`, `ComplexWFF`, `measure_in_state`, `query_across_states`, `remember_to_ltm`. `append_meaning(by_content=True)` finds a row by content. |
 
+A row is found by its content without its time: the store stamps the tick of the write on a row, so the same content written at two ticks is one row (`Ideas.row_by_content`).
+
 Kept: `source_event_id` and its readers on `Ideas`. They hold the common source of the readings `comprehend_superposition` writes (item 1.25), where evidence is counted once. The sentence close no longer groups a WFF by them.
+
+## Steps 2 and 3 as built
+
+Built 2026-12-11. Each row is read once; there is no other mode.
+
+| Part | Where | Note |
+| --- | --- | --- |
+| Credit by clause pairs | `Attends.clause_credit`, `SentenceCredit.segment_score_function`; registered in `Models.py` as `output.clause_score_function` | `ΔC_k = (ℓ_k − ℓ_{k−1}) + operatorCost × the rounds of segment k`. A round drew what it took from its own policy, so its correction is one over the chance it gave that choice: the gradient is `ΔC_k ∇ log p`. Every round of the segment that had more than one choice is credited with it. Rounds after the last `remember` have no pair and get none. The cost of a round is the flat `operatorCost`, not the cost of the operator the round took. |
+| The departure | `SentenceCredit.departure`, `WALKS = ('thought', 'output')` | A trial departs at one round of thought or of output and reuses the reading. `explorePaths` is the number of trials. |
+| Removed with the fork | `bin/SentenceFork.py`; in `Models.py` the second reading, the saved rounds in the loop's carry, the forced slot and its credit (`output.compose_score_function`, `expectation.bind_score_function`, `output.close_score_function`); in `WholePaths.credit` the term `attention.outcome`; in `SentenceAttends` the replay of a reading from a saved round and its checkpoints; `Language.derive_pair` and the second derivation of `derive`; the option of the occurrence selector that departs from a recorded look | |
+| The parameter | Removed | `architecture.singlePassExplore` is gone from `data/model.xml`, `data/model.xsd` and `Models.py`. A configuration that still names it fails the schema. |
+
+Left in place, and not used by any reading:
+
+- The `proposals` column of the look history and the `proposal` column of the round history. Nothing writes a value other than zero to either. They are part of the loop's carry, and the [Attention specification](2026-12-10-attention-look-act.md) rebuilds that history.
+- `masked_action` on `choose_operation` and on the operation layer's `forward`. No reading passes one. `select_logits` keeps its own, which the thought walk uses.
+- `SentenceCompose.fork_perception`, which had no caller before this work either.
+- `ReferenceClose.preview(departure=)`. The close always passes `-1`.
+

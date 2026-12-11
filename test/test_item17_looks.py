@@ -259,17 +259,13 @@ def test_37_occurrence_policy_uses_graded_scores_and_masks_unavailable_words():
     tied = occurrence_probabilities(torch.tensor([[.5, -torch.inf, .5]]))
     torch.testing.assert_close(tied, torch.tensor([[.5, 0., .5]]))
     assert set(select_occurrence(tied.expand(64, -1), sample=False).tolist()) == {0, 2}
-    assert select_occurrence(tied, sample=True, masked=torch.tensor([0])).tolist() == [2]
     assert select_occurrence(tied, sample=True, replay=torch.tensor([0])).tolist() == [0]
     empty = occurrence_probabilities(torch.full((1, 3), -torch.inf))
     assert select_occurrence(empty, sample=True).tolist() == [-1]
 
-    policy = torch.tensor([[.6, .3, .1]]).expand(3, -1)
-    drawn, proposal = select_occurrence(policy, sample=True, masked=torch.tensor([0, 0, -1]),
-                                        replay=torch.tensor([-1, 2, -1]), return_proposal=True)
-    assert drawn[0] in (1, 2) and drawn[1] == 2
-    torch.testing.assert_close(proposal[0], policy[0, drawn[0]] / .4)
-    assert proposal[1:].tolist() == [0., 0.]
+    policy = torch.tensor([[.6, .3, .1]]).expand(2, -1)
+    drawn = select_occurrence(policy, sample=True, replay=torch.tensor([-1, 2]))
+    assert drawn[0] in (0, 1, 2) and drawn[1] == 2
 
 
 def test_34_done_lowers_only_the_selected_occurrences():

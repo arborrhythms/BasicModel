@@ -368,7 +368,7 @@ def test_silent_premise_keeps_full_trial_and_still_trains_output():
     assert kept['keep_decision'][0] == 'explore' and kept['wins'][0]
     assert values[0,0,2] > values[0,1,2] > 0
     assert not kept['answer_against_keep'][0]
-    weights = reader_weights(values, active, dict(compose_round=torch.tensor([-1,-1])))
+    weights = reader_weights(values, active, dict(output_round=torch.tensor([-1,-1])))
     assert weights[0].tolist() == [0., 1.]
     assert all(term['trained'] for term in registries[0]._terms.values()
                if term['objective'] == 'output')

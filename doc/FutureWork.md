@@ -591,9 +591,7 @@ other levers remain candidates for the optimization pass.
    recomposing its atoms, and the arrival state (a causal prefix mean and a
    shift) and the forecast are computed for all words at once, with the
    forecast's inputs and targets detached.
-4. An explore path resumes from `SentenceFork`'s recorded state at its
-   departure word instead of rerunning the shared prefix with masking.
-5. Every rewritten brick traces under `fullgraph=True` with no host read.
+4. Every rewritten brick traces under `fullgraph=True` with no host read.
 
 Results must equal the current path: the lookups return the same ranked
 candidates and scores at the same work meter. Grammar operations stay

@@ -64,8 +64,6 @@ def train_documents(model, documents, folder, *, epochs=1, after=None, episode=N
             fields = model._sentence_fields[0]
             episodes = dict(model._last_closing_thoughts)
             store = model.symbolSpace.ltm_store
-            draw = model._last_sentence_credit['departure']
-            departures = draw['compose_round'].tolist()
             for row, source in enumerate(rows):
                 field = fields[row]
                 index = store.location(field.row_id)
@@ -74,7 +72,7 @@ def train_documents(model, documents, folder, *, epochs=1, after=None, episode=N
                 observations.append(dict(epoch=observer.context['epoch'], source=source,
                     row_id=field.row_id, address=store.occurrence_of(index),
                     open=open_slots(value), forward=bindings(value).get('_forward_references', ()),
-                    episode=row in episodes, departure=departures[row],
+                    episode=row in episodes,
                     query_open=() if field.query is None else open_slots(field.query)))
             if after is not None:
                 after(model, split, rows, result, observations, observer)

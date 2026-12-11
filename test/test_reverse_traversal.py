@@ -290,12 +290,10 @@ def test_sentence_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, 
         # A word's accepted leaf can precede its last raw tile. Retain the
         # final accepted leaf of each sentence, not the final raw tile.
         ends = leaves & ~(later & leaves[:, None, :]).any(-1)
-        monkeypatch.setattr(m, "_compose_masked_action", lambda slot, depth:
-                            torch.as_tensor(slot, device=depth.device).expand_as(depth))
 
-        def retain_final_leaf(state, gate, *, masked_action, **kwargs):
+        def retain_final_leaf(state, gate, **kwargs):
             choice = ordinary(state, gate, **kwargs)
-            slot = masked_action
+            slot = torch.as_tensor(kwargs['lesson_slot'], device=state[1].device).expand_as(state[1])
             word = (slot // 3).clamp(0, width - 1)
             retain = (ends.gather(1, word[:, None]).squeeze(1)
                       & (slot >= 0) & (slot < 3 * width)

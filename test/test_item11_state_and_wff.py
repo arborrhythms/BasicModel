@@ -449,8 +449,10 @@ def _remember_model(tmp_path, monkeypatch, rules):
         dimension=16,
         ltm_capacity=64,
         language_overrides={"rulesAvailable": rules},
-        architecture_overrides={"stmSentenceReset": True, "singlePassExplore": True, "explorePaths": 1},
+        architecture_overrides={"stmSentenceReset": True, "explorePaths": 1},
     )
+    # These rows are read with no answer supplied.
+    model.inputSpace.data.has_supervised_outputs = False
     from taught_cut import install as install_cut, taught_cut
     return install_cut(model, taught_cut())
 
@@ -580,7 +582,6 @@ def test_loop_credits_each_segment_by_its_clause_pair(tmp_path, monkeypatch):
     from test_item17_places import nominate
     from test_item18_expect import read
     try:
-        assert model.single_pass_explore
         nominate(model, ("alpha", "beta", "gamma"))
         _script_tree_ops(model, monkeypatch, ['remember', 'dequeue', 'remember'])
         kept = []
@@ -592,6 +593,14 @@ def test_loop_credits_each_segment_by_its_clause_pair(tmp_path, monkeypatch):
             return out
 
         monkeypatch.setattr(Attends, "clause_credit", spy)
+        from Layers import Error
+        seen_terms, add = set(), Error.add
+
+        def named(self, name, *args, **kwargs):
+            seen_terms.add(name)
+            return add(self, name, *args, **kwargs)
+
+        monkeypatch.setattr(Error, "add", named)
         read(model, "alpha beta", training=True)
         assert kept
         looks, cost, (difference, mask) = kept[0]
@@ -611,8 +620,15 @@ def test_loop_credits_each_segment_by_its_clause_pair(tmp_path, monkeypatch):
             assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
         # The charge of the row is the loss after its last clause.
         assert float(records[-1][0].detach()) == pytest.approx(float(loss[2]), rel=1e-5, abs=1e-6)
+        # Every round of a segment that had a choice and a difference is
+        # credited, with one over its own chance as the correction.
         details = model._last_clause_score_function
-        assert details['mask'].shape == mask.shape
+        chance = looks.round_column('probability').detach()
+        want = mask & difference.ne(0) & (chance > 0)
+        assert bool(want.any())
+        assert torch.equal(details['mask'], want)
+        torch.testing.assert_close(details['scale'][want], chance[want].reciprocal())
+        assert 'output.clause_score_function' in seen_terms
     finally:
         model.End()
 

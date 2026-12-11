@@ -702,13 +702,12 @@ def test_openings_are_compared_with_openings(tmp_path, monkeypatch):
 
 @pytest.mark.usefixtures('taught_models')
 def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back(tmp_path, monkeypatch):
-    """(c) A sentence read in training, by the greedy path and an
-    exploration. Each path's first look has the opening one step back and
-    reads the opening's trace, whatever the path before it wrote; at the
-    sentence's end the unit delay holds the winning path's last look for
-    each stream. The same choice made by hand over two paths with
-    different kept fields writes the chosen one's and nothing of the
-    other's."""
+    """(c) A sentence read in training: every trial shares the one reading.
+    The reading's first look has the opening one step back and reads the
+    opening's trace; at the sentence's end the unit delay holds the last
+    look of the reading the winning trial kept, for each stream. The same
+    choice made by hand over two paths with different kept fields writes
+    the chosen one's and nothing of the other's."""
     from types import SimpleNamespace
     from test_item18_expect import read
     import SentenceAttends
@@ -716,44 +715,29 @@ def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back
     owner = model._concept_owner()
     kept, keep = [], SentenceAttends.Attends.keep
 
-    starts = {}
-    resume = SentenceAttends.Attends._prefix_resume_round
-
-    def record_start(path, budget):
-        start = resume(path, budget)
-        if start:
-            head = path.prior._prefix_checkpoints[start][1]
-            inputs = SentenceAttends.LookInputs(*head, history=None)
-            starts[path] = (inputs.observed, inputs.memory)
-        return start
-
-    monkeypatch.setattr(SentenceAttends.Attends, '_prefix_resume_round', record_start)
-
     def recorded_keep(paths, winners):
-        kept.append(winners.clone())
+        kept.append((list(paths), winners.clone()))
         return keep(paths, winners)
     monkeypatch.setattr(SentenceAttends.Attends, 'keep', staticmethod(recorded_keep))
     try:
         paths = _looks_recorded(monkeypatch, model)
         model.train()
         read(model, 'delta gamma beta alpha', training=True)
-        measured = dict(paths=len(paths), winners=[w.tolist() for w in kept],
+        measured = dict(paths=len(paths), winners=[w.tolist() for _, w in kept],
                         first_previous=[float(p['previous'][0].sum()) if p['previous'] and p['previous'][0] is not None
                                         else None for p in paths],
                         opening=[None if p['opening'] is None else float(p['opening'].sum()) for p in paths])
         print(measured)
-        assert len(paths) >= 2 and kept
-        for path in paths:
-            opening, trace = path['path'].opening_primed
-            assert _same(opening, path['opening'].clamp(0., 1.))
-            assert _same(trace, paths[0]['path'].opening_primed[1])
-            if path['previous']:
-                # An exploration can reuse the shared prefix. Its first executed
-                # round then sees the checkpoint at its departure.
-                observed, memory = starts.get(path['path'], (opening, trace))
-                assert _same(path['previous'][0], observed)
-                assert _same(path['given'][0], memory)
-        winner = paths[int(kept[-1][0])]['path']
+        assert len(paths) == 1 and kept
+        (path,) = paths
+        opening, trace = path['path'].opening_primed
+        assert _same(opening, path['opening'].clamp(0., 1.))
+        assert path['previous']
+        assert _same(path['previous'][0], opening)
+        assert _same(path['given'][0], trace)
+        trials, winners = kept[-1]
+        assert len(trials) == 1 + model.explore_paths and all(trial is path['path'] for trial in trials)
+        winner = trials[int(winners[0])]
         held = owner._concept_trace.transpose(0, 1)
         assert winner.final is not None and _same(held, winner.final[2])
         assert _same(owner._concept_delay_current.transpose(0, 1), winner.final[1])

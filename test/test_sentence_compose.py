@@ -11,18 +11,10 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
         concept_rows=128, part_rows=64, input_width=16, training_overrides={},
         stm_capacity=3, chooser_depth=1,
-        architecture_overrides={'singlePassExplore': False, 'ltmConsolidation': True, 'conceptLayers': 2,
-                                'omissionTarget': 1})
+        architecture_overrides={'ltmConsolidation': True, 'conceptLayers': 2, 'omissionTarget': 1})
     # Completion is a fixture for this causal mechanism test. Both winners
     # must leave a real predecessor, regardless of the untrained chooser.
     _select_completed_binary_path(model, operation='conjunction')
-    # This certificate compares two readings. The whole-path menu can also
-    # depart later; restrict this fixture's draw to its reading walks.
-    import SentenceCredit
-    draw = SentenceCredit.departure
-    def reading_departure(*args, **kwargs):
-        return draw(*args, **dict(kwargs, thought=None, output=None))
-    monkeypatch.setattr(SentenceCredit, 'departure', reading_departure)
     # Since the loop of looks a word is perceived when it arrives at a look,
     # so which words arrive, and when, is the chooser's draw. The words are
     # read in source order here so the count of perceptions is fixed.
@@ -51,56 +43,32 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     nominated_sentences(model, [['a', 'c d'], ['e f', 'g']])
     bricks = [['a', 'e f'], ['c d', 'g']]
     events = []
-    candidates, prior_context = {}, []
+    scored, prior_context = [], []
     brick_index = [0]
     path_cost = model._sentence_path_cost
-    def controlled_cost(path, sid, active, **kwargs):
-        b_idx = brick_index[0]
-        cost, recon, observation = path_cost(path, sid, active, **kwargs)
-        alternative = model._sentence_trial == 'explore'
-        candidates[b_idx, alternative] = observation
-        if b_idx == 1:
+    def observed_cost(path, sid, active, **kwargs):
+        scored.append(brick_index[0])
+        if brick_index[0] == 1:
             # The second brick sees exactly the chain committed by the
-            # first, including its occurrence identity, in both trials.
+            # first, including its occurrence identity, in every trial.
             disc = model.symbolSpace.expectation
             assert tuple(tuple(row) for row in disc._inter_context_occurrences) == prior_context[0]
-        fixed = cost.new_tensor([1., 2.] if alternative else [2., 1.])
-        # Fix the comparison's reconstruction component and zero its gated
-        # expectation view, preserving both owners' live training entries.
-        model._sentence_expectation_comparison = None
-        registry = model._sentence_cost_registry
-        original_total = registry.total
-        def fixed_total(*args, **kwargs):
-            value = original_total(*args, **kwargs)
-            return (value - value.detach() + fixed
-                    if kwargs.get('objective') == 'reconstruction' else value)
-        registry.total = fixed_total
-        return cost - cost.detach() + fixed, recon, observation
-    monkeypatch.setattr(model, '_sentence_path_cost', controlled_cost)
+        return path_cost(path, sid, active, **kwargs)
+    monkeypatch.setattr(model, '_sentence_path_cost', observed_cost)
     perceived = []
     # The perception owner must see the committed predecessor before it is
-    # called for the next sentence. The second path can reuse cached positions.
+    # called for the next sentence. Every trial shares the one reading.
     perceive = model.perceptualSpace.synthesize_word_parts
     def perception(*args, **kwargs):
         # Input staging also builds a detached reporting slab. Count the
-        # live word perception shared by the two compose/backward paths.
+        # live word perception of the one reading.
         if torch.is_grad_enabled() and not torch.compiler.is_compiling():
             perceived.append((brick_index[0], model._sentence_trial))
             if brick_index[0] == 1:
                 disc = model.symbolSpace.expectation
                 assert tuple(tuple(row) for row in disc._inter_context_occurrences) == prior_context[0]
         return perceive(*args, **kwargs)
-    explore_misses = []
     if not compiled:
-        import SentenceCompose
-        cached = SentenceCompose.cached_word_sources
-        def observe_cache(fold, cache, positions, active, **options):
-            if model._sentence_trial == 'explore':
-                streams = torch.arange(len(active), device=positions.device)
-                if bool((active & ~cache[0][positions, streams]).any()):
-                    explore_misses.append(brick_index[0])
-            return cached(fold, cache, positions, active, **options)
-        monkeypatch.setattr(SentenceCompose, 'cached_word_sources', observe_cache)
         monkeypatch.setattr(model.perceptualSpace, 'synthesize_word_parts', perception)
     # The words are read in their order (a supplied reading).
     from reading_fixtures import SourceOrder
@@ -125,8 +93,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         # are retired; the last frame remains the just-kept reading.
         assert [len(row) for row in context] == [b_idx + 1] * 2
         assert all(occurrence is not None for row in context for occurrence in row)
-        for b, alternative in enumerate((True, False)):
-            expected = candidates[b_idx, alternative]
+        for b in range(2):
             # Context reads the retained occurrence/Part view after working Relations
             # dissolves; it does not retain the trial's wide operand array.
             stored = model.symbolSpace.ltm_store.meaning_of(
@@ -159,7 +126,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
             model.dispatch_per_row_reset([False, False] if b_idx == 0 else [True, True])
             model.dispatch_soft_reset()
             model.post_tick_compact()
-            for b, alternative in enumerate((True, False)):
+            for b in range(2):
                 actual = model._last_understanding.sentence_fields[0][b]
                 roles, occupied = committed[b_idx, b]
                 torch.testing.assert_close(actual.meaning.roles, roles)
@@ -167,13 +134,12 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
                 assert not hasattr(actual, 'actions')
         assert [e[0] for e in events] == ['commit', 'step'] * 2
         assert model._training_step_count == 2
+        assert set(scored) == {0, 1}
         if not compiled:
             assert perceived and [count for count, _ in perceived] == sorted(count for count, _ in perceived)
             assert {count for count, _ in perceived} == {0, 1}
-            # An alternative can reach a word the first path never enqueued.
-            # Every explore fold must correspond to one such cache miss.
-            assert [brick for brick, trial in perceived if trial == 'explore'] == explore_misses
-            assert {brick for brick, trial in perceived if trial == 'exploit'} == {0, 1}
+            # A trial after the first reuses the reading and perceives no word.
+            assert {trial for _, trial in perceived} == {'exploit'}
     finally:
         model.End()
         model.symbolSpace.soft_reset()

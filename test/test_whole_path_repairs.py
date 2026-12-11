@@ -41,7 +41,7 @@ def test_thought_departure_preserves_the_other_streams_reading():
     model.present = lambda: int(model.when_time)
     model.run_selected_thought = MethodType(BasicModel.run_selected_thought, model)
     fork = dict(state=ThoughtTrialState(model), work=object())
-    # Row 1's reading departure is already complete when row 0 rethinks.
+    # Row 1's trial is already complete when row 0 rethinks.
     memory._what_slots = [{'value': 20}, {'value': 30}]
     owner._cs_field_where = torch.tensor([[[20., 21.]], [[30., 31.]]])
     model.when_time.fill_(11)
@@ -77,7 +77,7 @@ def test_only_the_admitted_reconstruction_trains_at_sentence_exit():
         errors.add('answer', parameter[None], category='prediction', objective='output')
         paths.append(NS(registry=errors))
     parts = torch.tensor([[[1., 1., 1.], [2., 1., 1.], [3., 1., 1.]]])
-    draws = [dict(compose_round=torch.tensor([-1])) for _ in range(2)]
+    draws = [dict(output_round=torch.tensor([-1])) for _ in range(2)]
     costs, weights = objectives(paths, parts, active, draws)
     torch.testing.assert_close(costs['reconstruction'], parameter)
     for name in ('expectation', 'compose_lesson', 'generate_lesson',
@@ -100,7 +100,7 @@ def test_reconstruction_gradient_follows_each_streams_selected_path():
         paths.append(NS(registry=errors))
     parts = torch.zeros(3, 3, 3)
     parts[:, :, 0] = torch.tensor([[3., 2., 1.], [1., 2., 3.], [2., 1., 3.]])
-    draws = [dict(compose_round=torch.full((3,), -1)) for _ in range(2)]
+    draws = [dict(output_round=torch.full((3,), -1)) for _ in range(2)]
     costs, _ = objectives(paths, parts, active, draws)
     costs['reconstruction'].backward()
     torch.testing.assert_close(values[0].grad, torch.tensor([0., .5, 0.]))
@@ -121,84 +121,49 @@ def test_no_departure_does_not_share_later_registry_writes():
     assert other.registry.total(objective='reconstruction') == 2
 
 
-def test_attention_outcome_credits_only_the_sampled_departure():
-    from Layers import Error
-    from WholePaths import credit
-    # One cheaper answer, one costlier answer, one tie. Changing the
-    # expectation column alone must leave the outcome gradient zero.
-    scores = torch.zeros(3, 2, 3, requires_grad=True)
-    probabilities = scores.softmax(-1)[..., 2]
-    rounds = torch.tensor([0, 1, 1])
-    proposal = torch.zeros_like(probabilities)
-    proposal[torch.arange(3), rounds] = .5
-    reading = NS(actions=torch.full((3, 2), 2), probabilities=probabilities, proposal=proposal)
-    draw = dict(attention_round=rounds, thought_round=torch.full_like(rounds, -1),
-                walk_count=torch.ones_like(rounds), walk_rounds=torch.full_like(rounds, 2))
-    active = torch.ones(3, dtype=torch.bool)
-    base = NS(parts=torch.ones(3, 3), output_trace=None)
-    other = NS(parts=torch.tensor([[1., 1., 0.], [1., 1., 2.], [1., 0., 1.]]),
-               output_trace=None, attention_words=reading, draw=draw, registry=Error(row_mask=active))
-    credit(None, base, other, active)
-    other.registry.total(objective='attention').sum().backward()
-    expected = torch.zeros_like(scores)
-    # Two possible rounds, proposal probability 1/2. The gradient of
-    # softmax at these equal scores is (-1, -1, 2)/9 for the sampled action.
-    expected[1, 1] = scores.new_tensor([-1., -1., 2.]) * (4. / 9.)
-    expected[0, 0] = -expected[1, 1]
-    torch.testing.assert_close(scores.grad, expected)
-
-
 @pytest.mark.usefixtures('taught_models')
-def test_two_explore_paths_credit_their_own_compose_and_attention_state(tmp_path, monkeypatch):
+def test_two_explore_paths_are_credited_under_their_own_state(tmp_path, monkeypatch):
     import WholePaths
-    import SentenceCredit
     import util
     from test_compiled_word_chunk import _tiny_canonical_model
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'singlePassExplore': False, 'explorePaths': 2, 'omissionTarget': 1})
+        architecture_overrides={'explorePaths': 2, 'omissionTarget': 1})
     model._tensor_peer_while_eager = True
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     model.inputSpace.data.has_supervised_outputs = False
-    captured, credited = {}, []
-    original_finish, original_credit = WholePaths.finish, model._compose_score_function_loss
+    finished, credited = [], []
+    original_finish, original_credit = WholePaths.finish, WholePaths.credit
     def finish(*args, **kwargs):
         result = original_finish(*args, **kwargs)
-        forced = model._compose_forced_slots
-        if result.draw is not None:
-            captured[id(result.registry)] = (result.state, result.draw['close_round'].clone(),
-                                             forced.clone(), model._attention_words)
+        finished.append(result)
         return result
-    def departure(narrowing, compose, *, active, used=(), closings, **kwargs):
-        # The fork is the round's choice of operator. An individual rule
-        # may have just one variant at the selected location.
-        rounds = closings[0].nonzero().flatten()
-        assert len(rounds) >= 2, 'the fixture must expose two legal round choices'
-        at = rounds[len(used)].reshape(1)
-        result = {name + '_round': torch.full_like(at, -1) for name in SentenceCredit.WALKS}
-        result.update(walk=torch.full_like(at, SentenceCredit.WALKS.index('compose')),
-            rounds=closings.sum(-1), walk_count=torch.ones_like(at),
-            walk_rounds=closings.sum(-1) - len(used), narrowing=torch.zeros_like(active),
-            close_round=at, round=torch.full_like(at, -1))
-        return result
-    def credit(state, costs):
-        expected_state, at, forced, reading = captured[id(model._sentence_cost_registry)]
-        assert state is expected_state
-        torch.testing.assert_close(model._sentence_departure['close_round'], at)
-        torch.testing.assert_close(model._compose_forced_slots, forced)
-        assert model._attention_words is reading
-        credited.append(at)
-        return original_credit(state, costs)
+    def credit(owner, base, path, active, **kwargs):
+        # Each trial is credited against the one reading, with its own
+        # draw, registry and state published on the model.
+        assert base is finished[0] and path in finished[1:]
+        assert owner._sentence_departure is path.draw
+        assert owner._sentence_cost_registry is path.registry
+        assert owner._attention_words is path.attention_words
+        credited.append(path)
+        return original_credit(owner, base, path, active, **kwargs)
     monkeypatch.setattr(WholePaths, 'finish', finish)
-    monkeypatch.setattr(SentenceCredit, 'departure', departure)
-    monkeypatch.setattr(model, '_compose_score_function_loss', credit)
+    monkeypatch.setattr(WholePaths, 'credit', credit)
     try:
         source = model.inputSpace.prepInput(['alpha gamma alpha gamma'])
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
                        batch_override=(source, torch.empty(1, 0)))
-        assert len(credited) == 2 and not torch.equal(*credited)
+        assert len(finished) == 3 and credited == finished[1:]
+        first, second = (path.draw for path in credited)
+        assert first is not second and first is not finished[0].draw
+        # Two trials of one sentence never depart at the same round.
+        departed = (first['walk'] >= 0) & (second['walk'] >= 0)
+        same = ((first['walk'] == second['walk'])
+                & (first['thought_round'] == second['thought_round'])
+                & (first['output_round'] == second['output_round']))
+        assert not bool((departed & same).any())
     finally:
         model.End()
         model.symbolSpace.soft_reset()

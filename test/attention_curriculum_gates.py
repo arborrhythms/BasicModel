@@ -136,7 +136,7 @@ def run(mode, folder, epochs, control=None, *, through_stage=4):
                     finite=bool(torch.isfinite(_payload_row(model._concept_owner(),_existing_row(model._concept_owner(),('sym',cid)))).all())) for cid in refs])
             passed=same and all(refs for refs in original) and all(r['finite'] for row in recalled for r in row) and all(presentations[i]['report']['passed'] for i in [0,1,3])
             results.append(dict(name='identity_permanence',stage=1,presentations=presentations,recall=recalled,
-                same_rows=same,passed=passed,interpretable=control_passed('identity_permanence'),departures_attempted=0,departures_kept=0));save()
+                same_rows=same,passed=passed,interpretable=control_passed('identity_permanence')));save()
             prior=identities(model,NOVEL);presentations=[]
             for label,fields in [('known',PERCEPTS),('novel_first',NOVEL),('novel_second',NOVEL)]:
                 report=present(model,dict(fields=fields));report['identities']=identities(model,fields)
@@ -144,25 +144,22 @@ def run(mode, folder, epochs, control=None, *, through_stage=4):
             minted=all(not row for row in prior) and presentations[1]['report']['identities']==presentations[2]['report']['identities']
             passed=minted and all(p['report']['passed'] for p in presentations)
             results.append(dict(name='identifying_words',stage=2,presentations=presentations,novel_before=prior,
-                minted_once=minted,passed=passed,interpretable=control_passed('identifying_words'),departures_attempted=0,departures_kept=0));save()
+                minted_once=minted,passed=passed,interpretable=control_passed('identifying_words')));save()
             pending=[stage for stage in STAGES if stage['stage']<=through_stage]
             while pending:
                 stage=pending.pop(0);name=stage['name'];start=time.monotonic()
-                initial=present(model,stage);attempted=kept=0
+                initial=present(model,stage)
                 with (folder/(name+'.jsonl')).open('w') as log:
                     for epoch in range(epochs):
                         model.begin_presentation()
                         report=present(model,stage,train=True,optimizer=optimizer)
-                        backup=report['backup']
-                        if backup is not None:
-                            attempted+=sum(backup['rows']);kept+=sum(a and b for a,b in zip(backup['rows'],report['wins']))
                         log.write(json.dumps(dict(epoch=epoch+1,**report))+'\n');log.flush()
                 final=present(model,stage)
                 row=dict(name=name,stage=stage['stage'],corpus=stage,initial=initial,final=final,passed=final['passed'],
-                    interpretable=control_passed(name),departures_attempted=attempted,departures_kept=kept,
+                    interpretable=control_passed(name),
                     elapsed_seconds=time.monotonic()-start)
                 results.append(row);save()
-                print(mode,name,final['exact_readbacks'],'/4', 'answers',final.get('answer_exact'), 'departures',attempted,kept,flush=True)
+                print(mode,name,final['exact_readbacks'],'/4', 'answers',final.get('answer_exact'),flush=True)
                 if stage['stage']==4 and 'questions' in stage:
                     if final['passed'] and control_passed(name):
                         fields=stage['fields']

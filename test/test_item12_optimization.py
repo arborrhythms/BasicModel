@@ -509,7 +509,7 @@ def test_deferred_round_log_matches_immediate_recording():
         left_rows, right_rows = BasicModel._tensor_record_operands(
             left_rows, right_rows, idx, before_stm, pair_choice)
 
-    # Deferred round_log (exact parity with reset_mask=None)
+    # Deferred round_log
     init_lang = make_lang(seed_val=999)
     log = BasicModel._init_round_log(init_lang[12], init_lang[13], init_lang[30])
     for col, choice in rounds:
@@ -522,23 +522,6 @@ def test_deferred_round_log_matches_immediate_recording():
                               (12, left_rows), (13, right_rows),
                               (14, pos_slab), (15, act_slab), (16, att_slab), (30, parse_depths)):
         assert torch.equal(mat_lang[idx_slot], imm_val), f"mismatch on lang[{idx_slot}]"
-
-    # Also verify reset_mask clears unrecorded stale slots on row 0 only while keeping row 1's seed_val=999
-    reset_mask = torch.tensor([True, False], device=dev)
-    log_reset = BasicModel._init_round_log(init_lang[12], init_lang[13], init_lang[30], reset_mask=reset_mask)
-    for col, choice in rounds:
-        pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
-        log_reset = BasicModel._record_round_log(
-            log_reset, torch.tensor(col, dtype=torch.long, device=dev), choice, before_stm, after_stm, pair_choice)
-    mat_reset = BasicModel._materialize_compose_trace(
-        init_lang, log_reset, binary_map, unary_map, reset_mask=reset_mask)
-    assert (mat_reset[1][0, 2:] == -1).all() and (mat_reset[1][1, 4:] == 999).all()
-    assert (mat_reset[12][0, 2:] == -1).all() and (mat_reset[12][1, 4:] == 999).all()
-    assert (mat_reset[30][0, 2:] == 0).all()
-    assert int(mat_reset[12][0, 0]) == 7 and int(mat_reset[12][0, 1]) == -1
-    assert torch.equal(mat_reset[12][1], left_rows[1])
-    assert torch.equal(mat_reset[13][1], right_rows[1])
-    assert torch.equal(mat_reset[30][1], parse_depths[1])
 
 
 def test_chunk_journal_and_stm_parse_core_parity():

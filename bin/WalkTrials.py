@@ -112,7 +112,6 @@ class PathTrial:
     """Per-path mutable trial records, isolated from shared model state."""
     departure: object = None
     cost_registry: object = None
-    compose_forced_slots: object = None
     attention_words: object = None
     field: object = None
     done_field: object = None
@@ -125,7 +124,6 @@ class PathTrial:
         return cls(
             departure=getattr(model, '_sentence_departure', None),
             cost_registry=getattr(model, '_sentence_cost_registry', None),
-            compose_forced_slots=getattr(model, '_compose_forced_slots', None),
             attention_words=getattr(model, '_attention_words', None),
             field=getattr(model, '_sentence_field', None),
             done_field=getattr(model, '_sentence_done_field', None),

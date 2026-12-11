@@ -165,8 +165,27 @@ def test_occurrence_credit_forecast_checkpoint_grad_parity():
         torch.testing.assert_close(g5, g5_nockpt, rtol=1e-5, atol=1e-5)
 
 
+def _build_pair_model(tmp_path, monkeypatch, *, explore_paths=1):
+    import util
+    from test_compiled_word_chunk import _tiny_canonical_model
+
+    monkeypatch.setattr(util, "TheCompileBackend", "none")
+    model = _tiny_canonical_model(
+        tmp_path,
+        monkeypatch,
+        batch_size=2,
+        word_buckets="8",
+        input_width=32,
+        concept_rows=32,
+        training_overrides={"reconstructionPlacement": "eager"},
+        architecture_overrides={"explorePaths": explore_paths, "omissionTarget": 1},
+    )
+    model._tensor_peer_while_eager = True
+    model.inputSpace.data.has_supervised_outputs = False
+    return model
+
+
 def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
-    from test_explore_prefix_skip import _build_pair_model
     import torch.utils.checkpoint as cp
     import util
 
@@ -239,46 +258,6 @@ def test_record_look_requests_training_vs_eval():
     assert Attends(DummyModel(True, False), None, 0, torch.tensor([True]))._record_look_requests() is True
     assert Attends(DummyModel(False, True), None, 0, torch.tensor([True]))._record_look_requests() is True
     assert Attends(DummyModel(False, False), None, 0, torch.tensor([True]))._record_look_requests() is True
-
-
-def test_round_options_eager_meta_exact_parity():
-    from SentenceAttends import Attends
-
-    T, B = 6, 3
-    actions = torch.randint(0, 5, (T, B))
-    prior_turn = torch.tensor([5, 3, 6])
-    prior_cr = SimpleNamespace(turn=prior_turn, history=SimpleNamespace(action=actions))
-    prior = SimpleNamespace(_compose_rounds=prior_cr, _round_count=6)
-    draw = dict(
-        attention_round=torch.tensor([2, -1, 4]),
-        close_round=torch.tensor([3, 1, -1]),
-    )
-    looks = Attends(SimpleNamespace(), None, 0, torch.tensor([True, True, True]), prior=prior, draw=draw)
-
-    prior_turn_m1 = prior_cr.turn - 1
-    at_att = draw["attention_round"]
-    at_close_t = draw["close_round"]
-    max_t = torch.where(at_att >= 0, prior_turn_m1.minimum(at_att), prior_turn_m1)
-    max_t = torch.where(at_close_t >= 0, max_t.minimum(at_close_t - 1), max_t)
-    meta_vals = torch.cat((max_t.amax().reshape(1), at_close_t.reshape(-1))).tolist()
-    looks._eager_round_meta = (
-        int(prior._round_count),
-        frozenset(int(v) for v in meta_vals[1:] if v >= 0),
-        int(meta_vals[0]),
-    )
-
-    for t in range(T + 1):
-        turn = torch.tensor(t)
-        fast = looks._round_options(turn, turn_int=t)
-        looks._eager_turn_int = None
-        ref = looks._round_options(turn)
-        if not ref:
-            assert not fast
-            continue
-        fast_replay = fast.get("replay_action", torch.full((B,), -1))
-        fast_masked = fast.get("masked_action", torch.full((B,), -1))
-        torch.testing.assert_close(fast_replay, ref["replay_action"])
-        torch.testing.assert_close(fast_masked, ref["masked_action"])
 
 
 def test_parts_of_speech_argument_scores_vectorized_parity_and_invalidation(tmp_path, monkeypatch):

@@ -31,20 +31,3 @@ def test_parallel_completion_guards_memory_without_serial_depths():
     model.word_brackets = True
     model._stm_post_depth = torch.tensor([-2, 1])
     assert BasicModel._compose_completed_rows(model).tolist() == [False, True]
-
-
-def test_exploration_forces_one_used_round_for_the_sentence():
-    B, W, cap = 2, 4, 2
-    actions = torch.full((B, 3 * W + W * 2 * cap), -1, dtype=torch.long)
-    actions[0, [0, 3, 6, 9, 12]] = 2
-    actions[1, [1, 7, 13]] = 1
-    attempted = actions >= 0
-    model = SimpleNamespace(
-        _reconstruction_stack=lambda: SimpleNamespace(_choice_actions=actions, _choice_attempted=attempted),
-        inputSpace=SimpleNamespace(_word_active_mask=torch.ones(B, W, dtype=torch.bool)),
-        conceptualSpace=SimpleNamespace(stm=SimpleNamespace(capacity=cap)))
-    model._compose_round_owners = lambda actions: BasicModel._compose_round_owners(model, actions)
-    copied, forced, owners = BasicModel._exploration_constraints(model)
-    assert torch.equal(copied, actions)
-    assert not bool((forced & ~attempted).any())
-    assert ((owners == 0) & forced).sum(1).tolist() == [1, 1]

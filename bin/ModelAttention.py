@@ -370,7 +370,7 @@ def stage_input(model):
     from Memory import ShortTermMemory
     stm = getattr(model.conceptualSpace, 'stm', model.conceptualSpace)
     history = ShortTermMemory.reserve_look_history(stm, keys, B, model.attention_budget)
-    def opening(*, sentence=None, spent_override=None, exploit=None, departure=None, replay_until=None):
+    def opening(*, sentence=None, spent_override=None):
         reading_spans=spans[:, :live_width]
         if sentence is not None:
             here = active[:, :live_width]
@@ -380,7 +380,6 @@ def stage_input(model):
         limit=spans.new_tensor([meter.spent + meter.remaining for meter in model._attention_meters])-spent
         return SentenceReading(chooser, keys[:, :live_width], reading_spans, known[:, :live_width],
             poles[:, :live_width], limit.clamp(0, model.attention_budget), W, history,
-            exploit=exploit, departure=departure, replay_until=replay_until,
             delimiters=delimiters[:, :live_width])
     model._attention_spans=spans
     model._attention_forms=(forms,ids,keys,live)

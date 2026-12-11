@@ -1,7 +1,7 @@
 """FORCED §14.11 development certificate; not a learning measurement.
 
 Only grammar choices and checked thought requests are forced. The ordinary
-driver, optimizer, observer, fork, masked departure, costs and writer run.
+driver, optimizer, observer, costs and writer run.
 The runtime must justify each filling from the rows its executors read.
 """
 from dataclasses import replace

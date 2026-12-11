@@ -88,52 +88,27 @@ def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed
         model.End()
 
 
-def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path, monkeypatch):
+def test_d_with_done_running_the_round_is_chosen_and_recorded(tmp_path, monkeypatch):
     """With done raised, the compose chooser chooses between attend and done
     at a round where both can be taken, no fragment running; the choice and
-    its probability are recorded; a departure at that round takes the other
-    operator, every round before it replayed."""
-    import SentenceCredit
+    its probability are recorded."""
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
-    model.single_pass_explore = False
     # These rounds choose among the legal operators (the menu this test
     # reads): learned legality (item 1.2, on by default) is off here.
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         model.languageSpace.make_available('done')
         assert bool(model.languageSpace.runs('done'))
-        original = SentenceCredit.departure
-        drawn = []
-
-        def at_round_zero(*args, **kwargs):
-            draw = original(*args, **kwargs)
-            none = torch.full_like(draw['walk'], -1)
-            for name in SentenceCredit.WALKS:
-                draw[name + '_round'] = none.clone()
-            draw.update(walk=torch.ones_like(none),
-                        close_round=torch.zeros_like(none), narrowing=torch.zeros_like(none, dtype=torch.bool))
-            drawn.append(draw)
-            return draw
-        monkeypatch.setattr(SentenceCredit, 'departure', at_round_zero)
         paths = rounds(monkeypatch)
         read(model, 'alpha gamma', training=True)
-        greedy = [path for path in paths if path.prior is None]
-        explored = [path for path in paths if path.prior is not None]
-        print('greedy', [[int(c['action'][0]) for c in p.rounds] for p in greedy],
-              'explored', [[int(c['action'][0]) for c in p.rounds] for p in explored])
-        assert greedy and explored and drawn
-        first = greedy[0].rounds[0]
+        print('read', [[int(c['action'][0]) for c in p.rounds] for p in paths])
+        assert paths
+        first = paths[0].rounds[0]
         assert bool(first['eligible'][0])
         assert torch.isfinite(first['logits'][0, :2]).all()
         assert not torch.isfinite(first['logits'][0, 2:]).any()
         assert 0. < float(first['probability'][0].detach()) <= 1.
-        for path in explored:
-            if path.prior is not greedy[0]:
-                continue
-            other = path.rounds[0]
-            assert int(other['action'][0]) == 1 - int(first['action'][0])
-            assert float(other['proposal'][0]) == 1.
     finally:
         model.End()
 

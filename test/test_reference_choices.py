@@ -1,4 +1,4 @@
-"""Unpriced objects, a zero-logit dummy, and sentence-level bind departures."""
+"""Unpriced objects, a zero-logit dummy, and bind departures."""
 from chunk_fixtures import context as chunk_context
 from dataclasses import replace
 
@@ -57,20 +57,12 @@ def test_definite_with_nonpositive_best_candidate_keeps_its_own_object(weight):
 
 
 def test_bind_departure_takes_next_option_and_has_the_shared_r_plus_a_credit():
-    from SentenceCredit import departure, score_function, comparison
+    from SentenceCredit import score_function, comparison
     resolver, store, atoms, words, _ = world()
     first, _ = keep(resolver, mention(atoms[0], reference=words['three']))
     frames = (SituationFrame.from_row(store.row(first)),)
-    # The only eligible walk is this bind. The draw changes no grammar scope.
-    draw = departure(None, torch.zeros(1, 0, dtype=torch.bool), active=torch.tensor([True]),
-                     binds=torch.ones(1, 1, dtype=torch.bool))
-    # The bind walk is the third of the six walks since the loop of looks
-    # folded the candidate walk into attention (SentenceCredit.WALKS).
-    from SentenceCredit import WALKS
-    assert WALKS.index('bind') == 2
-    assert draw['walk'].tolist() == [2] and draw['bind_round'].tolist() == [0]
     greedy = resolver.preview(noun(atoms, words), chunk_context(resolver, frames))
-    explore = resolver.preview(noun(atoms, words), chunk_context(resolver, frames), departure=int(draw['bind_round'][0]))
+    explore = resolver.preview(noun(atoms, words), chunk_context(resolver, frames), departure=0)
     a, b = greedy['decisions'][0], explore['decisions'][0]
     assert a['selected'] == 1 and b['selected'] == b['next'] == 0 and b['departed']
     torch.testing.assert_close(a['logits'], b['logits'])

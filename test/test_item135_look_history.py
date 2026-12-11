@@ -102,33 +102,6 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
     torch.testing.assert_close(actual, direct)
 
 
-def test_compose_replay_ends_at_prior_terminal_even_with_a_longer_new_path():
-    from types import SimpleNamespace
-    from Attention import ComposeRounds
-    from SentenceAttends import Attends
-
-    keys = torch.zeros(2, 4)
-    prior = ComposeRounds.empty(keys, 1, 2)
-    actions = torch.tensor([[0, 1], [1, 1]])
-    prior = prior._replace(turn=torch.tensor(2), history=prior.history._replace(action=actions))
-    present = torch.ones(2, dtype=torch.bool)
-    draw = dict(attention_round=torch.tensor([-1, -1]), close_round=torch.tensor([1, -1]))
-    path = Attends(None, None, 0, present, prior=SimpleNamespace(_compose_rounds=prior, _round_count=2),
-                 draw=draw)
-
-    def step(turn, replayed, masked):
-        options = path._round_options(turn)
-        slot = turn.reshape(1)
-        return (turn + 1, replayed.index_copy(0, slot, options['replay_action'][None]),
-                masked.index_copy(0, slot, options['masked_action'][None]))
-
-    blank = torch.zeros(4, 2, dtype=torch.long)
-    _, replayed, masked = torch.while_loop(lambda turn, *_: turn < 4, step,
-                                           (prior.turn.new_zeros(()), blank, blank.clone()))
-    assert replayed.tolist() == [[0, 1], [-1, 1], [-1, -1], [-1, -1]]
-    assert masked.tolist() == [[-1, -1], [1, -1], [-1, -1], [-1, -1]]
-
-
 def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, monkeypatch):
     from RequestRead import at_rows
     from SentenceAttends import read_look

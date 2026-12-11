@@ -269,7 +269,7 @@ class ReferenceBank(NamedTuple):
         return self.close_references and getattr(self.interpreter, 'mandatory', True)
 
     def detached(self):
-        """Freeze the rebuilt situation at a compose fork, retaining its API."""
+        """Freeze the rebuilt situation, retaining its API."""
         def freeze(value):
             if torch.is_tensor(value):
                 return value.detach().clone()

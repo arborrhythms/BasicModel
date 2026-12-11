@@ -5637,15 +5637,15 @@ class LanguageLayer(Layer):
         self._attach_ops(2, ops, rule_ids, op_names, op_space_roles, space_role)
 
 
-    def compose(self, data, word_space, subspace=None, grammar_context=None, *, exploit=None):
-        """Select one operation each round and publish only the exploit program."""
+    def compose(self, data, word_space, subspace=None, grammar_context=None):
+        """Select one operation each round and publish the program."""
         if self.operation_layer is None:
             raise RuntimeError("LanguageLayer.compose needs attach_layer_ops or attach_unary_ops")
         # The row contract is one absolute slot or three relative slots.
         slots = sentence_row_slots(sentence_relative_mask(word_space, data.shape[0], device=data.device))
         budget = max(1, self.max_depth, 2 * data.shape[1])
         derivation = self.operation_layer.derive(
-            data, slots=slots, rounds=budget, exploit=exploit,
+            data, slots=slots, rounds=budget,
             greedy=not self.training,
             what_ctx=getattr(self, '_what_context', None), grammar_context=grammar_context)
         self._last_derivation = derivation
@@ -7593,7 +7593,7 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
-    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
+    def choose_look(self, key, can_attend, *, replay_action=None, delimiter_context=None,
                     prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
                     reverse_open=None, loop_context=None, learned_legality=False, open_rows=None,
                     attention_units=None, precomputed_menu=None):
@@ -7639,9 +7639,7 @@ class OperationSelectionLayer(nn.Module):
         that could be taken before the rules joined the choice, and the
         closing's rounds could stop.
 
-        ``replay_action`` (``-1`` where none) takes the recorded action;
-        ``masked_action`` (``-1`` where none) is a departure from it, another
-        operator that can be taken, drawn by :meth:`select_logits`. Every
+        ``replay_action`` (``-1`` where none) takes the action it names. Every
         fragment is scored when it is available, with no self-target loss term.
         Returns
         the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
@@ -7740,10 +7738,9 @@ class OperationSelectionLayer(nn.Module):
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
         eligible = legal.sum(-1) > 1
-        departing = None if masked_action is None else torch.where(eligible, masked_action, -1)
         action, probabilities, valid, proposal = self.select_logits(
-            logits, structural=(True,) * logits.shape[-1], masked_action=departing,
-            replay_action=replay_action, departure_eligible=legal, return_proposal=True)
+            logits, structural=(True,) * logits.shape[-1],
+            replay_action=replay_action, return_proposal=True)
         action = torch.where(valid, action, legal.long().argmax(-1))
         fragment = torch.where((action >= 2) & (action < looks), action - 2, -1)
         push = (action == pushes) & (trees > pushes)
@@ -8272,11 +8269,9 @@ class OperationSelectionLayer(nn.Module):
             routing['chunk'] = torch.where(is_bind,selected_chunks.gather(1,action[:,None])[:,0],-1)
         return hard, path, routing
 
-    def derive(self, x, *, slots=1, rounds, depth=None, exploit=None, greedy=False,
-               what_ctx=None, grammar_context=None, allow_identical=False):
-        from types import SimpleNamespace
-        from SentenceFork import SentenceFork, detached
-        from SentenceCompose import select_rows
+    def derive(self, x, *, slots=1, rounds, depth=None, greedy=False,
+               what_ctx=None, grammar_context=None):
+        """Reduce ``x`` for up to ``rounds`` rounds, one derivation per row."""
         B, N, _ = x.shape
         depth = (torch.full((B,), N, dtype=torch.long, device=x.device)
                  if depth is None else depth)
@@ -8285,34 +8280,14 @@ class OperationSelectionLayer(nn.Module):
         history = torch.full((B, N), -1, device=x.device, dtype=torch.long)
         actions = torch.full((B, int(rounds)), -1, device=x.device, dtype=torch.long)
         traces = []
-        fork = SentenceFork(active) if exploit is None else exploit['fork']
-        if exploit is not None:
-            if not allow_identical:
-                torch._assert_async((fork.count > 0).all(),
-                    'compose has no legal alternative to this derivation')
-            fork.start(dict(compose_round=fork.slot, narrowing=torch.zeros_like(active)))
-            x, depth, used, actions = detached((exploit['value'], exploit['depth'],
-                                               exploit['used'], exploit['actions']))
-            active = torch.zeros_like(active)
         for i in range(int(rounds)):
-            slot = depth.new_tensor(i)
-            x, depth, active, history, used = fork.resume(slot, (x, depth, active, history, used))
-            before = x, depth, active, history, used
             _, next_x, route = self(
-                x, depth=depth, slots=slots, active=active,
-                sample=not greedy if exploit is None else False, masked_action=fork.mask(slot),
+                x, depth=depth, slots=slots, active=active, sample=not greedy,
                 what_ctx=what_ctx,
                 grammar_context=grammar_context, allowance=slots, rounds_left=int(rounds) - i, closing=True,
                 previous_unary=history)
-            if self.training:
-                fork.record(SimpleNamespace(valid=route['valid'], action=route['action'],
-                    alternative_count=route['proposal_inverse']), slot, before,
-                    word=slot, latches=())
-            if exploit is not None:
-                route = select_rows(detached(exploit['traces'][i]), route, fork.joined)
             actions = actions.scatter(1, torch.full((B, 1), i, device=x.device, dtype=torch.long),
-                                      torch.where(active, route['action'],
-                                          torch.where(fork.joined, -1, actions[:, i]))[:, None])
+                                      torch.where(active, route['action'], actions[:, i])[:, None])
             used = used + (active & route['valid']).long()
             x = torch.where(active[:, None, None], next_x, x)
             depth = torch.where(active, route['depth'], depth)
@@ -8321,18 +8296,8 @@ class OperationSelectionLayer(nn.Module):
             traces.append(route)
         return dict(value=x, depth=depth, actions=actions, used=used,
                     complete=depth <= torch.as_tensor(slots, device=x.device),
-                    forced_round=fork.slot if exploit is not None else torch.full_like(depth, -1),
-                    traces=traces, fork=fork,
+                    traces=traces,
                     alternatives=torch.stack([route['alternatives'] for route in traces], 1))
-
-    def derive_pair(self, x, *, slots=1, rounds, depth=None, **kwargs):
-        exploit = self.derive(x, slots=slots, rounds=rounds, depth=depth, **kwargs)
-        if not self.training:
-            return exploit, None
-        explore = self.derive(x, slots=slots, rounds=rounds, depth=depth,
-                              exploit=exploit, allow_identical=True, **kwargs)
-        explore['different'] = (explore['actions'] != exploit['actions']).any(-1)
-        return exploit, explore
 
 
     def _stacked_reduced(self, x, grammar_context=None, reference_data=None, activations=None):

@@ -104,13 +104,12 @@ def test_bind_reads_what_mtm_reaches_registered_recent_ltm_and_concepts():
     assert places[0, 0, :6].tolist() == [-1, 0, 1, 2, 3, 4]
 
 
-def test_close_keeps_one_node_and_fork_does_not_share_mutation():
-    from SentenceFork import detached
+def test_close_keeps_one_node_and_leaves_the_state_it_was_given():
     state = chunks.empty(1, 8, 4)
     state, recent = put(state, .2, identity=80)
     state, older = put(state, .4)
     state, top = put(state, .6)
-    initial = detached((state, (), ()))
+    initial = (tuple(value.detach().clone() for value in state),)
     refs = torch.tensor([[[chunks.OCCURRENCE,123],[0,0]]])
     stamp = torch.tensor([[1.,2.,3.,4.]])
     kept = chunks.keep_close(state, torch.tensor([True]), refs=refs, when=stamp)

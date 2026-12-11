@@ -156,17 +156,8 @@ def test_order_projection_compiles_and_restores_with_its_optimizer_moments():
 @pytest.mark.parametrize("comparison", ["tie", "distinct"])
 def test_normal_text_reconstruction_updates_the_grammar_chooser(tmp_path, monkeypatch, eager_reading, comparison):
     from test_compiled_word_chunk import _tiny_canonical_model
-    import SentenceCredit
-    native_departure = SentenceCredit.departure
-    def operation_departure(*args, **kwargs):
-        # This certificate checks the operation chooser's exact gradient.
-        # Candidate departures have their own native ownership certificate.
-        return native_departure(*args, **(kwargs | {'candidates': None}))
-    monkeypatch.setattr(SentenceCredit, 'departure', operation_departure)
-
     torch.manual_seed(613)
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16", input_width=16,
-                                  architecture_overrides={"singlePassExplore": False})
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16", input_width=16)
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model.symbol_field_loss_weight = 0.0
@@ -196,39 +187,36 @@ def test_normal_text_reconstruction_updates_the_grammar_chooser(tmp_path, monkey
     data.has_supervised_outputs = False
     try:
         from reading_fixtures import capture_readings
-        from Models import BasicModel
-        # The §16.3 proposal removes ineffective departures. The unchanged
-        # ordinary batch now has measured non-ties; keep that observation in
-        # the receipt and construct the two cost contracts explicitly here.
-        original = BasicModel._compose_score_function_loss
-        def constructed_costs(owner, path, measured):
-            draw=owner._sentence_departure
-            assert ((draw['attention_round']>=0) | (draw['compose_round']>=0)).all()
-            costs = measured[:, :1].detach().expand(-1, 2).clone()
-            if comparison == "distinct":
-                costs[:, 1] -= .5
-            return original(owner, path, costs)
-        monkeypatch.setattr(BasicModel, '_compose_score_function_loss', constructed_costs)
-        from compose_score_probe import observe_score_function
-        audit = {}
-        with observe_score_function(audit), capture_readings(model) as readings:
+        from SentenceAttends import Attends
+        # The reading's rounds are credited by clause pairs. Construct the
+        # two cost contracts explicitly here: every round of the reading
+        # that had a choice receives the same difference.
+        credited = []
+        def constructed_credit(looks, round_cost):
+            eligible = looks.round_column('eligible')
+            credited.append(eligible)
+            return eligible.new_full(eligible.shape, 0. if comparison == "tie" else -.5,
+                                     dtype=torch.float), eligible
+        monkeypatch.setattr(Attends, 'clause_credit', constructed_credit)
+        with capture_readings(model) as readings:
             result, _ = model.runBatch(
                 train=True, batchNum=0, batchSize=2, split="train", optimizer=optimizer,
                 batch_override=(inputs, torch.empty(2, 0)))
         assert result is not None
         changed = {name for name, value in chooser.named_parameters()
                    if not torch.equal(before[name], value.detach())}
-        departures = audit['compose_score_function_steps']
-        assert len(departures) == 2 and all(row['departed'] for row in departures)
+        eligible, = credited
+        assert eligible.any(-1).all()
+        credit = model._last_clause_score_function
+        terms = model._sentence_cost_registry._terms
         if comparison == "tie":
             assert not changed
-            assert all(row['advantage'] == 0 and row['p_after'] == row['p_before']
-                       for row in departures)
+            assert not credit['mask'].any() and 'output.clause_score_function' not in terms
         else:
             assert any(name.startswith("mlp.") for name in changed)
-            assert all(row['advantage'] == -.5 and row['p_after'] > row['p_before']
-                       for row in departures)
-        assert all(row['gradient_max_error'] < 2e-6 for row in departures)
+            assert torch.equal(credit['mask'], eligible)
+            assert credit['difference'][eligible].eq(-.5).all()
+            assert 'output.clause_score_function' in terms
         enlisted = [p for group in optimizer.param_groups for p in group["params"]]
         for parameter in chooser.parameters():
             assert sum(parameter is p for p in enlisted) == 1

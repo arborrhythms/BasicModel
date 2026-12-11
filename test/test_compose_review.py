@@ -1,5 +1,4 @@
 """September 27 review: sampling, model credit, evaluation and winning state."""
-import itertools
 import pytest
 import torch
 
@@ -42,35 +41,7 @@ def test_temperature_and_forced_mask_do_not_change_model_credit():
         torch.testing.assert_close(route['probability'], expected.gather(1, route['action'][:, None]).squeeze(1))
 
 
-def test_zero_temperature_explore_joins_detached_state_at_its_departure(monkeypatch):
-    step = layer()
-    step.temperature = 0.
-    x = torch.tensor([[[1.], [2.], [3.]]]).expand(3, -1, -1)
-    # One scripted draw for each eligible round; a round no row is eligible
-    # in draws too (a masked no-op), and its value is never used.
-    draws = itertools.chain(([0., 0., 0.], [.9, .1, .9], [.9, .9, .1]), itertools.repeat([0.] * 3))
-    monkeypatch.setattr(torch, 'rand_like', lambda like, **kw:
-        torch.tensor(next(draws), device=like.device) if like.ndim == 1
-        else torch.full_like(like, .5))
-    exploit = step.derive(x, slots=1, rounds=6)
-    assert not exploit['fork'].state[0].requires_grad
-    live = []
-    forward = step.forward
-    def observed(value, **kwargs):
-        live.append(kwargs['active'].clone())
-        return forward(value, **kwargs)
-    monkeypatch.setattr(step, 'forward', observed)
-    explore = step.derive(x, slots=1, rounds=6, exploit=exploit)
-    assert explore['forced_round'].tolist() == [0, 1, 2]
-    assert [row.tolist() for row in live[:3]] == [[True, False, False],
-                                                [True, True, False],
-                                                [True, True, True]]
-    for b, forced in enumerate(explore['forced_round'].tolist()):
-        assert torch.equal(explore['actions'][b, :forced], exploit['actions'][b, :forced])
-        assert explore['actions'][b, forced] != exploit['actions'][b, forced]
-
-
-def test_evaluation_ignores_sampling_temperature_and_does_not_explore(monkeypatch):
+def test_evaluation_ignores_sampling_temperature_and_draws_nothing(monkeypatch):
     step = layer().eval()
     step.temperature = 3.
     def forbidden(*args, **kwargs):
@@ -78,9 +49,8 @@ def test_evaluation_ignores_sampling_temperature_and_does_not_explore(monkeypatc
     monkeypatch.setattr(torch, 'rand', forbidden)
     monkeypatch.setattr(torch, 'rand_like', forbidden)
     x = torch.tensor([[[1.], [2.], [3.]]])
-    first, unused = step.derive_pair(x, slots=1, rounds=6)
+    first = step.derive(x, slots=1, rounds=6)
     second = step.derive(x, slots=1, rounds=6)
-    assert unused is None
     assert torch.equal(first['actions'], second['actions'])
 
 
@@ -116,37 +86,6 @@ def test_sampling_temperature_is_read_from_the_shared_xml_element():
     finally:
         model.End()
         model.symbolSpace.soft_reset()
-
-
-def test_fork_joins_by_saved_slot_when_packed_end_slots_are_out_of_order():
-    from types import SimpleNamespace as NS
-    from SentenceFork import SentenceFork
-    # Two one-word sentences: first closing is group 1, final closing is group 0.
-    fork = SentenceFork(torch.tensor([True, True]))
-    fork.slot = torch.tensor([10, 6])
-    fork.state = (torch.tensor([[7.], [9.]]),)
-    fork.start(dict(compose_round=fork.slot, narrowing=torch.tensor([False, False])))
-    state = (torch.zeros(2, 1),)
-    seen = []
-    for slot in (0, 10, 3, 6):
-        state = fork.resume(torch.tensor(slot), state)
-        seen.append(state[0].flatten().tolist())
-    assert seen == [[0., 0.], [7., 0.], [7., 0.], [7., 9.]]
-
-
-def test_fork_cannot_resume_on_another_rows_read_of_its_saved_word():
-    from SentenceFork import SentenceFork
-    fork = SentenceFork(torch.tensor([True, True]))
-    fork.slot = torch.tensor([3, 3])
-    fork.state = (torch.tensor([[7.], [9.]]),)
-    fork.start(dict(compose_round=fork.slot, narrowing=torch.tensor([False, False])))
-    fork.current_rows = torch.tensor([True, False])
-    state = fork.resume(torch.tensor(3), (torch.zeros(2, 1),))
-    assert state[0].flatten().tolist() == [7., 0.]
-    assert fork.joined.tolist() == [True, False]
-    fork.current_rows = torch.tensor([False, True])
-    state = fork.resume(torch.tensor(3), state)
-    assert state[0].flatten().tolist() == [7., 9.]
 
 
 @pytest.mark.parametrize('explore_loss, expected', [(1., True), (2., False), (3., False)])

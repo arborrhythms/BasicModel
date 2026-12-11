@@ -230,31 +230,22 @@ def observe_run():
     from round2_score_probe import observe_score_function
     from review17_decomposition_probe import observe_decomposition
     departure = SentenceCredit.departure
-    def observed_departure(narrowing, compose, **kwargs):
-        # W is the number of nonempty walk menus for this field. Read the
-        # actual eligibility masks without drawing or changing an action.
-        attention = (compose.new_zeros((compose.shape[0], 0)) if narrowing is None
-                     else narrowing.alternatives.clone())
-        sentence_ids = kwargs.get('sentence_ids')
-        if narrowing is not None and sentence_ids is not None:
-            owners = sentence_ids.gather(1, narrowing.round_words.clamp_min(0))
-            attention &= ((owners == kwargs.get('sentence', 0))
-                          & (narrowing.round_words >= 0))
-        menus = dict(attention=attention, compose=compose,
-                     candidate=kwargs.get('candidates'), bind=kwargs.get('binds'),
-                     reconstruction=kwargs.get('reconstruction'),
-                     thought=kwargs.get('thought'), output=kwargs.get('output'))
-        counts = compose.new_zeros((len(compose), len(menus)), dtype=torch.long)
+    def observed_departure(**kwargs):
+        # W is the number of nonempty walk menus. Read the eligibility
+        # masks without drawing or changing an action.
+        active = kwargs['active']
+        menus = dict(thought=kwargs.get('thought'), output=kwargs.get('output'))
+        counts = torch.zeros((len(active), len(menus)), dtype=torch.long, device=active.device)
         for index, (name, menu) in enumerate(menus.items()):
             if menu is None:
                 continue
-            for row in range(len(compose)):
+            for row in range(len(active)):
                 eligible = set(menu[row].nonzero().flatten().tolist())
                 consumed = {int(prior[name + '_round'][row])
                             for prior in kwargs.get('used', ())}
                 counts[row, index] = len(eligible - consumed)
-        counts *= kwargs['active'][:, None]
-        value = departure(narrowing, compose, **kwargs)
+        counts *= active[:, None]
+        value = departure(**kwargs)
         torch.testing.assert_close(value['walk_count'], counts.gt(0).sum(-1))
         value['observed_eligible_walk_counts'] = counts.detach()
         return value

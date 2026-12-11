@@ -146,33 +146,6 @@ def test_nested_carry_and_padded_reconstruction_keep_three_paths(device):
     assert all(torch.equal(left, right) for left, right in zip(a, b))
 
 
-def test_binding_close_returns_live_padded_decisions_for_device_credit(device):
-    from ReferenceClose import decision_tensors, departed_probability
-    operations = []
-    def backend(graph, inputs):
-        operations.append(sum(node.op == 'call_function' for node in graph.graph.nodes))
-        return graph.forward
-    for batch in (4, 16):
-        logits = torch.randn(batch, 2, 3, device=device, requires_grad=True)
-        probabilities = logits.softmax(-1)
-        plans = [dict(decisions=[dict(candidates=(None, 7, 9), probabilities=probabilities[b, i],
-                    selected=(b+i) % 3, departed=i == b % 2 and b % 4 != 0)
-                    for i in range(0 if b % 4 == 0 else 2)]) for b in range(batch)]
-        eligible, values, departed = decision_tensors(plans, logits[:, 0])
-        assert eligible.shape == values.shape == departed.shape == (batch, 2)
-        function = torch.compile(departed_probability, backend=backend, fullgraph=True, dynamic=False)
-        actual = function(values, departed)
-        expected = torch.stack([probabilities[b, b % 2, (b+b % 2) % 3]
-                                if b % 4 else logits.new_zeros(()) for b in range(batch)])
-        assert torch.equal(actual, expected)
-        a = torch.autograd.grad(actual.sum(), logits, retain_graph=True)[0]
-        b = torch.autograd.grad(expected.sum(), logits)[0]
-        assert torch.equal(a, b)
-    assert operations[0] == operations[1]
-    empty = decision_tensors([], torch.zeros(4, 2, device=device))
-    assert departed_probability(empty[1], empty[2]).tolist() == [0.] * 4
-
-
 def test_temporal_head_publication_uses_each_stream_tick_and_restores(device):
     from Memory import ModelState
     state = ModelState().to(device)

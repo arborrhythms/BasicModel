@@ -68,8 +68,7 @@ def observe(model, monkeypatch):
     def looked(self, *args, **kwargs):
         result = run(self, *args, **kwargs)
         seen['paths'].append(dict(rounds=[int(choice['action'][0]) for choice in self.rounds],
-                                  looks=[int(decision['index'][0]) for decision in self.decisions],
-                                  explored=self.prior is not None))
+                                  looks=[int(decision['index'][0]) for decision in self.decisions]))
         return result
     finish = WholePaths.finish
 
@@ -483,10 +482,7 @@ def forced_looks(monkeypatch):
     from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing
     forcing = {}
-    options, loop, choose = Attends._round_options, Attends._run_compose_loop, ComposeRounds.choose
-
-    def forced_options(self, turn):
-        return {} if 'looks' in forcing else options(self, turn)
+    loop, choose = Attends._run_compose_loop, ComposeRounds.choose
 
     def forced_choose(self, chooser, key, left, **given):
         if 'looks' in forcing:
@@ -507,7 +503,6 @@ def forced_looks(monkeypatch):
         if 'order' in forcing and self.supplied is None:
             self.supplied = True
         return loop(self)
-    monkeypatch.setattr(Attends, '_round_options', forced_options)
     monkeypatch.setattr(ComposeRounds, 'choose', forced_choose)
     monkeypatch.setattr(Attends, '_supplied', forced_word)
     monkeypatch.setattr(Attends, '_run_compose_loop', forced_loop)

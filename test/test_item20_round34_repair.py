@@ -137,9 +137,11 @@ def test_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_path, mo
         model.End()
 
 
-def test_separate_chooser_option_routes_compose_credit_without_reader_updates():
+def test_separate_chooser_option_routes_clause_credit_without_reader_updates():
     from Layers import Error
-    from Models import BaseModel, BasicModel
+    from Models import BaseModel
+    from ObjectiveOwnership import policy_objective
+    from SentenceCredit import segment_score_function
     logits = torch.nn.Parameter(torch.tensor([[.2, -.1, .4]]))
     reader = torch.nn.Parameter(torch.tensor([.5]))
     unrelated = torch.nn.Parameter(torch.tensor([.7]))
@@ -147,13 +149,14 @@ def test_separate_chooser_option_routes_compose_credit_without_reader_updates():
     model.separate_chooser = True
     model.errors = Error()
     model._sentence_cost_registry = model.errors
-    model._compose_forced_slots = torch.tensor([[True, False]])
-    model._compose_sampling_scale = torch.tensor([[6., 0.]])
     model.objective_parameter_groups = lambda optimizer: {'compose_policy': (logits,), 'chooser': (unrelated,), 'output': (reader,), 'attention': ()}
+    # Two rounds of one reading; the clause the first led to lowered the cost.
     actions = torch.tensor([[1, 0]])
-    path = [None, [None] * 28]
-    path[1][15], path[1][24] = actions, logits.log_softmax(-1).gather(1, actions)
-    loss = BasicModel._compose_score_function_loss(model, path, torch.tensor([[1., .5]]))
+    policy, _ = segment_score_function(logits.softmax(-1).gather(1, actions), torch.tensor([[4., 0.]]),
+        torch.tensor([[True, False]]), torch.tensor([[-.5, 0.]]))
+    model.errors.add('output.clause_score_function', policy, category='output',
+        objective=policy_objective(model, 'compose', 'chooser'), side='A')
+    loss = policy.mean()
     optimizer = torch.optim.SGD([logits, reader, unrelated], lr=.1)
     before = logits.detach().clone()
     BaseModel._backward_training_loss(model, loss, optimizer=optimizer)

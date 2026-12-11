@@ -36,7 +36,7 @@ def _small_model(
 ):
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
-    return _tiny_canonical_model(
+    model = _tiny_canonical_model(
         tmp_path,
         monkeypatch,
         batch_size=batch_size,
@@ -46,9 +46,12 @@ def _small_model(
         language_overrides={"rulesAvailable": rules_available},
         architecture_overrides=architecture_overrides,
     )
+    # These rows are read with no answer supplied.
+    model.inputSpace.data.has_supervised_outputs = False
+    return model
 
 
-def test_single_pass_without_remember_offers_downstream_departures(tmp_path, monkeypatch):
+def test_a_row_without_remember_is_read_once_and_each_trial_departs_downstream(tmp_path, monkeypatch):
     from SentenceAttends import Attends
     import SentenceCredit
     from test_item18_expect import read
@@ -57,7 +60,6 @@ def test_single_pass_without_remember_offers_downstream_departures(tmp_path, mon
         tmp_path,
         monkeypatch,
         rules_available="attend done enqueue",
-        architecture_overrides={"singlePassExplore": True},
     )
     passes, menus = [], []
     run, depart = Attends.run, SentenceCredit.departure
@@ -66,17 +68,15 @@ def test_single_pass_without_remember_offers_downstream_departures(tmp_path, mon
         passes.append(self)
         return run(self, *args, **kwargs)
 
-    def observed(attention, compose, **options):
-        assert attention is None and compose.shape[1] == 0
-        assert options.get("binds") is None and options.get("closings") is None
-        menus.append((options["thought"], options["output"]))
-        return depart(attention, compose, **options)
+    def observed(**options):
+        assert set(options) <= {"active", "thought", "output", "used"}
+        menus.append((options.get("thought"), options.get("output")))
+        return depart(**options)
 
     monkeypatch.setattr(Attends, "run", counted)
     monkeypatch.setattr(SentenceCredit, "departure", observed)
     try:
         read(model, "a b", training=True)
-        assert model._last_exploratory_mode == "single_pass"
         assert len(passes) == 1 and len(menus) == model.explore_paths
     finally:
         model.End()
@@ -113,7 +113,6 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
             rules_available="attend done enqueue remember dequeue",
             architecture_overrides={
                 "stmSentenceReset": True,
-                "singlePassExplore": True,
                 "explorePaths": 1,
             },
         ),

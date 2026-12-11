@@ -153,8 +153,7 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
         select = Attention.select_occurrence
 
         def missed(probabilities, **kwargs):
-            index, proposal = select(probabilities, **kwargs)
-            return torch.full_like(index, -1), torch.zeros_like(proposal)
+            return torch.full_like(select(probabilities, **kwargs), -1)
         monkeypatch.setattr(Attention, 'select_occurrence', missed)
         costs = {}
         for looks in (0, 1):

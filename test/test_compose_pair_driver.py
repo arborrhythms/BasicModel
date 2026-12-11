@@ -1,4 +1,4 @@
-"""Both compose trials train; the strictly lower-loss end state survives."""
+"""Both trials of a sentence train in one step; the strictly lower-loss end state survives."""
 import pytest
 import os
 import re
@@ -61,13 +61,12 @@ def _batch(m):
 
 @pytest.mark.usefixtures('eager_reading')
 def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
-    m = _build('<separateChooser>true</separateChooser><singlePassExplore>false</singlePassExplore>')
+    m = _build('<separateChooser>true</separateChooser>')
     optimizer = torch.optim.SGD(m.parameters(), lr=0.0)
     batch = _batch(m)
     clock0 = m.present()
     steps0 = int(getattr(m, '_training_step_count', 0))
     observed = []
-    constraints = []
     commits = []
     commit = m._commit_sentence
     def capture_commit(state, *args, **kwargs):
@@ -83,18 +82,6 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         alternative = kwargs.get('base') is not None
         observed.append((alternative, state[1][15].detach().clone(),
                          state[0][0].detach().clone(), float(result.parts.detach().sum())))
-        if alternative:
-            forced = result.compose_forced_slots
-            if forced is None:
-                # Later walks reuse the base reading without a new compose fork.
-                # The reading walks are attention, compose and bind (walks
-                # 0 to 2 of SentenceCredit.WALKS since the candidate walk
-                # was folded into attention).
-                walk = kwargs['draw']['walk']
-                assert not ((walk >= 0) & (walk < 3)).any()
-                forced = torch.zeros_like(state[1][15], dtype=torch.bool)
-            constraints.append((m._compose_fork.taken.clone(),
-                                forced.detach().clone()))
         return result
     monkeypatch.setattr(WholePaths, 'finish', capture)
     backward = m._backward_training_loss
@@ -132,28 +119,13 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         assert not m._reconstruction_stack()._choice_mask.any()
         audit=m._last_sentence_credit
         draw=audit['departure']
-        narrowing=draw['narrowing']
-        # One departure across the walks; later departures reuse the
-        # already completed reading and its compose prefix. The loop of
-        # looks folded the candidate walk into attention, and the loop's
-        # choice at a round is a round of the compose walk with its own
-        # record (``close_round``; the look's inner interpret and its
-        # record were removed in 34cc7be4af).
-        rounds = torch.stack([draw[name + '_round'] for name in
-            ('attention', 'compose', 'close', 'bind', 'thought', 'output')], -1)
+        # One departure across the walks of thought and output; the trial
+        # reuses the one reading and its compose rounds.
+        from SentenceCredit import WALKS
+        rounds = torch.stack([draw[name + '_round'] for name in WALKS], -1)
         assert rounds.ge(0).sum(-1).eq(draw['walk'].ge(0).long()).all()
-        composed = draw['compose_round'] >= 0
-        changed_compose=(observed[0][1] != observed[1][1]).any(-1)
-        assert changed_compose[composed].all()
-        a,b=audit['narrowing_actions']
-        assert (a[narrowing]!=b[narrowing]).any(-1).all()
-        taken, forced = constraints[0]
-        assert torch.equal(forced.any(-1), composed)
-        assert taken[composed].all()
-        assert (observed[0][1][forced] != observed[1][1][forced]).all()
+        assert torch.equal(observed[0][1], observed[1][1])
         assert m._exploration_trial is False
-        assert not hasattr(m, '_compose_state_snapshot')
-        assert m._compose_fork is None
     finally:
         m.End()
         m.symbolSpace.soft_reset()

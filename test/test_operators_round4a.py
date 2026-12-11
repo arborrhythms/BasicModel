@@ -133,7 +133,7 @@ def test_predictor_trains_once_on_both_paths_with_detached_targets():
         registries.append(registry)
     parts=torch.zeros(3,2,3);parts[1,0,0]=1.
     costs, weights=objectives([SimpleNamespace(registry=r) for r in registries],
-        parts,torch.tensor([True,True,False]),[dict(compose_round=torch.full((3,),-1))])
+        parts,torch.tensor([True,True,False]),[dict(output_round=torch.full((3,),-1))])
     backward_owned(costs,{'expectation':(parameter,)})
     torch.testing.assert_close(parameter.grad,torch.tensor(-18.)) # targets 2, 3 and 8, 9; inactive row excluded
     assert all(t.grad is None for t in targets)
@@ -181,7 +181,10 @@ def test_live_path_predictor_has_one_step_over_both_targets(monkeypatch, eager_r
         target=parameter.new_tensor([2.,3.,4.,5.] if not targets else [8.,9.,10.,11.])
         targets.append(target)
         registry = Error(row_mask=result.registry.row_mask)
-        registry._terms = dict(result.registry._terms)
+        # A trial's registry starts from the terms of the one reading; each
+        # path carries its own probe target.
+        registry._terms = {name: term for name, term in result.registry._terms.items()
+                           if name != 'expectation.path_probe'}
         registry.error('expectation.path_probe',
             (parameter-target).square(),1.,category='expectation')
         return replace(result, registry=registry)

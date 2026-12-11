@@ -181,10 +181,9 @@ def policy_fixture():
     return model, operation
 
 
-@pytest.mark.parametrize('departure', ('compose', 'thought'))
-def test_separate_selection_credit_cannot_train_its_input_or_decoder(departure):
+@pytest.mark.parametrize('credited', ('clause', 'thought'))
+def test_separate_selection_credit_cannot_train_its_input_or_decoder(credited):
     from types import SimpleNamespace
-    from Models import BasicModel
     from Layers import Error
     from WholePaths import credit
     from ObjectiveOwnership import registry_costs, backward_owned
@@ -193,13 +192,13 @@ def test_separate_selection_credit_cannot_train_its_input_or_decoder(departure):
     probability = operation.chooser(model.reconstruction_parameter).softmax(0)[0]
     costs = torch.tensor([[4., 2.]])
     registry = Error(row_mask=active)
-    if departure == 'compose':
-        model._compose_forced_slots = active[:, None]
-        model._compose_sampling_scale = torch.ones(1, 1)
-        model._sentence_cost_registry = registry
-        state = [None] * 25
-        state[15], state[24] = torch.zeros(1, 1, dtype=torch.long), probability.log().reshape(1, 1)
-        BasicModel._compose_score_function_loss(model, ((), state, ()), costs)
+    if credited == 'clause':
+        from ObjectiveOwnership import policy_objective
+        from SentenceCredit import segment_score_function
+        policy, _ = segment_score_function(probability.reshape(1, 1), torch.ones(1, 1),
+            active[:, None], (costs[:, 1:] - costs[:, :1]))
+        registry.add('output.clause_score_function', policy, category='output',
+            objective=policy_objective(model, 'compose', 'chooser'), side='A')
     else:
         draw = dict(output_round=torch.tensor([-1]),
             thought_round=torch.tensor([0]), walk_count=torch.ones(1), walk_rounds=torch.ones(1))

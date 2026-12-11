@@ -100,18 +100,7 @@ def test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit(tmp_path, mon
     # A model that has learned no grammar: its reading's operators are named.
     from test_item18_expect import READING
     model = _model(tmp_path, monkeypatch, READING)
-    model.single_pass_explore = False
     from SentenceAttention import SentenceField
-    import SentenceCredit
-    departure = SentenceCredit.departure
-    def compose_departure(_narrowing, compose, **options):
-        # Whole paths may depart after composition. This contract explicitly
-        # exercises a second compose path so both leaf masks are observed.
-        # Which rule a round takes is the loop round's own departure (its
-        # ``closings``); the compose choice's are the taken rule's variants.
-        return departure(None, compose, active=options['active'],
-            compose_round=options['compose_round'], closings=options['closings'], used=options['used'])
-    monkeypatch.setattr(SentenceCredit, 'departure', compose_departure)
     original = model._sentence_path_cost
     masks = []
     def cost(*args, **kwargs):
@@ -128,8 +117,11 @@ def test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit(tmp_path, mon
         inputs = model.inputSpace.prepInput(['alpha beta', 'beta alpha'])
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=2,
                        batch_override=(inputs, torch.empty(2, 0)))
-        assert len(masks) == 2 and masks[0].any()
-        torch.testing.assert_close(masks[0], masks[1])
+        # Every trial shares the one reading: a trial that observes again
+        # sees the reading's own mask, and so does admission.
+        assert masks and masks[0].any()
+        for mask in masks[1:]:
+            torch.testing.assert_close(masks[0], mask)
         assert model.inputSpace._ar_grammar_leaf_mask.any()
     finally:
         model.End()

@@ -50,22 +50,6 @@ def test_fixed_joint_argmin_selects_exact_multiset_in_every_bank_order(order):
     torch.testing.assert_close(Product.compose(left, right), parent, rtol=0, atol=0)
 
 
-def test_uniform_round_and_action_proposal_carries_both_count_factors(monkeypatch):
-    from types import SimpleNamespace
-    from Models import BasicModel
-    trace = SimpleNamespace(_choice_actions=torch.tensor([[0, 1, 2]]),
-        _choice_attempted=torch.ones(1, 3, dtype=torch.bool),
-        _choice_explorable=torch.tensor([[True, True, False]]),
-        _choice_alternative_counts=torch.tensor([[2, 4, 0]]))
-    model = SimpleNamespace(_reconstruction_stack=lambda: trace,
-        _compose_round_owners=lambda actions: (torch.zeros_like(actions),
-            torch.zeros(1, 1, dtype=torch.long), None))
-    monkeypatch.setattr(torch, 'rand', lambda *args, **kwargs: torch.tensor([[.8, .2, .9]]))
-    _, forced, _ = BasicModel._exploration_constraints(model)
-    assert forced.tolist() == [[True, False, False]]
-    assert model._compose_sampling_scale.tolist() == [[4, 8, 0]]
-
-
 def test_retired_checkpoint_weight_is_reported_and_never_installed():
     owner = torch.nn.Module()
     owner.decomposition_chooser = DecompositionChooser()

@@ -183,7 +183,7 @@ def _paths(monkeypatch, observations, construction):
             thought_fields=()), errors, torch.tensor([[2., 0., 3.]]),
             WholePaths.Thinking(), before, before, output_trace=('held',))
         draw = dict(walk=torch.tensor([WALKS.index('output')]), thought_round=torch.tensor([-1]),
-                    output_round=torch.tensor([0]), compose_round=torch.tensor([-1]))
+                    output_round=torch.tensor([0]))
         paths.append(WholePaths.finish(model, (), 0, active, base=base, draw=draw, trust=1.))
     return paths
 

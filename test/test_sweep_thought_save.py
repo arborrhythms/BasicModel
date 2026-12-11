@@ -15,8 +15,8 @@ def test_repeated_reader_uses_one_parameter_and_updates_after_backward():
     registry.add('answer.what', value, category='prediction', objective='output')
     paths = [SimpleNamespace(registry=registry), SimpleNamespace(registry=registry)]
     costs, exposure = objectives(paths, torch.zeros(1,2,3), torch.ones(1,dtype=torch.bool),
-        [dict(compose_round=torch.tensor([0]))])
-    assert exposure.tolist() == [[.5,.5]]
+        [dict(output_round=torch.tensor([0]))])
+    assert exposure.tolist() == [[1.,0.]]
     actual = torch.autograd.grad(costs['output'], (weight,source))
     for gradient, wanted in zip(actual, expected):
         torch.testing.assert_close(gradient, wanted, rtol=0, atol=0)

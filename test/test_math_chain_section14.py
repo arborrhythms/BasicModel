@@ -235,8 +235,7 @@ def test_ordinary_initial_binding_distribution_includes_every_retained_candidate
             training_menus=len(records)-len(prior_records)-len(retained_records),
             retained_candidates=retained, menus=len(records), questions=len(rows),
             observed_committed_open=sum(bool(row['open']) for row in rows),
-            observed_episodes=sum(row['episode'] for row in rows),
-            departures=[row['departure'] for row in rows])
+            observed_episodes=sum(row['episode'] for row in rows))
         (tmp_path/'distribution.json').write_text(json.dumps(report, indent=2)+'\n')
         (tmp_path/'menus.json').write_text(json.dumps(records)+'\n')
         assert retained, 'the full-candidate band must exercise retained candidates'
@@ -279,8 +278,7 @@ def test_forced_ordinary_answer_fills_committed_question_without_its_own_episode
             rows = train_documents(model, documents, tmp_path, after=after)
         assert len(questions) == 8 and len(report) == 8
         (tmp_path/'certificate.json').write_text(json.dumps(dict(forced=True, rows=report,
-            departures=[row['departure'] for row in rows], choices=forced.records),indent=2)+'\n')
-        assert len({row['departure'] for row in rows if row['departure'] >= 0}) > 1
+            choices=forced.records),indent=2)+'\n')
     finally:
         model.End()
 
@@ -501,7 +499,6 @@ def test_forced_ordinary_pending_premise_in_both_orders(tmp_path, reverse, eager
             bound=sum(item['bound_correct'] for item in report),
             open=sum(not item['bound_correct'] for item in report),
             resolved=report, rows=rows, choices=forced.records), indent=2)+'\n')
-        assert len({row['departure'] for row in rows if row['departure'] >= 0}) > 1
     finally:
         model.End()
 
@@ -601,6 +598,5 @@ def test_live_pending_premise_closes_in_both_orders(tmp_path, reverse, eager_rea
         (tmp_path/'certificate.json').write_text(json.dumps(dict(forced=True, reverse=reverse,
             attention_budget=0, ending='budget exhaustion preserves pending reference',
             resolved=report, rows=rows, choices=forced.records),indent=2)+'\n')
-        assert len({row['departure'] for row in rows if row['departure'] >= 0}) > 1
     finally:
         model.End()

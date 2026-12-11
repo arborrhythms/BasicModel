@@ -93,17 +93,17 @@ def test_retained_named_transient_captures_its_concept_not_its_mtm_address():
     assert pool.entries['retained'] is token and token.transient == 91
 
 
-def test_complete_path_cost_and_compose_exposure():
+def test_complete_path_cost_and_kept_exposure():
     from SentenceCredit import comparison, reader_weights, score_function
-    # The reconstruction departure improves R but damages its eventual answer.
+    # The second trial improves R but damages its eventual answer.
     parts = torch.tensor([[[3., 100., 1.], [1., 0., 5.], [2., 0., 1.]],
                           [[1., 0., 1.], [1., 9., 1.], [3., 0., 0.]]])
     active = torch.ones(2, dtype=torch.bool)
-    draws = [dict(compose_round=torch.tensor([-1, 2])), dict(compose_round=torch.tensor([3, -1]))]
+    draws = [dict(thought_round=torch.tensor([-1, 2])), dict(thought_round=torch.tensor([3, -1]))]
     audit = comparison(parts, active)
     assert audit['winner'].tolist() == [2, 0]
     torch.testing.assert_close(reader_weights(parts, active, draws),
-                               torch.tensor([[.5, 0., .5], [.5, .5, 0.]]))
+                               torch.tensor([[0., 0., 1.], [1., 0., 0.]]))
     probability = torch.tensor([[.3], [.4]], requires_grad=True)
     credit, _ = score_function(probability, torch.ones_like(probability),
         active[:, None], audit['costs'][:, :2])
@@ -114,12 +114,10 @@ def test_complete_path_cost_and_compose_exposure():
 def test_departures_are_distinct_and_correct_remaining_proposal():
     from SentenceCredit import departure, WALKS
     active = torch.ones(64, dtype=torch.bool)
-    empty = active[:, None][:, :0]
     eligible = active[:, None].expand(-1, 3)
     draws = []
     for count in range(6):
-        draw = departure(None, empty, active=active, thought=eligible,
-                         output=eligible, used=draws)
+        draw = departure(active=active, thought=eligible, output=eligible, used=draws)
         assert 'reconstruction_round' not in draw and 'reconstruction' not in WALKS
         for previous in draws:
             assert not bool(((previous['walk'] == draw['walk']) &
@@ -128,8 +126,7 @@ def test_departures_are_distinct_and_correct_remaining_proposal():
         assert draw['rounds'].tolist() == [6-count] * len(active)
         assert bool((draw['walk_rounds'] > 0).all())
         draws.append(draw)
-    exhausted = departure(None, empty, active=active, thought=eligible,
-                          output=eligible, used=draws)
+    exhausted = departure(active=active, thought=eligible, output=eligible, used=draws)
     assert exhausted['walk'].tolist() == [-1] * len(active)
 
 

@@ -7,58 +7,63 @@ def test_walk_probability_does_not_depend_on_its_number_of_rounds(monkeypatch):
     from SentenceCredit import departure
     count=60
     # Midpoints cover each proposal interval exactly, without a seed or a
-    # statistical tolerance: two narrowing rounds versus three compose rounds.
+    # statistical tolerance: two thought rounds versus three output rounds.
     draws=iter(((torch.arange(count)+.5)/count,
+                (torch.arange(count).remainder(30)+.5)/30,
                 (torch.arange(count).remainder(30)+.5)/30))
     monkeypatch.setattr(torch,'rand',lambda *args,**kwargs:next(draws))
-    reading=SimpleNamespace(alternatives=torch.tensor([[True,False,True]]).expand(count,-1))
-    draw=departure(reading,torch.tensor([[True,True,True]]).expand(count,-1),
-                   active=torch.ones(count,dtype=torch.bool),
-                   compose_round=torch.arange(count).remainder(3))
+    draw=departure(active=torch.ones(count,dtype=torch.bool),
+                   thought=torch.tensor([[True,False,True]]).expand(count,-1),
+                   output=torch.tensor([[True,True,True]]).expand(count,-1))
+    thinking=draw['walk']==0
     assert torch.bincount(draw['walk']).tolist()==[30,30]
-    assert torch.bincount(draw['attention_round'][draw['narrowing']],minlength=3).tolist()==[15,0,15]
-    assert torch.bincount(draw['compose_round'][~draw['narrowing']],minlength=3).tolist()==[10,10,10]
+    assert torch.bincount(draw['thought_round'][thinking],minlength=3).tolist()==[15,0,15]
+    assert torch.bincount(draw['output_round'][~thinking],minlength=3).tolist()==[10,10,10]
+    assert draw['thought_round'][~thinking].eq(-1).all() and draw['output_round'][thinking].eq(-1).all()
     assert draw['walk_count'].eq(2).all()
-    assert draw['walk_rounds'][draw['narrowing']].eq(2).all()
-    assert draw['walk_rounds'][~draw['narrowing']].eq(3).all()
+    assert draw['walk_rounds'][thinking].eq(2).all()
+    assert draw['walk_rounds'][~thinking].eq(3).all()
 
 
-def test_eligible_walks_respect_sentence_and_active_rows(monkeypatch):
+def test_eligible_walks_respect_active_rows_and_earlier_draws(monkeypatch):
     from SentenceCredit import departure
     monkeypatch.setattr(torch,'rand',lambda n,**kwargs:torch.full((n,),.75))
-    reading=SimpleNamespace(alternatives=torch.tensor([
-        [True,True,True], [False,False,False], [False,True,True], [True,True,True]]),
-        actions=torch.tensor([[0,1,-1]]).expand(4,-1))
-    draw=departure(reading,torch.tensor([[False,False],[True,True],[False,False],[True,True]]),
-        active=torch.tensor([True,True,True,False]),
-        sentence_ids=torch.tensor([[0,1]]).expand(4,-1),sentence=0,
-        compose_round=torch.tensor([-1,1,-1,1]))
+    thought=torch.tensor([[True],[False],[False],[True]])
+    output=torch.tensor([[False,False],[True,True],[False,False],[True,True]])
+    active=torch.tensor([True,True,True,False])
+    draw=departure(active=active,thought=thought,output=output)
     assert draw['walk'].tolist()==[0,1,-1,-1]
     assert draw['walk_count'].tolist()==[1,1,0,0]
     assert draw['walk_rounds'].tolist()==[1,2,0,0]
-    assert draw['attention_round'].tolist()==[0,-1,-1,-1]
-    assert draw['compose_round'].tolist()==[-1,1,-1,-1]
+    assert draw['thought_round'].tolist()==[0,-1,-1,-1]
+    assert draw['output_round'].tolist()==[-1,1,-1,-1]
     assert draw['rounds'].tolist()==[1,2,0,0]
+    # A round one trial departed at is not offered to the next.
+    again=departure(active=active,thought=thought,output=output,used=[draw])
+    assert again['walk'].tolist()==[-1,1,-1,-1]
+    assert again['output_round'].tolist()==[-1,0,-1,-1]
+    assert again['rounds'].tolist()==[0,1,0,0]
 
 
-def test_compose_only_and_no_eligible_rounds(monkeypatch):
+def test_output_only_and_no_eligible_rounds(monkeypatch):
     from SentenceCredit import departure
     monkeypatch.setattr(torch,'rand',lambda n,**kwargs:torch.full((n,),.75))
-    draw=departure(None,torch.tensor([[True,False,True],[False,False,False]]),
-                   active=torch.tensor([True,True]), compose_round=torch.tensor([2,-1]))
+    draw=departure(active=torch.tensor([True,True]),
+                   output=torch.tensor([[True,False,True],[False,False,False]]))
     assert draw['walk'].tolist()==[1,-1]
     assert draw['walk_count'].tolist()==[1,0]
     assert draw['walk_rounds'].tolist()==[2,0]
-    assert draw['compose_round'].tolist()==[2,-1]
-    empty=departure(None,torch.zeros(2,0,dtype=torch.bool),active=torch.tensor([True,False]))
-    assert empty['round'].tolist()==[-1,-1]
+    assert draw['output_round'].tolist()==[2,-1]
+    empty=departure(active=torch.tensor([True,False]))
+    assert empty['walk'].tolist()==[-1,-1]
+    assert empty['thought_round'].tolist()==[-1,-1] and empty['output_round'].tolist()==[-1,-1]
     assert empty['walk_count'].eq(0).all() and empty['walk_rounds'].eq(0).all()
 
 
 def test_enumerated_proposals_equal_the_full_score_function_gradient():
     from SentenceCredit import score_function
     logits=torch.tensor([[.3,-.5,.7],[.2,.8,-.4],[-.6,.1,.9]],dtype=torch.float64,requires_grad=True)
-    # Two rounds in narrowing; one in compose. The alternatives have K=1,2,2.
+    # Two rounds in thought; one in output. The alternatives have K=1,2,2.
     alternatives=((1,), (0,2), (0,1))
     round_counts=(2,2,1)
     costs=logits.new_tensor([[4.,1.,3.],[2.,4.,.5],[.8,2.5,4.]])

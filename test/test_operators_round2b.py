@@ -1,9 +1,9 @@
-"""Reconstruction keep, unbiased reader exposure, and inherited form order."""
+"""Reconstruction keep, the kept trial's reader exposure, and inherited form order."""
 from types import SimpleNamespace
 import torch
 
 
-def test_reader_mean_for_compose_kept_for_narrowing_and_one_owned_step():
+def test_reader_exposes_the_kept_trial_and_takes_one_owned_step():
     from Layers import Error
     from SentenceCredit import reader_weights, reader_costs
     from ObjectiveOwnership import backward_owned
@@ -11,9 +11,9 @@ def test_reader_mean_for_compose_kept_for_narrowing_and_one_owned_step():
     parts = torch.zeros(5, 2, 3)
     parts[:, 0, 0] = torch.tensor([0., 1., 0., 1., 1.])
     parts[:, 1, 0] = torch.tensor([1., 0., 0., 0., 0.])
-    draw = dict(compose_round=torch.tensor([0, 0, -1, -1, -1]))
+    draw = dict(output_round=torch.tensor([0, 0, -1, -1, -1]))
     weights = reader_weights(parts, active, draw)
-    torch.testing.assert_close(weights, torch.tensor([[.5,.5],[.5,.5],[1.,0.],[0.,1.],[0.,0.]]))
+    torch.testing.assert_close(weights, torch.tensor([[1.,0.],[0.,1.],[1.,0.],[0.,1.],[0.,0.]]))
     parameter = torch.nn.Parameter(torch.tensor(2.))
     optimizer = torch.optim.Adam([parameter], lr=.01)
     roots = [torch.arange(1., 6., requires_grad=True), torch.arange(6., 11., requires_grad=True)]

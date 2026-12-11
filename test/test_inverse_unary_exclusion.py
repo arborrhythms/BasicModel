@@ -71,22 +71,10 @@ def test_serial_window_excludes_the_inverse_at_the_same_physical_slot(monkeypatc
     assert choice.position.tolist() == [0]
 
 
-def test_exploration_forces_only_a_round_with_a_legal_alternative(monkeypatch):
-    layer = _prefer_unary(monkeypatch)
-    value = torch.tensor([[[.2, .4]]])
-    monkeypatch.setattr(torch, 'rand', lambda *shape, **kw: torch.full(shape, .9, **kw))
-    exploit, explore = layer.derive_pair(value, rounds=6, slots=1, greedy=True)
-    assert exploit['used'].tolist() == [2]
-    assert explore['forced_round'].tolist() == [0]
-    assert explore['different'].all()
-
-
-def test_single_legal_derivation_is_compared_without_inventing_an_alternative():
+def test_single_legal_derivation_completes():
     from Language import OperationSelectionLayer, SumLayer
     layer = OperationSelectionLayer(d_model=2, ops=[SumLayer()])
     value = torch.tensor([[[.2, .4], [.7, .3]]])
-    exploit, explore = layer.derive_pair(value, rounds=6, slots=1, greedy=True)
-    assert exploit['complete'].all() and explore['complete'].all()
-    assert explore['forced_round'].tolist() == [-1]
-    assert not explore['different'].any()
-    torch.testing.assert_close(explore['value'], exploit['value'], rtol=0, atol=0)
+    result = layer.derive(value, rounds=6, slots=1, greedy=True)
+    assert result['complete'].all()
+    assert result['used'].tolist() == [2]  # the one binary, then STOP
