@@ -97,7 +97,7 @@ Whether the code does this was not verified. The open issue in [todo](../../todo
 13. **The operation is `recall`, not `query`.** "Its use in psych literature is established, and it contrasts with the recognition that happens in cognition."
 14. **MTM and recall.** "MTM should continue to cache LTM references, but they probably need only be added to MTM when recalled."
 
-MTM refers to LTM and CognitiveState by index. Reading an indexed value makes no further choice of referent. MTM need not know the layout of either structure. A successful `recall` that pushes a row caches its LTM reference. Explicit bindings and event timelines in `ReferenceLedger` keep their existing identity links and lifetimes. A lookup by itself concludes nothing.
+MTM refers to LTM and CognitiveState by index. Reading an indexed value makes no further choice of referent. MTM need not know the layout of either structure. A successful `recall` that pushes a row caches its LTM reference. Indices survive sentence close. Sleep retains LTM entries while MTM holds their indices, including explicit bindings and events on alternative timelines. Once MTM releases the last reference, ordinary forgetting can reclaim the entry. A lookup by itself concludes nothing.
 
 ### Raising is implicit
 

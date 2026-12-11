@@ -4452,7 +4452,7 @@ _REFERENCE_LEDGER_ATTRS = frozenset({
     'open', 'promote', 'forget', 'event', 'value_of', 'open_candidate',
     'update_candidate', 'read_candidates', 'record_reading', 'hold_pending',
     'pending_meaning', 'state', 'token_of', 'keep_access', 'reading_of',
-    'read_member', 'event_value', 'member_references', 'record_link',
+    'read_member', 'event_value', 'member_references', 'record_link', 'retained_references',
     'alternative_mention', 'in_window', 'append_path', 'alternative',
     'pack_free_transient_ids', '_detach', '_room', '_support',
     '_allocate_id', '_release_id', '_where',

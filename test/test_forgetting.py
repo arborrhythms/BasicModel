@@ -421,3 +421,28 @@ def test_compaction_preserves_protected_row_columns_and_optional_metadata():
     restored = LTM0(WIDTH, capacity=10, percept_width=BAND)
     restored.load_state_dict(store.state_dict())
     assert all(restored.meaning_of(i) is not None for i in range(len(restored)))
+
+
+def test_sleep_keeps_mtm_indices_across_close_and_compaction_until_release():
+    from Memory import MediumTermMemory
+    store = full_store()
+    pool = MediumTermMemory(horizon=1)
+    owner = SimpleNamespace(mtm=pool)
+    store.__dict__['_concept_owner'] = lambda: owner
+    model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store))
+    unused, identity, event = (store.occurrence_of(i) for i in range(3))
+    pool.open(identity, kind=1, when=0, value=store.point_of_row(identity))
+    pool.alternative(identity, when=1)
+    pool.event(identity, event, verb=2, role=2, when=1, timeline=1)
+    pool.close(store, stream=0, references=(identity,))
+    assert sleep_pass(model, config=config())['after'] == 5
+    assert store.location(unused) is None
+    assert store.location(identity) == 0 and store.location(event) == 1
+    assert pool.token_of(identity) == identity
+    pool.close(store, stream=0)
+    pool.close(store, stream=0)
+    assert pool.token_of(identity) is None
+    for i in range(3):
+        append(store, i)
+    assert sleep_pass(model, config=config())['after'] == 5
+    assert store.location(identity) is None and store.location(event) is None

@@ -91,6 +91,9 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
     from Memory import OCCURRENCE, RELATION
     from MemoryActivity import decay
     references=set(retained_occurrences)
+    mtm=getattr(store.owner(),'mtm',None)
+    if mtm is not None:
+        references.update(mtm.retained_references(store.address_domain))
     store.last_part_forgetting_report=forget_parts(store.parts,config,retained=references)
     decay(store,range(len(store)))
     target=math.floor(config.low_water*store.capacity)
@@ -107,6 +110,7 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
     transitions=parts.__dict__.get('_transition_rows') or ()
     pairs=parts.reference_pairs([row for row in sorted(parts._endpoints) if row not in transitions])
     named={value for kind,value in parts.protected_references() if kind==RELATION}
+    named.update(ref[1] for ref in references if ref[:1]==('sym',))
     count=[0]*n
     held={}                      # whole -> [(relation, part)]
     for relation,(left,right) in pairs.items():
