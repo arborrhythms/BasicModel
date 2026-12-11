@@ -1332,16 +1332,19 @@ def test_two_concepts_of_one_order_contain_each_other_one_step_back(monkeypatch)
     definition_depth(store, store.nOutput, store.inventory_indices(store.nOutput, torch.device('cpu')))
     extent = torch.tensor([[[0, 1]]])
 
-    def opening(code):
-        a0 = cs.cs_read_memberships((torch.tensor([[code]]), extent, None, torch.tensor([[65]]), extent), extent)
-        field = cs.cs_forward_content(a0, publish=True)
-        read = {}
-        for name in ('a', 'b'):
-            seat = (cs._cs_field_concept_ids == concepts[name]).nonzero().flatten().tolist()
-            read[name] = round(float(field[seat[0], 0, 0, 0].detach()), 4) if seat else None
-        return read
+    import IntensionProcess
     cs.clear_delay()
-    steps = [opening(code) for code in (100, 101, 101)]
+    prior = None
+    steps = []
+    for code in (100, 101, 101):
+        a0 = cs.cs_read_memberships((torch.tensor([[code]]), extent, None, torch.tensor([[65]]), extent), extent)
+        cs.cs_forward_content(a0, publish=True)
+        # The opening is delay-free. The next cognitive step reads the
+        # previous step's activity, including the newly reached order one.
+        field = IntensionProcess.process(cs, cs._concept_delay_opening[:, :, None, :],
+                                         previous=prior, include_parts=False)
+        prior = field.detach().squeeze(2)
+        steps.append({name: float(prior[rows[name], 0, 0]) for name in ('a', 'b')})
     print(dict(rows=rows, steps=steps))
     assert steps[0]['a'] > 0 and not steps[0]['b']
     assert steps[1]['b'] > 0 and not steps[1]['a']

@@ -1057,10 +1057,12 @@ class SparsePi4(SparsePiLDU):
                 diagonal.repeat_interleave(2))
 
     def forward(self, memberships, inputs, rows, *, include_candidates=False):
-        sparse = self._sparse_forward(memberships, inputs, rows)
         if include_candidates and self.n_candidates:
-            return torch.cat((sparse, self.candidate_rows(memberships, inputs)))
-        return sparse
+            dense = self.candidate_rows(memberships, inputs)
+            if not len(rows):
+                return dense
+            return torch.cat((self._sparse_forward(memberships, inputs, rows), dense))
+        return self._sparse_forward(memberships, inputs, rows)
 
     def _sparse_forward(self, memberships: torch.Tensor, inputs, rows) -> torch.Tensor:
         """Forward product over ``memberships`` using bucketed slot capacity when compiling."""
@@ -1224,12 +1226,15 @@ class SparseSigma4(SelectedSigma):
 
     def forward(self, values, inputs, rows, *, include_candidates=False,
                 candidate_inputs=None, **options):
-        sparse = super().forward(values, inputs, rows, **options)
-        if not include_candidates or not self.n_candidates:
-            return sparse
+        if not self.n_candidates or (not include_candidates and candidate_inputs is None):
+            return super().forward(values, inputs, rows, **options)
         source, columns = (values, inputs) if candidate_inputs is None else candidate_inputs
         dense = self.candidate_rows(source, columns)
-        return torch.cat((sparse, dense))
+        # A sparse reader has fixed addresses. Project the temporary
+        # rows back through the same weights, preserving zero evidence.
+        feedback = self.candidate_feedback(dense, inputs)
+        sparse = super().forward(values * (1 + feedback.tanh()), inputs, rows, **options)
+        return torch.cat((sparse, dense)) if include_candidates else sparse
 
     @torch.no_grad()
     def demote_rows(self, rows=None, *, min_abs_weight: float = 1e-3) -> int:
