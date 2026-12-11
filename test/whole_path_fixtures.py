@@ -31,7 +31,6 @@ def thoughts(model, meaning, score, **options):
     from ThoughtStream import commit
     from Layers import Error
     active = torch.ones(1, dtype=torch.bool)
-    empty = active[:, None][:, :0]
     start = ThoughtTrialState(model)
     paths, results, effects = [], [], []
     old = getattr(model, '_path_thinking', None)
@@ -46,7 +45,7 @@ def thoughts(model, meaning, score, **options):
                 eligible.zero_()
                 if forks:
                     eligible[0, min(forks)] = True
-                draw = departure(None, empty, active=active, thought=eligible)
+                draw = departure(active=active, thought=eligible)
             else:
                 draw = None
             thinking = Thinking(None if not index else paths[0].thinking,

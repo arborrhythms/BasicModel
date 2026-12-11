@@ -188,11 +188,11 @@ def test_runbatch_credits_each_controller_row_from_its_own_answer(monkeypatch, e
                     for field in fields(*args, **kwargs)]
         monkeypatch.setattr(WholePaths, 'fields', supplied)
         departure = SentenceCredit.departure
-        def thought_departure(narrowing, compose, **options):
-            # This certificate supplies the thought stage's fork; other
-            # stages have their own complete-path departure certificates.
-            options.update(candidates=None, binds=None, reconstruction=None, output=None)
-            return departure(None, torch.zeros_like(compose), **options)
+        def thought_departure(**options):
+            # This certificate supplies the thought stage's fork; output
+            # has its own complete-path departure certificates.
+            options.update(output=None)
+            return departure(**options)
         monkeypatch.setattr(SentenceCredit, 'departure', thought_departure)
         model.attention_budget = 32
         observed = []
