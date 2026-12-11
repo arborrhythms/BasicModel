@@ -1,0 +1,274 @@
+# Attention, `look` and `act`: one chooser and two operator networks
+
+*Specification, 2026-12-10. **Not built.** An Item 1.1 deliverable, to be built after [Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md) is complete. It records Alec's rulings of 2026-12-10 on what the attention network reads and produces, and proposes the detail needed to build them. Where a point is a proposal and not a ruling, it says so.*
+
+## Decisions
+
+Rulings (Alec, 2026-12-10):
+
+1. **Names.** The network that chooses each round's operator is **Attention**. The operator that reads the input is **`look`**. `attend()` and "the chooser" are retired as names.
+2. **Attention reads two structures.** The cognitive state, meaning the symbols and the delayed symbols, and STM. MTM reaches it only as the bind seats that are already part of the cognitive state. No other input is passed.
+3. **Attention produces two things.** The choice of operator, and the values of a small number of neurons of its own, written each round as order-zero percepts.
+4. **Attention can see what it has done.** An executed operator lights a node of its own, so the next round reads it. What else Attention wants to carry from round to round it writes on its own percepts. No state is stored on STM for Attention.
+5. **`look` has its own network.** It reads cognition and STM and forms the whole request: what to look for on each lane, and where and when. Attention neither hands it a place nor receives one.
+6. **`act` has its own network.** It reads cognition and STM and forms the stroke: what to write and where.
+7. **Every other operator is a function of the choice and the state of the round.** It takes no argument from any network.
+8. **The open look is a `look`.** It is made by calling `look` with the full request, through the same code as every other look, and its result is held in the sensory cortex like theirs. No open field is passed to any network as an input of its own.
+
+9. **These percepts are proprioception, and the graph may make whatever use of them it will.** Proprioception was left out of the model. Attention is the one thing added to the conceptual state from subjective experience.
+10. **`look` and `act` read them.** Both networks are clients of the network's activation.
+
+Proposals (Claude), needed to build the rulings:
+
+11. **The loop's record of the last round is proprioception as well**: which operator was chosen, whether it ran, and three rows for the loop state that lives on neither cognition nor STM ([Proprioception](#proprioception)). Ruling 4 asks for a node for each executed operator; making those nodes percepts of the same kind as Attention's own gives one rule for both.
+12. **What the STM view gains** ([STM](#stm)).
+13. **The three networks share one encoding of their inputs**, each with its own layers above it ([The shared encoding](#the-shared-encoding)).
+
+## Names
+
+| Now | After | Where |
+| --- | --- | --- |
+| "the chooser", for the round's choice | Attention | Documents; `separate_chooser` goes with its parameter |
+| `attend()`, `attend` | `look()`, `look` | The operator's name on the menu (`operator_runs('attend')`, `choice['attend']`), every document |
+| `RequestRead` | `LookNetwork` | [RequestRead.py](../../bin/RequestRead.py) |
+| `AttentionNetwork` | `AttentionNetwork` | [AttentionNetwork.py](../../bin/AttentionNetwork.py); it gains a trunk of its own |
+| `MotorNetwork` | `MotorNetwork` | [MotorCortex.py](../../bin/MotorCortex.py) |
+
+The code already says "look" for the act of reading (`LookInputs`, `observe_look`, `look_history`), and makes the round's choice in [Attention.py](../../bin/Attention.py). The rename mostly brings the documents and the menu into line with it. Renaming `SentenceAttends.py` and `AttendBuffer` is left to the builder.
+
+One sentence of the `.state` design changes with the name: `.state` is the two lanes written on a percept at `look`.
+
+## The three networks
+
+| Network | Reads | State of its own | Produces | Runs |
+| --- | --- | --- | --- | --- |
+| Attention | Cognition, STM | None beyond its own percepts, which are part of cognition | One score per operator on the menu; the values of its own percepts | Every round |
+| `look` | Cognition, STM | The place of its last look | The request: `.what` on each lane, `.where` start and end, `.when` | On rows that chose `look` |
+| `act` | Cognition, STM | The place of its last stroke | The stroke: which concepts to emit, and `.where` | On rows that chose `act` |
+
+No hidden vector passes from one network to another. They communicate only through cognition and STM, which all three read. Cognition here includes the proprioceptive percepts.
+
+## What is read
+
+### Cognition
+
+The cognitive state is [`CognitiveState`](../../bin/CognitiveState.py). Two of its fields are read:
+
+- **`symbols`**: the current field, the one the operators change.
+- **`primed`**: the delayed, decaying trace.
+
+Each is summarised as now: for each lane, the centroid of the lit rows against the codebook and the log of their mass (`RequestRead.given`).
+
+This closes a gap in the code as built. The trunk reads `opened`, the open-attention field of the sentence, and `primed`. It does not read `symbols`. The current field reaches the choice only through a projection of the lit symbols inside the tree key, detached, and never reaches the request.
+
+The open field is no longer an input (ruling 8). What the open look found is in the sensory cortex and reaches cognition as any look's result does.
+
+### The open look
+
+The open look has a path of its own today, in three places in [SentenceAttends.py](../../bin/SentenceAttends.py):
+
+| Place | What the open look does there |
+| --- | --- |
+| `attend(open=True)` | Returns `open_request`: 1 on the for lane of every concept, 0 on the against lane, no place. The read is not run |
+| `mapped_look(open=True)` | Skips `salience`, stamps `[1, 1]` on every occurrence, and reads with `read_look(opening=True)` |
+| `_trace(open=True)` | Masks nothing on the way down |
+
+After this change the loop calls `look` with the full request, 1 on both lanes of every concept and no place, and the look runs the ordinary path: `salience`, the filter, `read_look`, and `_trace` with that request. No `open` argument remains.
+
+- [State attention](2026-12-10-open-state-attention.md) already requires that a request of 1 on both lanes of every concept gives `[1, 1]` on every row (its decision 4). The ordinary path under the full request must therefore give what the open branch gives now.
+- `open_request` asks `[1, 0]` today. That is correct only because the branch ignores it. Under the filter it would close every against lane, so it becomes `[1, 1]`.
+- The open look still takes no round and consults no network: its request is fixed, so `look`'s network is not run for it.
+
+### Proprioception
+
+The model has had no sense of its own activity. This spec adds one. It is the only thing added to the conceptual state from subjective experience (ruling 9).
+
+Proprioception is a set of rows of the first Π that no input feeds. Each holds a presence from 0 to 1, as every percept does. There are two kinds.
+
+| Kind | Rows | Written by | Meaning |
+| --- | --- | --- | --- |
+| The record of the last round | One for each operator on the menu | The loop, after the round executes | This operator was chosen |
+| | 1 | The loop | The chosen operator did not run |
+| | 1 | The sensory cortex | Words are left unread |
+| | 1 | The sensory buffer | A unit was looked at and is not yet enqueued |
+| | 1 | Motor cortex | There is room for a stroke |
+| Attention's own percepts | `architecture.attentionPercepts` | Attention, with its choice | Learned |
+
+What holds for both kinds:
+
+- **The graph uses them as it will** (ruling 9). Σ reads them as it reads any row of the first Π, concepts may form over them, and activation spreads from those concepts.
+- **The three networks also read them directly, one value each.** Passed up through Σ and summarised as a centroid, a handful of values would be lost. The direct read is exact, and what reaches the networks through the graph is in addition to it.
+- **`look` and `act` read them as Attention does**, because all three are clients of the network's activation (ruling 10). They read the rows as they stand when the operator runs, so they see what Attention wrote in the same round.
+- **They are present without a look.** No request selects them and no occurrence in the sentence's percept bank holds them.
+- **They are not part of the sentence.** The open look does not return them, `act` does not write them, and the row's reconstruction is not charged for them.
+
+The record of the last round:
+
+- **What is written is what happened.** The row is lit for the operator that was drawn, not for the scores. Under learned legality a choice that could not run is marked in `choice['failed']`; that lights the did-not-run row beside the operator's own.
+- **The writes carry no gradient.** They are observations, as the place of the last look is now.
+- **Each round replaces the last.** What Attention needs of older rounds it keeps on its own percepts, or finds in the trace the graph keeps.
+
+The three rows for the state of the loop replace the loop-context flags that cannot be derived from STM. The motor row shows Attention a count that is used for legality today but is not among its inputs.
+
+Attention's own percepts:
+
+| Property | Value |
+| --- | --- |
+| Count | `architecture.attentionPercepts`. Alec's figure is "maybe 12"; the code's rule is powers of two for constants set by hand, so 16 is proposed |
+| Value | The sigmoid of a linear head on Attention's hidden state |
+| When written | Every round, with the choice. A round's values replace the last round's |
+| Start | The head's weights at zero and its bias at `architecture.requestReadStart`, so the neurons are silent until trained |
+
+- **They are Attention's working memory.** What it wants to know next round and cannot find on cognition or STM, it keeps here.
+- **They are a public channel to the chosen operator.** `look` and `act` read what Attention wrote this round. Nothing else passes from Attention to them.
+- **The write is not detached.** The head learns from what reads the percepts: within the round, `look` or `act`, through their own losses; in the next round, Attention itself. The record of the last round and the place carry no gradient; this is the one exception ([Learning](#learning)).
+- **Both kinds are needed.** Attention writes before the round's operator is drawn, so it cannot record which one ran. The loop's record covers that.
+
+### STM
+
+The view of STM is [`STMChunks.flat_view`](../../bin/Memory.py). Each node gives its intension, evidence, order, activity, and whether it holds an operator or a child. The view gains:
+
+| Addition | Source | Why |
+| --- | --- | --- |
+| The node's `.where` and `.when` | `STMChunks.WHERE`, `WHEN`; in the view already, not read | The place of what was read. Replaces the Place input for Attention, and gives `act` the places of the things it may write about |
+| Which operator made the node | `STMChunks.OPERATOR`; today only whether one did | A node made by `conjunction` and one made by `part` look the same now |
+| The node's recency | `STMChunks.RECENCY` | The decaying activation of the chunk |
+| Whether the node has been remembered | The per-node flag of [Complex WFFs](2026-12-10-complex-wff-and-fork-retirement.md#the-contract-of-remember) | `remember` leaves STM untouched there, so without the flag a remembered root looks like a fresh one |
+
+Attention's read of pending structure is kept. For each operator on the menu it attends over the nodes by how well each node is what that operator takes (`TreeRead.read_scores`). It is the only read that depends on the operator, and it is part of how Attention reads STM.
+
+Every addition reads what STM already holds. Nothing is stored on STM for Attention's use (ruling 4).
+
+### The shared encoding
+
+The summaries of the two fields, the proprioceptive rows, and the embedding of the STM nodes are read by all three networks. The summaries and the embedding are computed once per round. The proprioceptive rows are read as they stand: Attention reads last round's, and `look` and `act` read them after Attention has written this round's. Each network has its own first layer above them.
+
+The only learned part of the shared encoding is the embedding of an STM node (`stm_node` today). Proposal: it is shared, and one parameter, `architecture.sharedEncodingGradient` (`true` by default), says whether the losses of `look` and `act` train it. With `false` they read it detached and only Attention's credit trains it. The parameter exists because of the cost named under [Learning](#learning).
+
+## Attention
+
+```
+h        = relu(first(cognition summaries, proprioceptive rows) + stm_proj(STM embedding))
+scores   = op_head · h + op_bias + read_scores(pending structure)
+percepts = sigmoid(write · h + write_bias)
+```
+
+- `first`, `stm_proj`, `op_head`, `op_bias`, `write` and `write_bias` are Attention's own. `op_head` and `op_bias` exist now; the trunk is new, since today Attention borrows `RequestRead`'s.
+- Legality and sampling are unchanged ([`ComposeRounds.choose`](../../bin/Attention.py)).
+- Nothing is added to `h` after the trunk.
+
+## `look`
+
+`look` is the present request reader, owned by the operator.
+
+- **Reads**: the shared encoding, and the place of its own last look ([`ObservationState.request_state`](../../bin/Memory.py): the `.where` start and extent and the `.when` band).
+- **Layers**: its own first layer, and the request layers that exist now: `ask` and `ask_against` with their biases, `where`, `where_end`, `when`. The rule that turns the request into a selection of percepts is that of [State attention](2026-12-10-open-state-attention.md), unchanged.
+- **Runs**: only on rows that chose `look`, or a fragment operator, which also makes a look.
+
+## `act`
+
+`act` is the present [`MotorNetwork`](../../bin/MotorCortex.py), with two changes.
+
+- **It reads STM.** It gains a projection of the shared STM embedding, starting at zero so that the stroke is unchanged until the projection is trained.
+- **It no longer reads the place of the last look** (`where_in_proj`). It reads the place of its own last stroke, which motor cortex holds with each stroke, beside the cursor it reads now. The places of what was read reach it through the STM nodes.
+
+## Every other operator
+
+| Operand | Operators |
+| --- | --- |
+| The field | `parts`, `wholes`, `cognize`, `extend`, `intend`, `noun`, `verb`, `imagine` |
+| The field, or the root | `visualize` |
+| The root | `apply`, `remember`, `dequeue` |
+| The field and the root | `intersection`, `union` |
+| Nodes of STM, by position | Every tree rule |
+| The buffer | `enqueue`, `conceptualize` |
+| Nothing | `nothing`, `everything`, `done` |
+
+The operands are those of the table of loop operators in [ModelLoop](../ModelLoop.md#loop-operators). For these the logic is in the sequence of choices. Attention narrows the field with one operator and applies the next to what is left.
+
+## What goes
+
+| Removed | Where | Replaced by |
+| --- | --- | --- |
+| Tree key | `round_key`, `OperationSelectionLayer.tree_read`, `_read_tree`, `symbol_projection`, `symbol_out`; `AttentionNetwork.tree_proj` | The trunk's read of `symbols` and of STM |
+| Loop context | The six flags built in `_choose_round`; `loop_proj`, `loop_context_proj`, `LOOP_CONTEXT_DIM` | STM depth, and the three rows for the state of the loop |
+| Place, as an input to Attention | `place_state` in `encode_round` | The `.where` and `.when` of the STM nodes; the place itself is `look`'s |
+| Words left, as an input | `found` | The words-left row |
+| The open field, as an input | `cognitive_state.opened` in `RequestRead.encode_cognitive_state` | Nothing. It is a look's result in the sensory cortex |
+| The open look's own path | `open_request`, and the `open` argument of `attend`, `mapped_look`, `look` and `_trace` | `look` with the full request |
+| The match of the request's `.where` against operator places | `op_where_scale`, `WhereRegistry.operation_where_codes` | `op_head` alone |
+| The second scorer | `OperationSelectionLayer.menu_scores` for the loop's round, with `attention_proj` | `AttentionNetwork` is the one scorer of a round |
+| `architecture.separateChooser` | [model.xml](../../data/model.xml), [model.xsd](../../data/model.xsd), nine test files | Nothing. The choice and the request no longer share a trunk |
+| The request as an output of Attention | `AttentionNetwork.sensory_request`, `step` | `look` forms it |
+
+The delimiter context is added to the tree key today and has no home after it goes ([Open questions](#open-questions), 1).
+
+Removed parts leave no legacy path and no test. Checkpoints made before this change do not load into the three networks.
+
+## Learning
+
+| Network | Learns from |
+| --- | --- |
+| Attention | The credit of the sampled choice (`SentenceCredit.score_function`). Its write head learns from the losses of `look` and `act` within the round, and from its own credit one round later |
+| `look` | The losses that flow through the request, as now |
+| `act` | The losses on the output, as now |
+
+One cost is accepted in part. Today the choice is scored from a trunk that the request's gradient shapes. After the split the choice itself learns only from sampled credit, which is slower. Two paths return a dense signal to Attention's trunk: its write head, which `look` and `act` train within the round, and the shared STM embedding under `sharedEncodingGradient`. Whether that is enough is to be measured in step 6.
+
+Attention's percepts are the first values the networks carry from one round to the next with their gradient attached. Whether the compiled loop allows that is not examined ([Not examined](#not-examined)). If it does not, the write head still learns within the round, through `look` and `act`, but nothing teaches it to keep a value for a later round.
+
+## Order of work
+
+Each step leaves the suite passing, with no fixed seed, no skipped test and no loosened tolerance.
+
+1. **Rename.** `attend` becomes `look` on the menu and in every document. No behaviour changes.
+2. **Make the open look a `look`.** First a test that the ordinary path under the full request returns what the open branch returns. Then the branch and its `open` arguments are removed. This step depends on nothing else here and can be built first.
+3. **Write the record of the last round.** The loop writes its rows and nothing reads them: no network, and Σ has no weight from them yet. Behaviour is unchanged; the tests check what is written.
+4. **Give Attention its trunk and its percepts.** It reads the shared encoding, scores with `op_head` and the pending-structure read, and writes its percepts. Everything else under [What goes](#what-goes) is removed, with its tests.
+5. **Give `look` and `act` theirs.** The request layers move to `look`, which runs only on rows that chose it. `act` reads STM and its own last place.
+6. **Measure.** Against the run before step 4, on the same corpus and budget: the rate of choices that fail under learned legality, and the Item 1.1 learning gates. Report both runs.
+
+## Acceptance checks
+
+1. Attention's forward takes the cognitive state and the STM state and nothing else.
+2. With the inputs held, changing any parameter of `look` or `act` leaves Attention's scores unchanged, and changing any parameter of Attention's own layers leaves the request and the stroke unchanged.
+3. After a round, the row of the operator that was drawn is lit and no other operator's row is. After a choice that failed, the did-not-run row is lit as well.
+4. With a weight from a proprioceptive row to a concept of order zero, lighting the row changes that concept's pile on the next read up.
+5. Two rounds of `act` in a row give Attention different inputs on the second round than on the first.
+6. The percepts Attention writes in one round are the values it reads in the next, exactly, and the values `look` and `act` read in the same round. With the write head at its start they are silent, and the scores equal those of a network without them.
+7. Each row for the state of the loop matches its source in every round: words left, a unit in the buffer, room in motor cortex.
+8. The request is computed only for rows that chose `look` or a fragment operator.
+9. `act`'s stroke is unchanged by STM while its STM projection is zero, and changes with STM once the projection is not zero.
+10. `act`'s stroke does not change when only the place of the last look changes.
+11. No source file, configuration file or schema names `separateChooser`, `tree_key`, `loop_context` or `place_state`.
+12. A loss on one round's scores gives a gradient on the write head through the percepts written the round before, and a loss on a look's request gives one through the percepts written in the same round.
+13. Before its branch is removed, the open look made by the ordinary path under the full request returns the same field, the same activity over the occurrences and the same `.state` as the open branch.
+14. After it is removed, no function in the look's path takes an `open` argument, and `open_request` does not exist.
+15. The proprioceptive rows are absent from what the open look returns, from every request's selection, and from the stroke.
+16. Step 6's two runs are recorded in [Testing](../Testing.md).
+
+## Documents to change when this is built
+
+- [Attention](../Attention.md) is rewritten. It is already out of date: it says the request asks 0 on the against lane, and that `remember` clears STM.
+- [ModelLoop](../ModelLoop.md): the Attention section, and `attend` throughout.
+- [Glossary](../Glossary.md): Attention network, Request, and a new entry for `look`.
+- [Operator catalogue](../OperatorCatalogue.md): `attend` becomes `look`.
+- [State attention](2026-12-10-open-state-attention.md) and [Complex WFFs](2026-12-10-complex-wff-and-fork-retirement.md): the names. The latter also says the attention network reads the residual field after each `remember`. Under rulings 2 and 8 it does not: the residual remains what the row is charged on, and is not an input. If Attention needs to track what is still unexplained, it has its own percepts to do so.
+
+## Open questions
+
+1. **The delimiter context.** It is a learned read made when a delimiter is looked at (`read_delimiter`), added to the tree key. Options: a row of the loop's record, or nothing, on the ground that the delimiter was a percept and is in the trace. Not decided.
+2. **Width.** All three networks take `architecture.requestReadWidth` (64) today. Whether Attention wants a different width from `look` is not known.
+3. **Reconstruction.** The graph may use proprioception freely, so it will change the field that the operators act on and that the row's reconstruction is compared with. The percepts themselves are not charged. Whether the activity they cause in concepts should be is not decided.
+
+## Not examined
+
+- The generate walk and the thought phase score their choices on the same chooser table as the loop (`generate_logits`). This spec covers the round's choice in the compose loop only.
+- Which optimizer group owns each module after the split, and whether a shared STM embedding can belong to one group while three losses reach it.
+- Departures. [Complex WFFs](2026-12-10-complex-wff-and-fork-retirement.md#credit-without-the-fork) changes how a sampled choice is credited; this spec assumes its outcome and adds nothing to it.
+- The cost of the proprioceptive rows in the compiled loop, where the widths of the percept layer and of the cognitive state are fixed.
+- What `.state` a proprioceptive percept carries. It is never looked at, so no look writes one.
+- Whether the compiled loop can carry a value from one round to the next with its gradient attached.
+- How rows of the first Π are reserved for proprioception, and how values written to them enter the percept layer without a look.
+- What `read_look(opening=True)` and `owner._open_read()` do that an ordinary look does not. Acceptance check 13 is the guard.
+- Whether a request with no place selects every place on the ordinary path, as the open look needs.
