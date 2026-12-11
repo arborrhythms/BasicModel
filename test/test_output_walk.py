@@ -693,11 +693,18 @@ def test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present(monke
             assert not bool((targets >= 0).any())
             choices = [t.clone() for t in m._reconstruction_stack().choices()]
             _stop(m)
-            stopped = m.reverseOutput(u, derivation)
+            motor = m.reverseOutput(u, derivation)
+            assert motor.trace[-1]['operation'] == 'output:single'
+            # A completed sentence realizes its motor canvas. The independent
+            # generator takes a prepared answer without a sentence canvas.
+            prepared = replace(u, sentence_records=(), motor_cortex=None)
+            stopped = m.reverseOutput(prepared, derivation)
             words = stopped.concepts.clone()
             stop_truncated = m._output_truncated.clone()
-            _prefer(m, list(m.languageSpace._generate_binary_names).index("change"))
-            expanded = m.reverseOutput(u, derivation)
+            _prefer(m, list(m.languageSpace._generate_binary_names).index("conjunction"))
+            expanded = m.reverseOutput(prepared, derivation)
+            replay = m.reverseOutput(u, derivation)
+            torch.testing.assert_close(motor.surface, replay.surface, rtol=0, atol=0)
         assert not torch.equal(words, expanded.concepts)
         assert not bool(stop_truncated.any())
         assert bool(m._output_truncated.all())

@@ -35,7 +35,9 @@ def _reads_and_closes(model, word):
 def truth_model(eager_reading, monkeypatch, request):
     from test_ltm_consolidation import _make_model, _SERIAL_CONFIG, CONTROLLED_READING
     from taught_cut import present
+    # Reserve the full lesson, including both evidence lanes, plus the probe rows.
     model = _make_model(_SERIAL_CONFIG, identified_input=False,
+                        ltm_capacity=2 * LESSON_PASSES * LESSON_READINGS + 64,
                         serial_rules=getattr(request, 'param', CONTROLLED_READING))
     model._ltm_provisioned = True
     model._fixture_read_pairs = []
@@ -106,9 +108,21 @@ def test_50_source_weights_the_parsed_evidence_independently_of_model_trust(trut
     assert all(bool(store.episodic_values[index].any()) for index in range(lesson, len(store)))
 
 
+def identified_reading(model, monkeypatch):
+    """Supply positive perception before source authority is applied at admission."""
+    from dataclasses import replace
+    store = model.symbolSpace.ltm_store
+    write = store.write_clause
+    def identified(clause, **kwargs):
+        kwargs['evidence'] = (.8, 0.)
+        return write(replace(clause, evidence=kwargs['evidence']), **kwargs)
+    monkeypatch.setattr(store, 'write_clause', identified)
+
+
 def test_52_resubmission_appends_without_changing_trust_or_summing_existence(truth_model, monkeypatch):
     from ExtendedRecall import matches, existence
     model = truth_model
+    identified_reading(model, monkeypatch)
     store = model.symbolSpace.ltm_store
     meanings = []
     write = store.write_clause
@@ -205,7 +219,7 @@ def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(tr
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize(('conversation', 'truth_model'),
-    [(False, 'attend enqueue symbolize interpret conjunction'), (True, 'attend symbolize interpret conjunction')],
+    [(False, 'attend enqueue symbolize interpret conjunction'), (True, 'attend enqueue symbolize interpret conjunction')],
     indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
     from Extension import Context, Node
@@ -224,6 +238,9 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
         closed.append(clause)
         return write(clause, **kwargs)
     monkeypatch.setattr(store, 'write_clause', observed)
+    identified_reading(model, monkeypatch)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch, operation='conjunction')
     if conversation:
         model.infer('hello hello')
     else:

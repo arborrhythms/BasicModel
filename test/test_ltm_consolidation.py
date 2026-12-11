@@ -51,7 +51,7 @@ def _with_language(text, rules):
     return text.replace('</language>', f'  <rulesAvailable>{rules}</rulesAvailable>\n    </language>', 1)
 
 
-def _make_model(config, *, stateless=None, identified_input=True, serial_rules=CONTROLLED_READING):
+def _make_model(config, *, stateless=None, identified_input=True, serial_rules=CONTROLLED_READING, ltm_capacity=None):
     if stateless is not None or config == _SERIAL_CONFIG:
         from pathlib import Path
         import tempfile
@@ -63,6 +63,11 @@ def _make_model(config, *, stateless=None, identified_input=True, serial_rules=C
                     f'<architecture><stateless>{str(stateless).lower()}</stateless>', 1)
             if config == _SERIAL_CONFIG:
                 text = _with_language(text, serial_rules)
+                if ltm_capacity is not None:
+                    import xml.etree.ElementTree as ET
+                    root = ET.fromstring(text)
+                    root.find('SymbolSpace/ltmCapacity').text = str(ltm_capacity)
+                    text = ET.tostring(root, encoding='unicode')
             path.write_text(text)
             return _build_model(str(path), identified_input=identified_input,
                                 controlled=config == _SERIAL_CONFIG)
