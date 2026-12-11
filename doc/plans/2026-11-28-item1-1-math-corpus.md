@@ -557,7 +557,7 @@ Historical §§1–10 above document the pre-Item-1.4 corpus audit and baseline 
 7. **Attention, `look` and `act` (Alec, 2026-12-10; not built; after [Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md) is complete; specified in [Attention, `look` and `act`](2026-12-10-attention-look-act.md)):** The network that chooses each round's operator is named Attention, and the operator that reads the input is named `look`.
    - **Attention.** It reads the cognitive state (symbols and delayed symbols) and STM. It produces the choice of operator, and writes the values of a few neurons of its own each round as order-zero percepts (`architecture.attentionPercepts`).
    - **`look` and `act`.** Each has a network of its own that reads cognition and STM. `look` forms the whole request; `act` forms the stroke. Every other operator is a function of the choice and the state of the round.
-   - **History.** An executed operator lights a seat of its own in cognition. What else Attention carries between rounds it writes on its own percepts; no state is stored on STM for it.
+   - **Proprioception.** Attention's percepts, and the loop's record of the last round (which operator was chosen, whether it ran, and three rows for the state of the loop), are rows of the first Π that no input feeds. They are the one thing added to the conceptual state from subjective experience. The graph uses them as it will, and all three networks read them. No state is stored on STM for Attention.
    - **The open look.** It is a `look` called with the full request, through the same code as every other look, and no open field is passed to a network as an input of its own.
    - **Removes.** The tree key, the loop context, the Place input to Attention, the open look's own path, and `architecture.separateChooser`.
-   - **Open.** Four questions in the spec.
+   - **Open.** Three questions in the spec.
