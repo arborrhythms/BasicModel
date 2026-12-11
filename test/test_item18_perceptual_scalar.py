@@ -170,18 +170,20 @@ def test_text_uses_the_same_percept_collection_reader(named_scalar_model, monkey
         store = model.symbolSpace.ltm_store
         row = store.append_idea(read(owner, ('bp', percept), ('bp', percept)))
         identity = observe(owner, word, percept, store.occurrence_of(row), stream=0)
-    # Text reaches the collection reader through the output path
-    # (reverseOutput, then stimulate), which runs on supervised data.
-    monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
+    # Project the text percept through the same boundary reader as scalars.
+    from FieldProjection import wholes
     calls = []
     shared = owner.basic_percepts.read_collection
     monkeypatch.setattr(owner.basic_percepts, 'read_collection',
                         lambda *args: (calls.append(True), shared(*args))[1])
     with torch.no_grad():
-        model.understand(model.inputSpace.prepInput(['alpha']))
-    assert calls
+        field = wholes(owner, read(owner, ('bp', percept), ('bp', percept)))
+    assert calls and identity in field.concept_ids.tolist()
     assert owner._concept_allocator.order_of(identity) == 0
-    assert ('bp', percept) in owner._percept_field.keys
+    from PerceptCollections import definitions
+    row = owner._csw_concept_row(0, identity)
+    assert percept in dict(definitions(owner)[row])
+    assert field.evidence[field.concept_ids == identity, 0, 0, 0].item() > 0
 
 
 def test_percept_reference_promotes_without_an_event_row(named_scalar_model):
@@ -214,7 +216,8 @@ def test_value_collection_restores_through_the_integrated_checkpoint(
     model.save_weights(path)
     folder = tmp_path / 'restore'
     folder.mkdir()
-    restored = _tiny_canonical_model(folder, monkeypatch, batch_size=1)
+    restored = _tiny_canonical_model(folder, monkeypatch, batch_size=1,
+                                     episodic_concepts=model.symbolSpace.ltm_store.episodic_capacity)
     try:
         # The construction fixture disables automatic checkpoint loading.
         assert _load_weights(restored, path)

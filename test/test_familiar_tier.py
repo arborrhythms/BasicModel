@@ -99,7 +99,11 @@ def test_defining_equality_promotes_a_pending_subject_without_an_order_or_choice
         equal_close(cs, store, token[-1], label)
         other_symbols.append(cs.mtm.entries[token].symbol)
         if number == 1:
-            assert not alloc.raised and not cs.definitions.objects(label)
+            # Two distinct published identities establish the class. A
+            # third member must join that same class without raising again.
+            parent, = cs.definitions.objects(label)
+            assert parent in alloc.raised
+            assert set(alloc.parts.parts((SYMBOL, parent))) == {(SYMBOL, symbol), (SYMBOL, other_symbols[0])}
     parents = [parent for parent in alloc.raised if (SYMBOL,symbol) in alloc.parts.parts((SYMBOL,parent))]
     assert len(parents) == 1
     assert {x for _, x in alloc.parts.parts((SYMBOL, parents[0]))} == {symbol, *other_symbols}
