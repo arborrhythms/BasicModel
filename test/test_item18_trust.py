@@ -81,15 +81,7 @@ def test_50_source_weights_the_parsed_evidence_independently_of_model_trust(trut
     model.trust = model_trust
     model._concept_owner()._trust = model_trust
     store = model.symbolSpace.ltm_store
-    # Supply an identified reading on both lanes at the same boundary as the
-    # consolidation fixtures, before the real store applies source authority.
-    from dataclasses import replace
-    record = store.write_clause
-    def identified(clause, **kwargs):
-        pair = (.8, .2)
-        kwargs['evidence'] = pair
-        return record(replace(clause, evidence=pair), **kwargs)
-    monkeypatch.setattr(store, 'write_clause', identified)
+    identified_reading(model, monkeypatch, pair=(.8, .2))
     values = (.3, -.6, 1.)
     if writer == 'store_truths':
         model.store_truths([dict(content='hello', trust=value) for value in values])
@@ -108,37 +100,43 @@ def test_50_source_weights_the_parsed_evidence_independently_of_model_trust(trut
     assert all(bool(store.episodic_values[index].any()) for index in range(lesson, len(store)))
 
 
-def identified_reading(model, monkeypatch):
-    """Supply positive perception before source authority is applied at admission."""
-    from dataclasses import replace
+def identified_reading(model, monkeypatch, *, pair=(.8, 0.), exact=False):
+    """Control perception at admission, leaving source authority to the real writer."""
     store = model.symbolSpace.ltm_store
     write = store.write_clause
+
+    if exact:
+        from Extension import ConceptSet, Node
+        from EpisodicMemory import tree_entry
+        owner = model._concept_owner()
+        ids = store.episodic_concepts.new_tensor(owner.word_concepts('hello')[:2])
+        assert len(ids) == 2
+        field = ConceptSet(ids, store.episodic_values.new_tensor([[1., 0.]] * len(ids)))
+        episode = tree_entry(store, (Node(field),))
+
     def identified(clause, **kwargs):
-        kwargs['evidence'] = (.8, 0.)
-        return write(replace(clause, evidence=kwargs['evidence']), **kwargs)
+        if exact:
+            kwargs['episode'] = episode
+        kwargs['evidence'] = pair
+        return write(replace(clause, evidence=pair), **kwargs)
+
     monkeypatch.setattr(store, 'write_clause', identified)
+    if exact:
+        return field
 
 
 def test_52_resubmission_appends_without_changing_trust_or_summing_existence(truth_model, monkeypatch):
     from ExtendedRecall import matches, existence
+    from Extension import Node
     model = truth_model
-    identified_reading(model, monkeypatch)
     store = model.symbolSpace.ltm_store
-    meanings = []
-    write = store.write_clause
-    def observed(clause, **kwargs):
-        meanings.append(clause.meaning)
-        return write(clause, **kwargs)
-    monkeypatch.setattr(store, 'write_clause', observed)
+    cue = (Node(identified_reading(model, monkeypatch, exact=True)),)
     entries = [dict(content='hello', trust=.3)]
     model.store_truths(entries)
     before = store.trust[:len(store)].clone()
     lesson = model._lesson_rows
-    found = matches(store, meanings[-1].extension, start=lesson)
+    found = matches(store, cue, start=lesson)
     first = existence(store, found)[0]
-    # The row's match scores are what its concepts hold on their two lanes
-    # (entries begin at a random start, a side drawn at even odds: the for
-    # score near one, the against score small), weighed by the trust once.
     (score, against), = found.values.tolist()
     assert score == pytest.approx(1., abs=2 ** -10) and against < score
     trust = .3 * model._fixture_read_pairs[-1][0]
@@ -146,7 +144,7 @@ def test_52_resubmission_appends_without_changing_trust_or_summing_existence(tru
     model.store_truths(entries)
     assert len(store) - lesson == 2 * (len(before) - lesson)
     torch.testing.assert_close(store.trust[:len(before)], before, rtol=0, atol=0)
-    torch.testing.assert_close(existence(store, matches(store, meanings[-1].extension, start=lesson))[0], first)
+    torch.testing.assert_close(existence(store, matches(store, cue, start=lesson))[0], first)
     assert all(not hasattr(store, name) for name in
         ('set_trust', 'set_evidence', 'clear_origin', 'withdraw_origin'))
 
@@ -181,8 +179,9 @@ def test_53_a_kept_both_lane_thought_writes_two_signed_occurrences():
     assert store.referent_of(before) == store.referent_of(before+1) == refs[0]
 
 
-def test_54_truth_view_reads_nonzero_trust_and_reports_without_saved_sources(truth_model):
+def test_54_truth_view_reads_nonzero_trust_and_reports_without_saved_sources(truth_model, monkeypatch):
     model = truth_model
+    identified_reading(model, monkeypatch)
     store, truth = model.symbolSpace.ltm_store, model.symbolSpace.truth_layer
     model.store_truths([dict(content='hello', trust=.8), dict(content='hello', trust=-.6)])
     retained = store.trust[:len(store)].clone()
@@ -202,10 +201,11 @@ def test_54_truth_view_reads_nonzero_trust_and_reports_without_saved_sources(tru
     torch.testing.assert_close(store.trust[:conversation], retained, rtol=0, atol=0)
 
 
-def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(truth_model):
+def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(truth_model, monkeypatch):
     from Forgetting import ForgettingConfig
     model = truth_model
     store = model.symbolSpace.ltm_store
+    identified_reading(model, monkeypatch)
     config = ForgettingConfig.from_xml()
     count = math.ceil(config.high_water * store.capacity) - len(store)
     for _ in range(count):
@@ -219,7 +219,7 @@ def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(tr
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize(('conversation', 'truth_model'),
-    [(False, 'attend enqueue symbolize interpret conjunction'), (True, 'attend enqueue symbolize interpret conjunction')],
+    [(conversation, 'attend enqueue symbolize interpret conjunction') for conversation in (False, True)],
     indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
     from Extension import Context, Node
@@ -227,9 +227,13 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     from Queries import ThoughtLTMCapability, QueryWorkBudget
     from ThoughtReferences import with_slots
     from What import What
+    from reading_fixtures import take_binary_rules
     model = truth_model
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     owner._trust = 1.
+    # The lesson supplied vocabulary. Only the subsequent assertion should
+    # witness this question, so isolate its evidence from the lesson's rows.
+    monkeypatch.setattr(store, 'ltm_window', 1)
     # The serial fixture normally excludes conjunction. Name it on the loop's
     # menu so the two occurrences are intersected on either training path.
     closed = []
@@ -238,8 +242,7 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
         closed.append(clause)
         return write(clause, **kwargs)
     monkeypatch.setattr(store, 'write_clause', observed)
-    identified_reading(model, monkeypatch)
-    from reading_fixtures import take_binary_rules
+    expected = identified_reading(model, monkeypatch, exact=True)
     take_binary_rules(model, monkeypatch, operation='conjunction')
     if conversation:
         model.infer('hello hello')
@@ -258,7 +261,12 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     assert certainty > 0
     assert store.row(row)['trust'] == pytest.approx(0. if conversation else certainty)
     reader = ThoughtLTMCapability(store=lambda: store, equal=lambda a,b: 0., tau_id=.5)
-    complete = reader.best_match(clause.meaning, max_records=8, work=QueryWorkBudget(128))
+    # Ask about the same identified concepts on both ingestion paths.
+    children = tuple(replace(child, field=expected) for child in root.children)
+    root = replace(root, children=children, field=root.operator.compose_extend(
+        *(child.field for child in children), context=root.context))
+    cue = replace(clause.meaning, extension=(root,))
+    complete = reader.best_match(cue, max_records=8, work=QueryWorkBudget(128))
     assert (complete['support_true'], complete['support_false']) == pytest.approx(
         (0., 0.) if conversation else (certainty, 0.))
     ask, context = AskLayer(), Context(name='ask', open=True)
@@ -274,15 +282,14 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     # (sigma-pi §21, rule 60); the row is pushed above it.
     assert not store.meaning_of(row).extension
     from ThoughtChunks import put
+    owner.stm.clear()
+    # This question specifies content alone, without a spatial or temporal cue.
+    monkeypatch.setattr('EpisodicMemory.stm_address', lambda stm, row: {})
     put(owner.stm, question, row=0)
     opened = reader.query(question, max_records=8, work=QueryWorkBudget(128))
-    assert opened['value'] is None and opened['pushed']
+    assert opened['value'] is None and opened['pushed'], opened
     from ThoughtChunks import read
     chunk = read(owner.stm, tuple(store.entry_time(row).tolist()), 0)
-    from Extension import ConceptSet
-    ids, values = store.episodic_concepts[row], store.episodic_values[row]
-    valid = ids >= 0
-    expected = ConceptSet(ids[valid], torch.stack((values[valid].clamp_min(0), (-values[valid]).clamp_min(0)), -1))
     actual = chunk.extension[0].field
     torch.testing.assert_close(actual.aligned(expected.ids), expected.values)
     assert int(actual.values.any(-1).sum()) > 1
