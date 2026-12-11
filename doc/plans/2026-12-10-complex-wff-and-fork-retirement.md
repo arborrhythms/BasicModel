@@ -140,7 +140,9 @@ A row with several clauses carries its own comparisons. The WFF before a clause 
 
 Every choice in segment `k` is credited with `ΔC_k`, through the same `score_function`: the WFF before the clause is the path kept, and the WFF after it is the departure. The first clause is compared with the empty WFF.
 
-This covers the choices of reading. It does not cover the choices of thought and output after the last clause, which have no pair inside the row. They keep their trials, which reuse the reading and need no fork.
+This covers the choices of reading. It does not cover the choices of thought and output after the last clause, which have no pair inside the row. They keep their trials, which reuse the reading and need no fork (until output `act()` inside the loop replaces separate output trials).
+
+- **Part-of-sentence credit (Alec, 2026-12-11):** Beyond sequential `ℓ_k − ℓ_{k−1}`, a multi-clause WFF `S₁ AND … AND S_K` lets us evaluate parts of the same sentence against the open-attention field `F` directly — for example, leave-one-clause-out `cover_{-k} = max_{j ≠ k} D(S_j)` with counterfactual delta `ℓ_K − ℓ(cover_{-k}, F)` (plus sub-clause ablations of a clause's own parts) and a running/batch baseline when `K = 0` so early `done` without `remember` does not receive zero gradient. Because each clause `S_k` already decodes to `D(S_k)`, computing `cover_{-k}` vs. `cover_K` requires no second pass or fork and replicates the counterfactual gradient differential across explore derivations within one complex sentence.
 
 ## Retiring `SentenceFork`
 
@@ -158,10 +160,12 @@ Step 3 removes:
 - In `Models.py`: the second reading in `compose` (`exploit is not None`), `fork_choices`, `reading_flags`, the `fork.*` calls, and the selection among readings for the unit delay.
 - In `SentenceCredit.departure`: the walks `attention`, `compose` and `bind`, and `close_round`. `thought` and `output` remain.
 - `architecture.singlePassExplore`, from `data/model.xml`, `data/model.xsd` and `Models.py`. One reading is then the only mode.
+- The two-regime sampling/temperature split (`composeTemperature = 0` greedy main pass vs. `masked_action` departure-only `explorationTemperature` / `explorationFraction` in `Language.select_logits` and `data/model.xml`), replaced by single-pass training sampling (gentler temperature / small uniform floor scaled to multi-clause length with `1/q(a)` correction when `q ≠ p`, greedy `argmax` in `eval`).
+- Cross-pass explore/exploit selection and exposure weighting in `SentenceCredit.py` (`costs_and_winner`, `path_comparison`, `describe_comparison`, `reader_weights`, `reader_costs`, `expectation_costs`, `credit_schedule`), plus cross-pass `WalkTrials` / `explorePaths` once `act()` inside the single loop replaces separate thought/output walks.
 - The references to the fork in `bin/Language.py`.
 - The tests of the fork itself. Nine test files name `SentenceFork` and twelve name `singlePassExplore`; each is to be read and either rewritten for the one loop or removed with the design.
 
-`explorePaths` remains, as the number of trials of thought and output.
+With one reading pass, `explorePaths` remains only while thought and output still run separate post-reading trials.
 
 **Risk.** Credit by segment gives every choice in a segment the same difference, where a single departure isolates one choice. The estimate is noisier. Step 2 is separate so that this is measured while the fork still exists to compare against.
 
