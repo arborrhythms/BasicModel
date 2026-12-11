@@ -258,3 +258,35 @@ def test_clause_exam_reuses_one_read_and_requires_both_clauses():
     errors = [row for row in assess_math_examples(model, cases) if not row['correct']]
     assert {row['task'] for row in errors} == {'clause subject', 'clause object', 'agreement'}
     assert sum(row['task'] == 'agreement' for row in errors) == 2
+
+
+def test_generated_clauses_retain_ordered_operands_in_one_memory_event():
+    from Memory import LTM0
+    from SyntheticMath import clause_examples
+    from ValueOps import query_across_states, remember_to_ltm
+
+    # A controlled compositional encoder isolates the memory contract from
+    # language acquisition. Only the three words supply each idea's values.
+    names = ('Alec', 'Bea')
+    verbs = ('helped', 'thanked')
+    basis = torch.eye(2)
+    for case in clause_examples('test'):
+        if case.task != 'agreement':
+            continue
+        clauses = [clause.split() for clause in case.text.split(' and ')]
+        ideas = torch.stack([torch.cat((basis[names.index(subject)], basis[verbs.index(verb)],
+                                        basis[names.index(patient)])) for subject, verb, patient in clauses])
+        store = LTM0(22, capacity=8, percept_width=16, content_width=6)
+        for i, idea in enumerate(ideas):
+            result = remember_to_ltm(store, idea, ideas.sum(0), source_event_id=case.text,
+                                     prior_ideas=ideas[:i].unsqueeze(0) if i else None)
+        assert result['reconstruction_loss'].item() == 0
+        rows = store.rows_for_source_event(case.text)
+        assert len(rows) == len(clauses)
+        for row, (subject, verb, patient) in zip(rows, clauses, strict=True):
+            actor, action, recipient = store.slots[row, :6].reshape(3, 2).argmax(-1).tolist()
+            assert (names[actor], verbs[action], names[recipient]) == (subject, verb, patient)
+        answer = query_across_states(store, torch.eye(6)[2], source_event_id=case.text)
+        assert tuple(answer['rows']) == tuple(rows)
+        assert answer['agrees'] == (case.answer == 'yes')
+        assert answer['ambiguous'] == (case.answer == 'no')
