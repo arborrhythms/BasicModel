@@ -328,7 +328,10 @@ class Evaluation:
                 point = torch.cat((point[:low], self.program.operation_values[at, role, low:start+4],
                                    point[start+4:]))
             identity = self.recorded_ref(at, role) if selected else child.reference
-            if selected:
+            native_order = self.owner.symbol_order(identity) if selected and identity > 0 else None
+            if native_order is not None:
+                order = native_order
+            elif selected:
                 if self.program.operation_orders is None:
                     raise ValueError('a selected comprehension operand has no recorded order')
                 # Pending MTM identities have no allocated concept row. Their

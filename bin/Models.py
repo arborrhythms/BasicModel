@@ -22454,7 +22454,6 @@ class BasicModel(BaseModel):
                                 row_indices[b, w, index] = row
                 self._compiled_ref_types_host = (
                     sources.detach().clone(),
-                    sources.new_tensor(orders),
                     identities,
                     row_indices,
                 )
@@ -22468,16 +22467,16 @@ class BasicModel(BaseModel):
 
     def _sentence_reference_types(self, like):
         """Stage existing typed dictionary points for this open reading only."""
-        from ReferenceContext import ReferenceTypes
+        from ReferenceContext import ReferenceTypes, inventory_ends
         if torch.compiler.is_compiling() and self.__dict__.get('_compiled_ref_types_host') is not None:
-            sources, orders, identities, row_indices = self._compiled_ref_types_host
+            sources, identities, row_indices = self._compiled_ref_types_host
             owner = self._concept_owner()
             valid = row_indices >= 0
             values = owner.similarity_codebook.lookup_rows(
                 row_indices.clamp_min(0).to(like.device), streams=True).to(like)
             values = torch.where(valid.to(like.device)[..., None], values, 0.)
-            return ReferenceTypes(sources.to(like.device), orders.to(like.device),
-                                  identities.to(like.device), values)
+            return ReferenceTypes(sources.to(like.device), row_indices.to(like.device),
+                                  identities.to(like.device), values, inventory_ends(owner, like))
         sources = self._word_symbol_concept_ids()
         words = word_view(self.inputSpace, 'concept_rows')
         if not torch.is_tensor(sources) or not torch.is_tensor(words):
@@ -22494,6 +22493,7 @@ class BasicModel(BaseModel):
         source_ids = sources.tolist()
         identities = torch.full((batch, count, len(orders)), -1,
                                 device=like.device, dtype=torch.long)
+        row_indices = torch.full_like(identities, -1)
         values = like.new_zeros(batch, count, len(orders), like.shape[-1])
         for b in range(batch):
             for w in range(count):
@@ -22506,9 +22506,10 @@ class BasicModel(BaseModel):
                     row = None if identity is None else owner._concept_row_of(identity)
                     if row is not None:
                         identities[b, w, index] = identity
+                        row_indices[b, w, index] = row
                         values[b, w, index] = owner.similarity_codebook.lookup_rows(
                             row, stream=b).to(like)
-        return ReferenceTypes(sources, sources.new_tensor(orders), identities, values)
+        return ReferenceTypes(sources, row_indices, identities, values, inventory_ends(owner, like))
 
     def _sentence_reference_bank(self, active, like):
         """Rebuild the predictor's bounded situation before the greedy walk."""
@@ -22657,8 +22658,14 @@ class BasicModel(BaseModel):
             arguments = self.languageSpace.parts_of_speech
             literals = ids.new_tensor(arguments.members('surface_argin1')
                 if 'surface_argin1' in arguments.index else ())
+        from ReferenceContext import inventory_ends
+        owner = self._concept_owner()
+        concept_rows = owner._concept_allocator.layer(0).concept_rows(ids)
+        # Only unseated discourse objects need a grammatical witness.
+        orders = torch.where(concept_rows >= 0, -1, orders)
         return ReferenceBank(ids, values, valid, relations, torch.stack(queries), predicted,
                              types, cases, inventory, interpreter, associations, orders,
+                             concept_rows=concept_rows, ends=inventory_ends(owner, ids),
                              close_references=bool(getattr(self, '_component_reading', False)),
                              lexical_capacity=lexical_capacity, literal_ids=literals,
                              interpret_forced=bool(getattr(getattr(self._concept_owner(), 'interpret', None), 'mandatory', False)),

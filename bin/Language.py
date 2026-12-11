@@ -13439,8 +13439,8 @@ class LanguageSpace(nn.Module):
             bank = self._reference_bank
             identity = route['refs'][:, 0]
             native_order = torch.full_like(output_order, -1)
-            if bank.orders is not None and bank.ids.shape[1]:
-                native_order = torch.where(bank.ids == identity[:, None], bank.orders, -1).amax(-1)
+            if bank.denoted_orders is not None and bank.ids.shape[1]:
+                native_order = torch.where(bank.ids == identity[:, None], bank.denoted_orders, -1).amax(-1)
             if bank.types is not None:
                 native_order = torch.maximum(native_order, torch.where(
                     bank.types.identities == identity[:, None, None], bank.types.orders, -1).flatten(1).amax(-1))

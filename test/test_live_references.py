@@ -218,6 +218,8 @@ def test_operation_runs_on_the_selected_occurrence_eager_and_compiled():
     rules = (SimpleNamespace(method_name='verb', reference_roles=('argin1',),
                              reference_modes=(('argin1', 'particular'),)),)*2
     owner = SimpleNamespace(language_layer=SimpleNamespace(operation_layer=layer),
+                            parts_of_speech=SimpleNamespace(_operation_symbols=torch.tensor([101, 102])),
+                            _parse_binary_operators=torch.arange(2),
                             _tree_layer=lambda arity: layer,
                             _compose_binary_rules=rules, _compose_unary_rules=(),
                             chunk_journal=ChunkJournal(rules, ()), _structural_context=lambda **kw: None,

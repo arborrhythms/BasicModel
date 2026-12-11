@@ -518,6 +518,8 @@ class ChunkJournal(nn.Module):
         state, updated = cls._publish_core(state, subject, timeline, result, update, percept_band, witness=True)
         event_record = torch.stack((parent[:, IDENTITY], torch.where(event, subject, -1),
             torch.where(event, obj, -1), torch.where(event, verb, -1), torch.where(bind, chosen, -1), update.long()), -1)
+        # This is the grammar result (including lowering), independent
+        # of the order of either operand's concept pointer.
         timeline_record = torch.stack((order, timeline, origin, torch.zeros_like(origin)), -1)
         publication = torch.where(opening, 3, torch.where(rule[:, 5].bool(), 1, torch.where(rule[:, 7].bool(), 2, 0)))
         record = torch.cat((references, event_record, timeline_record, left[:, 2:], right[:, 2:], publication[:, None]), -1)
@@ -782,11 +784,15 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     require_sentence_tensor(~invalid.any(), 'idea restoration reads an earlier event outside this reading')
     writes[:, 0, 5] = torch.where(restore, earlier, writes[:, 0, 5])
     writes = torch.where(journalled[:,None,None],writes,-1)
+    # Only pending references need their grammatical witness at replay.
+    operand_rows = alloc.layer(0).concept_rows(selected[:, :2])
+    requested = selected[:, REFERENCE_WITNESS+2:REFERENCE_WITNESS+4]
+    unresolved = torch.where(operand_rows >= 0, -1, requested)
     return dict(identity_ids=identity_ids,identity_origins=origins,identity_values=torch.stack(actual) if actual else values.new_zeros(0,width),
         identity_actions=events,identity_leaves=leaves,timeline_actions=timeline,
         timeline_values=torch.stack(alternative) if alternative else values.new_zeros(0,width),
         operation_resolved=selected[:,REFERENCE_WITNESS:REFERENCE_WITNESS+2].bool(),
-        operation_orders=selected[:,REFERENCE_WITNESS+2:REFERENCE_WITNESS+4],
+        operation_orders=unresolved,
         held_refresh=torch.where(journalled[:,None,None],selected[:,OPERAND_REFRESH:OPERAND_REFRESH+6].reshape(-1,2,3),-1),
         held_bind=torch.where(journalled[:,None],selected[:,BIND_READ:BIND_READ+3],-1),
         held_writes=writes,
