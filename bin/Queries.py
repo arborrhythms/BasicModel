@@ -1484,7 +1484,8 @@ class ThoughtLTMCapability:
         # A thought's insertion time can refine a content query. Only a
         # requested location or time can initiate an address-only search.
         address = dict(where=where, when=when) if located else (stm_address(stm, stream) if cue else {})
-        if not cue and not located and stm is not None and store is not None:
+        if (not cue and not located and store is not None and hasattr(stm, 'state')
+                and 0 <= stream < stm.state[0].shape[0]):
             from Memory import STMChunks
             state = stm.state
             top = int(STMChunks.at(state)[stream])
