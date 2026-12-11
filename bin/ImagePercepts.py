@@ -225,7 +225,9 @@ def _identified_pixels(model, field, place, levels):
     # as the straight-through gradient for the reconstruction loss.
     energy = reference.square().sum((0, 3))
     residual = ((target - reference) * reference).sum((0, 3))
-    amplitude = (1. + residual / torch.where(energy > 0, energy, 1.)).clamp(0., 1.)
+    # The centroid already bounds the emitted value. Saturating the
+    # surrogate at unit support cuts off the gradient of an exact match.
+    amplitude = 1. + residual / torch.where(energy > 0, energy, 1.)
     live = place.index_select(1, columns) & (energy > 0) & (amplitude > 0)
     graded = recognized_level * amplitude
     result[:, columns] = recognized_level + (graded - graded.detach())
