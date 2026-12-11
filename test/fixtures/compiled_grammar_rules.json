@@ -1189,7 +1189,7 @@
   ],
   "thought_rules": [
    "ask_argout1 -> ask.thought(ask_argin1)",
-   "query_argout1 -> query.thought(query_argin1)",
+   "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
    "not_argout1 -> not.thought(not_argin1)",
@@ -1236,9 +1236,9 @@
     "recall",
     "recall",
     1,
-    "query_argout1",
+    "recall_argout1",
     [
-     "query_argin1"
+     "recall_argin1"
     ],
     0,
     [],
@@ -1860,7 +1860,7 @@
   ],
   "thought_rules": [
    "ask_argout1 -> ask.thought(ask_argin1)",
-   "query_argout1 -> query.thought(query_argin1)",
+   "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
    "equal_argout1 -> equal.thought(equal_argin1, equal_argin2)",
@@ -2570,9 +2570,9 @@
     "recall",
     "recall",
     1,
-    "query_argout1",
+    "recall_argout1",
     [
-     "query_argin1"
+     "recall_argin1"
     ],
     0,
     [],
@@ -3126,7 +3126,7 @@
   ],
   "thought_rules": [
    "ask_argout1 -> ask.thought(ask_argin1)",
-   "query_argout1 -> query.thought(query_argin1)",
+   "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
    "equal_argout1 -> equal.thought(equal_argin1, equal_argin2)",
@@ -4167,9 +4167,9 @@
     "recall",
     "recall",
     1,
-    "query_argout1",
+    "recall_argout1",
     [
-     "query_argin1"
+     "recall_argin1"
     ],
     0,
     [],
@@ -4589,7 +4589,7 @@
   ],
   "thought_rules": [
    "ask_argout1 -> ask.thought(ask_argin1)",
-   "query_argout1 -> query.thought(query_argin1)",
+   "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
    "equal_argout1 -> equal.thought(equal_argin1, equal_argin2)",
@@ -5176,9 +5176,9 @@
     "recall",
     "recall",
     1,
-    "query_argout1",
+    "recall_argout1",
     [
-     "query_argin1"
+     "recall_argin1"
     ],
     0,
     [],
@@ -5559,7 +5559,7 @@
   ],
   "thought_rules": [
    "ask_argout1 -> ask.thought(ask_argin1)",
-   "query_argout1 -> query.thought(query_argin1)",
+   "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
    "equal_argout1 -> equal.thought(equal_argin1, equal_argin2)",
@@ -6172,9 +6172,9 @@
     "recall",
     "recall",
     1,
-    "query_argout1",
+    "recall_argout1",
     [
-     "query_argin1"
+     "recall_argin1"
     ],
     0,
     [],

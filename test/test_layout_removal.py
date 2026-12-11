@@ -312,7 +312,9 @@ def test_kept_thought_writes_identity_value_and_inference_without_rewriting_chai
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store))
     row = write(model, meaning, row=0)
     assert store.row(row)['trust'] == 1.
-    # §50: a kept thought is one more reference until this identity has an event.
+    assert owner.mtm.token_of(store.occurrence_of(row)) is None
+    from QueryWork import QueryWorkBudget
+    assert store.recall_identities((store.row(row),), work=QueryWorkBudget(8)) == ()
     torch.testing.assert_close(owner.mtm.value_of(identity),
         torch.maximum(store.point_of_row(identity), store.point_of_row(store.occurrence_of(row))))
     assert store.referent_of(row) == identity

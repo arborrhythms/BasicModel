@@ -94,10 +94,12 @@ class EntryRead:
                     where = self.slots[row,self.when_start-WHERE_WIRES:self.when_start] if self.when_start is not None and self.when_start >= WHERE_WIRES else None
                     native = kind if kind in owner.components.individual_ids else None
                     pool = owner.mtm
-                    existing = next((key for key, entry in pool.entries.items()
-                                     if native is not None and entry.native == native
-                                     and entry.refinement.get('member_kind', 'reference') == 'reference'
-                                     and entry.refinement.get('member_order', row_order) == row_order), None)
+                    existing = pool.token_of(identity) if identity is not None and identity[0] == 'ltm' else None
+                    if existing is None and native is not None:
+                        existing = next((key for key, entry in pool.entries.items()
+                                         if entry.native == native
+                                         and entry.refinement.get('member_kind', 'reference') == 'reference'
+                                         and entry.refinement.get('member_order', row_order) == row_order), None)
                     if existing is None:
                         existing = pool.open(reference, kind=kind, when=tick, where=where,
                             native=native, value=self.slots[row], reading=kind,

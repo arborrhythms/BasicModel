@@ -559,20 +559,9 @@ def write(model, meaning, *, row, _active=None, _bound=None):
                 if ord_val >= 0:
                     idea_order = ord_val
                     break
-    result = store.append_meaning(meaning, evidence=evidence_pair(meaning),
-                                  entry=for_meaning(store,meaning), order=idea_order)
-    if result is not None and result != -1:
-        mtm = None if owner is None else owner.mtm
-        token = None if mtm is None or identity is None else mtm.token_of(identity)
-        if token is not None and point is not None:
-            from RowTime import encoder
-            from MemoryLink import Occurrence
-            when = int(encoder().decode_index(store.entry_time(result)))
-            token = owner.link(Occurrence(store.occurrence_of(result),
-                referent=mtm.entries[token].kind, selected=token), {},
-                value=point, where=None, when=when, stream=row)
-            mtm.entries[token] = replace(mtm.entries[token], pending=False)
-    return result
+    # The stored referent is sufficient to join this occurrence on recall.
+    return store.append_meaning(meaning, evidence=evidence_pair(meaning),
+                                entry=for_meaning(store, meaning), order=idea_order)
 
 
 def commit(model, result, *, row):
