@@ -17,7 +17,7 @@ Rulings (Alec, 2026-12-10):
 
 9. **These percepts are proprioception, and the graph may make whatever use of them it will.** Proprioception was left out of the model. Attention is the one thing added to the conceptual state from subjective experience.
 10. **`look` and `act` read them.** Both networks are clients of the network's activation.
-11. **There is no delimiter context.** Attention knows nothing of delimiters as such. A delimiter is a percept, and the model learns that it is significant as it learns any other; that will take longer to train.
+11. **There is no delimiter context, and delimiters return percepts like anything else.** Attention knows nothing of delimiters as such. A look that lands on a delimiter returns its percepts into the sensory buffer and changes the field like any other look, and the model learns delimiters as percepts as it learns any other; that will take longer to train.
 12. **Attention's hidden layer has a width of its own**, `architecture.attentionWidth`.
 
 Proposals (Claude), needed to build the rulings:
@@ -203,12 +203,13 @@ The operands are those of the table of loop operators in [ModelLoop](../ModelLoo
 | The match of the request's `.where` against operator places | `op_where_scale`, `WhereRegistry.operation_where_codes` | `op_head` alone |
 | The second scorer | `OperationSelectionLayer.menu_scores` for the loop's round, with `attention_proj` | `AttentionNetwork` is the one scorer of a round |
 | The delimiter context | `delimiter_binding`, `delimiter_effect`, `read_delimiter`; `delimiter_context` in `LookInputs`, `choose_look`, `dispatch_scores` and [ReadingMemory.py](../../bin/ReadingMemory.py) | Nothing (ruling 11) |
+| Delimiter suppression on look and concept naming | `is_delim` guard on `next_field` and `stands` unit exclusion in [SentenceAttends.py](../../bin/SentenceAttends.py); delimiter blanking in `read_units` ([WordConceptPool.py](../../bin/WordConceptPool.py)) and `_autobind_property_concepts` ([Spaces.py](../../bin/Spaces.py)) | Delimiters return percepts and update the field like any other look (ruling 11) |
 | `architecture.separateChooser` | [model.xml](../../data/model.xml), [model.xsd](../../data/model.xsd), nine test files | Nothing. The choice and the request no longer share a trunk |
 | The request as an output of Attention | `AttentionNetwork.sensory_request`, `step` | `look` forms it |
 
 The delimiter context is a learned vector. When a look lands on a delimiter, the delimiter's byte selects the vector, which is added to the tree key and stays there until the next delimiter replaces it. It is a route from the input to the choice that bypasses cognition, and it is removed outright (ruling 11).
 
-One thing must go with it. A look that lands on a delimiter leaves the field unchanged today (`next_field` in `SentenceAttends.py`), so the delimiter reaches cognition by no route but the context. For the model to learn delimiters as percepts, such a look must change the field as any look does.
+Today a look that lands on a delimiter leaves the field unchanged (`next_field` in [SentenceAttends.py](../../bin/SentenceAttends.py)), excludes it as a unit (`stands` in `_look_and_spread_core`), and blanks it from naming a concept (`read_units` in [WordConceptPool.py](../../bin/WordConceptPool.py) and `_autobind_property_concepts` in [Spaces.py](../../bin/Spaces.py)). The context was the only route by which a delimiter reached anything. Delimiters must return percepts just like anything else: when a look lands on a delimiter, it returns the delimiter's percepts into the sensory buffer and changes the field as any other look does.
 
 Removed parts leave no legacy path and no test. Checkpoints made before this change do not load into the three networks.
 
@@ -231,7 +232,7 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 1. **Rename.** `attend` becomes `look` on the menu and in every document. No behaviour changes.
 2. **Make the open look a `look`.** First a test that the ordinary path under the full request returns what the open branch returns. Then the branch and its `open` arguments are removed. This step depends on nothing else here and can be built first.
 3. **Write the record of the last round.** The loop writes its rows and nothing reads them: no network, and Σ has no weight from them yet. Behaviour is unchanged; the tests check what is written.
-4. **Give Attention its trunk and its percepts.** It reads the shared encoding, scores with `op_head` and the pending-structure read, and writes its percepts. Everything else under [What goes](#what-goes) is removed, with its tests.
+4. **Give Attention its trunk and its percepts.** It reads the shared encoding, scores with `op_head` and the pending-structure read, and writes its percepts. Everything else under [What goes](#what-goes) is removed with its tests — including the delimiter context and delimiter look suppression, so a look on a delimiter returns its percepts and updates the field like any other look.
 5. **Give `look` and `act` theirs.** The request layers move to `look`, which runs only on rows that chose it. `act` reads STM and its own last place.
 6. **Measure.** Against the run before step 4, on the same corpus and budget: the rate of choices that fail under learned legality, and the Item 1.1 learning gates. Report both runs.
 
@@ -252,7 +253,7 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 13. Before its branch is removed, the open look made by the ordinary path under the full request returns the same field, the same activity over the occurrences and the same `.state` as the open branch.
 14. After it is removed, no function in the look's path takes an `open` argument, and `open_request` does not exist.
 15. The proprioceptive rows are absent from what the open look returns, from every request's selection, and from the stroke.
-16. A look that lands on a delimiter changes the field as a look on any other percept does.
+16. A look that lands on a delimiter returns its percepts (into the sensory buffer and returned percepts) and changes the field just like a look on any other input.
 17. Step 6's two runs are recorded in [Testing](../Testing.md).
 
 ## Documents to change when this is built
@@ -269,7 +270,7 @@ None at this date. Three were raised and settled on 2026-12-11: the delimiter co
 
 ## Not examined
 
-- The rest of the handling of delimiters: the `Delimiter1` to `Delimiter8` operators of [the grammar](../../data/complete.grammar), and the marking of delimiter words in a reading (`state.delimiters`). Ruling 11 removes the context; whether these stay is not settled here.
+- The rest of the handling of delimiters: the `Delimiter1` to `Delimiter8` operators of [the grammar](../../data/complete.grammar), and the remaining non-look uses of `state.delimiters` ([AttentionLesson.py](../../bin/AttentionLesson.py), [FragmentRead.py](../../bin/FragmentRead.py), [cut_lesson.py](../../bin/cut_lesson.py)). Ruling 11 removes the delimiter context and requires delimiter looks to return percepts and update the field like any other look; whether these grammar/lesson hooks stay is not settled here.
 - The generate walk and the thought phase score their choices on the same chooser table as the loop (`generate_logits`). This spec covers the round's choice in the compose loop only.
 - Which optimizer group owns each module after the split, and whether a shared STM embedding can belong to one group while three losses reach it.
 - Departures. [Complex WFFs](2026-12-10-complex-wff-and-fork-retirement.md#credit-without-the-fork) changes how a sampled choice is credited; this spec assumes its outcome and adds nothing to it.
