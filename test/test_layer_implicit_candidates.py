@@ -145,39 +145,43 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
 
 
 def test_delayed_candidate_learns_predecessor_and_survives_promotion(tmp_path):
+    from Layers import ConceptStore
+
+    store = ConceptStore.square(2, delayed=True)
+    delayed_a, delayed_b = store.delayed_column(0), store.delayed_column(1)
+
     def learn(first, second):
-        pi = SparsePi4(2, 2, 8, n_candidates=1)
-        sigma = SparseSigma4(4, 2, 3, n_candidates=1)
-        pi.add(0, 0, 1.)
-        pi.add(1, 1, 1.)
+        pi = SparsePi4(2, 2, 8, n_candidates=2)
+        sigma = SparseSigma4(store.nInput, 2, 4, n_candidates=2)
+        upper = SparsePi4(2, 2, 8, n_candidates=2)
         with torch.no_grad():
             sigma.candidate_weight.zero_()
-            pi.candidate_weight.fill_(.25)
+            pi.candidate_weight.copy_(torch.eye(2))
+            upper.candidate_weight.copy_(torch.eye(2))
         optimizer = torch.optim.SGD([sigma.candidate_weight, pi.candidate_weight], lr=.1)
-        # Columns 0 and 1 are the present symbol and bias, 2 and 3
-        # are the delayed A and B lanes. Learn the B response.
         observations = torch.eye(2)
         for _ in range(6):
             optimizer.zero_grad()
-            symbol = pi(torch.stack((observations[second], torch.zeros(2)), -1), [0, 1], [1], include_candidates=True)
-            inputs = torch.cat((symbol[-1:, 0], torch.ones(1), observations[first]))
-            activation = sigma(inputs[:, None], torch.arange(4), torch.tensor([1]), include_candidates=True)
-            loss = (activation[-1, 0] - observations[second, 1]).square()
+            symbols = pi(observations[second, :, None], [0, 1], (), include_candidates=True)
+            inputs = torch.cat((symbols, torch.ones(1, 1), observations[first, :, None]))
+            activation = sigma(inputs, torch.arange(store.nInput), torch.tensor([1]), include_candidates=True)
+            prediction = upper(activation[-2:], [0, 1], (), include_candidates=True)
+            # The upper layer predicts the arriving symbol in both directions.
+            loss = (prediction[:, 0] - observations[second]).square().sum()
             loss.backward()
             optimizer.step()
-        return pi, sigma
+        assert pi.candidate_weight.grad.abs().sum() > 0
+        assert sigma.candidate_weight.grad[second, store.delayed_column(first)].abs() > 0
+        assert sigma.promote_candidates([second])
+        return sigma
 
-    pi, sigma = learn(0, 1)
-    assert pi.candidate_weight.grad.abs().sum() > 0
-    assert sigma.candidate_weight.grad[0, 2].abs() > 0
-    assert sigma.promote_candidates([1])
-    assert 2 in sigma.reads(1)
-    _, reverse = learn(1, 0)
-    reverse.promote_candidates([1])
-    assert 2 not in reverse.reads(1)
+    sigma = learn(0, 1)
+    assert delayed_a in sigma.reads(1) and delayed_b not in sigma.reads(1)
+    reverse = learn(1, 0)
+    assert delayed_b in reverse.reads(0) and delayed_a not in reverse.reads(1)
     checkpoint = tmp_path / 'sigma.pt'
     torch.save(sigma.state_dict(), checkpoint)
-    loaded = SparseSigma4(4, 2, 3, n_candidates=1)
+    loaded = SparseSigma4(store.nInput, 2, 4, n_candidates=2)
     loaded.load_state_dict(torch.load(checkpoint, weights_only=True))
     assert loaded.reads(1) == sigma.reads(1)
     torch.testing.assert_close(loaded.weights(), sigma.weights())
