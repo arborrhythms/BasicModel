@@ -2,7 +2,6 @@
 from dataclasses import replace
 import torch
 
-from Meaning import ConceptualMeaning
 from ThoughtReferences import bindings, evidence_pair, fill, has_open_slots, open_slots, slot_bindings, with_slots
 
 
@@ -106,40 +105,6 @@ def closing_question(meaning, clause, parsed=None, program=None, *, store=None, 
     return result
 
 
-def absence(model, row, observed, image=None, *, pending=None):
-    """Conceive the strongest missing symbol from omission, never from content."""
-    from ThoughtStream import write
-    if image is None or image.omission is None:
-        return None
-    if pending is None:
-        raise ValueError('absence requires the closing image\'s pending expectation')
-    prior = pending.prediction
-    if (image.omission.shape[0] != len(prior.symbol_keys)
-            or not torch.equal(image.identities, prior.symbol_ids)):
-        raise ValueError('absence image and pending expectation have different symbol banks')
-    # The evidence against a symbol and the omission of positive evidence are
-    # different axes. Only the latter licenses this conceived absence.
-    omission = image.omission[:, 0]
-    index = omission.argmax()
-    confidence = omission[index]
-    if not bool(confidence > getattr(model, 'expectation_omission_threshold', .5)):
-        return None
-    roles = torch.cat((prior.symbol_keys[index:index+1], prior.roles.new_zeros(2, prior.roles.shape[-1])), 0)
-    meaning = ConceptualMeaning(roles.detach(), (True, False, False),
-                                polarity=False, sentence_kind='idea')
-    meaning = with_slots(meaning, (), pair=(0., float(confidence)))
-    data = bindings(meaning)
-    data['_producing_operation'] = 'not'
-    data['_thought_witnesses'] = tuple(pending.source_occurrences)
-    data['_omitted_symbol'] = int(prior.symbol_ids[index])
-    value = replace(meaning, bindings=data)
-    path = getattr(model, '_path_thinking', None)
-    if path is not None:
-        path.absences.setdefault(row, []).append(value)
-        return None
-    return write(model, value, row=row)
-
-
 def close(model, fields, *, sentence, ready, images=None, pending=None, readings=()):
     """Offer one root episode at every close, then retain its presented binding."""
     results = []
@@ -149,9 +114,6 @@ def close(model, fields, *, sentence, ready, images=None, pending=None, readings
         if no_thought_rules(model):
             fields[row] = replace(field, thought_completed=True)
             continue
-        if not has_open_slots(field.query if field.query is not None else field.meaning):
-            absence(model, row, field.meaning, None if images is None else images.get(row),
-                    pending=None if pending is None else pending[row])
         previous = getattr(model, '_thought_image', None)
         model._thought_image = None if images is None else images.get(row)
         try:

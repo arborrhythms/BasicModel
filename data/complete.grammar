@@ -181,7 +181,6 @@
       <!-- Composition / projection. A pending VP conditions its operand;
            lift composes the sentence at its subject order;
            lower = DET: mint, bind an address, or retain the kind. -->
-      <!-- Retired: <rule clause="S">O1 = change(I1, I2)</rule> -->
       <!-- Mark the operator subtree. Its next completed STM sibling supplies the operand. -->
       <rule head="I1">O1 = pending(I1)</rule>
       <rule>O1 = lift(I1)</rule>
@@ -189,16 +188,11 @@
       <rule>O1 = subtract(I1, I2)</rule>
       <rule>O1 = multiply(I1, I2)</rule>
       <rule>O1 = divide(I1, I2)</rule>
-      <!-- Retired: <rule clause="VP">O1 = verb(I1, I2)</rule> -->
       <rule>O1 = compound(I1, I2)</rule>
-      <!-- Retired: <rule>O1 = modifier(I1, I2)</rule> -->
       <!-- §27.1: <rule reference="I2" head="I2">O1 = lower(I1, I2)</rule> -->
       <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = definite(I1, I2)</rule> -->
       <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = universal(I1, I2)</rule> -->
       <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = some(I1, I2)</rule> -->
-
-      <!-- Preposition (PP): refines the NP or VP via a .where relation. -->
-      <!-- Retired: <rule>O1 = preposition(I1, I2)</rule> -->
 
       <!-- A selected surface attachment preserves its complete right-hand
            meaning while retaining both operands in the numerical carrier.
@@ -235,15 +229,11 @@
       <rule>O1 = not(I1)</rule>
       <rule>O1 = non(I1)</rule>
       <rule>O1 = bind(I1)</rule>
-      <!-- Retired: <rule>O1 = isTrue(I1)</rule> -->
       <rule>O1 = exist(I1)</rule>
       <!-- For a parthood judgment, imagine the entry and read the attended sensory field with conceptualize. -->
-      <!-- Retired: <rule>O1 = isPart(I1, I2)</rule> -->
-      <!-- Retired: <rule family="isPart" permutation="I2,I1">O1 = isWhole(I1, I2)</rule> -->
       <rule predicate="operation:is-a">O1 = is-a(I1, I2)</rule>
       <rule predicate="operation:has-a">O1 = has-a(I1, I2)</rule>
       <rule predicate="operation:define">O1 = define(I1, I2)</rule>
-      <!-- Retired: <rule>O1 = isEqual(I1, I2)</rule> -->
       <rule>O1 = infer(I1, I2)</rule>
       <rule family="infer" permutation="I2,I1">O1 = inferBackward(I1, I2)</rule>
       <rule>O1 = intuit(I1)</rule>
@@ -282,22 +272,17 @@
       <!-- §27.1: <rule>I1, I2 = sum(O1)</rule> -->
       <!-- §27.1: <rule>I1, I2 = product(O1)</rule> -->
 
-      <!-- Retired: <rule>I1, I2 = change(O1)</rule> -->
       <rule>I1 = lift(O1)</rule>
       <rule>I1, I2 = add(O1)</rule>
       <rule>I1, I2 = subtract(O1)</rule>
       <rule>I1, I2 = multiply(O1)</rule>
       <rule>I1, I2 = divide(O1)</rule>
-      <!-- Retired: <rule>I1, I2 = verb(O1)</rule> -->
       <rule>I1, I2 = compound(O1)</rule>
       <rule>I1 = marker(O1)</rule>
-      <!-- Retired: <rule>I1, I2 = modifier(O1)</rule> -->
       <!-- §27.1: <rule>I1, I2 = lower(O1)</rule> -->
       <!-- §27.1: <rule implementation="lower">I1, I2 = definite(O1)</rule> -->
       <!-- §27.1: <rule implementation="lower">I1, I2 = universal(O1)</rule> -->
       <!-- §27.1: <rule implementation="lower">I1, I2 = some(O1)</rule> -->
-
-      <!-- Retired: <rule>I1, I2 = preposition(O1)</rule> -->
 
       <rule>I1, I2 = surface(O1)</rule>
       <rule>I1, I2 = swap(O1, O2)</rule>
@@ -314,7 +299,6 @@
   <Anchors>
     <part>partOf, partof, part-of</part>
     <whole>wholeOf, wholeof, whole-of</whole>
-    <!-- §27.1: <equal>isEqual, is-equal</equal> -->
   </Anchors>
 
 </grammar>

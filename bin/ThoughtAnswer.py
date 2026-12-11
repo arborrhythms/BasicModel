@@ -17,13 +17,9 @@ def bound_view(state, observation, sentence, row, meaning):
     for index in (6, 10, 11):
         language[index] = language[index].clone()
     count = int(meaning.role_mask.sum())
-    from ThoughtReferences import open_slots
     if count not in (1, 3) or not accepted(meaning):
         raise ValueError('the answer reader requires a completed one- or three-role meaning')
     slots = meaning.roles[meaning.role_mask]
-    # Sentence physical order is NP2, NP1, VP for a ternary row.
-    if count == 3:
-        slots = slots[[2,0,1]]
     packed = torch.zeros_like(meaning.roles)
     packed[:count] = slots
     language[6][row,sentence] = slots[-1]

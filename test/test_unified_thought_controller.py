@@ -78,7 +78,10 @@ def test_child_context_can_refine_before_returning_its_causal_result(monkeypatch
     from QueryWork import QueryWorkBudget
     model, registry, memory, part, whole = _catalog_world()
     from test_thought_answer_adapters import _open_goal
-    child = _open_goal(model, registry, part, whole)
+    _open_goal(model, registry, part, whole)
+    from test_item6_2_thinking import contained_pair, pending_part
+    contained_pair(registry, part, whole)
+    child = pending_part(registry, part, whole)
     record = memory.begin_thought_episode(child, work_budget=2, opened_by_chooser=True)
     reference = memory.thought_reference(record)
     memory.finish_thought(child)
@@ -92,7 +95,7 @@ def test_child_context_can_refine_before_returning_its_causal_result(monkeypatch
     def menu(registry, root, active, current, records, descriptions=(), *, stm):
         result = candidates(registry, root, active, current, records, descriptions, stm=stm)
         if root.role_refs == child.role_refs and has_open_slots(current):
-            result = (*result, ThoughtOperationCandidate(registry.operation_spec('isPart'), child, ('argin1',)))
+            result = (*result, ThoughtOperationCandidate(registry.operation_spec('part'), registry.form('part', part, whole), ()))
         return result
     monkeypatch.setattr(ThoughtStream, 'candidates', menu)
     child_choices = []
@@ -106,7 +109,7 @@ def test_child_context_can_refine_before_returning_its_causal_result(monkeypatch
         child_choices.append(evidence)
         if len(child_choices) > 2:
             return None
-        target = "isPart" if len(child_choices) == 1 else "define"
+        target = "part" if len(child_choices) == 1 else "define"
         if len(child_choices) == 1:
             assert not any(action is not None and action.semantic_id == 'define' for action in actions)
         return next(action for action in actions
@@ -122,7 +125,7 @@ def test_child_context_can_refine_before_returning_its_causal_result(monkeypatch
     assert selected.result.value.semantic_id == "define"
     child_ops = [record.operation for record in selected.records
                  if record.level == 1 and record.kind == "thought"]
-    assert child_ops == ["isPart", "define", "conclude"]
+    assert child_ops == ["part", "define", "conclude"]
     returned = next(record for record in selected.records if record.kind == "return")
     conclusion = next(record for record in selected.records
                       if record.level == 0 and record.operation == "conclude")

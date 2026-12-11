@@ -30,7 +30,7 @@ def test_public_evaluate_follows_taxonomy_and_retains_record_provenance():
     cs, (a, b, c), reasoner = _world()
     relation = cs._concept_allocator.parts.add(a[1], b[1], truth_plus=1.)
     cs.add_whole(b[1], c)
-    result = reasoner.evaluate(QuerySpec.from_surface("isPart", a, c))
+    result = reasoner.evaluate(QuerySpec.from_surface("part", a, c))
     assert result["posture"] == TRUE
     assert result["domain"] == "conceptual-taxonomy"
     assert result["support_true"] == 1 and result["support_false"] == 0
@@ -39,7 +39,7 @@ def test_public_evaluate_follows_taxonomy_and_retains_record_provenance():
     assert result["edges_expanded"] == 2
     assert len(cs._ltm_store) == 0
     cs._concept_allocator.parts.remove(a[1], b[1])
-    assert reasoner.evaluate(QuerySpec.from_surface("isPart", a, c))["posture"] == UNKNOWN
+    assert reasoner.evaluate(QuerySpec.from_surface("part", a, c))["posture"] == UNKNOWN
 
 
 def test_whole_interface_reverses_to_the_same_partof_query():
@@ -55,7 +55,7 @@ def test_whole_interface_reverses_to_the_same_partof_query():
 def test_public_queries_reject_an_unsupported_relation_domain():
     _cs, (a, b, _), reasoner = _world()
     with pytest.raises(ValueError, match="domain"):
-        reasoner.evaluate(QuerySpec.from_surface("isPart", a, b, domain="world-facts"))
+        reasoner.evaluate(QuerySpec.from_surface("part", a, b, domain="world-facts"))
 
 
 def test_normal_entry_does_not_verify_generated_vectors_as_taxonomy():
@@ -65,7 +65,7 @@ def test_normal_entry_does_not_verify_generated_vectors_as_taxonomy():
         def propose(self, *args, **kwargs):
             raise AssertionError("unnamed vector candidates cannot prove taxonomy")
     reasoner.model._intervening_generator = BadGenerator()
-    result = reasoner.model.reason_about(QuerySpec.from_surface("isPart", a, b))
+    result = reasoner.model.reason_about(QuerySpec.from_surface("part", a, b))
     # The public typed request runs the registered part relation.
     from Layers import Ops
     registry = reasoner.model.grammatical_thoughts
@@ -76,9 +76,12 @@ def test_normal_entry_does_not_verify_generated_vectors_as_taxonomy():
     edge = cs._ltm_store.parts.find(a[1], b[1])
     assert len(cs._ltm_store) == 0 and cs._ltm_store.parts.contains(edge)
     assert cs._ltm_store.parts.truth_plus[edge] == 1
-    with pytest.raises((ValueError, TypeError), match='reference|concept'):
-        reasoner.model.reason_about(
-            QuerySpec.from_surface("isPart", torch.eye(16)[0], torch.ones(16)))
+    vectors = QuerySpec.from_surface("part", torch.eye(16)[0], torch.ones(16))
+    anonymous = reasoner.model.reason_about(vectors)
+    assert anonymous.result.domain == "conceptual-containment"
+    assert anonymous.support_true == 1
+    assert not anonymous.result.evidence.get("path")
+    assert reasoner.evaluate(vectors)["posture"] == UNKNOWN
 
 
 def test_normal_controller_does_not_certify_a_world_row_as_taxonomy():
@@ -100,10 +103,10 @@ def test_budget_cutoff_and_missing_identity_are_unknown_with_diagnostics():
     cs, (a, b, c), reasoner = _world()
     cs.add_whole(a[1], b)
     cs.add_whole(b[1], c)
-    result = reasoner.evaluate(QuerySpec.from_surface("isPart", a, c), max_steps=1)
+    result = reasoner.evaluate(QuerySpec.from_surface("part", a, c), max_steps=1)
     assert result["posture"] == UNKNOWN
     assert "traversal_limit" in result["incomplete"]
-    result = reasoner.evaluate(QuerySpec.from_surface("isPart", torch.zeros(16), torch.zeros(16)))
+    result = reasoner.evaluate(QuerySpec.from_surface("part", torch.zeros(16), torch.zeros(16)))
     assert result["posture"] == UNKNOWN
     assert "unbound_concept_reference" in result["incomplete"]
 
@@ -112,7 +115,13 @@ def test_budget_cutoff_and_missing_identity_are_unknown_with_diagnostics():
 def test_actual_model_entry_and_checkpoint_keep_taxonomy_identity(tmp_path):
     from test_ltm_consolidation import _make_model
     from test_thought_model_fixture import thought_config
+    import xml.etree.ElementTree as ET
     config = thought_config(tmp_path)
+    # The base consolidation fixture has only order zero. Both native
+    # endpoints here are classes over individuals and need order one.
+    document = ET.parse(config)
+    document.find('architecture/conceptLayers').text = '2'
+    document.write(config)
     source = _make_model(config)
     from test_thought_model_fixture import force_requested_thought
     force_requested_thought(source)
@@ -131,9 +140,10 @@ def test_actual_model_entry_and_checkpoint_keep_taxonomy_identity(tmp_path):
         from test_thought_model_fixture import trusted_premises
         trusted_premises(cs, a, b)
         relation = cs._concept_allocator.parts.add(a[1], b[1], truth_plus=1.)
-        spec = QuerySpec.from_surface("isPart", a, b)
+        spec = QuerySpec.from_surface("part", a, b)
         before = source.reason_about(spec, spaces=[])
-        assert before.posture == TRUE
+        assert before.result.domain == 'conceptual-containment'
+        assert TruthGroundedReasoner(source).evaluate(spec)['posture'] == TRUE
         path = str(tmp_path / "taxonomy.pt")
         source.save_weights(path)
         restored = _make_model(config)
@@ -142,16 +152,16 @@ def test_actual_model_entry_and_checkpoint_keep_taxonomy_identity(tmp_path):
         assert restored.load_weights(path, strict=True, require_match=True)
         assert restored.symbolSpace.ltm_store.parts.contains(relation)
         assert restored.symbolSpace.ltm_store.parts.truth_plus[relation] == 1
-        # Probe the checkpoint's taxonomy independently of its saved conclusion.
-        restored.symbolSpace.ltm_store.reset()
+        # The geometric judgment survives independently of the native proof.
         after = restored.reason_about(spec, spaces=[])
-        assert after.posture == TRUE
+        assert after.support_true == before.support_true
+        assert after.support_false == before.support_false
         path = TruthGroundedReasoner(restored).evaluate(spec)["path"]
         assert path == TruthGroundedReasoner(source).evaluate(spec)["path"]
         assert path[0].owner == ('sym', relation)
-        restored.symbolSpace.ltm_store.reset()
-        restored.symbolSpace.ltm_store.parts.remove(*restored.symbolSpace.ltm_store.parts.refs[relation].tolist())
-        assert restored.reason_about(spec, spaces=[]).posture == UNKNOWN
+        restored.symbolSpace.ltm_store.parts.remove(a[1], b[1])
+        assert TruthGroundedReasoner(restored).evaluate(spec)['posture'] == UNKNOWN
+        assert restored.reason_about(spec, spaces=[]).support_true == before.support_true
     finally:
         source.End()
         if restored is not None:
