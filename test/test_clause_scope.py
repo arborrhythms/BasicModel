@@ -134,3 +134,41 @@ def test_three_root_allowance_reads_the_middle_predicate_not_nested_relations():
     assert policy.slots(state, torch.tensor([3, 3])).tolist() == [3, 1]
     assert policy.slots(state, torch.tensor([1, 1])).tolist() == [3, 3]
     assert policy.slots(state, torch.tensor([2, 2])).tolist() == [1, 1]
+
+
+def test_the_close_leaves_the_closed_idea_as_it_found_it():
+    """The close stamps nothing (Alec, 2026-12-11): the kept node holds the
+    clause's point wire for wire, its time and place bands included, though
+    the store, the clock and the top chunk each hold another time."""
+    from Models import BasicModel
+    from BasicPercepts import WHERE_WIRES
+    from Memory import STMChunks as chunks
+    from chunk_fixtures import from_stack
+    from SentenceStrata import SentenceStrata
+    from clock_fixtures import install
+    from Meaning import ConceptualMeaning
+    from ClauseRow import Clause
+    width = WHERE_WIRES + 8
+    store = Ideas(width, capacity=16, relation_capacity=64, percept_width=width,
+                  address_domain='stm-v1', working=True)
+    assert store.when_start is not None
+    buffer = torch.randn(1, 4, width)
+    stm = from_stack(buffer, torch.ones(1, dtype=torch.long), torch.zeros(1, 4, dtype=torch.long),
+                     torch.zeros(1, 4, dtype=torch.long), torch.full((1, 4), -1, dtype=torch.long), torch.ones(1, 4))
+    lang = [torch.zeros(1)] * 19
+    lang[6], lang[10] = torch.zeros(1, 1, width), torch.zeros(1, 1, 3 * width)
+    lang[11], lang[17] = torch.ones(1, 1, dtype=torch.long), torch.zeros(1, 4, 2, dtype=torch.long)
+    point = torch.rand(width)
+    clause = Clause(ConceptualMeaning(torch.eye(width)[:3], torch.ones(3, dtype=torch.bool)), point=point.clone(),
+                    where=torch.rand(WHERE_WIRES), when=torch.rand(4))
+    owner = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store),
+        conceptualSpace=SimpleNamespace(stm=SimpleNamespace(strata=SentenceStrata(1, 4, 4, width))))
+    install(owner, tick=5)
+    owner._sentence_ticks[0] = 5
+    row = store.append_idea(torch.rand(width), trust=1.)
+    for address in (store.occurrence_of(row), -1):
+        state = BasicModel._clause_end_state(owner, (stm, tuple(lang), ()), 0, (clause,), (address,), ({},))
+        torch.testing.assert_close(state[0][0][0, 0], point, rtol=0, atol=0)
+    assert store.location(store.occurrence_of(row)) == row
+    torch.testing.assert_close(state[0][0][0, 0], point, rtol=0, atol=0)
+    torch.testing.assert_close(state[1][10][0, 0, :width], point, rtol=0, atol=0)

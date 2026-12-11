@@ -80,6 +80,7 @@ After this change the loop calls `look` with the full request, 1 on both lanes o
 - [State attention](2026-12-10-open-state-attention.md) already requires that a request of 1 on both lanes of every concept gives `[1, 1]` on every row (its decision 4). The ordinary path under the full request must therefore give what the open branch gives now.
 - `open_request` asks `[1, 0]` today. That is correct only because the branch ignores it. Under the filter it would close every against lane, so it becomes `[1, 1]`.
 - The open look still takes no round and consults no network: its request is fixed, so `look`'s network is not run for it.
+- **Measured, 2026-12-11 (Claude): the ordinary path under the full request does not give what the open branch gives.** Over 377 open looks of `test_loop_of_looks.py` and `test_item17_looks.py`, `Salience.salience` under 1 on both lanes of every concept gave an occurrence activity and a `.state` that each differ from the open branch's by as much as 1: the open look has no field and no map to carry the request down by. Step 2 therefore needs the carry-down to give every occurrence its own activity and `[1, 1]` where there is no map, before the branch can go. Not built.
 
 ### Proprioception
 

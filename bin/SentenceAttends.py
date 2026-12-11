@@ -2123,6 +2123,14 @@ class Attends:
                 delimiter_context=inputs.delimiter_context,
                 separate=chooser.separate_chooser,
             )
+        if not torch.compiler.is_compiling():
+            # Proprioception's record of the last round, as this round finds
+            # it. Nothing reads it yet (Attention specification, step 3).
+            from Proprioception import last_round
+            self.proprioception = last_round(
+                rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
+                motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
+                else torch.ones_like(words_left))
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, tree_key, left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,

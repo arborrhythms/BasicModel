@@ -1067,4 +1067,7 @@ def test_no_grad_fallback_retains_eager_stm_depth_semantics(
     stm = chunked.conceptualSpace.stm
     assert stm.state[9].ge(0).sum(-1).le(1).all()
     assert stm.state[10].gt(0).any()
-    assert stm._buffer.any()
+    # The close writes nothing over the idea it keeps: no wire of the kept
+    # node holds what the tree did not hold before the close.
+    before = closing[1][-1][0]
+    assert not bool((stm._buffer.ne(0).any(1) & ~before.ne(0).any(1)).any())

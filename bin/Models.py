@@ -22037,27 +22037,27 @@ class BasicModel(BaseModel):
             # A relation has role vectors rather than an idea point. Its
             # current head is the newest stack chunk; recall uses the stored
             # chain's head under the same rule.
+            # The closed idea is kept as it stands: its time and place are
+            # those muxed into it from its percepts, and nothing is written
+            # over its wires here (Alec, 2026-12-11).
             if clause is not None and clause.point is not None:
                 point[b] = clause.point.detach()
             elif top >= 0:
                 point[b] = values[0][b,top].detach()
             elif field is not None:
                 point[b] = field[-1].detach()
+            elif isinstance(location,int):
+                point[b] = store.slots[location].detach().to(point)
             if location is not None:
                 occurrence = store.occurrence_of(location)
                 references[b,0] = references.new_tensor((chunks.RELATION if isinstance(location,tuple)
                     else chunks.OCCURRENCE, occurrence[-1]))
-                stamps[b] = store.entry_time(location).to(stamps)
-                if isinstance(location,int):
-                    point[b] = store.slots[location].detach().to(point)
-            elif clause.when is not None:
+            # The node's own time column keeps what it held: the clause's,
+            # else the top chunk's.
+            if clause is not None and clause.when is not None:
                 stamps[b] = clause.when.to(stamps)
-            else:
-                stamps[b] = self.when_encoding.encode(self._sentence_ticks[int(sid)]).to(stamps)
-            if store is not None and store.when_start is not None:
-                point[b,store.when_start:store.when_start+4] = stamps[b]
-                if top >= 0 and store.when_start >= WHERE_WIRES:
-                    point[b,store.when_start-WHERE_WIRES:store.when_start] = values[chunks.WHERE][b,top]
+            elif top >= 0:
+                stamps[b] = values[chunks.WHEN][b,top]
             gate = torch.arange(len(clauses),device=point.device) == b
             values = chunks.keep_close(values,gate,refs=references,value=point,when=stamps)
             if location is None:

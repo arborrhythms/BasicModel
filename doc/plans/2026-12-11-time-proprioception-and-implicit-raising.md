@@ -50,12 +50,13 @@ The `.when` of a row is four wires of the row's own vector. The duplication is t
 | The kind of a relation | `Relations.infer_relation_kind` | "May not actually be necessary" | Removed; nothing called it |
 | Recall by a time address | `Memory.recall_intension(..., when=...)` | Match a temporal cue through the whole intension | Migrate the explicit time-band scoring |
 | Temporal context for expectation and Attention | `RowTime.compared`, `how_far_back` and their callers | Read the present from proprioception and use the whole intension | Migrate concept readers |
-| The stamp of the thought state | `Models._clause_end_state` | "The `.when` inside the concept should be sufficient" | To build |
+| The stamp of the thought state | `Models._clause_end_state` | "The `.when` inside the concept should be sufficient" | Built: the close writes no time or place over the idea it keeps |
 | Telling two witnesses apart | `PartClosing._distinct_member` | Goes with the explicit raising ([Raising](#raising-is-implicit)) | To build |
 
 To build:
 
-- **`_clause_end_state` stamps nothing.** Today it picks a time (the row's stamp, else the clause's `.when`, else the sentence's tick), writes it into the last four wires of the closed idea, and writes the `.where` of the top chunk before them. Both writes go. The idea is kept as it stands.
+- **`_clause_end_state` stamps nothing** (built). It used to pick a time (the row's stamp, else the clause's `.when`, else the sentence's tick), write it into the last four wires of the closed idea, and write the `.where` of the top chunk before them. Both writes are gone, and the kept idea is the clause's point and not the stored row. The node's own time column in STM keeps the clause's `.when`.
+- **A root often holds no time of its own** (measured over 109 closes of the loop, MTM and forgetting tests: 65 roots with an empty time band, which the stamp had been filling). The words of those fixtures carry no `symbol_when`. Where a percept is given a time it reaches the root through the head at each compose (`Language`, the `percept_band`). The stored row still gets the store's stamp until step 3.
 - **The store stamps nothing.** Remove the write-time overwrite from idea writes. A delayed write preserves the composed intension.
 - **Trace composition.** Follow a clause built from percepts observed at different times. Compare the whole root before and after close and storage.
 - **Audit `ClauseRow.situation`.** It tests a row for time. Migrate any classification that depends on inspecting the temporal wires of a composed idea.
@@ -202,7 +203,7 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 ## Acceptance checks
 
 1. Delaying an idea write leaves the stored intension identical to the intension supplied at the write.
-2. `_clause_end_state` leaves the closed idea's wires as it found them.
+2. `_clause_end_state` leaves the closed idea's wires as it found them (built: `test_clause_scope.py::test_the_close_leaves_the_closed_idea_as_it_found_it`).
 3. Compose a clause from percepts created at different times and delay its write. Verify creation sets each percept’s time, then exercise Attention, expectation and recall with concept time-band access disabled. They consume the composed intension without requiring a scalar age.
 4. The proprioception range is in `WhereRegistry`, shares no place with another range, and a basic concept can hold an entry on its rows.
 5. A candidate's output is among its layer's outputs, and a loss on the layer above moves its weights with `layer.candidates` absent.

@@ -88,6 +88,9 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
         # The history keeps each round's own columns; what a choice derives
         # from them (a rule's kind and its place in its kind) is not kept.
         for name, value in saved.choice(t).items():
+            if name == 'failed':        # the loop's own mark, not the chooser's
+                assert not bool(value.any())
+                continue
             torch.testing.assert_close(value, expected[name])
     # A loss on round zero reaches the chooser after the terminal round.
     from Models import _carries_with_grad
@@ -379,3 +382,39 @@ def test_stm_reports_each_fields_original_concept_seats():
     for expected, actual in zip(fields, report[1:], strict=True):
         torch.testing.assert_close(actual['field'].concept_ids, expected.concept_ids)
         torch.testing.assert_close(actual['field'].evidence, expected.evidence)
+
+
+def test_proprioception_reads_the_last_round_from_the_loops_own_history():
+    """The record of the last round: the row of the operator that was drawn
+    is lit and no other operator's; a choice that could not run lights the
+    did-not-run row beside it; the loop's rows match their sources; before
+    the first round no operator's row is lit; reading twice gives the same."""
+    from Attention import ComposeRounds
+    from Language import OperationSelectionLayer
+    from Proprioception import last_round, rows, width
+    chooser = OperationSelectionLayer(d_model=4, fragments=(('nounFragment', 'noun'),))
+    keys = torch.randn(2, chooser.d_model)
+    rounds = ComposeRounds.empty(keys, 2, 3)
+    place = rows(3)
+    state = dict(words_left=torch.tensor([True, False]), unit_pending=torch.tensor([False, True]),
+                 motor_room=torch.tensor([True, True]))
+    first = last_round(rounds, **state)
+    assert first.shape == (2, width(3)) and not first.requires_grad
+    assert not bool(first[:, place['operators']].any()) and not bool(first[:, place['did_not_run']].any())
+    for name, value in state.items():
+        assert first[:, place[name]].bool().tolist() == value.tolist()
+    # Row zero takes the fragment (operator 2); row one takes done (1).
+    replay = torch.tensor([2, 1])
+    after, choice, *_ = rounds.choose(chooser, keys, torch.tensor([True, True]), replay_action=replay)
+    second = last_round(after, **state)
+    assert torch.equal(second, last_round(after, **state))
+    assert second[:, place['operators']].tolist() == [[0., 0., 1.], [0., 1., 0.]]
+    assert second[:, place['did_not_run']].tolist() == choice['failed'].float().tolist()
+    # Under learned legality a look with no word left cannot run: its own
+    # row is lit, and the did-not-run row beside it.
+    failing, choice, *_ = rounds.choose(chooser, keys, torch.tensor([False, True]), learned_legality=True,
+                                        replay_action=torch.tensor([0, 0]))
+    assert choice['failed'].tolist() == [True, False]
+    third = last_round(failing, **state)
+    assert third[:, place['operators']].tolist() == [[1., 0., 0.], [1., 0., 0.]]
+    assert third[:, place['did_not_run']].tolist() == [1., 0.]

@@ -56,6 +56,8 @@ class RoundHistory(NamedTuple):
     fragment: torch.Tensor
     rule: torch.Tensor
     push: torch.Tensor
+    # Whether the round's choice could not run (learned legality).
+    failed: torch.Tensor
 
     @classmethod
     def empty(cls, keys, budget, operators):
@@ -64,7 +66,7 @@ class RoundHistory(NamedTuple):
                    keys.new_zeros(rows), keys.new_zeros(rows),
                    keys.new_zeros((*rows, operators)), keys.new_zeros((*rows, operators)),
                    keys.new_full(rows, -1, dtype=torch.long), keys.new_full(rows, -1, dtype=torch.long),
-                   keys.new_zeros(rows, dtype=torch.bool))
+                   keys.new_zeros(rows, dtype=torch.bool), keys.new_zeros(rows, dtype=torch.bool))
 
     def record(self, turn, choice):
         index = turn.reshape(1)
