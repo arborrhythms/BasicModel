@@ -970,8 +970,17 @@ class SparsePi4(SparsePiLDU):
             self._sync_buckets()
         return len(drop)
 
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        if self._sidecar_owned:
+            self.save_candidate_rows(destination, prefix, keep_vars)
+        else:
+            super()._save_to_state_dict(destination, prefix, keep_vars)
+
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if self._sidecar_owned:
+            self.load_candidate_rows(state_dict, prefix)
+            return
         state_dict = self._ensure_candidate_state_dict(state_dict, prefix)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
@@ -1047,7 +1056,13 @@ class SparsePi4(SparsePiLDU):
         return (sources, targets, lower.repeat_interleave(2), upper.repeat_interleave(2),
                 diagonal.repeat_interleave(2))
 
-    def forward(self, memberships: torch.Tensor, inputs, rows) -> torch.Tensor:
+    def forward(self, memberships, inputs, rows, *, include_candidates=False):
+        sparse = self._sparse_forward(memberships, inputs, rows)
+        if include_candidates and self.n_candidates:
+            return torch.cat((sparse, self.candidate_rows(memberships, inputs)))
+        return sparse
+
+    def _sparse_forward(self, memberships: torch.Tensor, inputs, rows) -> torch.Tensor:
         """Forward product over ``memberships`` using bucketed slot capacity when compiling."""
         compiling = torch.compiler.is_compiling()
         if not compiling:
@@ -1206,6 +1221,15 @@ class SparseSigma4(SelectedSigma):
         self._svd_compact = None
         if int(n_candidates) > 0:
             self.enable_candidates(int(n_candidates), device=self.value.device, dtype=self.value.dtype)
+
+    def forward(self, values, inputs, rows, *, include_candidates=False,
+                candidate_inputs=None, **options):
+        sparse = super().forward(values, inputs, rows, **options)
+        if not include_candidates or not self.n_candidates:
+            return sparse
+        source, columns = (values, inputs) if candidate_inputs is None else candidate_inputs
+        dense = self.candidate_rows(source, columns)
+        return torch.cat((sparse, dense))
 
     @torch.no_grad()
     def demote_rows(self, rows=None, *, min_abs_weight: float = 1e-3) -> int:

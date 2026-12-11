@@ -2777,88 +2777,6 @@ class BaseModel(Mereology, nn.Module):
                 candidates.append(layer)
         return tuple(candidates)
 
-    def _register_layer_candidate_loss(self, registry, cognitive_state):
-        """Drive layer-resident candidate pools directly in the differentiable graph."""
-        if (
-            not getattr(self, 'training', False)
-            or not torch.is_grad_enabled()
-            or registry is None
-            or cognitive_state is None
-        ):
-            return
-        owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
-        if owner is None:
-            return
-        store = getattr(owner, 'concept_parts_layer', None)
-        if store is None:
-            alloc = getattr(owner, '_concept_allocator', None)
-            if alloc is not None and callable(getattr(alloc, 'layer', None)):
-                store = alloc.layer(0)
-        sym_pos = cognitive_state.symbols[..., 0].detach()
-        sym_neg = cognitive_state.symbols[..., 1].detach()
-        B, V = sym_pos.shape
-        x_pair = None
-        terms = []
-
-        def _match_width(mat, target_w):
-            cur_w = mat.shape[-1]
-            if cur_w == target_w:
-                return mat
-            if cur_w > target_w:
-                return mat[:, :target_w]
-            return F.pad(mat, (0, target_w - cur_w))
-
-        tbl = None if store is None else getattr(store, 'symbol_table', None)
-        sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
-        if (
-            sym_pi is not None
-            and getattr(sym_pi, 'n_candidates', 0) > 0
-            and getattr(sym_pi, 'candidate_weight', None) is not None
-        ):
-            out = sym_pi.forward_candidates(_match_width(sym_pos, int(sym_pi.nInput)), competitive=True)
-            if out.numel():
-                terms.append(F.relu(1.0 - out).mean())
-            l1 = sym_pi.candidate_l1_penalty()
-            if l1 is not None:
-                terms.append(0.1 * l1.to(sym_pos.dtype))
-
-        for sigma in (() if store is None else getattr(store, 'orders', ())):
-            if getattr(sigma, 'n_candidates', 0) <= 0 or getattr(sigma, 'candidate_weight', None) is None:
-                continue
-            if x_pair is None:
-                x_pair = torch.cat((sym_pos, sym_neg, sym_pos.new_ones(B, 1)), dim=-1)
-            x_in = _match_width(x_pair, int(sigma.nInput))
-            out = sigma.forward_candidates(x_in, competitive=True)
-            if out.numel():
-                terms.append(F.relu(1.0 - out).mean())
-            l1 = sigma.candidate_l1_penalty()
-            if l1 is not None:
-                terms.append(0.1 * l1.to(sym_pos.dtype))
-
-        for extra_layer in (
-            getattr(getattr(owner, 'basic_percepts', None), 'pi', None),
-            getattr(owner, 'order_zero', None),
-        ):
-            if extra_layer is not None and getattr(extra_layer, 'n_candidates', 0) > 0:
-                l1 = extra_layer.candidate_l1_penalty()
-                if l1 is not None:
-                    terms.append(0.1 * l1.to(sym_pos.dtype))
-
-        if not terms:
-            return
-        total = terms[0]
-        for term in terms[1:]:
-            total = total + term
-        registry.add(
-            'layer.candidates',
-            total,
-            weight=1e-3,
-            space='ConceptSpace',
-            category='reconstruction',
-            objective='reconstruction',
-        )
-
-    @torch.no_grad()
     def _promote_layer_candidates(self, *, optimizer=None):
         """Promote concentrated layer-resident candidates into sparse entries between sentences."""
         owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
@@ -3114,10 +3032,10 @@ class BaseModel(Mereology, nn.Module):
         _owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
         if _owner is not None:
             for _cand_layer in self._active_candidate_layers(_owner):
-                _cw = getattr(_cand_layer, 'candidate_weight', None)
-                if _cw is not None and _cw.requires_grad and _cw.data_ptr() not in seen:
-                    seen.add(_cw.data_ptr())
-                    params.append(_cw)
+                for parameter in (_cand_layer.candidate_weight, _cand_layer.candidate_gain):
+                    if parameter.requires_grad and parameter.data_ptr() not in seen:
+                        seen.add(parameter.data_ptr())
+                        params.append(parameter)
         # Include answer modules already built or restored before this
         # optimizer is created. Later lazy modules still join in runBatch;
         # its identity check keeps the queued parameters from joining twice.
@@ -23648,8 +23566,6 @@ class BasicModel(BaseModel):
                     from ObjectiveOwnership import registry_costs
                     if self.basic_full_l1:
                         self._first_pi_l1(close_errors)
-                    self._register_layer_candidate_loss(
-                        close_errors, self.conceptualSpace.stm.model_state.cognitive_state)
                     self._transition_loss(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs

@@ -15614,6 +15614,10 @@ class ConceptualSpace(Space):
         """
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
+        if sigma.n_candidates:
+            candidates = sigma.candidate_rows(lanes, inputs)
+            feedback = sigma.candidate_feedback(candidates, inputs)
+            lanes = lanes * (1 + feedback.tanh())
         return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, presence=True)
 
     def add_concept_feature(self, row, tower, feature, *, negated=False):
@@ -16884,6 +16888,17 @@ class ConceptualSpace(Space):
 
             delayed = _get_delayed() if (has_delayed and has_delayed_cols) else previous
             values_sub = store.column_lanes_at(cols, field, addresses, delayed)
+            # Dense rows see every seated concept, even when no sparse row
+            # has yet acquired its delayed column. Keep their rows transient.
+            pi = store.symbol_table.pi
+            if pi.n_candidates:
+                ids = torch.arange(store.nOutput, device=field.device)
+                concepts = store._gather_field_rows(field, addresses, ids, store.nOutput)
+                symbols = pi.candidate_rows(concepts, ids)
+                columns = store.column_lanes(concepts, _get_delayed())
+                present = columns[:store._room] + pi.candidate_feedback(symbols, ids)
+                candidate_values = torch.cat((present, columns[store._room:]))
+                candidate_ids = torch.arange(store.nInput, device=field.device)
             obs_cache = {}
 
             def _obs_for(sigma_layer):
@@ -16900,7 +16915,11 @@ class ConceptualSpace(Space):
             # Each seat is of one order, read through that order's Sigma.
             total = field.new_zeros(width, *field.shape[1:])
             for sigma, local in per_order:
-                total = total + sigma(values_sub, cols, local, stream_rows=True, paired=True,
+                values = values_sub
+                if pi.n_candidates and sigma.n_candidates:
+                    dense = sigma.candidate_rows(candidate_values, candidate_ids)
+                    values = values * (1 + sigma.candidate_feedback(dense, cols).tanh())
+                total = total + sigma(values, cols, local, stream_rows=True, paired=True,
                                       observer_values=_obs_for(sigma))
             return total
         if addresses.ndim == 2:

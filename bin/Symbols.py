@@ -231,13 +231,19 @@ class SymbolTable:
         weights = pi.w(occupied_only=True).detach().tolist() if pi.nnz else []
         lanes = pi.lane_sources[:pi.nnz].tolist()
         coverage = []
+        pending = []
         for entry, (symbol, member) in enumerate(pi._entry_pairs):
-            if symbol != member:
+            if not self.is_made(symbol) or self.brought[member] < 0 and symbol != member:
+                pending.append((symbol, member, weights[entry], tuple(lanes[entry])))
+            elif symbol != member:
                 record = (symbol, self.brought[member], weights[entry])
                 if lanes[entry] != [0, 1]:
                     record += (tuple(lanes[entry]),)
                 coverage.append(record)
-        return dict(version=2, coverage=coverage)
+        state = dict(version=2, coverage=coverage)
+        if pending:
+            state['pending_entries'] = pending
+        return state
 
     def restore(self, state, rows):
         """The table again from ``rows`` (``{row: concept}``, the store's;
@@ -248,6 +254,9 @@ class SymbolTable:
         self.clear()
         for row, concept in sorted(rows.items()):
             self.principal(row, concept)
+        for symbol, member, weight, lanes in state.get('pending_entries', ()):
+            entry = self.pi.add(symbol, member, weight)
+            self.pi.lane_sources[entry] = self.pi.lane_sources.new_tensor(lanes)
         for record in state.get('coverage', ()):
             symbol, concept, weight = record[:3]
             self.admit(symbol, concept, weight, lanes=record[3] if len(record) == 4 else (0, 1))

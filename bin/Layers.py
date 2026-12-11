@@ -946,6 +946,9 @@ class Layer(nn.Module):
             dtype = torch.float32
         w = torch.randn(k, int(self.nInput), device=device, dtype=dtype) * self._candidate_init_scale()
         self.candidate_weight = nn.Parameter(w)
+        # Start a new readout at zero so existing sparse graphs retain
+        # their response until the upper loss trains the new connections.
+        self.candidate_gain = nn.Parameter(w.new_zeros(k))
         self.register_buffer(
             "_candidate_activity",
             torch.zeros(k, device=w.device, dtype=w.dtype),
@@ -968,6 +971,27 @@ class Layer(nn.Module):
                 self._candidate_activity.mul_(0.875).add_(0.125 * act.to(self._candidate_activity))
         return out
 
+    def candidate_rows(self, values, inputs):
+        """Dense rows over a selected [input, ...] field, without padding it.
+
+        Input addresses include the delayed block on a recurrent Sigma.
+        Negative addresses are empty seats. Each lane is independent.
+        """
+        ids = torch.as_tensor(inputs, device=values.device, dtype=torch.long)
+        valid = (ids >= 0) & (ids < self.nInput)
+        weights = self.candidate_weight.index_select(1, ids.clamp(0, self.nInput - 1))
+        weights = weights.to(values) * valid.to(values)
+        return F.linear(values.movedim(0, -1), weights).movedim(-1, 0)
+
+    def candidate_feedback(self, candidates, inputs):
+        """Project temporary rows back through their own receptive fields."""
+        ids = torch.as_tensor(inputs, device=candidates.device, dtype=torch.long)
+        valid = (ids >= 0) & (ids < self.nInput)
+        weights = self.candidate_weight.index_select(1, ids.clamp(0, self.nInput - 1))
+        weights = weights.to(candidates) * valid.to(candidates)
+        readout = candidates.movedim(0, -1) * self.candidate_gain.to(candidates)
+        return F.linear(readout, weights.T).movedim(-1, 0)
+
     def candidate_l1_penalty(self):
         """Mean L1 magnitude of live candidate rows inside this layer, or ``None``."""
         if not getattr(self, "n_candidates", 0) or getattr(self, "candidate_weight", None) is None:
@@ -986,6 +1010,11 @@ class Layer(nn.Module):
         fresh = torch.randn(int(self.nInput), device=w.device, dtype=w.dtype) * self._candidate_init_scale()
         w.copy_(fresh)
         self._candidate_activity[slot] = 0.0
+        self.candidate_gain[slot] = 0.
+        if optimizer is not None:
+            for value in optimizer.state.get(self.candidate_gain, {}).values():
+                if torch.is_tensor(value) and value.shape == self.candidate_gain.shape:
+                    value[slot].zero_()
         if optimizer is not None and self.candidate_weight in optimizer.state:
             st = optimizer.state[self.candidate_weight]
             for buf_key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq", "momentum_buffer"):
@@ -1048,7 +1077,27 @@ class Layer(nn.Module):
                 self._reset_candidate_slot(s, optimizer=optimizer)
         return promoted
 
+    def save_candidate_rows(self, destination, prefix, keep_vars):
+        if self.n_candidates:
+            for name in ('candidate_weight', 'candidate_gain'):
+                parameter = getattr(self, name)
+                destination[prefix + name] = parameter if keep_vars else parameter.detach()
+
+    @torch.no_grad()
+    def load_candidate_rows(self, state_dict, prefix):
+        if self.n_candidates:
+            for name in ('candidate_weight', 'candidate_gain'):
+                if prefix + name in state_dict:
+                    parameter = getattr(self, name)
+                    saved = state_dict[prefix + name]
+                    if parameter.shape != saved.shape:
+                        raise ValueError('candidate checkpoint width mismatch')
+                    parameter.copy_(saved)
+
     def _ensure_candidate_state_dict(self, state_dict, prefix: str):
+        if self.n_candidates and prefix + "candidate_gain" not in state_dict:
+            state_dict = dict(state_dict)
+            state_dict[prefix + "candidate_gain"] = torch.zeros_like(self.candidate_gain)
         if (
             getattr(self, "n_candidates", 0)
             and getattr(self, "candidate_weight", None) is not None
@@ -10358,6 +10407,7 @@ class ConceptStore(Layer):
                 entry['four_routes'] = sigma.four_routes.detach().cpu().clone()
             if getattr(sigma, 'n_candidates', 0) > 0 and getattr(sigma, 'candidate_weight', None) is not None:
                 entry['candidate_weight'] = sigma.candidate_weight.detach().cpu().clone()
+                entry['candidate_gain'] = sigma.candidate_gain.detach().cpu().clone()
             orders[int(order)] = entry
         return dict(orders=orders, store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT})
 
@@ -10385,7 +10435,7 @@ class ConceptStore(Layer):
             if held is None:
                 sigma.clear()
                 continue
-            if set(held) - {'contrary', 'common', 'candidate_weight', 'four_routes'} != {'table', 'value', 'held'}:
+            if set(held) - {'contrary', 'common', 'candidate_weight', 'candidate_gain', 'four_routes'} != {'table', 'value', 'held'}:
                 raise ValueError(self.REFUSED)
             if 'four_routes' in held and (held['four_routes'] < 0).any():
                 raise ValueError(self.REFUSED)
@@ -10396,7 +10446,10 @@ class ConceptStore(Layer):
             if 'candidate_weight' in held and getattr(sigma, 'candidate_weight', None) is not None:
                 if held['candidate_weight'].shape != sigma.candidate_weight.shape:
                     raise ValueError('the concept store was saved at another construction')
-                cand_updates.append((sigma.candidate_weight, held['candidate_weight']))
+                gain = held.get('candidate_gain', torch.zeros_like(sigma.candidate_gain))
+                if gain.shape != sigma.candidate_gain.shape:
+                    raise ValueError(self.REFUSED)
+                cand_updates.extend(((sigma.candidate_weight, held['candidate_weight']), (sigma.candidate_gain, gain)))
             targets += [(sigma.table, held['table']), (sigma.value, held['value']), (sigma.held, held['held'])]
             lists.append((sigma, held))
         for target, value in targets:

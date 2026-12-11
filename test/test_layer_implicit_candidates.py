@@ -119,8 +119,13 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
             return orig_step(*args, **kwargs)
 
         monkeypatch.setattr(opt, "step", capture_step)
-        source = model.inputSpace.prepInput(["alpha beta"])
-        model.runBatch(train=True, optimizer=opt, batchSize=1, batch_override=(source, torch.empty(1, 0)))
+        # A first reading of unseen words has no percept rows yet. Give
+        # the model enough observations to mint them before checking credit.
+        for _ in range(owner.concept_mint_count + 3):
+            source = model.inputSpace.prepInput(["alpha beta"])
+            model.runBatch(train=True, optimizer=opt, batchSize=1,
+                           batch_override=(source, torch.empty(1, 0)))
+            model.End()
         assert any(g > 0.0 for g in before_grads)
         assert owner.mtm.__dict__.get("_candidate_pairs") is None
         assert owner.mtm.__dict__.get("_candidate_relations") is None
@@ -137,3 +142,58 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
         assert sym_pi.nnz > before_nnz
     finally:
         model.End()
+
+
+def test_delayed_candidate_learns_predecessor_and_survives_promotion(tmp_path):
+    def learn(first, second):
+        pi = SparsePi4(2, 2, 8, n_candidates=1)
+        sigma = SparseSigma4(4, 2, 3, n_candidates=1)
+        pi.add(0, 0, 1.)
+        pi.add(1, 1, 1.)
+        with torch.no_grad():
+            sigma.candidate_weight.zero_()
+            pi.candidate_weight.fill_(.25)
+        optimizer = torch.optim.SGD([sigma.candidate_weight, pi.candidate_weight], lr=.1)
+        # Columns 0 and 1 are the present symbol and bias, 2 and 3
+        # are the delayed A and B lanes. Learn the B response.
+        observations = torch.eye(2)
+        for _ in range(6):
+            optimizer.zero_grad()
+            symbol = pi(torch.stack((observations[second], torch.zeros(2)), -1), [0, 1], [1], include_candidates=True)
+            inputs = torch.cat((symbol[-1:, 0], torch.ones(1), observations[first]))
+            activation = sigma(inputs[:, None], torch.arange(4), torch.tensor([1]), include_candidates=True)
+            loss = (activation[-1, 0] - observations[second, 1]).square()
+            loss.backward()
+            optimizer.step()
+        return pi, sigma
+
+    pi, sigma = learn(0, 1)
+    assert pi.candidate_weight.grad.abs().sum() > 0
+    assert sigma.candidate_weight.grad[0, 2].abs() > 0
+    assert sigma.promote_candidates([1])
+    assert 2 in sigma.reads(1)
+    _, reverse = learn(1, 0)
+    reverse.promote_candidates([1])
+    assert 2 not in reverse.reads(1)
+    checkpoint = tmp_path / 'sigma.pt'
+    torch.save(sigma.state_dict(), checkpoint)
+    loaded = SparseSigma4(4, 2, 3, n_candidates=1)
+    loaded.load_state_dict(torch.load(checkpoint, weights_only=True))
+    assert loaded.reads(1) == sigma.reads(1)
+    torch.testing.assert_close(loaded.weights(), sigma.weights())
+    torch.testing.assert_close(loaded.candidate_weight, sigma.candidate_weight)
+
+
+def test_symbol_candidate_checkpoint_before_principal_is_seated():
+    from Symbols import SymbolTable
+    table = SymbolTable(8)
+    table.principal(0, 11)
+    with torch.no_grad():
+        table.pi.candidate_weight.zero_()
+        table.pi.candidate_weight[0, 0] = 1.
+    assert table.pi.promote_candidates([2])
+    restored = SymbolTable(8)
+    restored.pi.load_state_dict(table.pi.state_dict())
+    restored.restore(table.state(), {0: 11})
+    assert restored.pi.find(2, 0) is not None
+    torch.testing.assert_close(restored.pi.candidate_weight, table.pi.candidate_weight)
