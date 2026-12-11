@@ -863,7 +863,10 @@ def define_pending(owner, left, right, *, word=None, other_word=None, null_refer
     member_order = owner._concept_source_order(entry.occurrences[0]) + 1
     shared_order = owner._concept_source_order(right)
     existing_class = right[0] == SYMBOL and ('part-base', right[1]) in alloc.relate_idx
-    if not (unbound_label(owner, right) or member_order == shared_order
+    # A label keeps its lexical order after two witnesses raise its class.
+    # A later member still addresses the original shared side of that class.
+    named_class = ('part-kind', right, member_order + 1) in alloc.relate_idx
+    if not (named_class or unbound_label(owner, right) or member_order == shared_order
             or existing_class and member_order == shared_order-1):
         return False
     cid = promote_identity(owner, key, word=word)

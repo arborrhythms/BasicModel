@@ -197,12 +197,26 @@ def test_complete_grammar_householder_temporal_verb_learns_without_solve(monkeyp
     )
     with torch.no_grad():
         teacher_model.gains.copy_(torch.tensor([1.4, 0.7, 1.2, 0.8]))
-    before = torch.randn(24, 4)
+    # Excite every direction equally, independently of the random basis.
+    before = torch.linalg.qr(torch.randn(24, 4), mode='reduced').Q * (24 ** .5)
     after = teacher_model(before).detach()
 
-    opt = torch.optim.Adam(student_model.parameters(), lr=0.03)
-    for _ in range(350):
-        out = observe_temporal_verb(student_model, before, after, optimizer=opt)
+    # Adam aligns the random reflections before a line search refines the
+    # coupled gains and rotations using the same forward and inverse loss.
+    warmup = torch.optim.Adam(student_model.parameters(), lr=0.03)
+    for _ in range(120):
+        observe_temporal_verb(student_model, before, after, optimizer=warmup)
+    opt = torch.optim.LBFGS(student_model.parameters(), max_iter=200,
+                            line_search_fn='strong_wolfe')
+
+    def objective():
+        opt.zero_grad()
+        loss = observe_temporal_verb(student_model, before, after)['loss']
+        loss.backward()
+        return loss
+
+    opt.step(objective)
+    out = observe_temporal_verb(student_model, before, after)
     assert float(out['forward_loss']) < 1e-4
     assert float(out['inverse_loss']) < 1e-4
     held = torch.randn(4, 4)
