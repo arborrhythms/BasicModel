@@ -137,6 +137,30 @@ def evaluate(language, tree, *, leaves=None):
     return out, computed
 
 
+def swapped_root_value(language, tree, root):
+    """Evaluate a transposed root using its own operator and both child values."""
+    slots = root.clamp_min(0)
+    sides = STMChunks.gather(tree[STMChunks.CHILDREN], slots)
+    operator = STMChunks.gather(tree[STMChunks.OPERATOR], slots)
+    values = tree[STMChunks.BUFFER]
+    result = STMChunks.gather(values, slots)
+    children = STMChunks.gather(values, sides.clamp_min(0))
+    layer = language.language_layer.operation_layer
+    symbols = language.parts_of_speech._operation_symbols
+    table = language._parse_binary_operators
+    if not table.numel() or not symbols.numel():
+        return result
+    concepts = symbols.to(root.device)[table.to(root.device)]
+    for i, (rule, adapter) in enumerate(zip(language._compose_binary_rules, layer.ops, strict=True)):
+        if layer.pair_rewrites[i] or layer.bind_rules[i] or rule.method_name == 'compound':
+            continue
+        match = (root >= 0) & (operator >= 0) & (operator == concepts[i])
+        if torch.compiler.is_compiling() or bool(match.any()):
+            swapped = adapter(children[:, 1:2], children[:, :1])[:, 0]
+            result = torch.where(match[:, None], swapped.to(result), result)
+    return result
+
+
 def compiled(language, tree):
     """``tree`` computed at ``done``: every node a kernel computes holds its
     value from the leaves up (:func:`evaluate`). In the loop ``interpret``

@@ -46,6 +46,11 @@ def part(context, arguments):
     return res
 
 
+def has_a(context, arguments):
+    # Surface order is whole, member. The evidence face reads member, whole.
+    return part(context, {'argin1': arguments['argin2'], 'argin2': arguments['argin1']})
+
+
 def is_part(context, arguments):
     if len(arguments) == 1:
         role, reference = next(iter(arguments.items()))

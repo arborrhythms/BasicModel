@@ -55,8 +55,8 @@ def test_swap_needs_a_node_a_binary_rule_made():
     assert not need(NEED_BINARY_NODE, tree(2))
     assert not need(NEED_BINARY_NODE, tree(1, (2,)))
     assert need(NEED_BINARY_NODE, tree(2, (1,)))
-    # Anywhere in the tree: under a unary node over it.
-    assert need(NEED_BINARY_NODE, tree(2, (1, 2)))
+    # A unary root hides its binary child from a root swap.
+    assert not need(NEED_BINARY_NODE, tree(2, (1, 2)))
 
 
 def test_attend_needs_a_word_left_in_the_input():

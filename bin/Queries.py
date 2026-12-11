@@ -1773,7 +1773,7 @@ class ThoughtExecutorDescriptor:
                 if open_roles and self.open_operands else self.argument_kinds)
 
 
-from ThoughtFaces import (act as _act, part as _conceptual_part, is_part as _symbolic_part,
+from ThoughtFaces import (act as _act, part as _conceptual_part, has_a as _has_a, is_part as _symbolic_part,
     equal as _conceptual_equal, is_equal as _symbolic_equal, implies as _implies,
     infer as _infer, intuit as _intuit, is_true as _is_true, exist as _exist,
     query as _query, ask as _ask, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
@@ -1807,7 +1807,7 @@ _thought_executors = (
         method_grants=(('conceptual_space', ('payload', 'equal')),)),
     *(ThoughtExecutorDescriptor(name, 'directed-definition', ('concept', 'concept'), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,),
-        'containment', _conceptual_part, evidence_pair=True, predicate_name='operation:' + name,
+        'containment', _has_a if name == 'has-a' else _conceptual_part, evidence_pair=True, predicate_name='operation:' + name,
         relation_directions=((0, 2),), method_grants=(('conceptual_space', ('payload',)),))
       for name in ('is-a', 'has-a')),
     ThoughtExecutorDescriptor('part', 'conceptual-containment', ('concept', 'concept'), Mind.SERIAL,

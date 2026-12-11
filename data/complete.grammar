@@ -162,7 +162,7 @@
       <rule>O1 = ask(I1)</rule>
 
       <!-- Negation: not = pole swap; non = non-affirming complement. -->
-      <rule>O1 = not(I1)</rule>
+      <rule stm="field">O1 = not(I1)</rule>
       <rule>O1 = non(I1)</rule>
 
       <!-- Boolean / lattice connectives:

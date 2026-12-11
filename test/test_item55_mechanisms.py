@@ -390,14 +390,14 @@ def _native_step_comparison(tmp_path, monkeypatch):
     from ReferenceContext import reference_requests
     for extra in ('swap','question'):
         with monkeypatch.context() as patch:
-            torch.manual_seed(20261010)
             paired=extra!='question'
             batch=1 if paired else 3
             model = _tiny_canonical_model(tmp_path, patch, input_width=32,
                 word_buckets='8', batch_size=batch, stm_capacity=8, concept_rows=64,
-                architecture_overrides={'singlePassExplore': False},
+                architecture_overrides={'singlePassExplore': False, 'omissionTarget': 1},
                 training_overrides={ 'reconstructionPlacement':'eager'})
             model._tensor_peer_while_eager = True
+            model._allow_prefix_resume = False
             from reading_fixtures import SourceOrder
             patch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
             model.inputSpace.data.has_supervised_outputs = False

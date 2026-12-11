@@ -35,6 +35,7 @@
     "whole"
   ],
   "rules": {
+    "measure": "measure",
     "adverb": "modifier",
     "ask": "ask",
     "bind": "bind",

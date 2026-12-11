@@ -1540,9 +1540,9 @@ class Grammar:
                 self._check_operator_availability(implementation, face=face)
                 contract = GRAMMAR_LAYER_CLASSES.get(implementation)
                 if 'stm' in attributes:
-                    if (attributes['stm'] != 'field' or target is not self.rules_upward or rule.arity != 2
+                    if (attributes['stm'] != 'field' or target is not self.rules_upward or rule.arity not in (1, 2)
                             or not getattr(contract, 'field_only', False)):
-                        raise ValueError('stm="field" requires a binary compose field operator')
+                        raise ValueError('stm="field" requires a unary or binary compose field operator')
                     rule = rule._replace(stm_field=True)
                 if contract is not None:
                     for method in ('compose_extend', 'generate_extend'):
@@ -3801,6 +3801,12 @@ class SurfaceLayer(GrammarLayer):
             self.marker_prior[-1].weight.zero_()
             self.marker_prior[-1].bias.zero_()
 
+    def marker_delta(self, chart):
+        # The reverse may run outside the forward autocast context. Both
+        # faces must use the same affine translation in the cube chart.
+        with torch.autocast(device_type=chart.device.type, enabled=False):
+            return self.marker_map(chart.to(self.marker_map.weight.dtype))
+
     def compose(self, left, right):
         # Marker translation acts inside the content chart. An unrestricted
         # learned affine map may move chart coordinates either way without
@@ -3808,7 +3814,7 @@ class SurfaceLayer(GrammarLayer):
         if self.meaning_layout is not None and left.shape[-1] == self.meaning_layout[1]:
             return self.compose_blocks(None, left, right)
         marker = cube_chart(left)
-        delta = self.marker_map(marker)
+        delta = self.marker_delta(marker)
         return cube_unchart((delta + cube_chart(right)) / self.chart_scale(delta))
 
     def chart_scale(self, delta):
@@ -3826,7 +3832,7 @@ class SurfaceLayer(GrammarLayer):
         if self.meaning_layout is not None and parent.shape[-1] == self.meaning_layout[1]:
             self.raise_no_inverse('a meaning fold generates through the candidate search')
         proposed = cube_chart(cube_unchart(self.marker_prior(parent)))
-        delta = self.marker_map(proposed)
+        delta = self.marker_delta(proposed)
         rail = cube_chart(parent.new_ones(()))
         target = 2 * cube_chart(parent)
         change = target * delta.abs() / rail - delta
@@ -3867,7 +3873,7 @@ class SurfaceLayer(GrammarLayer):
                 raise ValueError('surface witness side must be left or right')
             return self.reverse_blocks(parent, reference, reference_right=side == 'right')
         if side == "left":
-            delta = self.marker_map(cube_chart(reference))
+            delta = self.marker_delta(cube_chart(reference))
             return reference, cube_unchart(cube_chart(parent) * self.chart_scale(delta) - delta)
         if side != "right":
             raise ValueError("surface witness side must be left or right")
@@ -7035,7 +7041,7 @@ def operator_needs(kinds, state, words_left, *, pending=None, excluded=None):
     from Memory import STMChunks
     depth = state[STMChunks.DEPTH]
     held = STMChunks.held(state)
-    binary_node = (held & (state[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+    binary_node = STMChunks.binary_roots(state).any(-1)
     unit = (torch.zeros_like(binary_node) if pending is None
             else (pending.to(depth.device) >= 0) & STMChunks.room(state))
     have = torch.stack((torch.ones_like(binary_node), torch.as_tensor(words_left, device=depth.device) > 0,
@@ -11271,20 +11277,19 @@ class SymbolSubSpace(SubSpace):
             if arity not in (1, 2):
                 continue
             rule_name = rule.method_name
-            # Binary field expressions need an STM node with both child links.
-            # Unary attention folds stay on the perceptual field menu.
-            binary_field = getattr(rule, 'stm_field', False)
+            # Declared field expressions also have nodes of their own arity in STM.
+            stm_field = getattr(rule, 'stm_field', False)
             if (not rule_name or (rule.mandatory and rule_name != 'interpret')
                     or (getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
-                        and not binary_field)):
+                        and not stm_field)):
                 continue
             layer = self._resolve_rule_layer(
                 space_role, _dispatch_method_name_for_rule(rule))
             if layer is None:
                 continue
             for candidate in getattr(layer, 'candidates', (layer,)):
-                if binary_field:
-                    field_expressions.append((space_role, (rule_id, candidate, rule_name)))
+                if stm_field:
+                    field_expressions.append(((space_role, arity), (rule_id, candidate, rule_name)))
                 else:
                     by_space_role_arity.setdefault((space_role, arity), []).append(
                         (rule_id, candidate, rule_name))
@@ -11304,7 +11309,7 @@ class SymbolSubSpace(SubSpace):
         # Local binary indices occur in stored programs. Append the newly
         # admitted field rules after the existing catalogue.
         groups = sorted(by_space_role_arity.items())
-        groups.extend(((role, 2), (entry,)) for role, entry in field_expressions)
+        groups.extend((key, (entry,)) for key, entry in field_expressions)
         for (space_role, arity), entries in groups:
             for rule_id, layer, name in entries:
                 if arity == 2:
@@ -13331,7 +13336,7 @@ class LanguageSpace(nn.Module):
         if legality:
             layer = self.language_layer.operation_layer
             prev_unary_g = None if previous_unary is None else previous_unary.gather(1, source)
-            swap_ready = (STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+            swap_ready = STMChunks.binary_roots(chunks).any(-1)
             if not torch.compiler.is_compiling():
                 self.__dict__['_legality_prep_cache'] = (
                     prep_key,
@@ -13404,7 +13409,7 @@ class LanguageSpace(nn.Module):
             operand_orders=state[2].gather(1, source), policy_grad=policy_grad,
             previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
             op_prior=op_prior, grammar_context=structural_context, reference_data=references,
-            swap_ready=(STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1),
+            swap_ready=STMChunks.binary_roots(chunks).any(-1),
             only_rule=only_rule)
         from ReferenceContext import composition_orders
         arguments['candidate_orders'] = composition_orders(
@@ -13497,6 +13502,9 @@ class LanguageSpace(nn.Module):
         # STMParse.apply), so that the reading replays it (ReadingIndex).
         from Memory import RELATION
         swapped = STMChunks.swap_node(chunks, choice.candidate)
+        if torch.compiler.is_compiling() or bool(((choice.kind == 3) & choice.applied).any()):
+            from TreeEvaluation import swapped_root_value
+            choice = choice._replace(swapped_value=swapped_root_value(self, original, swapped), swapped_node=swapped)
         made = STMChunks.gather(chunks[STMChunks.HEADS], swapped.clamp_min(0)[:, None])[:, 0]
         made_column = torch.where((swapped >= 0) & (made[:, 0] == RELATION), (made[:, 1] - 1).div(2, rounding_mode='floor'), -1)
         choice = choice._replace(position=torch.where(choice.kind == 3, made_column, choice.position))

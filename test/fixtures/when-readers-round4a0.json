@@ -20,7 +20,7 @@
       "file": "bin/Comprehension.py",
       "function": "Evaluation.leaf",
       "attributes": [
-        "when"
+        "symbol_when"
       ],
       "role": "comprehension occurrence transport",
       "previous_absolute_time": false,
@@ -207,8 +207,8 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/Memory.py",
-      "function": "MediumTermMemory._room",
+      "file": "bin/ReferenceLedger.py",
+      "function": "ReferenceLedger._room",
       "attributes": [
         "when"
       ],
@@ -219,8 +219,8 @@
       "reads": "difference"
     },
     {
-      "file": "bin/Memory.py",
-      "function": "MediumTermMemory.restore",
+      "file": "bin/ReferenceLedger.py",
+      "function": "ReferenceLedger.restore",
       "attributes": [
         "when"
       ],
@@ -231,8 +231,8 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/Memory.py",
-      "function": "MediumTermMemory.state",
+      "file": "bin/ReferenceLedger.py",
+      "function": "ReferenceLedger.state",
       "attributes": [
         "when"
       ],
@@ -294,6 +294,7 @@
       "file": "bin/Models.py",
       "function": "BasicModel._commit_sentence",
       "attributes": [
+        "symbol_when",
         "when",
         "when_encoding"
       ],
@@ -390,6 +391,7 @@
       "file": "bin/PartsOfSpeech.py",
       "function": "PartsOfSpeech._occupied_field",
       "attributes": [
+        "symbol_when",
         "when"
       ],
       "role": "formal argument field time transport",
@@ -415,8 +417,8 @@
       "file": "bin/PrependedSymbols.py",
       "function": "stage",
       "attributes": [
-        "when",
-        "when_encoding"
+        "symbol_when",
+        "when"
       ],
       "role": "shared chunk provenance",
       "previous_absolute_time": false,
@@ -553,7 +555,7 @@
       "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase."
     },
     {
-      "file": "bin/SentenceLooks.py",
+      "file": "bin/SentenceAttends.py",
       "function": "read_look",
       "attributes": [
         "when"
@@ -565,7 +567,7 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceLooks.py",
+      "file": "bin/SentenceAttends.py",
       "function": "publish_look",
       "attributes": [
         "when"
@@ -577,7 +579,7 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceLooks.py",
+      "file": "bin/SentenceAttends.py",
       "function": "LookFields.mapped",
       "attributes": [
         "when"
@@ -589,7 +591,7 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceLooks.py",
+      "file": "bin/SentenceAttends.py",
       "function": "LookFields.__getitem__",
       "attributes": [
         "when"
@@ -601,8 +603,8 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceLooks.py",
-      "function": "Looks.fields",
+      "file": "bin/SentenceAttends.py",
+      "function": "Attends.fields",
       "attributes": [
         "when"
       ],
@@ -616,8 +618,7 @@
       "file": "bin/Spaces.py",
       "function": "ConceptualSpace._bind_read",
       "attributes": [
-        "nWhen",
-        "whenEncoding"
+        "nWhen"
       ],
       "role": "composition input",
       "previous_absolute_time": true,
@@ -1340,7 +1341,8 @@
       "file": "bin/BasicPercepts.py",
       "function": "BasicPercepts.read_bank",
       "attributes": [
-        "nWhen"
+        "when",
+        "when_band"
       ],
       "role": "bank read",
       "previous_absolute_time": false,
@@ -1352,7 +1354,7 @@
       "file": "bin/Spaces.py",
       "function": "ConceptualSpace.cs_lookup",
       "attributes": [
-        "nWhen"
+        "when_encoding"
       ],
       "role": "conceptual lookup",
       "previous_absolute_time": false,
@@ -1374,7 +1376,7 @@
     },
     {
       "file": "bin/ImagePercepts.py",
-      "function": "image_bank",
+      "function": "_identified_pixels",
       "attributes": [
         "when_encoding"
       ],
@@ -1386,7 +1388,7 @@
     },
     {
       "file": "bin/ImagePercepts.py",
-      "function": "joined",
+      "function": "attach",
       "attributes": [
         "when",
         "when_band",
@@ -1423,7 +1425,7 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceLooks.py",
+      "file": "bin/SentenceAttends.py",
       "function": "present_band",
       "attributes": [
         "when_encoding"
@@ -1435,7 +1437,7 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceLooks.py",
+      "file": "bin/SentenceAttends.py",
       "function": "beside",
       "attributes": [
         "when"
@@ -1444,6 +1446,186 @@
       "previous_absolute_time": false,
       "now": "Joins the opening's image readings' time bands after the held occurrences' in the field at done; no learned scorer receives the band.",
       "line": 881,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/FamiliarTier.py",
+      "function": "open_sentence",
+      "attributes": [
+        "_cs_field_when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Keeps the field time at sentence opening.",
+      "line": 487,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Understanding.py",
+      "function": "MotorCortex.silent",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Builds silent output with the motor field time.",
+      "line": 437,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Memory.py",
+      "function": "MTMTrialOverlay.lookup",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Reads time from a retained trial entry.",
+      "line": 4542,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Memory.py",
+      "function": "MTMTrialOverlay.commit",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Commits the trial entry with its time.",
+      "line": 4562,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/STMWorkspace.py",
+      "function": "DecayingSTM.ideas_relations_dict",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Exports the time of an STM idea.",
+      "line": 120,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/STMWorkspace.py",
+      "function": "DecayingSTM.release_subtree",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Clears time when releasing a tree node.",
+      "line": 187,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/STMWorkspace.py",
+      "function": "DecayingSTM.enqueue",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Copies the observed time into a new STM entry.",
+      "line": 228,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/STMWorkspace.py",
+      "function": "DecayingSTM.apply_operator",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Carries operand time into the operator result.",
+      "line": 314,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/STMWorkspace.py",
+      "function": "DecayingSTM.dequeue_head",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Presents the result with its time.",
+      "line": 439,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/FieldReverse.py",
+      "function": "reverse",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Reconstructs the time band.",
+      "line": 627,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceAttends.py",
+      "function": "Attends._read_round",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Reads the time of the attended position.",
+      "line": 2204,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/RequestRead.py",
+      "function": "RequestRead.__init__",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Initializes the learned time projection.",
+      "line": 161,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/RequestRead.py",
+      "function": "RequestRead._load_from_state_dict",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Restores the time projection from a checkpoint.",
+      "line": 333,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/RequestRead.py",
+      "function": "RequestRead.forward",
+      "attributes": [
+        "when"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Projects the request onto the time band.",
+      "line": 430,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/RequestRead.py",
+      "function": "spatial_match",
+      "attributes": [
+        "when_band"
+      ],
+      "role": "model-time reader",
+      "previous_absolute_time": false,
+      "now": "Compares requested and observed time bands.",
+      "line": 507,
       "reads": "absolute"
     }
   ],

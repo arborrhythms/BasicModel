@@ -602,6 +602,10 @@ class STMChunks:
         return STMChunks.read(state, torch.stack((first, second), -1), torch.stack((live, live & binary), -1))
 
     @staticmethod
+    def binary_roots(state):
+        return (state[STMChunks.STACK] >= 0) & (state[STMChunks.CHILDREN][..., 1] >= 0)
+
+    @staticmethod
     def swap_node(state, query):
         """The node a swap acts on, ``[B]`` (``-1`` none): of the held nodes a
         binary rule made, the one whose value best matches ``query`` ``[B, D]``,
@@ -609,7 +613,7 @@ class STMChunks:
         value = state[STMChunks.BUFFER]
         width = min(value.shape[-1], query.shape[-1])
         score = (value[..., :width] * query[:, None, :width].to(value)).sum(-1)
-        binary = STMChunks.held(state) & (state[STMChunks.CHILDREN][..., 1] >= 0)
+        binary = STMChunks.binary_roots(state)
         score = score.detach().masked_fill(~binary, -torch.inf)
         return torch.where(binary.any(-1), score.argmax(-1), -1)
 
@@ -1158,11 +1162,16 @@ class STMChunks:
             result[STMChunks.TIMELINE] = STMChunks.write(result[STMChunks.TIMELINE], target, held_bind[:, 2],
                                                          bind & valid & (held_bind[:, 1] >= 0))
         result = list(STMChunks.read(tuple(result), node, valid))
-        # Swap exchanges the two sides of one binary node, never a value or an age.
-        swapped = STMChunks.swap_node(state, choice.candidate)
+        # Swap exchanges the two sides of the chosen binary root.
+        swapped = getattr(choice, 'swapped_node', None)
+        if swapped is None:
+            swapped = STMChunks.swap_node(state, choice.candidate)
         transpose = active & (choice.kind == 3) & (swapped >= 0)
         sides = STMChunks.gather(state[STMChunks.CHILDREN], swapped.clamp_min(0)[:, None])[:, 0]
         result[STMChunks.CHILDREN] = STMChunks.write(result[STMChunks.CHILDREN], swapped, sides.flip(-1), transpose)
+        swapped_value = getattr(choice, 'swapped_value', None)
+        if swapped_value is not None:
+            result[STMChunks.BUFFER] = STMChunks.write(result[STMChunks.BUFFER], swapped, swapped_value, transpose)
         return tuple(result)
 
 
