@@ -11,7 +11,7 @@ from CognitiveState import CognitiveState
 from Memory import LTM0, WHERE_WIRES
 from STMWorkspace import DecayingSTM
 from TemporaryPools import BindSymbolLinks
-from ValueOps import remember_to_ltm, visualize_ask, visualize_part, visualize_relation
+from ValueOps import remember_clause, visualize_ask, visualize_part, visualize_relation
 
 
 def _make_where(val: float, wires: int = 12) -> torch.Tensor:
@@ -305,8 +305,8 @@ def test_check9_decrement_one_holds_one_chunk_disallows_cross_tick_join():
     assert int(joined[0]) == -1 and int(DecayingSTM.roots_mask(stm2).sum()) == 1
 
 
-def test_value_ops_part_and_ask_and_remember_to_ltm():
-    """Verify visualization-valued part/ask, remember_to_ltm reconstruction loss, and compiled DecayingSTM."""
+def test_value_ops_part_and_ask_and_remember_clause():
+    """Verify visualization-valued part/ask, remember_clause reconstruction loss, and compiled DecayingSTM."""
     # 1. visualize_part matches Equation 2.1 (1 where in b, 0 where only in a)
     a = torch.tensor([[1.0, 1.0, 1.0, 0.0]])
     b = torch.tensor([[0.0, 1.0, 1.0, 1.0]])
@@ -322,16 +322,20 @@ def test_value_ops_part_and_ask_and_remember_to_ltm():
     assert float(asked["truth_for"][0]) == pytest.approx(0.8)
     assert float(asked["net"][0]) == pytest.approx(0.7)
 
-    # 3. remember_to_ltm writes M directly to LTM0 with reconstruction gradient
+    # 3. remember_clause charges the cover of the field with a reconstruction
+    # gradient, and the clause is written to LTM0 as its tree
     D = 8
     ltm = LTM0(D + WHERE_WIRES + 4, capacity=16, percept_width=WHERE_WIRES + 4, content_width=D)
     idea = torch.randn(1, D, requires_grad=True)
-    target_field = torch.randn(1, D)
-    out = remember_to_ltm(ltm, idea, target_field, trust=0.75)
-    assert len(out["rows"]) == 1 and len(ltm) == 1
-    assert float(ltm.trust[out["rows"][0]]) == pytest.approx(0.75)
-    out["reconstruction_loss"].backward()
+    target_field = torch.rand(1, D, 2)
+    out = remember_clause(torch.zeros(1, D, 2), idea, target_field)
+    out["loss"].sum().backward()
     assert idea.grad is not None and torch.isfinite(idea.grad).all() and float(idea.grad.norm()) > 0
+    clause = dict(held=torch.ones(1, dtype=torch.bool), root=0, nodes=idea.detach(),
+                  children=torch.full((1, 2), -1), orders=torch.zeros(1, dtype=torch.long), truth=torch.zeros(1, 2))
+    written = ltm.write_wff([clause], trust=0.75)
+    assert written["wff"] is None and len(written["roots"]) == 1 and len(ltm) == 1
+    assert float(ltm.trust[written["roots"][0]]) == pytest.approx(0.75)
 
     # 4. DecayingSTM core operations trace with fullgraph=True
     def step_fn(state, vec):

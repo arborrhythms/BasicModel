@@ -33,7 +33,7 @@ from Language import LanguageSpace  # noqa: E402
 from Memory import LTM0, STMChunks  # noqa: E402
 from RequestRead import RequestRead  # noqa: E402
 from SentenceAttends import Attends, strongest  # noqa: E402
-from ValueOps import measure_in_state, query_across_states, remember_to_ltm  # noqa: E402
+from ValueOps import clause_field, cover_loss, remember_clause, residual_field  # noqa: E402
 from What import What, WhatAnswer  # noqa: E402
 from reading_fixtures import push_action, pushing, use_eager_reading  # noqa: E402
 from symbol_fixtures import write_place  # noqa: E402
@@ -180,8 +180,250 @@ def test_request_read_learns_against_lane_and_loads_legacy_state_dict():
         assert rr.ask_against.weight.grad is not None and float(rr.ask_against.weight.grad.abs().sum()) > 0.0
 
 
-def test_remember_keeps_sibling_stm_fragments_and_no_sidecar_state(tmp_path, monkeypatch):
-    """remember() pops only the root (leaving shared Idea chunks in STM) and writes no sidecar _state_codes."""
+def _stm_tree(values, children, vine, *, capacity=4, operators=None):
+    """One stream's STM holding ``values`` as nodes, ``children`` their pairs
+    of slots and ``vine`` the slots of the entries, the root first."""
+    D = values[0].numel()
+    state = list(STMChunks.empty(1, capacity, D))
+    for slot, (value, pair) in enumerate(zip(values, children)):
+        state[STMChunks.BUFFER][0, slot] = value
+        state[STMChunks.CHILDREN][0, slot] = torch.tensor(pair)
+        state[STMChunks.ORDERS][0, slot] = 0 if pair[0] < 0 else 1
+        if operators is not None:
+            state[STMChunks.OPERATOR][0, slot] = operators[slot]
+    for place, slot in enumerate(vine):
+        state[STMChunks.STACK][0, slot] = place
+    state[STMChunks.DEPTH][0] = len(vine)
+    return tuple(state)
+
+
+def _clause_of(state):
+    return {name: value[0] for name, value in STMChunks.clause(state).items()}
+
+
+def _ideas(width, capacity=64):
+    from Memory import Memory
+    return Memory.Ideas(width, capacity, percept_width=0, relation_capacity=2 * capacity, address_domain='wff-test')
+
+
+def _same_nodes(before, after):
+    return all(torch.equal(a, b) for field, (a, b) in enumerate(zip(before, after))
+               if field != STMChunks.REMEMBERED)
+
+
+def test_remember_flag_marks_the_root_alone_and_leaves_stm_untouched():
+    """STM untouched; no repeat; a root rebuilt from the same parts is new."""
+    a, b, ab = torch.randn(8), torch.randn(8), torch.randn(8)
+    state = _stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2])
+    gate = torch.tensor([True])
+    assert bool(STMChunks.closed(state)[0]) and not bool(STMChunks.remembered(state)[0])
+    marked = STMChunks.mark_remembered(state, gate)
+    assert _same_nodes(state, marked)
+    assert marked[STMChunks.REMEMBERED][0].tolist()[:3] == [0, 0, 1]
+    assert bool(STMChunks.remembered(marked)[0])
+    # The root leaves and one built from the same parts takes its place: the
+    # node is allocated afresh, so its flag is clear.
+    rebuilt, slot = STMChunks.deposit(STMChunks.dequeue(marked, gate), ab[None], gate)
+    assert int(slot[0]) >= 0 and not bool(STMChunks.remembered(rebuilt)[0])
+    # An ungated row is not marked, and a row with no root is not remembered.
+    assert not bool(STMChunks.remembered(STMChunks.mark_remembered(state, ~gate))[0])
+    assert not bool(STMChunks.remembered(STMChunks.empty(1, 4, 8))[0])
+
+
+def test_a_root_that_waits_for_an_operand_is_not_closed():
+    a, op = torch.randn(8), torch.randn(8)
+    leaf = _stm_tree([a], [(-1, -1)], vine=[0])
+    waiting = _stm_tree([op], [(-1, -1)], vine=[0], operators=[3])
+    under = _stm_tree([a, op, torch.randn(8)], [(-1, -1), (-1, -1), (0, 1)], vine=[2], operators=[-1, 3, 5])
+    assert bool(STMChunks.closed(leaf)[0])
+    assert not bool(STMChunks.closed(waiting)[0])
+    assert not bool(STMChunks.closed(under)[0])
+    assert not bool(STMChunks.closed(STMChunks.empty(1, 4, 8))[0])
+
+
+def test_clause_record_copies_the_tree_at_the_root_only():
+    a, b, ab, c = (torch.randn(8) for _ in range(4))
+    state = _stm_tree([a, b, ab, c], [(-1, -1), (-1, -1), (0, 1), (-1, -1)], vine=[2, 3])
+    clause = _clause_of(state)
+    assert clause['held'].tolist()[:4] == [True, True, True, False]
+    assert int(clause['root']) == 2 and clause['children'][2].tolist() == [0, 1]
+    torch.testing.assert_close(clause['nodes'][2], ab)
+    assert float(clause['nodes'][3].abs().sum()) == 0.0 and clause['children'][3].tolist() == [-1, -1]
+
+
+def test_two_clauses_write_one_wff_row_and_a_shared_part_is_one_row():
+    """Two clauses, one WFF; shared part; "What else was said of this?"."""
+    saw, man, scope, with_scope = (torch.randn(8) for _ in range(4))
+    s1_root, s2_root, man_with = torch.randn(8), torch.randn(8), torch.randn(8)
+    # S1: saw(the man) with the telescope.  S2: saw (the man with the telescope).
+    s1 = _clause_of(_stm_tree([saw, man, with_scope, s1_root], [(-1, -1), (-1, -1), (-1, -1), (1, 2)], vine=[3]))
+    s2 = _clause_of(_stm_tree([man, with_scope, man_with, saw, s2_root],
+                              [(-1, -1), (-1, -1), (0, 1), (-1, -1), (3, 2)], vine=[4], capacity=4))
+    ideas = _ideas(8)
+    out = ideas.write_wff([s1, s2])
+    r1, r2 = out['roots']
+    wff = out['wff']
+    assert wff is not None and r1 != r2
+    assert ideas.is_wff(wff) and not ideas.is_wff(r1)
+    assert set(ideas.clauses_of(wff)) == {r1, r2}
+    assert ideas.wff_of(r1) == (wff,) and ideas.wff_of(r2) == (wff,)
+    # "The man" is one idea with two wholes.
+    man_row = ideas.row_by_content(man)
+    assert sum(bool(torch.allclose(ideas.slots[r], ideas._fit(man))) for r in range(len(ideas))) == 1
+    wholes = ideas.parts.wholes(ideas.occurrence_reference(man_row))
+    assert len(wholes) == 2
+    # From one clause, the relation to the WFF leads to the other.
+    assert set(ideas.clauses_of(ideas.wff_of(r1)[0])) - {r1} == {r2}
+
+
+def test_one_clause_writes_no_wff_row():
+    a, b, ab = torch.randn(8), torch.randn(8), torch.randn(8)
+    clause = _clause_of(_stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    ideas = _ideas(8)
+    out = ideas.write_wff([clause])
+    assert out['wff'] is None and len(out['roots']) == 1
+    assert len(ideas) == 3 and len(ideas.parts) == 2
+    assert ideas.wff_of(out['roots'][0]) == ()
+    # Written again, it is found: nothing is added.
+    again = ideas.write_wff([clause])
+    assert again['roots'] == out['roots'] and len(ideas) == 3 and len(ideas.parts) == 2
+
+
+def _helping(ideas):
+    alec, bea, helped = torch.randn(8), torch.randn(8), torch.randn(8)
+    helped = F.normalize(helped, dim=0)
+    # A clause's intension holds what was done; who did it to whom is in its tree.
+    first = _clause_of(_stm_tree([alec, bea, helped + 0.25 * F.normalize(alec, dim=0)],
+                                 [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    second = _clause_of(_stm_tree([bea, alec, helped + 0.25 * F.normalize(bea, dim=0)],
+                                  [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    out = ideas.write_wff([first, second])
+    return alec, bea, helped, out
+
+
+def _who(ideas, clause_rows, *, helped_row):
+    """Who helped the idea at ``helped_row``: from each clause whose second
+    operand it is, the first operand with the clause's evidence."""
+    answers = []
+    for row in clause_rows:
+        first, second = ideas.operands_of(row)
+        if second == helped_row:
+            answers.append((first, tuple(ideas.evidence[row].tolist())))
+    return answers
+
+
+def test_ordered_operands_tell_who_helped_whom():
+    """Ordered operands: two roots; who helped Bea is Alec, from the first alone."""
+    ideas = _ideas(8)
+    alec, bea, helped, out = _helping(ideas)
+    r1, r2 = out['roots']
+    assert r1 != r2 and out['wff'] is not None
+    alec_row, bea_row = ideas.row_by_content(alec), ideas.row_by_content(bea)
+    assert ideas.operands_of(r1) == (alec_row, bea_row)
+    assert ideas.operands_of(r2) == (bea_row, alec_row)
+    assert [row for row, _ in _who(ideas, (r1,), helped_row=bea_row)] == [alec_row]
+    assert _who(ideas, (r2,), helped_row=bea_row) == []
+    # The two children exchanged at one node are different relations.
+    whole = ideas.occurrence_reference(r1)
+    assert ideas.position_of(ideas.occurrence_reference(alec_row), whole) == 0
+    assert ideas.position_of(ideas.occurrence_reference(bea_row), whole) == 1
+
+
+def test_a_query_every_clause_answers_alike_returns_one_answer():
+    """Agreement: "Did someone help?" matches every clause of the WFF."""
+    ideas = _ideas(8)
+    _alec, _bea, helped, out = _helping(ideas)
+    _scores, rows = ideas.recall_intension(helped, top_k=2, min_score=0.5, active_only=False)
+    assert {int(r) for r in rows} == set(out['roots'])
+    # Each clause says so with its own tree, and the two are one WFF.
+    assert all(None not in ideas.operands_of(int(r)) for r in rows)
+    assert ideas.wff_of(int(rows[0])) == ideas.wff_of(int(rows[1])) == (out['wff'],)
+
+
+def test_a_query_the_clauses_answer_differently_returns_both_with_evidence():
+    """Disagreement: "Who helped?" has two answers, each with its clause's evidence."""
+    ideas = _ideas(8)
+    alec, bea, _helped, _out = _helping(ideas)
+    had, tele = torch.randn(8), torch.randn(8)
+    s1 = _clause_of(_stm_tree([alec, tele, had], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    s2 = _clause_of(_stm_tree([bea, tele, had + 0.5], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    s1['truth'][2] = torch.tensor([0.75, 0.0])
+    s2['truth'][2] = torch.tensor([0.25, 0.0])
+    out = ideas.write_wff([s1, s2])
+    tele_row = ideas.row_by_content(tele)
+    answers = _who(ideas, ideas.clauses_of(out['wff']), helped_row=tele_row)
+    assert {row for row, _ in answers} == {ideas.row_by_content(alec), ideas.row_by_content(bea)}
+    assert sorted(ev[0] for _, ev in answers) == [0.25, 0.75]
+
+
+def test_no_row_carries_a_state_code_and_equal_content_is_one_row():
+    """No label."""
+    ideas = _ideas(8)
+    point = torch.randn(8)
+    first = ideas.append_idea(point, trust=0.5, by_content=True)
+    second = ideas.append_idea(point.clone(), trust=0.5, by_content=True)
+    assert first == second and len(ideas) == 1
+    assert not hasattr(ideas, '_state_codes')
+    import inspect
+    assert 'state_code' not in inspect.signature(ideas.append_meaning).parameters
+    assert 'dedup_state' not in inspect.signature(ideas.append_meaning).parameters
+
+
+def _cover_case():
+    V = 8
+    decoder = torch.eye(V)
+    shared = torch.zeros(V); shared[0] = 1.0
+    s1 = shared.clone(); s1[1] = 1.0
+    s2 = shared.clone(); s2[2] = 1.0
+    field = torch.zeros(1, V, 2)
+    field[0, :3, 0] = 1.0
+    return decoder, s1[None], s2[None], field
+
+
+def test_cover_is_the_greatest_lane_by_lane_and_sharing_is_not_penalised():
+    """Sharing is not penalised: ℓ_2 under the greatest is at or below ℓ_2 under the sum."""
+    decoder, s1, s2, field = _cover_case()
+    zero = torch.zeros_like(field)
+    one = remember_clause(zero, s1, field, symbol_decoder=decoder)
+    two = remember_clause(one['cover'], s2, field, symbol_decoder=decoder)
+    summed = clause_field(s1, 8, decoder) + clause_field(s2, 8, decoder)
+    assert float(two['loss']) <= float(cover_loss(summed, field))
+    assert float(two['loss']) < float(one['loss']) < float(cover_loss(zero, field))
+    assert float(two['loss']) == 0.0
+    torch.testing.assert_close(two['cover'], torch.maximum(clause_field(s1, 8, decoder), clause_field(s2, 8, decoder)))
+    # A clause that asserts against lights the other lane, and both stand.
+    against = remember_clause(one['cover'], -s1, field, symbol_decoder=decoder)['cover']
+    assert float(against[0, 1, 0]) == 1.0 and float(against[0, 1, 1]) == 1.0
+    # An ungated row keeps its cover.
+    kept = remember_clause(one['cover'], s2, field, symbol_decoder=decoder, gate=torch.tensor([False]))
+    torch.testing.assert_close(kept['cover'], one['cover'])
+
+
+def test_a_row_that_remembers_nothing_is_charged_and_the_loss_has_a_gradient():
+    """Nothing is free: ℓ_0 is the field's own mean square."""
+    decoder, s1, _s2, field = _cover_case()
+    zero = torch.zeros_like(field)
+    assert float(cover_loss(zero, field)) == pytest.approx(float(field.square().mean()))
+    assert float(cover_loss(zero, field)) > 0.0
+    idea = s1.clone().mul(0.5).requires_grad_()
+    remember_clause(zero, idea, field, symbol_decoder=decoder)['loss'].sum().backward()
+    assert idea.grad is not None and float(idea.grad.abs().sum()) > 0.0
+
+
+def test_the_residual_is_what_the_cover_leaves_and_is_zero_once_covered():
+    """Residual."""
+    decoder, s1, s2, field = _cover_case()
+    zero = torch.zeros_like(field)
+    torch.testing.assert_close(residual_field(field, zero), field)
+    one = remember_clause(zero, s1, field, symbol_decoder=decoder)
+    assert one['residual'][0, :, 0].tolist() == [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    two = remember_clause(one['cover'], s2, field, symbol_decoder=decoder)
+    assert float(two['residual'].abs().sum()) == 0.0
+    # A cover beyond the field leaves no negative residual.
+    assert float(residual_field(field, 2 * torch.ones_like(field)).abs().sum()) == 0.0
+
+
+def _remember_model(tmp_path, monkeypatch, rules):
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(
         tmp_path,
@@ -190,115 +432,113 @@ def test_remember_keeps_sibling_stm_fragments_and_no_sidecar_state(tmp_path, mon
         concept_rows=64,
         dimension=16,
         ltm_capacity=64,
-        language_overrides={"rulesAvailable": "attend done enqueue remember"},
+        language_overrides={"rulesAvailable": rules},
         architecture_overrides={"stmSentenceReset": True, "singlePassExplore": True, "explorePaths": 1},
     )
     from taught_cut import install as install_cut, taught_cut
+    return install_cut(model, taught_cut())
+
+
+def _script_tree_ops(model, monkeypatch, plan):
+    """Push both words, then choose the tree operators of ``plan`` in order.
+    Returns the list the loop's rounds are recorded in: for each round, the
+    count of clause records, STM as it stood and the cover."""
+    chooser = model._stm_reducer()
+    choose_look = chooser.choose_look
+    seen, taken = [], []
+
+    def scripted(key, can_attend, **options):
+        push = pushing(chooser, options, can_attend)
+        push_col = int(push_action(chooser, options))
+        if len(taken) < 2 and bool(push.any()):
+            taken.append('enqueue')
+            action = can_attend.long().new_full(can_attend.shape, push_col)
+        elif len(taken) >= 2 and len(taken) - 2 < len(plan):
+            name = plan[len(taken) - 2]
+            taken.append(name)
+            action = can_attend.long().new_full(
+                can_attend.shape, push_col + 1 + LanguageSpace.TREE_OPERATORS.index(name))
+        elif bool(can_attend.any()):
+            action = torch.zeros_like(can_attend, dtype=torch.long)
+        else:
+            action = torch.ones_like(can_attend, dtype=torch.long)
+        options["replay_action"] = action
+        return choose_look(key, can_attend, **options)
+
+    orig_choose_round = Attends._choose_round
+
+    def spy_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
+                  pool_carry=None, rem_carry=None):
+        if rem_carry is not None:
+            seen.append((int(rem_carry[0][0]), tuple(t.clone() for t in held_stack),
+                         rem_carry[-1].clone(), int(slots[2][0])))
+        return orig_choose_round(
+            self, state, rounds, inputs, held_stack, slots, grammar, buffer,
+            pool_carry=pool_carry, rem_carry=rem_carry,
+        )
+
+    monkeypatch.setattr(chooser, "choose_look", scripted)
+    monkeypatch.setattr(Attends, "_choose_round", spy_round)
+    return seen, taken
+
+
+def test_loop_remember_leaves_stm_and_one_clause_writes_no_wff_row(tmp_path, monkeypatch):
+    """STM untouched; one clause, no WFF row; the residual reaches the round."""
+    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember")
     from test_item17_places import nominate
     from test_item18_expect import read
-
-    model = install_cut(model, taught_cut())
     try:
         nominate(model, ("alpha", "beta", "gamma"))
-        chooser = model._stm_reducer()
-        choose_look = chooser.choose_look
-        remember_idx = LanguageSpace.TREE_OPERATORS.index("remember")
-
-        pushes = 0
-        remembers = 0
-        depths_seen_after_first_remember = []
-
-        def scripted(key, can_attend, **options):
-            nonlocal pushes, remembers
-            push = pushing(chooser, options, can_attend)
-            push_col = int(push_action(chooser, options))
-            if remembers == 0 and pushes == 2:
-                remembers += 1
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + remember_idx)
-            elif bool(push.any()):
-                pushes += 1
-                action = can_attend.long().new_full(can_attend.shape, push_col)
-            elif bool(can_attend.any()):
-                action = torch.zeros_like(can_attend, dtype=torch.long)
-            else:
-                action = torch.ones_like(can_attend, dtype=torch.long)
-            options["replay_action"] = action
-            return choose_look(key, can_attend, **options)
-
-        orig_choose_round = Attends._choose_round
-
-        def spy_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                      pool_carry=None, rem_carry=None):
-            if rem_carry is not None and int(rem_carry[0][0].item()) >= 1:
-                depths_seen_after_first_remember.append(int(held_stack[STMChunks.DEPTH][0].item()))
-            return orig_choose_round(
-                self, state, rounds, inputs, held_stack, slots, grammar, buffer,
-                pool_carry=pool_carry, rem_carry=rem_carry,
-            )
-
-        monkeypatch.setattr(chooser, "choose_look", scripted)
-        monkeypatch.setattr(Attends, "_choose_round", spy_round)
+        seen, taken = _script_tree_ops(model, monkeypatch, ['remember'])
+        before = len(model.ltm)
         read(model, "alpha beta", training=True)
-
-        assert remembers == 1
-        assert depths_seen_after_first_remember and depths_seen_after_first_remember[0] == 1
-        rows = model.ltm.rows_for_source_event((("sentence", 0), 0))
-        assert len(rows) == 1
-        assert getattr(model.ltm, "_state_codes", None) is None
+        assert taken[:3] == ['enqueue', 'enqueue', 'remember']
+        counts = [count for count, *_ in seen]
+        at = counts.index(1)
+        stm_before, stm_after = seen[at - 1][1], seen[at][1]
+        assert _same_nodes(stm_before, stm_after)
+        assert int(stm_after[STMChunks.DEPTH][0]) == 2
+        assert bool(STMChunks.remembered(stm_after)[0]) and not bool(STMChunks.remembered(stm_before)[0])
+        assert float(seen[at - 1][2].abs().sum()) == 0.0
+        # One clause of one leaf: one idea, no relation to a WFF's row.
+        root_vec = stm_after[STMChunks.BUFFER][0, int(STMChunks.root(stm_after)[0])]
+        row = model.ltm.row_by_content(root_vec)
+        assert row is not None and len(model.ltm) >= before + 1
+        assert model.ltm.wff_of(row) == ()
+        assert not hasattr(model.ltm, '_state_codes')
     finally:
         model.End()
 
 
-def test_joint_state_complex_wff_preserves_correlations_and_recovers_reading():
-    """S₁ ('Alec helped Bea') AND S₂ ('Bea helped Alec') keep ordered operands without pooling."""
-    V, D = 12, 8
-    ltm = LTM0(D + 16, capacity=32, percept_width=16, content_width=D)
-    decoder = torch.eye(V, D)
-
-    shared_help = torch.tensor([1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    alec_helps_bea = F.normalize(shared_help + torch.tensor([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]), dim=0)
-    bea_helps_alec = F.normalize(shared_help + torch.tensor([0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0]), dim=0)
-
-    state_alpha = torch.tensor([1.0, 0.0])
-    state_beta = torch.tensor([0.0, 1.0])
-    open_field = alec_helps_bea + bea_helps_alec
-
-    r1 = remember_to_ltm(
-        ltm,
-        alec_helps_bea,
-        open_field,
-        state_code=state_alpha,
-        symbol_decoder=decoder,
-        evidence=torch.tensor([0.9, 0.1]),
-        source_event_id=("wff", 0),
-    )
-    r2 = remember_to_ltm(
-        ltm,
-        bea_helps_alec,
-        open_field,
-        state_code=state_beta,
-        prior_ideas=alec_helps_bea.reshape(1, 1, D),
-        prior_valid=torch.tensor([[True]]),
-        symbol_decoder=decoder,
-        evidence=torch.tensor([0.85, 0.15]),
-        source_event_id=("wff", 0),
-    )
-    event_rows = ltm.rows_for_source_event(("wff", 0))
-    assert len(event_rows) == 2
-    assert r2["rows"][0] != r1["rows"][0]
-    assert float(r2["reconstruction_loss"]) < float(r1["reconstruction_loss"])
-
-    m_alpha = measure_in_state(ltm, state_alpha, source_event_id=("wff", 0))
-    m_beta = measure_in_state(ltm, state_beta, source_event_id=("wff", 0))
-    assert m_alpha["dominant_row"] == r1["rows"][0]
-    assert m_beta["dominant_row"] == r2["rows"][0]
-    torch.testing.assert_close(m_alpha["dominant_idea"][:D], ltm._fit(alec_helps_bea)[:D])
-    torch.testing.assert_close(m_beta["dominant_idea"][:D], ltm._fit(bea_helps_alec)[:D])
-
-    q_shared = query_across_states(ltm, F.normalize(shared_help, dim=0), source_event_id=("wff", 0))
-    q_role = query_across_states(ltm, alec_helps_bea, source_event_id=("wff", 0))
-    assert q_shared["agrees"] is True and q_shared["ambiguous"] is False
-    assert q_role["agrees"] is False and q_role["ambiguous"] is True
+def test_loop_repeat_fails_and_two_roots_write_one_wff(tmp_path, monkeypatch):
+    """No repeat; two clauses, one WFF."""
+    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember dequeue")
+    from test_item17_places import nominate
+    from test_item18_expect import read
+    try:
+        nominate(model, ("alpha", "beta", "gamma"))
+        seen, taken = _script_tree_ops(model, monkeypatch, ['remember', 'remember', 'dequeue', 'remember'])
+        read(model, "alpha beta", training=True)
+        assert taken[2:6] == ['remember', 'remember', 'dequeue', 'remember']
+        counts = [count for count, *_ in seen]
+        first = counts.index(1)
+        # The second remember on the same root wrote nothing and was charged.
+        assert counts[first + 1] == 1
+        assert seen[first + 1][3] == seen[first][3] + 1
+        assert _same_nodes(seen[first][1], seen[first + 1][1])
+        assert max(counts) == 2
+        second = counts.index(2)
+        roots = []
+        for at in (first, second):
+            stm = seen[at][1]
+            roots.append(model.ltm.row_by_content(stm[STMChunks.BUFFER][0, int(STMChunks.root(stm)[0])]))
+        assert None not in roots and roots[0] != roots[1]
+        wffs = model.ltm.wff_of(roots[0])
+        assert len(wffs) == 1 and model.ltm.wff_of(roots[1]) == wffs
+        assert set(model.ltm.clauses_of(wffs[0])) == set(roots)
+        assert model.ltm.is_wff(wffs[0]) and not model.ltm.is_wff(roots[0])
+    finally:
+        model.End()
 
 
 def test_what_past_scored_under_supervised_only_and_educate_enables_act(tmp_path, monkeypatch):

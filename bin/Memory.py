@@ -129,6 +129,10 @@ class STMChunks:
     STATE = 21
     # Linear recency activation in [0, 1], decaying by 1/8 per attend/cognize tick.
     RECENCY = 22
+    # Whether ``remember`` has recorded the node as a clause (``[B, C]``, 0 or
+    # 1). Set on the root alone; a node a rule or an arrival makes is cleared
+    # when it is allocated, so a root rebuilt from the same parts is new.
+    REMEMBERED = 23
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
@@ -136,14 +140,14 @@ class STMChunks:
               'chunk_stack', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_named', 'chunk_vine',
-              'chunk_operator', 'chunk_state', 'chunk_recency')
+              'chunk_operator', 'chunk_state', 'chunk_recency', 'chunk_remembered')
     # Partition of batched STM fields into Idea (content/metadata) and
     # Relation (tree topology, vine stack, and relational structure) tensors.
     IDEA_FIELDS = ('buffer', 'orders', 'grammar_orders', 'concept_rows',
                    'concept_activations', 'chunk_identity', 'chunk_timeline',
                    'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
                    'chunk_percept_activity', 'chunk_named', 'chunk_operator',
-                   'chunk_state', 'chunk_recency')
+                   'chunk_state', 'chunk_recency', 'chunk_remembered')
     RELATION_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'chunk_stack',
                        'chunk_read', 'chunk_vine', 'depth')
     M0_FIELDS = IDEA_FIELDS
@@ -184,7 +188,8 @@ class STMChunks:
                 torch.full((shape[0], int(capacity)), -1, dtype=torch.long, device=device),
                 longs(fill=-1),
                 floats((STATE_WIRES,)),
-                floats())
+                floats(),
+                longs())
 
     @staticmethod
     def nodes(capacity):
@@ -443,6 +448,52 @@ class STMChunks:
         """``[B]``: each row's root, the head of its vine (``-1`` with no
         node): what ``act``, ``apply`` and ``dequeue`` remove."""
         return torch.where(state[STMChunks.DEPTH] > 0, STMChunks.vine(state)[:, 0], -1)
+
+    @staticmethod
+    def remembered(state):
+        """``[B]`` bool: whether each row's root has been recorded by
+        ``remember`` as it stands (false with no root)."""
+        root = STMChunks.root(state)
+        flag = state[STMChunks.REMEMBERED].gather(1, root.clamp_min(0)[:, None])[:, 0]
+        return (root >= 0) & (flag > 0)
+
+    @staticmethod
+    def mark_remembered(state, gate):
+        """Set the flag on each gated row's root. Nothing else of STM changes."""
+        root = STMChunks.root(state)
+        result = list(state)
+        result[STMChunks.REMEMBERED] = STMChunks.write(
+            state[STMChunks.REMEMBERED], root, torch.ones_like(root), gate.reshape(-1).bool() & (root >= 0))
+        return tuple(result)
+
+    @staticmethod
+    def closed(state):
+        """``[B]`` bool: whether each row's root is a clause that can be
+        remembered: there is a root, and no node at or under it holds an
+        operator without an operand. A leaf is closed."""
+        root = STMChunks.root(state)
+        slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
+        under = STMChunks.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
+        waiting = (state[STMChunks.OPERATOR] >= 0) & (state[STMChunks.CHILDREN][..., 0] < 0)
+        return (root >= 0) & ~(under & waiting).any(-1)
+
+    @staticmethod
+    def clause(state):
+        """The tree at each row's root, as ``remember`` records it: the nodes
+        at and under the root (``held`` ``[B, C]``), the root's slot ``[B]``,
+        and for every node its intension, children, operator, order,
+        evidence, place and time, zero or ``-1`` off the tree. Children are
+        slots of the same record."""
+        root = STMChunks.root(state)
+        slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
+        held = STMChunks.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
+        def keep(field, fill=0):
+            value = state[field]
+            mask = held.reshape(*held.shape, *([1] * (value.ndim - 2)))
+            return torch.where(mask, value, fill)
+        return dict(held=held, root=root, nodes=keep(STMChunks.BUFFER), children=keep(STMChunks.CHILDREN, -1),
+                    operator=keep(STMChunks.OPERATOR, -1), orders=keep(STMChunks.ORDERS, -1),
+                    truth=keep(STMChunks.TRUTH), where=keep(STMChunks.WHERE), when=keep(STMChunks.WHEN))
 
     @staticmethod
     def lowest_recency_root(state):
@@ -2094,8 +2145,10 @@ class Memory(MemoryStore, nn.Module):
             top_idx = torch.where(valid, top_idx, -1)
             return (top_scores[0], top_idx[0]) if squeezed else (top_scores, top_idx)
 
-        def _dedup_state_row(self, point, state_code=None, tol=1e-4):
-            """Find an existing live row at matching (what/where/when, state) address."""
+        def row_by_content(self, point, tol=1e-4):
+            """The first live row whose idea equals ``point`` (what, where and
+            when; the time is left out where ``point`` carries none), or
+            ``None``. An idea is found by its content alone."""
             n = len(self)
             if n == 0:
                 return None
@@ -2108,13 +2161,6 @@ class Memory(MemoryStore, nn.Module):
                     delta = torch.cat((delta[:, :int(ws)], delta[:, int(ws) + 4:]), dim=-1)
             diffs = delta.amax(-1)
             mask = (self.row_names[:n] >= 0) & (diffs <= tol)
-            if state_code is not None:
-                states = getattr(self, '_state_codes', None)
-                if states is None or len(states) < n:
-                    return None
-                sc = torch.as_tensor(state_code, device=states.device, dtype=states.dtype).reshape(-1)
-                if sc.numel() >= 2:
-                    mask = mask & ((states[:n] - sc[:2][None]).abs().amax(-1) <= tol)
             hits = mask.nonzero(as_tuple=False).flatten()
             return int(hits[0].item()) if hits.numel() else None
 
@@ -2125,12 +2171,12 @@ class Memory(MemoryStore, nn.Module):
                 self._next_row_name = name
 
         def append_meaning(self, meaning, *, trust=0., evidence=None, surprise=-1., referent=None,
-                           entry=None, order=-1, name=None, state_code=None, dedup_state=False,
+                           entry=None, order=-1, name=None, by_content=False,
                            source_event_id=None):
             if self._defer_idea_op(
                 'append_meaning', meaning, trust=trust, evidence=evidence,
                 surprise=surprise, referent=referent, entry=entry, order=order, name=name,
-                state_code=state_code, dedup_state=dedup_state, source_event_id=source_event_id,
+                by_content=by_content, source_event_id=source_event_id,
             ):
                 return None
             saved_next = self.__dict__.get('_next_row_name') if name is not None else None
@@ -2149,8 +2195,8 @@ class Memory(MemoryStore, nn.Module):
                     trust = max(-1., min(1., float(trust)))
                 pair = (max(float(trust), 0.), max(-float(trust), 0.)) if evidence is None else tuple(map(float, evidence))
                 slot_idx = occupied[0]
-                if dedup_state:
-                    existing = self._dedup_state_row(meaning.roles[slot_idx], state_code=state_code)
+                if by_content:
+                    existing = self.row_by_content(meaning.roles[slot_idx])
                     if existing is not None:
                         if source_event_id is not None:
                             smap = getattr(self, '_source_event_map', None)
@@ -2169,14 +2215,6 @@ class Memory(MemoryStore, nn.Module):
                     entry = for_meaning(self, meaning)
                 row = self._append_point(meaning.roles[slot_idx], pair, reference, entry,
                                          surprise, meaning, order=order)
-                if state_code is not None and row is not None:
-                    states = getattr(self, '_state_codes', None)
-                    if states is None or len(states) < self.capacity:
-                        states = torch.zeros((self.capacity, 2), device=self.slots.device, dtype=self.slots.dtype)
-                        object.__setattr__(self, '_state_codes', states)
-                    sc = torch.as_tensor(state_code, device=states.device, dtype=states.dtype).reshape(-1)[:2]
-                    for r in range(row, len(self)):
-                        states[r].copy_(sc)
                 if source_event_id is not None and row is not None:
                     smap = getattr(self, '_source_event_map', None)
                     if smap is None:
@@ -2295,8 +2333,127 @@ class Memory(MemoryStore, nn.Module):
                     sentence_kind=meaning.sentence_kind or 'idea',
                 ).metadata()
 
-        def append_relation(self,part,whole,*,truth_plus=0.,truth_minus=0.,surprise=-1.):
-            return ('sym',self.parts.add(part,whole,truth_plus=truth_plus,truth_minus=truth_minus,surprise=surprise))
+        def append_relation(self,part,whole,*,truth_plus=0.,truth_minus=0.,surprise=-1.,position=None):
+            return ('sym',self.parts.add(part,whole,truth_plus=truth_plus,truth_minus=truth_minus,surprise=surprise,
+                                         position=position))
+
+        def position_of(self, part, whole):
+            """The place ``part`` holds among the operands of ``whole`` (0 the
+            first, 1 the second), or ``None`` where the pair is unordered or
+            absent. Each is an idea's reference (:meth:`occurrence_reference`)."""
+            row = self.parts.find(part, whole)
+            if row is None:
+                return None
+            place = int(self.parts.position[row])
+            return None if place == 0 else place - 1
+
+        def occurrence_reference(self, row):
+            """The reference a relation holds for the idea at ``row``."""
+            return (OCCURRENCE, self.row_name(row))
+
+        def write_wff(self, clauses, *, trust=1.):
+            """Write a row's WFF: every clause as its tree, and, for two
+            clauses or more, one row for the WFF itself.
+
+            ``clauses``: a sequence, each a mapping of one clause's record
+            (:meth:`STMChunks.clause` for one stream): ``held`` ``[C]``,
+            ``root`` (a slot), ``nodes`` ``[C, D]``, ``children`` ``[C, 2]``,
+            ``orders`` ``[C]`` and ``truth`` ``[C, 2]``.
+
+            Each node is one idea, found by its content where it is already
+            held and its parts there are the same; each child is one relation
+            from the child to its node, with its position. The WFF's row has
+            no ``.what``; each clause's root is related to it, unordered. One
+            clause writes no WFF row. Returns ``roots`` (a row for each
+            clause) and ``wff`` (the WFF's row, or ``None``)."""
+            if self._defer_idea_op('write_wff', clauses, trust=trust):
+                return None
+            roots = []
+            for clause in clauses:
+                held = clause['held'].bool()
+                children = clause['children']
+                written = {}
+
+                def node_row(slot):
+                    if slot in written:
+                        return written[slot]
+                    kids = [int(c) for c in children[slot].tolist() if int(c) >= 0 and bool(held[int(c)])]
+                    kid_rows = [node_row(c) for c in kids]
+                    point = clause['nodes'][slot].detach()
+                    wanted = [(self.occurrence_reference(r), i) for i, r in enumerate(kid_rows)]
+                    row = self.row_by_content(point)
+                    if row is not None:
+                        # The same content over other parts is another idea.
+                        have = sorted((ref, int(self.parts.position[self.parts.find(ref, self.occurrence_reference(row))]) - 1)
+                                      for ref in self.parts.parts(self.occurrence_reference(row)))
+                        if have != sorted(wanted):
+                            row = None
+                    if row is None:
+                        pair = tuple(float(v) for v in clause['truth'][slot].detach().clamp(0., 1.).tolist())
+                        row = self.append_idea(point, trust=float(trust),
+                                               evidence=pair if any(pair) else None,
+                                               order=int(clause['orders'][slot]))
+                        whole = self.occurrence_reference(row)
+                        for ref, place in wanted:
+                            self.parts.add(ref, whole, truth_plus=1., position=place)
+                    written[slot] = row
+                    return row
+
+                root = int(clause['root'])
+                if root >= 0 and bool(held[root]):
+                    row = node_row(root)
+                    if row not in roots:
+                        roots.append(row)
+            wff = None
+            if len(roots) >= 2:
+                wff = self.append_idea(self.slots.new_zeros(self.nDim), trust=float(trust))
+                whole = self.occurrence_reference(wff)
+                for row in roots:
+                    self.parts.add(self.occurrence_reference(row), whole, truth_plus=1.)
+            return dict(roots=tuple(roots), wff=wff)
+
+        def is_wff(self, row):
+            """Whether the idea at ``row`` is a WFF's row: it has no ``.what``
+            (nothing but its time)."""
+            point = self.slots[int(row)]
+            ws = self.when_start
+            if ws is not None:
+                point = torch.cat((point[:int(ws)], point[int(ws) + 4:]))
+            return not bool(point.any())
+
+        def wff_of(self, row):
+            """The rows of the WFFs that hold the clause at ``row``."""
+            mine = self.occurrence_reference(row)
+            out = []
+            for kind, name in self.parts.wholes(mine):
+                if kind != OCCURRENCE:
+                    continue
+                index = self.index_of_row(name)
+                if (index is not None and self.is_wff(index)
+                        and self.position_of(mine, (kind, name)) is None):
+                    out.append(int(index))
+            return tuple(out)
+
+        def clauses_of(self, wff):
+            """The rows of the clauses of the WFF at ``wff``."""
+            out = []
+            for kind, name in self.parts.parts(self.occurrence_reference(wff)):
+                index = self.index_of_row(name) if kind == OCCURRENCE else None
+                if index is not None:
+                    out.append(int(index))
+            return tuple(out)
+
+        def operands_of(self, row):
+            """The rows of the operands of the idea at ``row``, by position:
+            ``(first, second)``, each ``None`` where there is none."""
+            whole = self.occurrence_reference(row)
+            out = [None, None]
+            for ref in self.parts.parts(whole):
+                place = self.position_of(ref, whole)
+                index = self.index_of_row(ref[1]) if ref[0] == OCCURRENCE else None
+                if place is not None and index is not None:
+                    out[place] = int(index)
+            return tuple(out)
 
         def _load_from_state_dict(self, state, prefix, *args, **kwargs):
             if self.__dict__.get('_working_mode', False):
@@ -2370,14 +2527,6 @@ class Memory(MemoryStore, nn.Module):
                 working_slots[:] = [None] * self.capacity
                 working_slots[:len(kept_working)] = kept_working
                 self._working_overflow = kept_overflow
-            states = getattr(self, '_state_codes', None)
-            if states is not None and len(states) >= n_before:
-                if keep_sorted:
-                    retained_states = states.index_select(0, keep.to(states.device))
-                    states.zero_()
-                    states[:len(keep_sorted)].copy_(retained_states)
-                else:
-                    states.zero_()
             srev = getattr(self, '_source_event_of_row', None)
             smap = getattr(self, '_source_event_map', None)
             sev = getattr(self, '_source_event_evidence', None)
@@ -2450,9 +2599,6 @@ class Memory(MemoryStore, nn.Module):
         @torch.no_grad()
         def reset(self):
             self.compact_rows(())
-            states = getattr(self, '_state_codes', None)
-            if states is not None:
-                states.zero_()
             for attr in ('_source_event_map', '_source_event_of_row', '_source_event_evidence'):
                 d = getattr(self, attr, None)
                 if isinstance(d, dict):
@@ -2517,7 +2663,7 @@ class Memory(MemoryStore, nn.Module):
     class Relations(_CountedRows, MemoryStore, nn.Module):
         """A tagged ordered pair, its two trust lanes, and its activity."""
         OCCURRENCE, SYMBOL, RELATION, IDENTITY = OCCURRENCE, SYMBOL, RELATION, IDENTITY
-        columns = ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity')
+        columns = ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity', 'position')
         caches = ('_pairs', '_parts', '_wholes', '_references', '_endpoints', '_index_version',
                   'relation_order', '_order_revision', 'effective_plus',
                   'effective_minus', '_effective_source', '_effective_addresses', '_effective_levels')
@@ -2533,6 +2679,9 @@ class Memory(MemoryStore, nn.Module):
             self.register_buffer('ref_kinds', torch.zeros(self.capacity, 2, dtype=torch.int8))
             for name in ('truth_plus', 'truth_minus', 'activity'):
                 self.register_buffer(name, torch.zeros(self.capacity))
+            # A part's place among its whole's operands: 0 none, 1 the first,
+            # 2 the second. Zero is the empty value, as for every column.
+            self.register_buffer('position', torch.zeros(self.capacity, dtype=torch.int8))
             self._init_count()
             self.register_buffer('layout_version', torch.tensor(VERSION, dtype=torch.long))
             self.register_buffer('relation_order', torch.full((self.capacity,), -1, dtype=torch.long), persistent=False)
@@ -2909,12 +3058,17 @@ class Memory(MemoryStore, nn.Module):
                     yield kind, name
 
         def add(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL), truth_plus=0., truth_minus=0.,
-                surprise=-1., symbol=None):
+                surprise=-1., symbol=None, position=None):
+            """``position``: the part's place among the whole's operands, 0 the
+            first and 1 the second; not given, the pair is unordered."""
             if self._defer_ltm_op(
                 'add', part, whole, ref_kinds=ref_kinds,
                 truth_plus=truth_plus, truth_minus=truth_minus, surprise=surprise, symbol=symbol,
+                position=position,
             ):
                 return None
+            if position is not None and int(position) not in (0, 1):
+                raise ValueError('a relation position is the first or the second operand')
             left, right = self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])
             if (SYMBOL, NULL_CONCEPT) in (left, right):
                 raise ValueError('a null-concept cannot be a relation endpoint')
@@ -2947,11 +3101,16 @@ class Memory(MemoryStore, nn.Module):
                     raise RuntimeError('a live relation cannot be reassigned')
                 self.refs[row] = self.refs.new_tensor((left[1], right[1]))
                 self.ref_kinds[row] = self.ref_kinds.new_tensor((left[0], right[0]))
+                self.position[row] = 0 if position is None else int(position) + 1
                 self.relation_order[len(self)] = row
                 self._write_count(len(self) + 1)
                 self._order_revision = self._topology_revision
             elif symbol is not None and int(symbol) != row:
                 raise ValueError('a tagged pair already has a different handle')
+            elif position is not None and int(self.position[row]) != int(position) + 1:
+                if int(self.position[row]) != 0:
+                    raise ValueError('a part already holds another place in this whole')
+                self.position[row] = int(position) + 1
             if right[0] == SYMBOL and (left[0] == SYMBOL or right[1] in getattr(self, '_class_rows', ())):
                 # The topology cache compares the original scalar observation
                 # before rounding it into the trust columns.
@@ -3076,6 +3235,9 @@ class Memory(MemoryStore, nn.Module):
                     state.pop(key)
                     warnings.warn('LTM1 checkpoint: dropped retired field or cache '+key[len(prefix):])
             state[prefix+'layout_version'] = self.layout_version.clone()
+            if prefix+'position' not in state:
+                # A checkpoint of before positions holds unordered pairs.
+                state[prefix+'position'] = torch.zeros_like(self.position)
             if prefix+'activity' not in state:
                 state[prefix+'activity'] = torch.where(state[prefix+'ref_kinds'][:,0] != 0,
                     torch.full_like(self.activity,self.activity_config.default), 0.)

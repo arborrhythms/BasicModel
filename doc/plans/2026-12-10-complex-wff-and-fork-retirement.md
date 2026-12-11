@@ -1,6 +1,6 @@
 # Complex WFFs: joining clauses, and retiring the sentence fork
 
-*Specification, 2026-12-10. Not built. It gives the contract for a row that holds several clauses, `S₁ AND S₂ AND S₃`, and the order in which the separate explore and exploit passes are removed ([ModelLoop](../ModelLoop.md#one-loop-and-complex-wffs); [STM spec](2026-12-09-stm-cognition-and-bind.md#where-the-code-differs-now), item 3). Function names are those of `main` at `c819f5b6db`.*
+*Specification, 2026-12-10. Step 1 is built (2026-12-11, [as built](#step-1-as-built)); steps 2 and 3 are not. It gives the contract for a row that holds several clauses, `S₁ AND S₂ AND S₃`, and the order in which the separate explore and exploit passes are removed ([ModelLoop](../ModelLoop.md#one-loop-and-complex-wffs); [STM spec](2026-12-09-stm-cognition-and-bind.md#where-the-code-differs-now), item 3). Function names are those of `main` at `c819f5b6db`.*
 
 ## Decisions
 
@@ -201,8 +201,26 @@ An idea is found by its content alone.
 
 ## Not examined
 
-- **How a closed root is told from an open one** in `STMChunks`. The requirement is stated; the field that shows it was not found.
-- **The writer the sentence close uses for trees.** The close path already writes clauses and links for a sentence that never calls `remember`. Whether it can be given a clause record, or a second writer is needed, was not checked.
+- **An open delimiter in `STMChunks`.** No field that shows one was found, so the closed-root check does not look for it ([as built](#step-1-as-built)).
 - **The trials of thought and output** (`WalkTrials`, `LookForecast.ForecastTrial`). They are assumed to stand as they are once the reading is fixed. That follows from the single-pass branch in `Models.py`, which reuses the first reading, and was not traced further.
 - **Speaking a WFF.** Generation from several clauses is left to `query` and `act`, one clause at a time, and is not specified here.
 - **The size of the record.** `K × N × D` per row may be too large at the run's batch size. If so, the alternative is to write each node to MTM's temporary concept table at `remember` and keep references.
+
+## Step 1 as built
+
+Built 2026-12-11. The checks are in `test/test_item11_state_and_wff.py`.
+
+| Part | Where | Note |
+| --- | --- | --- |
+| The flag | `STMChunks.REMEMBERED` (field 23), `remembered`, `mark_remembered` | Set on the root alone. A node is cleared when it is allocated, so a root rebuilt from the same parts is new. |
+| A closed root | `STMChunks.closed` | False where a node at or under the root holds an operator and no operand. An open delimiter is not looked for. |
+| The record | `STMChunks.clause`; the carry in `SentenceAttends` | `K` is `stmCapacity` and `N` is `stmNodes`. Each `remember` copies the nodes, children, operator, order, evidence, place and time at and under the root. |
+| `remember` | `SentenceAttends`, the tree round | Requires a closed root that is not remembered and room in the records. A call that fails is counted with the round's failed operators. STM is not changed apart from the flag. |
+| The cover | `ValueOps.remember_clause`, `clause_field`, `cover_loss`, `residual_field` | `D(S)` is the decoded value of each concept: evidence for it where positive, against it where negative. |
+| The charge | `Models.py`, `memory.remember_reconstruction` | `ℓ_K` once for each row present, which is `ℓ_0` where nothing was remembered. |
+| The residual | `Attends._choose_round` | After a `remember` the round's cognitive state is given the residual as its open field. The [Attention specification](2026-12-10-attention-look-act.md), written later, removes the open field from that network's inputs; when it is built the residual leaves with it. |
+| The writer | `Memory.Ideas.write_wff`, with `wff_of`, `clauses_of`, `operands_of`, `is_wff` | A second writer beside the close path's own. A node is found by content only where its parts there are the same. The WFF's row holds its time and no place. |
+| Position | `Relations.position`; `append_relation(..., position=)` | 0 unordered, 1 the first operand, 2 the second. A checkpoint of before positions loads as unordered. |
+| The label | Removed | `state_code`, `dedup_state`, `_state_codes`, `_dedup_state_row`, `ComplexWFF`, `measure_in_state`, `query_across_states`, `remember_to_ltm`. `append_meaning(by_content=True)` finds a row by content. |
+
+Kept: `source_event_id` and its readers on `Ideas`. They hold the common source of the readings `comprehend_superposition` writes (item 1.25), where evidence is counted once. The sentence close no longer groups a WFF by them.

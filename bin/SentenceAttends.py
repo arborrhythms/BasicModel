@@ -15,7 +15,7 @@ import contextlib
 from typing import NamedTuple
 from collections.abc import Sequence
 from Memory import STMChunks, STMAttendHistory
-from ValueOps import remember_to_ltm
+from ValueOps import cover_loss, remember_clause, residual_field
 import torch
 from torch.nn import functional as F
 
@@ -1267,18 +1267,27 @@ class Attends:
             if s.has_remember and grammar[2][0] is not None:
                 stm0 = grammar[2][0]
                 d_stm = int(stm0[STMChunks.BUFFER].shape[-1])
-                # The sentence's remember records: a count, then one row per
-                # remember. The bound is fixed for the compiled loop at
-                # stmCapacity, the width of the vine.
+                # The sentence's clause records: a count, then for each
+                # remember a copy of the tree at the root (the fields
+                # ``STMChunks.clause`` gives, each ``[B, K, N, ...]``), the
+                # root's slot and whether the record is in use, and last the
+                # row's cover of the open field. ``K`` is fixed for the
+                # compiled loop at stmCapacity, the width of the vine; ``N`` is
+                # the nodes STM holds.
                 rem_cap = int(STMChunks.entries(stm0))
+                dev0 = inputs.current.device
+                def _record(field, fill=0):
+                    like = stm0[field]
+                    return torch.full((B_init, rem_cap, *like.shape[1:]), fill, dtype=like.dtype, device=like.device)
                 rem_carry = (
-                    torch.zeros((B_init,), dtype=torch.long, device=inputs.current.device),
-                    stm0[STMChunks.BUFFER].new_zeros((B_init, rem_cap, d_stm)),
-                    stm0[STMChunks.TRUTH].new_zeros((B_init, rem_cap, 2)),
-                    torch.full((B_init, rem_cap), -1, dtype=torch.long, device=inputs.current.device),
-                    torch.zeros((B_init, rem_cap), dtype=torch.bool, device=inputs.current.device),
-                    stm0[STMChunks.BUFFER].new_zeros((B_init,)),
-                    torch.zeros((B_init,), dtype=torch.long, device=inputs.current.device),
+                    torch.zeros((B_init,), dtype=torch.long, device=dev0),
+                    _record(STMChunks.BUFFER), _record(STMChunks.CHILDREN, -1),
+                    _record(STMChunks.OPERATOR, -1), _record(STMChunks.ORDERS, -1),
+                    _record(STMChunks.TRUTH), _record(STMChunks.WHERE), _record(STMChunks.WHEN),
+                    torch.zeros((B_init, rem_cap, stm0[STMChunks.STACK].shape[1]), dtype=torch.bool, device=dev0),
+                    torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
+                    torch.zeros((B_init, rem_cap), dtype=torch.bool, device=dev0),
+                    torch.zeros_like(s.held[:, :int(s.owner.nVectors), :]),
                 )
             else:
                 rem_carry = None
@@ -1467,45 +1476,40 @@ class Attends:
                     if not capturing or {'apply', 'dequeue'} & enabled_tree:
                         stm = STMChunks.dequeue(stm, leaving)
                     if rem_carry is not None and (not capturing or 'remember' in enabled_tree):
-                        rem_count, rem_vecs, rem_truth, rem_orders, rem_valid, rem_loss_sum, rem_loss_count = rem_carry
-                        # remember requires only a root. When the sentence's
-                        # records are full it does nothing, and is charged
-                        # as any operator whose precondition fails.
+                        rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_cover = rem_carry
+                        # remember requires a closed root that it has not
+                        # recorded as it stands, and room in the records.
+                        # Otherwise it does nothing, and is charged as any
+                        # operator whose precondition fails.
                         rem_cap = rem_valid.shape[1]
-                        remembering = (tree == names.index('remember')) & rooted & (rem_count < rem_cap)
+                        chose_remember = tree == names.index('remember')
+                        remembering = (chose_remember & STMChunks.closed(stm) & ~STMChunks.remembered(stm)
+                                       & (rem_count < rem_cap))
+                        remember_failed = chose_remember & ~remembering
                         if capturing or bool(remembering.any()):
-                            root_slot = STMChunks.root(stm).clamp_min(0)
-                            root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
-                            root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
-                            root_order = STMChunks.parse_read(stm[STMChunks.ORDERS], root_slot)
-                            open_v = s.held[:, :int(s.owner.nVectors), :]
-                            rem_eval = remember_to_ltm(
-                                None,
-                                root_vec,
-                                open_v,
-                                prior_ideas=rem_vecs,
-                                prior_valid=rem_valid,
-                                symbol_decoder=s.codebook_w,
-                                gate=remembering,
-                            )
-                            per_item_loss = rem_eval['per_item_loss'].to(rem_loss_sum.dtype)
-                            rem_loss_sum = rem_loss_sum + torch.where(remembering, per_item_loss, 0.0)
-                            rem_loss_count = rem_loss_count + remembering.long()
+                            clause = STMChunks.clause(stm)
+                            root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
+                            rem_cover = remember_clause(
+                                rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
+                                symbol_decoder=s.codebook_w, gate=remembering,
+                            )['cover']
                             slot_mask = remembering[:, None] & (
                                 torch.arange(rem_cap, device=remembering.device)[None] == rem_count[:, None]
                             )
-                            rem_vecs = torch.where(slot_mask[..., None], root_vec[:, None, :].to(rem_vecs), rem_vecs)
-                            rem_truth = torch.where(slot_mask[..., None], root_truth[:, None, :].to(rem_truth), rem_truth)
-                            rem_orders = torch.where(slot_mask, root_order[:, None].to(rem_orders), rem_orders)
+                            def _keep(old, new):
+                                mask = slot_mask.reshape(*slot_mask.shape, *([1] * (old.ndim - 2)))
+                                return torch.where(mask, new[:, None].to(old.dtype), old)
+                            rem_tree = [_keep(old, clause[name]) for old, name in zip(
+                                rem_tree, ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when'))]
+                            rem_held = _keep(rem_held, clause['held'])
+                            rem_root = _keep(rem_root, clause['root'])
                             rem_valid = rem_valid | slot_mask
                             rem_count = rem_count + remembering.long()
-                            # Pop only the committed root so shared Idea fragments remain in STM
-                            # for subsequent clauses of the complex WFF (S₁ AND S₂ ...).
-                            stm = STMChunks.dequeue(stm, remembering)
-                            rem_carry = (
-                                rem_count, rem_vecs, rem_truth, rem_orders, rem_valid,
-                                rem_loss_sum, rem_loss_count,
-                            )
+                            # STM keeps the clause: only the root's flag is set,
+                            # so later clauses of the WFF can share its parts.
+                            stm = STMChunks.mark_remembered(stm, remembering)
+                            rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_cover)
+                        failed_ops = failed_ops + remember_failed.long()
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_reverse and getattr(self.model, 'round_reverse_rules', False):
                 stm, lang, feedback = grammar[2]
@@ -1650,7 +1654,10 @@ class Attends:
             self._eager_round_meta = None
             self._eager_turn_int = None
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
-        self._remember_records = final_rem_carry
+        # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
+        # ``ℓ_0`` (the cover is zero) where nothing was remembered.
+        self._remember_records = (None if final_rem_carry is None else (
+            *final_rem_carry, cover_loss(final_rem_carry[-1], s.held[:, :int(s.owner.nVectors), :])))
         self._final_pool_tail = _pool_tail_of(final_pool_carry)
         if not torch.compiler.is_compiling() and isinstance(final_pool_carry, tuple):
             mtm_bl = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
@@ -2111,7 +2118,9 @@ class Attends:
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
-                remember=rooted if rem_carry is not None else torch.zeros_like(rooted),
+                remember=((rooted & STMChunks.closed(held_stack) & ~STMChunks.remembered(held_stack)
+                           & (rem_carry[0] < rem_carry[-2].shape[1]))
+                          if rem_carry is not None else torch.zeros_like(rooted)),
             )
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
@@ -2183,8 +2192,23 @@ class Attends:
                 lit = lit_symbols(s.owner, inputs.current)
                 self._lit_symbols_cache = (lit_key, inputs.current, cb_w, lit)
         pool_tail = _pool_tail_of(pool_carry)
+        # After a remember the attention network reads the residual in place
+        # of the open field: what the WFF has not yet accounted for. The
+        # tensor is kept until the cover changes, so a round's caches hold.
+        opened = s.held
+        if rem_carry is not None:
+            cover = rem_carry[-1]
+            kept = getattr(self, '_residual_cache', None)
+            if (not torch.compiler.is_compiling() and kept is not None
+                    and kept[0] is s.held and kept[1] is cover):
+                opened = kept[2]
+            else:
+                width = cover.shape[1]
+                opened = torch.cat((residual_field(s.held[:, :width], cover), s.held[:, width:]), dim=1)
+                if not torch.compiler.is_compiling():
+                    self._residual_cache = (s.held, cover, opened)
         cog = inputs.cognitive_state(
-            s.held,
+            opened,
             tail_seats=pool_tail,
             bind_slots=(s.bind_slots if pool_tail is not None else 0),
         )
@@ -2216,7 +2240,7 @@ class Attends:
                     attention_units = inputs.memory.new_zeros((len(open_rows), width))
                 else:
                     att_key = (
-                        id(s.held), getattr(s.held, '_version', None),
+                        id(opened), getattr(opened, '_version', None),
                         id(inputs.memory), getattr(inputs.memory, '_version', None),
                         id(inputs.where), getattr(inputs.where, '_version', None),
                         id(s.observation.when_code), getattr(s.observation.when_code, '_version', None),
@@ -2239,7 +2263,7 @@ class Attends:
                         self._attention_units_cache = (
                             att_key,
                             attention_units,
-                            (s.held, inputs.memory, inputs.where, left, held_stack, pool_tail),
+                            (opened, inputs.memory, inputs.where, left, held_stack, pool_tail),
                         )
         tree_key = round_key(chooser, held_stack, cog.opened, lit)
         precomputed_menu = None

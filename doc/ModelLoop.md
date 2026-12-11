@@ -108,7 +108,7 @@ The result is one complex WFF built from Ideas and Relations. "Alec typed" is th
 
 A relation is kept whole, with its ordered operands. If the field supports both "Alec helped Bea" and "Bea helped Alec", pooling the people and the verb loses who helped whom; two whole clauses under AND do not. Each clause carries the `.state` its own looks wrote, because that is already part of its concepts. The row is scored for the validity of the WFF and for how well it reconstructs the open-attention conceptual field.
 
-This is the design. The code still runs separate passes (`architecture.singlePassExplore`), and no operator yet joins remembered clauses without pooling them: `conjunction` is the meet of two ideas.
+The joining of clauses is built ([Complex WFFs, step 1](plans/2026-12-10-complex-wff-and-fork-retirement.md#step-1-as-built)): `remember` records the clause at the root and leaves STM as it was, and the sentence close writes each clause as its tree and one row for the WFF. The code still runs separate passes (`architecture.singlePassExplore`); their removal is steps 2 and 3 of that specification.
 
 ## Operators
 

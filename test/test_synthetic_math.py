@@ -260,33 +260,53 @@ def test_clause_exam_reuses_one_read_and_requires_both_clauses():
     assert sum(row['task'] == 'agreement' for row in errors) == 2
 
 
-def test_generated_clauses_retain_ordered_operands_in_one_memory_event():
+def test_generated_clauses_retain_ordered_operands_in_one_wff():
     from Memory import LTM0
     from SyntheticMath import clause_examples
-    from ValueOps import query_across_states, remember_to_ltm
+    from ValueOps import remember_clause
 
     # A controlled compositional encoder isolates the memory contract from
     # language acquisition. Only the three words supply each idea's values.
     names = ('Alec', 'Bea')
     verbs = ('helped', 'thanked')
-    basis = torch.eye(2)
+    basis = torch.eye(6)
     for case in clause_examples('test'):
         if case.task != 'agreement':
             continue
         clauses = [clause.split() for clause in case.text.split(' and ')]
-        ideas = torch.stack([torch.cat((basis[names.index(subject)], basis[verbs.index(verb)],
-                                        basis[names.index(patient)])) for subject, verb, patient in clauses])
-        store = LTM0(22, capacity=8, percept_width=16, content_width=6)
-        for i, idea in enumerate(ideas):
-            result = remember_to_ltm(store, idea, ideas.sum(0), source_event_id=case.text,
-                                     prior_ideas=ideas[:i].unsqueeze(0) if i else None)
-        assert result['reconstruction_loss'].item() == 0
-        rows = store.rows_for_source_event(case.text)
-        assert len(rows) == len(clauses)
-        for row, (subject, verb, patient) in zip(rows, clauses, strict=True):
-            actor, action, recipient = store.slots[row, :6].reshape(3, 2).argmax(-1).tolist()
-            assert (names[actor], verbs[action], names[recipient]) == (subject, verb, patient)
-        answer = query_across_states(store, torch.eye(6)[2], source_event_id=case.text)
-        assert tuple(answer['rows']) == tuple(rows)
-        assert answer['agrees'] == (case.answer == 'yes')
-        assert answer['ambiguous'] == (case.answer == 'no')
+        store = LTM0(22, capacity=32, percept_width=16, content_width=6)
+        records, roots = [], []
+        for subject, verb, patient in clauses:
+            # A clause is a tree: its root over who acted and who received.
+            actor, recipient = basis[names.index(subject)], basis[4 + names.index(patient)]
+            root = actor + basis[2 + verbs.index(verb)] + recipient
+            roots.append(root)
+            records.append(dict(
+                held=torch.ones(3, dtype=torch.bool), root=2, nodes=torch.stack((actor, recipient, root)),
+                children=torch.tensor([[-1, -1], [-1, -1], [0, 1]]),
+                orders=torch.tensor([0, 0, 1]), truth=torch.zeros(3, 2)))
+        # The clauses cover the field they were read from, with nothing left.
+        field = torch.stack((torch.stack(roots).amax(0), torch.zeros(6)), -1)[None]
+        cover = torch.zeros_like(field)
+        for root in roots:
+            result = remember_clause(cover, root[None], field)
+            cover = result['cover']
+        assert result['loss'].item() == 0 and result['residual'].abs().sum().item() == 0
+        written = store.write_wff(records)
+        rows = written['roots']
+        assert len(rows) == len({tuple(c) for c in clauses})
+        assert (written['wff'] is not None) == (len(rows) >= 2)
+        if written['wff'] is not None:
+            assert set(store.clauses_of(written['wff'])) == set(rows)
+        said = set()
+        for row in rows:
+            first, second = store.operands_of(row)
+            actor = store.slots[first, :2].argmax().item()
+            recipient = store.slots[second, 4:6].argmax().item()
+            action = store.slots[row, 2:4].argmax().item()
+            said.add((names[actor], verbs[action], names[recipient]))
+        assert said == {tuple(c) for c in clauses}
+        # "Did everyone help?": every clause of the WFF answers alike, or not.
+        helped = [store.slots[row, 2].item() >= 0.5 for row in rows]
+        assert all(helped) == (case.answer == 'yes')
+        assert (any(helped) and not all(helped)) == (case.answer == 'no')

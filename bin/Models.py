@@ -7767,8 +7767,7 @@ class BasicModel(BaseModel):
                 row = self.ltm.append_meaning(
                     meaning,
                     trust=reading.support_true - reading.support_false,
-                    state_code=reading.state_code,
-                    dedup_state=True,
+                    by_content=True,
                     source_event_id=source_event_id,
                     order=int(getattr(reading, 'order', -1)),
                 )
@@ -7788,7 +7787,6 @@ class BasicModel(BaseModel):
         stm_state=None,
         *,
         trust: float = 1.0,
-        state_code=None,
         commit: bool = True,
         include_parts: bool = False,
         source_event_id=None,
@@ -7856,8 +7854,6 @@ class BasicModel(BaseModel):
             ltm_row = self.ltm.append_meaning(
                 meaning,
                 trust=trust,
-                state_code=state_code,
-                dedup_state=(state_code is not None),
                 order=top_order,
                 source_event_id=source_event_id,
             )
@@ -22386,23 +22382,20 @@ class BasicModel(BaseModel):
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
         pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
         if store is not None and pending_rem is not None:
-            rem_vecs, rem_truth, rem_orders, rem_valid = pending_rem
-            from ValueOps import remember_to_ltm
-            B_rem, n_rem = rem_valid.shape
-            for b in range(B_rem):
+            # Each row's WFF: its clauses as trees, and one row for the WFF
+            # where there are two or more (``Memory.Ideas.write_wff``).
+            names = ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when', 'held', 'root')
+            rem_valid = pending_rem[-1]
+            for b in range(rem_valid.shape[0]):
                 if active is not None and not bool(active[b]):
                     continue
-                for r_i in range(n_rem):
-                    if not bool(rem_valid[b, r_i]):
-                        continue
-                    remember_to_ltm(
-                        store,
-                        rem_vecs[b, r_i],
-                        rem_vecs[b, r_i],
-                        evidence=rem_truth[b, r_i],
-                        order=int(rem_orders[b, r_i].item()),
-                        source_event_id=(('sentence', int(sid)), b),
-                    )
+                clauses = [{name: value[b, k] for name, value in zip(names, pending_rem)}
+                           for k in range(rem_valid.shape[1]) if bool(rem_valid[b, k])]
+                # Two rows for a node of two-lane evidence, one for the WFF.
+                needed = 2 * sum(int(c['held'].sum()) for c in clauses) + 1
+                if (clauses and len(store) + needed <= store.capacity
+                        and len(store.parts) + needed < store.parts.capacity):
+                    store.write_wff(clauses)
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
             self.conceptualSpace.stm.model_state.publish_heads(self._sentence_ticks[int(sid)], roots)
@@ -23863,21 +23856,19 @@ class BasicModel(BaseModel):
                                 [r if r is not None else _empty_like_rem() for r in rem_recs],
                                 selected,
                             ))
-                        _r_count, r_vecs, r_truth, r_orders, r_valid, r_loss_sum, r_loss_count = win_rem
-                        has_rem = present & (r_loss_count > 0)
-                        if torch.compiler.is_compiling() or bool(has_rem.any()):
-                            mean_rem_loss = r_loss_sum / r_loss_count.clamp_min(1).to(r_loss_sum.dtype)
-                            close_errors.error(
-                                'memory.remember_reconstruction',
-                                mean_rem_loss,
-                                1.0,
-                                mask=has_rem,
-                                category='reconstruction',
-                            )
+                        _r_count, *r_clauses, r_valid, _r_cover, r_charge = win_rem
+                        # ``ℓ_K`` once for the row's whole WFF, and ``ℓ_0``
+                        # for a row that remembered nothing.
+                        close_errors.error(
+                            'memory.remember_reconstruction',
+                            r_charge,
+                            1.0,
+                            mask=present,
+                            category='reconstruction',
+                        )
                         if not torch.compiler.is_compiling() and bool(r_valid.any()):
                             self._pending_direct_remembers = (
-                                r_vecs.detach(), r_truth.detach(), r_orders.detach(), r_valid.detach()
-                            )
+                                *(t.detach() for t in r_clauses), r_valid.detach())
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:

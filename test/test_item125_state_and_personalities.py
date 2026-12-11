@@ -169,9 +169,10 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     assert not torch.allclose(encoded[0], encoded[-1], atol=0.5)
 
     state = STMChunks.empty(2, 4, 8, percepts=2)
-    assert len(state) == len(STMChunks.FIELDS) == 23
+    assert len(state) == len(STMChunks.FIELDS) == 24
     assert STMChunks.STATE == 21
     assert STMChunks.RECENCY == 22
+    assert STMChunks.REMEMBERED == 23
     assert state[STMChunks.STATE].shape == (2, 8, 2)
     st_list = list(state)
     st_list[STMChunks.STACK] = st_list[STMChunks.STACK].clone()
@@ -181,16 +182,19 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     flat = STMChunks.flat_view(stamped)
     torch.testing.assert_close(flat.state[0, 0], encoded[3])
 
-    # LTM0 deduplicates repeated writes at the same (what/where/when, state) address.
+    # LTM0 finds an idea by its content alone: a repeated write is one row,
+    # and no label beside the store tells two readings apart.
     ltm = LTM0(16, 16, percept_width=16)
     vec = torch.zeros(16); vec[0] = 0.8; vec[2] = 0.4
     m = ConceptualMeaning.from_description(vec)
-    r0 = ltm.append_meaning(m, trust=0.7, state_code=encoded[0], dedup_state=True)
-    r1 = ltm.append_meaning(m, trust=0.7, state_code=encoded[0], dedup_state=True)
-    r2 = ltm.append_meaning(m, trust=0.7, state_code=encoded[4], dedup_state=True)
+    other = ConceptualMeaning.from_description(vec.roll(1))
+    r0 = ltm.append_meaning(m, trust=0.7, by_content=True)
+    r1 = ltm.append_meaning(m, trust=0.7, by_content=True)
+    r2 = ltm.append_meaning(other, trust=0.7, by_content=True)
     assert r0 == r1 == 0
     assert r2 == 1
     assert len(ltm) == 2
+    assert not hasattr(ltm, '_state_codes')
 
 
 def test_erasmus_reconstructs_discontiguous_basic_space_regions(tmp_path, monkeypatch):
