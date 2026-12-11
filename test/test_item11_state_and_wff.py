@@ -369,6 +369,22 @@ def test_no_row_carries_a_state_code_and_equal_content_is_one_row():
     assert 'dedup_state' not in inspect.signature(ideas.append_meaning).parameters
 
 
+def test_an_idea_that_carries_a_time_is_found_again_by_its_content():
+    """The store stamps the tick of the write over a row's time, so the time
+    a node carried is no part of how it is found."""
+    ltm = LTM0(24, capacity=8, percept_width=16, content_width=8)
+    point = torch.randn(24)
+    assert bool(point[ltm.when_start:ltm.when_start + 4].any())
+    row = ltm.append_idea(point, trust=0.5, by_content=True)
+    assert ltm.row_by_content(point) == row
+    assert ltm.append_idea(point, trust=0.5, by_content=True) == row and len(ltm) == 1
+    other = point.clone(); other[0] += 1.0
+    assert ltm.row_by_content(other) is None
+    clause = dict(held=torch.ones(1, dtype=torch.bool), root=0, nodes=point[None],
+                  children=torch.full((1, 2), -1), orders=torch.zeros(1, dtype=torch.long), truth=torch.zeros(1, 2))
+    assert ltm.write_wff([clause])['roots'] == (row,) and len(ltm) == 1
+
+
 def _cover_case():
     V = 8
     decoder = torch.eye(V)
@@ -537,6 +553,66 @@ def test_loop_repeat_fails_and_two_roots_write_one_wff(tmp_path, monkeypatch):
         assert len(wffs) == 1 and model.ltm.wff_of(roots[1]) == wffs
         assert set(model.ltm.clauses_of(wffs[0])) == set(roots)
         assert model.ltm.is_wff(wffs[0]) and not model.ltm.is_wff(roots[0])
+    finally:
+        model.End()
+
+
+def test_segment_score_function_credits_each_round_with_its_own_difference():
+    from SentenceCredit import segment_score_function
+    logits = torch.zeros(2, 3, requires_grad=True)
+    probabilities = logits.sigmoid()
+    scale = torch.full((2, 3), 2.0)
+    mask = torch.tensor([[True, True, False], [True, False, False]])
+    difference = torch.tensor([[-1.0, 0.5, 4.0], [0.0, 3.0, 3.0]])
+    surrogate, record = segment_score_function(probabilities, scale, mask, difference)
+    torch.testing.assert_close(surrogate, torch.tensor([0.5 * 2 * (-1.0 + 0.5), 0.0]))
+    surrogate.sum().backward()
+    # A round outside the mask, or with no difference, has no gradient.
+    assert logits.grad[0, 2] == 0 and (logits.grad[1] == 0).all()
+    assert logits.grad[0, 0] < 0 < logits.grad[0, 1]
+    assert record['mask'].tolist() == [[True, True, False], [False, False, False]]
+
+
+def test_loop_credits_each_segment_by_its_clause_pair(tmp_path, monkeypatch):
+    """ΔC_k = (ℓ_k − ℓ_{k−1}) + the cost of the rounds of segment k; none after the last clause."""
+    from SentenceAttends import REM_LOSS, REM_ROUND, REM_VALID
+    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember dequeue")
+    from test_item17_places import nominate
+    from test_item18_expect import read
+    try:
+        assert model.single_pass_explore
+        nominate(model, ("alpha", "beta", "gamma"))
+        _script_tree_ops(model, monkeypatch, ['remember', 'dequeue', 'remember'])
+        kept = []
+        orig = Attends.clause_credit
+
+        def spy(self, round_cost):
+            out = orig(self, round_cost)
+            kept.append((self, round_cost, out))
+            return out
+
+        monkeypatch.setattr(Attends, "clause_credit", spy)
+        read(model, "alpha beta", training=True)
+        assert kept
+        looks, cost, (difference, mask) = kept[0]
+        records = looks._remember_records
+        valid, at, loss = records[REM_VALID][0], records[REM_ROUND][0], records[REM_LOSS][0]
+        assert valid.tolist()[:3] == [True, True, False]
+        first, second = int(at[0]), int(at[1])
+        assert 0 <= first < second < looks._round_count
+        for r in range(looks._round_count):
+            if r <= first:
+                want = float(loss[1] - loss[0]) + cost * (first + 1)
+            elif r <= second:
+                want = float(loss[2] - loss[1]) + cost * (second - first)
+            else:
+                assert not bool(mask[0, r])
+                continue
+            assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
+        # The charge of the row is the loss after its last clause.
+        assert float(records[-1][0].detach()) == pytest.approx(float(loss[2]), rel=1e-5, abs=1e-6)
+        details = model._last_clause_score_function
+        assert details['mask'].shape == mask.shape
     finally:
         model.End()
 

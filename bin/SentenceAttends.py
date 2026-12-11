@@ -16,6 +16,9 @@ from typing import NamedTuple
 from collections.abc import Sequence
 from Memory import STMChunks, STMAttendHistory
 from ValueOps import cover_loss, remember_clause, residual_field
+
+# Places in the loop's clause records (``rem_carry``).
+REM_VALID, REM_ROUND, REM_LOSS = 10, 11, 12
 import torch
 from torch.nn import functional as F
 
@@ -1276,6 +1279,7 @@ class Attends:
                 # the nodes STM holds.
                 rem_cap = int(STMChunks.entries(stm0))
                 dev0 = inputs.current.device
+                open0 = s.held[:, :int(s.owner.nVectors), :]
                 def _record(field, fill=0):
                     like = stm0[field]
                     return torch.full((B_init, rem_cap, *like.shape[1:]), fill, dtype=like.dtype, device=like.device)
@@ -1287,7 +1291,13 @@ class Attends:
                     torch.zeros((B_init, rem_cap, stm0[STMChunks.STACK].shape[1]), dtype=torch.bool, device=dev0),
                     torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
                     torch.zeros((B_init, rem_cap), dtype=torch.bool, device=dev0),
-                    torch.zeros_like(s.held[:, :int(s.owner.nVectors), :]),
+                    # The round each clause was remembered at, and the loss
+                    # of the cover after it: column 0 holds ``ℓ_0`` and
+                    # column ``k`` holds ``ℓ_k``, for credit by clause pairs.
+                    torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
+                    torch.cat((cover_loss(torch.zeros_like(open0), open0)[:, None].detach(),
+                               open0.new_zeros((B_init, rem_cap))), 1),
+                    torch.zeros_like(open0),
                 )
             else:
                 rem_carry = None
@@ -1476,7 +1486,7 @@ class Attends:
                     if not capturing or {'apply', 'dequeue'} & enabled_tree:
                         stm = STMChunks.dequeue(stm, leaving)
                     if rem_carry is not None and (not capturing or 'remember' in enabled_tree):
-                        rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_cover = rem_carry
+                        rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover = rem_carry
                         # remember requires a closed root that it has not
                         # recorded as it stands, and room in the records.
                         # Otherwise it does nothing, and is charged as any
@@ -1489,10 +1499,11 @@ class Attends:
                         if capturing or bool(remembering.any()):
                             clause = STMChunks.clause(stm)
                             root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
-                            rem_cover = remember_clause(
+                            joined = remember_clause(
                                 rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
                                 symbol_decoder=s.codebook_w, gate=remembering,
-                            )['cover']
+                            )
+                            rem_cover = joined['cover']
                             slot_mask = remembering[:, None] & (
                                 torch.arange(rem_cap, device=remembering.device)[None] == rem_count[:, None]
                             )
@@ -1504,11 +1515,15 @@ class Attends:
                             rem_held = _keep(rem_held, clause['held'])
                             rem_root = _keep(rem_root, clause['root'])
                             rem_valid = rem_valid | slot_mask
+                            # ``rounds`` stands after this round's choice.
+                            rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
+                            after = F.pad(slot_mask, (1, 0))
+                            rem_loss = torch.where(after, joined['loss'].detach()[:, None].to(rem_loss), rem_loss)
                             rem_count = rem_count + remembering.long()
                             # STM keeps the clause: only the root's flag is set,
                             # so later clauses of the WFF can share its parts.
                             stm = STMChunks.mark_remembered(stm, remembering)
-                            rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_cover)
+                            rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover)
                         failed_ops = failed_ops + remember_failed.long()
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_reverse and getattr(self.model, 'round_reverse_rules', False):
@@ -1729,6 +1744,35 @@ class Attends:
                                                for name in ('error', 'mass', 'scored')), strict=True))
         for turn in turns:
             record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
+
+    def clause_credit(self, round_cost):
+        """Credit by clause pairs. The WFF before a clause and the WFF after
+        it differ by the choices of the rounds between the two calls of
+        ``remember``, so every round of segment ``k`` is given
+
+            ``ΔC_k = (ℓ_k − ℓ_{k−1}) + round_cost × the rounds of segment k``
+
+        with the first clause compared against the empty WFF. Returns the
+        difference ``[B, R]`` and the rounds it applies to ``[B, R]``: those
+        up to the row's last ``remember`` where more than one operator could
+        be taken. The rounds after the last clause have no pair inside the
+        row. ``None`` where the loop kept no clause records."""
+        records = getattr(self, '_remember_records', None)
+        if records is None or self._compose_rounds is None or not self._round_count:
+            return None
+        valid, at, loss = records[REM_VALID], records[REM_ROUND], records[REM_LOSS]
+        R = self._round_count
+        turn = torch.arange(R, device=at.device)[None, :, None]              # [1, R, 1]
+        # The clause each round leads to: the count of clauses remembered
+        # before it.
+        segment = (valid[:, None, :] & (at[:, None, :] < turn)).sum(-1)      # [B, R]
+        inside = segment < valid.sum(-1, keepdim=True)
+        k = segment.clamp_max(valid.shape[1] - 1)
+        end = at.gather(1, k)
+        start = torch.where(k > 0, at.gather(1, (k - 1).clamp_min(0)), -1)
+        gain = loss.gather(1, k + 1) - loss.gather(1, k)
+        difference = gain + float(round_cost) * (end - start).to(gain)
+        return difference.detach(), inside & self.round_column('eligible')
 
     def round_column(self, name):
         """The chosen rounds as [stream, round, ...], in the layout used for credit."""
@@ -2119,7 +2163,7 @@ class Attends:
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
                 remember=((rooted & STMChunks.closed(held_stack) & ~STMChunks.remembered(held_stack)
-                           & (rem_carry[0] < rem_carry[-2].shape[1]))
+                           & (rem_carry[0] < rem_carry[REM_VALID].shape[1]))
                           if rem_carry is not None else torch.zeros_like(rooted)),
             )
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)

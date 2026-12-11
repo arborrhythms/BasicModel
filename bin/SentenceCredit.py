@@ -144,6 +144,23 @@ def score_function(probabilities, scale, mask, costs):
                         probabilities=probabilities.detach(), scale=scale)
 
 
+def segment_score_function(probabilities, scale, mask, difference):
+    """The ``p(a) ΔC`` surrogate with a cost difference for every round:
+    credit by clause pairs, where the WFF before a clause is the path kept
+    and the WFF after it is the departure. ``probabilities`` ``[B, R]`` the
+    chance each round gave what it took, ``scale`` its proposal correction,
+    ``mask`` the rounds credited and ``difference`` ``[B, R]`` their ``ΔC``.
+    A round with no difference registers nothing."""
+    difference = difference.detach().to(probabilities)
+    scale = scale.detach().to(probabilities)
+    trained = mask & difference.ne(0) & torch.isfinite(scale) & (scale > 0)
+    probability = torch.where(trained, probabilities, 0.)
+    correction = torch.where(trained, scale, 0.)
+    result = (probability * correction * torch.where(trained, difference, 0.)).sum(-1)
+    return result, dict(difference=difference, mask=trained.detach(),
+                        probabilities=probabilities.detach(), scale=scale)
+
+
 def reader_weights(parts, active, draw, *, winner=None):
     """One answer exposure, shared with every compose departure and its exploit."""
     if draw is None:

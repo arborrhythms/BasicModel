@@ -158,7 +158,7 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         def inspect_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
                           pool_carry=None, rem_carry=None):
             if rem_carry is not None:
-                count, nodes, valid = rem_carry[0], rem_carry[1], rem_carry[-2]
+                count, nodes, valid = rem_carry[0], rem_carry[1], rem_carry[10]
                 assert valid.shape[1] == model.conceptualSpace.stm.capacity
                 assert nodes.shape[:3] == (1, valid.shape[1], held_stack[STMChunks.STACK].shape[1])
                 observed_records.append((

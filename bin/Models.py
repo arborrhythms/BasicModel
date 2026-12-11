@@ -1964,7 +1964,7 @@ class BaseModel(Mereology, nn.Module):
         arch = cfg["architecture"]
         self._configure_generate_budget(arch.get('generateBudget', 32))
         self.separate_chooser = bool(arch.get('separateChooser', False))
-        self.single_pass_explore = bool(TheXMLConfig.get('architecture.singlePassExplore', default=False))
+        self.single_pass_explore = bool(TheXMLConfig.get('architecture.singlePassExplore', default=True))
         self.explore_paths = int(arch['explorePaths'])
         if self.explore_paths < 0:
             raise ValueError('explorePaths must be nonnegative')
@@ -23635,6 +23635,23 @@ class BasicModel(BaseModel):
                 if growth:
                     ForecastTrial.keep_forecasts(self, growth, selected, winner_indices)
                 wins, costs = selected.ne(0), audit['costs']
+                if (self.single_pass_explore and self._sentence_training and self.training
+                        and look_trials and look_trials[0] is not None):
+                    # One reading has no departure to compare its choices
+                    # with: each is credited by the clause its rounds led to.
+                    from Language import configured_operator_cost
+                    credited = look_trials[0].clause_credit(configured_operator_cost())
+                    if credited is not None:
+                        from SentenceCredit import segment_score_function
+                        from ObjectiveOwnership import policy_objective
+                        policy, details = segment_score_function(
+                            look_trials[0].round_column('probability'),
+                            look_trials[0].round_column('proposal'), credited[1], credited[0])
+                        self._last_clause_score_function = details
+                        if policy.requires_grad:
+                            complete_paths[0].registry.add(
+                                'output.clause_score_function', policy, category='output',
+                                objective=policy_objective(self, 'compose', 'chooser'), side='A')
                 if single:
                     from SentenceCredit import credit_schedule
                     schedule = credit_schedule(draws)
