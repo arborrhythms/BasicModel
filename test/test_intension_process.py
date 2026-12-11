@@ -220,7 +220,10 @@ def test_unprocess_and_replay_gradients_train_sigma_and_wording(tmp_path, monkey
         weigh(owner, owner.add_concept_edge(upper[i], basic[0]), 0.1)
         weigh(owner, owner.link_delayed_concept(upper[i], basic[verb]), 0.1)
     only_stated(store, *upper)
-    owner.prepare_delay(1, torch.device("cpu"))
+    # model_for initializes the separate wording model on CPU and changes
+    # the allocation default. Keep semantic replay on the Sigma's device.
+    sigma1 = store.sigma_of(upper[0])[1]
+    owner.prepare_delay(1, sigma1.value.device)
 
     model = model_for(tmp_path, monkeypatch)
     pstore = model.perceptualSpace.percept_store
@@ -229,15 +232,14 @@ def test_unprocess_and_replay_gradients_train_sigma_and_wording(tmp_path, monkey
         admit(pstore, form)
 
     try:
-        sigma1 = store.sigma_of(upper[0])[1]
         opt = torch.optim.SGD([sigma1.value], lr=0.25)
 
-        n_vec = torch.zeros(owner.nVectors, 1, 1, 2)
-        v_vec = torch.zeros(owner.nVectors, 1, 1, 2)
+        n_vec = sigma1.value.new_zeros(owner.nVectors, 1, 1, 2)
+        v_vec = sigma1.value.new_zeros(owner.nVectors, 1, 1, 2)
         n_vec[basic[0], 0, 0, 0] = 0.8
         v_vec[basic[2], 0, 0, 0] = 0.8
 
-        target_event = torch.zeros(owner.nVectors, 1, 1, 2)
+        target_event = sigma1.value.new_zeros(owner.nVectors, 1, 1, 2)
         target_event[upper[0], 0, 0, 0] = 0.65
 
         # Continuous wording error from a trainable spoken tensor alongside semantic replay.
@@ -263,6 +265,8 @@ def test_unprocess_and_replay_gradients_train_sigma_and_wording(tmp_path, monkey
             loss.backward()
             assert sigma1.value.grad is not None and torch.isfinite(sigma1.value.grad).all()
             assert float(sigma1.value.grad.abs().sum()) > 0.0
+            assert wording_logits.grad is not None and torch.isfinite(wording_logits.grad).all()
+            assert float(wording_logits.grad.abs().sum()) > 0.0
             assert float(semantic.detach()) > 0.0 and float(wording.detach()) >= 0.0
             opt.step()
             w_opt.step()
