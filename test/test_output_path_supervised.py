@@ -195,6 +195,8 @@ def test_native_answer_uses_owned_ideas_without_dense_symbol_state(tmp_path, out
     nominated_forms(m, ["1 plus 2", "3 plus 4"])
     from reading_fixtures import read_in_source_order
     read_in_source_order(m, monkeypatch)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(m, monkeypatch, operation='sum')
     m.eval()
     if output_loop:
         _stop(m)
@@ -217,7 +219,15 @@ def test_native_answer_uses_owned_ideas_without_dense_symbol_state(tmp_path, out
             u = replace(u, sentence_states=fields)
             # These dense compatibility carriers cannot own a production answer.
             owned = replace(u, symbolic_state=None, conceptual_state=None, answer_seed=None)
-            c = m.reverseOutput(owned, m.resolveAnswer(owned, (What.supervised(0), What.supervised(1))))
+            derivation = m.resolveAnswer(owned, (What.supervised(0), What.supervised(1)))
+            motor = m.reverseOutput(owned, derivation)
+            assert motor.trace[-1]['operation'] == 'output:single'
+            assert motor.concepts.shape == (2, 0, 1)
+            if owned.motor_cortex is None:
+                assert not motor.surface.any()
+            # Exercise the standalone generator with the same owned ideas.
+            prepared = replace(owned, sentence_records=(), motor_cortex=None)
+            c = m.reverseOutput(prepared, derivation)
         assert c.derivation.resolved
         assert c.concepts.shape[0] == 2 and c.concepts.shape[-1] == concept_width
         assert not torch.equal(c.concepts[0], c.concepts[1])
