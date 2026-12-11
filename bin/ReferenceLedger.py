@@ -509,7 +509,7 @@ class ReferenceLedger(nn.Module):
         if owner is not None:
             owner._priming_edge_revision = None
             if entry.refinement.get('member_kind') == 'percept':
-                row = owner._concept_row_of(symbol)
+                row = owner.symbol_seat(symbol)
                 for _, reference in entry.refinement['members']:
                     if reference[:1] != ('bp',):
                         raise ValueError('a percept collection requires basic percept references')

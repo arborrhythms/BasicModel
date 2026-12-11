@@ -648,12 +648,11 @@ class ClauseRows:
                     extension=getattr(value.identity.get('result_composition'), 'extension', ()))
                 from EpisodicMemory import for_meaning
                 event_episode = for_meaning(self, compacted) if compacted.extension else None
-                event_order = getattr(value, 'order', -1)
                 event_row = self.append_meaning(
                     compacted,
                     evidence=pair,
                     entry=event_episode,
-                    order=-1 if event_order is None else event_order,
+                    order=0,  # A separate event point has no retained referent.
                 )
                 event_occurrences[id(value)] = self.occurrence_of(event_row)
                 closing.occurrence_groups[self.occurrence_of(event_row)] = tuple(

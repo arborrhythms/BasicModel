@@ -130,7 +130,7 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     restore_weights = Models.BaseModel.load_weights
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
         concept_rows=256, part_rows=128,
-        architecture_overrides={'ltmConsolidation': True})
+        architecture_overrides={'ltmConsolidation': True, 'omissionTarget': 1})
     monkeypatch.setattr(Models.BaseModel, 'load_weights', restore_weights)
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
@@ -139,6 +139,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     # absolute reading, not a measurement of the untrained parser.
     read_in_source_order(model, monkeypatch)
     force_absolute_reading(model)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch, operation='conjunction')
     data = model.inputSpace.data
     manifest = dict(dataset='text', corpus=FINEWEB_CORPUS,
                     shards=[dict(path='fixture.parquet', size=123)])
@@ -194,6 +196,7 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     loaded = load_model(tmp_path/'tiny_chunk_model.xml', path, minimum_sentences=3)
     read_in_source_order(loaded, monkeypatch)
     force_absolute_reading(loaded)
+    take_binary_rules(loaded, monkeypatch, operation='conjunction')
     try:
         report = read_validation(loaded, sentences=4)
         assert len(report['observations']) == 4

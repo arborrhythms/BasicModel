@@ -29,6 +29,9 @@ def test_zero_meaning_departures_and_one_reader_step(config,walk,monkeypatch,eag
     import SentenceCredit
     model,_,data=_fresh_model('data/'+config+'.xml')
     model.single_pass_explore = False
+    from reading_fixtures import read_in_source_order, take_binary_rules
+    read_in_source_order(model, monkeypatch)
+    take_binary_rules(model, monkeypatch, operation='disjunction')
     original_forward=OperationSelectionLayer.forward
     original_departure=SentenceCredit.departure
     original_record=SentenceFork.record
@@ -51,7 +54,11 @@ def test_zero_meaning_departures_and_one_reader_step(config,walk,monkeypatch,eag
         draw['walk']=torch.full_like(draw['round'],0 if walk=='narrowing' else 1)
         draw['walk_rounds']=(narrowing.alternatives if walk=='narrowing' else compose).sum(-1)
         draw['candidate_round']=torch.full_like(draw['round'],-1)
-        draw['bind_round']=torch.full_like(draw['round'],-1)
+        for other in ('bind_round', 'thought_round', 'output_round', 'close_round'):
+            draw[other] = torch.full_like(draw['round'], -1)
+        # Only one walk is in the supplied proposal distribution.
+        draw['walk_count'] = (draw['walk_rounds'] > 0).long()
+        draw['walk'] = torch.where(draw['walk_count'] > 0, draw['walk'], -1)
         return draw
     def disjunction(module,x,**kwargs):
         refs=kwargs.get('reference_data')
@@ -85,14 +92,17 @@ def test_zero_meaning_departures_and_one_reader_step(config,walk,monkeypatch,eag
     monkeypatch.setattr(SentenceCredit,'departure',depart)
     monkeypatch.setattr(SentenceFork,'record',numeric_fork)
     monkeypatch.setattr(OperationSelectionLayer,'forward',disjunction)
-    snapshots=[]
-    original=model._sentence_path_cost
-    def cost(state,*args,**kwargs):
-        result=original(state,*args,**kwargs)
+    import WholePaths
+    snapshots = []
+    original_finish = WholePaths.finish
+    def capture(*args, **kwargs):
+        path = original_finish(*args, **kwargs)
+        state = path.state
         snapshots.append(dict(root=state[1][6].detach().clone(),
-            activation=state[1][0].detach().clone(), meanings=result[2]['meanings'], entries=result[2]['entries']))
-        return result
-    monkeypatch.setattr(model,'_sentence_path_cost',cost)
+            activation=state[1][0].detach().clone(), meanings=path.observation['meanings'],
+            entries=path.observation['entries']))
+        return path
+    monkeypatch.setattr(WholePaths, 'finish', capture)
     try:
         optimizer=model.getOptimizer(lr=.01)
         raw, target = next(iter(data.data_loader(split='train', num_streams=4)))

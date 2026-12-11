@@ -727,6 +727,7 @@ def percept_correction(recovered, expected):
 
 def percept_reconstruction(recovered, observed, expected):
     """Residual and full-signal errors with the identical detached teacher."""
+    recovered = recovered.to(torch.promote_types(recovered.dtype, observed.dtype))
     expected = expected.detach().to(recovered)
     target = (observed.detach().to(recovered) - expected).detach()
     correction = percept_correction(recovered, expected)

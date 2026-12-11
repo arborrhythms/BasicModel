@@ -9,7 +9,6 @@ def test_request_read_flat_stm_and_geometry_param_budget():
     from RequestRead import RequestRead
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES
 
-    torch.manual_seed(0)
     B, V, D, H, C = 2, 10000, 32, 64, 4
 
     class DummyCodebook:
@@ -41,7 +40,7 @@ def test_request_read_flat_stm_and_geometry_param_budget():
     memory = torch.rand(B, V, 2)
     found = torch.tensor([True, False])
     loc_state = torch.randn(B, 2 * WHERE_WIRES + WHEN_WIRES)
-    tail = torch.randn(B, 8)
+    tail = torch.randn(B, reader.tail_proj.in_features)
 
     # First exercise compiled fullgraph parity before mutating parameters/grad.
     if hasattr(torch, 'compile'):

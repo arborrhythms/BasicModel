@@ -254,6 +254,9 @@ def test_answer_materialises_as_its_own_conceptual_idea_and_realises_through_the
         supply_object(m._concept_owner(), word)
     m._staged_in_sub = None  # Subsequent raw forwards own fresh lexical staging.
     force_absolute_reading(m)
+    from reading_fixtures import read_in_source_order, take_binary_rules
+    read_in_source_order(m, monkeypatch)
+    take_binary_rules(m, monkeypatch, operation='conjunction')
     from meaning_fixtures import replay_thought_plan
     replay_thought_plan(m, monkeypatch, lambda root, active, actions, **kw: None)
     with torch.no_grad():
@@ -604,6 +607,9 @@ def test_materialised_idea_follows_the_symbol_rows(eager_reading, monkeypatch):
         supply_object(m._concept_owner(), word)
     m._staged_in_sub = None  # Subsequent raw forwards own fresh lexical staging.
     force_absolute_reading(m)
+    from reading_fixtures import read_in_source_order, take_binary_rules
+    read_in_source_order(m, monkeypatch)
+    take_binary_rules(m, monkeypatch, operation='conjunction')
     from meaning_fixtures import replay_thought_plan
     replay_thought_plan(m, monkeypatch, lambda root, active, actions, **kw: None)
     m._tensor_peer_while_eager = True

@@ -11,10 +11,11 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
         concept_rows=128, part_rows=64, input_width=16, training_overrides={},
         stm_capacity=3, chooser_depth=1,
-        architecture_overrides={'singlePassExplore': False, 'ltmConsolidation': True, 'conceptLayers': 2})
+        architecture_overrides={'singlePassExplore': False, 'ltmConsolidation': True, 'conceptLayers': 2,
+                                'omissionTarget': 1})
     # Completion is a fixture for this causal mechanism test. Both winners
     # must leave a real predecessor, regardless of the untrained chooser.
-    _select_completed_binary_path(model)
+    _select_completed_binary_path(model, operation='conjunction')
     # This certificate compares two readings. The whole-path menu can also
     # depart later; restrict this fixture's draw to its reading walks.
     import SentenceCredit
@@ -78,7 +79,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     monkeypatch.setattr(model, '_sentence_path_cost', controlled_cost)
     perceived = []
     # The perception owner must see the committed predecessor before it is
-    # called for the next sentence. The second compose must not call it again.
+    # called for the next sentence. The second path can reuse cached positions.
     perceive = model.perceptualSpace.synthesize_word_parts
     def perception(*args, **kwargs):
         # Input staging also builds a detached reporting slab. Count the
@@ -89,13 +90,24 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
                 disc = model.symbolSpace.expectation
                 assert tuple(tuple(row) for row in disc._inter_context_occurrences) == prior_context[0]
         return perceive(*args, **kwargs)
+    explore_misses = []
     if not compiled:
+        import SentenceCompose
+        cached = SentenceCompose.cached_word_sources
+        def observe_cache(fold, cache, positions, active, **options):
+            if model._sentence_trial == 'explore':
+                streams = torch.arange(len(active), device=positions.device)
+                if bool((active & ~cache[0][positions, streams]).any()):
+                    explore_misses.append(brick_index[0])
+            return cached(fold, cache, positions, active, **options)
+        monkeypatch.setattr(SentenceCompose, 'cached_word_sources', observe_cache)
         monkeypatch.setattr(model.perceptualSpace, 'synthesize_word_parts', perception)
     # The words are read in their order (a supplied reading).
     from reading_fixtures import SourceOrder
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     # The push of each word is supplied in the test only: the loop forces none.
-    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch, operation='conjunction')
     original = model._sentence_train_step
     def step(loss):
         events.append(('step', float(loss.detach())))
@@ -158,7 +170,10 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         if not compiled:
             assert perceived and [count for count, _ in perceived] == sorted(count for count, _ in perceived)
             assert {count for count, _ in perceived} == {0, 1}
-            assert all(trial == 'exploit' for _, trial in perceived), perceived
+            # An alternative can reach a word the first path never enqueued.
+            # Every explore fold must correspond to one such cache miss.
+            assert [brick for brick, trial in perceived if trial == 'explore'] == explore_misses
+            assert {brick for brick, trial in perceived if trial == 'exploit'} == {0, 1}
     finally:
         model.End()
         model.symbolSpace.soft_reset()

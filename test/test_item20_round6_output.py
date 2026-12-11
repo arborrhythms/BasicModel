@@ -19,25 +19,20 @@ def test_output_calls_the_common_decoder_and_reports_retired_checkpoint_keys(loo
         calls.append((field, result))
         return result
     monkeypatch.setattr(model, 'reverse', reverse)
-    import OutputOccurrences
-    realize, generations = OutputOccurrences.realize, []
-    def observed(model, generation):
-        generations.append((len(calls), generation))
-        return realize(model, generation)
-    monkeypatch.setattr(OutputOccurrences, 'realize', observed)
     answer = _loop_answer(model, understanding)
-    # The surface is the common decoder's reverse of the walk's field; where
-    # the walk also gives a reconstruction field, its own reverse (the next
-    # call) gives the percepts that are scored.
-    start, generation = generations[-1]
-    spoken = calls[start]
-    scored = calls[start + 1] if generation.reconstruction_field is not None else spoken
-    assert calls[start:] == [spoken] + ([scored] if scored is not spoken else [])
-    assert all(field.percepts is None for field, _ in calls[start:])
-    torch.testing.assert_close(answer.surface, spoken[1].materialize(), rtol=0, atol=0)
-    torch.testing.assert_close(answer.percepts, scored[1]._reconstruction_percepts, rtol=0, atol=0)
-    assert [entry['operation'] for entry in answer.trace[-3:]] == [
-        'generate:grammar', 'generate:occurrences', 'reverse:order_zero']
+    # A sentence's accumulated motor strokes are realized in a single
+    # invocation of the same decoder used by the reconstruction path.
+    assert len(calls) == 1
+    field, spoken = calls[0]
+    from Understanding import MotorCortex
+    assert isinstance(field, MotorCortex)
+    if understanding.motor_cortex is None:
+        assert not field.motor_activity.numel()
+    else:
+        assert field is understanding.motor_cortex
+    torch.testing.assert_close(answer.surface, spoken.materialize(), rtol=0, atol=0)
+    torch.testing.assert_close(answer.percepts, spoken._reconstruction_percepts, rtol=0, atol=0)
+    assert answer.trace[-1]['operation'] == 'output:single'
     assert not hasattr(model, '_answer_surface_from_percepts')
     assert all(not hasattr(space, 'synthesis_layer') for space in (model.conceptualSpace, model.perceptualSpace))
     state = model.state_dict()

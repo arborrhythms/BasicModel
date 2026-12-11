@@ -89,10 +89,9 @@ def _model():
         # The fixture supplies the reading too: the look in source order and
         # the enqueue after each look (the loop forces none, item 1.4); no
         # untaught chooser under learned legality (item 1.2) decides them.
-        from reading_fixtures import SourceOrder, pushing_rounds
+        from reading_fixtures import SourceOrder, take_binary_rules
         m._attention_supplied_reading = SourceOrder()
-        reducer = m._stm_reducer()
-        reducer.choose_look = pushing_rounds(reducer)
+        take_binary_rules(m, pytest.MonkeyPatch(), operation='conjunction')
         # A source's trust weights the reader's evidence (c54730c54a), and
         # this untrained reader gives none. Supply a controlled reading for
         # each assertion, as test_ltm_consolidation does.

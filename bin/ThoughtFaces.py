@@ -147,9 +147,7 @@ def query(context, arguments):
 
 
 def ask(context, arguments):
-    from dataclasses import replace
-    from ThoughtReferences import has_open_slots, bindings
-    from Queries import _vector
+    from ThoughtReferences import has_open_slots
     from ValueOps import visualize_ask
     requested = arguments['argin1']
     if has_open_slots(requested) and callable(context.continuation):
@@ -159,8 +157,10 @@ def ask(context, arguments):
         found = context.ltm.query(requested, max_records=context.max_records,
                                      work=context.work, references=references)
     out = dict(found, requested_meaning=requested)
-    q_vec = _vector(context, requested)
-    if torch.is_tensor(q_vec):
+    # The supplied description already owns its role vectors. Ask has no
+    # capability to dereference a concept in the underlying store.
+    q_vec = dict(context.operand_values).get('argin1')
+    if q_vec is not None:
         val = out.get('value')
         field = val if torch.is_tensor(val) and val.shape == q_vec.shape else q_vec
         out['visualization'] = visualize_ask(field.detach(), q_vec.detach())

@@ -41,7 +41,7 @@ HELD = {
     'Interpret.py': 11,
     'Intuition.py': 4,
     'MemberRead.py': 2,
-    'Memory.py': 3,
+    'Memory.py': 1,
     'MereologicalCodes.py': 3,
     'ModelAttention.py': 1,
     'Models.py': 13,

@@ -421,6 +421,11 @@ def test_mixed_supplied_numeric_and_automatic_text_trains_only_supplied_row(tmp_
     from copy import deepcopy
     import Models
     m = _native_answer_model(tmp_path, False, answer_synthesis=False)
+    from nomination_fixtures import nominated_sentences
+    from reading_fixtures import read_in_source_order, take_binary_rules
+    nominated_sentences(m, ['1 plus 2', '3 plus 4'])
+    read_in_source_order(m, monkeypatch)
+    take_binary_rules(m, monkeypatch, operation='sum')
     data = m.inputSpace.data
     saved_addresses = deepcopy(data.source_addresses['train'])
     for address in data.source_addresses['train']:

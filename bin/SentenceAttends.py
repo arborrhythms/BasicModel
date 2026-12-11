@@ -1127,7 +1127,11 @@ class Attends:
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
+        # Combining two cotangents before an autocast backward rounds differently
+        # from replaying each path and then accumulating its parameter gradients.
         save_prefix = (not capturing and self.prior is None
+                       and self._allow_prefix_resume and getattr(self.model, '_allow_prefix_resume', True)
+                       and not (torch.is_grad_enabled() and torch.is_autocast_enabled(self.present.device.type))
                        and bool(getattr(self.model, 'explore_paths', 0)))
         prefix_checkpoints = [None] if save_prefix else None
         start_round = 0 if capturing else self._prefix_resume_round(budget)

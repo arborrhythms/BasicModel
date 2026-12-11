@@ -2909,7 +2909,13 @@ class GrammaticalThoughtRegistry:
                     when = thought_bindings(value).get('_chunk_when')
                     if when is not None:
                         from ThoughtChunks import read
+                        prepared = value
                         value = read(context.stm, when, context.row)
+                        # The chosen site belongs to this invocation. Refresh the
+                        # operand from STM without losing the chooser's role.
+                        if signature.operation.semantic_id == 'bind' and '_bind_role' in thought_bindings(prepared):
+                            value = replace(value, bindings=dict(thought_bindings(value),
+                                _bind_role=thought_bindings(prepared)['_bind_role']))
                 arguments.append(value)
             # ``execute`` already admitted this completed row before any
             # preparation/read above.  Avoid a second observable boundary
