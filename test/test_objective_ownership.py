@@ -131,9 +131,9 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
     try:
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)
         model.runBatch(train=True, optimizer=optimizer, batchSize=4, split='train', batch_override=batch)
-        assert len(reconstructed) == len(answered) == 2
-        assert all(a is b for a, b in zip(reconstructed, answered))
-        assert reconstructed[0].primed is reconstructed[1].primed
+        # The row is read once: one record, shared by both consumers.
+        assert len(reconstructed) == len(answered) == 1
+        assert reconstructed[0] is answered[0]
         assert reconstructed[0].primed.rows.shape[0] == 4
         from PrependedSymbols import word_view
         torch.testing.assert_close(model._word_symbol_concept_ids(),

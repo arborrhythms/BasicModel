@@ -112,7 +112,9 @@ def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeyp
         nominated_forms(model, inputs)
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.01), batchSize=4,
             batch_override=(model.inputSpace.prepInput(inputs), model.outputSpace.prepOutput(batch[1])))
-        assert len(measured) == 2 and versions[0] == versions[1]
+        # The reading's output is scored, and every trial's with it, before
+        # any parameter is updated.
+        assert measured and len(set(versions)) == 1
     finally:
         model.End()
         model.symbolSpace.soft_reset()

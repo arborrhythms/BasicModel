@@ -224,10 +224,10 @@ def test_47_a_checkpoint_of_before_the_one_clock_is_refused_without_loading(cloc
         assert torch.equal(checkpoint[key], value)
 
 
-def test_41_relations_keep_only_pair_trust_and_activity():
+def test_41_relations_keep_pair_trust_activity_and_operand_position():
     from Memory import LTM1
     store = LTM1(8)
-    assert set(store.columns) == {'refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity'}
+    assert set(store.columns) == {'refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity', 'position'}
     row = store.add(2, 3, truth_plus=.7, truth_minus=.2)
     assert float(store.activity[row]) == pytest.approx(.5)
     assert store.add(2, 3, truth_plus=.6) == row

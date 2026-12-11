@@ -43,8 +43,8 @@ def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monke
             batch_override=(inputs, torch.empty(2, 0)))
         # Under the taught cut each row is a word, a delimiter and a word:
         # the words, units 0 and 2, have their bricks; the delimiter none.
-        assert set(seen) == {('exploit', 0), ('exploit', 2),
-                             ('explore', 0), ('explore', 2)}
+        # Each row is read once.
+        assert set(seen) == {('exploit', 0), ('exploit', 2)}
     finally:
         model.End()
         model.symbolSpace.soft_reset()
