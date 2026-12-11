@@ -747,14 +747,16 @@ def test_loop_credits_each_segment_by_its_clause_pair(tmp_path, monkeypatch):
             assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
         # The charge of the row is the loss after its last clause.
         assert float(records[-1][0].detach()) == pytest.approx(float(loss[2]), rel=1e-5, abs=1e-6)
-        # Every round of a segment that had a choice and a difference is
-        # credited, with one over its own chance as the correction.
+        # A round is credited where it drew its choice, with one over the
+        # chance of the draw as the correction. This reading was supplied:
+        # no round of it drew, so none is credited by its policy's chance.
         details = model._last_clause_score_function
         chance = looks.round_column('probability').detach()
-        want = mask & difference.ne(0) & (chance > 0)
-        assert bool(want.any())
+        drawn = looks.round_column('proposal').to(chance)
+        assert bool((mask & difference.ne(0) & (chance > 0)).any())
+        want = mask & difference.ne(0) & (chance > 0) & (drawn > 0)
         assert torch.equal(details['mask'], want)
-        torch.testing.assert_close(details['scale'][want], chance[want].reciprocal())
+        assert not bool(drawn.any()) and not bool(details['mask'].any())
         assert 'output.clause_score_function' in seen_terms
     finally:
         model.End()
@@ -1190,3 +1192,41 @@ def test_forgetting_drops_a_remembered_sentence_whole():
         assert (None not in operands) != bool(whole)
         assert all(name in names for _, name in whole)
     assert roots[0] in names and not {roots[1], roots[2], roots[3]} & names and roots[4] in names
+
+
+def test_two_lane_evidence_is_forgotten_with_its_node():
+    """A node held for and against is two rows. The against row is a part
+    of the for row, so a pass that drops the sentence leaves neither."""
+    from Forgetting import forget, ForgettingConfig
+    ideas = _ideas(8, capacity=16)
+    def sentence(pair):
+        a, b, ab = (torch.randn(8) for _ in range(3))
+        tree = _stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2])
+        clause = _clause_of(tree)
+        clause['truth'] = clause['truth'].clone()
+        clause['truth'][int(clause['root'])] = torch.tensor(pair)
+        return ideas.write_wff([clause])
+    first = sentence((.6, .4))
+    assert len(ideas) == 4 and len(ideas.parts) == 3
+    root = first['roots'][0]
+    against = next(row for row in range(len(ideas)) if float(ideas.trust[row]) < 0)
+    assert list(ideas.parts.wholes(ideas.occurrence_reference(against))) == [ideas.occurrence_reference(root)]
+    # The against row is no operand and makes its for row no WFF.
+    assert None not in ideas.operands_of(root) and against not in ideas.operands_of(root)
+    assert not ideas.is_wff(root) and ideas.wff_of(against) == ()
+    names = {ideas.row_name(row) for row in range(4)}
+    while len(ideas) < 13:
+        sentence((1., 0.))
+    forget(ideas, ForgettingConfig(high_water=.75, low_water=.5))
+    assert len(ideas) <= 8
+    assert not names & set(ideas.row_names[:len(ideas)].tolist())
+    assert all(float(ideas.trust[row]) >= 0 for row in range(len(ideas)))
+
+
+def test_a_wff_is_written_at_the_trust_it_is_given():
+    ideas = _ideas(8, capacity=16)
+    a, b, ab = (torch.randn(8) for _ in range(3))
+    clause = _clause_of(_stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    served = ideas.write_wff([clause], trust=0.)
+    assert all(ideas.row(row)['trust'] == 0. for row in range(len(ideas)))
+    assert served is not None

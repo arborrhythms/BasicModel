@@ -337,15 +337,17 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
         messages = capsys.readouterr().out
         assert f'[LTM forgetting] {report}' in messages
         print(f'[LTM forgetting] {report}')
+        checkpoint = tmp_path/'after-forgetting.ckpt'
+        # A save sleeps first: one more pass, and what is saved is its result.
+        model.save_weights(str(checkpoint))
+        assert int(store.forget_passes) == 2
         snapshot = {name: getattr(store, name).clone() for name in counters}
         occupancy = len(store)
         addresses = torch.tensor([store.row_name(row) for row in range(occupancy)])
-        checkpoint = tmp_path/'after-forgetting.ckpt'
-        model.save_weights(str(checkpoint))
         document('second', ['dog', 'cat'])
-        assert int(store.forget_passes) == 1
-        model.sleep()
         assert int(store.forget_passes) == 2
+        model.sleep()
+        assert int(store.forget_passes) == 3
         second_report = store.last_forgetting_report
         assert second_report['before'] > occupancy
         assert len(store) == second_report['after']
@@ -421,3 +423,55 @@ def test_compaction_preserves_protected_row_columns_and_optional_metadata():
     restored = LTM0(WIDTH, capacity=10, percept_width=BAND)
     restored.load_state_dict(store.state_dict())
     assert all(restored.meaning_of(i) is not None for i in range(len(restored)))
+
+
+def test_save_sleeps_first_and_the_reloaded_model_holds_the_result(tmp_path, monkeypatch):
+    """Sleep runs before a save. Of three remembered sentences in a store at
+    its high water, the oldest is held by MTM and stays; the next goes whole.
+    The reloaded model holds that result, and MTM's reference resolves to
+    the same head with the same operands after compaction."""
+    from Models import BaseModel
+    from test_compiled_word_chunk import _tiny_canonical_model
+    from test_item11_state_and_wff import _stm_tree, _clause_of
+    restore = BaseModel.load_weights      # the fixture replaces it
+    settings = dict(forgetHighWater=8/32, forgetLowWater=6/32, forgetting=True)
+    make = lambda path: _tiny_canonical_model(path, monkeypatch, batch_size=1, word_buckets='16',
+        ltm_capacity=32, episodic_concepts=4, architecture_overrides=settings)
+    model = make(tmp_path)
+    restored = None
+    try:
+        store, owner = model.symbolSpace.ltm_store, model._concept_owner()
+        assert len(store) == 0
+        heads = []
+        for _ in range(3):
+            a, b, ab = (torch.rand(store.nDim) for _ in range(3))
+            out = store.write_wff([_clause_of(_stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))])
+            heads.append(out['roots'][0])
+        names = lambda row: (store.row_name(row), tuple(store.row_name(r) for r in store.operands_of(row)))
+        held, evicted, newest = (names(row) for row in heads)
+        reference = store.occurrence_of(heads[0])
+        owner.mtm.open(reference, kind=None, value=store.slots[heads[0]].detach().clone(), when=0)
+        assert len(store) == 9 and int(store.forget_passes) == 0
+        checkpoint = tmp_path / 'slept.ckpt'
+        model.save_weights(str(checkpoint))
+        assert int(store.forget_passes) == 1 and len(store) == 6
+        for name in (evicted[0], *evicted[1]):
+            assert store.index_of_row(name) is None
+        model.End()
+        model = None
+        fresh = tmp_path / 'fresh'
+        fresh.mkdir()
+        restored = make(fresh)
+        assert restore(restored, str(checkpoint), require_match=True)
+        loaded, pool = restored.symbolSpace.ltm_store, restored._concept_owner().mtm
+        assert len(loaded) == 6 and int(loaded.forget_passes) == 1
+        for head, operands in (held, newest):
+            row = loaded.index_of_row(head)
+            assert row is not None
+            assert tuple(loaded.row_name(r) for r in loaded.operands_of(row)) == operands
+        assert pool.token_of(reference) is not None
+        assert loaded.row_name(loaded.location(reference)) == held[0]
+    finally:
+        for current in (model, restored):
+            if current is not None:
+                current.End()

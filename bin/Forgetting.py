@@ -175,6 +175,12 @@ def sleep_pass(model, *, config=None):
     memory=getattr(model.symbolSpace,'what_memory',None)
     if memory is not None:
         roots.update(memory.retained_ltm_occurrences(store.address_domain))
+    # What MTM holds of LTM stays: its entries are a cache of those rows.
+    owner=model._concept_owner() if callable(getattr(model,'_concept_owner',None)) else getattr(model,'conceptualSpace',None)
+    pool=getattr(owner,'mtm',None)
+    for entry in getattr(pool,'entries',{}).values():
+        roots.update(ref for ref in getattr(entry,'occurrences',())
+            if ref[:2]==('ltm',store.address_domain) and store.location(ref) is not None)
     discourse=getattr(model.symbolSpace,'expectation',None)
     if discourse is not None:
         for chain in getattr(discourse,'_inter_context_occurrences',()):

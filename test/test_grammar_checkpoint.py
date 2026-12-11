@@ -87,9 +87,10 @@ def test_added_declaration_preserves_concept_identity_and_checkpoint_rows(tmp_pa
         occurrence = store.occurrence_of(written)
         pool.open(occurrence, kind=None, value=point, when=0)
         arguments = copy.deepcopy(owner._concept_allocator.formal_arguments)
-        before = {name: getattr(store, name).clone() for name in store.columns}
         checkpoint = tmp_path/'previous.pt'
+        # A save sleeps first; what is saved is the store after that sleep.
         model.save_weights(str(checkpoint))
+        before = {name: getattr(store, name).clone() for name in store.columns}
         model.End(); model.symbolSpace.soft_reset()
         restored = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
             word_buckets='8', input_width=32, concept_rows=32)

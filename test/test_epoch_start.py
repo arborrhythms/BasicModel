@@ -116,9 +116,10 @@ def test_unstarted_checkpoint_preserves_setup_into_its_first_epoch(tmp_path):
         relation = store.parts.add((OCCURRENCE, setup[-1]), (SYMBOL, symbol), truth_plus=.7, truth_minus=.2)
         assert tuple(map(float, store.parts.evidence(relation))) == pytest.approx((.7, .2))
         owner.mtm.open(setup, kind=None, value=point, when=0)
-        history = copy.deepcopy((store.state_dict(), store.parts.state_dict(), owner.mtm.state()))
         checkpoint = tmp_path / 'unstarted.ckpt'
+        # A save sleeps first; what is saved is the state after that sleep.
         model.save_weights(str(checkpoint))
+        history = copy.deepcopy((store.state_dict(), store.parts.state_dict(), owner.mtm.state()))
         model.End(); model.symbolSpace.soft_reset()
         from Layers import GrammarLayer
         GrammarLayer.set_chart_authority(None)

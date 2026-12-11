@@ -34,7 +34,7 @@ The whole suite was not run on the final tree: Alec stopped it in favour of spot
 
 As built, 1, 2 and 5 hold. For 3, the most rows a pass leaves is `forgetLowWater` × `ltmCapacity`, and a pass drops only where the store has reached `forgetHighWater`; the ranking is the row's `activity`, which rises at each access and decays at each pass, so it stands for the count and the recency together. For 4, there is no table of one record for each time: the head is itself a row of `Ideas`, what is under it is found through `Relations`, the count of the wholes that hold a part is computed in the pass, and every row carries a `.when`. Whether to store the record of ruling 4 is open.
 
-**Save integration is pending.** Until the save path calls Sleep, a store that reaches `ltmCapacity` can refuse writes before the next save.
+**Sleep runs before a save** (`BasicModel.save_weights`; built). Between two saves a store that reaches `ltmCapacity` refuses its writes. What MTM holds of LTM is kept by the pass (`Forgetting.sleep_pass`).
 
 ### The `.when`
 
@@ -209,7 +209,7 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 6. A then B, presented repeatedly, leaves an entry of B on A's delayed column, and B then A does not leave the same one.
 7. Two concepts that share coordinates raise one Π row singly; a row over coordinates two concepts supply is raised only by both.
 8. With the explicit paths removed, a class said in sentences and replayed in Sleep is read by `wholes`.
-9. Eviction happens only in Sleep. Save a model with eligible rows, reload it and verify the saved state includes the effects of pre-save Sleep.
+9. Eviction happens only in Sleep. Save a model with eligible rows, reload it and verify the saved state includes the effects of pre-save Sleep (built: `test_forgetting.py::test_save_sleeps_first_and_the_reloaded_model_holds_the_result`, `test_nothing_but_sleep_forgets`).
 10. A pass leaves no idea whose whole it dropped (built: `test_item11_state_and_wff.py::test_forgetting_drops_a_remembered_sentence_whole`).
 
 ## Open

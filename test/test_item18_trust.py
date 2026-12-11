@@ -201,7 +201,7 @@ def test_54_truth_view_reads_nonzero_trust_and_reports_without_saved_sources(tru
     torch.testing.assert_close(store.trust[:conversation], retained, rtol=0, atol=0)
 
 
-def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(truth_model, monkeypatch):
+def test_55_served_truths_forget_nothing_and_sleep_brings_the_store_down(truth_model, monkeypatch):
     from Forgetting import ForgettingConfig
     model = truth_model
     store = model.symbolSpace.ltm_store
@@ -210,11 +210,17 @@ def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(tr
     count = math.ceil(config.high_water * store.capacity) - len(store)
     for _ in range(count):
         store.append_idea(torch.zeros(store.nDim), trust=0.)
-    before = int(store.forget_passes)
+    before, held = int(store.forget_passes), len(store)
     model.store_truths([dict(content='hello', trust=.3)])
+    # A served write forgets nothing, whatever the pressure.
+    assert int(store.forget_passes) == before and len(store) > held
+    trust = store.row(len(store)-1)['trust']
+    assert trust == pytest.approx(.3 * model._fixture_read_pairs[-1][0])
+    model.sleep()
     assert int(store.forget_passes) == before + 1
-    assert len(store) == math.floor(config.low_water * store.capacity) + 1
-    assert store.row(len(store)-1)['trust'] == pytest.approx(.3 * model._fixture_read_pairs[-1][0])
+    assert len(store) <= math.floor(config.low_water * store.capacity)
+    # The oldest go first: the truth, written last, is kept.
+    assert store.row(len(store)-1)['trust'] == pytest.approx(trust)
 
 
 @pytest.mark.usefixtures('taught_models')

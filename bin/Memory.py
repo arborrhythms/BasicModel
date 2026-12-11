@@ -2379,6 +2379,11 @@ class Memory(MemoryStore, nn.Module):
             clause's root is related to it, unordered. One clause writes no
             WFF row.
 
+            A node of two-lane evidence holds two rows, its for row and its
+            against row. The against row is a part of the for row, by a
+            relation of against evidence alone, so the two are kept and
+            forgotten together.
+
             The write is planned before a row is touched. Returns ``roots``
             (a row for each clause) and ``wff`` (the WFF's row, or
             ``None``); ``None`` and nothing written where the store has not
@@ -2419,7 +2424,7 @@ class Memory(MemoryStore, nn.Module):
                         roots.append(index)
             # A node of two-lane evidence holds two rows.
             rows_needed = sum(max(1, sum(1 for v in pair if v)) for _, pair, _, _ in made)
-            links_needed = sum(len(set(kids)) for _, _, _, kids in made)
+            links_needed = sum(len(set(kids)) + int(all(pair)) for _, pair, _, kids in made)
             if len(roots) >= 2:
                 rows_needed, links_needed = rows_needed + 1, links_needed + len(roots)
             if (len(self) + rows_needed > self.capacity
@@ -2428,9 +2433,13 @@ class Memory(MemoryStore, nn.Module):
 
             written = []
             for point, pair, order, kids in made:      # operands come before their node
+                before = len(self)
                 row = self.append_idea(point, trust=float(trust),
                                        evidence=pair if any(pair) else None, order=order)
                 whole = self.occurrence_reference(row)
+                for sibling in range(before, len(self)):
+                    if sibling != row:
+                        self.parts.add(self.occurrence_reference(sibling), whole, truth_minus=1.)
                 for place, kid in enumerate(kids):
                     self.parts.add(self.occurrence_reference(written[kid]), whole, truth_plus=1., position=place)
                 written.append(row)
@@ -2454,7 +2463,9 @@ class Memory(MemoryStore, nn.Module):
             if bool(point.any()):
                 return False
             whole = self.occurrence_reference(row)
+            # A clause is held for; an against row is held against, by its for row.
             return any(ref[0] == OCCURRENCE and not self.places_of(ref, whole)
+                       and float(self.parts.evidence(self.parts.find(ref, whole))[0]) > 0
                        for ref in self.parts.parts(whole))
 
         def wff_of(self, row):

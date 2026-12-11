@@ -240,7 +240,8 @@ HTTP server settings (used by `serve.py`).
 ### LTM forgetting (`<architecture>`)
 
 LTM forgets in Sleep and nowhere else (`BasicModel.sleep`, which runs
-`Forgetting.sleep_pass`; Alec, 2026-12-11). No boundary of a sentence, a
+`Forgetting.sleep_pass`; Alec, 2026-12-11). Sleep runs before every save
+(`BasicModel.save_weights`), so a saved model holds its result. No boundary of a sentence, a
 document, an epoch or a served request forgets. `SymbolSpace.ltmCapacity`
 remains the hard limit: a store that fills between two sleeps refuses the
 write. The following settings are validated at model construction. The

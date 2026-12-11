@@ -4235,6 +4235,10 @@ class BaseModel(Mereology, nn.Module):
         if path is None:
             path = os.path.join(ProjectPaths.OUTPUT_DIR, "weights.ckpt")
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        # Sleep before the save, so that what is saved holds its result:
+        # consolidation, and the one forgetting pass of LTM (Alec, 2026-12-11).
+        if getattr(self, "symbolSpace", None) is not None and callable(getattr(self, "sleep", None)):
+            self.sleep()
         forms = getattr(getattr(self, "perceptualSpace", None), "form_links", None)
         if forms is not None:
             # The save's maintenance: pull steps over every form.
@@ -22275,7 +22279,8 @@ class BasicModel(BaseModel):
                     continue
                 # The writer plans before it writes, and writes nothing
                 # where the store has not the room.
-                if store.write_wff(clauses) is None and not store.__dict__.get('_writes_deferred', False):
+                if (store.write_wff(clauses, trust=chosen[b]['incoming_trust']) is None
+                        and not store.__dict__.get('_writes_deferred', False)):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
@@ -23409,12 +23414,11 @@ class BasicModel(BaseModel):
                         # A round's correction is one over the chance its
                         # draw gave what it took, kept with the round. A round
                         # that drew nothing (temperature zero, or a supplied
-                        # choice) is corrected by its policy's own chance.
+                        # choice) is no sample and is not credited.
                         chance = look_trials[0].round_column('probability')
                         taken = chance.detach()
                         drawn = look_trials[0].round_column('proposal').to(taken)
-                        correction = torch.where(drawn > 0, drawn, torch.where(taken > 0, taken.clamp_min(
-                            torch.finfo(taken.dtype).tiny).reciprocal(), 0.))
+                        correction = torch.where(drawn > 0, drawn, torch.zeros_like(drawn))
                         policy, details = segment_score_function(
                             chance, correction, credited[1], credited[0])
                         self._last_clause_score_function = details

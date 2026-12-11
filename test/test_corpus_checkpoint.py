@@ -80,9 +80,10 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
         handle = store.parts.add(left,right,truth_plus=.75,truth_minus=.25)
         # Materialize the derived authority before the exact checkpoint snapshot.
         assert tuple(map(float, store.parts.evidence(handle))) == pytest.approx((.75,.25))
-        relation_state = {k:v.clone() for k,v in store.parts.state_dict().items()}
         checkpoint = tmp_path / 'cursor.ckpt'
+        # A save sleeps first; what is saved is the state after that sleep.
         first.save_weights(str(checkpoint))
+        relation_state = {k:v.clone() for k,v in store.parts.state_dict().items()}
 
         resumed = create()
         assert resumed.load_weights(str(checkpoint), require_match=True)
