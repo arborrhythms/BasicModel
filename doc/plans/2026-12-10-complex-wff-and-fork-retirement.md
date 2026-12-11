@@ -28,7 +28,7 @@ W = remember(W, I1)
 | **Writes** | One clause record. STM and the field are unchanged. |
 | **When a requirement fails** | Nothing is written, and the round is charged as any operator whose precondition fails. |
 
-- **Closed.** A root that still waits for an operand, or holds an open delimiter, is not a clause.
+- **Closed.** A root that still waits for an operand is not a clause. Nothing else leaves a root open: a delimiter is read by a look and is never a node of the tree, so a root cannot hold one.
 - **Remembered as it stands.** Each node of STM carries one flag, set on the root by `remember`. Every rule that makes a root makes a new node, whose flag is clear. A second `remember` on the same root therefore adds nothing, and a root rebuilt from the same parts is a new clause.
 - **Unordered and without repeats.** The WFF is a set. The order of the calls carries no meaning.
 
@@ -70,12 +70,12 @@ At sentence close the winning records are written to LTM, as they are now, but a
 
 | Thing | Row |
 | --- | --- |
-| Each node of each clause | One row of `Ideas` (`append_idea`), found by content if it is already there |
+| Each node of each clause | One new row of `Ideas` (`append_idea`). No row the store already holds is reused |
 | Each child of each node | One row of `Relations`, part to whole, with the child's position |
 | The WFF | One row of `Ideas` with no `.what`, at the sentence's place and tick |
 | Each clause of the WFF | One row of `Relations`, the clause's root to the WFF's row, with no position |
 
-- **Shared parts.** STM is a tree, with one parent per node. LTM is a graph: a node found by content is one row with two wholes. "The man" in S₁ and in S₂ is the same idea.
+- **Shared parts.** STM is a tree, with one parent per node. LTM is a graph: within one WFF, a node two clauses share is one row with two wholes. "The man" in S₁ and in S₂ of one sentence is the same idea. Across sentences nothing is shared: what is said twice is held twice (Alec, 2026-12-11). If rows are ever merged, that belongs to forgetting, on the host and between sentences.
 - **Ordered operands.** "Alec helped Bea" and "Bea helped Alec" are two roots over different trees. Who helped whom is read from each clause's own relations. `append_relation(part, whole, ...)` has no argument for position today; one is needed, since two children exchanged at one node are otherwise the same pair of rows.
 - **The WFF's row replaces the event label.** Clauses are grouped now by `source_event_id`, a key held beside the store. Grouping by relation keeps the WFF in the graph, where a query can follow it.
 - **One clause.** A row with one clause writes that clause and no WFF row. "Alec typed" is stored as it is today.
@@ -181,7 +181,7 @@ With one reading pass, `explorePaths` remains only while thought and output stil
 | `rows_for_source_event` as the grouping of a WFF | `Memory`; replaced by the WFF's row |
 | `test_joint_state_complex_wff_preserves_correlations_and_recovers_reading` | Replaced by the checks below |
 
-An idea is found by its content alone.
+No label is kept beside the store, and no write looks for a row to reuse.
 
 ## Acceptance checks
 
@@ -201,7 +201,7 @@ An idea is found by its content alone.
 
 ## Not examined
 
-- **An open delimiter in `STMChunks`.** No field that shows one was found, so the closed-root check does not look for it ([as built](#step-1-as-built)).
+- **An open delimiter.** An earlier text of this specification refused a root that holds one. No root can: `STMChunks` has no node for a delimiter, and the [Attention specification](2026-12-10-attention-look-act.md) leaves a delimiter as percepts like any other input.
 - **The trials of thought and output** (`WalkTrials`, `LookForecast.ForecastTrial`). They are assumed to stand as they are once the reading is fixed. That follows from the single-pass branch in `Models.py`, which reuses the first reading, and was not traced further.
 - **Speaking a WFF.** Generation from several clauses is left to `query` and `act`, one clause at a time, and is not specified here.
 - **The size of the record.** `K × N × D` per row may be too large at the run's batch size. If so, the alternative is to write each node to MTM's temporary concept table at `remember` and keep references.
@@ -213,17 +213,17 @@ Built 2026-12-11. The checks are in `test/test_item11_state_and_wff.py`.
 | Part | Where | Note |
 | --- | --- | --- |
 | The flag | `STMChunks.REMEMBERED` (field 23), `remembered`, `mark_remembered` | Set on the root alone. A node is cleared when it is allocated, so a root rebuilt from the same parts is new. |
-| A closed root | `STMChunks.closed` | False where a node at or under the root holds an operator and no operand. An open delimiter is not looked for. |
+| A closed root | `STMChunks.closed`, `SentenceAttends.open_cues` | False where a node at or under the root holds an operator and no operand, or is a `pending` application that no `compound` holds beside its operand. |
 | The record | `STMChunks.clause`; the carry in `SentenceAttends` | `K` is `stmCapacity` and `N` is `stmNodes`. Each `remember` copies the nodes, children, operator, order, evidence, place and time at and under the root. |
 | `remember` | `SentenceAttends`, the tree round | Requires a closed root that is not remembered and room in the records. A call that fails is counted with the round's failed operators. STM is not changed apart from the flag. |
 | The cover | `ValueOps.remember_clause`, `clause_field`, `cover_loss`, `residual_field` | `D(S)` is the decoded value of each concept: evidence for it where positive, against it where negative. |
 | The charge | `Models.py`, `memory.remember_reconstruction` | `ℓ_K` once for each row present, which is `ℓ_0` where nothing was remembered. |
 | The residual | `Attends._choose_round` | After a `remember` the round's cognitive state is given the residual as its open field. The [Attention specification](2026-12-10-attention-look-act.md), written later, removes the open field from that network's inputs; when it is built the residual leaves with it. |
-| The writer | `Memory.Ideas.write_wff`, with `wff_of`, `clauses_of`, `operands_of`, `is_wff` | A second writer beside the close path's own. A node is found by content only where its parts there are the same. The WFF's row holds its time and no place. |
+| The writer | `Memory.Ideas.write_wff`, with `wff_of`, `clauses_of`, `operands_of`, `places_of`, `is_wff` | A second writer beside the close path's own. The write is planned before a row is touched and writes nothing where the store has not the room. An idea given as both operands holds both places. A WFF's row has no `.what` and has unordered parts. The WFF's row holds its time and no place. |
 | Position | `Relations.position`; `append_relation(..., position=)` | 0 unordered, 1 the first operand, 2 the second. A checkpoint of before positions loads as unordered. |
 | The label | Removed | `state_code`, `dedup_state`, `_state_codes`, `_dedup_state_row`, `ComplexWFF`, `measure_in_state`, `query_across_states`, `remember_to_ltm`. `append_meaning(by_content=True)` finds a row by content. |
 
-A row is found by its content without its time: the store stamps the tick of the write on a row, so the same content written at two ticks is one row (`Ideas.row_by_content`).
+`Ideas.row_by_content` is a read that leaves out a row's time, which the store stamps at the write. No write uses it: the earlier reuse of a row found by content is removed, here and in `append_meaning`.
 
 Kept: `source_event_id` and its readers on `Ideas`. They hold the common source of the readings `comprehend_superposition` writes (item 1.25), where evidence is counted once. The sentence close no longer groups a WFF by them.
 
@@ -233,21 +233,57 @@ Built 2026-12-11. Each row is read once; there is no other mode.
 
 | Part | Where | Note |
 | --- | --- | --- |
-| Credit by clause pairs | `Attends.clause_credit`, `SentenceCredit.segment_score_function`; registered in `Models.py` as `output.clause_score_function` | `ΔC_k = (ℓ_k − ℓ_{k−1}) + operatorCost × the rounds of segment k`. A round drew what it took from its own policy, so its correction is one over the chance it gave that choice: the gradient is `ΔC_k ∇ log p`. Every round of the segment that had more than one choice is credited with it. Rounds after the last `remember` have no pair and get none. The cost of a round is the flat `operatorCost`, not the cost of the operator the round took. |
+| Credit by clause pairs | `Attends.clause_credit`, `SentenceCredit.segment_score_function`; registered in `Models.py` as `output.clause_score_function` | `ΔC_k = (ℓ_k − ℓ_{k−1}) + (operatorCost / attentionBudget) × the rounds of segment k` (`Language.round_cost`). A round drew what it took from its own policy, so its correction is one over the chance it gave that choice: the gradient is `ΔC_k ∇ log p`. Every round of the segment that had more than one choice is credited with it. Rounds after the last `remember` have no pair and get none. The cost of a round is the flat `operatorCost`, not the cost of the operator the round took. |
 | The departure | `SentenceCredit.departure`, `WALKS = ('thought', 'output')` | A trial departs at one round of thought or of output and reuses the reading. `explorePaths` is the number of trials. |
 | Removed with the fork | `bin/SentenceFork.py`; in `Models.py` the second reading, the saved rounds in the loop's carry, the forced slot and its credit (`output.compose_score_function`, `expectation.bind_score_function`, `output.close_score_function`); in `WholePaths.credit` the term `attention.outcome`; in `SentenceAttends` the replay of a reading from a saved round and its checkpoints; `Language.derive_pair` and the second derivation of `derive`; the option of the occurrence selector that departs from a recorded look | |
 | The parameter | Removed | `architecture.singlePassExplore` is gone from `data/model.xml`, `data/model.xsd` and `Models.py`. A configuration that still names it fails the schema. |
 
+Removed after review (2026-12-11): the column of proposals in the look history and in `Reading`, which nothing read, and `SentenceCompose.fork_perception`, which nothing called.
+
 Left in place, and not used by any reading:
 
-- The `proposals` column of the look history and the `proposal` column of the round history. Nothing writes a value other than zero to either. They are part of the loop's carry, and the [Attention specification](2026-12-10-attention-look-act.md) rebuilds that history.
-- `masked_action` on `choose_operation` and on the operation layer's `forward`. No reading passes one. `select_logits` keeps its own, which the thought walk uses.
-- `SentenceCompose.fork_perception`, which had no caller before this work either.
-- `ReferenceClose.preview(departure=)`. The close always passes `-1`.
+- `masked_action` on `choose_operation` and on the operation layer's `forward`, with the layer's eligible departures (`_distinct_departures`). No reading passes one. They go with the sampling split listed under [Retiring `SentenceFork`](#retiring-sentencefork), whose other half the thought walk still uses through `select_logits`.
+- `ReferenceClose.preview(departure=)`. The close always passes `-1`; the departure it names is the one `finish_thought_bind` still takes in a trial of thought.
 
 Open in the credit:
 
-- **The correction is the builder's reading.** This specification does not give the scale of a round's credit. As built it is one over the chance the round gave its own choice, which makes the term `ΔC_k ∇log p`. It is correct only when the round drew its choice from that policy.
-- **The main pass is greedy.** With `composeTemperature = 0` a round takes its greatest logit and draws nothing, so the term above is a log-probability gradient on choices that were not sampled. Sampling each round, with a `1/q` correction where the sampling differs from the policy, is listed under [Retiring `SentenceFork`](#retiring-sentencefork) and is not built.
-- **A possible double count, not verified.** Each trial's registry copies the reading's terms. `WholePaths.objectives` may then count the reading's expectation cost once for the reading and once for each trial.
+- **The draw and its correction.** In training a round of the loop draws its choice at `composeTemperature` (`ComposeRounds.choose`), which `data/model.xml` sets to one; evaluation takes the greatest, and so does every other caller of `choose_look`. The round keeps one over the chance its draw gave what it took, and its credit is scaled by that: at temperature one the term is `ΔC_k ∇log p`. A round that drew nothing, at temperature zero or under a supplied reading, is scaled by one over its policy's own chance, which is not a sampled estimate. No uniform floor is mixed into the draw. A row with no clause pays `ℓ₀` and has no segment, so an early `done` receives no gradient from this term; the baseline proposed for it is not built.
+- **The reading's costs count once.** A trial copies the reading's terms. `WholePaths.objectives` charges them with the reading alone, at weight one, whatever the number of trials; the credit of the reading's rounds is charged once under either owner (`chooser`, or `compose_policy` with `separateChooser`). Before the review these summed to two (the two readings of the fork each weighed one), so the reading's ordinary costs now weigh half of what they did against the answer's. The expectation cost does not enter `ΔC_k`: it trains the forecast and does not charge the look.
+- **The cost of a round** is its share of the budget, `operatorCost / attentionBudget` (Alec, 2026-12-11): a row that spends its whole budget pays `operatorCost` once.
 
+## After the review of `95c9d23a2b` (2026-12-11)
+
+Codex reviewed `95c9d23a2b` and Alec ruled on the open points the same day. What was found, and what was done:
+
+| Finding | Held? | Done |
+| --- | --- | --- |
+| The close read the loss history as the validity mask | Yes. Step 2 added two columns to the record and the close still unpacked it from the end | The record is read by its named places (`SentenceAttends.staged_clauses`), which refuses a record cut elsewhere |
+| A repeated operand interrupted a write | Yes | One relation holds both places (`Relations.position` reads 3; `Ideas.places_of`) |
+| The round's choice was never drawn | Yes | Drawn in training at `composeTemperature`, now one |
+| The correction | Correct for a drawn choice | Scaled by the chance of the draw |
+| Shared reading terms weighed two; the round credit scaled with the trials under `separateChooser` | Yes | Counted once |
+| Only the first row of a content was compared; evidence lost on reuse | Yes | Moot: no row is reused (Alec) |
+| A zero vector read as a WFF | Yes | A WFF's row must also hold unordered parts |
+| A full store dropped the write though reuse would fit | Yes | The writer counts what it needs and writes nothing where it does not fit; the model counts refusals in `_wff_writes_refused` |
+| An unfinished cue passed the closed check | Yes | `STMChunks.closed` takes the grammar's `pending` and `compound` operators |
+| A unary operator is no part of an idea's identity | True, and as specified: `Ideas` holds no operator | Not changed |
+
+Since no row is reused, the store fills with trees, and every node of a tree is an endpoint of a relation. The forgetting pass used to keep every such row, so a store of clause trees forgot nothing. It now forgets by remembered sentence: the head, the idea no whole holds, goes with everything under it, the least active head first and then the older (`Forgetting.forget`; [Params](../Params.md#ltm-forgetting-architecture)). The most rows it leaves is `forgetLowWater` × `ltmCapacity`, both in the model file. LTM forgets in Sleep and nowhere else (`BasicModel.sleep`; Alec, 2026-12-11): the passes at document and epoch boundaries and before a serving write are removed, with `forgetMinInterval` and `forgetAtEpoch`. Nothing in training or serving calls Sleep yet, so a store that reaches `ltmCapacity` refuses its writes until a host does.
+
+Not done, and open:
+
+- **Compiled runs.** The close stages a row's clauses only in eager execution, and `_commit_sentence` returns early while compiling. This was so before this work for every write of the close. Whether a compiled run persists a WFF was not measured.
+- **The trial's index on STM.** `Models.py` still writes each path's ordinal into the STM state column before selection (item 1.25). With one reading the paths differ only after the reading.
+- **Queries.** The tests of [reading a WFF back](#reading-a-wff-back) supply the clause rows to a reader in the test. That an ordinary `query` follows a WFF's relations, merges agreeing answers or returns conflicting ones is not tested.
+- **The time on a row, and proprioception** (Alec, 2026-12-11; the full record and what is to build are in [Time, proprioception and implicit raising](2026-12-11-time-proprioception-and-implicit-raising.md)). A row's `.when` is four wires of its own vector, which the store overwrites with the tick of the write. Alec rules that no reader needs that stamp:
+  - *Mention history* needs order and no time. Done: `ReferenceClose.accessible` places an event at the latest mention whose row the store named at or before the event's (`Ideas` names its rows in the order it writes them).
+  - *Ages* for the expectation and for attention are to come from the present, written to the subjective state, and not from a stamp on a row. Not built.
+  - *The thought state* is to take the `.when` already inside the concept. Not built.
+  - *Proprioception.* The subjective state is to be one record of the previous mental state, a modality of its own with a range of places and a Pi, so that basic concepts collect over it as they do over text and intensity. It holds the attention state (the sixteen units the [Attention specification](2026-12-10-attention-look-act.md) proposes as `attentionPercepts`), the now, and the state now carried on the model. Today these are apart: `Memory.ModelState` on STM holds the clock (`when_time`, `when_code`), the last place attended, the look history and `cognitive_state`; the model holds the rest; and `WhereRegistry` has ranges for text, numeric, scalar, scene and symbols and none for the model's own state. Not built.
+  - *The order of an `implies` rule* is the order the store wrote its two ends in. Done (`Queries`).
+  - *Recall by a time address* matches the `.when` inside the idea and stays as it is.
+  - *The kind of a relation* was classified by `Relations.infer_relation_kind`, which nothing called. Removed.
+  - *Raising an order on evidence* (`PartClosing.observe_members`, `raiseEvidence`) still tells two tokenless witnesses apart by their `.where` and `.when`. Alec rules that an order is raised on a ladder by the architecture and not explicitly; the explicit raising is not yet removed.
+  - The store's overwrite of the `.when` at a write stands until the ages and the thought state are moved.
+- **Delimiters as percepts.** A look that lands on a delimiter (a space, an operator sign) still leaves the field unchanged and names no concept. The [Attention specification](2026-12-10-attention-look-act.md) returns its percepts like any other look; that is not built.
+- **The thirteen failures by order.** The receipts in [Testing](../Testing.md) show they also fail on the baseline in a smaller run. That shows overlap, not cause: the worker order and random state were not kept.

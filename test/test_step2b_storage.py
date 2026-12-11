@@ -120,14 +120,14 @@ def test_pending_forgetting_pressure_survives_restore_below_high_water():
     store.activity[1] = 0.
     cfg = config()
     with pytest.warns(RuntimeWarning, match='low water'):
-        report = forget(store, cfg, document_boundary=True,
+        report = forget(store, cfg,
                         retained_occurrences=tuple(store.occurrence_of(i) for i in (2, 3)))
     assert report['after'] == 3 and store.index_of_row(parent[2]) is None
     assert store.index_of_row(child[2]) is not None and bool(store.forget_pending)
     restored = Ideas(4, capacity=4, percept_width=0, relation_capacity=8192, address_domain='stm-v1', working=True)
     restored.load_state_dict(store.state_dict())
     assert bool(restored.forget_pending)
-    report = forget(restored, cfg, document_boundary=True)
+    report = forget(restored, cfg)
     assert report['target_reached'] and not bool(restored.forget_pending)
     assert restored.index_of_row(child[2]) is None
 

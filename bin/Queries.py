@@ -1385,25 +1385,13 @@ class ThoughtLTMCapability:
             if direct or reverse:
                 temporal = ()
                 if relation == 'implies' and all(store.location(ref) is not None for ref in (refs[0], refs[2])):
-                    # Composed situations have their own retained time.
-                    # Read the endpoints on this meter; rule insertion time
-                    # cannot stand in for their order.
-                    times = []
-                    for ref in (refs[0], refs[2]):
-                        if scanned >= max_records or not work.consume('record'):
-                            incomplete.append('temporal_work_budget')
-                            break
-                        scanned += 1
-                        times.append(store.entry_time(store.location(ref)))
-                    if len(times) != 2:
+                    # The order of two events is the order the store wrote
+                    # them in: its row names run in that order.
+                    if scanned >= max_records or not work.consume('record'):
+                        incomplete.append('temporal_work_budget')
                         continue
-                    times = torch.stack(times)
-                    if not bool(times.ne(0).any(-1).all()):
-                        incomplete.append('unknown_event_time')
-                        continue
-                    from RowTime import encoder
-                    onset = encoder().decode_index(times)
-                    if int(onset[0]) > int(onset[1]):
+                    scanned += 1
+                    if refs[0][-1] > refs[2][-1]:
                         incomplete.append('reversed_event_order')
                         continue
                     temporal = (refs[0], refs[2])

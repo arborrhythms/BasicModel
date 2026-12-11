@@ -442,8 +442,7 @@ def test_42_activity_drives_both_store_passes_and_permanent_rows_survive():
     accessed(store, [0]); store.parts.evidence(1)
     assert store.activity[:4].tolist() == pytest.approx([.3, .4, 1., .8])
     assert store.parts.activity[store.parts.indices()].tolist() == pytest.approx([.3, .4, 1.])
-    report = forget(store, ForgettingConfig(high_water=.75, low_water=.5, min_interval=0),
-                    document_boundary=True)
+    report = forget(store, ForgettingConfig(high_water=.75, low_water=.5))
     assert (report['before'], report['after'], report['target']) == (4, 2, 2)
     torch.testing.assert_close(store.slots[:2], before[2:4])
     assert store.activity[:2].tolist() == pytest.approx([1., .72])
@@ -461,7 +460,7 @@ def test_43_time_named_relation_survives_other_occurrences_forgetting():
     relation = store.parts.add((OCCURRENCE, reference[-1]), (SYMBOL, 10), truth_plus=.6)
     assert store.parts.find((OCCURRENCE, reference[-1]), (SYMBOL, 10)) == relation
     before = store.slots[2].clone()
-    forget(store, ForgettingConfig(high_water=.75, low_water=.5, min_interval=0), document_boundary=True)
+    forget(store, ForgettingConfig(high_water=.75, low_water=.5))
     assert store.location(reference) == 0
     torch.testing.assert_close(store.slots[0], before)
     assert store.parts.references(relation)[0] == (OCCURRENCE, reference[-1])

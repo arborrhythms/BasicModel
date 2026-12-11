@@ -144,7 +144,7 @@ def begin_sentence(model):
         model._sentence_chooser_gradients = {}
 
 
-def measure(model, costs, optimizer, *, pullback=None, reconstruction_strength=1.):
+def measure(model, costs, optimizer, *, reconstruction_strength=1.):
     """Read actual weighted directions without an update or .grad writes."""
     if not getattr(model, '_measure_sentence_gradients', False):
         return
@@ -156,8 +156,7 @@ def measure(model, costs, optimizer, *, pullback=None, reconstruction_strength=1
     if 'reconstruction' in weighted:
         weighted['reconstruction'] = weighted['reconstruction'] * reconstruction_strength
     gradients = {}
-    accumulate_objective_gradients(gradients, weighted, groups,
-        gradient_fn=None if pullback is None else pullback.gradients)
+    accumulate_objective_gradients(gradients, weighted, groups)
     epoch = model.__dict__.setdefault('_epoch_objective_gradients', {})
     _record_understanding(model, groups['understanding'])
     for objective, current in gradients.items():

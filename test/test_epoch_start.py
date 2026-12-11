@@ -102,7 +102,7 @@ def test_other_order_active_definition_does_not_hide_remembered_identity():
 
 
 
-def test_unstarted_checkpoint_preserves_setup_until_its_first_epoch_boundary(tmp_path):
+def test_unstarted_checkpoint_preserves_setup_into_its_first_epoch(tmp_path):
     import copy
     from test_epoch_history import same_state
     from test_ltm_consolidation import _make_model, _SERIAL_CONFIG
@@ -127,12 +127,9 @@ def test_unstarted_checkpoint_preserves_setup_until_its_first_epoch_boundary(tmp
         assert restored.load_weights(str(checkpoint), require_match=True)
         owner, store = restored._concept_owner(), restored.symbolSpace.ltm_store
         same_state(history, (store.state_dict(), store.parts.state_dict(), owner.mtm.state()))
-        begin(restored)
-        same_state(history, (store.state_dict(), store.parts.state_dict(), owner.mtm.state()))
         experienced = write(store, point, 'first-epoch')
         during_epoch = store.parts.add((OCCURRENCE, experienced[-1]), (SYMBOL, symbol), truth_plus=1.)
         owner.mtm.open(experienced, kind=None, value=point, when=1)
-        begin(restored)
         assert store.location(experienced) is not None and store.parts.contains(during_epoch)
         assert store.location(setup) is not None and store.parts.contains(relation)
     finally:

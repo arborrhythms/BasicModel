@@ -17,8 +17,36 @@ from collections.abc import Sequence
 from Memory import STMChunks, STMAttendHistory
 from ValueOps import cover_loss, remember_clause, residual_field
 
-# Places in the loop's clause records (``rem_carry``).
+# Places in the loop's clause records (``rem_carry``): the count, the nine
+# fields of each clause's tree (``REM_TREE``), then which records hold a
+# clause, the round of each, the loss after each, and the cover.
+REM_TREE = ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when', 'held', 'root')
 REM_VALID, REM_ROUND, REM_LOSS = 10, 11, 12
+
+
+def open_cues(language):
+    """What :meth:`STMChunks.closed` needs to see an application that still
+    waits for its operand: the concepts of the grammar's ``pending`` and
+    ``compound`` operators, each absent where the grammar has none."""
+    speech = getattr(language, 'parts_of_speech', None)
+    symbols = getattr(speech, '_operation_symbols', None)
+    if symbols is None or not symbols.numel():
+        return {}
+    return {name: symbols[speech.operations.index(name)]
+            for name in ('pending', 'compound') if name in speech.operations}
+
+
+def staged_clauses(record):
+    """The clauses a record holds, for each row a list in the order they
+    were remembered: each a mapping of the nine fields of its tree
+    (``REM_TREE``). Read by the named places of the record, whose later
+    entries (the rounds, the losses, the cover, the charge) are not clauses."""
+    tree, valid = record[1:REM_VALID], record[REM_VALID]
+    if len(tree) != len(REM_TREE) or valid.dtype != torch.bool:
+        raise ValueError('a clause record holds nine tree fields and then its validity')
+    return [[{name: value[b, k] for name, value in zip(REM_TREE, tree)}
+             for k in range(valid.shape[1]) if bool(valid[b, k])]
+            for b in range(valid.shape[0])]
 import torch
 from torch.nn import functional as F
 
@@ -1208,6 +1236,10 @@ class Attends:
                 return pack(_body_step(unpack(tensors)))
 
         def _write_receipt(turn, column, value):
+            # Under autocast an arrival may hand a half-width value to a
+            # full-width column; widening it loses nothing.
+            if value.is_floating_point() and column.is_floating_point() and value.dtype != column.dtype:
+                value = value.to(column.dtype)
             if (not capturing and not column.requires_grad and not value.requires_grad
                     and column.dtype == value.dtype):
                 return column.index_copy_(0, turn, value[None])
@@ -1276,7 +1308,7 @@ class Attends:
                 neg_one = history.occurrences.actions.new_full((B_rows,), -1)
                 no_alt = torch.zeros_like(rows)
                 zero_prob = history.occurrences.probabilities.new_zeros(B_rows)
-                occurrences = history.occurrences.append(neg_one, no_alt, zero_prob, zero_prob)
+                occurrences = history.occurrences.append(neg_one, no_alt, zero_prob)
                 decisions = history.decisions
                 if has_push:
                     push_record = dict(pushed, pushed=pushing, word=word)
@@ -1366,7 +1398,7 @@ class Attends:
                         # operator whose precondition fails.
                         rem_cap = rem_valid.shape[1]
                         chose_remember = tree == names.index('remember')
-                        remembering = (chose_remember & STMChunks.closed(stm) & ~STMChunks.remembered(stm)
+                        remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(self.model, 'languageSpace', None))) & ~STMChunks.remembered(stm)
                                        & (rem_count < rem_cap))
                         remember_failed = chose_remember & ~remembering
                         if capturing or bool(remembering.any()):
@@ -1933,7 +1965,7 @@ class Attends:
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
-                remember=((rooted & STMChunks.closed(held_stack) & ~STMChunks.remembered(held_stack)
+                remember=((rooted & STMChunks.closed(held_stack, **open_cues(language)) & ~STMChunks.remembered(held_stack)
                            & (rem_carry[0] < rem_carry[REM_VALID].shape[1]))
                           if rem_carry is not None else torch.zeros_like(rooted)),
             )
@@ -2227,7 +2259,7 @@ class Attends:
         index = torch.where(rows, index, -1)
         where = observation.observe_look(bank.where, index, where)
         alternatives = (others > 0) & rows & (index >= 0) & (self.supplied is None)
-        occurrences = history.occurrences.append(index, alternatives, probability, torch.zeros_like(probability))
+        occurrences = history.occurrences.append(index, alternatives, probability)
         history = history._replace(occurrences=occurrences)
         inputs = inputs._replace(history=history)
         state.history = occurrences

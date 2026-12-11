@@ -183,8 +183,5 @@ def test_live_grammar_uses_sparse_index_dense_nonzero_roots_and_exact_rung0(monk
         assert record.primed.forms is not None
         assert identity.audit()['reconstruction_errors'] == 0
         assert model._last_sentence_credit['components'][:,:,0].isfinite().all()
-        from Forgetting import model_boundary
-        model_boundary(model, epoch_boundary=True)
-        assert model._last_sentence_understanding is record  # Point 20 removes epoch presentation rollback.
     finally:
         model.End(); model.symbolSpace.soft_reset()

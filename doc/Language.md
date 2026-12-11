@@ -1061,12 +1061,13 @@ assertion failure; compose has no overflow-dropping or overflow-incomplete path.
 In training, compose is one walk of a whole path
 ([Architecture](Architecture.md#whole-paths-and-concept-episodes)).
 One XML parameter, `architecture.composeTemperature` (finite, nonnegative,
-default `0`), controls the greedy path's hard choices: at zero the greatest
-logit wins, exact logit ties keeping the structural preference, and a
-positive temperature samples `softmax(logits / composeTemperature)`. Each of
-`explorePaths` alternatives reuses the greedy prefix and departs once from
-it, at a round where an action other than the greedy one is drawn from the
-exploration proposal (`SentenceCredit.departure`). Each stream keeps its
+`1` in `data/model.xml`), controls the reading's hard choices: at zero the
+greatest logit wins, exact logit ties keeping the structural preference, and
+a positive temperature samples `softmax(logits / composeTemperature)`. Each
+row is read once. Each of `explorePaths` trials reuses that reading and
+departs once in thought or output, at a round where an action other than the
+one taken is drawn from the exploration proposal
+(`SentenceCredit.departure`). Each stream keeps its
 strictly cheapest complete path on R + A, ties keeping the greedy path, and
 only then commits its program, STM, LTM and thought effects; keeping the
 cheaper neighbour is a hill climb in derivation space, one departure at a

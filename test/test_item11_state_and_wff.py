@@ -206,6 +206,12 @@ def _ideas(width, capacity=64):
     return Memory.Ideas(width, capacity, percept_width=0, relation_capacity=2 * capacity, address_domain='wff-test')
 
 
+def _what(store, point):
+    """A row's content without its time."""
+    ws = getattr(store, 'when_start', None)
+    return point if ws is None else torch.cat((point[:int(ws)], point[int(ws) + 4:]))
+
+
 def _same_nodes(before, after):
     return all(torch.equal(a, b) for field, (a, b) in enumerate(zip(before, after))
                if field != STMChunks.REMEMBERED)
@@ -239,6 +245,25 @@ def test_a_root_that_waits_for_an_operand_is_not_closed():
     assert not bool(STMChunks.closed(waiting)[0])
     assert not bool(STMChunks.closed(under)[0])
     assert not bool(STMChunks.closed(STMChunks.empty(1, 4, 8))[0])
+
+
+def test_an_application_that_waits_for_its_operand_is_not_closed():
+    """A pending node holds its cue as its child and still waits; it closes
+    once a compound holds it beside its operand (review of 95c9d23a2b)."""
+    cue, application, operand, whole = (torch.randn(8) for _ in range(4))
+    pending, compound = torch.tensor(7), torch.tensor(9)
+    waiting = _stm_tree([cue, application], [(-1, -1), (0, -1)], vine=[1], operators=[-1, 7])
+    assert bool(STMChunks.closed(waiting)[0])                      # unseen without the grammar's operators
+    assert not bool(STMChunks.closed(waiting, pending=pending, compound=compound)[0])
+    assert not bool(STMChunks.closed(waiting, pending=pending)[0])
+    taken = _stm_tree([cue, application, operand, whole], [(-1, -1), (0, -1), (-1, -1), (1, 2)],
+                      vine=[3], operators=[-1, 7, -1, 9])
+    assert bool(STMChunks.closed(taken, pending=pending, compound=compound)[0])
+    # A compound with no operand on its right has taken nothing.
+    alone = _stm_tree([cue, application, whole], [(-1, -1), (0, -1), (1, -1)], vine=[2], operators=[-1, 7, 9])
+    assert not bool(STMChunks.closed(alone, pending=pending, compound=compound)[0])
+    # A grammar without the operator sees nothing to wait for.
+    assert bool(STMChunks.closed(waiting, pending=torch.tensor(-1))[0])
 
 
 def test_clause_record_copies_the_tree_at_the_root_only():
@@ -284,9 +309,99 @@ def test_one_clause_writes_no_wff_row():
     assert out['wff'] is None and len(out['roots']) == 1
     assert len(ideas) == 3 and len(ideas.parts) == 2
     assert ideas.wff_of(out['roots'][0]) == ()
-    # Written again, it is found: nothing is added.
+    # Written again, it is held again: no row is reused.
     again = ideas.write_wff([clause])
-    assert again['roots'] == out['roots'] and len(ideas) == 3 and len(ideas.parts) == 2
+    assert again['roots'] != out['roots'] and len(ideas) == 6 and len(ideas.parts) == 4
+
+
+def test_one_idea_given_as_both_operands_holds_both_places():
+    """(A, A): one idea, one relation, both places, read back as both."""
+    a, aa = torch.randn(8), torch.randn(8)
+    clause = _clause_of(_stm_tree([a, a.clone(), aa], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    ideas = _ideas(8)
+    out = ideas.write_wff([clause])
+    root, = out['roots']
+    a_row = ideas.row_by_content(a)
+    assert len(ideas) == 2 and len(ideas.parts) == 1
+    assert ideas.operands_of(root) == (a_row, a_row)
+    assert ideas.places_of(ideas.occurrence_reference(a_row), ideas.occurrence_reference(root)) == (0, 1)
+
+
+def test_equal_roots_over_exchanged_operands_are_two_ideas():
+    """Equal root vectors over A/B and B/A, in one WFF, are two ideas."""
+    a, b, root = torch.randn(8), torch.randn(8), torch.randn(8)
+    ab = _clause_of(_stm_tree([a, b, root], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    ba = _clause_of(_stm_tree([b, a, root], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    ideas = _ideas(8)
+    out = ideas.write_wff([ab, ba])
+    first, second = out['roots']
+    assert first != second and out['wff'] is not None
+    # A and B are each one idea of this WFF, with two wholes.
+    assert len(ideas) == 5
+    assert ideas.operands_of(first) == tuple(reversed(ideas.operands_of(second)))
+
+
+def test_a_silent_idea_is_not_a_wff():
+    ideas = _ideas(8)
+    silent = ideas.append_idea(torch.zeros(8), trust=1.)
+    assert not ideas.is_wff(silent)
+
+
+def test_what_is_said_twice_is_held_twice_each_with_its_own_evidence():
+    a, b, ab = torch.randn(8), torch.randn(8), torch.randn(8)
+    def asserted(pair):
+        state = list(_stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+        state[STMChunks.TRUTH][0, 2] = torch.tensor(pair)
+        return _clause_of(tuple(state))
+    ideas = _ideas(8)
+    first, = ideas.write_wff([asserted((0.75, 0.))])['roots']
+    second, = ideas.write_wff([asserted((0., 0.5))])['roots']
+    assert first != second and len(ideas) == 6
+    assert float(ideas.trust[first]) == pytest.approx(0.75) and float(ideas.trust[second]) == pytest.approx(-0.5)
+    assert None not in ideas.operands_of(first) and None not in ideas.operands_of(second)
+    assert set(ideas.operands_of(first)).isdisjoint(ideas.operands_of(second))
+
+
+def test_a_write_the_store_has_no_room_for_changes_nothing():
+    a, b, ab, c, d, cd = (torch.randn(8) for _ in range(6))
+    first = _clause_of(_stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    other = _clause_of(_stm_tree([c, d, cd], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
+    ideas = _ideas(8, capacity=4)
+    assert ideas.write_wff([first]) is not None
+    before = len(ideas), len(ideas.parts), ideas.slots.clone(), ideas.parts.position.clone()
+    assert ideas.write_wff([other]) is None
+    assert ideas.write_wff([first, other]) is None
+    assert (len(ideas), len(ideas.parts)) == before[:2]
+    assert torch.equal(ideas.slots, before[2]) and torch.equal(ideas.parts.position, before[3])
+
+
+def test_the_close_reads_a_record_by_its_named_places():
+    """The clauses staged for the store are those the record marks valid,
+    whatever the losses beside them hold (review of 95c9d23a2b)."""
+    from SentenceAttends import REM_TREE, REM_VALID, REM_ROUND, REM_LOSS, staged_clauses
+    B, K, N, D = 2, 2, 4, 8
+    tree = dict(nodes=torch.randn(B, K, N, D), children=torch.full((B, K, N, 2), -1),
+                operator=torch.full((B, K, N), -1), orders=torch.zeros(B, K, N, dtype=torch.long),
+                truth=torch.zeros(B, K, N, 2), where=torch.zeros(B, K, N, 4), when=torch.zeros(B, K, N, 4),
+                held=torch.zeros(B, K, N, dtype=torch.bool), root=torch.zeros(B, K, dtype=torch.long))
+    tree['held'][..., 0] = True
+    for losses in ([1., 0., 0.], [0., 1., 0.], [1., .5, .25], [0., 0., 0.]):
+        for valid in ([[True, True], [False, False]], [[True, False], [True, True]], [[False, False]] * 2):
+            valid = torch.tensor(valid)
+            record = (valid.sum(-1), *(tree[name] for name in REM_TREE), valid,
+                      torch.zeros(B, K, dtype=torch.long), torch.tensor([losses] * B),
+                      torch.zeros(B, N, 2), torch.zeros(B))
+            assert record[REM_VALID] is valid and record[REM_LOSS].shape == (B, K + 1) and REM_ROUND == REM_VALID + 1
+            staged = staged_clauses(record[:REM_VALID + 1])
+            assert [len(row) for row in staged] == valid.sum(-1).tolist()
+            for b in range(B):
+                slots = [k for k in range(K) if bool(valid[b, k])]
+                for clause, k in zip(staged[b], slots):
+                    assert set(clause) == set(REM_TREE)
+                    assert torch.equal(clause['nodes'], tree['nodes'][b, k])
+    # A record cut at the wrong place is refused, not read.
+    with pytest.raises(ValueError):
+        staged_clauses(record[:REM_VALID + 2][1:])
 
 
 def _helping(ideas):
@@ -352,37 +467,43 @@ def test_a_query_the_clauses_answer_differently_returns_both_with_evidence():
     out = ideas.write_wff([s1, s2])
     tele_row = ideas.row_by_content(tele)
     answers = _who(ideas, ideas.clauses_of(out['wff']), helped_row=tele_row)
-    assert {row for row, _ in answers} == {ideas.row_by_content(alec), ideas.row_by_content(bea)}
+    # Each answer is this WFF's own idea of who had it: no row of the
+    # earlier WFF is reused.
+    earlier = {ideas.row_by_content(alec), ideas.row_by_content(bea)}
+    rows = [row for row, _ in answers]
+    assert len(set(rows)) == 2 and earlier.isdisjoint(rows)
+    assert sorted(bool(torch.allclose(ideas.slots[row], ideas._fit(who))) for row in rows for who in (alec, bea)) \
+        == [False, False, True, True]
     assert sorted(ev[0] for _, ev in answers) == [0.25, 0.75]
 
 
-def test_no_row_carries_a_state_code_and_equal_content_is_one_row():
+def test_no_row_carries_a_state_code_and_no_row_is_reused():
     """No label."""
     ideas = _ideas(8)
     point = torch.randn(8)
-    first = ideas.append_idea(point, trust=0.5, by_content=True)
-    second = ideas.append_idea(point.clone(), trust=0.5, by_content=True)
-    assert first == second and len(ideas) == 1
+    first = ideas.append_idea(point, trust=0.5)
+    second = ideas.append_idea(point.clone(), trust=0.5)
+    assert first != second and len(ideas) == 2
     assert not hasattr(ideas, '_state_codes')
     import inspect
     assert 'state_code' not in inspect.signature(ideas.append_meaning).parameters
     assert 'dedup_state' not in inspect.signature(ideas.append_meaning).parameters
 
 
-def test_an_idea_that_carries_a_time_is_found_again_by_its_content():
+def test_an_idea_that_carries_a_time_is_found_by_its_content_and_written_anew():
     """The store stamps the tick of the write over a row's time, so the time
-    a node carried is no part of how it is found."""
+    a node carried is no part of how it is found. Finding is a read: a
+    write of the same content is a new row."""
     ltm = LTM0(24, capacity=8, percept_width=16, content_width=8)
     point = torch.randn(24)
     assert bool(point[ltm.when_start:ltm.when_start + 4].any())
-    row = ltm.append_idea(point, trust=0.5, by_content=True)
+    row = ltm.append_idea(point, trust=0.5)
     assert ltm.row_by_content(point) == row
-    assert ltm.append_idea(point, trust=0.5, by_content=True) == row and len(ltm) == 1
     other = point.clone(); other[0] += 1.0
     assert ltm.row_by_content(other) is None
     clause = dict(held=torch.ones(1, dtype=torch.bool), root=0, nodes=point[None],
                   children=torch.full((1, 2), -1), orders=torch.zeros(1, dtype=torch.long), truth=torch.zeros(1, 2))
-    assert ltm.write_wff([clause])['roots'] == (row,) and len(ltm) == 1
+    assert ltm.write_wff([clause])['roots'] == (row + 1,) and len(ltm) == 2
 
 
 def _cover_case():
@@ -520,9 +641,10 @@ def test_loop_remember_leaves_stm_and_one_clause_writes_no_wff_row(tmp_path, mon
         assert float(seen[at - 1][2].abs().sum()) == 0.0
         # One clause of one leaf: one idea, no relation to a WFF's row.
         root_vec = stm_after[STMChunks.BUFFER][0, int(STMChunks.root(stm_after)[0])]
-        row = model.ltm.row_by_content(root_vec)
-        assert row is not None and len(model.ltm) >= before + 1
-        assert model.ltm.wff_of(row) == ()
+        rows = [row for row in range(before, len(model.ltm))
+                if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, model.ltm._fit(root_vec)), atol=1e-4)]
+        assert rows and len(model.ltm) >= before + 1
+        assert all(model.ltm.wff_of(row) == () for row in rows)
         assert not hasattr(model.ltm, '_state_codes')
     finally:
         model.End()
@@ -549,7 +671,12 @@ def test_loop_repeat_fails_and_two_roots_write_one_wff(tmp_path, monkeypatch):
         roots = []
         for at in (first, second):
             stm = seen[at][1]
-            roots.append(model.ltm.row_by_content(stm[STMChunks.BUFFER][0, int(STMChunks.root(stm)[0])]))
+            vec = model.ltm._fit(stm[STMChunks.BUFFER][0, int(STMChunks.root(stm)[0])])
+            # The clause's root is the row of its content that a WFF holds:
+            # other rows of that content are other ideas (no row is reused).
+            roots.append(next((row for row in range(len(model.ltm))
+                               if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, vec), atol=1e-4)
+                               and model.ltm.wff_of(row)), None))
         assert None not in roots and roots[0] != roots[1]
         wffs = model.ltm.wff_of(roots[0])
         assert len(wffs) == 1 and model.ltm.wff_of(roots[1]) == wffs
@@ -1023,3 +1150,43 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
         assert activity_off.shape == (1, 1)
     finally:
         model.End()
+
+
+def test_a_round_pays_its_share_of_the_budget():
+    from Language import round_cost, configured_operator_cost
+    from util import TheXMLConfig
+    budget = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
+    assert budget > 0
+    # A row that spends its whole budget pays operatorCost once.
+    assert round_cost() * budget == pytest.approx(configured_operator_cost())
+
+
+def test_forgetting_drops_a_remembered_sentence_whole():
+    """A full store is brought down by sentences: a head goes with all that
+    is under it, the least recently used first (Alec, 2026-12-11)."""
+    from Forgetting import forget, ForgettingConfig
+    from MemoryActivity import accessed
+    ideas = _ideas(8, capacity=32)
+    roots = []
+    while True:
+        a, b, ab = (torch.randn(8) for _ in range(3))
+        out = ideas.write_wff([_clause_of(_stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))])
+        if out is None:
+            break
+        roots.append(ideas.row_name(out['roots'][0]))
+    assert len(ideas) == 30 and len(ideas.parts) == 20
+    # The oldest sentence is used again.
+    accessed(ideas, ideas.index_of_row(roots[0]))
+    config = ForgettingConfig()
+    report = forget(ideas, config)
+    assert report['target_reached'] and len(ideas) <= int(config.low_water * ideas.capacity)
+    # Three sentences of three ideas went, each with its two relations.
+    assert len(ideas) == 21 and len(ideas.parts) == 14 and report['relations_dropped'] == 6
+    names = set(ideas.row_names[:len(ideas)].tolist())
+    for row in range(len(ideas)):
+        operands = ideas.operands_of(row)
+        whole = ideas.parts.wholes(ideas.occurrence_reference(row))
+        # Every idea left is a head with both operands or an operand of one.
+        assert (None not in operands) != bool(whole)
+        assert all(name in names for _, name in whole)
+    assert roots[0] in names and not {roots[1], roots[2], roots[3]} & names and roots[4] in names

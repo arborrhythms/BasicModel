@@ -27,7 +27,6 @@ from architecture import STATE_WIRES, WHERE_WIRES
 from torch import nn
 
 OCCURRENCE, SYMBOL, RELATION, IDENTITY = 1, 2, 3, 4
-REL_UNKNOWN, REL_ISA, REL_HASA, REL_PART, REL_IMPLIES, REL_TYPE = 0, 1, 2, 3, 4, 5
 VERSION = 6
 # Reserved outside both address inventories. It never consumes a learnable seat.
 NULL_CONCEPT = torch.iinfo(torch.int64).max
@@ -467,14 +466,32 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
-    def closed(state):
+    def closed(state, *, pending=None, compound=None):
         """``[B]`` bool: whether each row's root is a clause that can be
         remembered: there is a root, and no node at or under it holds an
-        operator without an operand. A leaf is closed."""
+        operator without an operand. A leaf is closed.
+
+        ``pending``: the operator of an application that waits for its
+        operand (``PartsOfSpeech`` ``pending``), a concept, ``None`` where
+        the grammar has none. Such a node holds its cue as its child, so it
+        has a child and still waits: it is closed only once a ``compound``
+        (that operator's concept) holds it on the left and its operand on
+        the right."""
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
         under = STMChunks.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
-        waiting = (state[STMChunks.OPERATOR] >= 0) & (state[STMChunks.CHILDREN][..., 0] < 0)
+        operator, children = state[STMChunks.OPERATOR], state[STMChunks.CHILDREN]
+        waiting = (operator >= 0) & (children[..., 0] < 0)
+        if pending is not None:
+            cue = (operator == pending) & (pending >= 0)
+            if compound is not None:
+                parent = STMChunks.parents(state)
+                above = parent.clamp_min(0)
+                taken = ((parent >= 0) & (operator.gather(1, above) == compound) & (compound >= 0)
+                         & (children[..., 0].gather(1, above) == slots)
+                         & (children[..., 1].gather(1, above) >= 0))
+                cue = cue & ~taken
+            waiting = waiting | cue
         return (root >= 0) & ~(under & waiting).any(-1)
 
     @staticmethod
@@ -1636,8 +1653,7 @@ class Memory(MemoryStore, nn.Module):
         caches = ('_observation_revision', '_coordinate_counts', '_coordinate_joint')
         auxiliary = {'count': 'occupied seats', 'names_issued': 'row names issued',
             'percept_layout': 'construction geometry', 'truth_schema': 'checkpoint layout',
-            'forget_passes': 'pass count', 'forget_sentences': 'kept sentence count',
-            'forget_last_sentence': 'last scheduled pass', 'forget_pending': 'scheduled pass'}
+            'forget_passes': 'pass count', 'forget_pending': 'unfinished pass'}
 
         def __init__(self, width, capacity, *, percept_width=0, episodic_concepts=0,
                      relation_capacity=8192, read_capacity=None, content_width=None,
@@ -1670,8 +1686,7 @@ class Memory(MemoryStore, nn.Module):
             self.register_buffer('names_issued', torch.tensor(0,dtype=torch.long))
             self.register_buffer('percept_layout', torch.tensor(self.percept_width,dtype=torch.long))
             self.register_buffer('truth_schema', torch.tensor(19,dtype=torch.long))
-            for name in ('forget_passes','forget_sentences','forget_last_sentence'):
-                self.register_buffer(name,torch.tensor(0,dtype=torch.long))
+            self.register_buffer('forget_passes',torch.tensor(0,dtype=torch.long))
             self.register_buffer('forget_pending',torch.tensor(False))
             from MemoryActivity import Activity
             self.activity_config = Activity.from_xml()
@@ -2147,9 +2162,10 @@ class Memory(MemoryStore, nn.Module):
 
         def row_by_content(self, point, tol=1e-4):
             """The first live row whose idea equals ``point`` in what and
-            where, or ``None``. An idea is found by its content alone. The
-            time is left out: a row's time is the tick it was written at,
-            which the store stamps over whatever the point carried."""
+            where, or ``None``. A read only: no write reuses a row it finds
+            (Alec, 2026-12-11). The time is left out: a row's time is the
+            tick it was written at, which the store stamps over whatever the
+            point carried."""
             n = len(self)
             if n == 0:
                 return None
@@ -2171,12 +2187,11 @@ class Memory(MemoryStore, nn.Module):
                 self._next_row_name = name
 
         def append_meaning(self, meaning, *, trust=0., evidence=None, surprise=-1., referent=None,
-                           entry=None, order=-1, name=None, by_content=False,
-                           source_event_id=None):
+                           entry=None, order=-1, name=None, source_event_id=None):
             if self._defer_idea_op(
                 'append_meaning', meaning, trust=trust, evidence=evidence,
                 surprise=surprise, referent=referent, entry=entry, order=order, name=name,
-                by_content=by_content, source_event_id=source_event_id,
+                source_event_id=source_event_id,
             ):
                 return None
             saved_next = self.__dict__.get('_next_row_name') if name is not None else None
@@ -2195,18 +2210,6 @@ class Memory(MemoryStore, nn.Module):
                     trust = max(-1., min(1., float(trust)))
                 pair = (max(float(trust), 0.), max(-float(trust), 0.)) if evidence is None else tuple(map(float, evidence))
                 slot_idx = occupied[0]
-                if by_content:
-                    existing = self.row_by_content(meaning.roles[slot_idx])
-                    if existing is not None:
-                        if source_event_id is not None:
-                            smap = getattr(self, '_source_event_map', None)
-                            if smap is None:
-                                smap = {}
-                                object.__setattr__(self, '_source_event_map', smap)
-                            rows_list = smap.setdefault(source_event_id, [])
-                            if existing not in rows_list:
-                                rows_list.append(existing)
-                        return existing
                 if referent is None:
                     referent = meaning.role_refs[slot_idx] or dict(meaning.bindings).get('_identity')
                 reference = self._reference_value(referent)
@@ -2337,15 +2340,21 @@ class Memory(MemoryStore, nn.Module):
             return ('sym',self.parts.add(part,whole,truth_plus=truth_plus,truth_minus=truth_minus,surprise=surprise,
                                          position=position))
 
-        def position_of(self, part, whole):
-            """The place ``part`` holds among the operands of ``whole`` (0 the
-            first, 1 the second), or ``None`` where the pair is unordered or
-            absent. Each is an idea's reference (:meth:`occurrence_reference`)."""
+        def places_of(self, part, whole):
+            """The places ``part`` holds among the operands of ``whole``:
+            ``(0,)`` the first, ``(1,)`` the second, ``(0, 1)`` both (one idea
+            given twice), and ``()`` where the pair is unordered or absent.
+            Each is an idea's reference (:meth:`occurrence_reference`)."""
             row = self.parts.find(part, whole)
             if row is None:
-                return None
-            place = int(self.parts.position[row])
-            return None if place == 0 else place - 1
+                return ()
+            return ((), (0,), (1,), (0, 1))[int(self.parts.position[row])]
+
+        def position_of(self, part, whole):
+            """The first place ``part`` holds among the operands of ``whole``
+            (:meth:`places_of`), or ``None`` where it holds none."""
+            places = self.places_of(part, whole)
+            return places[0] if places else None
 
         def occurrence_reference(self, row):
             """The reference a relation holds for the idea at ``row``."""
@@ -2360,66 +2369,93 @@ class Memory(MemoryStore, nn.Module):
             ``root`` (a slot), ``nodes`` ``[C, D]``, ``children`` ``[C, 2]``,
             ``orders`` ``[C]`` and ``truth`` ``[C, 2]``.
 
-            Each node is one idea, found by its content where it is already
-            held and its parts there are the same; each child is one relation
-            from the child to its node, with its position. The WFF's row has
-            no ``.what``; each clause's root is related to it, unordered. One
-            clause writes no WFF row. Returns ``roots`` (a row for each
-            clause) and ``wff`` (the WFF's row, or ``None``)."""
+            Every node is written as a new idea: no row the store already
+            holds is reused (Alec, 2026-12-11), so what was said twice is
+            held twice, each with its own evidence. Within this one WFF a
+            node two clauses share, the same content over the same operands,
+            is one idea with two wholes. Each operand is one relation from
+            it to its node, with its place, and an idea given as both
+            operands holds both places. The WFF's row has no ``.what``; each
+            clause's root is related to it, unordered. One clause writes no
+            WFF row.
+
+            The write is planned before a row is touched. Returns ``roots``
+            (a row for each clause) and ``wff`` (the WFF's row, or
+            ``None``); ``None`` and nothing written where the store has not
+            the room."""
             if self._defer_idea_op('write_wff', clauses, trust=trust):
                 return None
+            ws = getattr(self, 'when_start', None)
+
+            def what(point):
+                value = self._fit(point)
+                return value if ws is None else torch.cat((value[:int(ws)], value[int(ws) + 4:]))
+
+            made = []                     # each: point, evidence, order, operands
+            def planned(clause, slot, memo):
+                if slot in memo:
+                    return memo[slot]
+                held, children = clause['held'].bool(), clause['children']
+                kids = [planned(clause, int(c), memo) for c in children[slot].tolist()
+                        if int(c) >= 0 and bool(held[int(c)])]
+                point = clause['nodes'][slot].detach()
+                pair = tuple(float(v) for v in clause['truth'][slot].detach().clamp(0., 1.).tolist())
+                mine = what(point)
+                for index, (other, other_pair, _, other_kids) in enumerate(made):
+                    if (other_kids == kids and other_pair == pair
+                            and bool(((what(other) - mine).abs() <= 1e-4).all())):
+                        memo[slot] = index
+                        return index
+                made.append((point, pair, int(clause['orders'][slot]), kids))
+                memo[slot] = len(made) - 1
+                return memo[slot]
+
             roots = []
             for clause in clauses:
-                held = clause['held'].bool()
-                children = clause['children']
-                written = {}
-
-                def node_row(slot):
-                    if slot in written:
-                        return written[slot]
-                    kids = [int(c) for c in children[slot].tolist() if int(c) >= 0 and bool(held[int(c)])]
-                    kid_rows = [node_row(c) for c in kids]
-                    point = clause['nodes'][slot].detach()
-                    wanted = [(self.occurrence_reference(r), i) for i, r in enumerate(kid_rows)]
-                    row = self.row_by_content(point)
-                    if row is not None:
-                        # The same content over other parts is another idea.
-                        have = sorted((ref, int(self.parts.position[self.parts.find(ref, self.occurrence_reference(row))]) - 1)
-                                      for ref in self.parts.parts(self.occurrence_reference(row)))
-                        if have != sorted(wanted):
-                            row = None
-                    if row is None:
-                        pair = tuple(float(v) for v in clause['truth'][slot].detach().clamp(0., 1.).tolist())
-                        row = self.append_idea(point, trust=float(trust),
-                                               evidence=pair if any(pair) else None,
-                                               order=int(clause['orders'][slot]))
-                        whole = self.occurrence_reference(row)
-                        for ref, place in wanted:
-                            self.parts.add(ref, whole, truth_plus=1., position=place)
-                    written[slot] = row
-                    return row
-
                 root = int(clause['root'])
-                if root >= 0 and bool(held[root]):
-                    row = node_row(root)
-                    if row not in roots:
-                        roots.append(row)
-            wff = None
+                if root >= 0 and bool(clause['held'].bool()[root]):
+                    index = planned(clause, root, {})
+                    if index not in roots:
+                        roots.append(index)
+            # A node of two-lane evidence holds two rows.
+            rows_needed = sum(max(1, sum(1 for v in pair if v)) for _, pair, _, _ in made)
+            links_needed = sum(len(set(kids)) for _, _, _, kids in made)
             if len(roots) >= 2:
+                rows_needed, links_needed = rows_needed + 1, links_needed + len(roots)
+            if (len(self) + rows_needed > self.capacity
+                    or len(self.parts) + links_needed >= self.parts.capacity):
+                return None
+
+            written = []
+            for point, pair, order, kids in made:      # operands come before their node
+                row = self.append_idea(point, trust=float(trust),
+                                       evidence=pair if any(pair) else None, order=order)
+                whole = self.occurrence_reference(row)
+                for place, kid in enumerate(kids):
+                    self.parts.add(self.occurrence_reference(written[kid]), whole, truth_plus=1., position=place)
+                written.append(row)
+            root_rows = tuple(written[index] for index in roots)
+            wff = None
+            if len(root_rows) >= 2:
                 wff = self.append_idea(self.slots.new_zeros(self.nDim), trust=float(trust))
                 whole = self.occurrence_reference(wff)
-                for row in roots:
+                for row in root_rows:
                     self.parts.add(self.occurrence_reference(row), whole, truth_plus=1.)
-            return dict(roots=tuple(roots), wff=wff)
+            return dict(roots=root_rows, wff=wff)
 
         def is_wff(self, row):
             """Whether the idea at ``row`` is a WFF's row: it has no ``.what``
-            (nothing but its time)."""
+            (nothing but its time) and it groups clauses, which are its parts
+            without a place. A silent idea groups nothing and is not one."""
             point = self.slots[int(row)]
             ws = self.when_start
             if ws is not None:
                 point = torch.cat((point[:int(ws)], point[int(ws) + 4:]))
-            return not bool(point.any())
+            if bool(point.any()):
+                return False
+            whole = self.occurrence_reference(row)
+            return any(ref[0] == OCCURRENCE and not self.places_of(ref, whole)
+                       for ref in self.parts.parts(whole))
 
         def wff_of(self, row):
             """The rows of the WFFs that hold the clause at ``row``."""
@@ -2449,10 +2485,10 @@ class Memory(MemoryStore, nn.Module):
             whole = self.occurrence_reference(row)
             out = [None, None]
             for ref in self.parts.parts(whole):
-                place = self.position_of(ref, whole)
                 index = self.index_of_row(ref[1]) if ref[0] == OCCURRENCE else None
-                if place is not None and index is not None:
-                    out[place] = int(index)
+                if index is not None:
+                    for place in self.places_of(ref, whole):
+                        out[place] = int(index)
             return tuple(out)
 
         def _load_from_state_dict(self, state, prefix, *args, **kwargs):
@@ -2603,8 +2639,8 @@ class Memory(MemoryStore, nn.Module):
                 d = getattr(self, attr, None)
                 if isinstance(d, dict):
                     d.clear()
-            for name in ('forget_passes','forget_sentences','forget_last_sentence','forget_pending'):
-                getattr(self,name).zero_()
+            self.forget_passes.zero_()
+            self.forget_pending.zero_()
 
 
 
@@ -2987,65 +3023,6 @@ class Memory(MemoryStore, nn.Module):
             """The handles of the transitions recorded by ``add_transition``."""
             return frozenset(self.__dict__.get('_transition_rows', ()))
 
-        def infer_relation_kind(self, rows, ideas=None, *, m0=None):
-            """Infer binary relation kind (is-a, has-a, part, implies, type) from operands."""
-            ideas_store = m0 if ideas is None else ideas
-            scalar = not torch.is_tensor(rows) and not isinstance(rows, (tuple, list))
-            idx = (self.refs.new_tensor([int(rows)] if scalar else rows, dtype=torch.long)
-                   if not torch.is_tensor(rows)
-                   else rows.to(device=self.refs.device, dtype=torch.long))
-            if idx.numel() == 0:
-                return self.ref_kinds.new_empty(0)
-            kinds = self.ref_kinds.index_select(0, idx)
-            refs = self.refs.index_select(0, idx)
-            k0, k1 = kinds[:, 0], kinds[:, 1]
-            out = torch.full((len(idx),), REL_UNKNOWN, dtype=torch.int8, device=kinds.device)
-            ord_mat = torch.full((len(idx), 2), -1, dtype=torch.long, device=kinds.device)
-            distinct_when = torch.zeros(len(idx), dtype=torch.bool, device=kinds.device)
-            if ideas_store is not None and len(ideas_store) > 0:
-                n = len(ideas_store)
-                names = ideas_store.row_names[:n].to(device=kinds.device)
-                sorted_names, perm = names.sort()
-                pos = torch.searchsorted(sorted_names, refs.clamp_min(0)).clamp_max(n - 1)
-                matched = (kinds == OCCURRENCE) & (refs >= 0) & (sorted_names[pos] == refs)
-                m0_idx = perm[pos]
-                ord_mat = torch.where(matched, ideas_store.order[:n].to(device=kinds.device)[m0_idx].to(torch.long), -1)
-                if getattr(ideas_store, 'when_start', None) is not None:
-                    when_mat = ideas_store.slots[:n, ideas_store.when_start:ideas_store.when_start + 4].to(device=kinds.device)[m0_idx]
-                    has_when = matched & when_mat.ne(0).any(-1)
-                    distinct_when = has_when[:, 0] & has_when[:, 1] & (when_mat[:, 0] != when_mat[:, 1]).any(-1)
-            sym_ord = torch.full((len(idx), 2), -1, dtype=torch.long, device=kinds.device)
-            owner_ref = self.__dict__.get('_concept_owner')
-            owner = None if not callable(owner_ref) else owner_ref()
-            if owner is not None and hasattr(owner, 'symbol_order'):
-                for side in (0, 1):
-                    sym_mask = (kinds[:, side] == SYMBOL) & (refs[:, side] >= 0)
-                    for pos_i in sym_mask.nonzero(as_tuple=False).flatten().tolist():
-                        ord_val = owner.symbol_order(int(refs[pos_i, side]))
-                        if ord_val is not None:
-                            sym_ord[pos_i, side] = ord_val
-            both_sym = (k0 == SYMBOL) & (k1 == SYMBOL)
-            sym_kind = torch.where((sym_ord[:, 0] >= 0) & (sym_ord[:, 1] >= 0) & (sym_ord[:, 0] < sym_ord[:, 1]),
-                                   out.new_tensor(REL_TYPE), out.new_tensor(REL_PART))
-            out = torch.where(both_sym, sym_kind, out)
-            out = torch.where((k0 == SYMBOL) & ((k1 == OCCURRENCE) | (k1 == IDENTITY)),
-                              out.new_tensor(REL_HASA), out)
-            occ_sym = ((k0 == OCCURRENCE) | (k0 == IDENTITY)) & (k1 == SYMBOL)
-            occ_sym_kind = torch.where((k0 == OCCURRENCE) & (ord_mat[:, 0] > 0),
-                                       out.new_tensor(REL_HASA), out.new_tensor(REL_ISA))
-            out = torch.where(occ_sym, occ_sym_kind, out)
-            both_occ = (k0 == OCCURRENCE) & (k1 == OCCURRENCE)
-            occ_kind = torch.where(
-                distinct_when,
-                out.new_tensor(REL_IMPLIES),
-                torch.where((ord_mat[:, 0] >= 0) & (ord_mat[:, 1] >= 0) & (ord_mat[:, 0] < ord_mat[:, 1]),
-                            out.new_tensor(REL_ISA), out.new_tensor(REL_PART)),
-            )
-            out = torch.where(both_occ, occ_kind, out)
-            has_rel = (k0 == RELATION) | (k1 == RELATION)
-            out = torch.where(has_rel & (k0 > 0) & (k1 > 0), out.new_tensor(REL_IMPLIES), out)
-            return out[0] if scalar else out
-
         def leaves(self, head):
             """Follow a typed head left to right, preserving repeated occurrences."""
             pending = [] if head is None else [head]
@@ -3060,7 +3037,8 @@ class Memory(MemoryStore, nn.Module):
         def add(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL), truth_plus=0., truth_minus=0.,
                 surprise=-1., symbol=None, position=None):
             """``position``: the part's place among the whole's operands, 0 the
-            first and 1 the second; not given, the pair is unordered."""
+            first and 1 the second; not given, the pair is unordered. A part
+            added at both places holds both (the column reads 3)."""
             if self._defer_ltm_op(
                 'add', part, whole, ref_kinds=ref_kinds,
                 truth_plus=truth_plus, truth_minus=truth_minus, surprise=surprise, symbol=symbol,
@@ -3107,10 +3085,10 @@ class Memory(MemoryStore, nn.Module):
                 self._order_revision = self._topology_revision
             elif symbol is not None and int(symbol) != row:
                 raise ValueError('a tagged pair already has a different handle')
-            elif position is not None and int(self.position[row]) != int(position) + 1:
-                if int(self.position[row]) != 0:
-                    raise ValueError('a part already holds another place in this whole')
-                self.position[row] = int(position) + 1
+            elif position is not None and int(self.position[row]) not in (int(position) + 1, 3):
+                # A part that holds the other place too is one idea given as
+                # both operands: one relation, both places.
+                self.position[row] = int(position) + 1 if int(self.position[row]) == 0 else 3
             if right[0] == SYMBOL and (left[0] == SYMBOL or right[1] in getattr(self, '_class_rows', ())):
                 # The topology cache compares the original scalar observation
                 # before rounding it into the trust columns.

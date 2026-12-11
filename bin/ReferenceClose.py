@@ -317,15 +317,16 @@ class ReferenceClose(nn.Module):
             # Chunks determine accessibility; the held token supplies its
             # bounded mention history. Reading that history never admits an
             # unpooled LTM occurrence or replaces the current working value.
-            from RowTime import encoder
             uses = [(occurrence,store.location(occurrence)) for occurrence in entry.occurrences]
             uses = [(occurrence,row) for occurrence,row in uses if isinstance(row,int)]
-            times = [int(encoder().decode_index(store.entry_time(row))) for _,row in uses]
+            # A mention's history needs the order of its rows and no time:
+            # the store names its rows in the order it wrote them.
             value = pool.value_of(key, references=names.get(key, ()))
             for use,(occurrence,location) in enumerate(uses):
-                following = times[use+1] if use+1 < len(times) else float('inf')
+                following = uses[use+1][0][-1] if use+1 < len(uses) else float('inf')
                 events = [event for event in entry.events
-                          if 0 <= event.when - times[use] < following - times[use]]
+                          if event.occurrence[:-1] == occurrence[:-1]
+                          and occurrence[-1] <= event.occurrence[-1] < following]
                 event = events[-1] if events else None
                 records[occurrence[-1]] = location, dict(role=0 if event is None else event.role,
                     position=(position,use), identity=entry.native or key,token=key,

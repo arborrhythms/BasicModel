@@ -1,4 +1,4 @@
-"""Offline sleep consolidation, luminosity truth check, and explicit rehearsal."""
+"""Offline sleep consolidation, luminosity truth check, explicit rehearsal, and forgetting."""
 
 from __future__ import annotations
 
@@ -134,6 +134,10 @@ def sleep(
         )
         verbs_replayed = _rehearse_temporal_verbs(model, cs, verb_steps, optimizer=optimizer)
 
+        # Sleep is the one place LTM forgets.
+        from Forgetting import sleep_pass
+        forgetting = sleep_pass(model)
+
         model._last_truth_score = consistency
         model._last_clarifications = list(clarifications)
         model._last_truth_assessment = truth_assessment
@@ -147,6 +151,7 @@ def sleep(
             "truth_assessment": truth_assessment,
             "transitions_replayed": transitions_replayed,
             "verbs_replayed": verbs_replayed,
+            "forgetting": forgetting,
         }
     finally:
         if was_training and hasattr(model, "train"):

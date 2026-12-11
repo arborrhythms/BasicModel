@@ -80,13 +80,12 @@ def _sum_gradients(left, right):
     return total.coalesce() if total.is_sparse else total
 
 
-def accumulate_objective_gradients(destination, objectives, groups, *, gradient_fn=None):
+def accumulate_objective_gradients(destination, objectives, groups):
     """Save weighted gradient vectors before a closing's training graph is freed.
 
     Sum vectors in each parameter's coordinates, not norms or cosines. Values
     are detached snapshots; sparse gradients retain only their touched entries.
-    The optional gradient reader includes the cached perception's pullback.
-    Neither this collection nor the reader changes optimizer .grad buffers.
+    This collection does not change optimizer .grad buffers.
     """
     parameters = tuple(dict.fromkeys(
         p for group in groups.values() for p in group if p.requires_grad))
@@ -96,8 +95,7 @@ def accumulate_objective_gradients(destination, objectives, groups, *, gradient_
         cost = objectives.get(name)
         if not torch.is_tensor(cost) or not cost.requires_grad:
             continue
-        gradients = (gradient_fn(cost, parameters) if gradient_fn is not None else
-            torch.autograd.grad(cost, parameters, retain_graph=True, allow_unused=True))
+        gradients = torch.autograd.grad(cost, parameters, retain_graph=True, allow_unused=True)
         saved = destination.setdefault(name, {})
         for parameter, gradient in zip(parameters, gradients):
             if gradient is not None:

@@ -1,5 +1,6 @@
-"""Activity passes over the single retained history and its relation table."""
-from dataclasses import dataclass, fields, is_dataclass, replace
+"""The forgetting of Sleep: one activity pass over the retained history and
+its relation table. Nothing else forgets (Alec, 2026-12-11)."""
+from dataclasses import dataclass, fields, is_dataclass
 import math
 import warnings
 import torch
@@ -10,21 +11,18 @@ class ForgettingConfig:
     enabled: bool = True
     high_water: float = .9
     low_water: float = .7
-    min_interval: int = 256
-    at_epoch: bool = False
 
     def __post_init__(self):
         if not all(math.isfinite(v) for v in (self.high_water,self.low_water)):
             raise ValueError('forgetting water marks must be finite')
-        if not 0 <= self.low_water < self.high_water <= 1 or self.min_interval < 0:
-            raise ValueError('invalid forgetting water marks or interval')
+        if not 0 <= self.low_water < self.high_water <= 1:
+            raise ValueError('invalid forgetting water marks')
 
     @classmethod
     def from_xml(cls):
         from util import TheXMLConfig
         defaults=cls()
-        names=dict(enabled='forgetting',high_water='forgetHighWater',low_water='forgetLowWater',
-                   min_interval='forgetMinInterval',at_epoch='forgetAtEpoch')
+        names=dict(enabled='forgetting',high_water='forgetHighWater',low_water='forgetLowWater')
         values={}
         for item in fields(cls):
             default=getattr(defaults,item.name)
@@ -82,34 +80,43 @@ def forget_parts(parts, config, *, retained=(), now=None):
 
 
 @torch.no_grad()
-def forget(store, config=None, *, document_boundary=False, epoch_boundary=False,
-           open_sentence=False, stateless=False, retained_occurrences=()):
+def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
+    """One pass, run by Sleep. Every row's activity decays; a table at its
+    high water is brought down to its low water."""
     config=config or ForgettingConfig()
-    if (not config.enabled or stateless or open_sentence or torch.compiler.is_compiling()
-            or not (document_boundary or epoch_boundary)):
+    if not config.enabled or open_sentence or torch.compiler.is_compiling():
         return None
-    high_water=len(store)>=math.ceil(config.high_water*store.capacity)
-    pressure=high_water or bool(store.forget_pending)
-    parts_pressure=len(store.parts)>=math.ceil(config.high_water*store.parts.capacity)
-    if not (pressure or parts_pressure or bool(store.forget_pending) or (epoch_boundary and config.at_epoch)):
-        return None
-    # A sentence may retain several rows. The elapsed sentence interval
-    # therefore cannot postpone a capacity-driven pass at a closed boundary.
-    if (not (high_water or parts_pressure) and int(store.forget_passes)
-            and int(store.forget_sentences-store.forget_last_sentence)<config.min_interval):
-        return None
-    from Memory import OCCURRENCE
+    # A pass that fell short of its low water is finished by the next.
+    pressure=len(store)>=math.ceil(config.high_water*store.capacity) or bool(store.forget_pending)
+    from Memory import OCCURRENCE, RELATION
     from MemoryActivity import decay
-    # Existing reference integrity is kept: a child of a retained row cannot
-    # vanish underneath it. A later pass can release a former dependency.
     references=set(retained_occurrences)
     store.last_part_forgetting_report=forget_parts(store.parts,config,retained=references)
     decay(store,range(len(store)))
     target=math.floor(config.low_water*store.capacity)
     n=len(store)
     protected={row for row in range(n) if float(store.activity[row])==1.}
-    references.update(('ltm',store.address_domain,value)
-        for kind,value in store.parts.protected_references() if kind==OCCURRENCE)
+    # What is forgotten is a remembered sentence: its head, the idea no
+    # whole holds, with everything under it. A whole's hold on a part is
+    # counted, so a part goes when its last whole goes. Every other
+    # reference pins its idea, and with it the sentence it is in: a relation
+    # with an end outside this store or one another relation names, a row's
+    # referent, and a live thought or expectation root.
+    parts=store.parts
+    parts._index()
+    transitions=parts.__dict__.get('_transition_rows') or ()
+    pairs=parts.reference_pairs([row for row in sorted(parts._endpoints) if row not in transitions])
+    named={value for kind,value in parts.protected_references() if kind==RELATION}
+    count=[0]*n
+    held={}                      # whole -> [(relation, part)]
+    for relation,(left,right) in pairs.items():
+        ends=[store.location(('ltm',store.address_domain,value)) if kind==OCCURRENCE else None
+              for kind,value in (left,right)]
+        if None not in ends and relation not in named:
+            count[ends[0]]+=1
+            held.setdefault(ends[1],[]).append((relation,ends[0]))
+        else:
+            protected.update(index for index in ends if index is not None)
     references.update(ref for row in range(n) if (ref:=store.referent_of(row)) is not None)
     for reference in references:
         if reference[:2]==('ltm',store.address_domain):
@@ -119,18 +126,38 @@ def forget(store, config=None, *, document_boundary=False, epoch_boundary=False,
             protected.add(index)
     alive=set(range(n))
     cutoff=None
+    dropped_relations=set()
     if pressure:
-        for row in sorted(alive,key=lambda row:(float(store.activity[row]),store.row_name(row))):
+        # Least active head first, and among equals the older.
+        heads=sorted((row for row in alive if not count[row]),
+                     key=lambda row:(float(store.activity[row]),store.row_name(row)))
+        for head in heads:
             if len(alive)<=target:
                 break
-            if row not in protected:
-                cutoff=float(store.activity[row]);alive.remove(row)
+            under,pending=[head],[head]
+            while pending:
+                for _,part in held.get(pending.pop(),()):
+                    count[part]-=1
+                    if not count[part]:
+                        under.append(part);pending.append(part)
+            if any(row in protected for row in under):
+                # A pinned idea keeps its sentence whole.
+                for row in under:
+                    for _,part in held.get(row,()):
+                        count[part]+=1
+                continue
+            cutoff=float(store.activity[head])
+            alive.difference_update(under)
+            for row in under:
+                dropped_relations.update(relation for relation,_ in held.pop(row,()))
+    if dropped_relations:
+        parts.retain([row for row in sorted(parts._endpoints) if row not in dropped_relations])
     store.compact_rows(sorted(alive))
     store.forget_passes.add_(1)
     store.forget_pending.fill_(len(store)>target if pressure else False)
-    store.forget_last_sentence.copy_(store.forget_sentences)
     report=dict(before=n,after=len(store),target=target,cutoff=cutoff,
-                protected=len(protected),target_reached=len(store)<=target if pressure else True)
+                protected=len(protected),referenced=sum(1 for row in alive if count[row]),
+                relations_dropped=len(dropped_relations),target_reached=len(store)<=target if pressure else True)
     store.last_forgetting_report=report
     from util import TheMessage
     TheMessage(f'[LTM forgetting] {report}')
@@ -139,7 +166,8 @@ def forget(store, config=None, *, document_boundary=False, epoch_boundary=False,
     return report
 
 
-def model_boundary(model, *, document_boundary=False, epoch_boundary=False, config=None):
+def sleep_pass(model, *, config=None):
+    """The pass over a model's LTM, with the roots that are live on it."""
     store=getattr(getattr(model,'symbolSpace',None),'ltm_store',None)
     if store is None:
         return None
@@ -152,7 +180,6 @@ def model_boundary(model, *, document_boundary=False, epoch_boundary=False, conf
         for chain in getattr(discourse,'_inter_context_occurrences',()):
             roots.update(ref for ref in chain if ref is not None)
     result=forget(store,config or ForgettingConfig.from_xml(),
-        document_boundary=document_boundary,epoch_boundary=epoch_boundary,
         open_sentence=getattr(model,'_open_sentence_slot',None) is not None,
         retained_occurrences=roots)
     if result is not None:
@@ -162,8 +189,3 @@ def model_boundary(model, *, document_boundary=False, epoch_boundary=False, conf
         __import__('IntervalLog').observe_forgetting(model, result)
     return result
 
-
-def serving_pass(model):
-    """A serving write under pressure runs the same activity pass first."""
-    config=replace(ForgettingConfig.from_xml(),min_interval=0)
-    return model_boundary(model,document_boundary=True,config=config)

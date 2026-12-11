@@ -181,7 +181,7 @@ def test_unused_derived_idea_is_forgotten_by_existing_configuration():
     occurrence = store.occurrence_of(index)
     for number in range(store.capacity - len(store)):
         store.append_meaning(ConceptualMeaning.from_description(torch.ones(16)), trust=1., surprise=1.)
-    forget(store, ForgettingConfig(), document_boundary=True)
+    forget(store, ForgettingConfig())
     assert store.location(occurrence) is None
 
 

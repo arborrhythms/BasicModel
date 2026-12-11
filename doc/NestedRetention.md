@@ -37,9 +37,9 @@ The bounded reader (`read_structure`), append validation
 
 ## Live roots, and no withdrawal
 
-The forgetting pass keeps, whatever their activity, the rows a `Relations` row
-references and everything those reach, the rows another row names as its
-referent, and the live roots: the rows held by the last understanding, the
+The forgetting pass, which runs in Sleep, keeps a part while a whole holds
+it, and keeps whatever their activity the rows another row names as its
+referent, the ends of a relation that reaches outside the store, and the live roots: the rows held by the last understanding, the
 ordinary thought history and the expectation context
 ([STM](STM.md#10-ltm-as-the-chain-of-stm-end-states)). The relation pass keeps
 a relation that another relation references. Nothing is withdrawn: a row has
@@ -55,7 +55,7 @@ reads addresses and metadata only; it does not detach a live episode or create
 a second owner.
 
 The retention closure (`forget`, `forget_parts`, with its roots from
-`model_boundary`) is in [Forgetting](../bin/Forgetting.py), the truth view is
+`sleep_pass`) is in [Forgetting](../bin/Forgetting.py), the truth view is
 `TruthLayer` in [Layers](../bin/Layers.py), and TruthSet admission is
 `BasicModel.store_truths` in [Models](../bin/Models.py).
 

@@ -191,7 +191,13 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         assert any(s == 1 and slots[:2] == (True, False) for s, _, slots, _ in observed_records)
         assert any(s == 2 and slots[:3] == (True, True, False) for s, _, slots, _ in observed_records)
 
-        roots = [model.ltm.row_by_content(next(root for s, _, _, root in observed_records if s == k))
+        from test_item11_state_and_wff import _what
+        ltm = model.ltm
+        # The clause's root is the row of its content that a WFF holds.
+        roots = [next((row for row in range(len(ltm))
+                       if torch.allclose(_what(ltm, ltm.slots[row]),
+                                         _what(ltm, ltm._fit(next(root for s, _, _, root in observed_records if s == k))),
+                                         atol=1e-4) and ltm.wff_of(row)), None)
                  for k in (1, 2)]
         assert None not in roots and roots[0] != roots[1]
         wffs = model.ltm.wff_of(roots[0])

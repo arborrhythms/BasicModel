@@ -437,9 +437,8 @@ optional `referent`, `row_names` count, and episodic `episodic_concepts` /
 relations (`is-a`, `has-a`, `part`, `implies`/transition, or `type`), held as a
 row of a `Relations` store (`Memory.Relations`, attached as `.parts` on an
 `Ideas` store, and relational tree topology in `DecayingSTMState` / `STMChunks`).
-A relation's kind is inferred uniformly from its operands' types, orders, and
-timestamps (`Relations.infer_relation_kind`) rather than stored in separate
-per-kind classes. *(Canonical technical term for what older notes called `M1` /
+A relation's kind is not stored and not classified: its readers take what
+they need from its two ends and their places. *(Canonical technical term for what older notes called `M1` /
 `LTM1`.)*
 
 **STM.** Short-term memory: the decaying-activation chunks held while a

@@ -973,36 +973,34 @@ one. The concept's order is its
 referent's where the row had one, and one above the greatest order among its
 slots' concepts where it had none.
 
-**Forgetting.** The forgetting pass (`Forgetting.forget`) runs after backward
-at a document boundary, in training or after a stateful inference request,
-at the epoch boundary, and before a serving write that finds the store over
-its high water mark; it never runs inside an open sentence. It starts
-when occupancy reaches `forgetHighWater` (90%) or an earlier pass fell short,
-decays every activity as above, and drops the rows of least activity, ties
-to the older row, down to `forgetLowWater` (70%), so the same state always
-deletes the same rows. High-water pressure in either LTM table overrides
-`forgetMinInterval` at a closed boundary; unpressured passes still wait its
-256 completed sentences. Use, not isolation, decides: an isolated row may stay because it
+**Forgetting.** LTM forgets in Sleep and nowhere else (`BasicModel.sleep`,
+`Forgetting.sleep_pass`); the pass never runs inside an open sentence. It
+decays every activity as above. Where occupancy has reached `forgetHighWater`
+(90%), or an earlier pass fell short, it drops the rows of least activity,
+ties to the older row, down to `forgetLowWater` (70%), so the same state
+always deletes the same rows. Use, not isolation, decides: an isolated row may stay because it
 is used, and a sentence its context already predicted was written with
 little surprise and goes first unless it is read. Forgetting never merges
 near-duplicate entries.
 
-Kept whatever their activity: the rows that `Relations` rows reference and
-everything those reach, the rows another row names as its referent, and the
-live roots, the rows held by the last understanding, the thought history and
-the expectation context (`Forgetting.model_boundary`). A referenced entry is
-never deleted. Deleted entries are compacted out of the
+An idea goes only when nothing refers to it. A whole's reference to each
+of its parts is counted and goes with the whole. A pass drops a remembered
+sentence whole: its head with everything under it. Kept whatever their activity: the rows another row names as
+its referent, the ends of a relation that reaches outside the store or that
+another relation names, and the live roots, the rows held by the last
+understanding, the thought history and the expectation context
+(`Forgetting.sleep_pass`). Deleted entries are compacted out of the
 fixed-capacity store rather than left as dead slots behind a live mask
 (`Ideas.compact_rows`): every reference already holds an entry's time, so
 compaction gathers the survivors in time order, no reader needs a live mask,
 and MTM releases what it held pending for a removed row. The relation
-stratum has its own pass (`forget_parts`) at the same boundary with the same
+stratum has its own pass (`forget_parts`) in the same sleep with the same
 water marks, and rows that other relations reference are kept.
 
 The pass reports its cut-off, the counts before and after, the protected
 count and whether the target was reached, and its counters round-trip with
 tensor state. Protected roots can keep it from reaching the
-target, and a long document can fill the store before its boundary; both stay
+target, and the store can fill before the next sleep; both stay
 visible rather than bypassing protections.
 
 Concept reclamation is separate: at maximum preallocation, after all streams

@@ -1023,8 +1023,7 @@ these tests, run on its own source.
       `STM0._load_from_state_dict`, `StagedIdeas.restored`), `IDENTITY = 4` referent support, zero-copy `intension`,
       `evidence`, `concept_ids`, and `identity_ids` views, vectorized inner-product `recall_intension`, and retired
       `episodicConcepts = 0` in `data/BasicModel.xml` (`EpisodicMemory.query` routes tensor cues via `recall_intension`).
-    - `M1` (`Memory.Relations` / `LTM1`): kept operator-free (`refs`, `ref_kinds`, `truth_plus`, `truth_minus`, `activity`)
-      and added vectorized `infer_relation_kind(rows, m0=None)` (`REL_ISA`, `REL_HASA`, `REL_PART`, `REL_IMPLIES`, `REL_TYPE`).
+    - `M1` (`Memory.Relations` / `LTM1`): kept operator-free (`refs`, `ref_kinds`, `truth_plus`, `truth_minus`, `activity`).
     - `MTM` (`ObjectStore(nn.Module)` on `mtm.objects` + `mtm.candidate_growth` property): monotonic per-stream timelines
       for `bind()` across state changes, `resize_streams` / `reset` lifecycle.
     - `STM` (`STMFlatView` + `STMChunks.flat_view(state)` Dynamo `fullgraph=True` safe + `ShortTermMemory.flat_view()` +

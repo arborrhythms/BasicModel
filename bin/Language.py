@@ -6901,6 +6901,16 @@ def configured_operator_cost():
     return cost
 
 
+def round_cost():
+    """What one round of the loop pays in the credit of its clause: its
+    share of the budget, ``operatorCost / attentionBudget`` (Alec,
+    2026-12-11). A row that spends its whole budget pays ``operatorCost``
+    once, the scale of the charge on a full answer
+    (:func:`answer_length_cost`). Nothing where there is no budget."""
+    budget = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
+    return configured_operator_cost() / budget if budget > 0 else 0.
+
+
 def illegal_operator_cost():
     """What an illegal operator pays: a quarter of the declared ``operatorCost``,
     whatever ``minimalWFF`` is. The loop allows an illegal operator and
@@ -7596,7 +7606,7 @@ class OperationSelectionLayer(nn.Module):
     def choose_look(self, key, can_attend, *, replay_action=None, delimiter_context=None,
                     prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
                     reverse_open=None, loop_context=None, learned_legality=False, open_rows=None,
-                    attention_units=None, precomputed_menu=None):
+                    attention_units=None, precomputed_menu=None, draw=False):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7738,10 +7748,21 @@ class OperationSelectionLayer(nn.Module):
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
         eligible = legal.sum(-1) > 1
+        # ``draw``: a round of the loop. In training it draws its choice at
+        # the compose temperature; in evaluation, and at temperature zero,
+        # it takes the greatest. Any other caller takes the greatest.
         action, probabilities, valid, proposal = self.select_logits(
             logits, structural=(True,) * logits.shape[-1],
-            replay_action=replay_action, return_proposal=True)
+            replay_action=replay_action, sample=bool(draw), return_proposal=True)
         action = torch.where(valid, action, legal.long().argmax(-1))
+        if draw and self.training and self.temperature > 0:
+            # One over the chance the draw gave what was taken, which is the
+            # policy's own chance at temperature one. A supplied choice was
+            # not drawn and has none.
+            drawn = _masked_softmax_lastdim(logits.float() / self.temperature).gather(1, action[:, None])[:, 0].detach()
+            proposal = torch.where(drawn > 0, drawn.clamp_min(torch.finfo(drawn.dtype).tiny).reciprocal(), 0.).to(proposal)
+            if replay_action is not None:
+                proposal = torch.where(replay_action >= 0, 0., proposal)
         fragment = torch.where((action >= 2) & (action < looks), action - 2, -1)
         push = (action == pushes) & (trees > pushes)
         tree = torch.where((action >= trees) & (action < reverses), action - trees, -1)

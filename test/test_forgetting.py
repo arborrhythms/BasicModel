@@ -1,4 +1,4 @@
-"""Pressure-driven LTM turnover, stable references and gradual detail loss."""
+"""LTM turnover in Sleep, stable references and gradual detail loss."""
 import copy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from Forgetting import ForgettingConfig, forget, model_boundary
+from Forgetting import ForgettingConfig, forget, sleep_pass
 from Memory import LTM0, Ideas
 from Meaning import ConceptualMeaning
 from nomination_fixtures import recurrent_word
@@ -18,7 +18,7 @@ WIDTH = BAND + 4
 
 
 def config(**kwargs):
-    return replace(ForgettingConfig(high_water=.8, low_water=.5, min_interval=0), **kwargs)
+    return replace(ForgettingConfig(high_water=.8, low_water=.5), **kwargs)
 
 
 def append(store, index, *, trust=.5, surprise=-1., evidence=None):
@@ -35,26 +35,18 @@ def full_store():
 
 
 
-@pytest.mark.parametrize('boundary', ['document_boundary', 'epoch_boundary'])
-def test_trigger_interval_and_age_select_oldest_without_moving_addresses(boundary):
+def test_a_pass_selects_the_oldest_without_moving_addresses():
     store = full_store()
-    closed = {boundary: True}
     ids = torch.tensor([store.row_name(row) for row in range(len(store))])
-    assert forget(store, config()) is None
-    assert forget(store, config(), document_boundary=True, open_sentence=True) is None
-    assert forget(store, config(), document_boundary=True, stateless=True) is None
-    report = forget(store, config(), **closed)
+    assert forget(store, config(), open_sentence=True) is None
+    report = forget(store, config())
     assert report['before'] == 8 and report['after'] == 5
     torch.testing.assert_close(torch.tensor([store.row_name(row) for row in range(len(store))]), ids[3:])
+    # Below high water a pass decays and drops nothing.
+    assert forget(store, config())['after'] == 5
     for i in range(8, 11):
         append(store, i)
-    # Capacity pressure overrides the interval at either closed boundary.
-    assert forget(store, config(min_interval=10), **closed)['after'] == 5
-    # An unpressured periodic pass still waits for the completed sentences.
-    periodic = config(min_interval=10, at_epoch=True)
-    assert forget(store, periodic, epoch_boundary=True) is None
-    store.forget_sentences.add_(10)
-    assert forget(store, periodic, epoch_boundary=True)['after'] == 5
+    assert forget(store, config())['after'] == 5
 
 
 
@@ -70,7 +62,7 @@ def test_ideas_forget_lower_surprise_at_equal_trust_and_age():
     torch.testing.assert_close(store.trust, torch.full((2,), .5))
     torch.testing.assert_close(store.activity, torch.tensor([.9, .05]))
     high, low = [store.row_name(i) for i in range(2)]
-    report = forget(store, config(), document_boundary=True)
+    report = forget(store, config())
     assert report['before'] == 2 and report['after'] == 1
     assert store.index_of_row(low) is None and store.index_of_row(high) == 0
 
@@ -83,7 +75,7 @@ def test_protected_and_live_roots_survive_and_block_unsafe_target():
     roots = tuple(store.occurrence_of(i) for i in (3, 4, 5))
     before = copy.deepcopy(store.state_dict())
     with pytest.warns(RuntimeWarning, match='low water'):
-        report = forget(store, config(), document_boundary=True, retained_occurrences=roots)
+        report = forget(store, config(), retained_occurrences=roots)
     assert not report['target_reached'] and len(store) == 6
     for key in ('slots', 'trust', 'referent'):
         torch.testing.assert_close(before[key][:6], store.state_dict()[key][:6])
@@ -108,19 +100,19 @@ def test_idea_deletion_releases_its_identity_next_pass():
     # its own value; deleting that parent releases the identity next pass.
     store.activity[1] = 0.
     with pytest.warns(RuntimeWarning, match='low water'):
-        report = forget(store, cfg, document_boundary=True,
+        report = forget(store, cfg,
                         retained_occurrences=tuple(store.occurrence_of(i) for i in (2, 3)))
     assert store.index_of_row(child[2]) is not None
     assert store.index_of_row(parent[2]) is None
     assert bool(store.forget_pending)
-    report = forget(store, cfg, document_boundary=True)
+    report = forget(store, cfg)
     assert store.index_of_row(child[2]) is None
     assert report['target_reached']
 
 
 def test_live_parent_pins_its_child():
     store, child, parent = linked_store()
-    forget(store, config(), document_boundary=True, retained_occurrences=(parent,))
+    forget(store, config(), retained_occurrences=(parent,))
     assert store.index_of_row(child[2]) is not None
     assert store.meaning_of(store.index_of_row(parent[2])).role_refs[0] == child
 
@@ -128,7 +120,7 @@ def test_live_parent_pins_its_child():
 def test_wording_is_one_stage_and_checkpoint_preserves_the_result():
     store = full_store()
     old = store.row_name(0)
-    assert forget(store, config(), document_boundary=True)['after'] == 5
+    assert forget(store, config())['after'] == 5
     restored = LTM0(WIDTH, capacity=10, percept_width=BAND)
     restored.load_state_dict(store.state_dict())
     assert int(restored.forget_passes) == 1
@@ -151,27 +143,26 @@ def test_transitive_row_has_its_own_utility():
     assert not store.contains(rows[0]) and not store.contains(low)
 
 
-def test_epoch_trigger_and_disabled_setting():
+def test_disabled_setting_and_a_pass_below_high_water():
     store = full_store()
-    assert forget(store, config(enabled=False), document_boundary=True) is None
-    cfg = config(high_water=1., at_epoch=True)
-    assert forget(store, cfg, document_boundary=True) is None
-    assert forget(store, cfg, epoch_boundary=True)['after'] == 8
+    assert forget(store, config(enabled=False)) is None
+    before = store.activity[:8].clone()
+    assert forget(store, config(high_water=1.))['after'] == 8
+    assert bool((store.activity[:8] < before).all())
 
 
 def test_partial_checkpoint_cannot_infer_missing_trust_or_forgetting_state():
     store = full_store()
     state = copy.deepcopy(store.state_dict())
     del state['trust']
-    for name in ('forget_passes', 'forget_sentences', 'forget_last_sentence'):
-        del state[name]
+    del state['forget_passes']
     restored = LTM0(WIDTH, capacity=10, percept_width=BAND)
     with pytest.raises(ValueError, match='checkpoint column'):
         restored.load_state_dict(state)
     assert len(restored) == 0
 
 
-def test_boundary_rebuilds_truth_and_preserves_predictor_tensors(monkeypatch):
+def test_sleep_pass_rebuilds_truth_and_preserves_predictor_tensors(monkeypatch):
     store = full_store()
     tensor = torch.randn(2, 3, 4)
     before = tensor.clone()
@@ -181,7 +172,7 @@ def test_boundary_rebuilds_truth_and_preserves_predictor_tensors(monkeypatch):
         what_memory=None, expectation=SimpleNamespace(_inter_context_occurrences=[roots], context=tensor),
         truth_layer=SimpleNamespace(sync_from_ltm=lambda: calls.append(True))), _open_sentence_slot=None)
     monkeypatch.setattr(ForgettingConfig, 'from_xml', classmethod(lambda cls: config()))
-    assert model_boundary(model, document_boundary=True)['after'] == 5
+    assert sleep_pass(model)['after'] == 5
     assert calls == [True] and store.index_of_row(roots[0][2]) is not None
     torch.testing.assert_close(tensor, before)
 
@@ -217,33 +208,29 @@ def test_taxonomy_and_definitions_share_part_retention_not_ltm1_row_ownership():
     assert row == ('sym', edge)
     for i in range(1, 4):
         store.append_idea(torch.ones(cs.nDim), trust=1.)
-    forget(store, config(),
-           document_boundary=True)
+    forget(store, config())
     assert store.parts.contains(edge)
     store.parts.retain([i for i in store.parts.indices().tolist() if i != edge])
     assert store.parts.find(left, right) is None
 
 
-@pytest.mark.parametrize('training,stateless,deleted', [(True, True, True), (False, False, True), (False, True, False)])
-def test_automatic_hook_runs_after_backward_and_honors_serving_mode(monkeypatch, training, stateless, deleted):
+def test_nothing_but_sleep_forgets(monkeypatch):
+    """A boundary of a document, an epoch or a served request leaves a full
+    store as it is; Sleep brings it down (Alec, 2026-12-11)."""
     from Models import BasicModel
+    from Sleep import sleep
     store = full_store()
-    leaf = torch.tensor(2., requires_grad=True)
-    loss = (store.slots[:8, BAND:].clone() * leaf).sum()
-    calls = []
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store, what_memory=None,
-        expectation=None, truth_layer=SimpleNamespace(sync_from_ltm=lambda: calls.append(len(store)), compact=True)),
-        _forget_document_boundary=True, _forget_all_streams_closed=True, _forget_training=training,
-        _open_sentence_slot=None, stateless=stateless, conceptualSpaces=[],
-        _detach_persistent_state=lambda: None)
+        expectation=None, truth_layer=None), _open_sentence_slot=None, stateless=False,
+        conceptualSpaces=[], training=False, _detach_persistent_state=lambda: None)
     monkeypatch.setattr(ForgettingConfig, 'from_xml', classmethod(lambda cls: config()))
-    loss.backward()
     BasicModel.post_tick_compact(model)
-    assert len(store) == (5 if deleted else 8)
-    assert leaf.grad == 8 and '_forget_document_boundary' not in model.__dict__
+    assert len(store) == 8 and int(store.forget_passes) == 0
+    report = sleep(model)
+    assert report['forgetting']['after'] == len(store) == 5 and int(store.forget_passes) == 1
 
 
-def test_real_model_forgets_at_document_boundary_then_reads_writes_and_reloads(
+def test_real_model_forgets_in_sleep_then_reads_writes_and_reloads(
         tmp_path, monkeypatch, eager_reading, capsys):
     _model_turnover(tmp_path, monkeypatch, capsys, declared=True)
 
@@ -266,8 +253,7 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
     # Alec's §44.2 port supplies completed clauses to the memory mechanism.
     # The separate unforced case still reports the full grammar's writes.
     # Keep the original capacity and thresholds: start at eight, retain six.
-    settings = dict(forgetHighWater=8/32, forgetLowWater=6/32,
-                    forgetMinInterval=256, forgetting=True)
+    settings = dict(forgetHighWater=8/32, forgetLowWater=6/32, forgetting=True)
     # Isolate document turnover from conceived absences. Their separate
     # certificates exercise the native omission writer and capacity guards.
     turnover_training = dict(expectationOmissionThreshold=1.)
@@ -285,7 +271,7 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
     monkeypatch.setattr(data, 'has_supervised_outputs', False)
     store = model.symbolSpace.ltm_store
     assert store.capacity == 32
-    counters = ('forget_passes', 'forget_sentences', 'forget_last_sentence')
+    counters = ('forget_passes', 'forget_pending')
     retained_reads = []
     # The field of understanding each unforced reading leaves, read when its
     # sentence closes: the document's end releases it with the rest of the
@@ -313,10 +299,6 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
                         composition=Composition(point, reference=obj, word_id=word, extension=meaning.extension))
                     row = _append_observed_meaning(store, clause, trust=1., stream=0)
                     retained_reads.append(store.meaning_of(row))
-                    # This fixture is the presentation caller. As in the
-                    # native sentence loop, the count is per presentation,
-                    # independently of how many rows that close writes.
-                    store.forget_sentences.add_(1)
                     model._advance_when_time()
                 model._end_step()
             else:
@@ -343,6 +325,9 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
         model.post_tick_compact()
     try:
         document('first', ['cat', 'dog', 'bird', 'horse'] * 2)
+        # The document's end forgets nothing; Sleep does.
+        assert int(store.forget_passes) == 0 and len(store) >= 8
+        model.sleep()
         report = store.last_forgetting_report
         assert int(store.forget_passes) == 1
         assert report['before'] >= 8 and report['after'] == len(store)
@@ -358,8 +343,8 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
         checkpoint = tmp_path/'after-forgetting.ckpt'
         model.save_weights(str(checkpoint))
         document('second', ['dog', 'cat'])
-        assert int(store.forget_sentences) == int(snapshot['forget_sentences']) + 2
-        # The new rows cross high water, which now overrides the interval.
+        assert int(store.forget_passes) == 1
+        model.sleep()
         assert int(store.forget_passes) == 2
         second_report = store.last_forgetting_report
         assert second_report['before'] > occupancy
@@ -400,21 +385,6 @@ def test_invalid_configuration_fails_before_a_pass(kwargs):
         config(**kwargs)
 
 
-def test_packed_and_single_presentations_keep_the_same_stream_history():
-    snapshots = []
-    for packing in (1, 4):
-        store = LTM0(WIDTH, capacity=10, percept_width=BAND)
-        for first in range(0, 8, packing):
-            for sentence in range(first, min(8, first + packing)):
-                append(store, sentence, surprise=sentence / 8)
-                store.forget_sentences.add_(1)
-            assert forget(store, config()) is None
-        forget(store, config(), document_boundary=True)
-        snapshots.append(store.state_dict())
-    for name in snapshots[0]:
-        torch.testing.assert_close(snapshots[0][name], snapshots[1][name])
-
-
 def test_checkpoint_cannot_resize_the_constructed_inventory():
     store = full_store()
     restored = LTM0(WIDTH, capacity=20, percept_width=BAND)
@@ -438,24 +408,12 @@ def test_conflicting_proof_does_not_change_another_rows_utility():
     assert not store.contains(low)
 
 
-def test_stateful_infer_runs_the_host_boundary_after_the_request(monkeypatch):
-    from Models import BasicModel
-    events = []
-    model = SimpleNamespace(stateless=False, _infer_ir=lambda *args, **kwargs: events.append('read') or ['result'])
-    def compact():
-        assert model._forget_document_boundary and model._forget_all_streams_closed
-        events.append('compact')
-    model.post_tick_compact = compact
-    assert BasicModel.infer(model, 'text') == ['result']
-    assert events == ['read', 'compact']
-
-
 def test_compaction_preserves_protected_row_columns_and_optional_metadata():
     store = full_store()
     store.activity[7] = 1.
     key = store.row_name(7)
     before = {name: getattr(store, name)[7].clone() for name in store.columns}
-    forget(store, config(), document_boundary=True)
+    forget(store, config())
     row = store.index_of_row(key)
     assert len(store) < 8 and row is not None
     for name, value in before.items():

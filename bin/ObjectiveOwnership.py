@@ -78,11 +78,10 @@ def registry_costs(registry, *, reader_rows=None, expectation_rows=None, definit
     return result
 
 
-def backward_owned(costs, owners, *, pullback=None, scale=1., audit=None):
+def backward_owned(costs, owners, *, scale=1., audit=None):
     """Accumulate exact objective gradients only into that objective's owners.
 
-    The perception pullback is traversed for reconstruction, chooser and attention. Shared
-    operator hosts remain differentiable for generation's reader but never
+    Shared operator hosts remain differentiable for generation's reader but never
     receive its cotangent. Saved trial graphs remain alive until their caller
     releases the registry, so both trials use their pre-update forward values.
     """
@@ -96,9 +95,7 @@ def backward_owned(costs, owners, *, pullback=None, scale=1., audit=None):
         objective = ('reconstruction' if key in ('compose_lesson', 'compose_policy', 'chooser') else
                      'output' if key in ('generate_lesson', 'generate_policy') else key)
         value = cost * scale
-        gradients = (pullback.gradients(value, parameters)
-                     if pullback is not None and objective in ('reconstruction', 'attention')
-                     else torch.autograd.grad(value, parameters, retain_graph=True, allow_unused=True))
+        gradients = torch.autograd.grad(value, parameters, retain_graph=True, allow_unused=True)
         for parameter, gradient in zip(parameters, gradients):
             if gradient is None:
                 continue

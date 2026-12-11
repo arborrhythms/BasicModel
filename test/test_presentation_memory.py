@@ -9,14 +9,11 @@ import torch
 
 from Memory import LTM0
 from Meaning import ConceptualMeaning
-from Forgetting import model_boundary
-
-def begin(model):
-    return model_boundary(model, epoch_boundary=True)
+from Forgetting import sleep_pass as begin
 from test_document_covers import fixture
 
 
-def test_document_driver_clears_once_per_epoch_and_keeps_evaluation_memory(monkeypatch):
+def test_document_driver_begins_each_document_and_clears_nothing_between_epochs():
     from MathChainTraining import present
     addresses = [dict(document=book, sentence=sentence)
                  for book in ('first', 'second') for sentence in range(2)]
@@ -24,18 +21,11 @@ def test_document_driver_clears_once_per_epoch_and_keeps_evaluation_memory(monke
     for split in ('train', 'validation'):
         setattr(data, split + '_input', ['first 0', 'first 1', 'second 0', 'second 1'])
         setattr(data, split + '_output', [0.] * 4)
-    memory, starts, reads = [], [], []
-    def boundary(model, *, epoch_boundary):
-        assert epoch_boundary
-        starts.append(tuple(memory))
-        memory.clear()
-    import Forgetting
-    monkeypatch.setattr(Forgetting, 'model_boundary', boundary)
-    documents = []
+    memory, reads, documents = [], [], []
     def begin_presentation():
-        documents.append(tuple(memory))
+        documents.append(len(memory))
     def batch(**kwargs):
-        reads.append((kwargs['split'], tuple(memory), tuple(kwargs['source_rows'])))
+        reads.append((kwargs['split'], len(memory), tuple(kwargs['source_rows'])))
         memory.extend(kwargs['source_rows'])
         return None, None
     model = SimpleNamespace(inputSpace=SimpleNamespace(data=data, prepInput=lambda values: values),
@@ -48,13 +38,12 @@ def test_document_driver_clears_once_per_epoch_and_keeps_evaluation_memory(monke
     for _ in range(2):
         report = present(model, split='train', optimizer=object(), batch_size=1)
         assert report == dict(sentences=4, batches=4)
-        assert memory == [0, 1, 2, 3]
-    assert starts == [(), (0, 1, 2, 3)]
-    assert documents == [(), (0, 1)] * 2
-    assert [before for _, before, _ in reads] == [(), (0,), (0, 1), (0, 1, 2)] * 2
+    # What the first epoch kept is there in the second: only Sleep forgets.
+    assert memory == [0, 1, 2, 3] * 2
+    assert documents == [0, 2, 4, 6]
+    assert [before for _, before, _ in reads] == list(range(8))
     present(model, split='validation', batch_size=1)
-    assert len(starts) == 2
-    assert reads[8] == ('validation', (0, 1, 2, 3), (0,))
+    assert reads[8] == ('validation', 8, (0,))
 
 
 def model_for(owner, store):

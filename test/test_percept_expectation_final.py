@@ -141,7 +141,6 @@ def test_completed_epoch_checkpoint_preserves_arrival_state_and_shared_optimizer
     import util
     from Models import BaseModel
     from data import TheData
-    from Forgetting import model_boundary
     monkeypatch.setattr(util,'TheCompileBackend','none')
     TheData.processLM({split:dict(text=['alpha.'] if split=='train' else [],label=[])
                       for split in ('train','validation','test')})
@@ -159,7 +158,6 @@ def test_completed_epoch_checkpoint_preserves_arrival_state_and_shared_optimizer
             losses.append(owner.last_arrival['local_loss'])
         if losses:
             torch.stack(losses).sum().backward();optimizer.step();optimizer.zero_grad()
-        model_boundary(first,epoch_boundary=True)
         checkpoint=tmp_path/'completed.ckpt';first.save_weights(str(checkpoint))
         from test_one_backward import checkpoint_without_random_state
         saved=checkpoint_without_random_state(checkpoint)

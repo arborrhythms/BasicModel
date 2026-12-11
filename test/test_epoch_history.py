@@ -1,5 +1,4 @@
 """Native order, grounding and learned weights in one retained history."""
-import copy
 import json
 import os
 from pathlib import Path
@@ -36,8 +35,6 @@ def same_state(before, after):
             same_state(left,right)
     else:
         assert before == after
-
-
 
 
 @pytest.mark.parametrize('member_order,evidence', [(1,(1.,1.)),(0,(1.,1.)),(1,(0.,1.))])
@@ -103,7 +100,6 @@ def test_ambiguous_named_promotion_fails_before_minting():
 
 def test_native_train_keeps_last_grounding_and_recognizes_it_across_ten_epochs(tmp_path, monkeypatch, eager_reading):
     import xml.etree.ElementTree as ET
-    import Forgetting
     from data import TheData
     from Models import BaseModel
     from reading_fixtures import force_absolute_reading
@@ -120,27 +116,9 @@ def test_native_train_keeps_last_grounding_and_recognizes_it_across_ten_epochs(t
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     alloc = owner._concept_allocator
     force_absolute_reading(model)
-    original_boundary, run = Forgetting.model_boundary, model.runEpoch
+    run = model.runEpoch
     starts, seen, reports = [], set(), []
     baseline = set()
-    def observed_boundary(target, **options):
-        if target is not model or not options.get('epoch_boundary'):
-            return original_boundary(target,**options)
-        optimizer_state = copy.deepcopy(model._optimizer.state_dict())
-        parameters = {k:p.detach().clone() for k,p in model.named_parameters()}
-        first = not starts
-        if first:
-            history=copy.deepcopy((store.state_dict(),
-                                   store.parts.state_dict(),owner.mtm.state()))
-        result = original_boundary(target, **options)
-        if first:
-            same_state(history,(store.state_dict(),
-                                store.parts.state_dict(),owner.mtm.state()))
-            baseline.update(alloc.concepts)
-        same_state(optimizer_state,model._optimizer.state_dict())
-        same_state(parameters,dict(model.named_parameters()))
-        starts.append((len(store),len(store.parts)))
-        return result
 
     def grounded(ltm, symbols):
         found = {cid: [] for cid in symbols}
@@ -172,6 +150,10 @@ def test_native_train_keeps_last_grounding_and_recognizes_it_across_ten_epochs(t
         return found
 
     def observed_epoch(*args, **kw):
+        if kw.get('optimizer') is not None:
+            if not starts:
+                baseline.update(alloc.concepts)
+            starts.append((len(store),len(store.parts)))
         result = run(*args, **kw)
         if kw.get('optimizer') is not None:
             symbols = set(alloc.concepts) - baseline - set(alloc.parts.indices().tolist())
@@ -191,7 +173,6 @@ def test_native_train_keeps_last_grounding_and_recognizes_it_across_ten_epochs(t
     from nomination_fixtures import forms_short_of_nomination
     forms_short_of_nomination(model, ['alpha.'])
     try:
-        monkeypatch.setattr(Forgetting,'model_boundary',observed_boundary)
         monkeypatch.setattr(model,'runEpoch',observed_epoch)
         model.runTrial(numEpochs=2, batchSize=1, lr=.001)
         assert len(reports)==len(starts)==2
@@ -216,9 +197,8 @@ def test_native_train_keeps_last_grounding_and_recognizes_it_across_ten_epochs(t
         assert len(starts)==len(reports)==10
         assert reports[0]['minted']
         # Later activity promotions are new concepts (§17.14), not duplicate words.
-        receipt('epoch-native-training',dict(boundary_rows=starts,epochs=reports,
-                second_epoch_checkpoint_preserves_rows=True, first_epoch_identical=True,
-                parameters_and_optimizer_preserved_at_every_boundary=True))
+        receipt('epoch-native-training',dict(epoch_start_rows=starts,epochs=reports,
+                second_epoch_checkpoint_preserves_rows=True))
     finally:
         for instance in (model,restored):
             if instance is not None:

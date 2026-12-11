@@ -123,13 +123,6 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
         with pytest.raises(ValueError, match='working-memory slab'):
             restore(resumed, saved_runtime)
         assert torch.equal(before, resumed._concept_owner()._priming_seen)
-        import Forgetting
-        boundary = Forgetting.model_boundary
-        def no_epoch_clear(model, **options):
-            if model is resumed and options.get('epoch_boundary'):
-                raise AssertionError('a resumed corpus is the same epoch')
-            return boundary(model, **options)
-        monkeypatch.setattr(Forgetting, 'model_boundary', no_epoch_clear)
         monkeypatch.setattr(resumed.inputSpace, 'sentence_unit_count', lambda *a, **k: 20)
         resumed.runEpoch(optimizer=object(), batchSize=1)
         assert observed == list(range(6))

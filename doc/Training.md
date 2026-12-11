@@ -657,9 +657,9 @@ The version-2 `data/corpus-lessons.json` has two curriculum phases. Four distinc
 idea documents name both measured objects with demonstratives and supplied-answer
 questions. Four relation documents state their kind and a kind-level sentence,
 then ask for the kind and yes/no membership. Each phase runs four epochs, each
-document once per epoch. Each epoch begins with the epoch boundary's
-forgetting pass (`Forgetting.model_boundary`); experience and MTM carry over
-from one epoch to the next, and a document has no row of its own.
+document once per epoch. Experience and MTM carry over
+from one epoch to the next, and a document has no row of its own; nothing is
+forgotten outside Sleep.
 The corpus checkpoint still preserves an incomplete epoch on resume.
 
 `corpus_lessons.py` uses the math corpus's `ChainDocument`/`ReferentTarget` path;

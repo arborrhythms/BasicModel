@@ -83,65 +83,10 @@ def test_basic_model_xml_retires_episodic_concepts():
         model.symbolSpace.soft_reset()
 
 
-def test_ltm1_is_operator_free_and_infers_relation_kinds():
-    from Memory import (
-        IDENTITY, LTM0, LTM1, OCCURRENCE, RELATION, REL_HASA, REL_IMPLIES,
-        REL_ISA, REL_PART, REL_TYPE, SYMBOL,
-    )
-
-    m0 = LTM0(24, capacity=8, percept_width=24, episodic_concepts=0)
-    v_t0 = torch.zeros(24)
-    v_t0[20:24] = torch.tensor([1.0, 0.0, 0.0, 0.0])
-    v_t1 = torch.zeros(24)
-    v_t1[20:24] = torch.tensor([2.0, 0.0, 0.0, 0.0])
-    v_eq0 = torch.zeros(24)
-
-    r0 = m0.append_idea(v_t0, order=0)
-    r1 = m0.append_idea(v_t1, order=1)
-    r2 = m0.append_idea(v_eq0, order=0)
-    r3 = m0.append_idea(v_eq0, order=2)
-    # _write_point stamps .when with present_stamp; set explicit timestamps so t0 != t1 vs equal.
-    m0.slots[r0, 20:24] = torch.tensor([1.0, 0.0, 0.0, 0.0])
-    m0.slots[r1, 20:24] = torch.tensor([2.0, 0.0, 0.0, 0.0])
-    m0.slots[r2, 20:24].zero_()
-    m0.slots[r3, 20:24].zero_()
-
+def test_ltm1_is_operator_free():
+    from Memory import LTM1
     m1 = LTM1(capacity=16)
     assert 'op' not in m1.columns and 'operator' not in m1.columns
-
-    # Sequence over distinct timestamps -> REL_IMPLIES
-    k_imp_time = m1.add((OCCURRENCE, m0.row_name(r0)), (OCCURRENCE, m0.row_name(r1)), truth_plus=1.0)
-    # Occurrence(order 0) in Occurrence(order 2) at same zero time -> REL_ISA
-    k_isa_occ = m1.add((OCCURRENCE, m0.row_name(r2)), (OCCURRENCE, m0.row_name(r3)), truth_plus=1.0)
-    # Occurrence(order 0) -> Symbol -> REL_ISA
-    k_isa_sym = m1.add((OCCURRENCE, m0.row_name(r0)), (SYMBOL, 7), truth_plus=1.0)
-    # Symbol -> Occurrence (property attribution) -> REL_HASA
-    k_hasa = m1.add((SYMBOL, 7), (OCCURRENCE, m0.row_name(r0)), truth_plus=1.0)
-    # Symbol -> Symbol (no concept-owner taxonomy) -> REL_PART
-    k_part = m1.add((SYMBOL, 7), (SYMBOL, 8), truth_plus=1.0)
-    # Relation -> Relation -> REL_IMPLIES
-    k_rel = m1.add((RELATION, k_isa_sym), (RELATION, k_hasa), truth_plus=1.0)
-
-    inferred = m1.infer_relation_kind([k_imp_time, k_isa_occ, k_isa_sym, k_hasa, k_part, k_rel], m0=m0)
-    assert inferred.tolist() == [REL_IMPLIES, REL_ISA, REL_ISA, REL_HASA, REL_PART, REL_IMPLIES]
-
-    # With concept owner supplying distinct orders for SYMBOL endpoints -> REL_TYPE
-    class FakeOwner:
-        def _concept_row_of(self, cid):
-            return {7: 0, 8: 1}.get(int(cid))
-        def _row_order(self, row):
-            return {0: 0, 1: 2}.get(int(row), 0)
-        def symbol_order(self, cid):
-            return {7: 0, 8: 2}.get(int(cid))
-
-    import weakref
-    fake_owner = FakeOwner()
-    m1._concept_owner = weakref.ref(fake_owner)
-    assert int(m1.infer_relation_kind(k_part, m0=m0)) == REL_TYPE
-
-    # Identity -> Symbol -> REL_ISA
-    k_id_sym = m1.add((IDENTITY, 12), (SYMBOL, 9), truth_plus=1.0)
-    assert int(m1.infer_relation_kind(k_id_sym, m0=m0)) == REL_ISA
 
 
 def test_mtm_temporary_pools_red_balloon_timeline_and_bind():

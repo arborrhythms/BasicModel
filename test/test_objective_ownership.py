@@ -27,19 +27,6 @@ def test_objectives_write_only_their_owners_even_with_shared_graphs():
     assert reader.grad.item() == 3
 
 
-def test_reconstruction_pullback_cannot_credit_an_answer_parameter():
-    from ObjectiveOwnership import backward_owned
-    from SentenceCompose import fork_perception
-    percept = torch.nn.Parameter(torch.tensor(2.))
-    reader = torch.nn.Parameter(torch.tensor(3.))
-    (leaf,), pullback = fork_perception((percept * 2,))
-    backward_owned({'reconstruction': leaf, 'output': -leaf + reader},
-                   {'reconstruction': (percept,), 'expectation': (), 'output': (reader,)},
-                   pullback=pullback)
-    assert percept.grad.item() == 2
-    assert reader.grad.item() == 1
-
-
 def test_answer_vocabulary_alias_keeps_perceptual_owner():
     from types import SimpleNamespace
     from Models import BasicModel

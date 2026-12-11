@@ -1062,10 +1062,9 @@ after a generate walk and the occurrence writer for System 2.
 **Presentation and epoch boundaries.**
 `BasicModel.begin_presentation` only guards against a boundary inside a live
 sentence; it rewinds nothing. Memory and MTM persist across documents and
-epochs. `model_boundary` runs a forgetting pass ("Activity, forgetting and
-promotion" below) at a document boundary and at an epoch's start, where the
-symbol expectation's transient context is also reset. The lesson and math drivers invoke the epoch boundary once
-before an epoch's first document. The corpus cursor clears at a completed epoch
+epochs; LTM forgets only in Sleep ("Activity, forgetting and
+promotion" below). At an epoch's start the
+symbol expectation's transient context is reset. The corpus cursor clears at a completed epoch
 and never clears when resuming an incomplete checkpoint. Sentence reading takes
 each identified word's DEF object or its named pending MTM identity; kept mention
 recurrence or a defining clause promotes and defines it. The thought grammar's
@@ -2311,6 +2310,76 @@ matrices: `parts(c)` and `wholes(c)` give the entries and weights of a
 concept's Pi row and of the rows above that read it, with the denials
 told apart ([Reasoning](Reasoning.md)).
 
+#### Decided in direction: raising is implicit (Alec, 2026-12-11)
+
+No operation of the graph is explicit. Nothing counts witnesses and then
+makes a class, and nothing mints a concept at an order because an identity
+recurred. An order is raised on a ladder by the architecture, and what a
+rung reads is learned, "possibly taught by repeated training (e.g. LTM
+application)". There are two ways up, one for each layer of an order:
+
+- **Over a Pi, by place.** A symbol is raised over the concepts "that occur
+  in the same place in conceptual space, one order down". This is the
+  region of sameness above: the Pi's cone settles on what those concepts
+  share, and what falls in it is that thing.
+- **Over a Sigma, by time.** A concept is raised over "symbols that form
+  parts of that sigma". The hierarchy is embedded in time: "every time the
+  recursion loops, time advances", and what was active one step back is a
+  column a Sigma can read (the unit delay above). So when A is presented and
+  then B, many times, B's Sigma comes to hold an entry on A, which is the
+  membership A → B. Nothing declares it.
+
+Both are the work of the candidate nodes above. Over a Sigma, a candidate
+looks for strong membership: a delayed concept that several parts, the
+concepts before it, entail strongly is promoted to an entry. Over a Pi, a
+periodic check nominates edges by location, the candidates finding what
+correlates by multiplying within one conceptual space.
+
+The candidates are to be refactored to that end (Alec, 2026-12-11).
+Candidates "are parts of the sparse sigmas that are full rows; they exist in
+that way so that they can detect connection patterns that sparse connections
+would miss, and promote them". They "learn in the context of regular graph
+processing", and "their progress is monitored and handled periodically": no
+loss of their own drives them.
+A candidate of a Sigma is a concept and a candidate of a Pi is a symbol.
+It takes part in the graph in order to learn, and it is managed and promoted
+to a sparse receptive field once it finds one. The orders above read it, "at
+least because the higher orders have candidates with full receptive fields
+also".
+
+**What a Pi reads** (Alec, 2026-12-11; the form is Claude's proposal). A Pi
+is to measure both which concepts are active and where they lie, by reading
+the concepts' vectors "as weighted by their activity", at every order. One
+form: the field of an order is the sum of its concepts' vectors, each
+weighted by its activity, on each lane; a Pi row is a product over the
+coordinates of that field. A row with weight on coordinates several concepts
+share is a region of sameness, raised by any of them. A row with weight on
+coordinates that different concepts supply needs them all, which is
+co-occurrence. A full candidate row is then as wide as the conceptual space
+and not as wide as the count of concepts. As built, the symbols' Pi reads
+one input for each concept's row (`Symbols.SymbolTable`), its activation and
+not its place.
+
+As built (`BasicModel._register_layer_candidate_loss`,
+`_promote_layer_candidates`), the candidates of the symbols' Pi and of each
+Sigma above order zero are driven once at a sentence's close, on the symbols
+active there, toward firing under a penalty on their weights; one whose
+weight has gathered on a few inputs becomes a row between sentences. They
+read no delayed concept, so what they find is what is active together at the
+close and not what follows what. The candidates of the percepts' Pi and of
+the Sigma of order zero are penalized and not driven.
+
+What is said once is not yet learned. It is kept in LTM, where recall reads
+it, and consolidation replays it in Sleep until the network has learned it
+("members are admitted by consolidation", above). LTM is the teacher of the
+network and not a second graph beside it.
+
+The work is specified in [Time, proprioception and implicit raising](plans/2026-12-11-time-proprioception-and-implicit-raising.md).
+The explicit paths that stand in the code today
+([Class membership and the counted raise](#class-membership-and-the-counted-raise),
+MTM's promotions of identities and candidates, the raise on a stalled
+reading) are to be removed in favour of these two.
+
 #### Both, absence and XOR
 
 Animal cognition "sees particular events not happening, but it does not
@@ -2956,7 +3025,7 @@ An MTM occurrence keeps its first available word reading when `MediumTermMemory.
 
 `FamiliarTier.promote_identity` names a token by its introducing word and any explicit defining word. If those words already denote exactly one identity at the promoted order, active or remembered after its definition was forgotten, the token joins that identity and nothing is minted; if they denote two or more, promotion raises before it changes the token or takes a seat. A reading of a name whose definition was forgotten returns its unique remembered denotation through `InterpretLayer.referent` and writes no definition; the kept close grounds it again.
 
-**Activity, forgetting and promotion.** Every row of either store has one `activity` from 0 to 1. A write sets it to `activityDefault` (0.5), since no sentence is estimated and a close has no surprise to set it from. An access adds `activityStep` (0.1): a row a recall returns, a relation read as evidence, a pair written again; a read on a path that is not kept does not count. A forgetting pass (`Forgetting.forget`), at a document boundary, at an epoch's start and on a serving write that finds a store over its high water, multiplies every value below one by `activityDecay` (0.9); where a store holds more than `forgetHighWater` (0.9) of its capacity, it drops the least active rows down to `forgetLowWater` (0.7), never a row that a kept row or relation refers to. A value of one is never lowered and its row never dropped. An `Ideas` row whose activity reaches `activityPromotion` (0.9) is promoted once (`MemoryConsolidation.consolidate`): its idea, with its time band zeroed, becomes a new concept, written as the row's referent, and its activity is set to one. The concept's order is its referent's where the row had one, and one above the greatest order among its entry's concepts where it had none. Its meaning is placed at the promoting close. A row read often enough therefore becomes a concept, and a row never read again fades.
+**Activity, forgetting and promotion.** Every row of either store has one `activity` from 0 to 1. A write sets it to `activityDefault` (0.5), since no sentence is estimated and a close has no surprise to set it from. An access adds `activityStep` (0.1): a row a recall returns, a relation read as evidence, a pair written again; a read on a path that is not kept does not count. A forgetting pass (`Forgetting.forget`), which runs in Sleep and nowhere else, multiplies every value below one by `activityDecay` (0.9); where a store holds more than `forgetHighWater` (0.9) of its capacity, it drops the least active rows down to `forgetLowWater` (0.7), never a row that a kept row refers to: a whole keeps its parts, and a tree goes from its root down. A value of one is never lowered and its row never dropped. An `Ideas` row whose activity reaches `activityPromotion` (0.9) is promoted once (`MemoryConsolidation.consolidate`): its idea, with its time band zeroed, becomes a new concept, written as the row's referent, and its activity is set to one. The concept's order is its referent's where the row had one, and one above the greatest order among its entry's concepts where it had none. Its meaning is placed at the promoting close. A row read often enough therefore becomes a concept, and a row never read again fades.
 
 ### Reference dependencies and closing deadlines
 

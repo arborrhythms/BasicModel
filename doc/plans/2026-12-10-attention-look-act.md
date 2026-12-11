@@ -83,7 +83,7 @@ After this change the loop calls `look` with the full request, 1 on both lanes o
 
 ### Proprioception
 
-The model has had no sense of its own activity. This spec adds one. It is the only thing added to the conceptual state from subjective experience (ruling 9).
+The model has had no sense of its own activity. This spec adds one. [Time, proprioception and implicit raising](2026-12-11-time-proprioception-and-implicit-raising.md#proprioception) adds the now and the state carried on the model to it, and makes it a modality with a range of places of its own (Alec, 2026-12-11). It is the only thing added to the conceptual state from subjective experience (ruling 9).
 
 Proprioception is a set of rows of the first Π that no input feeds. Each holds a presence from 0 to 1, as every percept does. There are two kinds.
 

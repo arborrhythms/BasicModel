@@ -36,49 +36,6 @@ def cached_word_sources(fold, cache, positions, active, *, assume_missing=False)
     return sources, (seen.index_put((positions, streams), present | active), *banks)
 
 
-def fork_perception(cache):
-    """Give a compose trial fresh leaves, with an exact pullback to perception.
-
-    Its backward can free the compose graph immediately. Only the single
-    perception graph survives the first optimizer update for the second path
-    and any batch-end answer objective.
-    """
-    leaves = {}
-    def visit(value):
-        if torch.is_tensor(value):
-            if not value.requires_grad:
-                return value
-            key = id(value)
-            if key not in leaves:
-                leaves[key] = (value, value.detach().requires_grad_())
-            return leaves[key][1]
-        return type(value)(visit(item) for item in value)
-    trial = visit(cache)
-    def pullback():
-        pairs = [(original, leaf.grad) for original, leaf in leaves.values()
-                 if leaf.grad is not None]
-        if pairs:
-            originals, gradients = zip(*pairs)
-            torch.autograd.backward(originals, gradients, retain_graph=True)
-    def gradients(cost, parameters):
-        """Read direct and perception gradients without touching .grad buffers."""
-        from GradientDiagnostics import _sum_gradients
-        pairs = tuple(leaves.values())
-        measured = torch.autograd.grad(cost,
-            (*parameters, *(leaf for _, leaf in pairs)), retain_graph=True, allow_unused=True)
-        direct = measured[:len(parameters)]
-        used = [(original, grad) for (original, _), grad in
-                zip(pairs, measured[len(parameters):]) if grad is not None]
-        if not used:
-            return direct
-        originals, cotangents = zip(*used)
-        indirect = torch.autograd.grad(originals, parameters, grad_outputs=cotangents,
-                                       retain_graph=True, allow_unused=True)
-        return tuple(_sum_gradients(a, b) for a, b in zip(direct, indirect))
-    pullback.gradients = gradients
-    return trial, pullback
-
-
 def select_streams(values, winners, *, batch_dim=0):
     """Gather each stream's complete tensor from its chosen path, in one call."""
     bank = torch.stack(values).movedim(batch_dim + 1, 1)

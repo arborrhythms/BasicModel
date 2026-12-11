@@ -205,10 +205,8 @@ def observe_run():
                 result['reader_training_rows'].append(dict(epoch=result.get('_active_epoch',0),
                     weights=model._sentence_reader_weights.detach().tolist()))
             named=native_parameters(model)
-            pullback=getattr(model,'_sentence_pullback',None)
             parameters=[p for _,p in named]
-            grads=(pullback.gradients(total,parameters) if pullback is not None else
-                   torch.autograd.grad(total,parameters,retain_graph=True,allow_unused=True))
+            grads=torch.autograd.grad(total,parameters,retain_graph=True,allow_unused=True)
             for (name,p),g in zip(named,grads):
                 row=result['sentence_gradients'].setdefault(name,dict(backwards=0,absent=0,zero=0,nonzero=0,maximum=0.))
                 maximum=0. if g is None else float(g.detach().abs().max())

@@ -347,7 +347,6 @@ class Probe:
         digest = hashlib.sha256(json.dumps(versions).encode()).hexdigest()
         rng_state=torch.random.get_rng_state()
         grad_buffers = tuple((id(p.grad), None if p.grad is None else p.grad._version) for p in parameters)
-        pullback = getattr(model,'_sentence_pullback',None) if scope=='trial' else None
         gradients, costs, norms = {}, {}, {}
         for objective, cost in objectives.items():
             if torch.is_tensor(cost):
@@ -361,8 +360,6 @@ class Probe:
             owned = self.owners.get(owner, ())
             if not torch.is_tensor(cost) or not cost.requires_grad or not owned:
                 measured = (None,) * len(owned)
-            elif pullback is not None and owner == 'reconstruction':
-                measured = pullback.gradients(cost, owned)
             else:
                 measured = torch.autograd.grad(cost, owned, retain_graph=True, allow_unused=True)
             by_id = {id(p): g for p, g in zip(owned, measured)}

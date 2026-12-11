@@ -141,7 +141,6 @@ class TestMMXorConvergence(unittest.TestCase):
         """One initialization and one fixed budget; never select a lucky retry."""
         import torch
         from util import init_device
-        from Forgetting import model_boundary
 
         init_device("cpu")
         m, _, data = _fresh_model(config_path)
@@ -156,11 +155,9 @@ class TestMMXorConvergence(unittest.TestCase):
                 warnings.filterwarnings("ignore")
                 loader = m.inputSpace.data.data_loader(split="train", num_streams=4)
                 for _ in range(epochs):
-                    if grammar:
-                        # Each epoch re-presents one history to the weights.
-                        # Its minted concepts stay and acquire fresh grounding.
-                        model_boundary(m, epoch_boundary=True)
-                    else:
+                    # Each grammar epoch re-presents one history to the weights.
+                    # Its minted concepts stay and acquire fresh grounding.
+                    if not grammar:
                         m.begin_presentation()
                     inp_items, out_items = next(iter(loader))
                     inp = m.inputSpace.prepInput(inp_items)

@@ -182,18 +182,19 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     flat = STMChunks.flat_view(stamped)
     torch.testing.assert_close(flat.state[0, 0], encoded[3])
 
-    # LTM0 finds an idea by its content alone: a repeated write is one row,
-    # and no label beside the store tells two readings apart.
+    # No row is reused: a repeated write is a new row, and no label beside
+    # the store tells two readings apart.
     ltm = LTM0(16, 16, percept_width=16)
     vec = torch.zeros(16); vec[0] = 0.8; vec[2] = 0.4
     m = ConceptualMeaning.from_description(vec)
     other = ConceptualMeaning.from_description(vec.roll(1))
-    r0 = ltm.append_meaning(m, trust=0.7, by_content=True)
-    r1 = ltm.append_meaning(m, trust=0.7, by_content=True)
-    r2 = ltm.append_meaning(other, trust=0.7, by_content=True)
-    assert r0 == r1 == 0
-    assert r2 == 1
-    assert len(ltm) == 2
+    r0 = ltm.append_meaning(m, trust=0.7)
+    r1 = ltm.append_meaning(m, trust=0.7)
+    r2 = ltm.append_meaning(other, trust=0.7)
+    assert (r0, r1, r2) == (0, 1, 2)
+    assert len(ltm) == 3
+    import inspect
+    assert 'by_content' not in inspect.signature(ltm.append_meaning).parameters
     assert not hasattr(ltm, '_state_codes')
 
 

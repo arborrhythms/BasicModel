@@ -159,20 +159,9 @@ def test_memory_consolidation_prefers_stored_order():
     assert alloc.order_of(symbol2) == 0
 
 
-def test_relations_infer_kind_and_stm_exports_and_retrieved_cache():
+def test_stm_exports_and_retrieved_cache():
     from Memory import Ideas, MediumTermMemory, OCCURRENCE, Relations, ShortTermMemory
     from STMWorkspace import DecayingSTM
-
-    # Relations.infer_relation_kind accepts ideas= cleanly.
-    ideas = Ideas(8, capacity=8, address_domain="stm-v1", working=True)
-    r0 = ideas.append_idea(torch.ones(8), trust=1.0, order=0)
-    r1 = ideas.append_idea(torch.ones(8), trust=1.0, order=1)
-    rel = ideas.parts
-    e0 = rel.add((OCCURRENCE, ideas.row_name(r0)), (OCCURRENCE, ideas.row_name(r1)), truth_plus=1.0)
-    e1 = rel.add(5, 6, truth_plus=1.0)
-    kinds = rel.infer_relation_kind([e0, e1], ideas=ideas)
-    assert kinds.shape == (2,)
-    assert int(kinds[1]) == int(rel.infer_relation_kind([e1], m0=ideas)[0])
 
     # ShortTermMemory.export_ideas_relations produces working Ideas and Relations.
     stm = ShortTermMemory(batch=1, capacity=4, concept_dim=6, nodes=8).to("cpu")

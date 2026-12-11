@@ -7,28 +7,26 @@ from Attention import LookHistory
 def test_history_carries_choices_and_policy_credit_under_while_loop():
     words = torch.tensor([[2, 1, 0], [0, -1, -1]])
     probability = torch.rand(2, 3)
-    proposal = torch.rand(2, 3)
     initial = LookHistory(torch.zeros((), dtype=torch.long), torch.full_like(words, -1),
                           torch.zeros_like(words, dtype=torch.bool),
-                          torch.zeros_like(probability), torch.zeros_like(proposal))
+                          torch.zeros_like(probability))
 
-    def step(turn, actions, alternatives, probabilities, proposals):
+    def step(turn, actions, alternatives, probabilities):
         col = turn.reshape(1)
         word = words.index_select(1, col).squeeze(1)
-        history = LookHistory(turn, actions, alternatives, probabilities, proposals)
-        return tuple(history.append(word, word >= 0, probability.index_select(1, col).squeeze(1),
-                                    proposal.index_select(1, col).squeeze(1)))
+        history = LookHistory(turn, actions, alternatives, probabilities)
+        return tuple(history.append(word, word >= 0, probability.index_select(1, col).squeeze(1)))
 
     result = torch.while_loop(lambda turn, *rest: turn < words.shape[1], step, tuple(initial))
     assert result[0].item() == 3
     assert torch.equal(result[1], words)
     assert torch.equal(result[2], words >= 0)
-    assert torch.equal(result[3], probability) and torch.equal(result[4], proposal)
+    assert torch.equal(result[3], probability)
     assert initial.actions.eq(-1).all()
     p = probability[:, 0].detach().requires_grad_()
-    first = initial.append(words[:, 0], words[:, 0] >= 0, p, proposal[:, 0])
+    first = initial.append(words[:, 0], words[:, 0] >= 0, p)
     saved_cost = first.probabilities.square().sum()
-    second = first.append(words[:, 1], words[:, 1] >= 0, p, proposal[:, 1])
+    second = first.append(words[:, 1], words[:, 1] >= 0, p)
     (saved_cost + second.probabilities.sum()).backward()
     torch.testing.assert_close(p.grad, 2 * p + 2)
 
@@ -100,6 +98,44 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
     direct, = torch.autograd.grad(first['probability'].sum(), weight)
     assert direct.abs().sum() > 0
     torch.testing.assert_close(actual, direct)
+
+
+def test_a_round_draws_its_choice_at_the_compose_temperature_in_training():
+    from Language import OperationSelectionLayer
+
+    chooser = OperationSelectionLayer(d_model=4, fragments=(('nounFragment', 'noun'),))
+    rows = 256
+    keys = torch.randn(1, chooser.d_model).expand(rows, -1)
+    can = torch.ones(rows, dtype=torch.bool)
+    with torch.no_grad():
+        for temperature in (1., 2.):
+            chooser.temperature = temperature
+            chooser.train()
+            choice = chooser.choose_look(keys, can, draw=True)
+            # Equal rows have one policy, and its draws are not all the same.
+            assert len(set(choice['action'].tolist())) > 1
+            drawn = (choice['logits'] / temperature).softmax(-1).gather(1, choice['action'][:, None])[:, 0]
+            torch.testing.assert_close(choice['proposal'], drawn.reciprocal())
+            if temperature == 1.:
+                torch.testing.assert_close(choice['proposal'], choice['probability'].reciprocal())
+            # A supplied choice was not drawn.
+            supplied = chooser.choose_look(keys, can, draw=True, replay_action=torch.zeros(rows, dtype=torch.long))
+            assert not bool(supplied['proposal'].any()) and not bool(supplied['action'].any())
+            # Evaluation takes the greatest and draws nothing.
+            chooser.eval()
+            greatest = chooser.choose_look(keys, can, draw=True)
+            # A caller that is not a round of the loop draws nothing.
+            other = chooser.train().choose_look(keys, can)
+            assert torch.equal(other['action'], other['logits'].argmax(-1)) and not bool(other['proposal'].any())
+            chooser.eval()
+            assert torch.equal(greatest['action'], greatest['logits'].argmax(-1))
+            assert not bool(greatest['proposal'].any())
+        # At temperature zero training takes the greatest too.
+        chooser.temperature = 0.
+        chooser.train()
+        greatest = chooser.choose_look(keys, can, draw=True)
+        assert torch.equal(greatest['action'], greatest['logits'].argmax(-1))
+        assert not bool(greatest['proposal'].any())
 
 
 def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, monkeypatch):
@@ -281,7 +317,7 @@ def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
     budget = 3
     cells = torch.zeros(len(live), budget)
     stm.begin_looks(spans, live, LookHistory(torch.tensor(0), cells.long() - 1,
-                                            cells.bool(), cells.clone(), cells.clone()))
+                                            cells.bool(), cells.clone()))
     weight = torch.rand(2, requires_grad=True)
     ids = torch.tensor([[7, 8], [3, 9]])
     evidence = torch.rand(2, 2, 1, 2)
@@ -291,7 +327,7 @@ def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
         active = live & ((turn == 0) | (ids[0] == 7))
         probability = weight * (turn + 1)
         selected = torch.where(active, ids[0], -1)
-        occurrences = history.occurrences.append(selected, active, probability, probability)
+        occurrences = history.occurrences.append(selected, active, probability)
         return history._replace(occurrences=occurrences).record(turn, budget, field, active[:, None], active, None,
                               dict(probability=probability),
                               (probability * active, (probability * active).square()))

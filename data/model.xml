@@ -77,8 +77,6 @@
     <forgetting>true</forgetting>
     <forgetHighWater>0.9</forgetHighWater>
     <forgetLowWater>0.7</forgetLowWater>
-    <forgetMinInterval>256</forgetMinInterval>
-    <forgetAtEpoch>false</forgetAtEpoch>
 
     <!-- The data tier (embedding | numeric) is set under <data> as
          <dataType>; this defaults file uses numeric (see <data> below). -->
@@ -95,10 +93,12 @@
          New configs should set  explicitly. -->
     <!--  -->
 
-    <!-- Hard compose sampling only; zero selects exact-logit argmax.
-         Both training derivations use this temperature. Model softmax
-         probabilities used for gradient credit remain untempered. -->
-    <composeTemperature>0</composeTemperature>
+    <!-- In training every operator choice is drawn at this temperature:
+         1 draws from the policy itself, and 0 takes the greatest logit.
+         Evaluation always takes the greatest. The probabilities used for
+         credit are the policy's own, untempered; a choice is corrected by
+         one over the chance its draw gave it. -->
+    <composeTemperature>1</composeTemperature>
 
     <!-- symbolicOrder is the symbolic / relational loop budget, not the
          primary mode selector. Omitted here so legacy configs inherit the

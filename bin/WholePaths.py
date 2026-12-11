@@ -498,9 +498,24 @@ def objectives(paths, parts, active, draws, *, selected=None, active_winners=Non
     reader_counts = None if compiling else weights.count_nonzero(dim=0).tolist()
     result = {}
     scale = 2. / len(paths)
+    reading = paths[0].registry._terms
+
+    def shared(name, term):
+        """Whether a trial's term is the reading's own, copied with it."""
+        first = reading.get(name)
+        if first is None or first is term:
+            return first is term
+        return any(key in term and key in first and len(term[key]) == len(first[key])
+                   and all(x is y for x, y in zip(term[key], first[key]))
+                   for key in ('values', 'numerators'))
+
     for index, path in enumerate(paths):
         registry = Error(row_mask=path.registry.row_mask)
-        registry._terms = dict(path.registry._terms)
+        # A trial reuses the reading and copies its terms. The reading's
+        # costs are charged once, with the reading, whatever the number of
+        # trials after it.
+        registry._terms = {name: term for name, term in path.registry._terms.items()
+                           if not (index and shared(name, term))}
         final = Error(row_mask=path.registry.row_mask)
         final._disabled = set(path.registry._disabled)
         registry._disabled = set(path.registry._disabled)
@@ -519,10 +534,14 @@ def objectives(paths, parts, active, draws, *, selected=None, active_winners=Non
         combine(result, registry_costs(final))
         costs = registry_costs(registry, reader_rows=weights[:, index],
                                reader_count=None if reader_counts is None else reader_counts[index])
-        # Every other ordinary path cost has the same exposure, including lessons,
-        # attention and regularizers. Answer costs already carry reader rows;
-        # answer-side departure credits occur once at their selected walk.
-        combine(result, {name: value * (1. if name in ('output', 'chooser', 'penalty.output')
+        # Answer costs already carry reader rows; answer-side departure
+        # credits, and the credit of the reading's own rounds, occur once.
+        # The reading's own costs count once (its trials do not repeat them).
+        # A trial's other ordinary costs keep the exposure of a path among
+        # ``len(paths)``.
+        combine(result, {name: value * (1. if not index
+                                       or name in ('output', 'chooser', 'penalty.output',
+                                                   'compose_policy', 'generate_policy')
                                        or name.endswith('.A') else scale)
                          for name, value in costs.items()})
     return result, weights

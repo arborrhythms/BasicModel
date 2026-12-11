@@ -195,7 +195,7 @@ def heldout(model, stage, data, *, after_batch=None):
     # the held-out records. The records reuse admitted training forms.
     from eval_nanochat_grammar import frozen_online_learning
     with frozen_online_learning(model):
-        present(model,split='validation',optimizer=None,batch_size=1,after_batch=scored,epoch_boundary=False)
+        present(model,split='validation',optimizer=None,batch_size=1,after_batch=scored)
     return rows
 
 
@@ -205,7 +205,6 @@ def measure(config, lessons, output, *, eager=False, presentations=None, curricu
     from data import TheData
     from Models import BaseModel
     from MathChainTraining import present
-    from Forgetting import model_boundary
     from BindingAnswers import matches, cost
     from Memory import SYMBOL
     output = Path(output)
@@ -263,7 +262,6 @@ def measure(config, lessons, output, *, eager=False, presentations=None, curricu
                 dict(torch_version=str(torch.__version__), form=raw.decode('utf8','surrogateescape'),word=word)
                 for raw,word in admitted],indent=2)+'\n')
             for repetition in range(curriculum['epochs']):
-                model_boundary(model, epoch_boundary=True)
                 answers, fold_counts, observations, attention, placements, step_times = [], [], [], [], [], []
                 training_times, diagnostic_times = [], []
                 last_step = time.monotonic()
@@ -325,7 +323,7 @@ def measure(config, lessons, output, *, eager=False, presentations=None, curricu
                     last_diagnostic = getattr(model, '_gradient_diagnostic_seconds', 0.)
                     last_step = time.monotonic()
                 summary = present(model, split='train', optimizer=optimizer, batch_size=1,
-                                  after_batch=scored, epoch_boundary=False)
+                                  after_batch=scored)
                 if summary['sentences'] != len(texts):
                     raise RuntimeError('native lesson did not consume every supplied sentence')
                 owner = model._concept_owner()

@@ -368,7 +368,7 @@ def calibrate_model_batch_size(
     saved_ltm_forget = (
         {
             k: getattr(ltm_store, k).detach().clone()
-            for k in ("forget_passes", "forget_sentences", "forget_last_sentence", "forget_pending")
+            for k in ("forget_passes", "forget_pending")
             if hasattr(ltm_store, k) and torch.is_tensor(getattr(ltm_store, k))
         }
         if ltm_store is not None

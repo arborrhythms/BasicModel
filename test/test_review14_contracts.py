@@ -105,9 +105,7 @@ def test_sentence_reverse_reaches_native_prototypes_and_evidence(monkeypatch, ea
             parameters = [self.perceptualSpace.subspace.what.W]
             parameters += [self._concept_owner().order_zero.value]
             parameters = list({id(p):p for p in parameters if torch.is_tensor(p) and p.requires_grad}.values())
-            pullback = getattr(self, '_sentence_pullback', None)
-            grads = (pullback.gradients(total,parameters) if pullback is not None else
-                     torch.autograd.grad(total, parameters, retain_graph=True, allow_unused=True))
+            grads = torch.autograd.grad(total, parameters, retain_graph=True, allow_unused=True)
             observations.append([0. if g is None else float(g.detach().abs().max()) for g in grads])
         return original(self,total,*args,**kwargs)
     monkeypatch.setattr(Models.BaseModel,'_backward_training_loss',backward)

@@ -3054,16 +3054,13 @@ class BaseModel(Mereology, nn.Module):
         drawn = getattr(self, '_sentence_reconstruction_strength', None) if sentence else None
         drawn = strength(self, total_loss) if drawn is None else drawn
         if not separate(self):
-            if sentence and getattr(self, '_sentence_pullback', None) is not None:
-                raise RuntimeError('single backward must retain the perception graph')
             measure(self, costs, optimizer, reconstruction_strength=drawn)
             from GradientProjection import backward
             backward(self, costs, optimizer, drawn,
                      scale=1. if amp_scaler is None else amp_scaler.get_scale())
             self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
             return
-        measure(self, costs, optimizer, pullback=getattr(self, '_sentence_pullback', None) if sentence else None,
-                reconstruction_strength=drawn)
+        measure(self, costs, optimizer, reconstruction_strength=drawn)
         for name in ('reconstruction', 'generate_policy.R'):
             if name in costs:
                 costs[name] = costs[name] * drawn
@@ -3078,8 +3075,7 @@ class BaseModel(Mereology, nn.Module):
         if amp_scaler is not None:
             amp_scaler.scale(total_loss)  # initialize the scaler on this device
         writers = self.__dict__.setdefault('_objective_gradient_writers', {})
-        backward_owned(costs, owners, scale=scale, audit=writers,
-            pullback=getattr(self, '_sentence_pullback', None) if sentence else None)
+        backward_owned(costs, owners, scale=scale, audit=writers)
 
     def getOptimizer(self, lr=None):
         """Reconstruction uses momentum descent; predictors and readers use Adam.
@@ -7661,7 +7657,7 @@ class BasicModel(BaseModel):
             self._last_truth_assessment = None
 
     def sleep(self, **kwargs) -> dict:
-        """Run offline sleep consolidation, luminosity check, and explicit rehearsal."""
+        """Run offline sleep: consolidation, luminosity check, rehearsal, and the forgetting of LTM."""
         from Sleep import sleep as run_sleep
         return run_sleep(self, **kwargs)
 
@@ -7766,7 +7762,6 @@ class BasicModel(BaseModel):
                 row = self.ltm.append_meaning(
                     meaning,
                     trust=reading.support_true - reading.support_false,
-                    by_content=True,
                     source_event_id=source_event_id,
                     order=int(getattr(reading, 'order', -1)),
                 )
@@ -7972,8 +7967,6 @@ class BasicModel(BaseModel):
         if not getattr(self, '_ltm_provisioned', True):
             self._ltm_provisioned = True
             self.provision_ltm()
-        from Forgetting import serving_pass
-        serving_pass(self)
         self._ltm_ingest_truth_texts(store, texts, trusts=trusts)
         truth_layer.sync_from_ltm()
 
@@ -8124,9 +8117,6 @@ class BasicModel(BaseModel):
             )
         result = self._infer_ir(text, document_key=document_key, incoming_trust=0.)
         if not self.stateless:
-            self._forget_document_boundary = True
-            self._forget_all_streams_closed = True
-            self._forget_training = False
             self.post_tick_compact()
         return result
 
@@ -15428,10 +15418,6 @@ class BasicModel(BaseModel):
             depth = getattr(stm, "_depth", None) if stm is not None else None
             if torch.is_tensor(depth) and depth.numel():
                 stm._max_depth_host = int(depth.max().item())
-        if any(getattr(self, '_thought_document_ends', ())):
-            self._forget_document_boundary = True
-            self._forget_all_streams_closed = all(self._thought_document_ends)
-            self._forget_training = bool(getattr(self, '_sentence_training', False))
         self._sentence_codes_snapshotted = False
         self._staged_in_sub = None
         self._staged_concepts_in = None
@@ -15972,7 +15958,6 @@ class BasicModel(BaseModel):
             self._recon_keep_ideas = keep_ideas
             self._sentence_optimizer = None
             self._sentence_amp_scaler = None
-            self._sentence_pullback = None
             self._sentence_field = None
             self._sentence_inverse_candidates = None
             self._sentence_read_order = None
@@ -17279,11 +17264,6 @@ class BasicModel(BaseModel):
             if tl is not None and hasattr(tl, 'compact'):
                 tl.sync_from_ltm()
         self._detach_persistent_state()
-        if self.__dict__.pop('_forget_document_boundary', False):
-            if self.__dict__.pop('_forget_training', False) or not self.stateless:
-                from Forgetting import model_boundary
-                model_boundary(self, document_boundary=True)
-            self.__dict__.pop('_forget_all_streams_closed', None)
 
     def _detach_persistent_state(self):
         """Walk every submodule under this model and detach the floats
@@ -17566,9 +17546,6 @@ class BasicModel(BaseModel):
         resuming_corpus = training and split == 'train' and resume_cursor is not None
         resuming_epoch = training and split == 'train' and (resuming_corpus or
             getattr(self, '_epoch_batches_seen', 0) > 0 or getattr(self, '_resume_batches_to_skip', 0) > 0)
-        if training and split == 'train' and not resuming_epoch:
-            from Forgetting import model_boundary
-            model_boundary(self, epoch_boundary=True)
         ss = self.symbolSpace
         if ss is not None and getattr(ss, 'expectation', None) is not None:
             if not resuming_epoch:
@@ -21512,7 +21489,6 @@ class BasicModel(BaseModel):
             self._backward_training_loss(loss, self._sentence_amp_scaler)
         finally:
             self._sentence_backward = False
-            self._sentence_pullback = None
         self._assert_finite_train_state('after sentence backward')
         # The same proximal regularizer belongs to each actual smooth update.
         # Input-only batches may have no additional batch-end backward at all.
@@ -22293,18 +22269,14 @@ class BasicModel(BaseModel):
         if store is not None and pending_rem is not None:
             # Each row's WFF: its clauses as trees, and one row for the WFF
             # where there are two or more (``Memory.Ideas.write_wff``).
-            names = ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when', 'held', 'root')
-            rem_valid = pending_rem[-1]
-            for b in range(rem_valid.shape[0]):
-                if active is not None and not bool(active[b]):
+            from SentenceAttends import staged_clauses
+            for b, clauses in enumerate(staged_clauses(pending_rem)):
+                if (active is not None and not bool(active[b])) or not clauses:
                     continue
-                clauses = [{name: value[b, k] for name, value in zip(names, pending_rem)}
-                           for k in range(rem_valid.shape[1]) if bool(rem_valid[b, k])]
-                # Two rows for a node of two-lane evidence, one for the WFF.
-                needed = 2 * sum(int(c['held'].sum()) for c in clauses) + 1
-                if (clauses and len(store) + needed <= store.capacity
-                        and len(store.parts) + needed < store.parts.capacity):
-                    store.write_wff(clauses)
+                # The writer plans before it writes, and writes nothing
+                # where the store has not the room.
+                if store.write_wff(clauses) is None and not store.__dict__.get('_writes_deferred', False):
+                    self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
             self.conceptualSpace.stm.model_state.publish_heads(self._sentence_ticks[int(sid)], roots)
@@ -22854,7 +22826,6 @@ class BasicModel(BaseModel):
             field_trials, look_trials = [], []
             compound_trials = []
             field_enabled = getattr(self, 'attention_budget', 0) > 0 and native_support
-            pending_steps = []
             reader_registries = []
             reader_observations = []
             greedy_attention = getattr(self, '_attention_greedy', None)
@@ -22940,7 +22911,6 @@ class BasicModel(BaseModel):
                 nonlocal greedy_attention
                 self.inputSpace._ar_grammar_leaf_mask = source_leaf_mask
                 self._sentence_trial = 'exploit'
-                self._sentence_pullback = None
                 from ModelAttention import handoff
                 reading = greedy_attention
                 reading_walk = greedy_walk
@@ -23308,8 +23278,6 @@ class BasicModel(BaseModel):
                         _b_map = _lang._cs_binary_rule_ids
                     path = (path[0], self._materialize_compose_trace(
                         path[1], round_log_ref[0], _b_map, _u_map), path[2])
-                if self._sentence_training and torch.is_grad_enabled():
-                    pending_steps.append((self._sentence_trial, self._sentence_pullback, path))
                 if speculative:
                     native_carries.append((sub, sym))
                 return path
@@ -23433,17 +23401,20 @@ class BasicModel(BaseModel):
                         and look_trials and look_trials[0] is not None):
                     # One reading has no departure to compare its choices
                     # with: each is credited by the clause its rounds led to.
-                    from Language import configured_operator_cost
-                    credited = look_trials[0].clause_credit(configured_operator_cost())
+                    from Language import round_cost
+                    credited = look_trials[0].clause_credit(round_cost())
                     if credited is not None:
                         from SentenceCredit import segment_score_function
                         from ObjectiveOwnership import policy_objective
-                        # Each round drew what it took from its own policy,
-                        # so its correction is one over that chance.
+                        # A round's correction is one over the chance its
+                        # draw gave what it took, kept with the round. A round
+                        # that drew nothing (temperature zero, or a supplied
+                        # choice) is corrected by its policy's own chance.
                         chance = look_trials[0].round_column('probability')
                         taken = chance.detach()
-                        correction = torch.where(taken > 0, taken.clamp_min(
-                            torch.finfo(taken.dtype).tiny).reciprocal(), 0.)
+                        drawn = look_trials[0].round_column('proposal').to(taken)
+                        correction = torch.where(drawn > 0, drawn, torch.where(taken > 0, taken.clamp_min(
+                            torch.finfo(taken.dtype).tiny).reciprocal(), 0.))
                         policy, details = segment_score_function(
                             chance, correction, credited[1], credited[0])
                         self._last_clause_score_function = details
@@ -23488,9 +23459,7 @@ class BasicModel(BaseModel):
                 chosen = select_paths(_stamped_states, selected)
                 reconstruction = select_paths([path.reconstruction for path in complete_paths], selected)
             finally:
-                pending_steps.clear()
                 self._attention_meters = sentence_meters
-                self._sentence_pullback = None
                 self.languageSpace.__dict__.pop('_legality_prep_cache', None)
                 if reducer is not None:
                     reducer._expectation_prime = None
@@ -23637,7 +23606,11 @@ class BasicModel(BaseModel):
                                 [r if r is not None else _empty_like_rem() for r in rem_recs],
                                 selected,
                             ))
-                        _r_count, *r_clauses, r_valid, _r_cover, r_charge = win_rem
+                        # The record by its named places: the nine fields of
+                        # each clause's tree, which records hold a clause, and
+                        # last the row's charge.
+                        from SentenceAttends import REM_VALID
+                        r_valid, r_charge = win_rem[REM_VALID], win_rem[-1]
                         # ``ℓ_K`` once for the row's whole WFF, and ``ℓ_0``
                         # for a row that remembered nothing.
                         close_errors.error(
@@ -23648,8 +23621,8 @@ class BasicModel(BaseModel):
                             category='reconstruction',
                         )
                         if not torch.compiler.is_compiling() and bool(r_valid.any()):
-                            self._pending_direct_remembers = (
-                                *(t.detach() for t in r_clauses), r_valid.detach())
+                            self._pending_direct_remembers = tuple(
+                                t.detach() for t in win_rem[:REM_VALID + 1])
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:
@@ -23746,9 +23719,6 @@ class BasicModel(BaseModel):
             # Later reads of a retained bank must use current where/when entries.
             self.perceptualSpace.release_sentence_banks()
             self._open_sentence_slot = None
-            store = getattr(self.symbolSpace, 'ltm_store', None)
-            if store is not None:
-                store.forget_sentences.add_(present.sum().to(store.forget_sentences))
             if not torch.compiler.is_compiling() and self._is_compiled_host_staging(None):
                 self._refresh_compiled_host_stage(len(present), present.device)
             reported = tuple(v.detach() for v in reconstruction)

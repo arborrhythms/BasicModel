@@ -83,8 +83,8 @@ sub-elements `<training>` and `<data>` (see below).
 | `thoughtSearchExhaustion` | positive int | `1` | Consecutive completed region queries with no candidate before conclude is legal despite free variables or missing evidence. At that closing, source-supported forward referents are provisionally minted; regions without source evidence stay question rows. A query cut short by the budget is not a completed empty search. |
 | `bindingDepth` | nonnegative int | `1` | Number of constructed percept/concept binding layers, with live recurrence between them; model capacity, not an attention work allowance. Exactly one WholeSpace is shared by these stages; its property inventory and where slice do not multiply with this depth. |
 | `conceptLayers` | positive int | `1` | Concept inventory depth including order zero. It does not run repeated symbolic promotion passes. `data/model.xml` declares 1; where no file declares it, two read sites (the concept order limit and the serial word-major path) fall back to 2 and two others to 1. |
-| `composeTemperature` | finite float $\ge 0$ | `0` | Sampling temperature of the hard choices in training. Zero selects the greatest logit, with the structural rule on exact ties. Positive values sample `softmax(logits / temperature)` during training. Evaluation always uses argmax. Straight-through credit always uses the untempered model softmax; this parameter never scales its gradients. |
-| `operatorCost` | finite float $\ge 0$ | `1` | C(O): what a path's answer pays at a full output buffer (`Language.answer_length_cost`, gated by `minimalWFF`), and four times what an illegal operator pays (`Language.illegal_operator_cost`). No choice and no operator pays it for being taken. The cost of a path that takes no operator but `done`, MAX_N, is the least power of two above MAX_O × C(O), MAX_O read from `attentionBudget`, `occurrenceCapacity` and `generateBudget` (`Language.operator_ceiling`), which is above the most a path's operators can be charged ([Training](Training.md), "The cost of operators, and of taking none"). |
+| `composeTemperature` | finite float $\ge 0$ | `1` in `data/model.xml`; `0` where no file declares it | Sampling temperature of the hard choices in training, the choice of each round of the loop among them. Zero selects the greatest logit, with the structural rule on exact ties. Positive values sample `softmax(logits / temperature)` during training. Evaluation always uses argmax. Straight-through credit always uses the untempered model softmax; this parameter never scales its gradients. |
+| `operatorCost` | finite float $\ge 0$ | `1` | C(O): what a path's answer pays at a full output buffer (`Language.answer_length_cost`, gated by `minimalWFF`), and four times what an illegal operator pays (`Language.illegal_operator_cost`). In the credit of a clause each round of the loop pays its share of the budget, `operatorCost / attentionBudget` (`Language.round_cost`); otherwise no choice and no operator pays it for being taken. The cost of a path that takes no operator but `done`, MAX_N, is the least power of two above MAX_O × C(O), MAX_O read from `attentionBudget`, `occurrenceCapacity` and `generateBudget` (`Language.operator_ceiling`), which is above the most a path's operators can be charged ([Training](Training.md), "The cost of operators, and of taking none"). |
 | `minimalWFF` | finite float $\ge 0$ | `0` | k, the gate on C(O) (Alec, 2026-12-07: "Please gate operator cost with minimalWFF. It should probably be an increasing cost, so a dozen words for an answer costs nothing, but longer answers are increasingly penalized. Maybe cost is exponentially increasing from 0..1 according to MinimalWFF parameter over the length of the sentence output buffer."). An answer of n units of its output buffer's N pays `operatorCost` × (e^{kn/N} − 1) / (e^k − 1) (term `operator.answer_length`); 0 charges nothing. With N = 64 and k = 8 a dozen words cost about 0.001 and 48 words about 0.13 of `operatorCost`. n and N: the generate walk's words said of the realised answer's room, or the compose loop's painted columns of all its columns (`WholePaths.answer_length`). A boolean is refused. |
 | `learnedLegality` | boolean | `true` | Expose all available operators and `loop_context` to the compose chooser instead of hard-masking inapplicable operations, so legality is learned from experience; inapplicable choices become safe no-ops and pay `0.25 * operatorCost` whatever `minimalWFF` is. |
 | `reductionCost` | finite float $\ge 0$ | `1.0` | Scale of the cost of working-memory load left during compose (`WholePaths.load_cost`). Each composed program is replayed on its stack depth, and at every recorded step the depth held, as a fraction of the allowance, is charged; the sum is linear in what is left and in the steps it is left for. No learned number multiplies a count: the chooser is instead shown how much of its budget is left as a sinusoidal code among its inputs (`Language.budget_code`), so that it can learn to reduce before the cost falls ("it should be a cost, as long as the network is exposed to a temporal signal that will allow it to learn that cost"). Deadline masking is unchanged: when the rounds left do not exceed the excess depth, only binary operations are eligible. See [Language](Language.md#one-operation-per-round). |
@@ -239,12 +239,11 @@ HTTP server settings (used by `serve.py`).
 
 ### LTM forgetting (`<architecture>`)
 
-The forgetting pass runs after backward at
-closed document boundaries in training, or after stateful inference. It never
-runs inside an open sentence or stateless request. `SymbolSpace.ltmCapacity`
-remains the hard limit; a document that fills the store before its boundary
-still fails atomic admission, and a serving write under pressure runs the same
-pass first. The following settings are validated at model construction. The
+LTM forgets in Sleep and nowhere else (`BasicModel.sleep`, which runs
+`Forgetting.sleep_pass`; Alec, 2026-12-11). No boundary of a sentence, a
+document, an epoch or a served request forgets. `SymbolSpace.ltmCapacity`
+remains the hard limit: a store that fills between two sleeps refuses the
+write. The following settings are validated at model construction. The
 low-water fraction must be below high water, and the four activity settings
 lie in $[0, 1]$.
 
@@ -255,10 +254,16 @@ surprise is unknown; each access raises it by `activityStep`, up to one; each
 pass multiplies it by `activityDecay`. A pass that finds a table at
 `forgetHighWater` of its capacity drops its least active rows until occupancy
 falls to `forgetLowWater`; among equals the older row goes first (an `Ideas`
-row is named monotonically), so the same state always drops the same rows. A row
-at activity one is never lowered or dropped, and neither is a row that a
-`Relations` row references, a row that another row names as its referent, or a live
-thought or expectation root.
+row is named monotonically), so the same state always drops the same rows. An idea
+goes only when nothing refers to it. A whole refers to each of its parts (a
+relation from one idea to another): that reference is counted and goes with
+the whole. What a pass drops is a remembered sentence: its head, the idea no
+whole holds, with everything under it, the least active head first. The
+most `Ideas` rows a pass leaves is `forgetLowWater` × `ltmCapacity`. A row
+at activity one is never lowered or dropped, and neither is a row that
+another row names as its referent, an endpoint of a relation that reaches
+outside the store or that another relation names, or a live thought or
+expectation root.
 An `Ideas` row whose activity reaches `activityPromotion` is promoted to a
 concept: the minted concept becomes the row's referent and the row's activity
 becomes one. See [STM](STM.md#10-ltm-as-the-chain-of-stm-end-states),
@@ -266,15 +271,13 @@ becomes one. See [STM](STM.md#10-ltm-as-the-chain-of-stm-end-states),
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `forgetting` | bool | `true` | Enable the activity pass over `Ideas` (`LongTermMemory`) and `Relations` and boundary concept reclamation. Capacity warnings remain visible. |
+| `forgetting` | bool | `true` | Enable the activity pass of Sleep over `Ideas` (`LongTermMemory`) and `Relations`. Capacity warnings remain visible. |
 | `activityDefault` | unitInterval | `0.5` | Activity of a row written with no known surprise; a row written with a known surprise takes the surprise. |
 | `activityStep` | unitInterval | `0.1` | Rise of a row's activity at each access, capped at one. |
 | `activityDecay` | unitInterval | `0.9` | Factor applied to each row's activity at each pass; activity one is not lowered. |
 | `activityPromotion` | unitInterval | `0.9` | Activity at which an `Ideas` row is promoted to a concept. |
 | `forgetHighWater` | float | `0.9` | Occupancy fraction of a table at which a pass drops rows. |
 | `forgetLowWater` | float | `0.7` | Occupancy fraction a pass drops to; rows that cannot be dropped can prevent reaching it, with a warning. |
-| `forgetMinInterval` | int | `256` | Minimum completed sentence presentations between unpressured passes. High-water pressure in either LTM table overrides it at a closed boundary. |
-| `forgetAtEpoch` | bool | `false` | Also run a pass at a completed training epoch, subject to the interval; below high water it only decays. |
 
 ## BasicModel / MentalModel Quick Reference
 

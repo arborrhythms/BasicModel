@@ -25,15 +25,12 @@ def document_batches(addresses, batch_size):
                 yield [indices[sentence] for indices in group], sentence == size - 1
 
 
-def present(model, *, split, optimizer=None, batch_size=8, after_batch=None, epoch_boundary=True):
+def present(model, *, split, optimizer=None, batch_size=8, after_batch=None):
     """Use the normal sentence owner, chooser, credit and reset boundaries."""
     data = model.inputSpace.data
     inputs, outputs = getattr(data, split + '_input'), getattr(data, split + '_output')
     training = optimizer is not None
     model.train(training)
-    if training and split == 'train' and epoch_boundary:
-        from Forgetting import model_boundary
-        model_boundary(model, epoch_boundary=True)
     model.symbolSpace.expectation.reset()
     memory = model._what_memory()
     if memory is not None:

@@ -159,20 +159,20 @@ def test_focused_bytes_nominate_a_new_part_across_the_original_cut(offset):
     assert candidate.refinement['literal'] == ('ps', tuple(b'shop'))
 
 
-def test_documents_and_epochs_retain_history_and_live_mtm():
+def test_a_sleep_below_high_water_retains_history_and_live_mtm():
     from test_presentation_memory import model_for, write
     from test_document_covers import fixture
-    from Forgetting import model_boundary
     resolver, store, atoms = fixture()
     owner = resolver.components.owner
+    from Forgetting import sleep_pass
     model = model_for(owner, store)
-    model_boundary(model, epoch_boundary=True)
+    sleep_pass(model)
     first = write(store, atoms[0], 'first')
     owner.mtm.open(first, kind=None, when=0, value=atoms[0])
     second = write(store, atoms[1], 'second')
     owner.mtm.open(second, kind=None, when=0, value=atoms[1])
     assert all(store.location(ref) is not None and owner.mtm.token_of(ref) is not None for ref in (first,second))
-    model_boundary(model, epoch_boundary=True)
+    sleep_pass(model)
     assert len(store) == 2 and all(owner.mtm.token_of(ref) is not None for ref in (first, second))
 
 

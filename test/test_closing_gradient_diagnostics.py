@@ -49,24 +49,3 @@ def test_sparse_closing_gradients_accumulate_without_dense_capacity_buffers(monk
     assert report['reconstruction_norm'] == pytest.approx(math.sqrt(12.))
     assert report['reconstruction_output_cosine'] == pytest.approx(-math.sqrt(2 / 3))
     assert table.weight.grad is None
-
-
-def test_read_only_perception_pullback_matches_real_update():
-    from SentenceCompose import fork_perception
-    p = torch.nn.Parameter(torch.tensor([2., 3.]))
-    optimizer = torch.optim.SGD([p], lr=.01)
-    original = p.detach().clone()
-    cache = [p.square()]
-    trial, pullback = fork_perception(cache)
-    cost = 3. * trial[0].sum() + p.square().sum()
-    p.grad = torch.tensor([11., 13.])
-    measured, = pullback.gradients(cost, (p,))
-    expected = 2 * 3. * original + 2 * p.detach()
-    torch.testing.assert_close(measured, expected)
-    torch.testing.assert_close(p.grad, torch.tensor([11., 13.]))
-    assert trial[0].grad is None
-    optimizer.zero_grad()
-    cost.backward()
-    pullback()
-    torch.testing.assert_close(p.grad, measured)
-    optimizer.step()
