@@ -245,3 +245,9 @@ Left in place, and not used by any reading:
 - `SentenceCompose.fork_perception`, which had no caller before this work either.
 - `ReferenceClose.preview(departure=)`. The close always passes `-1`.
 
+Open in the credit:
+
+- **The correction is the builder's reading.** This specification does not give the scale of a round's credit. As built it is one over the chance the round gave its own choice, which makes the term `ΔC_k ∇log p`. It is correct only when the round drew its choice from that policy.
+- **The main pass is greedy.** With `composeTemperature = 0` a round takes its greatest logit and draws nothing, so the term above is a log-probability gradient on choices that were not sampled. Sampling each round, with a `1/q` correction where the sampling differs from the policy, is listed under [Retiring `SentenceFork`](#retiring-sentencefork) and is not built.
+- **A possible double count, not verified.** Each trial's registry copies the reading's terms. `WholePaths.objectives` may then count the reading's expectation cost once for the reading and once for each trial.
+
