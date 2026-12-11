@@ -15225,6 +15225,16 @@ class ConceptualSpace(Space):
             object.__setattr__(self, '_percept_delay_on', held)
         return held
 
+    @property
+    def open_state_attention(self):
+        """Whether attention filters basic percepts through the two-lane ``.state`` pair
+        (``architecture.openStateAttention``, on by default)."""
+        held = self.__dict__.get('_open_state_attention_on')
+        if held is None:
+            held = bool(TheXMLConfig.get('architecture.openStateAttention', default=True))
+            object.__setattr__(self, '_open_state_attention_on', held)
+        return held
+
     #: The registered buffers that keep the unit delay: each one's
     #: activations now and one step back, ``[rows, B, 2]``, and the tick of
     #: the model's clock at which the percepts' present step began. A
@@ -15304,6 +15314,12 @@ class ConceptualSpace(Space):
             for name in (*self._DELAY_KEPT, *self._DELAY_POST):
                 self.register_buffer(name, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         if kind == 'percept':
+            host.register_buffer(
+                self._percept_delay_key(host, '_percept_pair_current'),
+                torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
+            host.register_buffer(
+                self._percept_delay_key(host, '_percept_pair_previous'),
+                torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
             model = getattr(self, '_model', None)
             tick = -1 if model is None else int(model.present())
             host.register_buffer(
@@ -15342,6 +15358,17 @@ class ConceptualSpace(Space):
                     rows = torch.as_tensor(batch, device=held.device)
                     rows = rows[:held.shape[1]] if rows.dtype == torch.bool else rows
                     held[:, rows] = 0
+        pair_cur = self._percept_delay_buf('_percept_pair_current')
+        pair_prev = self._percept_delay_buf('_percept_pair_previous')
+        for held in (pair_cur, pair_prev):
+            if held is None:
+                continue
+            if batch is None:
+                held.zero_()
+            else:
+                rows = torch.as_tensor(batch, device=held.device)
+                rows = rows[:held.shape[1]] if rows.dtype == torch.bool else rows
+                held[:, rows] = 0
 
     #: The keys under which the unit delay is saved: the basic percepts'
     #: two stores ``[2, R, S, 2]``, the concepts' two with the field at the
@@ -15418,6 +15445,14 @@ class ConceptualSpace(Space):
         tick = getattr(self, '_percept_delay_tick', None)
         if tick is not None and saved['unit_delay_tick'] is not None:
             tick.fill_(int(saved['unit_delay_tick']))
+        percept_state = self._delay_state('percept')
+        if percept_state is not None:
+            pair_cur = self._percept_delay_buf('_percept_pair_current')
+            pair_prev = self._percept_delay_buf('_percept_pair_previous')
+            if pair_cur is not None:
+                pair_cur.copy_(percept_state[0][..., 0:1].expand_as(pair_cur))
+            if pair_prev is not None:
+                pair_prev.copy_(percept_state[1][..., 0:1].expand_as(pair_prev))
 
     def delayed_input(self, percept):
         """The order-zero Sigma's input for basic percept ``percept`` one step back."""
@@ -15446,6 +15481,15 @@ class ConceptualSpace(Space):
             else:
                 previous.copy_(torch.where(changed, current, previous))
                 current.copy_(torch.where(changed, torch.zeros_like(current), current))
+        pair_cur = self._percept_delay_buf('_percept_pair_current')
+        pair_prev = self._percept_delay_buf('_percept_pair_previous')
+        if pair_cur is not None and pair_prev is not None:
+            if changed is None:
+                pair_prev.copy_(pair_cur)
+                pair_cur.zero_()
+            else:
+                pair_prev.copy_(torch.where(changed, pair_cur, pair_prev))
+                pair_cur.copy_(torch.where(changed, torch.zeros_like(pair_cur), pair_cur))
 
     @torch.no_grad()
     def keep_concept_activations(self, field, addresses):
@@ -15486,7 +15530,7 @@ class ConceptualSpace(Space):
             raise ValueError('concepts one step back are read only with architecture.perceptDelay')
         return self.add_thing_edge(int(row), ('delayed', int(source)))
 
-    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False):
+    def delayed_percepts(self, values, inputs, *, publish=True, keep=True, present_only=False, pair_values=None):
         """The unit delay on basic percepts (Alec, 2026-11-27): ``values``
         ``[P, B, E, 2]`` of the rows ``inputs`` with, after them, each row's
         activation one step back as an input of its own
@@ -15500,6 +15544,11 @@ class ConceptualSpace(Space):
         concept held at nothing where the second is the greater. Returns the joined
         values and inputs.
 
+        With ``openStateAttention`` and ``pair_values``, ``_percept_pair_*``
+        also stores the filtered ``(for, against)`` pair per step so delayed
+        reads keep closed lanes closed across ticks without altering presence
+        in ``_percept_delay_*``.
+
         The kept activations and the tick are registered buffers, read and
         written in place: whether the clock has moved is a tensor, so a
         forward compiled whole reads nothing on the host here.
@@ -15512,6 +15561,8 @@ class ConceptualSpace(Space):
         P, B, E = values.shape[:3]
         model = getattr(self, '_model', None)
         (current, previous), made = self._make_delay('percept', capacity, B, values.device, values.dtype)
+        pair_cur = self._percept_delay_buf('_percept_pair_current')
+        pair_prev = self._percept_delay_buf('_percept_pair_previous')
         if model is not None and not made and keep:
             # A step is a tick at which percepts are read. The clock also
             # ticks for an answer or a thought, where none are, so one step
@@ -15531,11 +15582,20 @@ class ConceptualSpace(Space):
             with torch.no_grad():
                 found = values.detach().amax(2).to(current)
                 current.index_put_((rows,), torch.maximum(current.index_select(0, rows), found))
+                if pair_cur is not None:
+                    pair_src = (pair_values if pair_values is not None
+                                else values[..., 0:1].expand(*values.shape[:-1], 2))
+                    pair_found = pair_src.detach().amax(2).to(pair_cur)
+                    pair_cur.index_put_((rows,), torch.maximum(pair_cur.index_select(0, rows), pair_found))
         if present_only:
-            return values, inputs
-        before = previous.index_select(0, rows).to(values)[:, :, None].expand(P, B, E, 2)
+            return (pair_values, inputs) if pair_values is not None else (values, inputs)
         out_inputs = (torch.cat((rows, capacity + rows)) if torch.is_tensor(inputs)
                       else [*inputs, *(capacity + int(row) for row in inputs)])
+        if pair_values is not None:
+            pair_src_prev = pair_prev if pair_prev is not None else previous[..., 0:1].expand_as(previous)
+            before = pair_src_prev.index_select(0, rows).to(pair_values)[:, :, None].expand(P, B, E, 2)
+            return torch.cat((pair_values, before)), out_inputs
+        before = previous.index_select(0, rows).to(values)[:, :, None].expand(P, B, E, 2)
         return torch.cat((values, before)), out_inputs
 
     def _zero_frozen_entries(self, grad):
@@ -16414,13 +16474,34 @@ class ConceptualSpace(Space):
             object.__setattr__(self, '_cs_order0_raw', field.detach())
         return field
 
-    def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False):
+    def _order_zero_filtered(self, lanes, inputs, rows):
+        """Return both lanes of filtered ``order_zero`` concepts using ``[min(s_0, x), min(s_1, x)]``."""
+        sigma = self.install_order_zero()
+        stream_rows = torch.is_tensor(rows) and rows.ndim == 2
+        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
+
+    def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
-        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep, present_only=present_only)
+        return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
+                                        present_only=present_only, row_filter=row_filter)
 
-    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False):
+    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None):
         """One Sigma step over the given percept rows and their evidence lanes."""
+        if row_filter is not None and self.open_state_attention:
+            from BasicPercepts import lesser
+            filtered = lesser(row_filter[:, :, None, :].to(values), values[..., 0:1])
+            if self.percept_delay:
+                values, inputs = self.delayed_percepts(
+                    values, inputs, publish=publish, keep=keep, present_only=present_only,
+                    pair_values=filtered)
+            else:
+                values = filtered
+            if torch.is_grad_enabled() and values.shape[1] > 1:
+                return torch.cat([self._order_zero_filtered(values[:, b:b+1], inputs,
+                                   rows[:, b] if rows.ndim == 2 else rows)
+                                   for b in range(values.shape[1])], 1)
+            return self._order_zero_filtered(values, inputs, rows)
         if self.percept_delay:
             values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep, present_only=present_only)
         if torch.is_grad_enabled() and values.shape[1] > 1:

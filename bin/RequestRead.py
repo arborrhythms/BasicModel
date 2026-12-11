@@ -177,7 +177,7 @@ class RequestRead(nn.Module):
             self.ask = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
             self.ask_bias = nn.Parameter(self.first.weight.new_zeros(1))
             self.ask_against = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
-            self.ask_against_bias = nn.Parameter(self.first.weight.new_full((1,), -8.0))
+            self.ask_against_bias = nn.Parameter(self.first.weight.new_zeros(1))
             stm_nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
             if stm_nodes > 0:
                 stm_hidden = min(32, max(8, self.width // 2))
@@ -210,9 +210,6 @@ class RequestRead(nn.Module):
             nn.init.zeros_(top.weight)
             if top.bias is not None:
                 nn.init.zeros_(top.bias)
-        if self.ask_against.bias is not None:
-            with torch.no_grad():
-                self.ask_against.bias.fill_(-8.0)
 
     def clear_caches(self):
         """Release cached normalized codebook projections and opened/memory centroids."""
@@ -222,15 +219,14 @@ class RequestRead(nn.Module):
 
     def set_ask_start(self, value):
         val = float(value)
-        against_val = min(val - 3.0, -8.0)
         if self.concept_dim > 0:
             self.ask_bias.fill_(val)
             if getattr(self, 'ask_against_bias', None) is not None:
-                self.ask_against_bias.fill_(against_val)
+                self.ask_against_bias.fill_(val)
         else:
             self.ask.bias.fill_(val)
             if getattr(self, 'ask_against', None) is not None and self.ask_against.bias is not None:
-                self.ask_against.bias.fill_(against_val)
+                self.ask_against.bias.fill_(val)
 
     def _codebook_weights_and_inv_norm(self, device, dtype):
         cb = self._codebook_ref() if self._codebook_ref is not None else None

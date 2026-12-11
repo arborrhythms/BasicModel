@@ -1,6 +1,6 @@
 # State attention: the rule for `architecture.openStateAttention`
 
-*Specification, 2026-12-10. Not built. It resolves the open item of the [Item 1.1 brief, §11.6](2026-11-28-item1-1-math-corpus.md#11-post-item-115-reconciliation-2026-12-10): how the request's two lanes over concepts become the two values on a percept, and how those values filter the order-zero Σ. Function names are those of `main` at `c819f5b6db`.*
+*Specification & Implementation Notes, 2026-12-10. **Built.** It resolves the open item of the [Item 1.1 brief, §11.6](2026-11-28-item1-1-math-corpus.md#11-post-item-115-reconciliation-2026-12-10): how the request's two lanes over concepts become the two values on a percept, and how those values filter the order-zero Σ.*
 
 ## Decisions
 
@@ -28,11 +28,13 @@ A signed weight `w` gives `R = (max(w, 0), max(-w, 0))` (`signed_lanes`). Under 
 
 ## The way up: the filter
 
+Per Alec's explicit cap (`percept_activation = [min(s₀, a), min(s₁, b)]`), implemented via `BasicPercepts.lesser(s, x)`:
+
 ```
-P[c, b, o] = Σ_{e : c(e) = c}  s[r(e), b, o] · x[r(e), b] · R[e, o]
+P[c, b, o] = Σ_{e : c(e) = c}  min(s[r(e), b, o], x[r(e), b]) · R[e, o]
 ```
 
-The concept's value is made from its two piles exactly as now.
+At all four Boolean corners (`[0, 0]`, `[1, 0]`, `[0, 1]`, `[1, 1]`) and on the open pass `s ≡ [1, 1]`, `min(s, x) == s · x` bit-for-bit; for intermediate values `s ∈ (0, 1)`, `min(s, x)` caps rather than rescales presence, with exact unit slope wrt `s` where a lane limits presence and tie gradients reaching both operands via `lesser`. On delayed/paired inputs already carrying `(a, b)`, the same idempotent cap `[min(s'₀, a), min(s'₁, b)]` applies. The concept's value is made from its two piles exactly as now.
 
 | Pair on a row | What reaches the concepts it feeds |
 | --- | --- |
@@ -45,7 +47,7 @@ The concept's value is made from its two piles exactly as now.
 - **Order zero only.** Attention acts where percepts enter. The Σ of every higher order reads symbols unfiltered.
 - **Delayed inputs.** A row read one step back is filtered by the pair it carried at that step. The unit delay therefore stores the pair beside the presence. Reading it at [1, 1] would reopen a lane the earlier look had closed.
 - **Gradient.** `s` is not detached in the filter. A closed lane has a small value, not zero, so the reconstruction loss against the open-attention field can teach the request to open it.
-- **Place.** One multiplication in `SelectedSigma._pile_sums`, on the last axis of `(read[..., None] * coefficients).sum(-2)`, before the `index_add`.
+- **Place.** One `lesser(s, x)` cap in `ConceptualSpace._read_percept_lanes` (under `architecture.openStateAttention`) and one lane-wise pile term `read * coefficients[..., 0, :]` in `SelectedSigma._pile_sums(..., filtered_presence=True)`, before the `index_add`.
 
 ## The way back: the open item
 
@@ -138,20 +140,20 @@ Both call `Salience.rows_asked_lanes` with the field's evidence in place of a re
 
 ## Where the code changes
 
-| Place | Now | To be |
+| Place | Prior | Built |
 | --- | --- | --- |
-| `SelectedSigma.back_presence_lanes` | Cross-lane routing, normalised by the row norm, known inputs subtracted | Steps 3 and 4 |
-| `Salience.rows_asked_lanes`, second branch | Each lane sent through `back_rows`, summed over concepts with sign, then split | Steps 3 and 4 on `_pile_routes()`, as the first branch |
+| `SelectedSigma.back_presence_lanes` | Cross-lane routing, normalised by the row norm, known inputs subtracted | Steps 3 and 4, handling both single-owner and floating `_back_lanes_layout()` |
+| `Salience.rows_asked_lanes`, second branch | Each lane sent through `back_rows`, summed over concepts with sign, then split | Steps 3 and 4 via `back_presence_lanes` |
 | `Salience.asked_rows_lanes` | The both term added to lane 0 | Added to both lanes |
-| `Salience.salience` | Occurrence pair by a sum over rows, clamped | The greatest over rows; `events` unchanged in form |
-| `RequestRead` | `ask_against_bias` starts at −8, or 3 below the for lane | Starts equal to the for lane, weights at zero |
-| `SelectedSigma._pile_sums` | No filter | The filter, at order zero, under the parameter |
-| The unit delay on percepts | Stores presence | Stores presence and pair |
-| `BasicPercepts.stamp_bank_state` | Runs only when `state_entries` exists (`architecture.parallelState`) | The two state wires always exist under the parameter |
+| `Salience.salience` | Occurrence pair by a sum over rows, clamped; `SalienceMap.rows` net difference | Greatest over rows (`occ_state`); `events` sum over rows and lanes; `SalienceMap.rows` removed |
+| `RequestRead` | `ask_against_bias` starts at −8, or 3 below the for lane | Starts equal to the for lane (`0` / `val`), weights at zero |
+| `SelectedSigma._pile_sums` | No filter | `min(s, x)` filter (`filtered_presence=True`), at order zero, under the parameter |
+| The unit delay on percepts | Stores presence | Stores presence in `_percept_delay_*` and filtered pair in `_percept_pair_*` |
+| `BasicPercepts.stamp_bank_state` | Runs only when `state_entries` exists (`architecture.parallelState`) | Two state wires created whenever `openStateAttention` or `parallelState` is true |
 | `data/model.xml`, `data/model.xsd` | No entry | `<openStateAttention>true</openStateAttention>` |
 
 - **The start of the against lane matters.** Under this rule a request of (f, 0) is a look that admits support only. A start at −8 would make every early look one-sided. Equal starts make every early look open both ways, and a one-sided look becomes something learned.
-- **`SalienceMap.rows`**, each row's for less against, has no meaning under this rule. Its readers were not examined. It is to be removed if it has none.
+- **`SalienceMap.rows`**, each row's for less against, had no callers and was removed.
 - **The parameter.** `architecture.openStateAttention`, on by default. Off, the Σ reads every row at [1, 1]; the pairs are still computed, admitted by their sum, and written. There is one rule for the way back in both settings.
 - **Not examined.** Three paths were not read closely enough to specify:
   - The second branch of `rows_asked_lanes` serves an order-zero Σ with floating symbols and a Not. Several symbols may share one owner there, and their routes would be combined per owner first, as `SelectedSigma.back_lanes` does.

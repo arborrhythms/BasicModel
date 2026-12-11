@@ -85,23 +85,25 @@ def intuit_sensory(owner, buffer, current=None):
     return dict(row=best_row, activation=best_act, value=vec, valid=valid, field=zero_field)
 
 
-def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False):
+def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None):
     """Read the conceptual field from the percepts at this look's inventory rows."""
     rows, active = owner._active_order_zero_rows(percepts)
     binding = owner._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
     caps, inventory, _ = binding
-    zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False, present_only=opening)
+    zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
+                                    present_only=opening, row_filter=row_filter)
     if opening and owner.percept_delay:
         previous = zero.new_zeros(owner.nVectors, zero.shape[1], 2)
     knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous)
     return knowing, binding, zero.detach(), acts, selected
 
 
-def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None, *, opening=False):
+def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None, *, opening=False, row_filter=None):
     """Read the percepts and concepts of this fixation at its own inventory seats."""
     from Understanding import ConceptualField
     percepts = owner.basic_percepts.read_bank(bank, activity, fixation=fixation)
-    knowing, binding, zero, acts, selected = bound_content(owner, percepts, previous, field_caps, opening=opening)
+    knowing, binding, zero, acts, selected = bound_content(
+        owner, percepts, previous, field_caps, opening=opening, row_filter=row_filter)
     names = binding[2]
     wires = owner._reading_wires(bank, fixation)
     field = ConceptualField(names, knowing, percepts.where, percepts.when, None, wires)
@@ -163,24 +165,31 @@ def mapped_look(model, bank, request, own, field=None, *, open=False, previous=N
     activity is its salience bounded by its own activity; the bank is read
     once under it. Its concept evidence is the result of that reading. ``open``: attention
     is fully open (the open look, :func:`attend`), nothing is masked, and
-    every occurrence is read at its own activity.
+    every occurrence is read at its own activity and ``[1, 1]`` ``.state``.
     The final result holds the reading at its inventory rows."""
     from Salience import salience
     owner = model._concept_owner()
+    basic = getattr(owner, 'basic_percepts', None) if owner is not None else None
+    open_state = bool(getattr(owner, 'open_state_attention', False)) if owner is not None else False
     if open:
+        if (open_state and basic is not None and getattr(basic, 'state_entries', None) is not None
+                and getattr(bank, 'table', None) is not None and bank.table.shape[1] > 0):
+            from BasicPercepts import stamp_bank_state
+            bank = stamp_bank_state(bank, own.new_ones((len(own), bank.table.shape[1], 2)), basic=basic)
         reading = read_look(owner, own, bank, opening=True)
         if return_state:
-            return reading[0], own, lit_rows(reading[1]), reading, own.new_zeros((len(own), 2))
+            open_s = own.new_ones((len(own), 2)) if open_state else own.new_zeros((len(own), 2))
+            return reading[0], own, lit_rows(reading[1]), reading, open_s
         return reading[0], own, lit_rows(reading[1]), reading
     sal = salience(owner, bank, request, field=field, previous=previous)
     share = sal.events
     activity = bounded(share, own)
-    basic = getattr(owner, 'basic_percepts', None) if owner is not None else None
     if (basic is not None and getattr(basic, 'state_entries', None) is not None
             and getattr(sal, 'state', None) is not None and getattr(bank, 'table', None) is not None):
         from BasicPercepts import stamp_bank_state
-        bank = stamp_bank_state(bank, sal.state)
-    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps)
+        bank = stamp_bank_state(bank, sal.state, basic=basic)
+    row_filter = sal.row_lanes if open_state else None
+    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter)
     if return_state:
         return reading[0], activity, lit_rows(reading[1]), reading, _attended_state(sal, activity)
     return reading[0], activity, lit_rows(reading[1]), reading

@@ -218,8 +218,8 @@ def has_state(table, width):
     return wires_of(table, width).shape[-2] >= WHERE_WIRES + WHEN_WIRES + STATE_WIRES
 
 
-def stamp_bank_state(bank, state_pair):
-    """Stamp unsigned ``(sought, avoided)`` ``state_pair`` ``[B, O, 2]`` onto ``bank.table``."""
+def stamp_bank_state(bank, state_pair, *, basic=None):
+    """Stamp unsigned ``(for, against)`` ``state_pair`` ``[B, O, 2]`` onto ``bank.table``."""
     if state_pair is None or getattr(bank, 'table', None) is None or bank.table.shape[1] == 0:
         return bank
     table = bank.table
@@ -234,12 +234,23 @@ def stamp_bank_state(bank, state_pair):
             s = s[..., :STATE_WIRES]
     s_lanes = torch.stack((s, 1.0 - s), dim=-1) * real[..., None, None]
     tail = s_lanes.flatten(-2)
-    if has_state(table, bank.width):
+    had_state = has_state(table, bank.width)
+    if had_state:
         prefix_cols = bank.width + 2 * (WHERE_WIRES + WHEN_WIRES)
         new_table = torch.cat((table[..., :prefix_cols], tail), dim=-1)
     else:
         new_table = torch.cat((table, tail), dim=-1)
-    return replace(bank, table=new_table)
+    out = replace(bank, table=new_table)
+    for attr in ('scope', 'place_axes', 'where_meta', 'rows_read_meta'):
+        val = getattr(bank, attr, None)
+        if val is not None:
+            object.__setattr__(out, attr, val)
+    if (basic is not None and bank.read_basis is not None and not had_state
+            and getattr(basic, 'state_entries', None) is not None and bank.rows):
+        part, whole, live, stored = bank.read_basis
+        sf = field_factor(state_of(new_table, bank.width), basic._state_entries(bank.rows, new_table))
+        object.__setattr__(out, 'read_basis', (part, whole, live * sf, stored * sf))
+    return out
 
 
 def attended(bank):
@@ -669,7 +680,7 @@ class BasicPercepts(nn.Module):
     #: The size of the keyed draw that raises a conjunction above its members.
     INCREMENT = .1
     def __init__(self, native, identity_width, property_width, capacity, *,
-                 parallel_state=None, parallel_state_width=None):
+                 parallel_state=None, parallel_state_width=None, open_state_attention=None):
         super().__init__()
         from OrderZero import SparsePositivePi
         self.capacity = int(capacity)
@@ -685,6 +696,9 @@ class BasicPercepts(nn.Module):
         raw_state_width = (TheXMLConfig.get('architecture.parallelStateWidth', default=2)
                            if parallel_state_width is None else parallel_state_width)
         self.parallel_state_width = max(1, int(raw_state_width or 1))
+        self.open_state_attention = (
+            bool(TheXMLConfig.get('architecture.openStateAttention', default=True))
+            if open_state_attention is None else bool(open_state_attention))
         # A percept's code is two lanes, each within 0 to 1 (:meth:`lanes`),
         # read from the codes of its parts and wholes whenever it is read: a
         # whole's code may change after the row is promoted, so no copy is
@@ -806,9 +820,9 @@ class BasicPercepts(nn.Module):
         self.register_buffer('where_mask', torch.zeros(self.capacity, dtype=torch.bool), persistent=False)
         self.register_buffer('place_field', torch.zeros(place_cap if self.full else 0, dtype=torch.bool),
                              persistent=False)
-        object.__setattr__(self, 'entries', PlaceEntries(self.capacity, self.width if self.full else 0,
-                                                         place_cap if self.full else 0,
-                                                         state_wires=STATE_WIRES if self.parallel_state else 0))
+        object.__setattr__(self, 'entries', PlaceEntries(
+            self.capacity, self.width if self.full else 0, place_cap if self.full else 0,
+            state_wires=STATE_WIRES if (self.parallel_state or self.open_state_attention) else 0))
 
     @property
     def where_entries(self):
@@ -1435,7 +1449,7 @@ class BasicPercepts(nn.Module):
     def set_state_entry(self, row, state_value, state_encoding=None):
         """Bind basic percept ``row`` to modal ``state_value`` in ``[0, 1]`` on the first Pi."""
         if self.state_entries is None:
-            raise RuntimeError('state_entries requires architecture.parallelState=true')
+            raise RuntimeError('state_entries requires architecture.parallelState or architecture.openStateAttention')
         if state_encoding is None:
             from Spaces import StateEncoding
             state_encoding = StateEncoding()
@@ -1445,9 +1459,9 @@ class BasicPercepts(nn.Module):
         self.revision += 1
 
     def set_state_use_entry(self, row, sought, avoided):
-        """Bind basic percept ``row`` to two-lane ``(sought, avoided)`` use in ``[0, 1]^2``."""
+        """Bind basic percept ``row`` to two-lane ``(for, against)`` pair in ``[0, 1]^2``."""
         if self.state_entries is None:
-            raise RuntimeError('state_entries requires state_entries parameter (parallelState)')
+            raise RuntimeError('state_entries requires architecture.openStateAttention or architecture.parallelState')
         code = torch.tensor(
             [float(sought), float(avoided)],
             device=self.state_entries.device,

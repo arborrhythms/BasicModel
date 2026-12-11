@@ -1971,6 +1971,7 @@ class BaseModel(Mereology, nn.Module):
         self.measure_collapse_wordlines = bool(TheXMLConfig.get('architecture.measureCollapseWordlines', default=False))
         self.parallel_state = bool(TheXMLConfig.get('architecture.parallelState', default=False))
         self.parallel_state_width = max(1, int(TheXMLConfig.get('architecture.parallelStateWidth', default=2) or 1))
+        self.open_state_attention = bool(TheXMLConfig.get('architecture.openStateAttention', default=True))
         from Spaces import StateEncoding
         self.state_encoding = StateEncoding() if self.parallel_state else None
         self.stm_sentence_reset = bool(TheXMLConfig.get('architecture.stmSentenceReset', default=False))

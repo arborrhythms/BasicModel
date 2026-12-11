@@ -327,8 +327,7 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         content = words[:model.request_read.rows]
         assert bool((content[..., 0] > 0).all()) and bool((content[..., 0] < 1).all())
         assert float(content[..., 0].max() - content[..., 0].min()) == 0.
-        assert bool((content[..., 1] > 0).all()) and bool((content[..., 1] < content[..., 0]).all())
-        assert float(content[..., 1].max() - content[..., 1].min()) == 0.
+        assert torch.equal(content[..., 0], content[..., 1])
         assert not words[model.request_read.rows:].any()
         found = {}
         for name, request in (('words', words), ('alpha', SentenceAttends.word_request(model, concepts, torch.tensor([0])))):

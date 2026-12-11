@@ -8666,7 +8666,7 @@ class SelectedSigma(Layer):
             return zero.index_add(0, group[:direct.shape[0]], routes.index_select(0, direct.to(routes.device)))
         return signed_lanes(self._pile_coefficients())
 
-    def _pile_sums(self, symbols, slots, unique):
+    def _pile_sums(self, symbols, slots, unique, *, filtered_presence=False):
         """Read both piles at each requested output slot."""
         _, _, _, _, pairs, _, start, order, most = self._pile_layout()
         nS, nO, none = self.nSymbols, self.nOutput, self.nSlots
@@ -8682,7 +8682,9 @@ class SelectedSigma(Layer):
         read = symbols.index_select(0, torch.searchsorted(slots, slot))
         coefficients = weights.to(read).index_select(0, pair).reshape(len(pair), *([1] * (read.ndim - 2)), 2, 2)
         target = torch.searchsorted(slots, torch.where(held, nS + unique.repeat_interleave(most), none))
-        return symbols.new_zeros(len(slots), *symbols.shape[1:]).index_add(0, target, (read[..., None] * coefficients).sum(-2))
+        terms = (read * coefficients[..., 0, :] if filtered_presence
+                 else (read[..., None] * coefficients).sum(-2))
+        return symbols.new_zeros(len(slots), *symbols.shape[1:]).index_add(0, target, terms)
 
     def back_lanes(self, sums, active_rows, known=None):
         """Transpose a concept's two residuals onto the lower-order input lanes.
@@ -8756,47 +8758,33 @@ class SelectedSigma(Layer):
         return found.reshape(len(asked), *sums.shape[1:-1])
 
     def back_presence_lanes(self, sums, inputs, known=None):
-        """Order-zero transpose to unsigned two-lane ``(sought, avoided)`` percept use.
+        """Order-zero way back to unsigned ``(for, against)`` openness per percept row.
 
-        Keeps positive (for) and negative (against) evidence separated rather than
-        netting them: seeking a concept routes positive edges to ``sought`` and
-        negative edges to ``avoided``; avoiding a concept reverses the routing.
+        Each lane travels only its own routes: ``rho[e, o]`` normalizes each
+        edge route by the strongest route of its row on lane ``o``, and each
+        row's openness on lane ``o`` is ``max_{e: r(e)=r} q[c(e), o] * rho[e, o]``.
         """
-        if self.floating:
-            raise ValueError('percept presence requires one symbol per input')
-        pairs = self._pile_layout()[4]
         asked = torch.as_tensor(inputs, dtype=torch.long, device=sums.device).flatten()
-        if not len(pairs):
+        if not len(asked):
+            return sums.new_zeros(0, *sums.shape[1:-1], 2)
+        valid, edge, row, cols, compact, n_edges = self._back_lanes_layout(sums.device)
+        if n_edges == 0 or not len(cols):
             return sums.new_zeros(len(asked), *sums.shape[1:-1], 2)
-        routes = self._pile_routes()[:, 0].to(sums)  # [P, 2]
-        rows = pairs[:, 1]
-        symbols, at = self._pile_unique_symbols
-        if symbols.device != sums.device:
-            symbols, at = symbols.to(sums.device), at.to(sums.device)
-        routes = routes[:, None, :]
-        target = sums.reshape(self.nOutput, -1, routes.shape[-1])
-        if known is not None and len(known[0]):
-            given, ids = known
-            ids, order = torch.as_tensor(ids, device=sums.device).sort()
-            pos = torch.searchsorted(ids, symbols).clamp_max(len(ids) - 1)
-            held = (ids[pos] == symbols)[at, None, None]
-            contribution = given.to(sums)[order[pos][at]].reshape(len(at), -1, 1) * routes
-            target = target.index_add(0, rows, -torch.where(held, contribution, 0.))
-            routes = torch.where(held, 0., routes)
-        norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
-        norms = sums.new_zeros(self.nOutput, 1, 1).index_add(0, rows, routes.square().sum(-1, keepdim=True))
-        normalized = target / torch.where(norms > norm_floor, norms, 1.)
-        req_row = normalized[rows]  # [P, B_flat, 2]
-        w_pos = routes[:, :, 0].clamp_min(0.)
-        w_neg = routes[:, :, 1].clamp_min(0.)
-        req_for = req_row[:, :, 0]
-        req_against = req_row[:, :, 1]
-        sought_edge = req_for.clamp_min(0.) * w_pos + req_against.clamp_min(0.) * w_neg + (-req_for).clamp_min(0.) * w_neg + (-req_against).clamp_min(0.) * w_pos
-        avoided_edge = req_for.clamp_min(0.) * w_neg + req_against.clamp_min(0.) * w_pos + (-req_for).clamp_min(0.) * w_pos + (-req_against).clamp_min(0.) * w_neg
-        edge_lanes = torch.stack((sought_edge, avoided_edge), dim=-1)
-        recovered = sums.new_zeros(len(symbols), req_row.shape[1], 2).index_add(0, at, edge_lanes)
-        pos = torch.searchsorted(symbols, asked).clamp_max(len(symbols) - 1)
-        found = torch.where((symbols[pos] == asked)[:, None, None], recovered[pos], 0.)
+        raw_routes = self._pile_routes()[:, 0].to(sums)  # [n_pairs, 2]
+        raw_routes = torch.where(valid[:, None], raw_routes, 0.)
+        routes = raw_routes.new_zeros(n_edges, 2).index_add(0, edge, raw_routes).clamp_min(0.)
+        row_max = routes.new_zeros(len(cols), 2).scatter_reduce(
+            0, compact[:, None].expand(-1, 2), routes, 'amax', include_self=True)
+        has_route = row_max > 0
+        denom = torch.where(has_route, row_max, 1.)
+        rho = torch.where(has_route.index_select(0, compact), routes / denom.index_select(0, compact), 0.)
+        q = sums.reshape(self.nOutput, -1, 2).clamp_min(0.)
+        contrib = q.index_select(0, row) * rho[:, None, :]
+        recovered = contrib.new_zeros(len(cols), contrib.shape[1], 2).scatter_reduce(
+            0, compact[:, None, None].expand_as(contrib), contrib, 'amax', include_self=True)
+        pos = torch.searchsorted(cols, asked).clamp_max(len(cols) - 1)
+        found = torch.where((cols.index_select(0, pos) == asked)[:, None, None],
+                            recovered.index_select(0, pos), 0.)
         return found.reshape(len(asked), *sums.shape[1:-1], 2)
 
     def _signed_read(self, signed, against, slots, unique, reached):
@@ -8835,8 +8823,29 @@ class SelectedSigma(Layer):
         col = mag.index_select(0, found.clamp(max=P - 1))
         return torch.where((found < P)[:, None], col, col.new_zeros(()))
 
-    def read_lanes(self, lanes, inputs, rows, *, stream_rows=False, presence=False, observer_values=None):
+    def read_lanes(self, lanes, inputs, rows, *, stream_rows=False, presence=False,
+                   filtered_presence=False, observer_values=None):
         """Read both input lanes and optionally reduce their piles before charting."""
+        if filtered_presence:
+            sums = self._sums(lanes, inputs, rows, stream_rows, piles=True, filtered_presence=True)
+            if sums is None:
+                return lanes.new_zeros(self._read_shape(lanes, rows, stream_rows))
+            observe = self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling()
+            if self.negation.scale:
+                net = sums[..., 0] - sums[..., 1]
+                if observe:
+                    if observer_values is not None:
+                        self._observer(self, observer_values, None, rows, net)
+                    else:
+                        values, symbols = self._observed(lanes, inputs)
+                        self._observer(self, values[..., 0], symbols[..., 0], rows, net)
+                return signed_lanes(torch.tanh(net) if self.nonlinear else clamp_activation(net, -1., 1.))
+            if observe:
+                if observer_values is not None:
+                    self._observer(self, observer_values, None, rows, sums)
+                else:
+                    self._observer(self, *self._observed(lanes, inputs), rows, sums)
+            return self.negation.from_sums(sums, nonlinear=self.nonlinear)
         if presence and self.negation.scale:
             return signed_lanes(self._forward_signed(
                 lanes[..., 0], inputs, rows, stream_rows, presence=True, observer_values=observer_values))
@@ -8945,7 +8954,8 @@ class SelectedSigma(Layer):
         s = x.index_select(0, owners.clamp(0, self.nInput - 1))
         return x, torch.where((owners >= 0).reshape(-1, *([1] * (x.ndim - 1))), s, s.new_zeros(()))
 
-    def _sums(self, values, inputs, rows, stream_rows, *, piles=False, reduce_lanes=False, signed_input=False):
+    def _sums(self, values, inputs, rows, stream_rows, *, piles=False, reduce_lanes=False,
+              signed_input=False, filtered_presence=False):
         """The sums of the way up at ``rows``, or ``None`` where nothing is
         read: each at the slots its read needs alone (:meth:`_reach`)."""
         device = values.device
@@ -8967,7 +8977,7 @@ class SelectedSigma(Layer):
         elif signed_input:
             y = self._signed_read(s, (-s).clamp_min(0), slots, unique, reached)
         elif piles:
-            y = self._pile_sums(s, slots, unique)
+            y = self._pile_sums(s, slots, unique, filtered_presence=filtered_presence)
         else:
             y = self._up_at(s.reshape(len(slots), -1), slots, unique, reached).reshape(s.shape)
         at = torch.searchsorted(slots, self.nSymbols + r)
@@ -8977,7 +8987,8 @@ class SelectedSigma(Layer):
             total = y.index_select(0, at)
         return torch.where(live.reshape(*live.shape, *([1] * (total.ndim - live.ndim))), total, total.new_zeros(()))
 
-    def forward(self, values, inputs, rows, *, stream_rows=False, paired=False, presence=False, observer_values=None):
+    def forward(self, values, inputs, rows, *, stream_rows=False, paired=False, presence=False,
+                filtered_presence=False, observer_values=None):
         """With paired inputs return both output lanes. With scalar inputs return
         each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
         values ``values`` ``[P, ...]`` of inputs ``inputs`` ``[P]`` (each
@@ -8988,7 +8999,7 @@ class SelectedSigma(Layer):
         stream's own output seats. Each value is from -1 to 1."""
         if paired:
             return self.read_lanes(values, inputs, rows, stream_rows=stream_rows, presence=presence,
-                                   observer_values=observer_values)
+                                   filtered_presence=filtered_presence, observer_values=observer_values)
         if not self.negation.scale:
             return self.read_lanes(signed_lanes(values), inputs, rows, stream_rows=stream_rows,
                                    observer_values=observer_values)[..., 0]

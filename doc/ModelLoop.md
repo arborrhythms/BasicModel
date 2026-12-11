@@ -14,7 +14,7 @@ This document defines the loop the model runs on an input, the attention network
 - **MTM, LTM** — Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered.
 - **Round** — One choice of one operator.
 - **Row** — One sentence of the batch, from its first round to `done`.
-- **`.state`** — The trace attention leaves on a percept: how it was sought and how it was avoided ([State](#state)).
+- **`.state`** — The pair attention writes on a percept: how open the look was to its counting for, and to its counting against ([State](#state)).
 
 Other terms are in the [Glossary](Glossary.md).
 
@@ -34,7 +34,7 @@ The model takes one broad reading of the input before it chooses a focus.
 - **Location** — Carried, so like content at two places stays apart.
 - **Delayed state** — Excluded in animal cognition, where the open look uses the current observation alone. Otherwise it takes part.
 - **Result** — Cognition active, and through it the field. Nothing reaches STM, and no choice is spent.
-- **State** — Unset. What is not attended is not collapsed.
+- **State** — [1, 1] on every percept: nothing is filtered.
 
 ### Multiple Focussed Attention Rounds
 
@@ -79,21 +79,24 @@ One network, evaluated once per round, both chooses the round's operator and, wh
 
 ## State
 
-`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `attend`. This section states the design; the code does not yet behave this way, and the [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists where it differs.
+`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `attend`. `attend` attends to `.state` as it does to `.where` and `.when`.
 
 - **Presence** — An unsigned scalar on the percept, on the way up and on the way back. A percept is never negative.
 - **Sign** — Belongs to the edge. One presence counts for a concept that reads it by a positive weight and against a concept that reads it by a negative one.
-- **Use** — How much the concepts active now use a percept as positive evidence, and how much as negative. Two lanes, kept apart and never netted.
-- **`.state`** — The use of a percept at the time it was attended: a pair in 0..1.
-  - (0, 0) — unattended: open attention.
-  - (1, 0) — sought: its presence counts for what is active.
-  - (0, 1) — avoided: its presence counts against what is active.
-  - (1, 1) — conflict: it counts both ways.
-- **Admission** — A percept enters the sensory cortex by the sum of its two lanes. Strong evidence in either direction makes it important, and conflict most of all. The direction travels with the percept as `.state` and never decides whether it is seen.
-- **Selection only** — Attention decides where a question is put to the field; the evidence alone decides the answer. Two observers with the same evidence collapse it the same way.
-- **Collapse** — `measure` applied to the lanes. What the two share is cancelled, and the remainder is certainty. Open attention admits every interpretation; focus builds certainty by eliminating conflicting evidence.
-- **Memory** — `remember` neither writes `.state` nor strips it. The two lanes are written on the percept at `attend`, pass into the concepts with everything else, and are transformed as the concepts combine. By the time STM holds a sentence, what remains of them is part of the idea, and `remember` stores that idea as it stands.
-- **One `.state`** — There is no label that names a reading. Two readings of one sentence differ in `.state` only where they were reached by different looks, which sought and avoided different things. Where the looks were the same, the readings are told apart by their structure.
+- **`.state`** — A pair in 0..1 that attention writes on a percept: how open the look is to its counting for, and how open to its counting against.
+  - `[0, 0]` — not looked at.
+  - `[1, 0]` — open only to its counting for.
+  - `[0, 1]` — open only to its counting against.
+  - `[1, 1]` — open to how it is.
+- **Request** — `attend` gives two learned lanes on every concept: openness to evidence for it, and to evidence against it.
+- **The way back** — A lane travels only its own routes. A percept's first value is the greatest request for support among the concepts it supports, and its second the greatest request for opposition among the concepts it opposes, each scaled by the strength of the route relative to the row's strongest on that lane. Nothing is netted.
+- **Filter** — The percept's presence reaches a concept's for pile capped by the first value (`min(s₀, x)`) and its against pile capped by the second (`min(s₁, x)`). Attention adds no evidence and reweighs none: it selects which percepts enter and, for each, which way of counting may pass.
+- **Admission** — A percept enters the sensory cortex by the sum of its two values.
+- **Open attention** — The open round is the unfiltered case, `[1, 1]` everywhere, and a request of `1` on everything reproduces it. A focussed look is charged for failing to reconstruct the open-attention field, so a one-sided look is possible and costs something.
+- **Collapse** — `measure` applied to a concept's lanes. What the two share is cancelled, and the remainder is certainty. Focus builds certainty by choosing which evidence to admit; the open round is the reference that shows what was left out.
+- **Memory** — `remember` neither writes `.state` nor strips it. The pair is written on the percept at `attend`, passes into the concepts with everything else, and is transformed as the concepts combine. `remember` stores the idea as it stands.
+- **One `.state`** — There is no label that names a reading. Two readings differ in `.state` only where they were reached by different looks.
+- **`architecture.openStateAttention`** — On by default. Off, every percept is read at `[1, 1]`; the pairs are still written.
 
 Determinacy arises only where an expectation meets evidence. Evidence alone does not collapse, and expectation alone is hallucination.
 

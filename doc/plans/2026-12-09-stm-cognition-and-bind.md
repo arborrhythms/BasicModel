@@ -51,51 +51,50 @@ The stories one point of view supplies are all given the same coordinate on `.st
 
 `.state` is the fifth dimension of a concept, the one dimension beyond space and time. It is the space of multiple interpretations: different accounts of one event, alternative parses, puns, and the thousand words for one picture. The presumption is that reality is described by how this space varies across accounts and narratives, much as a wave equation describes its system in higher dimensions.
 
-## `.state` as the trace of attention (proposed, not implemented)
+## `.state` as the trace of attention
 
-This section records the unified `ModelLoop` `.state` design ([One loop and complex WFFs](../ModelLoop.md#one-loop-and-complex-wffs)). The runtime code does not yet behave this way across all paths; the four remaining implementation deltas are listed at the end of this section.
+This section records the unified `ModelLoop` `.state` design ([State](../ModelLoop.md#state), [State attention](2026-12-10-open-state-attention.md)); the remaining implementation deltas for complex WFFs and single-loop composition are listed in [Where the code differs now](#where-the-code-differs-now) and [Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md).
 
 ### Principle
 
-`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept interacts with the observer, that is at `attend`. Every basic concept has room for it, and it is written as an affix only at the time of attention. Open attention leaves it unset: what is not attended is not collapsed.
+`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept interacts with the observer, at `attend()`, which attends to `.state` as it does to place and time. Every basic concept has room for it. The open pass reads every percept at `[1, 1]`: nothing is filtered, and nothing is collapsed.
 
-### Presence, use and admission
+### Presence, filter and admission
 
 | Quantity | Form | Where it lives |
 | --- | --- | --- |
 | Presence | An unsigned scalar | The percept, on the way up and on the way back |
-| Use | Two lanes: as positive evidence, as negative evidence | Computed from the weights above the percept |
-| Admission | The sum of the two lanes | Selection into the sensory cortex |
-| Evidence for and against | Two lanes | Concepts only |
+| Request | Two lanes: open to evidence for, open to evidence against | Every concept, from `attend()` |
+| `.state` | Two values: open to counting for, open to counting against | The percept, written at `attend()` |
+| Admission | The sum of the two values | Selection into the sensory cortex |
+| Evidence for and against | Two piles | Concepts only |
 
-- A percept is present to some degree and is never negative. The sign belongs to the edge: one presence counts for a concept that reads it by a positive weight and against a concept that reads it by a negative one.
-- A percept's *use* is how much the concepts active now use it as positive evidence, and how much as negative. The two are kept in separate lanes. They are not netted, neither within a concept nor across concepts.
-- `.state` is the use of a percept at the time it was attended: a pair in 0..1.
+- A percept is present to some degree and is never negative. The sign belongs to the edge.
+- On the way back a lane travels only its own routes: `s[r, o] = max over edges e of row r of q[c(e), o] · ρ[e, o]`, with `ρ` the route's strength relative to the row's strongest on that lane. Nothing is netted, within a concept or across concepts.
+- On the way up the pair caps each lane of presence: `P[c, o] = Σ over edges e of concept c of min(s[r(e), o], x[r(e)]) · R[e, o]`.
+- A request of `1` on both lanes of every concept gives `[1, 1]` on every percept, which is the open pass.
 
 | `.state` | Meaning |
 | --- | --- |
-| (0, 0) | Unattended: open attention. |
-| (1, 0) | Sought: its presence counts for what is active. |
-| (0, 1) | Avoided: its presence counts against what is active. |
-| (1, 1) | Conflict: it counts both ways. |
+| `[0, 0]` | Not looked at. |
+| `[1, 0]` | Open only to its counting for. |
+| `[0, 1]` | Open only to its counting against. |
+| `[1, 1]` | Open to how it is. |
 
-- A percept is admitted to the sensory cortex by the sum of its two lanes. Strong evidence in either direction makes it important, and conflict makes it most important.
-- The direction travels with the percept as `.state`. It never decides whether the percept is seen.
-- On `attend`, the request has both lanes: what is looked for and what is looked away from. Both are learned, and occurrences are ranked by their sum.
-- On the way back (`visualize`, `imagine`), a concept's positive and negative contributions go down the Σ in separate lanes and reach each percept as its use.
+The full rule, its reasons and its acceptance checks are in [State attention](2026-12-10-open-state-attention.md).
 
-### Selection only
+### Attention as a filter
 
-Attention selects; it does not weigh. The observer decides where a question is put to the field and where it is not. The evidence alone decides the answer. Two observers with the same evidence therefore collapse it the same way, and no degree of seeking can tilt a result.
+Attention adds no evidence and reweighs none. It selects which percepts enter and, for each, which way of counting may pass. Two observers with the same evidence may therefore reach different results, because they need not admit the same evidence. The open pass admits all of it and is the reference: a focussed look is charged for failing to reconstruct the open-attention field, so a closed lane costs something and the request can learn to open it.
 
-Collapse is `measure` applied to the lanes: what the two share is cancelled, and the remainder is certainty. Open attention admits every interpretation, conflicting ones included; focus builds certainty by eliminating conflicting evidence.
+Collapse is `measure` applied to a concept's lanes: what the two share is cancelled, and the remainder is certainty.
 
-Comparing use with presence gives four cases.
+Comparing the pair with presence gives four cases.
 
-| Use | Present | Absent |
+| Lane open | Present | Absent |
 | --- | --- | --- |
-| Sought | Confirmation | Miss |
-| Avoided | Violation | Confirmed absence |
+| For | Support admitted | Support missed |
+| Against | Opposition admitted | Opposition missed |
 
 ### Memory
 
@@ -105,7 +104,7 @@ There is one `.state`. No label names a reading: two readings differ in `.state`
 
 ### Where the code differs now
 
-1. **Two-lane `(sought, avoided)` admission & `.state` stamping at `attend()` — landed in Item 1.1:** `SelectedSigma.back_presence_lanes`, `Salience.rows_asked_lanes`, `SentenceAttends.strongest`, and `RequestRead.ask_against` / `ask_against_bias` now carry unsigned `(sought, avoided)` lanes, admit by `occ_sought + occ_avoided`, and stamp `(sought, avoided)` into the basic percept `.state` via `stamp_bank_state` and STM slots via `STMChunks.set_slot_state`. Remaining follow-up: `architecture.parallelState` default cutover (`data/model.xml`).
+1. **State attention (`architecture.openStateAttention`) — built:** See [Where the code changes](2026-12-10-open-state-attention.md#where-the-code-changes). Same-lane relative-strength max routing on the way back, equal `RequestRead` lane starts, two-lane `.state` wires on `BasicPercepts`, and the `min(s, x)` order-zero filter (`filtered_presence=True`) are active by default.
 2. **STM & `remember()` runtime semantics (`bin/SentenceAttends.py`, `bin/ValueOps.py`) — partially landed in Item 1.1:** `remember()` now evaluates against the open-attention field `s.held` with cumulative multi-record WFF reconstruction (`prior_ideas` / `prior_valid`) and pops only the committed root (`STMChunks.dequeue`) while preserving sibling STM fragments; `ComplexWFF`, `measure_in_state`, and `query_across_states` are implemented in `bin/ValueOps.py`. Remaining follow-up: full `DecayingSTM` (`bin/STMWorkspace.py`) runtime cutover in `SentenceAttends.py` and wiring a runtime operator that joins clauses into `S₁ AND S₂ AND S₃` during composition.
 3. **Single operator loop (`bin/Models.py`):** `Models.py` still executes separate serial explore/exploit passes (`for path_index, draw in enumerate(draws):` / `SentenceFork`) rather than one operator loop calling `remember()` across alternative attachments/bindings in one verbose sentence.
 4. **Live `dequeue()` transfer (`bin/SentenceAttends.py`) — already implemented in Item 1.15:** `dequeue()` transfers the STM root back into `CognitiveState`, allocating a temporary refcounted MTM concept + pass-through symbol for novel ideas.

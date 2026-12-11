@@ -25,6 +25,7 @@
     <measureCollapseWordlines>false</measureCollapseWordlines>
     <parallelState>false</parallelState>
     <parallelStateWidth>2</parallelStateWidth>
+    <openStateAttention>true</openStateAttention>
     <stmSentenceReset>false</stmSentenceReset>
     <inferenceExplorePaths>0</inferenceExplorePaths>
     <perspectiveExchange>false</perspectiveExchange>
