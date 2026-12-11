@@ -203,3 +203,90 @@ def test_teacher_curriculum_and_deepcopy_ownership(tmp_path, monkeypatch, eager_
         assert any(r['source'] == 'scalar' for r in demo['modalities'])
     finally:
         model.End()
+
+
+def test_clause_corpus_partitions_and_ambiguous_observations():
+    from secrets import randbits
+    from SyntheticMath import clause_examples
+    splits = ('train', 'validation', 'test')
+    texts = {}
+    for split in splits:
+        cases = clause_examples(split)
+        assert examples('sentences', split, randbits(64), 1, (4, 4, 1))[-len(cases):] == cases
+        texts[split] = {case.text for case in cases}
+        assert all(isinstance(case.answer, str) and case.prompt for case in cases)
+    assert all(not texts[a] & texts[b] for a in splits for b in splits if a != b)
+    scene = [case for case in cases if case.text == 'I saw the man with the telescope']
+    assert {case.answer for case in scene if not case.context} == {'I', 'man', 'telescope'}
+    assert {case.context: case.answer for case in scene if case.context} == {
+        ('I carried the telescope',): 'I', ('the man carried the telescope',): 'the man'}
+    assert {'Alec helped Bea', 'Bea helped Alec'} <= texts['test']
+
+
+def test_clause_exam_reuses_one_read_and_requires_both_clauses():
+    from types import SimpleNamespace
+    from Assessment import assess_math_examples
+    from SyntheticMath import clause_examples
+    cases = [case for case in clause_examples('test') if ' and ' in case.text]
+    reads = []
+    questions = []
+
+    def understand(text):
+        reads.append(text)
+        return [clause.split() for clause in text.split(' and ')]
+
+    def resolve(reading, question):
+        questions.append(question.prompt)
+        if 'both' in question.prompt:
+            return 'yes' if all(verb == 'helped' for _, verb, _ in reading) else 'no'
+        clause = reading[0 if 'first' in question.prompt else 1]
+        return clause[-1] if 'was' in question.prompt else clause[0]
+
+    model = SimpleNamespace(eval=lambda: None, inputSpace=SimpleNamespace(prepInput=lambda items: items[0]),
+                            dispatch_per_row_reset=lambda _: None, understand=understand, resolveAnswer=resolve,
+                            reverseOutput=lambda reading, answer: SimpleNamespace(texts=[answer]))
+    records = assess_math_examples(model, cases)
+    assert len(reads) == len(set(reads)) == 6
+    assert questions == [case.prompt for case in cases]
+    assert len(records) == 30 and all(row['correct'] for row in records)
+    joint = [row for row in records if row['input'] == 'Alec helped Bea and Bea helped Alec']
+    assert [row['returned'] for row in joint] == ['Alec', 'Bea', 'Bea', 'Alec', 'yes']
+
+    # A reader that looks at the first clause alone misses each reversed
+    # subject/object and each counterexample with a different second verb.
+    model.understand = lambda text: [understand(text)[0]] * 2
+    errors = [row for row in assess_math_examples(model, cases) if not row['correct']]
+    assert {row['task'] for row in errors} == {'clause subject', 'clause object', 'agreement'}
+    assert sum(row['task'] == 'agreement' for row in errors) == 2
+
+
+def test_generated_clauses_retain_ordered_operands_in_one_memory_event():
+    from Memory import LTM0
+    from SyntheticMath import clause_examples
+    from ValueOps import query_across_states, remember_to_ltm
+
+    # A controlled compositional encoder isolates the memory contract from
+    # language acquisition. Only the three words supply each idea's values.
+    names = ('Alec', 'Bea')
+    verbs = ('helped', 'thanked')
+    basis = torch.eye(2)
+    for case in clause_examples('test'):
+        if case.task != 'agreement':
+            continue
+        clauses = [clause.split() for clause in case.text.split(' and ')]
+        ideas = torch.stack([torch.cat((basis[names.index(subject)], basis[verbs.index(verb)],
+                                        basis[names.index(patient)])) for subject, verb, patient in clauses])
+        store = LTM0(22, capacity=8, percept_width=16, content_width=6)
+        for i, idea in enumerate(ideas):
+            result = remember_to_ltm(store, idea, ideas.sum(0), source_event_id=case.text,
+                                     prior_ideas=ideas[:i].unsqueeze(0) if i else None)
+        assert result['reconstruction_loss'].item() == 0
+        rows = store.rows_for_source_event(case.text)
+        assert len(rows) == len(clauses)
+        for row, (subject, verb, patient) in zip(rows, clauses, strict=True):
+            actor, action, recipient = store.slots[row, :6].reshape(3, 2).argmax(-1).tolist()
+            assert (names[actor], verbs[action], names[recipient]) == (subject, verb, patient)
+        answer = query_across_states(store, torch.eye(6)[2], source_event_id=case.text)
+        assert tuple(answer['rows']) == tuple(rows)
+        assert answer['agrees'] == (case.answer == 'yes')
+        assert answer['ambiguous'] == (case.answer == 'no')
