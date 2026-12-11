@@ -599,6 +599,18 @@ def word_percepts(reverse, field, width):
     return F.pad(result, (0, width - result.shape[-1])) if result.shape[-1] < width else result[..., :width]
 
 
+def _charge_scope(field, raw, targets, hidden):
+    positions = torch.arange(raw.shape[1], device=raw.device)
+    scope = ((positions[None, None] >= field.where[..., :1]) &
+             (positions[None, None] < field.where[..., 1:])).any(1)
+    # A fully omitted word has no attention bracket. Its byte positions
+    # still belong to the target when scoring the entire opening.
+    if hidden is False and targets is not None and 'bytes' in targets:
+        omitted = targets['bytes'][:, :raw.shape[1]]
+        scope = scope | F.pad(omitted, (0, raw.shape[1] - omitted.shape[1]))
+    return scope
+
+
 def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=True, text_width=None,
            prepared_forms=None):
     """A reconstruction's error (:meth:`Layers.Error.pyramid`, the spatial
@@ -617,9 +629,7 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     full_width = raw.shape[1]
     if text_width is not None:
         raw = raw[:, :text_width]
-    positions = torch.arange(raw.shape[1], device=raw.device)
-    scope = ((positions[None, None] >= field.where[..., :1]) &
-             (positions[None, None] < field.where[..., 1:])).any(1)
+    scope = _charge_scope(field, raw, targets, hidden)
     amounts = getattr(carrier, '_reconstruction_amounts', carrier._radix_activity.amounts)
     asked = scope
     hidden = torch.as_tensor(hidden, device=raw.device).expand(len(raw))
@@ -656,9 +666,7 @@ def prepare_charge_forms(model, field, *, hidden=True, text_width=None):
     if text_width is not None:
         raw = raw[:, :text_width]
     dev = raw.device
-    positions = torch.arange(raw.shape[1], device=dev)
-    scope = ((positions[None, None] >= field.where[..., :1]) &
-             (positions[None, None] < field.where[..., 1:])).any(1)
+    scope = _charge_scope(field, raw, targets, hidden)
     asked = scope
     hidden_t = torch.as_tensor(hidden, device=dev).expand(len(raw))
     bytes_hidden = None if targets is None else targets.get('bytes')
