@@ -234,6 +234,9 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     # The lesson supplied vocabulary. Only the subsequent assertion should
     # witness this question, so isolate its evidence from the lesson's rows.
     monkeypatch.setattr(store, 'ltm_window', 1)
+    # Read both occurrences whole: once the lesson's reconstruction is right,
+    # training omission would hide one of the two words.
+    monkeypatch.setattr(model.omission, 'target', 1)
     # The serial fixture normally excludes conjunction. Name it on the loop's
     # menu so the two occurrences are intersected on either training path.
     closed = []
