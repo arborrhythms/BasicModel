@@ -718,7 +718,7 @@ Smaller items from the same discussion, none of them scheduled:
 ## Operator names (future work, Alec, 2026-09-29)
 
 "The operator rename can also be future work." Most of the renames have since
-been made (`synthesize`/`analyze`, `ask`, `query`, `isTrue`/`exist` as pairs,
+been made (`synthesize`/`analyze`, `ask`, `recall`, `isTrue`/`exist` as pairs,
 the one `attentionBudget`, and `focus`, `interpret`, `change`, `modifier`, `swap`,
 with `interpret(symbolize(X))` for both a word's object and an object's word), and the code reads a rule's
 declared properties, never its name ([Language](Language.md#grammar)). What remains:
@@ -1233,7 +1233,7 @@ thinking mechanism and need a later specification: the set an open-role
 `part` question finds is not written into order-zero or higher-order knowing,
 where a later operation could read it; the thought faces have no specified
 inverse, so a thought cannot be read back through generate as a sentence can;
-and `query`, which returns the best match, writes nothing to knowing, a write
+and `recall`, which returns the best match, writes nothing to knowing, a write
 the accessible mind leaves open ([AccessibleMind](AccessibleMind.md)).
 
 ## Left unbuilt by the one attention (2026-10-04)

@@ -179,7 +179,7 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     assert not hasattr(model, '_intuition_teacher')
     from test_thought_infer import idea
     content = idea(registry, refs[0])
-    requests = (registry.form('intuit', content), registry.form('query', content))
+    requests = (registry.form('intuit', content), registry.form('recall', content))
     assert registry.field_candidates(requests) == requests
 
 

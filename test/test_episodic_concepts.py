@@ -85,7 +85,7 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
         from dataclasses import replace
         put(owner.stm, replace(store.meaning_of(row), extension=(Node(entry_set(store, row)),)), row=0)
         query = ThoughtLTMCapability(store=weakref.ref(store), equal=lambda *args: 0., tau_id=.9, row=0)
-        found = query.query(opened, max_records=store.capacity, work=QueryWorkBudget(2048))
+        found = query.recall(opened, max_records=store.capacity, work=QueryWorkBudget(2048))
         assert found['frames'] and found['value'] is None
         views = {bindings(value).get('_rule_row'): (when, value)
                  for when, value in held(owner.stm, 0)}

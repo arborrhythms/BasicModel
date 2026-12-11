@@ -6756,7 +6756,7 @@ class BasicModel(BaseModel):
                 if record.episode != episode or record.level != state.level:
                     continue
                 result = record.result
-                if record.kind != 'thought' or result is None or result.semantic_id != 'query':
+                if record.kind != 'thought' or result is None or result.semantic_id != 'recall':
                     continue
                 evidence = result.evidence
                 if evidence.get('frames') or evidence.get('incomplete'):
@@ -26071,7 +26071,7 @@ class BasicModel(BaseModel):
             return registry.form("equal", query.left, query.right,
                                  polarity=query.desired_polarity)
         if query.predicate == KIND_IS_TRUE:
-            return registry.form('query', query.left, polarity=query.desired_polarity)
+            return registry.form('recall', query.left, polarity=query.desired_polarity)
         raise ValueError("unsupported typed grammatical query")
 
     @torch.no_grad()

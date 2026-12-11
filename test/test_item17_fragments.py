@@ -124,7 +124,7 @@ def test_50a_each_kind_is_an_operator_derived_from_the_grammar(tmp_path, monkeyp
             assert seat in language.parts_of_speech.index
         # A word's reading, an operation of two results, the field's rules and
         # the operations of thought have none.
-        for op in ('symbolize', 'interpret', 'sign', 'swap', 'intersection', 'union', 'query', 'isTrue', 'act'):
+        for op in ('symbolize', 'interpret', 'sign', 'swap', 'intersection', 'union', 'recall', 'isTrue', 'act'):
             assert op + 'Fragment' not in kinds
         # Each is an operator of the model with its running flag, last; under
         # the default flags (``* -done``) none runs.

@@ -185,7 +185,7 @@ def reference_node(cid, strength=1.):
 
 def test_38_query_operators_combine_row_results():
     from test_item18_finish import memory_brick
-    from EpisodicMemory import query
+    from EpisodicMemory import recall
     store=memory_brick()
     store.episodic_concepts[:3,0]=10
     store.episodic_values[:3,0]=torch.tensor([1.,0.,1.])
@@ -193,7 +193,7 @@ def test_38_query_operators_combine_row_results():
     store.episodic_values[:3,1]=torch.tensor([0.,1.,1.])
     a,b=reference_node(10),reference_node(20)
     def rows(root):
-        return [frame['index'] for frame in query(store,(root,),max_records=8)['value']]
+        return [frame['index'] for frame in recall(store,(root,),max_records=8)['value']]
     assert rows(recall_tree('union',a,b)) == [2,1,0]
     assert rows(recall_tree('intersection',a,b)) == [2]
     assert rows(recall_tree('not',recall_tree('union',a,b))) == []

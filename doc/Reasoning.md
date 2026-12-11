@@ -5,7 +5,7 @@ roles it fixes and its free variables. A free variable is an open referent or
 relation. A declarative carries its source's evidence; a question carries none
 and stands at `(0,0)`, which is ignorance, not an evidence slot, so an
 episode's goal is to bind the free variables and find or derive evidence.
-Truth comes two ways. Direct truth is a content match: `query` returns the best
+Truth comes two ways. Direct truth is a content match: `recall` returns the best
 row in the region with its own trust, and the match binds the free
 variable. Derived truth applies a premise to a rule (an implication, an
 equality or a parthood), and the conclusion's pair is the minimum along the
@@ -24,7 +24,7 @@ shares the root's `attentionBudget`.
 Openness is read from the row's shape as well as its annotation
 (`ThoughtReferences.open_slots`): a relational meaning with an unfilled operand
 role is open without an `_open_references` entry, and a pending row returned by
-`query` keeps its open reference. A meaning with an unfilled role never reaches
+`recall` keeps its open reference. A meaning with an unfilled role never reaches
 the answer readers as a bound view. An elided participant also opens a role,
 detected from the verb's history rather than from a word class: when a sentence
 closes with a predicate whose subject or object role is empty, and MTM's event
@@ -36,7 +36,7 @@ maximum of the descriptions of the participants that filled the role before
 `bind` may fill it from the situation or leave it open.
 
 While the episode's root has an open slot, the thought menu offers only `ask`,
-`query`, `intuit`, `infer`, `not`, `isTrue`, `bind` and `exist`
+`recall`, `intuit`, `infer`, `not`, `isTrue`, `bind` and `exist`
 (`ThoughtStream.candidates`).
 Every path to an answer is therefore a sequence of sound steps, and the chooser
 decides which premises and rules to use. `conclude` requires every free
@@ -73,7 +73,7 @@ equality proof ($m^+ = 1$ for a direct identity), so a weak edge caps both
 lanes. If a chunk with the same references is already held, its pair is raised
 by the per-lane maximum and no chunk is added. Backward, the goal matches the
 consequent and the antecedent is written as a question chunk with an open
-referent, pair $(0, 0)$ and evidence kind `subgoal`; `query` or `ask` fills it,
+referent, pair $(0, 0)$ and evidence kind `subgoal`; `recall` or `ask` fills it,
 and a forward `infer` over the filled chunk concludes with its pair. A question
 claims nothing. `ThoughtInference.replay_pair` recomputes the pair from the
 recorded supports. A stored implication is applied the same way: its firing
@@ -117,7 +117,7 @@ each lane, and the answer's pair is the minimum over the parts in each lane
 (`Intuition.pervade`): pervasion is complete only when every part carries the
 property, and a mixed object (furry outside, not inside) keeps both lanes
 rather than averaging them. The result carries evidence kind `pervasion`. The
-explicit route is the chain: `query` recalls rows from Relations and the taxonomy,
+explicit route is the chain: `recall` recalls rows from Relations and the taxonomy,
 `infer` follows them, and the pair is the minimum along the path. At the close
 `Intuition.judge` joins an explicit proof and a pervasion proof of the same
 proposition by the per-lane maximum: agreement fills one lane, and disagreement
@@ -200,10 +200,10 @@ address throughout a pass. The pass itself is described in [STM](STM.md).
 ## Intuition, understanding and thought
 
 In dual-process terms, expectation and intuition's map are System 1,
-and `infer`'s selection in the serial workspace, with `query`'s recall, is
+and `infer`'s selection in the serial workspace, with `recall`'s recall, is
 System 2
 ([Architecture](Architecture.md#dual-process-theory-as-a-design-consideration)).
-A `query` matches the top of the STM stack against the rows' slots and pushes
+A `recall` matches the top of the STM stack against the rows' slots and pushes
 the best row onto the stack (`EntryRead.push_recalled`), so thought can reason
 over a past sentence from the top of its own stack
 ([Architecture](Architecture.md#episodic-and-semantic-memory-in-the-two-systems)).
@@ -229,7 +229,7 @@ output, and thoughts are a distillation of intuition."
   from the outcome. An intuition may answer, under its own evidence kind
   `intuition`.
 - *Thought* is the work of the serial workspace (the eight STM chunks):
-  `query` recalls, and `infer` applies a held or stored rule, its trust
+  `recall` recalls, and `infer` applies a held or stored rule, its trust
   pair computed from evidence, never learned.
 
 In one line: understanding explains the input, intuition is understanding
@@ -334,7 +334,7 @@ take it, and as forgetting removes it when it goes unused.
   checks it, the step people tend to skip. Keep that.
 - *Not every thought comes from intuition.* Reasoning also proceeds step
   by step from recall with no hunch first; the menu allows it through
-  `query` and `infer` over recalled rules without `intuit`. "Thoughts
+  `recall` and `infer` over recalled rules without `intuit`. "Thoughts
   distill intuition" is one route, not all of them.
 - *Intuition is only as good as its feedback.* Intuition is reliable
   where feedback is accurate and prompt, a kind environment, and
@@ -577,7 +577,7 @@ taught."
   "explicit membership can be used to teach implicit maps, since we have input
   (token) and output (type) provided as the teaching example for order."
 - **The explicit side.** Edges are the promotion of relations of long-term
-  memory. Thought reads them: `query` recalls them and `infer` applies them
+  memory. Thought reads them: `recall` recalls them and `infer` applies them
   ([above](#intuition-understanding-and-thought)).
 - **A statement gives an edge, not a degree.** "I think what MTM is best at is
   adding edges to the membership graph, not setting those values. This is an
@@ -759,7 +759,7 @@ generate; these act at a completed boundary.
 | Tool | Note |
 |---|---|
 | `ask` | "as before" |
-| `query` | "over memory" |
+| `recall` | "over memory" |
 | `isPart` | "this is inferred after a difference" |
 | `isWhole` | "probably keep, but equivalent to a swapped part" |
 | `isEqual` | the test of identity; it "can unify over two different orders by doing lower or raise" |

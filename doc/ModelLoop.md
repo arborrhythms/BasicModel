@@ -276,7 +276,7 @@ These run in the thought phase, on a closed sentence.
 
 | Operator | Definition |
 | --- | --- |
-| `query` | Recall the best match in LTM for what is held. Concludes nothing. |
+| `recall` | Push the best LTM match for the top of STM and cache its reference in MTM. Concludes nothing. |
 | `exist` | The evidence a description itself carries. |
 | `is-a` | When kept, teaches an identification. |
 | `has-a` | When kept, teaches a membership. |
@@ -330,7 +330,7 @@ A thought takes one or two operands, each of a stated kind.
 | Operand kinds | Thoughts |
 | --- | --- |
 | A meaning | `act`, `bind`, `not`, `non`, `measure`, `intuit` |
-| A description | `ask`, `query` |
+| A description | `ask`, `recall` |
 | A concept | `exist` |
 | Two concepts | `part`, `is-a`, `has-a`, `define`, `implies`, `boundary`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
 | Two references | `infer` |

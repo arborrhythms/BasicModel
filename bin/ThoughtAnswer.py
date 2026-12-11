@@ -7,7 +7,7 @@ def accepted(meaning):
     from ThoughtReferences import bindings, open_slots
     data = bindings(meaning)
     return (not open_slots(meaning)
-            and (data.get('_producing_operation') in ('infer', 'query', 'isTrue')
+            and (data.get('_producing_operation') in ('infer', 'recall', 'isTrue')
                  or data.get('_evidence_kind') in ('pervasion', 'retrieval', 'truth', 'intuition', 'perception')))
 
 

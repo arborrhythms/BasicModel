@@ -78,7 +78,7 @@ def stm_address(stm, row):
     return dict(where=state[STMChunks.WHERE][row, top], when=state[STMChunks.WHEN][row, top])
 
 
-def query(store, cue, *, stream=0, max_records, work=None, references=(), excluded=(),
+def recall(store, cue, *, stream=0, max_records, work=None, references=(), excluded=(),
           where=None, when=None):
     """Rank retained episodes by content and native address, then read the
     highest-scoring eligible rows under the caller's record budget."""
@@ -98,13 +98,18 @@ def query(store, cue, *, stream=0, max_records, work=None, references=(), exclud
                     raise ValueError(f'query address band requires {width} native coordinates')
                 if wanted.any():
                     bands.append((wanted, store.slots[:len(store), start:start + width]))
-    if store.episodic_capacity == 0 and torch.is_tensor(cue) and len(store) and max_records > 0:
+    if torch.is_tensor(cue) and len(store) and max_records > 0:
         scores, selected_t = store.recall_intension(
             cue, where=where, when=when, active_only=False)
-        valid_mask = selected_t >= 0
+        valid_mask = (selected_t >= 0) & (scores > 0)
         indices_list = [int(i) for i, ok in zip(selected_t.tolist(), valid_mask.tolist()) if ok]
         excluded_set = {row for row in excluded if 0 <= row < len(store)}
-        indices_list = [i for i in indices_list if i not in excluded_set][:max_records]
+        # A WFF written as an intension tree may have no episodic entry.
+        # Keep the ordinary extension reader authoritative for other rows.
+        from itertools import islice
+        eligible = (i for i in indices_list if i not in excluded_set
+                    and (not store.episodic_capacity or store.wff_of(i)))
+        indices_list = list(islice(eligible, max_records))
         score_map = {int(i): float(s) for i, s, ok in zip(selected_t.tolist(), scores.tolist(), valid_mask.tolist()) if ok}
         frames, incomplete = [], []
         for offset in indices_list:

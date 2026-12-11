@@ -17,7 +17,7 @@ def materialize(result):
     from Queries import _freeze_boundary_value
     from Meaning import ConceptualMeaning
     evidence = dict(result.evidence)
-    if result.semantic_id in ('query', 'intuit', 'act') or evidence.get('pushed'):
+    if result.semantic_id in ('recall', 'intuit', 'act') or evidence.get('pushed'):
         return result  # These effects have no returned semantic operand.
     meaning = evidence.get('meaning')
     if meaning is None:
@@ -26,7 +26,7 @@ def materialize(result):
             meaning = frames[0]['meaning']
         elif torch.is_tensor(evidence.get('value')) and evidence['value'].ndim == 1:
             meaning = ConceptualMeaning.from_description(evidence['value'])
-        elif result.semantic_id in ('query', 'ask', 'infer', 'intuit'):
+        elif result.semantic_id in ('recall', 'ask', 'infer', 'intuit'):
             # An empty or cut-off read has no returned content. Its request
             # can name a temporary question occurrence; treating that as an
             # answer would bind the question's own address into the goal.
@@ -163,7 +163,7 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             operand = replace(current, bindings=dict(bindings(current), _bind_role=role))
             requests.append(ThoughtOperationCandidate(registry.operation_spec('bind'),
                 registry.form('bind', operand), (role,)))
-    if 'query' not in registry.executable_operation_ids:
+    if 'recall' not in registry.executable_operation_ids:
         return tuple(requests)
     kind = relation(registry, root)
     patterns = [current]
@@ -205,8 +205,8 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
         if key in seen:
             continue
         seen.add(key)
-        request = registry.form('query', pattern)
-        requests.append(ThoughtOperationCandidate(registry.operation_spec('query'), request, ()))
+        request = registry.form('recall', pattern)
+        requests.append(ThoughtOperationCandidate(registry.operation_spec('recall'), request, ()))
     return registry.field_candidates(requests)
 
 
@@ -247,7 +247,7 @@ def integrate(registry, goal, result, records, *, stm, work=None):
     """Compose witnesses already read into serial slots; never search LTM here."""
     if result is None or result.semantic_id == 'act':
         return goal
-    if result.semantic_id == 'query' or result.evidence.get('knowing_written') or result.evidence.get('pushed'):
+    if result.semantic_id == 'recall' or result.evidence.get('knowing_written') or result.evidence.get('pushed'):
         # System 1 changes the field or loads STM. A later selected operation
         # reads that state; this effect is not itself a concluded operand.
         try:
@@ -263,7 +263,7 @@ def integrate(registry, goal, result, records, *, stm, work=None):
         return goal
     if result.semantic_id in ('infer', 'intuit'):
         return result.evidence.get('meaning', goal)
-    if (result.semantic_id in ('query', 'ask') and bindings(goal).get('_subgoal_subject') is not None
+    if (result.semantic_id in ('recall', 'ask') and bindings(goal).get('_subgoal_subject') is not None
             and result.evidence.get('meaning') is not None):
         return result.evidence['meaning']
     if result.semantic_id == 'bind' and result.evidence.get('meaning') is not None:
@@ -274,14 +274,14 @@ def integrate(registry, goal, result, records, *, stm, work=None):
         same = signature.operation.semantic_id == result.semantic_id
     except (TypeError, ValueError):
         same = False
-    if same and result.semantic_id in ('query', 'ask') and result.evidence.get('meaning') is None:
+    if same and result.semantic_id in ('recall', 'ask') and result.evidence.get('meaning') is None:
         requested = result.evidence.get('requested_meaning')
         if requested is None:
             return goal  # A cutoff before the face ran did not read its operand.
         return with_slots(requested, open_slots(requested), pair=(0., 0.), source_evidence=(0., 0.))
-    if same and result.semantic_id in ('query', 'ask', 'isTrue') and result.evidence.get('meaning') is not None:
+    if same and result.semantic_id in ('recall', 'ask', 'isTrue') and result.evidence.get('meaning') is not None:
         return result.evidence['meaning']
-    if (same and result.semantic_id in ('exist', 'gain', 'not', 'query')
+    if (same and result.semantic_id in ('exist', 'gain', 'not', 'recall')
             and result.evidence.get('meaning') is not None
             and (result.support_true > 0 or result.support_false > 0)):
         value = result.evidence['meaning']
@@ -291,7 +291,7 @@ def integrate(registry, goal, result, records, *, stm, work=None):
         return fill(goal, result, witnesses=witnesses, operation=result.semantic_id)
     kind = relation(registry, goal)
     if kind is None:
-        if result.semantic_id in ('query', 'ask'):
+        if result.semantic_id in ('recall', 'ask'):
             from ThoughtBinding import integrate as bind_region
             aligned = bind_region(goal, result,
                 tuple(item for item in slots(records) if item is not result))
@@ -371,7 +371,7 @@ def write(model, meaning, *, row, _active=None, _bound=None):
     # relation it read is not a newly selected composing operation, and its
     # working binding must not mint another Part or grammatical occupation.
     data = bindings(meaning)
-    read_result = data.get('_producing_operation') in ('query', 'bind', 'infer')
+    read_result = data.get('_producing_operation') in ('recall', 'bind', 'infer')
     if read_result and data.get('_chain_view') and not data.get('_bound_roles'):
         # An unchanged recalled chain keeps its own entry and percept time.
         # A filled working variable still takes the inference path below.

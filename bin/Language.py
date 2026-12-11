@@ -1635,8 +1635,8 @@ class Grammar:
     def _check_operator_availability(implementation, *, face):
         """All grammar syntaxes and implementation aliases share retirement checks."""
         retired = {'and': 'intersection', 'or': 'union',
-                   'what': 'ask (open references) or query (LTM lookup)',
-                   'lookup': 'query', 'chunk': 'synthesize; inverse analyze',
+                   'what': 'ask (open references) or recall (LTM lookup)',
+                   'lookup': 'recall', 'chunk': 'synthesize; inverse analyze',
                    'true': 'measure', 'queryPart': 'part', 'queryEqual': 'a grammar-declared equality query',
                    'quantize': 'all concepts are symbolized; conceptualize is future work',
                    'arma': 'sentenceExpectation and gain', 'expect': 'sentenceExpectation and gain'}
@@ -5123,7 +5123,7 @@ _OPERATOR_SURFACE_SCHEMAS = {
     'not':          T1_UNARY_AFFIX,
     'non':          T1_UNARY_AFFIX,
     'measure':      T1_UNARY_AFFIX,
-    'query':        T1_UNARY_AFFIX,
+    'recall':       T1_UNARY_AFFIX,
     'queryEqual':   T1_UNARY_AFFIX,
     'null':         T1_UNARY_AFFIX,
     # Binary infix (T2): one INFIX/CIRCUM marker slot that may select
@@ -6991,7 +6991,7 @@ def configured_not_trying_cost():
 # What an operator needs to be on a round's menu (plan 2026-12-03, 3.2), one
 # column each: nothing (``done``); a word left in the input (``attend``, a
 # fragment); one node on the vine (a unary rule, ``interpret``, a unary
-# thought operator, ``query``); two nodes on the vine (a binary rule, a binary
+# thought operator, ``recall``); two nodes on the vine (a binary rule, a binary
 # thought operator); a node a binary rule made (swap); a node in the tree
 # (a generate rule, ``name``, ``next``); and a unit the row's last look
 # took, not yet in STM, with room for its leaf (``enqueue``).

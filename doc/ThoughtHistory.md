@@ -87,6 +87,6 @@ by one step (`Thoughts.advance`). The step recomputes the record's derivation
 pair from the recorded supports (minimum along the path, maximum across
 alternatives, lane exchange for negation) and refuses a record whose stored
 pair differs; a refused record changes nothing. `thought_state` returns the
-held state. The worked line is recorded with its pair and ordered witnesses: for a question about a token's property, `query`
-brings a kind-level rule, backward `infer` asks the token's membership, `query`
+held state. The worked line is recorded with its pair and ordered witnesses: for a question about a token's property, `recall`
+brings a kind-level rule, backward `infer` asks the token's membership, `recall`
 fills it, and forward `infer` writes the conclusion with the minimum pair.

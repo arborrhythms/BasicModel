@@ -96,8 +96,8 @@ def test_open_first_menu_keeps_the_search_rule(monkeypatch):
     def plan(root, active, actions, **kwargs):
         if memory.thought_state().work_spent == 0:
             assert None not in actions
-            return next(a for a in actions if a.semantic_id == 'query')
-        return None if None in actions else next(a for a in actions if a.semantic_id == 'query')
+            return next(a for a in actions if a.semantic_id == 'recall')
+        return None if None in actions else next(a for a in actions if a.semantic_id == 'recall')
     replay_thought_plan(model, monkeypatch, plan)
     with model._query_boundary_scope((0,)):
         result = model.run_selected_thought(value, work_budget=16)
@@ -234,7 +234,7 @@ def test_public_open_field_uses_the_same_controller(monkeypatch):
     model, registry, memory, part, whole = _catalog_world()
     value = _open_whole(registry, part, whole)
     def plan(root, active, actions, **kwargs):
-        return None if None in actions else next(a for a in actions if a.semantic_id == 'query')
+        return None if None in actions else next(a for a in actions if a.semantic_id == 'recall')
     replay_thought_plan(model, monkeypatch, plan)
     result = model._run_public_thought(value, work_budget=16)
     assert result is not None and result.records[0].kind == 'begin'
@@ -270,7 +270,7 @@ def test_whole_path_opening_fork_can_keep_zero_work_without_history(monkeypatch)
     assert model._path_thinking.traces[0]['actions'][0] != first.traces[0]['actions'][0]
 
 
-@pytest.mark.parametrize('operation', ['query', 'exist'])
+@pytest.mark.parametrize('operation', ['recall', 'exist'])
 @pytest.mark.parametrize('budget', [0, 8])
 def test_chooser_opened_read_reuses_unchanged_chain_and_stamp(monkeypatch, budget, operation):
     from ClauseRow import attach_clause_index

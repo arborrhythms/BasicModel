@@ -92,7 +92,7 @@ def test_query_does_not_fill_an_unconstrained_name_from_a_held_row():
     memory = SimpleNamespace(retrieved_frames=lambda **kwargs: (store.row(row),))
     context = _context(cs, store=store, memory=memory)
     pending = question(retained, (('referent', 0),))
-    result = _signature('query', 'argin1').invoke(context, pending)
+    result = _signature('recall', 'argin1').invoke(context, pending)
     assert result['frames'] == () and result['witnesses'] == ()
     assert result['support_true'] == result['support_false'] == 0.
     assert len(store) == 1

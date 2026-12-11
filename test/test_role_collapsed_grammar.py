@@ -108,7 +108,7 @@ def test_no_retired_relation_or_query_aliases():
     g = _load()
     methods = {r.method_name for r in g.rules if r.method_name}
     assert not (methods & {"queryPart", "assertPart", "isPart", "isEqual",
-                           "queryEqual", "query"})
+                           "queryEqual", "recall"})
     assert {"part", "whole"} <= methods
 
 
@@ -190,7 +190,7 @@ _ALL_GRAMMAR_FILES = sorted(
 
 # Canonical structural forms only; query aliases are not a grammar API.
 _RETIRED_METHOD_NAMES = {"queryPart", "assertPart", "isPart", "isEqual",
-                         "queryEqual", "query"}
+                         "queryEqual", "recall"}
 
 # Relation families whose rules must carry no retired query attribute.
 _RELATION_CALLS = ("isEqual(", "isPart(", "part(", "whole(", "equal(")

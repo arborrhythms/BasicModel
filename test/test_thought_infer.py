@@ -383,7 +383,7 @@ def test_worked_token_property_line_queries_backward_and_forward_then_replays(mo
             if action is None:
                 continue
             request = action.request
-            if step in (0, 2) and action.semantic_id == 'query' and request.constituents:
+            if step in (0, 2) and action.semantic_id == 'recall' and request.constituents:
                 pattern = request.constituents[0]
                 if ((step == 0 and pattern.role_refs[0] is None and pattern.role_refs[2] == prop)
                         or (step == 2 and bindings(pattern).get('_subgoal_subject') == token
@@ -404,7 +404,7 @@ def test_worked_token_property_line_queries_backward_and_forward_then_replays(mo
         raise AssertionError(f'worked line step {step} missing from {[(a.semantic_id, a.request.role_refs) for a in actions if a]}')
     monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
     result = run(model, goal, work_budget=256)
-    assert [item.semantic_id for item in selected] == ['query', 'infer', 'query', 'infer']
+    assert [item.semantic_id for item in selected] == ['recall', 'infer', 'recall', 'infer']
     forward = next(record.result for record in result.records
                    if record.operation == 'infer' and record.evidence_kind == 'inference')
     assert forward.evidence['reason'] == 'instantiation'

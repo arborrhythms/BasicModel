@@ -222,11 +222,11 @@ def test_thought_operators_are_not_limited_at_an_open_slot():
     meaning = ConceptualMeaning.from_description(torch.ones(WIDTH))
     root = with_slots(meaning, (('referent', 0),))
     offered = [SimpleNamespace(semantic_id=name, open_roles=(), request=meaning)
-               for name in ('part', 'implies', 'query')]
+               for name in ('part', 'implies', 'recall')]
     registry = SimpleNamespace(controller_candidates=lambda *args, **kwargs: list(offered),
                                executable_operation_ids=())
     result = candidates(registry, root, meaning, meaning, (), stm=None)
-    assert [item.semantic_id for item in result] == ['part', 'implies', 'query']
+    assert [item.semantic_id for item in result] == ['part', 'implies', 'recall']
 
 
 def test_lit_symbols_reads_the_codebook_by_the_lit_symbols_indices():

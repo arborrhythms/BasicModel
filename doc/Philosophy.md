@@ -3394,7 +3394,7 @@ a test of it.
 Not built as of this date: a look that lands on what is not text (a look
 reads the sentence's text bank, and an image is read once at the opening);
 the loop run for an input that is not a sentence; `push()`; replay by
-`query()` with `intuit()`; an Animus configuration.
+`recall()` with `intuit()`; an Animus configuration.
 
 References: Fitch, W. T. and Hauser, M. D. (2004), "Computational
 constraints on syntactic processing in a nonhuman primate", *Science* 303:

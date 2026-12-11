@@ -4469,7 +4469,7 @@ class MediumTermMemory(Memory):
     tail seats of :class:`CognitiveState`. Legacy host reference/candidate/pending
     bookkeeping lives in the quarantined :class:`ReferenceLedger.ReferenceLedger`
     submodule. Implicit Pi/Sigma candidate pools live on :class:`Layers.Layer`,
-    and LTM caching belongs to STM / ``query()``.
+    and ``recall()`` caches retrieved LTM references in MTM.
     """
 
     def __init__(self, capacity=64, horizon=16, *, n_vectors=1,

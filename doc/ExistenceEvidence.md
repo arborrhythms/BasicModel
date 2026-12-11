@@ -20,7 +20,7 @@ against or any row in the region held against it. A row that is only like the
 description is analogy, reported beside the answer and never taken as proof,
 and a row of zero trust never answers. The two readings of a region are in
 [Logic](Logic.md#existence-and-pervasion). Neither face brings
-a frame into STM; `query` does that. See
+a frame into STM; `recall` does that. See
 [AccessibleMind](AccessibleMind.md) and [QueryContracts](QueryContracts.md).
 
 The standalone `TruthGroundedReasoner` reader below is the public face of the

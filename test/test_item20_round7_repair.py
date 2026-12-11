@@ -177,7 +177,7 @@ def test_thought_write_during_input_close_does_not_take_the_input_episode(monkey
         if kwargs.get('episode') is not None:
             # The input entry remains staged while the kept thought is written.
             thoughts.append(write(f.model, replace(clause.meaning,
-                bindings=dict(clause.meaning.bindings, _producing_operation='query')), row=0))
+                bindings=dict(clause.meaning.bindings, _producing_operation='recall')), row=0))
         return original(*args, **kwargs)
     monkeypatch.setattr(f.store, 'write_clause', close)
     own = _append_observed_meaning(f.store, clause, stream=0, episode=entry)

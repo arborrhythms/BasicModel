@@ -101,7 +101,7 @@ The bounds are a representation limit, not a claim of arbitrary scope support.
 
 Each context read charges the shared meter for at most four STM/history/knowing
 records, four recent discourse ideas and four frames already brought into
-serial context by `query`. Small budgets reduce these limits to reserve work
+serial context by `recall`. Small budgets reduce these limits to reserve work
 for execution. A recent LTM write alone supplies no chooser content.
 Retrieval reads only the rows a reference names and the rows recall returns
 by content (`EntryRead.cued_rows`); LTM keeps one history, and a row has no

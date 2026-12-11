@@ -85,7 +85,7 @@ def integrate(goal, result, previous):
             opened = with_slots(replace(goal, role_refs=tuple(refs)), (('referent', target),))
             value = fill(opened, dict(reference=meaning.role_refs[answer],
                 binding_value=meaning.roles[answer], support_true=min(support, frame['evidence'][0]),
-                support_false=min(support, frame['evidence'][1])), witnesses=witnesses, operation='query')
+                support_false=min(support, frame['evidence'][1])), witnesses=witnesses, operation='recall')
             data = bindings(value)
             data['_derived_binding'] = not bool(free)
             data['_direct_binding'] = bool(free)

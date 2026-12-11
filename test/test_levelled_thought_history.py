@@ -80,7 +80,7 @@ def test_budget_cutoff_has_only_depth_returns_plus_one_finish(depth):
     cutoff = memory.thought_state()
     assert cutoff.work_remaining == 0 and cutoff.cutoff_depth == depth
     with pytest.raises(RuntimeError, match="cutoff|budget"):
-        memory.commit_thought(_meaning(8), operation="query")
+        memory.commit_thought(_meaning(8), operation="recall")
     with pytest.raises(RuntimeError, match="cutoff|budget"):
         memory.descend_thought(_meaning(9))
     from thought_fold import fold

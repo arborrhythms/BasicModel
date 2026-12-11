@@ -32,7 +32,7 @@ checkpoint schema.
 
 | Canonical thought operator | Bound input kind | Checked result |
 | --- | --- | --- |
-| `query` | complete pattern with open references | one best matching LTM row, its pair and occurrence |
+| `recall` | complete pattern with open references | one best matching LTM row, its pair and occurrence |
 | `ask` | complete row | a filling, or a nested question on the same meter |
 | `isTrue` / `exist` | ended proposition / conceptual content | the row's pair and trust / conceptual presence and its pair |
 | `isPart` / `part` | references / full-width codes | symbolic parthood witnesses / containment content and a pair |
@@ -51,7 +51,7 @@ their pair, witnesses and producing operation; subsequent requests bind those
 slots without an implicit LTM search.
 
 Retired operator names raise with their replacements (2026-10-07): thought
-`what` with `ask`; LTM `what` and `lookup` with `query`; grammar `chunk` with
+`what` with `ask`; LTM `what` and `lookup` with `recall`; grammar `chunk` with
 `synthesize` (inverse `analyze`); `true` with `isTrue`. `quantize`, `arma` and
 `expect` are removed from thought: `<sentenceExpectation>` governs the
 sentence expectation, `expect` is the spread on the structure's own

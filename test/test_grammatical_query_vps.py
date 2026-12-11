@@ -113,7 +113,7 @@ def test_unary_end_read_keeps_full_description_through_an_existing_occurrence():
     assert result['trust'] == pytest.approx(.75)
     torch.testing.assert_close(result['value'].roles, description.roles)
     assert result['value'].scope == description.scope and len(store) == 1
-    inline = registry.form('query', description, context=context)
+    inline = registry.form('recall', description, context=context)
     assert inline.constituents[0] is description and len(store) == 1
     second = store.append_meaning(description, trust=0.)
     result = read(store.occurrence_of(second))

@@ -135,7 +135,7 @@ def exist(context, arguments):
     return dict(extent, result_kind='concept', evidence_kind='conceptual-presence', witnesses=())
 
 
-def query(context, arguments):
+def recall(context, arguments):
     from dataclasses import replace
     from ThoughtReferences import bindings
     requested = arguments['argin1']
@@ -143,7 +143,7 @@ def query(context, arguments):
     if subject is not None:
         requested = replace(requested, role_refs=(subject, *requested.role_refs[1:]))
     references = tuple(ref for _, ref in context.operand_references if ref and ref[0] == 'ltm')
-    result = context.ltm.query(requested,
+    result = context.ltm.recall(requested,
         max_records=context.max_records, work=context.work, references=references)
     # An empty read still owns the question it actually read. The controller
     # can leave that content unanswered without turning this executable
@@ -159,8 +159,8 @@ def ask(context, arguments):
         found = returned_subgoal(context.continuation(requested))
     else:
         references = tuple(ref for _, ref in context.operand_references if ref and ref[0] == 'ltm')
-        found = context.ltm.query(requested, max_records=context.max_records,
-                                     work=context.work, references=references)
+        found = context.ltm.recall(requested, max_records=context.max_records,
+                                     work=context.work, references=references, cache=False)
     out = dict(found, requested_meaning=requested)
     # The supplied description already owns its role vectors. Ask has no
     # capability to dereference a concept in the underlying store.

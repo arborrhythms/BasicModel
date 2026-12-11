@@ -233,7 +233,7 @@ def test_selected_unary_description_does_not_invent_an_occurrence(monkeypatch):
     cs, _grammar, registry, owner, leaves, _program, _a, _b = _program_owner(monkeypatch)
     assert all(rule.method_name != 'arma' for rule in owner._compose_unary_rules)
     with pytest.raises((TypeError, ValueError), match='occurrence|reference'):
-        registry.form('query', ('sym', 917), context=_context(cs))
+        registry.form('recall', ('sym', 917), context=_context(cs))
 
 
 def test_capture_reads_anchored_form_from_retained_word_rows():

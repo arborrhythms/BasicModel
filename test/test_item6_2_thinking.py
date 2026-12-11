@@ -97,7 +97,7 @@ def chain_world(monkeypatch):
                         chosen.append(action)
                         return action
         for action in actions:
-            if action is not None and action.semantic_id=='query' and action.request.constituents:
+            if action is not None and action.semantic_id=='recall' and action.request.constituents:
                 q=action.request.constituents[0]
                 if q.role_refs[0] == (a if not chosen else b) and (
                         q.role_refs[2] is None if not chosen else q.role_refs[2]==c):
@@ -111,7 +111,7 @@ def chain_world(monkeypatch):
 def test_chain_two_queries_one_conclusion_and_both_witnesses(monkeypatch):
     model,registry,store,(a,b,c),chosen=chain_world(monkeypatch)
     result=run(model,registry.form('part',a,c),work_budget=64)
-    assert [r.operation for r in result.records if r.kind=='thought']==['query','query','infer','conclude']
+    assert [r.operation for r in result.records if r.kind=='thought']==['recall','recall','infer','conclude']
     assert len(chosen)==3 and not open_slots(result.meaning)
     assert evidence_pair(result.meaning)==(1.,0.)
     saved=store.row(len(store)-1)
@@ -195,7 +195,7 @@ def test_not_exchanges_both_poles_and_preserves_content():
 def test_operations_all_declare_pairs_and_ast_never_returns_scalar():
     # Check both the installed grammar and all compatibility descriptors.
     _, registry, _, _ = world()
-    active = {'ask', 'bind', 'query', 'not', 'exist', 'part', 'infer', 'intuit', 'implies',
+    active = {'ask', 'bind', 'recall', 'not', 'exist', 'part', 'infer', 'intuit', 'implies',
               'non', 'define', 'act', 'measure', 'is-a', 'has-a', 'boundary', 'internalIdentity',
               'externalIdentity', 'isomorphicIdentity', 'referentialIdentity'}
     assert set(registry.executable_operation_ids) == active
@@ -218,7 +218,7 @@ def test_nested_ask_shares_budget_but_recall_returns_no_binding(monkeypatch):
     outer=registry.form('ask',child)
     from meaning_fixtures import replay_thought_plan
     from itertools import chain, repeat
-    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('query')))
+    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
     result=run(model,outer,work_budget=64)
     assert open_slots(result.meaning)
     assert evidence_pair(result.meaning)==(0.,0.)
@@ -270,8 +270,8 @@ def test_modus_ponens_requires_premise_and_implication_witnesses(monkeypatch):
     attach(memory, model.conceptualSpace.stm)
     goal = registry.form('part', p, q)
     memory.begin_thought_episode(goal, work_budget=128, opened_by_chooser=True)
-    premise_read = invoke(model, registry, registry.form('query', query_pattern(goal, 'truth', store.occurrence_of(source), None)))
-    rule_read = invoke(model, registry, registry.form('query', query_pattern(goal, 'implies', p, q)))
+    premise_read = invoke(model, registry, registry.form('recall', query_pattern(goal, 'truth', store.occurrence_of(source), None)))
+    rule_read = invoke(model, registry, registry.form('recall', query_pattern(goal, 'implies', p, q)))
     from ThoughtChunks import read
     stm = model.conceptualSpace.stm
     premise = read(stm, tuple(store.entry_time(source).tolist()), 0)
@@ -486,8 +486,8 @@ def test_event_implication_reads_endpoint_when_order(monkeypatch,positions,known
     attach(memory, model.conceptualSpace.stm)
     goal = replace(base, role_refs=(events[0], base.role_refs[1], events[1]))
     memory.begin_thought_episode(goal, work_budget=128, opened_by_chooser=True)
-    premise = invoke(model, registry, registry.form('query', query_pattern(goal, 'truth', events[0], None)))
-    rule = invoke(model, registry, registry.form('query', query_pattern(goal, 'implies', *events)))
+    premise = invoke(model, registry, registry.form('recall', query_pattern(goal, 'truth', events[0], None)))
+    rule = invoke(model, registry, registry.form('recall', query_pattern(goal, 'implies', *events)))
     assert bool(rule.evidence.get('frames')) is known
     if known:
         from ThoughtChunks import read, held

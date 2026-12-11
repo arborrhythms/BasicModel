@@ -225,7 +225,9 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
                        if entry.native == site.native and pool.in_window(key, stream)
                        and entry.refinement.get('member_kind', site.kind) == site.kind
                        and entry.refinement.get('member_order', order) == order), None)
-    if target is None and site.native is None and isinstance(selected, tuple) and selected[:1] in (('ltm',), ('sym',)):
+    # Reading an LTM pointer from STM must not import it into the pool.
+    # Recall owns that admission. An already recalled token can still bind.
+    if target is None and site.native is None and isinstance(selected, tuple) and selected[:1] == ('sym',):
         # Choosing a retained STM member starts the path with that member,
         # followed by this close's occurrence. The trial menu did not mutate it.
         candidate = pool.read_member(selected)

@@ -150,11 +150,11 @@ def test_supplied_mechanism_walk_uses_one_controller_at_every_level(monkeypatch)
     from meaning_fixtures import replay_thought_plan
     query=_open_goal(model, registry, a, b)
     from itertools import chain, repeat
-    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('query')))
+    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
     result=model.reason_about(registry.form('ask',query))
     operations = [(r.level,r.operation) for r in result.records if r.kind=='thought']
     assert operations[0] == (0,'ask')
-    assert set(operations[1:]) == {(1,'query')}
+    assert set(operations[1:]) == {(1,'recall')}
     assert any(r.kind == 'return' for r in result.records)
     assert not hasattr(model,'selected_thought_choosers')
     assert model._selected_thought_chooser(query) is model.shared_grammar

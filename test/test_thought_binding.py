@@ -116,7 +116,7 @@ def test_checked_binding_projects_before_writing_its_unselected_request(monkeypa
         write(model, request, row=0)
 
 
-@pytest.mark.parametrize('producer', ('query', 'bind'))
+@pytest.mark.parametrize('producer', ('recall', 'bind'))
 def test_a_read_binding_publishes_a_proof_occurrence_without_composing_a_part(monkeypatch, producer):
     from dataclasses import replace
     from part_fixtures import native_store
@@ -171,11 +171,11 @@ def test_unresolved_operand_guard_applies_to_ordinary_fill_without_changing_feat
     goal = question(equality(name, None), (('referent', 2),))
     evidence = dict(frames=(dict(meaning=marked, occurrence=('ltm', 'test', 3)),),
                     support_true=.8, support_false=0.)
-    updated = fill(goal, evidence, operation='query')
+    updated = fill(goal, evidence, operation='recall')
     assert updated.role_refs[2] is None and open_slots(updated) == (('referent', 2),)
     assert '_bound_roles' not in bindings(updated)
     evidence['frames'] = (dict(meaning=supplied, occurrence=('ltm', 'test', 3)),)
-    assert fill(goal, evidence, operation='query').role_refs[2] == unresolved
+    assert fill(goal, evidence, operation='recall').role_refs[2] == unresolved
 
 
 def test_explicit_reflexive_equality_remains_a_direct_witness():
@@ -231,7 +231,7 @@ def test_empty_query_keeps_a_closed_equality_on_the_semantic_chain_path(monkeypa
         if selected:
             return None
         action = next(item for item in actions if item is not None
-            and item.semantic_id == 'query' and item.request.constituents
+            and item.semantic_id == 'recall' and item.request.constituents
             and item.request.constituents[0].role_refs == root.role_refs)
         selected.append(action)
         return action
@@ -246,7 +246,7 @@ def test_empty_query_keeps_a_closed_equality_on_the_semantic_chain_path(monkeypa
     assert saved['evidence'] == (0., 0.)
     assert saved['refs'].tolist() == [a[1], a[1]]
 
-@pytest.mark.parametrize('producer', ('query', 'bind'))
+@pytest.mark.parametrize('producer', ('recall', 'bind'))
 def test_unbound_read_of_unrecognized_multi_role_content_still_fails(monkeypatch, producer):
     from ThoughtStream import write
     from Meaning import ConceptualMeaning
@@ -270,7 +270,7 @@ def test_unrelated_query_evidence_does_not_rewrite_a_closed_unknown_chain(pair):
         bindings={'_chain_view': True, '_query_occurrence': ('sym', 47)},
         sentence_kind='relation'), (), pair=(0., 0.), source_evidence=(0., 0.))
     point = ConceptualMeaning.from_description(torch.tensor([.2, .3, .4]))
-    raw = ThoughtResult('query', 'conceptual-lookup', 'set', 'retrieval', goal,
+    raw = ThoughtResult('recall', 'conceptual-lookup', 'set', 'retrieval', goal,
         _freeze_boundary_value(dict(frames=(dict(meaning=point, occurrence=('ltm', 'test', 1)),),
             support_true=pair[0], support_false=pair[1], witnesses=(('ltm', 'test', 1),))))
     def signature(*args, **kwargs):
@@ -282,7 +282,7 @@ def test_unrelated_query_evidence_does_not_rewrite_a_closed_unknown_chain(pair):
     assert '_producing_operation' not in bindings(result)
     assert not bindings(result).get('_thought_witnesses')
 
-@pytest.mark.parametrize('producer', ('query', 'bind'))
+@pytest.mark.parametrize('producer', ('recall', 'bind'))
 def test_unchanged_read_chain_still_reuses_its_witness(monkeypatch, producer):
     from dataclasses import replace
     from ThoughtStream import write
@@ -308,7 +308,7 @@ def test_unchanged_read_chain_still_reuses_its_witness(monkeypatch, producer):
 GOAL_OPERATION = 'define'
 
 
-@pytest.mark.parametrize('producer', ('ask', 'query'))
+@pytest.mark.parametrize('producer', ('ask', 'recall'))
 @pytest.mark.parametrize('incomplete', ((), ('work_budget',)))
 def test_empty_read_does_not_bind_its_temporary_question_address(producer, incomplete):
     """Captured native Part crash: a cutoff ask materialized its own request."""
@@ -338,7 +338,7 @@ def test_empty_read_does_not_bind_its_temporary_question_address(producer, incom
     assert result.role_refs == goal.role_refs and open_slots(result) == (('referent', 0),)
     torch.testing.assert_close(result.roles, goal.roles, rtol=0, atol=0)
     assert evidence_pair(result) == (1., 1.)
-    assert bindings(result).get('_producing_operation') == (None if producer == 'query' else producer)
+    assert bindings(result).get('_producing_operation') == (None if producer == 'recall' else producer)
     assert not bindings(result).get('_bound_roles')
     store = SimpleNamespace(episodic_capacity=0, _validate_local_references=validate_local_references,
         write_clause=lambda clause, **kwargs: (clause, kwargs),

@@ -1233,8 +1233,8 @@
     null
    ],
    [
-    "query",
-    "query",
+    "recall",
+    "recall",
     1,
     "query_argout1",
     [
@@ -1687,7 +1687,7 @@
   ],
   "thought_operations": [
    "ask",
-   "query",
+   "recall",
    "part",
    "not",
    "non",
@@ -2567,8 +2567,8 @@
     null
    ],
    [
-    "query",
-    "query",
+    "recall",
+    "recall",
     1,
     "query_argout1",
     [
@@ -2911,7 +2911,7 @@
   ],
   "thought_operations": [
    "ask",
-   "query",
+   "recall",
    "part",
    "equal",
    "not",
@@ -4164,8 +4164,8 @@
     null
    ],
    [
-    "query",
-    "query",
+    "recall",
+    "recall",
     1,
     "query_argout1",
     [
@@ -4508,7 +4508,7 @@
   ],
   "thought_operations": [
    "ask",
-   "query",
+   "recall",
    "part",
    "equal",
    "not",
@@ -5173,8 +5173,8 @@
     null
    ],
    [
-    "query",
-    "query",
+    "recall",
+    "recall",
     1,
     "query_argout1",
     [
@@ -5497,7 +5497,7 @@
   ],
   "thought_operations": [
    "ask",
-   "query",
+   "recall",
    "part",
    "equal",
    "not",
@@ -6169,8 +6169,8 @@
     null
    ],
    [
-    "query",
-    "query",
+    "recall",
+    "recall",
     1,
     "query_argout1",
     [
@@ -6493,7 +6493,7 @@
   ],
   "thought_operations": [
    "ask",
-   "query",
+   "recall",
    "part",
    "equal",
    "not",

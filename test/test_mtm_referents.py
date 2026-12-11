@@ -130,7 +130,7 @@ def test_kept_thought_adds_its_written_occurrence_reference():
     before = owner.mtm.value_of(key).clone()
     meaning = ConceptualMeaning(torch.stack((before, torch.zeros_like(point), point)),
         torch.ones(3, dtype=torch.bool), role_refs=(key, ('sym', 42), occurrences[1]),
-        bindings={'_equality': True, '_producing_operation': 'query', '_bound_roles': (('referent', 2),)},
+        bindings={'_equality': True, '_producing_operation': 'recall', '_bound_roles': (('referent', 2),)},
         sentence_kind='relation')
     result = write(SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store)),
                    with_slots(meaning, (), pair=(1., 0.)), row=0)

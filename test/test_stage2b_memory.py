@@ -4,7 +4,7 @@ import pytest
 
 
 def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
-    from EpisodicMemory import query as episode_query
+    from EpisodicMemory import recall as episode_query
     from Memory import IDENTITY, LTM0, OCCURRENCE, SYMBOL
 
     torch.manual_seed(0)

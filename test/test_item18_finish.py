@@ -176,7 +176,7 @@ def brick_question(ids, values):
 
 
 def test_recall_uses_each_concepts_own_order_without_carrying():
-    from EpisodicMemory import query
+    from EpisodicMemory import recall
     store = memory_brick()
     store.episodic_concepts[:2, 0] = 10
     store.episodic_values[:2, 0] = 1.
@@ -187,20 +187,20 @@ def test_recall_uses_each_concepts_own_order_without_carrying():
     store.episodic_values[2, 0] = 1.
     for question, expected in ((brick_question([20], [[1., 0.]]), [(2, 1.), (0, 1.)]),
                      (brick_question([10, 20], [[1., 0.], [1., 0.]]), [(0, 1.)])):
-        result = query(store, question, max_records=4)
+        result = recall(store, question, max_records=4)
         assert [(x['index'], x['match']) for x in result['value']] == expected
 
 
 def test_recall_product_keeps_lanes_and_reads_only_selected_records(monkeypatch):
     import ast, inspect, textwrap
-    from EpisodicMemory import query
+    from EpisodicMemory import recall
     store = memory_brick()
     store.episodic_concepts[:4, :2] = 10
     store.episodic_values[:4, :2] = torch.tensor([[1., -1.], [1., 0.], [0., -1.], [.5, -.5]])
     reads = []
     original = store.row
     monkeypatch.setattr(store, 'row', lambda index: (reads.append(index), original(index))[1])
-    result = query(store, brick_question([10], [[1., 1.]]), max_records=2)
+    result = recall(store, brick_question([10], [[1., 1.]]), max_records=2)
     assert [(x['index'], x['match']) for x in result['value']] == [(0, 1.), (3, .5)]
     assert reads == [0, 3] and result['records_scanned'] == 2
     # Only selected record materialization may iterate; the numeric window
@@ -212,7 +212,7 @@ def test_recall_product_keeps_lanes_and_reads_only_selected_records(monkeypatch)
 
 
 def test_full_recall_window_materializes_only_the_selected_rows(monkeypatch):
-    from EpisodicMemory import query
+    from EpisodicMemory import recall
     from Meaning import ConceptualMeaning
     store = memory_brick()
     # Fill the already constructed window; no capacity is changed.
@@ -226,7 +226,7 @@ def test_full_recall_window_materializes_only_the_selected_rows(monkeypatch):
         reads.append(index)
         return original(index)
     monkeypatch.setattr(store, 'row', read)
-    frames = query(store, brick_question([10], [[1., 0.]]), max_records=3)['value']
+    frames = recall(store, brick_question([10], [[1., 0.]]), max_records=3)['value']
     assert len(store) == store.ltm_window and reads == [7, 6, 5]
     found = store.cued_rows(ConceptualMeaning.from_description(torch.ones(_W)),
                            episodic_frames=frames, max_records=3)
@@ -235,10 +235,10 @@ def test_full_recall_window_materializes_only_the_selected_rows(monkeypatch):
 
 
 def test_empty_question_has_no_order_match():
-    from EpisodicMemory import query
+    from EpisodicMemory import recall
     field = brick_question([10], [[1., 0.]])
     field = replace(field, evidence=field.evidence[:, :, :0], where=field.where[:, :0], when=field.when[:, :0])
-    assert query(memory_brick(), field, max_records=3)['value'] == ()
+    assert recall(memory_brick(), field, max_records=3)['value'] == ()
 
 
 def test_flat_episode_selection_keeps_the_strongest_lanes_across_orders():
@@ -325,7 +325,7 @@ def test_declared_caches_rebuild_and_are_not_checkpointed():
 
 
 def test_cache_rebuild_preserves_mtm_forward_slots_and_entry_reads():
-    from EpisodicMemory import query
+    from EpisodicMemory import recall
     from Meaning import ConceptualMeaning
     from Occurrence import slot_key
     store = memory_brick()
@@ -338,7 +338,7 @@ def test_cache_rebuild_preserves_mtm_forward_slots_and_entry_reads():
     store.episodic_concepts[:4, 0] = 10
     store.episodic_values[:4, 0] = 1.
     def reads():
-        frames = query(store, brick_question([10], [[1., 0.]]), max_records=2)['value']
+        frames = recall(store, brick_question([10], [[1., 0.]]), max_records=2)['value']
         cued = store.cued_rows(ConceptualMeaning.from_description(torch.ones(_W)), episodic_frames=frames)
         return (store.slot_of_reference(slot), store.semantic_reference(slot),
             store._forward_addresses((10,)), store.ideas().tolist(),
@@ -398,7 +398,7 @@ def test_relation_evidence_with_both_ends_reads_one_row(monkeypatch):
     assert reads == [edges[2]] and found['records_scanned'] == 1
 
 
-@pytest.mark.parametrize('operation', ['query', 'ask'])
+@pytest.mark.parametrize('operation', ['recall', 'ask'])
 def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeypatch, operation):
     from Memory import LTM0
     from Meaning import ConceptualMeaning
@@ -428,7 +428,7 @@ def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeyp
     assert open_slots(result.meaning) == open_slots(cue)
 
 
-@pytest.mark.parametrize('operation', ['query', 'ask'])
+@pytest.mark.parametrize('operation', ['recall', 'ask'])
 def test_an_empty_read_inside_a_conclusion_writes_its_operand_recursively(operation):
     from Memory import LTM0
     from Meaning import ConceptualMeaning

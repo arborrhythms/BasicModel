@@ -66,7 +66,7 @@ def _stored_query(model, registry, part, whole):
         from ThoughtReferences import with_slots
         opened = with_slots(replace(opened, bindings={'_query_relation':'part'}),
                             (('referent',0),), pair=(0.,0.))
-        return registry.form('query',opened,context=context)
+        return registry.form('recall',opened,context=context)
 
 
 def test_open_relation_recall_keeps_members_in_stm_and_returns_no_operand():
@@ -113,7 +113,7 @@ def test_subgoal_carries_the_typed_child_result_into_the_answer(monkeypatch):
     inner = _open_goal(model, registry, part, whole)
     from meaning_fixtures import replay_thought_plan
     from itertools import chain, repeat
-    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('query')))
+    replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
     entry = memory.begin_thought_episode(inner, work_budget=2)
     reference = memory.thought_reference(entry)
     memory.finish_thought(inner)
@@ -126,7 +126,7 @@ def test_subgoal_carries_the_typed_child_result_into_the_answer(monkeypatch):
         selected = model.run_selected_thought(outer, work_budget=128)
     assert selected.result.result_kind == "subgoal"
     assert isinstance(selected.result.value, ThoughtResult)
-    assert selected.result.value.semantic_id == "query"
+    assert selected.result.value.semantic_id == "recall"
     answers = thought_answer_meanings(selected)
     assert answers == ()  # §48: recalled subgoals still need a subsequent binding.
     assert selected.meaning.scope == inner.scope
@@ -162,14 +162,14 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
         query = _stored_query(model,registry,part,whole)
         from itertools import repeat
         from meaning_fixtures import replay_thought_plan
-        replay_thought_plan(model, monkeypatch, repeat('query'))
+        replay_thought_plan(model, monkeypatch, repeat('recall'))
     elif kind == 'concept':
         query = registry.form('exist', registry._payload(part))
     else:
         query = registry.form('ask', _open_goal(model, registry, part, whole))
         from meaning_fixtures import replay_thought_plan
         from itertools import chain, repeat
-        replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('query')))
+        replay_thought_plan(model, monkeypatch, chain(['ask'], repeat('recall')))
     entry = Reading(rows=torch.tensor([1]), word_rows=torch.tensor([1]),
         concept_ids=torch.tensor([part[1]]), activations=torch.ones(1),
         leaves=registry._payload(part)[None], actions=torch.tensor([[0, -1, 0]]),

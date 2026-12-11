@@ -306,7 +306,7 @@ def test_kept_thought_writes_identity_value_and_inference_without_rewriting_chai
     value = torch.eye(16)[8]
     meaning = ConceptualMeaning(torch.stack((store.slots[rows[0]], torch.zeros(16), value)),
         torch.ones(3, dtype=torch.bool), role_refs=(identity, ('sym', 42), store.occurrence_of(rows[1])),
-        bindings={'_equality': True, '_producing_operation': 'query', '_bound_roles': (('referent', 2),)},
+        bindings={'_equality': True, '_producing_operation': 'recall', '_bound_roles': (('referent', 2),)},
         sentence_kind='relation')
     meaning = with_slots(meaning, (), pair=(1., 0.))
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store))
