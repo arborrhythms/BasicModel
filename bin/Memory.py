@@ -2146,9 +2146,10 @@ class Memory(MemoryStore, nn.Module):
             return (top_scores[0], top_idx[0]) if squeezed else (top_scores, top_idx)
 
         def row_by_content(self, point, tol=1e-4):
-            """The first live row whose idea equals ``point`` (what, where and
-            when; the time is left out where ``point`` carries none), or
-            ``None``. An idea is found by its content alone."""
+            """The first live row whose idea equals ``point`` in what and
+            where, or ``None``. An idea is found by its content alone. The
+            time is left out: a row's time is the tick it was written at,
+            which the store stamps over whatever the point carried."""
             n = len(self)
             if n == 0:
                 return None
@@ -2157,8 +2158,7 @@ class Memory(MemoryStore, nn.Module):
             delta = (slots - point_f[None]).abs()
             ws = getattr(self, 'when_start', None)
             if ws is not None and 0 <= int(ws) and int(ws) + 4 <= delta.shape[-1]:
-                if not bool(point_f[int(ws):int(ws) + 4].any()):
-                    delta = torch.cat((delta[:, :int(ws)], delta[:, int(ws) + 4:]), dim=-1)
+                delta = torch.cat((delta[:, :int(ws)], delta[:, int(ws) + 4:]), dim=-1)
             diffs = delta.amax(-1)
             mask = (self.row_names[:n] >= 0) & (diffs <= tol)
             hits = mask.nonzero(as_tuple=False).flatten()
