@@ -14,7 +14,7 @@ from fineweb_artifacts import fineweb_checkpoint, fineweb_trained_model
 
 import Models
 from Models import BaseModel
-from reasoning import QuerySpec, KIND_IS_PART
+from reasoning import QuerySpec
 
 _DATA = os.path.join(os.path.dirname(__file__), '..', 'data')
 _CONFIG = os.path.join(_DATA, 'MM_query_reasoning.xml')
@@ -86,16 +86,26 @@ class TestReasoningCDEModel(unittest.TestCase):
         # cannot manufacture taxonomy identities or a native proof path.
         cs = self.m.conceptualSpace
         width = cs.outputShape[-1]
+        from reasoning import TruthGroundedReasoner, UNKNOWN
+        from test_thought_model_fixture import force_requested_thought
+        query = QuerySpec.from_surface('part', torch.ones(width), torch.ones(width))
+        # Check identity at the graph boundary. The later thought episode
+        # is free to retain its own conclusion.
         before = dict(cs._concept_allocator.concepts)
-        # The symbolic face requires native names; the conceptual face is
-        # available as part over codes and cannot manufacture a taxonomy path.
-        with self.assertRaisesRegex(TypeError, 'reference'):
-            self.m.reason_about(QuerySpec(KIND_IS_PART,
-                left=torch.ones(width), right=torch.ones(width)))
+        proof = TruthGroundedReasoner(self.m).evaluate(query)
+        self.assertEqual(proof['posture'], UNKNOWN)
+        self.assertIn('unbound_concept_reference', proof['incomplete'])
+        self.assertFalse(proof['path'])
         self.assertEqual(cs._concept_allocator.concepts, before)
+        self.addCleanup(delattr, self.m, '_choose_selected_thought_action')
+        force_requested_thought(self.m)
+        result = self.m.reason_about(query)
+        self.assertEqual(result.result.domain, 'conceptual-containment')
+        self.assertEqual(result.support_true, 1.)
+        self.assertFalse(result.result.evidence.get('path'))
         with self.assertRaises((ValueError, TypeError)):
-            self.m.reason_about(QuerySpec(KIND_IS_PART,
-                left=torch.ones(width - 1), right=torch.ones(width - 1)))
+            self.m.reason_about(QuerySpec.from_surface(
+                'part', torch.ones(width - 1), torch.ones(width - 1)))
 
 
 if __name__ == '__main__':

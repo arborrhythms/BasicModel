@@ -193,9 +193,13 @@ def test_not_exchanges_both_poles_and_preserves_content():
 
 
 def test_operations_all_declare_pairs_and_ast_never_returns_scalar():
-    expected={'ask','bind','query','not','isTrue','exist','isPart','part','isEqual','equal','infer','intuit','implies','gain','non','define','act'}
-    assert set(THOUGHT_EXECUTORS)==expected
-    assert {name for name, item in THOUGHT_EXECUTORS.items() if item.evidence_pair} == expected - {'act'}
+    # Check both the installed grammar and all compatibility descriptors.
+    _, registry, _, _ = world()
+    active = {'ask', 'bind', 'query', 'not', 'exist', 'part', 'infer', 'intuit', 'implies',
+              'non', 'define', 'act', 'measure', 'is-a', 'has-a', 'boundary', 'internalIdentity',
+              'externalIdentity', 'isomorphicIdentity', 'referentialIdentity'}
+    assert set(registry.executable_operation_ids) == active
+    assert {name for name, item in THOUGHT_EXECUTORS.items() if not item.evidence_pair} == {'act'}
     source=Path('bin/ThoughtFaces.py').read_text()
     tree=ast.parse(source)
     for node in ast.walk(tree):
@@ -224,8 +228,9 @@ def test_nested_ask_shares_budget_but_recall_returns_no_binding(monkeypatch):
     assert result.work.spent > 0
 
 
-def test_omission_lane_concludes_absence_without_negative_content(monkeypatch):
-    from ThoughtClosing import absence
+def test_omission_is_visible_to_thought_without_writing_a_negative_belief(monkeypatch):
+    from ThoughtClosing import close
+    from Understanding import SentenceEndState
     from Layers import MeaningExpectation
     model,registry,store,(a,b,c)=world()
     predicted=registry.form('part',a,b)
@@ -238,16 +243,17 @@ def test_omission_lane_concludes_absence_without_negative_content(monkeypatch):
         prediction=prior,occupied=torch.zeros(3,dtype=torch.bool),gain=1.)
     assert not image.conceived.any()
     source=store.append_meaning(ConceptualMeaning.from_description(predicted.roles[0]),evidence=(1.,0.))
-    witness=store.occurrence_of(source)
-    # Before commit, the discourse comparison is still the preceding sentence.
-    stale = SimpleNamespace(symbol_keys=keys[:1], roles=keys)
-    model.symbolSpace.expectation=SimpleNamespace(last_expectation_comparison=lambda row:SimpleNamespace(estimate=stale,source_occurrences=()))
-    pending = SimpleNamespace(prediction=prior, source_occurrences=(witness,))
-    index=absence(model,0,observed,image,pending=pending)
-    assert index==1
-    assert store.row(index)['evidence']==pytest.approx((0.,1.))
-    complete=ClosingImage.form(keys,keys,prior.confidence,prediction=prior,gain=1.)
-    assert absence(model,0,predicted,complete,pending=pending) is None
+    assert float(image.omission[2, 0]) > .5
+    seen = []
+    def conclude(meaning, **kwargs):
+        seen.append(model._thought_image)
+        return SimpleNamespace(records=(), meaning=meaning)
+    monkeypatch.setattr(model, 'run_selected_thought', conclude)
+    model._sentence_fields = {}
+    close(model, [SentenceEndState(observed)], sentence=0, ready=[0], images={0: image},
+          pending=[SimpleNamespace(prediction=prior, source_occurrences=(store.occurrence_of(source),))])
+    assert len(seen) == 1 and seen[0] is image
+    assert len(store) == 1 and store.row(source)['evidence'] == (1., 0.)
 
 
 def test_modus_ponens_requires_premise_and_implication_witnesses(monkeypatch):
@@ -290,6 +296,22 @@ def test_expectation_only_credit_does_not_enter_departure_comparison():
     assert not hasattr(model,'_pending_thought_credit')
 
 
+def contained_pair(registry, part, whole):
+    """Give the child exact positive support without relying on random codes."""
+    from Queries import _existing_row
+    book = registry.space.similarity_codebook.W
+    with torch.no_grad():
+        book[_existing_row(registry.space, part)].fill_(.25)
+        book[_existing_row(registry.space, whole)].fill_(.75)
+
+
+def pending_part(registry, part, whole):
+    """A named forward reference retains its content until the operand is bound."""
+    request = registry.form('part', part, whole)
+    data = dict(bindings(request), _forward_references=((0, part[1]),))
+    return question(replace(request, bindings=data), (('referent', 0),))
+
+
 def credit_chain_world(monkeypatch):
     """An explicit free operand and a recorded first departure own the credit."""
     from ThoughtStream import slots
@@ -298,11 +320,12 @@ def credit_chain_world(monkeypatch):
     model, registry, store, (a,b,c) = world()
     store.append_relation(a[1], b[1], truth_plus=1.)
     store._concept_owner()._concept_allocator.singletons.add(b[1])
-    goal=registry.form('isPart',b,open_roles=('argin1',))
+    contained_pair(registry, a, b)
+    goal = pending_part(registry, a, b)
     def candidate(name, meaning):
         return ThoughtOperationCandidate(registry.operation_spec(name),meaning,())
-    direct=candidate('isPart',registry.form('isPart',c,a))
-    first=candidate('isPart',goal)
+    direct=candidate('part',registry.form('part',c,a))
+    first=candidate('part',registry.form('part',a,b))
     negate=candidate('not',registry.form('not',registry._payload(a)))
     def menu(registry,root,active,current,records,descriptions=(), *, stm):
         if not has_open_slots(current):return ()
@@ -354,7 +377,7 @@ def test_answer_credit_moves_shared_chooser_toward_the_completed_chain(monkeypat
     model.eval()
     model._what_memory().end_what_episode()
     learned=run(model,goal,work_budget=64)
-    assert [r.operation for r in learned.records if r.kind=='thought']==['isPart','conclude']
+    assert [r.operation for r in learned.records if r.kind=='thought']==['part','conclude']
     assert not open_slots(learned.meaning)
     assert store.part_row(store.parts.find(learned.meaning.role_refs[0][1],goal.role_refs[2][1]))['evidence']==(1.,0.)
 
@@ -484,21 +507,29 @@ def test_event_implication_reads_endpoint_when_order(monkeypatch,positions,known
 
 
 
-def test_symbolic_open_neighbor_binds_its_reference_and_conceptual_face_cannot_read(monkeypatch):
-    model,registry,store,(a,b,c)=world()
-    model.conceptualSpace.add_whole(a[1],b)
-    goal=registry.form('isPart',a,open_roles=('argin2',))
-    assert not any(action.semantic_id=='isPart' and action.open_roles
-                   for action in registry.controller_candidates(goal,goal,goal))
-    from QueryWork import QueryWorkBudget
+def test_shared_neighbor_is_recovered_in_the_graph_without_a_taxonomy_reader():
+    import IntensionProcess as graph
+    from test_graph_idea_homomorphism import _taxonomy_fixture, _positive_active_rows
+    t = _taxonomy_fixture()
+    wheel, pedal = (graph.extend_row(t.cs, row) for row in (t.wheel, t.pedal))
+    shared = graph.graph_overlap(wheel, pedal)['field']
+    assert t.bicycle in _positive_active_rows(shared)
+    assert t.airplane not in _positive_active_rows(shared)
+    seeds = torch.zeros_like(shared)
+    seeds[[t.wheel, t.pedal], 0, 0, 0] = 1.
+    whole, = _positive_active_rows(graph.intend(t.cs, seeds))
+    assert whole == t.bicycle
+
+    from test_thought_model_fixture import model_for
     from ThoughtReferences import fill
-    with model._query_boundary_scope((0,)):
-        result=registry.execute(goal,model._thought_grammar_context(goal,row=0,
-            work=QueryWorkBudget(32),continuation=None))
-    resolved=fill(goal,result,witnesses=result.evidence.get('witnesses',()))
-    assert not open_slots(resolved) and resolved.role_refs[2]==b
-    assert evidence_pair(resolved)==(1.,0.)
-    assert bindings(resolved)['_thought_witnesses']
+    registry = model_for(t.cs).grammatical_thoughts
+    a, b = (('sym', t.cs.concept_id_at_row(row)) for row in (t.wheel, whole))
+    goal = open_part(registry, a, 2)
+    resolved = fill(goal, dict(reference=b, binding_value=registry._payload(b),
+                               support_true=1., support_false=0.), witnesses=(a, b))
+    assert not open_slots(resolved) and resolved.role_refs[2] == b
+    assert evidence_pair(resolved) == (1., 0.)
+    assert bindings(resolved)['_thought_witnesses'] == (a, b)
     with pytest.raises(ValueError,match='open'):
         registry.form('part',a,open_roles=('argin2',))
     descriptor=THOUGHT_EXECUTORS['part']

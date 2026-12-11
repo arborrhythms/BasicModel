@@ -112,7 +112,7 @@ def application_prefix(language, tree, *, parent=None):
 def prediction_operands(language, tree):
     """Return the cue, binding, operand and owning application seat per stream."""
     speech = language.parts_of_speech
-    if 'pending' not in speech.operations and 'change' not in speech.operations:
+    if 'pending' not in speech.operations:
         return None
     symbols = speech._operation_symbols
     if not symbols.numel():
@@ -125,39 +125,28 @@ def prediction_operands(language, tree):
         symbol = symbols[speech.operations.index(name)]
         return (slot >= 0) & (symbol >= 0) & (ops[rows, slot.clamp_min(0)] == symbol)
 
-    anchor = torch.full_like(end, -1)
-    cue, operand = anchor, anchor
-    addressed = torch.zeros_like(end, dtype=torch.bool)
-    if 'pending' in speech.operations:
-        before = STMChunks.at(tree, 1)
-        opening = marked(end, 'pending')
-        taking = marked(before, 'pending') & ~opening
-        anchor = torch.where(opening, end, torch.where(taking, before, -1))
-        operand = torch.where(taking, end, -1)
-        # An operator can stay open while two or more following entries
-        # are being reduced to its single argument.
-        symbol = symbols[speech.operations.index('pending')]
-        places = tree[STMChunks.STACK]
-        waiting = (symbol >= 0) & (ops == symbol) & (places >= 0)
-        place, slot = places.masked_fill(~waiting, -1).max(-1)
-        building = (anchor < 0) & (place >= 0) & (place < tree[STMChunks.DEPTH] - 2)
-        anchor = torch.where(building, slot, anchor)
-        if 'compound' in speech.operations:
-            # Once the two vine entries have been joined, the same references
-            # live under the phrase. A compound without a pending child is inert.
-            left, right = children[rows, end.clamp_min(0)].unbind(-1)
-            kept = marked(end, 'compound') & marked(left, 'pending') & (right >= 0)
-            anchor = torch.where(kept, left, anchor)
-            operand = torch.where(kept, right, operand)
-        cue = torch.where(anchor >= 0, children[rows, anchor.clamp_min(0), 0], -1)
-        addressed = anchor >= 0
-    if 'change' in speech.operations:
-        legacy = marked(end, 'change')
+    before = STMChunks.at(tree, 1)
+    opening = marked(end, 'pending')
+    taking = marked(before, 'pending') & ~opening
+    anchor = torch.where(opening, end, torch.where(taking, before, -1))
+    operand = torch.where(taking, end, -1)
+    # An operator can stay open while two or more following entries
+    # are being reduced to its single argument.
+    symbol = symbols[speech.operations.index('pending')]
+    places = tree[STMChunks.STACK]
+    waiting = (symbol >= 0) & (ops == symbol) & (places >= 0)
+    place, slot = places.masked_fill(~waiting, -1).max(-1)
+    building = (anchor < 0) & (place >= 0) & (place < tree[STMChunks.DEPTH] - 2)
+    anchor = torch.where(building, slot, anchor)
+    if 'compound' in speech.operations:
+        # Once the two vine entries have been joined, the same references
+        # live under the phrase. A compound without a pending child is inert.
         left, right = children[rows, end.clamp_min(0)].unbind(-1)
-        anchor = torch.where(legacy, end, anchor)
-        cue = torch.where(legacy, right, cue)
-        operand = torch.where(legacy, left, operand)
-        addressed = addressed & ~legacy
+        kept = marked(end, 'compound') & marked(left, 'pending') & (right >= 0)
+        anchor = torch.where(kept, left, anchor)
+        operand = torch.where(kept, right, operand)
+    cue = torch.where(anchor >= 0, children[rows, anchor.clamp_min(0), 0], -1)
+    addressed = anchor >= 0
     return cue.clamp_min(0), (cue >= 0) & (operand >= 0), operand.clamp_min(0), anchor, addressed
 
 

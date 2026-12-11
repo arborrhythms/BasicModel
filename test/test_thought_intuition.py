@@ -290,8 +290,8 @@ def test_native_part_narrowing_and_pervasion_replay():
     torch.testing.assert_close(pervade(proof['parts'], proof['property']), torch.tensor([.5,.4]))
 
 
-@pytest.mark.parametrize('semantic_id', ['part', 'isPart'])
-def test_pervasion_requires_a_property_relation_and_its_result_persists(semantic_id):
+@pytest.mark.parametrize('reverse', [False, True])
+def test_pervasion_requires_a_property_relation_and_its_result_persists(reverse):
     from Intuition import pervasion, execute
     from QueryWork import QueryWorkBudget
     from ThoughtStream import write
@@ -304,7 +304,7 @@ def test_pervasion_requires_a_property_relation_and_its_result_persists(semantic
         with torch.no_grad():
             owner.similarity_codebook.W[owner._concept_row_of(ref[1])].fill_(1.)
     store.append_relation(part[1], subject[1], truth_plus=.8, truth_minus=.4)
-    question = registry.form(semantic_id, subject, prop)
+    question = registry.form('whole', prop, subject) if reverse else registry.form('part', subject, prop)
     result = pervasion(owner, question, work=QueryWorkBudget(256))
     assert result['evidence_kind'] == 'pervasion'
     assert write(model, result['meaning'], row=0) is not None

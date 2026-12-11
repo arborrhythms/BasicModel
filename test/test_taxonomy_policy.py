@@ -35,7 +35,7 @@ def test_numeric_world_evidence_cannot_establish_taxonomic_inclusion():
     store.append_meaning(ConceptualMeaning.from_description(torch.eye(16)[0]), trust=1)
     # The registered part relation reads conceptual containment; the world
     # row neither supports nor refutes it.
-    result = model.reason_about(QuerySpec.from_surface('isPart', a, b))
+    result = model.reason_about(QuerySpec.from_surface('part', a, b))
     assert result.support_true == pytest.approx(_part_support(model, a, b))
     assert result.support_false == 0
     assert len(store) == 1
@@ -61,7 +61,7 @@ def test_unrelated_true_episode_cannot_establish_the_next_parent_relation():
     assert addressed['support_true'] == 1
     model.symbolSpace.ltm_store=LTM0(16,capacity=32)
     cs._concept_allocator.parts.remove(a[1], b[1])
-    result = model.reason_about(QuerySpec.from_surface('isPart', a, b))
+    result = model.reason_about(QuerySpec.from_surface('part', a, b))
     # The true episode does not enter the conceptual part read.
     assert result.support_true == pytest.approx(_part_support(model, a, b))
     assert result.support_false == 0
@@ -71,15 +71,12 @@ def test_nested_taxonomy_result_keeps_each_record_source_and_premise_ablation():
     cs, (a, b, c), store, model = _setup()
     cs.add_whole(a[1], b)
     cs.add_whole(b[1], c)
-    result = model.reason_about(QuerySpec.from_surface('isPart', a, c))
-    assert result.support_true == 1
-    path = result.result.evidence['path']
-    assert {(edge.part, edge.whole) for edge in path} == {(a, b), (b, c)}
-    assert len(store) == 0
-    assert store.row(('sym', store.parts.find(a[1],c[1])))['evidence'] == (1.,0.)
-    model.symbolSpace.ltm_store=LTM0(16,capacity=32)
-    # Remove the derived conclusion as well as its shared-store premises.
-    cs._concept_allocator.parts.remove(a[1],c[1])
-    cs._concept_allocator.parts.remove(a[1],b[1])
-    cs._concept_allocator.parts.remove(b[1],c[1])
-    assert model.reason_about(QuerySpec.from_surface('isPart', a, c)).support_true == 0
+    from reasoning import TruthGroundedReasoner
+    reasoner = TruthGroundedReasoner(model)
+    query = QuerySpec.from_surface('part', a, c)
+    result = reasoner.evaluate(query)
+    assert result['support_true'] == 1
+    assert {(edge.part, edge.whole) for edge in result['path']} == {(a, b), (b, c)}
+    assert len(store) == 0 and store.parts.find(a[1], c[1]) is None
+    store.parts.remove(a[1], b[1])
+    assert reasoner.evaluate(query)['support_true'] == 0

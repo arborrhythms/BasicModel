@@ -89,9 +89,10 @@ def test_complete_grammar_plain_mlp_expectation_runs_end_to_end(tmp_path, monkey
     chooser = model._stm_reducer()
     language = model.languageSpace
     assert {'change', 'verb'}.isdisjoint(language.parts_of_speech.operations)
-    assert {'union', 'intersection', 'part', 'whole',
-            'overlap', 'underlap', 'complement', 'connected'} <= {
-        rule.method_name for rule in language._compose_binary_rules}
+    binary = {rule.method_name for rule in language._compose_binary_rules}
+    assert {'conjunction', 'disjunction', 'part', 'whole',
+            'overlap', 'underlap', 'complement', 'connected'} <= binary
+    assert {'union', 'intersection'}.isdisjoint(binary)
     column = chooser.r_reduce + [r.method_name for r in language._compose_unary_rules].index('pending')
     expectation = model.symbolSpace.expectation
     predictor = expectation.word_predictor

@@ -53,8 +53,8 @@ def flow_mask(rule):
         return 3
     if name in ('not', 'non', 'measure'):
         return 1
-    if (name in ('change', 'equal', 'part', 'whole', 'implies', 'generic', 'ask',
-                 'assertPart', 'isEqual', 'isPart')
+    if (name in ('equal', 'part', 'whole', 'implies', 'generic', 'ask',
+                 'assertPart')
             or getattr(rule, 'clause_form', None) in ('S', 'implies')):
         return 0
     head = int(getattr(rule, 'head_role', 0) or 0)

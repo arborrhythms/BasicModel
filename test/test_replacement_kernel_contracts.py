@@ -32,41 +32,48 @@ def _world():
 
 @pytest.mark.parametrize('hops', [1, 2, 3])
 def test_direct_and_depth_one_two_chains_keep_native_premises(hops):
+    from IntensionProcess import extend_row, graph_overlap
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import only_stated, weigh
+    cs = _cs(nS=16, order=hops + 1, dim=64)
+    rows = [_mint_row(cs, level, 7000 + level) for level in range(hops + 1)]
+    isolated = _mint_row(cs, 0, 7500)
+    for child, parent in zip(rows, rows[1:]):
+        weigh(cs, cs.add_concept_edge(parent, child), 1.)
+        only_stated(cs._concept_allocator.layer(0), parent)
+    upward = extend_row(cs, rows[0])
+    downward = extend_row(cs, rows[-1])
+    assert upward[rows[-1], 0, 0, 0] > 0 and downward[rows[0], 0, 0, 0] > 0
+    assert graph_overlap(upward, downward)['score'].item() > 0
+    assert graph_overlap(upward, extend_row(cs, isolated))['score'].item() == 0
+
+    # The public proof adapter also retains the precise premise path.
     model, registry, store, refs = _world()
     for a, b in zip(refs[:hops], refs[1:hops + 1]):
         model.conceptualSpace.add_whole(a[1], b)
-    query = registry.form('isPart', refs[0], refs[hops])
     from reasoning import QuerySpec, TruthGroundedReasoner
-    proof = TruthGroundedReasoner(model).evaluate(
-        QuerySpec.from_surface('isPart', refs[0], refs[hops]))
+    reasoner = TruthGroundedReasoner(model)
+    query = QuerySpec.from_surface('part', refs[0], refs[hops])
+    proof = reasoner.evaluate(query)
     assert len(proof['path']) == hops
-    result = model.reason_about(query)
-    assert result.posture == 'TRUE' and result.support_true == 1
-    # Direct membership can already be the retained conclusion. A proved
-    # chain adds that same native Part edge, not a second LTM1 relation.
-    edge = store.parts.find(refs[0][1], refs[hops][1])
-    assert edge is not None and store.parts.truth_plus[edge] == 1
+    assert proof['posture'] == 'TRUE' and proof['support_true'] == 1
     assert len(store) == 0
-    if hops > 1:
-        store.parts.remove(refs[0][1],refs[hops][1])
-    for a,b in zip(refs[:hops],refs[1:hops+1]):
-        store.parts.remove(a[1],b[1])
-    if hops > 1:
-        assert model.reason_about(query).posture == 'UNKNOWN'
+    assert (store.parts.find(refs[0][1], refs[hops][1]) is not None) == (hops == 1)
+    store.parts.remove(refs[0][1], refs[1][1])
+    assert reasoner.evaluate(query)['posture'] == 'UNKNOWN'
 
 
 @pytest.mark.parametrize('cycle', [False, True])
 def test_dead_end_and_cycle_terminate_unknown_without_speculative_ltm(cycle):
+    from reasoning import QuerySpec, TruthGroundedReasoner
     model, registry, store, (a, b, c, _d) = _world()
     model.conceptualSpace.add_whole(a[1], b)
     if cycle:
         model.conceptualSpace.add_whole(b[1], a)
-    result = model.reason_about(registry.form('isPart', a, c))
-    assert result.posture == 'UNKNOWN' and result.support_true == 0
-    assert result.work.spent <= model.attention_budget
-    assert result.records[-1].kind == 'finish' and len(store) == 0
-    edge = store.parts.find(a[1], c[1])
-    assert store.row(('sym', edge))['evidence'] == (0., 0.)
+    result = TruthGroundedReasoner(model).evaluate(QuerySpec.from_surface('part', a, c))
+    assert result['posture'] == 'UNKNOWN' and result['support_true'] == 0
+    assert result['edges_expanded'] <= 2 and not result['path']
+    assert len(store) == 0 and store.parts.find(a[1], c[1]) is None
 
 
 def test_budget_exhaustion_is_bounded_unknown_with_diagnostic():

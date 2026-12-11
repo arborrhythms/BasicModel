@@ -11,6 +11,28 @@ from QueryWork import QueryWorkBudget
 from test_normal_thought_controller import _catalog_world
 
 
+def test_bound_answer_preserves_the_three_roles_in_their_supplied_order():
+    from Meaning import ConceptualMeaning
+    from SentenceUnderstanding import SentenceUnderstanding
+    from ThoughtAnswer import bound_view
+    roles = torch.eye(3)
+    answer = ConceptualMeaning(roles, (True, True, True), bindings={'_evidence_kind': 'truth'})
+    language = [None] * 12
+    language[6] = torch.zeros(1, 1, 3)
+    language[10] = torch.zeros(1, 1, 9)
+    language[11] = torch.zeros(1, 1, dtype=torch.long)
+    record = SentenceUnderstanding(torch.zeros(1, 3), torch.zeros(1, 3, 3),
+        torch.zeros(1, dtype=torch.long), language[6], language[11],
+        torch.zeros(1, 1, 3), torch.zeros(1, 1, dtype=torch.long),
+        torch.ones(1, 1, dtype=torch.bool), None, torch.tensor(0))
+    observation = dict(meanings=[None], clauses=[None], record=record)
+    state, view = bound_view(((), tuple(language), ()), observation, 0, 0, answer)
+    torch.testing.assert_close(state[1][10][0, 0], roles.flatten())
+    torch.testing.assert_close(view['record'].idea_slots[0], roles)
+    torch.testing.assert_close(view['record'].idea_root[0], roles[-1])
+    assert not language[10].any()
+
+
 def test_code_answer_uses_the_checked_atom_and_keeps_its_reference():
     from Output import thought_answer_meanings
     model, registry, memory, part, _whole = _catalog_world()

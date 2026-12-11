@@ -40,7 +40,6 @@ def record_observation(store, payload, depth, *, meaning, expectation=None):
 def test_declared_not_is_a_thought_act_not_an_observation(tmp_path, monkeypatch):
     from test_normal_thought_controller import _catalog_world
     from ThoughtReferences import with_slots, evidence_pair
-    from ThoughtClosing import absence
     model, registry, memory, part, whole = _catalog_world()
     assert 'not' in registry.executable_operation_ids
     source = with_slots(registry.form('part', part, whole), (), pair=(.3,.7))
@@ -90,7 +89,6 @@ def _anticipating_model():
 def test_native_unlabelled_batch_trains_the_same_chooser(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_reverse_traversal import _select_completed_binary_path
-    torch.manual_seed(946)
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="8", batch_size=1, input_width=16,
         training_overrides={"reconstructInLoop": True,
                             "reconstructionPlacement": "eager"},
@@ -137,15 +135,18 @@ def test_open_question_and_nested_what_spare_the_same_role():
     model, discourse, meaning = _anticipating_model()
     registry = model.grammatical_thoughts
     source, whole = meaning.role_refs[0], meaning.role_refs[2]
-    question = registry.form("isPart", whole, open_roles=("argin1",))
+    from test_item6_2_thinking import pending_part
+    question = pending_part(registry, source, whole)
     model.expectation_gain = 1.
-    store = model.symbolSpace.ltm_store
-    from ThoughtStream import write
-    index = write(model, question, row=0)
+    memory = model._what_memory()
+    record = memory.begin_thought_episode(question, work_budget=8)
+    reference = memory.thought_reference(record)
+    memory.finish_thought(question)
+    memory.end_what_episode()
     with model._query_boundary_scope((0,)):
         context = model._thought_grammar_context(question, row=0,
             work=QueryWorkBudget(64), continuation=None)
-        outer = registry.form("ask", store.occurrence_of(index), context=context)
+        outer = registry.form("ask", reference, context=context)
         direct = model._selected_thought_expectation(question, row=0, work=QueryWorkBudget(64))
         nested = model._selected_thought_expectation(outer, row=0, work=QueryWorkBudget(64))
     torch.testing.assert_close(direct[-4:-1], nested[-4:-1])
@@ -162,7 +163,8 @@ def test_nested_object_mask_reads_a_later_thought_on_the_shared_budget(budget):
     from QueryWork import QueryWorkBudget
     model, discourse, meaning = _anticipating_model()
     registry = model.grammatical_thoughts
-    question = registry.form("isPart", meaning.role_refs[2], open_roles=("argin1",))
+    from test_item6_2_thinking import pending_part
+    question = pending_part(registry, meaning.role_refs[0], meaning.role_refs[2])
     memory = model._what_memory()
     memory.begin_thought_episode(question, work_budget=8)
     memory.commit_thought(question, operation="part")
@@ -198,54 +200,63 @@ def test_previous_chooser_checkpoint_preserves_logits_with_zero_new_columns():
     assert not hasattr(restored,'selected_thought_choosers')
 
 
-def test_native_nonzero_composition_is_bit_identical_at_every_stance(tmp_path, monkeypatch):
+def test_native_nonzero_composition_is_bit_identical_at_every_stance(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from test_compiled_word_chunk import _stage_fullgraph_tensor_peer
+    import ModelAttention
     snapshots = []
+    # Compare the same fresh initialization across the four conditions.
     for enabled, staged, gain in ((True, False, 1.), (True, True, 0.), (True, True, 1.), (False, False, 1.)):
-        torch.manual_seed(948)
-        model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="8", batch_size=1,
-            training_overrides={"reconstructInLoop": False, "sentenceExpectation": enabled},
-            architecture_overrides={"attentionBudget": 32})
-        model.eval()
-        model._tensor_peer_while_eager = True
-        model._chart_compose_per_word = lambda: None
-        with torch.no_grad():
-            # A nonzero readout makes the snapshot sensitive to content;
-            # the zero-init cursor bootstrap alone could hide leaked inputs.
-            model.answer_attention.scorer[-1].weight.fill_(.25)
-            # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-            from nomination_fixtures import nominated_sentences; nominated_sentences(model, ["a bicycle has a wheel"])
-            _stage_fullgraph_tensor_peer(model, ["a bicycle has a wheel"])
-            if staged:
-                discourse = model.symbolSpace.expectation
-                admit(discourse, torch.ones(3, discourse.concept_dim))
-                assert discourse.situation_references()
-            cs = model.conceptualSpace
-            # Seed ordinary intent through its owner so the priority surface
-            # is live and nonuniform; use the real staged percepts for scope.
-            cs.prime_desire(torch.tensor([0, 1]), valence=1.)
-            before_priority = model._assemble_relevance_priority(cs, 0, None, None).clone()
-            __import__('ModelAttention').stage_input(model)
-            before_scope = cs._passback_scope_where.clone()
-            out = model._forward_with_compiled_sentence_state(None)
-            model._publish_compiled_sentence_state(out)
-            # Inspect the numerical kernel directly; no completed row stores
-            # the operation journal. This is a caller-owned comparison only.
-            trace = model._reconstruction_stack()
-            captured = (out[19].detach().clone(), trace._choice_rule_ids.detach().clone(),
-                        trace._choice_arities.detach().clone(), trace._choice_mask.detach().clone(),
-                        model._tensor_pushed_ideas.detach().clone())
-            priority = model._assemble_relevance_priority(cs, 0, None, None)
-            __import__('ModelAttention').stage_input(model)
-            scope = cs._passback_scope_where
-            assert priority.abs().sum() > 0 and priority.max() > priority.min()
-            assert scope.numel() == 2 and scope.reshape(-1)[1] > scope.reshape(-1)[0]
-        snapshots.append(captured +
-            (model.conceptualSpace.similarity_codebook.W.clone(),
-             model.inputSpace._ar_embedded_N.detach().clone(),
-             before_priority, before_scope, priority.clone(), scope.clone()))
-        assert captured[-1].abs().sum() > 0
+        with torch.random.fork_rng(devices=[]):
+            model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="8", batch_size=1,
+                training_overrides={"reconstructInLoop": False, "sentenceExpectation": enabled},
+                architecture_overrides={"attentionBudget": 32})
+            model.eval()
+            model._tensor_peer_while_eager = True
+            model._chart_compose_per_word = lambda: None
+            from reading_fixtures import read_in_source_order
+            read_in_source_order(model, monkeypatch)
+            with torch.no_grad():
+                # A nonzero readout makes the snapshot sensitive to content;
+                # the zero-init cursor bootstrap alone could hide leaked inputs.
+                model.answer_attention.consume_gate.fill_(.25)
+                model.expectation_gain = gain
+                # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
+                from nomination_fixtures import nominated_sentences; nominated_sentences(model, ["a bicycle has a wheel"])
+                raw = model.inputSpace.prepInput(["a bicycle has a wheel"])
+                if staged:
+                    discourse = model.symbolSpace.expectation
+                    admit(discourse, torch.ones(3, discourse.concept_dim))
+                    assert discourse.situation_references()
+                cs = model.conceptualSpace
+                # Seed ordinary intent through its owner so the priority surface
+                # is live and nonuniform; use the real staged percepts for scope.
+                cs.prime_desire(torch.tensor([0, 1]), valence=1.)
+                before_priority = model._assemble_relevance_priority(cs, 0, None, None).clone()
+                spans = []
+                stage = ModelAttention.stage_input
+                def collect_spans(current):
+                    stage(current)
+                    spans.append(current._attention_spans.clone())
+                with monkeypatch.context() as capture:
+                    capture.setattr(ModelAttention, 'stage_input', collect_spans)
+                    model.understand(raw)
+                before_scope = spans[0]
+                # Inspect the numerical kernel directly; no completed row stores
+                # the operation journal. This is a caller-owned comparison only.
+                trace = model._reconstruction_stack()
+                captured = (model._tensor_final_end_slots.detach().clone(), trace._choice_rule_ids.detach().clone(),
+                            trace._choice_arities.detach().clone(), trace._choice_mask.detach().clone(),
+                            model._tensor_pushed_ideas.detach().clone())
+                priority = model._assemble_relevance_priority(cs, 0, None, None)
+                scope = model._attention_spans
+                assert priority.abs().sum() > 0 and priority.max() > priority.min()
+                assert scope.reshape(-1).tolist() == [0, len('a bicycle has a wheel')]
+            snapshots.append(captured +
+                (model.conceptualSpace.similarity_codebook.W.clone(),
+                 model.inputSpace._ar_embedded_N.detach().clone(),
+                 before_priority, before_scope, priority.clone(), scope.clone()))
+            assert captured[-1].abs().sum() > 0
+            model.End()
     for snapshot in snapshots[1:]:
         torch.testing.assert_close(snapshot, snapshots[0], rtol=0, atol=0)
 

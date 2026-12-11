@@ -237,16 +237,15 @@ def test_word_flow_follows_the_catalogue_and_ends_at_a_clause():
     from chunk_fixtures import RETIRED_COMPOSE
     grammar=Grammar();grammar.load_from_grammar_file('complete.grammar')
     rules={operation_name(r):r for r in grammar.rules_upward if operation_name(r)}
-    # complete.grammar retired change, verb, modifier and preposition
-    # (28e060c45e); their flow is still catalogued, so the test declares
-    # them from their retired grammar lines.
+    # Compatibility grammars can still declare headed rules. The active
+    # grammar combines ideas with conjunction and ends lexical flow at part.
     retired=Grammar();retired.configure({'Symbolic': {'compose': {'rule': list(RETIRED_COMPOSE.values())}}})
     retired._reassign_space_roles_from_layer_classes()
     assert not set(RETIRED_COMPOSE) & set(rules)
     rules.update({operation_name(r):r for r in retired.rules_upward if operation_name(r)})
-    expected=dict(intersection=3,union=3,add=3,subtract=3,multiply=3,divide=3,
+    expected=dict(conjunction=3,disjunction=3,add=3,subtract=3,multiply=3,divide=3,
         **{'not':1,'non':1},modifier=1,preposition=2,surface=2,compound=2,
-        lower=1,lift=1,verb=1,change=0,part=0,whole=0,implies=0,ask=0,bind=1)
+        lower=1,lift=1,verb=1,part=0,whole=0,implies=0,ask=0,bind=1)
     assert rules['bind'].arity == 2 and rules['bind'].head_role == 1
     assert rules['modifier'].head_role == 1
     for name,mask in expected.items():
@@ -285,10 +284,10 @@ def test_word_flow_follows_the_catalogue_and_ends_at_a_clause():
     assert torch.equal(result[6,:2],words[6,:2].flip(0))
     compiled=torch.compile(lambda x:update_flow(x,choice,(0,1,2,3),(0,1)),backend='eager',fullgraph=True)
     torch.testing.assert_close(compiled(words),result,rtol=0,atol=0)
-    binary=[rules[name] for name in ('intersection','surface','change','swap')]
+    binary=[rules[name] for name in ('conjunction','surface','part','swap')]
     unary=[rules[name] for name in ('not','lower')]
     _, parts, ids = argument_inventory(formal_arguments(binary+unary))
-    # lower(a, intersection(black, cat)), then lift that NP with a VP word.
+    # Attach the description to the article, then form a part clause.
     # The description's two words both cross the declared head operand.
     program=NS(word_ids=torch.tensor(ids),actions=torch.tensor([
         [0,-1,0],[0,-1,1],[0,-1,2],[1,0,0],[1,1,0],
@@ -296,20 +295,20 @@ def test_word_flow_follows_the_catalogue_and_ends_at_a_clause():
     parts.observe_kept(program,binary,unary)
     place_types(parts.owner)
     for word in ids[1:3]:
-        for argument in ('intersection_argout1','surface_argin2','surface_argout1','change_argin1'):
+        for argument in ('conjunction_argout1','surface_argin2','surface_argout1','part_argin1'):
             assert word in parts.members(argument)
     assert {arg for arg in parts.arguments if ids[0] in parts.members(arg)} == {'surface_argin1'}
-    assert parts.members('change_argin2') == (ids[3],)
-    assert not any(parts.members(arg) for arg in ('change_argout1','not_argin1','lower_argin1'))
+    assert parts.members('part_argin2') == (ids[3],)
+    assert not any(parts.members(arg) for arg in ('part_argout1','not_argin1','lower_argin1'))
     # Geometry is independently placed; the old membership centroid is gone.
     from placement_fixtures import place_at
-    for name, point in (('intersection_argin1', [1.,0.,0.,0.]),
-                        ('intersection_argin2', [0.,1.,0.,0.]),
-                        ('intersection_argout1', [1.,1.,0.,0.])):
+    for name, point in (('conjunction_argin1', [1.,0.,0.,0.]),
+                        ('conjunction_argin2', [0.,1.,0.,0.]),
+                        ('conjunction_argout1', [1.,1.,0.,0.])):
         place_at(parts.owner, parts.concepts[name], point)
     cosines={(row['left'],row['right']):row['cosine'] for row in parts.collapse()}
-    assert cosines['intersection_argin1','intersection_argout1']==pytest.approx(2**-.5)
-    assert cosines['intersection_argin2','intersection_argout1']==pytest.approx(2**-.5)
+    assert cosines['conjunction_argin1','conjunction_argout1']==pytest.approx(2**-.5)
+    assert cosines['conjunction_argin2','conjunction_argout1']==pytest.approx(2**-.5)
 
 
 def test_kept_multiply_carries_both_operands_words_into_the_enclosing_np():

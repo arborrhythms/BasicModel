@@ -139,13 +139,25 @@ def test_configured_store_still_raises_when_full():
 def test_proposal_menu_never_offers_taxonomy_with_occurrence_operands():
     from test_normal_thought_controller import _catalog_world
     model, registry, _, part, whole = _catalog_world()
-    request = registry.form('isPart', part, whole)
-    bad = replace(request, role_refs=(('ltm', 'example', 123),
-                                      request.role_refs[1], ('ltm', 'example', 456)))
-    menu = registry.controller_candidates(bad, bad, bad)
-    assert not any(item.semantic_id == 'isPart' for item in menu)
-    assert any(item.semantic_id == 'isPart' for item in
-               registry.controller_candidates(request, request, request))
+    from Queries import _existing_row
+    from IntensionProcess import extend_row
+    request = registry.form('part', part, whole)
+    bad = replace(request, role_refs=(('ltm', 'example', part[1]),
+                                      request.role_refs[1], ('ltm', 'example', whole[1])))
+    # A geometric comparison can consume descriptions. An occurrence with
+    # the same number as a symbol must never become a graph seed.
+    cs = model.conceptualSpace
+    for ref in (bad.role_refs[0], bad.role_refs[2]):
+        with pytest.raises((ValueError, TypeError)):
+            _existing_row(cs, ref)
+    for ref in (part, whole):
+        row = _existing_row(cs, ref)
+        assert extend_row(cs, row)[row, 0, 0, 0] > 0
+    for source in (bad, request):
+        menu = registry.controller_candidates(source, source, source)
+        assert any(item.semantic_id == 'part' for item in menu)
+        assert all('taxonomy' not in dict(registry.descriptors[item.semantic_id].method_grants)
+                   for item in menu)
 
 
 def test_answer_rendering_does_not_reopen_a_completed_closing():
