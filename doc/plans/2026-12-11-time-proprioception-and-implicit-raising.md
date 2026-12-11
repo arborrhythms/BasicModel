@@ -27,18 +27,18 @@ The whole suite was not run on the final tree: Alec stopped it in favour of spot
 ### LTM
 
 1. **Rows are not reused.** "Deduplication is probably not necessary, and if it is a part of forgetting, it can happen host-side, inter-sentence."
-2. **Forgetting happens only during Sleep.**
+2. **Forgetting happens only during Sleep.** Run Sleep before saving the model so that the saved model includes the result.
 3. **Forgetting is simple**: "a simple reference count and recency based forgetting in LTM that preserves some maximal number of LTM entries specified in model file".
 4. **What is kept at a time is one head.** "'A store of clause trees' is not what is saved at every time step, but a single M0 or M1." Alec's guess of the record: "for every time, the `.when` (if in fact that is useful), a reference count, and an index pointing to the M1 or M0 that is the head of the remember()ed sentence."
 5. **There is no cross-linking.** "Dropping that entry should also remove the M0/M1 that it links to, and the descendants of that M1."
 
 As built, 1, 2 and 5 hold. For 3, the most rows a pass leaves is `forgetLowWater` × `ltmCapacity`, and a pass drops only where the store has reached `forgetHighWater`; the ranking is the row's `activity`, which rises at each access and decays at each pass, so it stands for the count and the recency together. For 4, there is no table of one record for each time: the head is itself a row of `Ideas`, what is under it is found through `Relations`, the count of the wholes that hold a part is computed in the pass, and every row carries a `.when`. Whether to store the record of ruling 4 is open.
 
-**Nothing calls Sleep.** No loop of training or serving calls `BasicModel.sleep`. Until a host does, a store that reaches `ltmCapacity` refuses its writes. When Sleep is called is open.
+**Save integration is pending.** Until the save path calls Sleep, a store that reaches `ltmCapacity` can refuse writes before the next save.
 
 ### The `.when`
 
-6. **A concept is opaque.** "`.state` is written at the observation, `.when` should be present and muxed into an opaque concept; nothing should slice or stamp that concept after that, except for state."
+6. **A concept is opaque.** Write `.when` as a field on each percept at creation and mux it into the concept. Gradients may subsequently modify that representation. Every consumer uses the composed intension as a whole, including when its percepts span several times. No consumer demuxes a concept to recover an age. The existing ruling on `.state` still applies.
 7. **The `.when` stored on LTM is a duplicate.** "Unless there is a client of the `.when` stored on LTM, please treat that `.when` as an erroneous duplication of the `.when` that is already blended inside of the concept from the addition of the `.when` to all of its conceptual constituents."
 
 The `.when` of a row is four wires of the row's own vector. The duplication is that the store overwrites them with the tick of the write (`RowTime.write_time` from `Ideas.append_idea` and `_write_point`). Its readers, and the ruling on each:
@@ -48,17 +48,17 @@ The `.when` of a row is four wires of the row's own vector. The duplication is t
 | A reference's mention history | `ReferenceClose.accessible` | "Needs order only, not `.when`, so just reference LTM via the existing index in the tensor" | Built |
 | The order of an `implies` rule | `Queries` | "The implies order is the M1 storage order" | Built |
 | The kind of a relation | `Relations.infer_relation_kind` | "May not actually be necessary" | Removed; nothing called it |
-| Recall by a time address | `EpisodicMemory.recall` | "Already content-based, since that's where the `.when` exists" | Stands as it is |
-| Ages, for the expectation and for Attention | `RowTime.compared`, `how_far_back`; from `Layers._prediction_inputs`, `Language.choose_operation`, `Models` | "Just expose the current time written to the `.when` written to subjective state" | To build: [Proprioception](#proprioception) |
+| Recall by a time address | `Memory.recall_intension(..., when=...)` | Match a temporal cue through the whole intension | Migrate the explicit time-band scoring |
+| Temporal context for expectation and Attention | `RowTime.compared`, `how_far_back` and their callers | Read the present from proprioception and use the whole intension | Migrate concept readers |
 | The stamp of the thought state | `Models._clause_end_state` | "The `.when` inside the concept should be sufficient" | To build |
 | Telling two witnesses apart | `PartClosing._distinct_member` | Goes with the explicit raising ([Raising](#raising-is-implicit)) | To build |
 
 To build:
 
 - **`_clause_end_state` stamps nothing.** Today it picks a time (the row's stamp, else the clause's `.when`, else the sentence's tick), writes it into the last four wires of the closed idea, and writes the `.where` of the top chunk before them. Both writes go. The idea is kept as it stands.
-- **The store stamps nothing.** `write_time` at a write goes once the ages are read from proprioception. A row then holds the `.when` its idea carried.
-- **Check first** what `.when` the loop leaves on the root of a clause. A root with no time reads as "no time" to every reader of it. This is not measured.
-- **`ClauseRow`'s `situation` label** reads whether a row has a time. It was not ruled on; it reads the idea's own wires and needs no change if a root carries its time.
+- **The store stamps nothing.** Remove the write-time overwrite from idea writes. A delayed write preserves the composed intension.
+- **Trace composition.** Follow a clause built from percepts observed at different times. Compare the whole root before and after close and storage.
+- **Audit `ClauseRow.situation`.** It tests a row for time. Migrate any classification that depends on inspecting the temporal wires of a composed idea.
 
 A spy on the readers over three training tests of [Complex WFFs](2026-12-10-complex-wff-and-fork-retirement.md) counted the age read some seventeen thousand times, the mention history about nineteen hundred and the thought-state stamp about a hundred. The age count includes values read from STM.
 
@@ -67,7 +67,7 @@ A spy on the readers over three training tests of [Complex WFFs](2026-12-10-comp
 8. **The subjective state is a modality.** "Please make sure that state is tracked via a proprioception modality that is a simple record of previous mental state."
 9. **What it holds.** "The 16 attention nodes, the now, and what had been state carried on the Model (delegated to STM?) should be a part [of] subjective state."
 10. **How it is read.** It is "exposed via a PI that allows collection by basic concepts, just like text and intensity modalities".
-11. **Ages come from it.** The expectation and Attention "might read STM, which can have a `.when`", and the age they need comes from the present on the subjective state, "much as attention keeps 16 units of state".
+11. **The present comes from proprioception.** Attention and expectation use that record alongside the composed intension. Temporal information in the concept remains learned and may have no single age.
 
 The [Attention specification](2026-12-10-attention-look-act.md#proprioception) already defines proprioception as rows of the first Π that no input feeds, in two kinds: the record of the last round, and Attention's own percepts (`architecture.attentionPercepts`, sixteen proposed). This spec adds to it:
 
@@ -81,7 +81,7 @@ To build (the form is Claude's proposal):
 
 - A range `proprioception` in the registry, with a Π over it, so that basic concepts collect over its rows as they do over the rows of text and intensity.
 - One record of the previous mental state, written to that range each step: the record of the last round, Attention's percepts, the now, and the carried state. Each step replaces the last.
-- The readers of an age take the now from that record. `RowTime.compared` and `how_far_back` then compare a value's own `.when` with it, as they do today with the model's present; what changes is where the present is read from, so that nothing reaches outside the state.
+- Expose the current clock on the proprioceptive record. Retire the use of `RowTime.compared` to extract and replace temporal coordinates in a concept presented to Attention or expectation.
 - An inventory of what is carried on the model and what moves. "Delegated to STM?" is Alec's question and is not answered here.
 
 What the Attention specification says of proprioception holds for the additions: the graph uses them as it will, they are present without a look, they are not part of the sentence, and the writes of the record carry no gradient.
@@ -125,7 +125,7 @@ The principles are in [Architecture](../Architecture.md#decided-in-direction-rai
 - **Denial.** Order in time only adds membership. "X is not a Y" needs the against lane of the stored relation replayed by consolidation.
 - **Incidental sequence.** Every adjacent pair in a sentence also induces a membership. The penalty on the weights and repetition thin those; what is asserted and what is incidental differ in degree only.
 - **Consolidation's source.** `Consolidation.run_on_space` replays the queue the explicit closing fills (`pending_relations`). With that closing gone it must read LTM.
-- **Sleep.** Consolidation runs only in Sleep, which nothing calls.
+- **Sleep.** The save path must run Sleep, including consolidation, before serializing the model.
 
 ### Candidates
 
@@ -188,12 +188,12 @@ These were ruled in the same review. The first three are built.
 
 Alec: "All of this should be added in conjunction with the Attention changes, then, in 1.1, although I don't know in what sequence." A proposed sequence (Claude's), against the steps of the [Attention specification](2026-12-10-attention-look-act.md#order-of-work):
 
-1. **The thought state stamps nothing.** Measure the `.when` on a clause's root first. Depends on nothing else.
+1. **The thought state stamps nothing.** Trace the whole clause root through close.
 2. **Proprioception's range and record**, with Attention step 3 (the record of the last round): the range in the registry, its Π, the now and the carried state. Attention's percepts join at Attention step 4.
-3. **Ages from proprioception; the store stamps nothing.** After step 2.
+3. **Expose the present through proprioception and migrate readers to whole intensions.** Remove the store stamp. After step 2.
 4. **Candidates take part in the graph**, with the delayed activations as input to a Σ's.
 5. **The field form of the Π.** With or after step 4, since the Π's candidates change width.
-6. **Consolidation reads LTM, and Sleep is called.** Before step 7.
+6. **Consolidation reads LTM during pre-save Sleep.** Before step 7.
 7. **The explicit raising is removed**, with `raiseEvidence`, `alloc.raised` and their tests. After steps 4 to 6, or nothing above order zero forms.
 8. **`query` becomes `recall`;** MTM takes an LTM reference at a recall.
 
@@ -201,22 +201,20 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 
 ## Acceptance checks
 
-1. No write to `Ideas` changes the `.when` wires of the idea it is given.
+1. Delaying an idea write leaves the stored intension identical to the intension supplied at the write.
 2. `_clause_end_state` leaves the closed idea's wires as it found them.
-3. The expectation and Attention give the same ages as before step 3 on a fixed reading, read from the record.
+3. Compose a clause from percepts created at different times and delay its write. Verify creation sets each percept’s time, then exercise Attention, expectation and recall with concept time-band access disabled. They consume the composed intension without requiring a scalar age.
 4. The proprioception range is in `WhereRegistry`, shares no place with another range, and a basic concept can hold an entry on its rows.
 5. A candidate's output is among its layer's outputs, and a loss on the layer above moves its weights with `layer.candidates` absent.
 6. A then B, presented repeatedly, leaves an entry of B on A's delayed column, and B then A does not leave the same one.
 7. Two concepts that share coordinates raise one Π row singly; a row over coordinates two concepts supply is raised only by both.
 8. With the explicit paths removed, a class said in sentences and replayed in Sleep is read by `wholes`.
-9. LTM is the same before and after every boundary that is not a Sleep (built: `test_forgetting.py::test_nothing_but_sleep_forgets`).
+9. Eviction happens only in Sleep. Save a model with eligible rows, reload it and verify the saved state includes the effects of pre-save Sleep.
 10. A pass leaves no idea whose whole it dropped (built: `test_item11_state_and_wff.py::test_forgetting_drops_a_remembered_sentence_whole`).
 
 ## Open
 
-- When Sleep is called, and by what.
 - Whether the record of ruling 4 is stored.
-- What `.when` a clause's root carries.
 - What of the model's carried state moves, and whether to STM.
 - Whether the cognitive state is delayed as ruling 12 says.
 - The items left open by the review: whether a compiled run persists a WFF; the trial's index written onto STM before selection; ordinary recall over a WFF untested; no gradient for a row with no clause; the thirteen failures by order.
@@ -225,3 +223,13 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 ## Documents to change when this is built
 
 [Architecture](../Architecture.md) (the counted raise, the candidates, the Π above order zero, `Ideas` rows and their time), [STM](../STM.md), [Params](../Params.md) (`raiseEvidence`, `candidateNodes`, the forgetting settings), [Glossary](../Glossary.md), [Testing](../Testing.md), the [Attention specification](2026-12-10-attention-look-act.md#proprioception), and [todo](../../todo.md).
+
+## Review notes for Gemini on main `220910533`
+
+**Time and recall — steps 1 to 3 and 8.** Trace delayed writes and a clause composed from two observation times. The [current comparator](../../bin/RowTime.py) slices the idea, and [intension recall](../../bin/Memory.py) scores an optional four-wire time address separately. Migrate both paths and exercise them through ordinary Attention and recall. Update the `query` spelling in [ModelLoop](../ModelLoop.md) with step 8 and retain its “concludes nothing” contract.
+
+**Proprioception and Attention — one shared interface.** Give the Attention and modality implementers the same two-round trace. Specify what the first round sees after reset, when the current clock becomes visible, and which round supplied the previous action and the 16 Attention values. Include two batch rows with only one attending. Reading the record twice should expose the same observation. Trace the first cognition call after `remember` separately to distinguish the carried cognitive field in ruling 12 from the reconstruction residual. These checks can proceed alongside the time trace.
+
+**Implicit raising — steps 4 to 7.** Split candidate participation and LTM rehearsal into independent assignments. Join them before retiring the explicit raise. For participation, follow a candidate through an ordinary upper-layer loss, promotion and a checkpoint round trip. For rehearsal, start from a saved sentence after reload with an empty pending queue. Compare repeated A–B with B–A, and an affirmed membership with its denial. Check the result through `wholes` with the explicit path disabled. For the field Π, add a control in which one concept supplies the same weighted field as two concepts together. Their Π outputs must agree on the same lane. Check 7 can establish sensitivity to jointly supplied coordinates only when each individual input lacks a required coordinate. Decide the coordinate encoding and how existing Π checkpoints load before changing row width.
+
+**Sleep and retention — steps 6 and 8.** [The existing test](../../test/test_forgetting.py) calls Sleep directly. Add a save/reload integration test with one evictable head and another referenced by MTM. Verify that eviction is reflected in the saved model and the retained reference resolves to the same head and descendants after compaction. [sleep_pass](../../bin/Forgetting.py) already gathers retained occurrences from working memory.
