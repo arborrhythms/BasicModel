@@ -1,6 +1,6 @@
 # Attention, `look` and `act`: one chooser and two operator networks
 
-*Specification, 2026-12-10. **Not built.** An Item 1.1 deliverable, to be built after [Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md) is complete. It records Alec's rulings of 2026-12-10 on what the attention network reads and produces, and proposes the detail needed to build them. Where a point is a proposal and not a ruling, it says so.*
+*Specification, 2026-12-10. **Not built.** An Item 1.1 deliverable, to be built after [Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md) is complete. It records Alec's rulings of 2026-12-10 and 2026-12-11 on what the attention network reads and produces, and proposes the detail needed to build them. Where a point is a proposal and not a ruling, it says so.*
 
 ## Decisions
 
@@ -17,12 +17,14 @@ Rulings (Alec, 2026-12-10):
 
 9. **These percepts are proprioception, and the graph may make whatever use of them it will.** Proprioception was left out of the model. Attention is the one thing added to the conceptual state from subjective experience.
 10. **`look` and `act` read them.** Both networks are clients of the network's activation.
+11. **There is no delimiter context.** Attention knows nothing of delimiters as such. A delimiter is a percept, and the model learns that it is significant as it learns any other; that will take longer to train.
+12. **Attention's hidden layer has a width of its own**, `architecture.attentionWidth`.
 
 Proposals (Claude), needed to build the rulings:
 
-11. **The loop's record of the last round is proprioception as well**: which operator was chosen, whether it ran, and three rows for the loop state that lives on neither cognition nor STM ([Proprioception](#proprioception)). Ruling 4 asks for a node for each executed operator; making those nodes percepts of the same kind as Attention's own gives one rule for both.
-12. **What the STM view gains** ([STM](#stm)).
-13. **The three networks share one encoding of their inputs**, each with its own layers above it ([The shared encoding](#the-shared-encoding)).
+13. **The loop's record of the last round is proprioception as well**: which operator was chosen, whether it ran, and three rows for the loop state that lives on neither cognition nor STM ([Proprioception](#proprioception)). Ruling 4 asks for a node for each executed operator; making those nodes percepts of the same kind as Attention's own gives one rule for both.
+14. **What the STM view gains** ([STM](#stm)).
+15. **The three networks share one encoding of their inputs**, each with its own layers above it ([The shared encoding](#the-shared-encoding)).
 
 ## Names
 
@@ -101,6 +103,7 @@ What holds for both kinds:
 - **`look` and `act` read them as Attention does**, because all three are clients of the network's activation (ruling 10). They read the rows as they stand when the operator runs, so they see what Attention wrote in the same round.
 - **They are present without a look.** No request selects them and no occurrence in the sentence's percept bank holds them.
 - **They are not part of the sentence.** The open look does not return them, `act` does not write them, and the row's reconstruction is not charged for them.
+- **What they cause is charged like anything else.** Because the graph uses them freely, some activity in the field will come from the model's sense of itself and not from the sentence. If that activity leaks into a remembered idea, the idea holds something the sentence did not and the row is charged for it; if it leaks into a stroke, the output loss charges it. No special rule is added. The charge is the pressure that teaches the graph to use proprioception for control and to keep it out of what it says (Alec, 2026-12-11: not a problem).
 
 The record of the last round:
 
@@ -156,6 +159,7 @@ percepts = sigmoid(write · h + write_bias)
 - `first`, `stm_proj`, `op_head`, `op_bias`, `write` and `write_bias` are Attention's own. `op_head` and `op_bias` exist now; the trunk is new, since today Attention borrows `RequestRead`'s.
 - Legality and sampling are unchanged ([`ComposeRounds.choose`](../../bin/Attention.py)).
 - Nothing is added to `h` after the trunk.
+- `architecture.attentionWidth` sizes `h`, starting at 64. `architecture.requestReadWidth` goes on sizing `look` and `act`.
 
 ## `look`
 
@@ -198,10 +202,13 @@ The operands are those of the table of loop operators in [ModelLoop](../ModelLoo
 | The open look's own path | `open_request`, and the `open` argument of `attend`, `mapped_look`, `look` and `_trace` | `look` with the full request |
 | The match of the request's `.where` against operator places | `op_where_scale`, `WhereRegistry.operation_where_codes` | `op_head` alone |
 | The second scorer | `OperationSelectionLayer.menu_scores` for the loop's round, with `attention_proj` | `AttentionNetwork` is the one scorer of a round |
+| The delimiter context | `delimiter_binding`, `delimiter_effect`, `read_delimiter`; `delimiter_context` in `LookInputs`, `choose_look`, `dispatch_scores` and [ReadingMemory.py](../../bin/ReadingMemory.py) | Nothing (ruling 11) |
 | `architecture.separateChooser` | [model.xml](../../data/model.xml), [model.xsd](../../data/model.xsd), nine test files | Nothing. The choice and the request no longer share a trunk |
 | The request as an output of Attention | `AttentionNetwork.sensory_request`, `step` | `look` forms it |
 
-The delimiter context is added to the tree key today and has no home after it goes ([Open questions](#open-questions), 1).
+The delimiter context is a learned vector. When a look lands on a delimiter, the delimiter's byte selects the vector, which is added to the tree key and stays there until the next delimiter replaces it. It is a route from the input to the choice that bypasses cognition, and it is removed outright (ruling 11).
+
+One thing must go with it. A look that lands on a delimiter leaves the field unchanged today (`next_field` in `SentenceAttends.py`), so the delimiter reaches cognition by no route but the context. For the model to learn delimiters as percepts, such a look must change the field as any look does.
 
 Removed parts leave no legacy path and no test. Checkpoints made before this change do not load into the three networks.
 
@@ -240,16 +247,17 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 8. The request is computed only for rows that chose `look` or a fragment operator.
 9. `act`'s stroke is unchanged by STM while its STM projection is zero, and changes with STM once the projection is not zero.
 10. `act`'s stroke does not change when only the place of the last look changes.
-11. No source file, configuration file or schema names `separateChooser`, `tree_key`, `loop_context` or `place_state`.
+11. No source file, configuration file or schema names `separateChooser`, `tree_key`, `loop_context`, `place_state`, `delimiter_context` or `read_delimiter`.
 12. A loss on one round's scores gives a gradient on the write head through the percepts written the round before, and a loss on a look's request gives one through the percepts written in the same round.
 13. Before its branch is removed, the open look made by the ordinary path under the full request returns the same field, the same activity over the occurrences and the same `.state` as the open branch.
 14. After it is removed, no function in the look's path takes an `open` argument, and `open_request` does not exist.
 15. The proprioceptive rows are absent from what the open look returns, from every request's selection, and from the stroke.
-16. Step 6's two runs are recorded in [Testing](../Testing.md).
+16. A look that lands on a delimiter changes the field as a look on any other percept does.
+17. Step 6's two runs are recorded in [Testing](../Testing.md).
 
 ## Documents to change when this is built
 
-- [Attention](../Attention.md) is rewritten. It is already out of date: it says the request asks 0 on the against lane, and that `remember` clears STM.
+- [Attention](../Attention.md) is rewritten. It is already out of date: it says the request asks 0 on the against lane, and that `remember` clears STM. The rewrite carries the note on reconstruction from [Proprioception](#proprioception).
 - [ModelLoop](../ModelLoop.md): the Attention section, and `attend` throughout.
 - [Glossary](../Glossary.md): Attention network, Request, and a new entry for `look`.
 - [Operator catalogue](../OperatorCatalogue.md): `attend` becomes `look`.
@@ -257,12 +265,11 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 
 ## Open questions
 
-1. **The delimiter context.** It is a learned read made when a delimiter is looked at (`read_delimiter`), added to the tree key. Options: a row of the loop's record, or nothing, on the ground that the delimiter was a percept and is in the trace. Not decided.
-2. **Width.** All three networks take `architecture.requestReadWidth` (64) today. Whether Attention wants a different width from `look` is not known.
-3. **Reconstruction.** The graph may use proprioception freely, so it will change the field that the operators act on and that the row's reconstruction is compared with. The percepts themselves are not charged. Whether the activity they cause in concepts should be is not decided.
+None at this date. Three were raised and settled on 2026-12-11: the delimiter context is removed (ruling 11), Attention has a width of its own (ruling 12), and reconstruction needs no special rule ([Proprioception](#proprioception)).
 
 ## Not examined
 
+- The rest of the handling of delimiters: the `Delimiter1` to `Delimiter8` operators of [the grammar](../../data/complete.grammar), and the marking of delimiter words in a reading (`state.delimiters`). Ruling 11 removes the context; whether these stay is not settled here.
 - The generate walk and the thought phase score their choices on the same chooser table as the loop (`generate_logits`). This spec covers the round's choice in the compose loop only.
 - Which optimizer group owns each module after the split, and whether a shared STM embedding can belong to one group while three losses reach it.
 - Departures. [Complex WFFs](2026-12-10-complex-wff-and-fork-retirement.md#credit-without-the-fork) changes how a sampled choice is credited; this spec assumes its outcome and adds nothing to it.
