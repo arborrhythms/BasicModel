@@ -1248,6 +1248,13 @@ these tests, run on its own source.
     - Step 3 (`57eed2696f`, `-n 6`): `175 failed, 7919 passed, 52 errors`. Of the 25 not in the baseline's list, 12 were stale tests fixed in `8e3105b1de` and `0d43c38fd5`.
     - The other 13, with the 12, run as nineteen files on the baseline and on `0d43c38fd5`: baseline `12 failed, 451 passed`; `0d43c38fd5` `11 failed, 451 passed`, every failure also in the baseline's list. Those 13 fail by the order of the tests in a worker.
     - MPS Inductor `B=8` `bf16` `--mode all` on `57eed2696f`: **`total_breaks=0`**, **`conflicts=0`**, no OOM, steady `0.788 sent/s`.
+- **Item 1.1 Codex #2–#5 Integration onto Claude Stage 2 (`36cb296341`, `263448fdf5`, `fc2839826f`, `1fe8fc753a`, 2026-12-11):**
+  - **Merged Branches:** Cleanly merged `origin/codex/scene-field-gradient` (`36cb296341`), `origin/codex/operator-device-placement` (`263448fdf5`), `origin/codex/nonloop-regressions` (`fc2839826f`), and `origin/codex/grammar-thought-residue` (`1fe8fc753a`) onto `main` (`cef902b276`) with zero conflicts.
+  - **Local CPU Verification (`BASICMODEL_DEVICE=cpu`):**
+    - Batch A (`test_item16_scene_field.py`, `test_operator_catalogue.py`, `test_intension_process.py`, `test_familiar_tier.py`, `test_item17_places.py`, `test_item18_perceptual_scalar.py`, `test_verb_learning.py`): **`106 passed, 2 skipped, 0 failed`** (`439.02s`).
+    - Batch B (`test_grammar_sections.py`, `test_item13_pending_utterance.py`, `test_item6_2_thinking.py`, `test_math_chain_repair.py`, `test_negative_expectation.py`, `test_parts_of_speech.py`, `test_reasoning_cde_model.py`, `test_replacement_kernel_contracts.py`, `test_taxonomy_entry.py`, `test_taxonomy_policy.py`, `test_thought_answer_adapters.py`, `test_thought_intuition.py`, `test_unified_thought_controller.py`): **`146 passed, 9 skipped, 0 failed`** (`359.35s`).
+    - Batch C (`test_item11_state_and_wff.py`, `test_forgetting.py`, `test_synthetic_math.py`, `test_model_defaults.py`, `test_item135_symbol_access.py`, `test_doc_links.py`): **`179 passed, 1 xpassed, 0 failed`** (`119.70s`).
+    - Spot-check `test_item18_trust.py -k test_55`: **`1 failed`** (`assert int(store.forget_passes) == before + 1` fails `0 == 1` after `220910533b` removed `Forgetting.serving_pass`).
 
 ## Future work: bounded fixture reuse
 
