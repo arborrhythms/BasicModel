@@ -1,5 +1,5 @@
 """Basic-level occurrences and their promoted, fixed-capacity percept table."""
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 
 import torch
 from torch import nn
@@ -154,6 +154,19 @@ class PerceptBank:
         require_sentence_tensor((~valid | (names[at] == rows)).all(), 'missing basic percept in sentence bank')
         return torch.where(valid[..., None], codes_table[at], 0.)
 
+    def _with_table(self, table, read_basis=None):
+        """Shallow copy updating ``table`` and ``read_basis`` without re-running
+        ``__post_init__`` (avoiding ``len(self.rows)`` Dynamo guards)."""
+        out = object.__new__(type(self))
+        for name in _PERCEPT_BANK_FIELDS:
+            object.__setattr__(out, name, getattr(self, name))
+        object.__setattr__(out, 'table', table)
+        object.__setattr__(out, 'read_basis', read_basis)
+        return out
+
+
+_PERCEPT_BANK_FIELDS = tuple(f.name for f in fields(PerceptBank))
+
 
 @dataclass(frozen=True)
 class Attended:
@@ -240,17 +253,17 @@ def stamp_bank_state(bank, state_pair, *, basic=None):
         new_table = torch.cat((table[..., :prefix_cols], tail), dim=-1)
     else:
         new_table = torch.cat((table, tail), dim=-1)
-    out = replace(bank, table=new_table)
-    for attr in ('scope', 'place_axes', 'where_meta', 'rows_read_meta'):
-        val = getattr(bank, attr, None)
-        if val is not None:
-            object.__setattr__(out, attr, val)
+    new_basis = None
     if (basic is not None and bank.read_basis is not None and not had_state
-            and getattr(basic, 'state_entries', None) is not None and bank.rows):
-        part, whole, live, stored = bank.read_basis
-        sf = field_factor(state_of(new_table, bank.width), basic._state_entries(bank.rows, new_table))
-        object.__setattr__(out, 'read_basis', (part, whole, live * sf, stored * sf))
-    return out
+            and getattr(basic, 'state_entries', None) is not None):
+        row_ids = getattr(bank, 'row_ids', None)
+        has_rows = (row_ids is not None and row_ids.shape[0] > 0) if torch.compiler.is_compiling() else bool(bank.rows)
+        if has_rows:
+            part, whole, live, stored = bank.read_basis
+            rows_arg = row_ids if row_ids is not None else bank.rows
+            sf = field_factor(state_of(new_table, bank.width), basic._state_entries(rows_arg, new_table))
+            new_basis = (part, whole, live * sf, stored * sf)
+    return bank._with_table(new_table, read_basis=new_basis)
 
 
 def attended(bank):
