@@ -203,3 +203,58 @@ def test_teacher_curriculum_and_deepcopy_ownership(tmp_path, monkeypatch, eager_
         assert any(r['source'] == 'scalar' for r in demo['modalities'])
     finally:
         model.End()
+
+
+def test_clause_corpus_partitions_and_ambiguous_observations():
+    from secrets import randbits
+    from SyntheticMath import clause_examples
+    splits = ('train', 'validation', 'test')
+    texts = {}
+    for split in splits:
+        cases = clause_examples(split)
+        assert examples('sentences', split, randbits(64), 1, (4, 4, 1))[-len(cases):] == cases
+        texts[split] = {case.text for case in cases}
+        assert all(isinstance(case.answer, str) and case.prompt for case in cases)
+    assert all(not texts[a] & texts[b] for a in splits for b in splits if a != b)
+    scene = [case for case in cases if case.text == 'I saw the man with the telescope']
+    assert {case.answer for case in scene if not case.context} == {'I', 'man', 'telescope'}
+    assert {case.context: case.answer for case in scene if case.context} == {
+        ('I carried the telescope',): 'I', ('the man carried the telescope',): 'the man'}
+    assert {'Alec helped Bea', 'Bea helped Alec'} <= texts['test']
+
+
+def test_clause_exam_reuses_one_read_and_requires_both_clauses():
+    from types import SimpleNamespace
+    from Assessment import assess_math_examples
+    from SyntheticMath import clause_examples
+    cases = [case for case in clause_examples('test') if ' and ' in case.text]
+    reads = []
+    questions = []
+
+    def understand(text):
+        reads.append(text)
+        return [clause.split() for clause in text.split(' and ')]
+
+    def resolve(reading, question):
+        questions.append(question.prompt)
+        if 'both' in question.prompt:
+            return 'yes' if all(verb == 'helped' for _, verb, _ in reading) else 'no'
+        clause = reading[0 if 'first' in question.prompt else 1]
+        return clause[-1] if 'was' in question.prompt else clause[0]
+
+    model = SimpleNamespace(eval=lambda: None, inputSpace=SimpleNamespace(prepInput=lambda items: items[0]),
+                            dispatch_per_row_reset=lambda _: None, understand=understand, resolveAnswer=resolve,
+                            reverseOutput=lambda reading, answer: SimpleNamespace(texts=[answer]))
+    records = assess_math_examples(model, cases)
+    assert len(reads) == len(set(reads)) == 6
+    assert questions == [case.prompt for case in cases]
+    assert len(records) == 30 and all(row['correct'] for row in records)
+    joint = [row for row in records if row['input'] == 'Alec helped Bea and Bea helped Alec']
+    assert [row['returned'] for row in joint] == ['Alec', 'Bea', 'Bea', 'Alec', 'yes']
+
+    # A reader that looks at the first clause alone misses each reversed
+    # subject/object and each counterexample with a different second verb.
+    model.understand = lambda text: [understand(text)[0]] * 2
+    errors = [row for row in assess_math_examples(model, cases) if not row['correct']]
+    assert {row['task'] for row in errors} == {'clause subject', 'clause object', 'agreement'}
+    assert sum(row['task'] == 'agreement' for row in errors) == 2

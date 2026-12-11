@@ -92,6 +92,41 @@ def collection_scene(groups, shape, rng):
     return [[*next(places), light] for size, light in zip(groups, lights) for _ in range(size)]
 
 
+def clause_examples(split):
+    """Questions about the text alone. Both directions of a pair stay together."""
+    first, second, person, instrument = {
+        'train': ('Jo', 'Lee', 'woman', 'camera'),
+        'validation': ('Sam', 'Bo', 'child', 'binoculars'),
+        'test': ('Alec', 'Bea', 'man', 'telescope'),
+    }[split]
+    scene = f'I saw the {person} with the {instrument}'
+    # Neither attachment is privileged. Only the common observations are scored.
+    cases = [Example('observation', scene, 'I', prompt='who saw someone ?'),
+             Example('observation', scene, person, prompt='who did I see ?'),
+             Example('observation', scene, instrument, prompt='what object was mentioned ?')]
+    # The same ambiguous sentence also follows evidence for either possessor.
+    # The question asks for an object in the story, never a parse identifier.
+    for owner in ('I', f'the {person}'):
+        cases.append(Example('observation', scene, owner, (f'{owner} carried the {instrument}',),
+                             prompt=f'who carried the {instrument} ?'))
+    for a, b in ((first, second), (second, first)):
+        cases.append(Example('subject', f'{a} helped {b}', a, prompt='who helped ?'))
+        cases.append(Example('object', f'{a} helped {b}', b, prompt='who was helped ?'))
+        # Vary either predicate independently. A one-clause shortcut fails
+        # one of the two minimal contrasts, even with the operands reversed.
+        for left, right in (('helped', 'helped'), ('thanked', 'helped'), ('helped', 'thanked')):
+            text = f'{a} {left} {b} and {b} {right} {a}'
+            for position, subject, verb, patient in (
+                    ('first', a, left, b), ('second', b, right, a)):
+                cases.append(Example('clause subject', text, subject,
+                                     prompt=f'who {verb} in the {position} clause ?'))
+                cases.append(Example('clause object', text, patient,
+                                     prompt=f'who was {verb} in the {position} clause ?'))
+            cases.append(Example('agreement', text, 'yes' if left == right == 'helped' else 'no',
+                                 prompt='was someone helped in both clauses ?'))
+    return cases
+
+
 def examples(stage, split, seed, count, shape):
     """Generate count facts, each in every presentation mode of the stage."""
     if stage not in STAGES or split not in ('train', 'validation', 'test') or count < 1:
@@ -111,6 +146,8 @@ def examples(stage, split, seed, count, shape):
             selected[0] = (2, 3)
         for fact in selected:
             result.extend(_render(stage, split, fact, shape, rng))
+    if stage == 'sentences':
+        result.extend(clause_examples(split))
     return result
 
 

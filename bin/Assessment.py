@@ -828,26 +828,48 @@ def assess_math_examples(model, cases):
     from Spaces import SentenceTooLong
     state = _State(model)
     records = []
-    for case in cases:
-        record = dict(task=case.task, input=case.text, context=case.context, prompt=case.prompt,
-                      expected=case.answer, correct=False)
+    from itertools import groupby
+    # Ask every question about one clause group of the same understanding.
+    # Independent probes restore the post-reading state before the next question.
+    def stimulus(case):
+        if case.task in ('observation', 'clause subject', 'clause object', 'agreement'):
+            return case.text, case.context
+        return object()
+
+    for _, group in groupby(cases, key=stimulus):
+        group = list(group)
+        first = group[0]
         with preserved(model, state):
             try:
                 model.dispatch_per_row_reset([True])
-                present_context(model, case.context)
-                reading = model.understand(model.inputSpace.prepInput([case.text]))
-                question = What.inference(0, prompt=case.prompt)
-                answer = model.reverseOutput(reading, model.resolveAnswer(reading, question))
-                if isinstance(case.answer, float):
-                    field = intensity(model, answer)
-                    value = float(field.item()) if field is not None and field.numel() == 1 else None
-                    record.update(returned=value, correct=value is not None and abs(value-case.answer) <= .5/255.)
-                else:
-                    value = answer.texts[0] if answer.texts else None
-                    record.update(returned=value, correct=value == case.answer)
+                present_context(model, first.context)
+                reading = model.understand(model.inputSpace.prepInput([first.text]))
             except SentenceTooLong as error:
-                record['unavailable'] = str(error)
-        records.append(record)
+                for case in group:
+                    records.append(dict(task=case.task, input=case.text, context=case.context,
+                                        prompt=case.prompt, expected=case.answer, correct=False,
+                                        unavailable=str(error)))
+                continue
+            snapshot = _State(model) if len(group) > 1 else None
+            for case in group:
+                record = dict(task=case.task, input=case.text, context=case.context, prompt=case.prompt,
+                              expected=case.answer, correct=False)
+                try:
+                    question = What.inference(0, prompt=case.prompt)
+                    answer = model.reverseOutput(reading, model.resolveAnswer(reading, question))
+                    if isinstance(case.answer, float):
+                        field = intensity(model, answer)
+                        value = float(field.item()) if field is not None and field.numel() == 1 else None
+                        record.update(returned=value, correct=value is not None and abs(value-case.answer) <= .5/255.)
+                    else:
+                        value = answer.texts[0] if answer.texts else None
+                        record.update(returned=value, correct=value == case.answer)
+                except SentenceTooLong as error:
+                    record['unavailable'] = str(error)
+                finally:
+                    if snapshot is not None:
+                        snapshot.restore()
+                records.append(record)
     return records
 
 
