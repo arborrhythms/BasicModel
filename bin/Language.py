@@ -7100,6 +7100,7 @@ class OperationSelectionLayer(nn.Module):
         # The budget's code holds no learned state; kept out of the modules.
         object.__setattr__(self, '_budget_encoding', budget_encoding())
         self.separate_chooser = bool(TheXMLConfig.get("architecture.separateChooser", default=False))
+        self.use_proprioception = bool(TheXMLConfig.get("architecture.useProprioception", default=True))
         self.d_model = int(d_model)
         self.ops = nn.ModuleList(ops)
         self.unary_ops = nn.ModuleList(unary_ops)

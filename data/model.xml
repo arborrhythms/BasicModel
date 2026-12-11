@@ -18,6 +18,9 @@
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
     <separateChooser>false</separateChooser>
+    <!-- Keep proprioception's record of the last round for Attention to
+         read (Alec, 2026-12-11). -->
+    <useProprioception>true</useProprioception>
     <reconstructionJitter>0</reconstructionJitter>
     <explorePaths>1</explorePaths>
     <measureCollapseWordlines>false</measureCollapseWordlines>

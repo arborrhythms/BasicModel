@@ -2123,7 +2123,7 @@ class Attends:
                 delimiter_context=inputs.delimiter_context,
                 separate=chooser.separate_chooser,
             )
-        if not torch.compiler.is_compiling():
+        if getattr(chooser, 'use_proprioception', True) and not torch.compiler.is_compiling():
             # Proprioception's record of the last round, as this round finds
             # it. Nothing reads it yet (Attention specification, step 3).
             from Proprioception import last_round

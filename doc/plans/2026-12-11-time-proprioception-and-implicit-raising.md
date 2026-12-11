@@ -56,7 +56,7 @@ The `.when` of a row is four wires of the row's own vector. The duplication is t
 To build:
 
 - **`_clause_end_state` stamps nothing** (built). It used to pick a time (the row's stamp, else the clause's `.when`, else the sentence's tick), write it into the last four wires of the closed idea, and write the `.where` of the top chunk before them. Both writes are gone, and the kept idea is the clause's point and not the stored row. The node's own time column in STM keeps the clause's `.when`.
-- **A root often holds no time of its own** (measured over 109 closes of the loop, MTM and forgetting tests: 65 roots with an empty time band, which the stamp had been filling). The words of those fixtures carry no `symbol_when`. Where a percept is given a time it reaches the root through the head at each compose (`Language`, the `percept_band`). The stored row still gets the store's stamp until step 3.
+- **A root often holds no time of its own** (measured over 109 closes of the loop, MTM and forgetting tests: 65 roots with an empty time band, which the stamp had been filling). The words of those fixtures carry no `symbol_when`. Where a percept is given a time it reaches the root through the head at each compose (`Language`, the `percept_band`). The stored row still gets the store's stamp until step 3. A second measure, of every node of the tree at 245 closes: a node's wires hold a time exactly where its time column does, so the mux is in place; 52 of 114 leaves held no time in either, and why they were given none is not traced.
 - **The store stamps nothing.** Remove the write-time overwrite from idea writes. A delayed write preserves the composed intension.
 - **Trace composition.** Follow a clause built from percepts observed at different times. Compare the whole root before and after close and storage.
 - **Audit `ClauseRow.situation`.** It tests a row for time. Migrate any classification that depends on inspecting the temporal wires of a composed idea.
@@ -80,6 +80,8 @@ The [Attention specification](2026-12-10-attention-look-act.md#proprioception) a
 
 To build (the form is Claude's proposal):
 
+- **The range may change the codes of existing checkpoints** (Alec, 2026-12-11: "the range should be allowed to update existing checkpoints").
+- **`architecture.useProprioception`**, true in the model file, "so that attention can read it" (Alec). Built as the switch of the record; Attention's read of it is not built.
 - A range `proprioception` in the registry, with a Π over it, so that basic concepts collect over its rows as they do over the rows of text and intensity.
 - One record of the previous mental state, written to that range each step: the record of the last round, Attention's percepts, the now, and the carried state. Each step replaces the last.
 - Expose the current clock on the proprioceptive record. Retire the use of `RowTime.compared` to extract and replace temporal coordinates in a concept presented to Attention or expectation.
