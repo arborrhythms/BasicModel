@@ -1239,6 +1239,16 @@ these tests, run on its own source.
     - Post-fix `test/test_item18_trust.py`: **`14 passed, 0 failed`** (`488.24s`).
     - Pre-fix Batch 1 remainder (`test_ltm_consolidation.py`, `test_output_path_supervised.py`, `test_output_walk.py`, `test_synthetic_math.py`, `test_assessment.py` — untouched by the `test_item18_trust.py` edit): **`100 passed, 23 skipped, 0 failed`** (combined run prior to `test_item18_trust.py` fix: `113 passed, 23 skipped, 1 failed`, `548.68s`).
     - Batch 2 (`test_item11_state_and_wff.py`, `test_model_defaults.py`, `test_data_ownership_contract.py`, `test_item135_symbol_access.py`, `test_doc_links.py`): **`129 passed, 0 failed`** (`214.38s`).
+- **Item 1.1 Stage 2: Complex WFFs and fork retirement, steps 1–3 (2026-12-11, `b5edb4cd9b` … `0d43c38fd5`):**
+  - **Code, Config & Spec:** [as built](plans/2026-12-10-complex-wff-and-fork-retirement.md#step-1-as-built). Step 1: clause trees, `remember` leaves STM untouched, the `max` cover and its charge, the WFF row, `Relations.position`, `state_code` removed. Step 2: credit by clause pairs. Step 3: `bin/SentenceFork.py`, the second reading and `architecture.singlePassExplore` deleted.
+  - **Tests:** `test/test_explore_prefix_skip.py`, `test/test_exploration_coverage.py` and `test/compose_score_probe.py` deleted with the design; the tests of the fork in about fifty other files deleted or rewritten for one reading.
+  - **Results (ArborStudio, whole suite, CPU, `-n 4` unless noted; run before the rebase onto `70ca743320`, which changed documents only):**
+    - Baseline `80ff06af06`: `153 failed, 7951 passed, 50 errors`.
+    - Step 1 (`a2d64f5a78`): `155 failed, 7961 passed, 50 errors`. New: three tests that list the columns of `Relations` (fixed in `8e3105b1de`).
+    - Step 2 (`05095f0dcf`): `170 failed, 7949 passed, 50 errors`. Its clause credit registered nothing (fixed in `57eed2696f`).
+    - Step 3 (`57eed2696f`, `-n 6`): `175 failed, 7919 passed, 52 errors`. Of the 25 not in the baseline's list, 12 were stale tests fixed in `8e3105b1de` and `0d43c38fd5`.
+    - The other 13, with the 12, run as nineteen files on the baseline and on `0d43c38fd5`: baseline `12 failed, 451 passed`; `0d43c38fd5` `11 failed, 451 passed`, every failure also in the baseline's list. Those 13 fail by the order of the tests in a worker.
+    - MPS Inductor `B=8` `bf16` `--mode all` on `57eed2696f`: **`total_breaks=0`**, **`conflicts=0`**, no OOM, steady `0.788 sent/s`.
 
 ## Future work: bounded fixture reuse
 
