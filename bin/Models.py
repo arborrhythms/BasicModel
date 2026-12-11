@@ -16549,10 +16549,11 @@ class BasicModel(BaseModel):
                 weight=output_weight,
                 space="OutputSpace", category="prediction", trained=False,
             )
-            # Supplied answers have already trained their reader once at
-            # each sentence closing. The batch-end read is reporting only.
+            # Single-sentence steps and supplied answers have already run their
+            # backward at sentence closing. The batch-end read is reporting only.
             self.errors.merge(output_errors, trained=(False if
-                getattr(self, '_sentence_reader_updates', 0) else None))
+                getattr(self, '_sentence_reader_updates', 0)
+                or getattr(self, '_single_sentence_steps', 0) else None))
 
             # IR masked-LM loss: compare the post-body perceptual event
             # at masked positions against the pre-mask embedding the
