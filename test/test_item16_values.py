@@ -302,7 +302,7 @@ def test_v5_xor_from_input_to_output():
 
 def test_v6_one_not():
     """A pass of reading sends its rows through order_zero_field once, and
-    the rows it sends are the value's, the places' and their conjunction's."""
+    it sends the value and both places. MTM holds the joint observation."""
     model = _xor()
     owner = model._concept_owner()
     values = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1)
@@ -329,7 +329,7 @@ def test_v6_one_not():
                   conjunctions=sum(r in basic.conjunctions for r in inputs)) for inputs in calls]
     print(dict(calls=len(calls), rows=kinds))
     assert len(calls) == 1
-    assert kinds[0]['values'] and kinds[0]['places'] == 2 and kinds[0]['conjunctions'] == 1
+    assert kinds[0]['values'] and kinds[0]['places'] == 2 and kinds[0]['conjunctions'] == 0
 
 
 def test_v7_the_image_read_and_put_back():
@@ -402,7 +402,7 @@ def test_v9_a_region_is_nominated_on_recurrence():
 def test_v10_atomic_over_digits():
     """On an XOR configuration no reading wider than one place reads a
     value's row or its concept, the readout does not pool a value's concept
-    over the places, and no row but the conjunction spans two places."""
+    over the places, and every basic row spans one place."""
     import xml.etree.ElementTree as ElementTree
     root = os.path.dirname(_BIN)
     widths = {name: ElementTree.parse(os.path.join(root, 'data', name)).getroot().find(
@@ -420,7 +420,7 @@ def test_v10_atomic_over_digits():
     # brought it written at one by hand (the model begins it at random).
     from symbol_fixtures import brought_at_one
     brought_at_one(model._concept_owner())
-    # One presentation more nominates the conjunction (as in V6).
+    # Read both places together again, as in V6.
     model.forward(values.unsqueeze(-1))
     model.eval()
     # The value's concept reads its own row alone, written by hand: its
@@ -454,8 +454,7 @@ def test_v10_atomic_over_digits():
                as_the_readout_reads_it=pooled.tolist()))
     assert torch.equal(evidence[:, :A] > 0, values > 0)
     assert not bool(evidence[wide].any()) and not bool(pooled.any())
-    # Every row is a value's, a place's or a conjunction; a place's row
-    # holds one place of the box, and only the conjunction spans two.
+    # Each basic row is local. The joint support lives in MTM.
     wires = model.where_registry.band(field.where[0, :A, 0]).detach().cpu()
     spans = {}
     for row in range(len(basic.index)):
@@ -468,8 +467,8 @@ def test_v10_atomic_over_digits():
             assert basic.is_value(row), row
             spans[row] = ('value', 1)
     print(dict(spans=spans))
-    assert all(n == 1 for kind, n in spans.values() if kind != 'conjunction')
-    assert [n for kind, n in spans.values() if kind == 'conjunction'] == [2]
+    assert not basic.conjunctions and len(basic.place_rows) == 2
+    assert all(n == 1 for kind, n in spans.values())
 
 
 def test_v11_reconstituted_to_the_centroids():

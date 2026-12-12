@@ -81,10 +81,27 @@ class NumericPercepts:
             # not add a basic percept or promote a new concept.
             concepts = {index: owner.concept_of_basic_percept(row) for index, row in enumerate(nominated)
                         if row in basic.place_rows}
+            promoting = owner._promotion_enabled and not getattr(owner, '_online_learning_frozen', False)
+            place_of = {concept: nominated[index] for index, concept in concepts.items()
+                        if concept is not None}
             for batch in range(B):
                 lanes = [(concept, 0) for index, concept in concepts.items()
                          if concept is not None and float(presence[index, batch, A, 0].detach()) > 0]
-                observe_intersection(owner, lanes, batch=batch)
+                key = observe_intersection(owner, lanes, batch=batch)
+                if key is not None and promoting:
+                    entry = owner.mtm.entries[key]
+                    if len(entry.readings) >= owner.concept_mint_count:
+                        # Repeated joint support lets either place's concept learn to
+                        # read the other places. The bounded Sigma chooses their
+                        # weights and signs. No new percept or concept is minted.
+                        for row in entry.support:
+                            for other in entry.support:
+                                if other != row:
+                                    owner.add_concept_feature(row, 'bp', place_of[other])
+                        # A cross-place read projected to zero is eligible
+                        # again when its joint support recurs.
+                        sigma = owner.order_zero
+                        sigma.select_stated(rows=entry.support, optimizer=getattr(self.model, '_optimizer', None))
                 owner.mtm.close(None, stream=batch, references=getattr(owner, '_field_activated_references', {}).get(batch, ()))
         rows = inventory(owner)
         lanes, inputs = presence, nominated

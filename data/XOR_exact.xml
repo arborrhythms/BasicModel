@@ -2,6 +2,9 @@
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
     <basicFullMatrices>true</basicFullMatrices>
+    <!-- Cross-place Sigma reads and their readout are fitted in the precision
+         used by the numeric field certificate. -->
+    <amp>off</amp>
     <omissionTarget>1</omissionTarget>
     <bindingDepth>2</bindingDepth>
     <conceptLayers>2</conceptLayers>
@@ -15,8 +18,8 @@
     <intensityPartSigma>1</intensityPartSigma>
     <training>
       <autoload>false</autoload>
-      <numEpochs>64</numEpochs>
-      <learningRate>0.03</learningRate>
+      <numEpochs>1200</numEpochs>
+      <learningRate>0.015625</learningRate>
       <maskRate>0</maskRate>
       <reconstructionScale>0.1</reconstructionScale>
       <embeddingScale>0.05</embeddingScale>
@@ -57,7 +60,7 @@
     <divideWithinWhole>false</divideWithinWhole>
   </WholeSpace>
   <OutputSpace>
-    <lrScale>10</lrScale>
+    <lrScale>1</lrScale>
     <nInput>16</nInput>
     <nVectors>1</nVectors>
     <nOutput>1</nOutput>

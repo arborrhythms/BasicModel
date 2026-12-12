@@ -188,9 +188,7 @@ class TestXorExactCliReconstruction(unittest.TestCase):
         self.assertLess(
             mse, 0.05,
             f"XOR_exact output MSE={mse:.4f} over {n} rows (expected <0.05; "
-            f"crisp basin ~0.004). Predictions near 0.5 => the readout "
-            f"under-converged (regression of the OutputSpace lrScale=0.5 "
-            f"two-timescale fix).")
+            f"reported predictions did not separate the two classes).")
 
 
 def _run_xor_grammar_in_process():
