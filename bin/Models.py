@@ -11199,7 +11199,7 @@ class BasicModel(BaseModel):
                 trace=derivation.grammar_trace + ({'operation': 'output:forward_head'},), texts=())
         else:
             from OutputOccurrences import realize
-            realized = realize(self, generated)
+            realized = realize(self, generated, answer=True)
             surface = realized.materialize()
             # Native percepts retain both the stated meaning and, for a
             # terminal carrying only form, the amplitude of its spelling.

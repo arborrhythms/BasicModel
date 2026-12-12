@@ -34,14 +34,24 @@ def said_at(model, field):
     return replace(field, wires=model.where_registry.encode('text', starts))
 
 
-def realize(model, generation):
+def realize(model, generation, *, answer=False):
     """Read spelling and the generated meaning through the common inverse."""
     with model.languageSpace.generation_scope(), model._synthesis_guard():
         field = getattr(generation, 'native_field', None) or generation.realization_field or generation.field
         result = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=said_at(model, field))
-        if generation.reconstruction_field is not None:
+        reconstruction = generation.reconstruction_field
+        if reconstruction is not None:
+            if answer:
+                # A spoken answer can carry form alone. Its amplitude comes
+                # from the selected spelling. Input reconstruction always
+                # measures the original projected meaning, including a claim
+                # that was erased or a constituent held only fractionally.
+                width = generation.bank.meaning_start or generation.bank.percept_width or generation.words.shape[-1]
+                has_meaning = generation.words[..., width:].ne(0).any(-1)
+                reconstruction = replace(reconstruction, evidence=torch.where(
+                    has_meaning[None, ..., None], reconstruction.evidence, field.evidence))
             scored = model.reverse(model.conceptualSpace.subspace.carrier_like(),
-                                   field=said_at(model, generation.reconstruction_field))
+                                   field=said_at(model, reconstruction))
             result._reconstruction_percepts = scored._reconstruction_percepts
             result._reconstruction_amounts = scored._radix_activity.amounts
         return result
@@ -289,15 +299,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         if native is not None:
             native = native.masked_fill(anchored[None, ..., None], 0.)
     realization = ConceptualField(ids, evidence, where, when, None, wires, surface_spoken)
-    # The projected meaning can have no claim of its own: comparing an
-    # ordinary form still lights its identity, with no meaning coordinates
-    # present. Reconstruct that terminal through the selected form's native
-    # reading. Terminals with a claim keep the live extension of the walk.
-    has_meaning = words[..., width:].ne(0).any(-1)
-    lexical_only = has_spelling & ~has_meaning
-    reconstructed = torch.where(lexical_only[None, ..., None],
-                                evidence if native is None else native, semantic)
-    reconstruction = replace(reconstruction, concept_ids=ids, evidence=reconstructed, said=spoken)
+    reconstruction = replace(reconstruction, concept_ids=ids, evidence=semantic, said=spoken)
     if wires is not None:
         reconstruction = replace(reconstruction, wires=wires)
     if depths is None:
