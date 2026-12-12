@@ -136,7 +136,6 @@ def test_episode_work_is_reported_without_a_local_thought_judge(monkeypatch):
     result = run(model, goal, work_budget=64)
     assert 0 < result.work.spent <= 64
     assert result.records[-1].kind == 'finish'
-    assert model._last_thought_comparison is None
 
 
 def test_region_query_ignores_free_variable_code_and_preserves_a_pending_match():

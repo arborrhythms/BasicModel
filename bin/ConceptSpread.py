@@ -324,7 +324,7 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
 
     ``rise(source, up)``, where given, is what a node carries up and down in
     place of the two joined (a look's cycle weighs it against what was
-    expected, :func:`RequestRead.prime`); ``mask`` ``[N, B, 1]`` in [0, 1],
+    expected, :func:`LookNetwork.prime`); ``mask`` ``[N, B, 1]`` in [0, 1],
     where given, multiplies what each node receives on the way down
     (``look``'s prediction)."""
     N = graph.size if graph.node_capacity is None else graph.node_capacity

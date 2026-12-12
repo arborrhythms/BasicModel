@@ -4531,10 +4531,6 @@ class MediumTermMemory(Memory):
             self.bind_links.reset()
         self.reference_ledger.restore(state, device=device)
 
-    def trial_overlay(self):
-        """Create a trial-local dynamic idea identity overlay without mutating MTM."""
-        return MTMTrialOverlay(self)
-
     def __getattr__(self, name):
         try:
             return super().__getattr__(name)
@@ -4545,72 +4541,6 @@ class MediumTermMemory(Memory):
         if ledger is not None and name in _REFERENCE_LEDGER_ATTRS:
             return getattr(ledger, name)
         raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
-
-
-class MTMTrialOverlay:
-    """Mid-sentence dynamic idea identity overlay for explore/exploit branches.
-
-    Sentence composition explores and forks identity bindings (``bind()``) and
-    dynamic idea definitions without mutating MTM mid-sentence; closing commits
-    resolved trial updates into :class:`MediumTermMemory` once.
-    """
-
-    def __init__(self, mtm: MediumTermMemory):
-        self.mtm = mtm
-        self.identities: dict[int, dict] = {}
-        self.bindings: list[tuple[int, object]] = []
-
-    def bind(self, identity: int, value=None, *, kind=None, when: int = 0, occurrence=None):
-        """Record a trial-local dynamic idea value/binding for ``identity``."""
-        key = int(identity)
-        record = dict(self.identities.get(key) or {})
-        if value is not None:
-            record['value'] = value.detach().clone() if torch.is_tensor(value) else value
-        if kind is not None:
-            record['kind'] = kind
-        record['when'] = int(when)
-        if occurrence is not None:
-            record['occurrence'] = occurrence
-            self.bindings.append((key, occurrence))
-        self.identities[key] = record
-        return record
-
-    def lookup(self, identity: int):
-        """Return trial-local definition first, falling back to MTM's cached entry."""
-        key = int(identity)
-        if key in self.identities:
-            return self.identities[key]
-        for occ_key, entry in self.mtm.entries.items():
-            if entry.symbol == key or entry.transient == key:
-                return dict(key=occ_key, entry=entry, kind=entry.kind, when=entry.when)
-        return None
-
-    def fork(self) -> 'MTMTrialOverlay':
-        """Return an independent trial overlay for a departing explore/exploit fork."""
-        child = MTMTrialOverlay(self.mtm)
-        child.identities = {
-            k: {fk: (fv.clone() if torch.is_tensor(fv) else fv) for fk, fv in rec.items()}
-            for k, rec in self.identities.items()
-        }
-        child.bindings = list(self.bindings)
-        return child
-
-    def commit(self, mtm: MediumTermMemory | None = None, *, when: int | None = None) -> int:
-        """Commit dynamic trial identity updates into ``mtm`` at sentence close."""
-        target = self.mtm if mtm is None else mtm
-        committed = 0
-        for occ_key, entry in list(target.entries.items()):
-            ident = entry.symbol if entry.symbol is not None else entry.transient
-            if ident is None or int(ident) not in self.identities:
-                continue
-            rec = self.identities[int(ident)]
-            updated = entry.with_actual(
-                kind=rec.get('kind', entry.kind) if rec.get('kind') is not None else entry.kind,
-                when=entry.when if when is None else int(when),
-            )
-            target.entries[occ_key] = updated
-            committed += 1
-        return committed
 
 
 class LongTermMemory(Memory, Memory.Ideas):

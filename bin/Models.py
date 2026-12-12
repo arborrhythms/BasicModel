@@ -1586,10 +1586,6 @@ class BaseModel(Mereology, nn.Module):
     _optimizer     = None
     checkpoint_every_batches = 0
     _training_step_count = 0
-    # Trials keep independent runtime records until their losses are compared.
-    # A non-recording context read is separate from a training pair: both
-    # candidate trials may record privately, but only the winner survives.
-    _exploration_trial = False
     # Class-level defaults for ``serial`` / ``concept_order_limit`` so that
     # BasicModel()
     # constructed directly (without going through ``init_config``)
@@ -2622,8 +2618,8 @@ class BaseModel(Mereology, nn.Module):
         # entire preallocated reserve. Future masked checkpoints overwrite it
         # with their persisted active prefix.
         self._configure_aligned_active_codebooks()
-        from RequestRead import install as install_request_read
-        install_request_read(self)
+        from LookNetwork import install as install_look_network
+        install_look_network(self)
         from AttentionNetwork import install as install_attention_network
         install_attention_network(self)
         from MotorCortex import install as install_motor_network
@@ -2730,7 +2726,7 @@ class BaseModel(Mereology, nn.Module):
         # ``act`` all reach its STM embedding; without it ``look`` and
         # ``act`` read the embedding detached and Attention's credit alone
         # trains it.
-        attention = parameters([getattr(self, 'request_read', None), getattr(self, 'shared_encoding', None)])
+        attention = parameters([getattr(self, 'look_network', None), getattr(self, 'shared_encoding', None)])
         compose = ((parameters([getattr(operation, 'chooser', None)]) - generate)
                    | parameters([getattr(self, 'attention_network', None)]))
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
@@ -3000,7 +2996,7 @@ class BaseModel(Mereology, nn.Module):
         # the ``self.spaces`` walk above misses their params -- collect them
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
-        for _att_name in ("answer_attention", "shared_encoding", "request_read", "attention_network", "motor_network",
+        for _att_name in ("answer_attention", "shared_encoding", "look_network", "attention_network", "motor_network",
                           "percept_expectation"):
             _att = getattr(self, _att_name, None)
             if _att is not None:
@@ -4803,6 +4799,22 @@ class BaseModel(Mereology, nn.Module):
             legacy_whole_structure = None
             training_state = {}
 
+        # ``look``'s network was saved as ``request_read`` before it took
+        # its present name; its keys move first, so that every migration
+        # below reads the present names.
+        renamed_look = [key for key in state if key.startswith('request_read.')]
+        for key in renamed_look:
+            state['look_network.' + key[len('request_read.'):]] = state.pop(key)
+        if renamed_look:
+            TheMessage(f"[{self.name}] Moved {len(renamed_look)} request_read.* checkpoint keys to look_network.*")
+        if optimizer_manifest is not None:
+            optimizer_manifest = copy.deepcopy(optimizer_manifest)
+            for leaf in optimizer_manifest.get('leaves', ()):
+                for group in leaf.get('param_groups', ()):
+                    for entry in group:
+                        if isinstance(entry, dict) and str(entry.get('name', '')).startswith('request_read.'):
+                            entry['name'] = 'look_network.' + entry['name'][len('request_read.'):]
+
         retired_readers = [key for key in state if key.startswith('comparison_reader.')]
         for key in retired_readers:
             state.pop(key)
@@ -4824,20 +4836,20 @@ class BaseModel(Mereology, nn.Module):
                         TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
             if getattr(self, 'motor_network', None) is not None:
                 self.motor_network.adopt_checkpoint(state, 'motor_network.')
-        if getattr(self, 'request_read', None) is not None:
-            for name, value in self.request_read.state_dict().items():
-                state.setdefault('request_read.' + name, value.clone())
+        if getattr(self, 'look_network', None) is not None:
+            for name, value in self.look_network.state_dict().items():
+                state.setdefault('look_network.' + name, value.clone())
         if getattr(self, 'motor_network', None) is not None:
             for name, value in self.motor_network.state_dict().items():
                 state.setdefault('motor_network.' + name, value.clone())
 
         retired_attention = [key for key in state if key.startswith(
             ('candidate_attention.', 'attention_context.', 'request_start.',
-             'request_read.say.', 'request_read.second.', 'request_read.place.'))]
+             'look_network.say.', 'look_network.second.', 'look_network.place.'))]
         attention_transforms = {}
         # Earlier checkpoints appended the previously predicted word to this input.
-        first_key = 'request_read.first.weight'
-        reader = getattr(self, 'request_read', None)
+        first_key = 'look_network.first.weight'
+        reader = getattr(self, 'look_network', None)
         if reader is not None and first_key in state:
             width = reader.first.in_features
             if state[first_key].shape[1] == width + reader.rows:
@@ -4845,17 +4857,17 @@ class BaseModel(Mereology, nn.Module):
                 attention_transforms[first_key] = (first_key, 1, tuple(range(width)))
         if reader is not None:
             reader_state = reader.state_dict()
-            for key in [k for k in list(state) if k.startswith('request_read.')]:
-                sub = key[len('request_read.'):]
+            for key in [k for k in list(state) if k.startswith('look_network.')]:
+                sub = key[len('look_network.'):]
                 target = reader_state.get(sub)
                 if target is None:
                     state.pop(key)
                     attention_transforms[key] = None
-                    warnings.warn(f'Dropped legacy RequestRead checkpoint key {key}')
+                    warnings.warn(f'Dropped legacy LookNetwork checkpoint key {key}')
                 elif state[key].shape != target.shape or state[key].dtype != target.dtype:
                     state[key] = target.detach().clone()
                     attention_transforms[key] = None
-                    warnings.warn(f'Reset shape-migrated RequestRead checkpoint key {key}')
+                    warnings.warn(f'Reset shape-migrated LookNetwork checkpoint key {key}')
         for key in [k for k in list(state) if k.startswith('answer_attention.scorer.')]:
             state.pop(key)
             attention_transforms[key] = None
@@ -6371,7 +6383,7 @@ class BasicModel(BaseModel):
         # Each request is scored by its operator's row, and the chooser reads
         # the row's STM tree as it does for every operator.
         operators = tuple(None if a is None else a.semantic_id for a in actions)
-        from RequestRead import field_symbols
+        from LookNetwork import field_symbols
         stm = getattr(getattr(self, 'conceptualSpace', None), 'stm', None)
         tree = (None if stm is None or not hasattr(stm, 'state')
                 else chooser.tree_read(stm.state, field_symbols(self))[min(int(row), stm.state[0].shape[0] - 1)])
@@ -6403,7 +6415,6 @@ class BasicModel(BaseModel):
                              registry=None, work=None, operands=()):
         """One completed field, one grammar chooser and shared bounded work."""
         from ThoughtStream import commit
-        self._last_thought_comparison = None
         self._assert_query_boundary(row)
         from ThoughtSnapshot import ThoughtSnapshot
         before = ThoughtSnapshot(self)
@@ -7173,7 +7184,7 @@ class BasicModel(BaseModel):
                      '_last_sentence_field', '_pending_direct_remembers'):
             if name in self.__dict__:
                 self.__dict__[name] = None
-        rr = self.__dict__.get('request_read') or getattr(self, 'request_read', None)
+        rr = self.__dict__.get('look_network') or getattr(self, 'look_network', None)
         if rr is not None and hasattr(rr, 'clear_caches'):
             rr.clear_caches()
 
@@ -9488,7 +9499,7 @@ class BasicModel(BaseModel):
                             self._sentence_done_fields = {}
                             self._modules['_sentence_order_zero_reverse'] = None
                             self._sentence_backward_done = False
-                            for _name in ('_answer_attention_obs', '_last_output_comparison',
+                            for _name in ('_answer_attention_obs',
                                           '_last_output_walk_trace', '_sentence_answer_cost',
                                           '_sentence_answer_predictions', '_sentence_answer_raw_cost',
                                           '_sentence_close_errors', '_path_thinking',
@@ -11069,7 +11080,6 @@ class BasicModel(BaseModel):
                 trace=derivation.grammar_trace + ({'operation': 'output:forward_head'},), texts=())
             self._last_answer_construction = construction
             return construction
-        self._last_output_comparison=None
         self._last_output_walk_trace=None
         motor = understanding.motor_cortex
         if motor is not None and field is None:
@@ -15627,9 +15637,6 @@ class BasicModel(BaseModel):
         derivation = getattr(language, '_last_derivation', None)
         return derivation.get('complete') if isinstance(derivation, dict) else None
 
-    def _compose_records_enabled(self):
-        return not getattr(self, '_exploration_trial', False)
-
     def _compose_trace_width(self):
         """The columns of the operation trace: one for each round the
         sentence's loop can run in a row (``attentionBudget``)."""
@@ -15736,7 +15743,7 @@ class BasicModel(BaseModel):
             self.languageSpace._compose_primed_bank = None
 
     def _run_sentence_batch(self, *args, **kwargs):
-        """One public batch, with two local trials only when training is requested."""
+        """One public batch: one read of each sentence, kept when it is not a prediction."""
         import inspect
         bound = inspect.signature(self._run_batch_once).bind(*args, **kwargs)
         bound.apply_defaults()
@@ -15748,21 +15755,19 @@ class BasicModel(BaseModel):
         with self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']):
             result = self._run_batch_once(**call)
-            if result[0] is not None and not call['exploration_trial'] and call['trial_mode'] != 'predict':
+            if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
                 keep(self, training=call['train'])
             return result
 
     def _run_batch_once(self, train=True, batchNum=0, batchSize=10, split="train",
                  optimizer=None, batch_override=None, progress=None,
-                 exploration_trial=False,
                  trial_mode="reconstruct", questions=None,
                  source_rows=None, attach_outputs=False, document_keys=None):
         """Run a single batch: forward pass, loss, and (if training) backward + step.
 
-        Sentence trials are completed by the eager closing driver during forward.
-        ``exploration_trial`` is the non-recording mode-schedule context read;
-        it does not run a second batch derivation.
+        Each sentence is read once and closed by the eager closing driver
+        during forward.
 
         Args:
             train: whether to compute gradients and update parameters.
@@ -15795,7 +15800,6 @@ class BasicModel(BaseModel):
             the dataset is exhausted.
         """
         self._install_unit_span_fn()
-        record_trial = not exploration_trial
         self._sentence_prediction_drained = False
         self._compose_complete = None
         # Completion belongs to this derivation, including serial/parallel
@@ -15885,9 +15889,8 @@ class BasicModel(BaseModel):
         )
 
         # Without composition each input row is a sentence. Composing paths
-        # advance before each present sentence slot's word perception instead;
-        # both trials of that sentence share its tick and source addresses.
-        if not exploration_trial and not self._composes_sentences():
+        # advance before each present sentence slot's word perception instead.
+        if not self._composes_sentences():
             self._advance_when_time()
             from Occurrence import stage_position
             stage_position(self, 0, len(inputTensor), device=inputTensor.device)
@@ -15917,9 +15920,8 @@ class BasicModel(BaseModel):
 
         if train:
             optimizer.zero_grad()
-        if record_trial:
-            with torch.set_grad_enabled(bool(train)):
-                self._stage_attention_meters(training=bool(train))
+        with torch.set_grad_enabled(bool(train)):
+            self._stage_attention_meters(training=bool(train))
 
         # Teacher owns the lesson, clean complete-input target, and error-term
         # registration window. Objective corpus addresses staged by runEpoch
@@ -16107,38 +16109,34 @@ class BasicModel(BaseModel):
                         _active_bucket, self._compiled_step)
                 disc = (self.symbolSpace.expectation
                         if self.symbolSpace is not None else None)
-            _fwd = (self.forward if exploration_trial or getattr(self, '_sentence_ends', False) else
+            _fwd = (self.forward if getattr(self, '_sentence_ends', False) else
                     (self._active_compiled_step if torch.is_grad_enabled()
                      and self._active_compiled_step is not None else self.forward))
-            self._exploration_trial = bool(exploration_trial)
-            try:
-                # ``what()`` is a thin delegation over this exact executor.
-                # It installs only target-free question/LTM chooser context;
-                # the returned execution is the ordinary forward tuple.
-                # The loss boundary supplies a scorer, never target content
-                # to a forward or thought choice. Resolve desired answers only
-                # when a complete realization is available to score.
-                def score_answer(construction):
-                    desired=tuple(self.inputSpace.data.what(q) for q in what_questions)
-                    values=tuple(a.what if a.available and (
-                        q.relation is WhatRelation.SUPERVISED or (
-                            self._has_answer_supervision() and q.relation is WhatRelation.PAST)) else None
-                                 for q,a in zip(what_questions,desired))
-                    return self._output_target_cost(construction,values)
-                _what_answers = self._what_or_think(
-                    what_questions, inputTensor, executor=_fwd,
-                    record=record_trial, score=(score_answer if train and trial_mode != 'predict'
-                        and self._has_answer_supervision() else None))
-                _forward_result = _what_answers[0].execution
-                (forwardInput, symbols, predictions,
-                 _) = self._publish_compiled_sentence_state(_forward_result)
-                self._last_what_actual = tuple(_what_answers)
-                # Answer-path modules built during this what() join the live
-                # optimizer now (they post-date getOptimizer).
-                if train and optimizer is not None:
-                    self._adopt_fresh_parameters(optimizer)
-            finally:
-                self._exploration_trial = False
+            # ``what()`` is a thin delegation over this exact executor.
+            # It installs only target-free question/LTM chooser context;
+            # the returned execution is the ordinary forward tuple.
+            # The loss boundary supplies a scorer, never target content
+            # to a forward or thought choice. Resolve desired answers only
+            # when a complete realization is available to score.
+            def score_answer(construction):
+                desired=tuple(self.inputSpace.data.what(q) for q in what_questions)
+                values=tuple(a.what if a.available and (
+                    q.relation is WhatRelation.SUPERVISED or (
+                        self._has_answer_supervision() and q.relation is WhatRelation.PAST)) else None
+                             for q,a in zip(what_questions,desired))
+                return self._output_target_cost(construction,values)
+            _what_answers = self._what_or_think(
+                what_questions, inputTensor, executor=_fwd,
+                record=True, score=(score_answer if train and trial_mode != 'predict'
+                    and self._has_answer_supervision() else None))
+            _forward_result = _what_answers[0].execution
+            (forwardInput, symbols, predictions,
+             _) = self._publish_compiled_sentence_state(_forward_result)
+            self._last_what_actual = tuple(_what_answers)
+            # Answer-path modules built during this what() join the live
+            # optimizer now (they post-date getOptimizer).
+            if train and optimizer is not None:
+                self._adopt_fresh_parameters(optimizer)
             self._end_step()
             # Unconditional SEEN priming: the rows this forward fired bump
             # their surfaces (no-grad bookkeeping; consumers read next batch).
@@ -16693,13 +16691,12 @@ class BasicModel(BaseModel):
             self._normalize_perceptual_embedding()
             self._advance_codebook_parameter_versions()
             # Sentence updates never advance this public batch counter.
-            if record_trial:
-                self._training_step_count = (
-                    int(getattr(self, "_training_step_count", 0) or 0) + 1
-                )
-                from LearningEvaluation import record_fineweb_training
-                if _fineweb_step_performed:
-                    record_fineweb_training(self, split=split, source_rows=source_rows)
+            self._training_step_count = (
+                int(getattr(self, "_training_step_count", 0) or 0) + 1
+            )
+            from LearningEvaluation import record_fineweb_training
+            if _fineweb_step_performed:
+                record_fineweb_training(self, split=split, source_rows=source_rows)
         else:
             # The eager lexical stem may discover promotions during no-grad
             # inference too. The completed forward is its graph-safe boundary;
@@ -16901,7 +16898,7 @@ class BasicModel(BaseModel):
                 "_sentence_field_report", "_last_field_cost", "_last_sentence_understanding",
                 "_last_sentence_field", "_reference_close_audit",
                 "_pending_direct_remembers",
-                "_last_output_walk_trace", "_last_output_comparison", "_last_thought_comparison",
+                "_last_output_walk_trace",
                 "_last_answer_target",
                 "_what_pending", "_what_policy_records", "_what_root_symbols",
                 "_what_episode_steps", "_what_referents", "_what_recall_sentence_history",
@@ -16924,8 +16921,8 @@ class BasicModel(BaseModel):
             ):
                 if _tensor_key in self.__dict__:
                     self.__dict__[_tensor_key] = None
-            if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
-                self.request_read.clear_caches()
+            if getattr(self, "look_network", None) is not None and hasattr(self.look_network, "clear_caches"):
+                self.look_network.clear_caches()
             if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
                 self.motor_network.clear_caches()
         else:
@@ -16944,8 +16941,8 @@ class BasicModel(BaseModel):
                 "_last_sentence_field", "_pending_direct_remembers",
             ):
                 self.__dict__.pop(_scratch_key, None)
-            if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
-                self.request_read.clear_caches()
+            if getattr(self, "look_network", None) is not None and hasattr(self.look_network, "clear_caches"):
+                self.look_network.clear_caches()
             if getattr(self, "motor_network", None) is not None and hasattr(self.motor_network, "clear_caches"):
                 self.motor_network.clear_caches()
         # Clear the per-row eos diagnostic. ``_end_of_stream`` is a
@@ -19035,7 +19032,7 @@ class BasicModel(BaseModel):
         self._reading_heads = None
         native = getattr(self.perceptualSpace, '_forward_input', None)
         if (self.numeric_percepts is None and not self.grammar_phases.vector
-                and self.request_read is not None and pass_idx == len(self.body_stages) - 1
+                and self.look_network is not None and pass_idx == len(self.body_stages) - 1
                 and native is not None and (torch.is_tensor(native.get('unit_spans'))
                                             or native.get('word_intervals') is not None)):
             from ReadingMemory import named_extents

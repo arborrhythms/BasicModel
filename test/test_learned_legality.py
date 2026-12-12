@@ -71,7 +71,7 @@ def test_the_words_left_row_teaches_attention_what_cannot_run():
     from AttentionNetwork import AttentionNetwork
     from CognitiveState import CognitiveState
     from Proprioception import rows, seated, width
-    from RequestRead import SharedEncoding
+    from LookNetwork import SharedEncoding
     chooser = _tiny_chooser(16)
     operators = int(chooser._menu_rows.shape[0])
     shared = SharedEncoding(4)

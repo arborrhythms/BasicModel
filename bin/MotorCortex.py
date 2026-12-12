@@ -2,7 +2,7 @@
 
 ``act`` reads cognition and STM and forms the stroke: what to write and
 where. Each ``act()`` runs :class:`MotorNetwork` over the round's shared
-encoding (:class:`RequestRead.Encoded`: the fields' summaries, the binding
+encoding (:class:`LookNetwork.Encoded`: the fields' summaries, the binding
 seats, proprioception's rows and the STM embedding) and the live symbolic
 activation state (:class:`CognitiveState`), whose symbols it weighs, and
 paints one brush stroke into the accumulating motor-cortex canvas. The
@@ -22,7 +22,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from BasicPercepts import WHERE_WIRES
-from RequestRead import (
+from LookNetwork import (
     _CodebookNormalizedLinear,
     _PROJECTION_TILE_ELEMENTS,
     _normalized_linear,
@@ -69,7 +69,7 @@ def paint_canvas(canvas, stroke):
 
 class MotorNetwork(nn.Module):
     """``act``'s own network: from the round's shared encoding
-    (:class:`RequestRead.Encoded`), the canvas cursor and the live symbols
+    (:class:`LookNetwork.Encoded`), the canvas cursor and the live symbols
     it weighs, the stroke. Its first layer is its own: ``first`` over the
     fields' summaries and a projection of each other part of the encoding.
     The projections of the binding seats (``tail_proj``), of the STM
@@ -77,7 +77,7 @@ class MotorNetwork(nn.Module):
     (``proprio_proj``), on which the place of its own last stroke lies,
     start at zero, so the stroke is that of a network without them until
     they are trained. ``encoding`` is the shared encoding
-    (:class:`RequestRead.SharedEncoding`) whose widths size that layer."""
+    (:class:`LookNetwork.SharedEncoding`) whose widths size that layer."""
 
     def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None):
         super().__init__()
@@ -185,7 +185,7 @@ class MotorNetwork(nn.Module):
     def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None):
         """Map live symbols into weighted concept activations ``[B, V, 2]``
         and ``.where``. ``encoded``: the round's shared encoding
-        (:class:`RequestRead.Encoded`), of which the fields' summaries, the
+        (:class:`LookNetwork.Encoded`), of which the fields' summaries, the
         binding seats, proprioception's rows and the STM embedding are
         read. ``cognitive_state`` gives the symbols the stroke weighs."""
         if torch.is_tensor(cognitive_state):

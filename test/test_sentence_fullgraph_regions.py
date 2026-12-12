@@ -52,14 +52,14 @@ def _step(model, optimizer, data, texts):
 
 def test_sentence_regions_compile_without_graph_breaks(monkeypatch):
     import LookForecast
-    import RequestRead
+    import LookNetwork
 
     model, optimizer, data = _build_xor_model()
     model.enable_compiled_step()
 
-    monkeypatch.setattr(RequestRead.RequestRead, "forward", torch.compile(RequestRead.RequestRead.forward, backend="eager", fullgraph=True))
-    monkeypatch.setattr(RequestRead.RequestRead, "given", torch.compile(RequestRead.RequestRead.given, backend="eager", fullgraph=True))
-    monkeypatch.setattr(RequestRead.RequestRead, "units", torch.compile(RequestRead.RequestRead.units, backend="eager", fullgraph=True))
+    monkeypatch.setattr(LookNetwork.LookNetwork, "forward", torch.compile(LookNetwork.LookNetwork.forward, backend="eager", fullgraph=True))
+    monkeypatch.setattr(LookNetwork.LookNetwork, "given", torch.compile(LookNetwork.LookNetwork.given, backend="eager", fullgraph=True))
+    monkeypatch.setattr(LookNetwork.LookNetwork, "units", torch.compile(LookNetwork.LookNetwork.units, backend="eager", fullgraph=True))
     monkeypatch.setattr(LookForecast.OccurrenceCredit, "forecast", torch.compile(LookForecast.OccurrenceCredit.forecast, backend="eager", fullgraph=True))
 
     torch._dynamo.reset()

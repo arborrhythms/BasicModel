@@ -423,7 +423,7 @@ through it, masked by `look`'s prediction (no mask while attention is
 fully open); and what is left kept as the delayed set for the next look.
 The spread of priming is that up-and-down traversal, and is no step of its
 own. The observed field is kept beside it, unchanged, as the unit delay. What is left, the trace, is what the request of `look` reads of the
-looks before (`RequestRead.prime`).
+looks before (`LookNetwork.prime`).
 
 **Idea.** One conceptual point (intension) at *any* conceptual order (`0, 1, 2, …`),
 held as a row of an `Ideas` store (`Memory.Ideas` / `LongTermMemory` in durable
@@ -510,7 +510,7 @@ read is lowered, not removed.
 
 **Request.** What `look` gives: a mask over all concepts, on two lanes,
 and a place. The for lane, what is looked for, and the against lane, what
-is looked away from, are both learned (`RequestRead.request`; see *State*).
+is looked away from, are both learned (`LookNetwork.request`; see *State*).
 A look carries the request down the matrices of the way up as the
 *salience map*, onto what each percept is and onto where it is.
 
@@ -518,7 +518,7 @@ A look carries the request down the matrices of the way up as the
 that forms its request. The network has its own first layer over the
 round's shared encoding and the place of its own last look, and the
 request's layers. It runs only for the rows that chose `look` or a
-fragment operator. In the source: `RequestRead`; see
+fragment operator. In the source: `LookNetwork`; see
 [Attention](Attention.md).
 
 **Open attention, focussed attention.** The two kinds of round. The one

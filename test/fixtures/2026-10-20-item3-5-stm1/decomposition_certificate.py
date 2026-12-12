@@ -132,7 +132,7 @@ def run(folder, successors=1):
         result = original(model, meaning, **kwargs)
         observation = footprint.observed_difference(model, before, footprint.snapshot(model))
         changes = observation['comparison']
-        trail = {'.'+name for name in ('_last_thought_comparison', '_last_thought_score_function',
+        trail = {'.'+name for name in ('_last_thought_score_function',
                  '_thought_ordinals', '_walk_audit', '_walk_observations', '_walk_previous')}
         trail.update('what_memory.'+name for name in (
             '_address_sources', '_episode_live', '_thought_next_id', '_what_slots', '_what_closure_pressure',

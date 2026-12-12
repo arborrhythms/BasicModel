@@ -414,7 +414,7 @@ sentence's percepts are and where they stand
 [Language](Language.md#the-looks)). STM is what moves the request: `look`
 asks for the word level in general and changes the place it asks for from the
 state of STM, so as to find the next word not yet read. Its inputs
-(`RequestRead`) are the sentence's open field, the trace the looks before
+(`LookNetwork`) are the sentence's open field, the trace the looks before
 left, the place of the last look, and the whole STM stack: each entry, the
 top first, gives its value, whether it is held, the live operand order in
 both legacy order positions to preserve the projection width, its activation and the kinds of its two references, and the depth closes it

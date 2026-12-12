@@ -203,12 +203,12 @@ def test_forced_not_and_or_descend_and_snapshot_certificate(eager_reading):
     assert report['reads'][1]['content_cost'][2] > 0
 
 
-def test_both_training_trials_share_bootstrap_snapshot(monkeypatch, tmp_path, eager_reading):
+def test_training_scores_one_read_against_the_bootstrap_snapshot(monkeypatch, tmp_path, eager_reading):
     from test_mm_xor import _fresh_model
     from reading_fixtures import read_in_source_order
     model, _, data = _fresh_model('data/XOR_grammar.xml')
     try:
-        # The compared snapshot needs word witnesses in both trials.
+        # The snapshot needs word witnesses.
         read_in_source_order(model, monkeypatch)
         derived = model._concept_owner().similarity_codebook.mereology
         snapshots, costs, calls = [], [], []
@@ -223,15 +223,9 @@ def test_both_training_trials_share_bootstrap_snapshot(monkeypatch, tmp_path, ea
         for _ in range(3):
             snapshots.clear()
             model.runEpoch(optimizer=optimizer, batchSize=4, split='train', max_batches=1)
-            # One trial, and a second where a departure was drawn: at a look
-            # or at a round of the loop where more than one operator could
-            # be taken (after a look, push beside done).
-            assert len(snapshots) in (1, 2)
+            # A sentence is read once, and its path is scored once.
+            assert len(snapshots) == 1
             calls.append(len(snapshots))
-            if len(snapshots) == 2:
-                assert snapshots[0][0] == snapshots[1][0]
-                for before, after in zip(snapshots[0][1:], snapshots[1][1:]):
-                    torch.testing.assert_close(before, after, atol=0, rtol=0)
             for audit in model._sentence_credit_audits:
                 reconstruction = audit['components'][..., 0]
                 assert torch.isfinite(reconstruction).all() and reconstruction.ge(0).all()
@@ -239,6 +233,6 @@ def test_both_training_trials_share_bootstrap_snapshot(monkeypatch, tmp_path, ea
         assert derived.context_audit()
         import json
         (tmp_path/'certificate.json').write_text(json.dumps(dict(
-            paired_snapshot_equality=True, path_cost_calls=calls, reconstruction_costs=costs), indent=2))
+            path_cost_calls=calls, reconstruction_costs=costs), indent=2))
     finally:
         model.End(); model.symbolSpace.soft_reset()

@@ -36,23 +36,23 @@ def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path):
     optimizer = model.getOptimizer()
     model._optimizer = optimizer
     with torch.no_grad():
-        model.request_read.first.weight.add_(.02)
+        model.look_network.first.weight.add_(.02)
     optimizer.zero_grad()
-    model.request_read.first.weight.square().sum().backward()
+    model.look_network.first.weight.square().sum().backward()
     optimizer.step()
     path = tmp_path / 'attention.ckpt'
     model.save_weights(path)
     restored, _ = grounded_model(tmp_path)
     assert restored.load_weights(path, require_match=True)
     resumed = restored.getOptimizer()
-    for name, value in restored.request_read.state_dict().items():
-        torch.testing.assert_close(value, model.request_read.state_dict()[name], rtol=0, atol=0)
+    for name, value in restored.look_network.state_dict().items():
+        torch.testing.assert_close(value, model.look_network.state_dict()[name], rtol=0, atol=0)
     for current, owner in ((model, optimizer), (restored, resumed)):
         owner.zero_grad()
-        current.request_read.first.weight.square().sum().backward()
+        current.look_network.first.weight.square().sum().backward()
         owner.step()
-    torch.testing.assert_close(restored.request_read.first.weight,
-                               model.request_read.first.weight, rtol=0, atol=0)
+    torch.testing.assert_close(restored.look_network.first.weight,
+                               model.look_network.first.weight, rtol=0, atol=0)
     model.End();model.symbolSpace.soft_reset()
     restored.End();restored.symbolSpace.soft_reset()
     from Layers import GrammarLayer
@@ -62,7 +62,7 @@ def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path):
     gc.collect()
     legacy = torch.load(path, map_location='cpu', weights_only=False)
     legacy['state_dict'] = {key: value for key, value in legacy['state_dict'].items()
-                            if not key.startswith('request_read.')}
+                            if not key.startswith('look_network.')}
     legacy['state_dict']['candidate_attention.readout.bias'] = torch.tensor([0.125])
     # The context's map and the request's start (retired in the eleventh
     # pass, rule 80) are dropped as the linear chooser's keys are.
@@ -80,10 +80,10 @@ def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path):
     del legacy
     gc.collect()
     fresh, _ = grounded_model(tmp_path)
-    initialized = {key: value.clone() for key, value in fresh.request_read.state_dict().items()}
+    initialized = {key: value.clone() for key, value in fresh.look_network.state_dict().items()}
     with pytest.warns(UserWarning, match=r'retired candidate chooser checkpoint key candidate_attention.readout.bias'):
         assert fresh.load_weights(path, require_match=True)
-    for name, value in fresh.request_read.state_dict().items():
+    for name, value in fresh.look_network.state_dict().items():
         torch.testing.assert_close(value, initialized[name], rtol=0, atol=0)
     assert not any(key in fresh.state_dict() for key in anchor_keys)
     fresh.End();fresh.symbolSpace.soft_reset()
@@ -98,7 +98,7 @@ def test_resume_attention_from_a_checkpoint_with_word_feedback(tmp_path):
     model, _ = grounded_model(tmp_path)
     restored = None
     try:
-        reader = model.request_read
+        reader = model.look_network
         width, units = reader.first.in_features, reader.first.out_features
         options = dict(device=reader.first.weight.device, dtype=reader.first.weight.dtype)
         reader.first = nn.Linear(width + reader.rows, units, **options)
@@ -117,8 +117,8 @@ def test_resume_attention_from_a_checkpoint_with_word_feedback(tmp_path):
         restored, _ = grounded_model(tmp_path)
         assert restored.load_weights(path, require_match=True)
         step(reader, optimizer)
-        step(restored.request_read, restored.getOptimizer())
-        torch.testing.assert_close(restored.request_read.first.weight, reader.first.weight[:, :width], rtol=0, atol=0)
+        step(restored.look_network, restored.getOptimizer())
+        torch.testing.assert_close(restored.look_network.first.weight, reader.first.weight[:, :width], rtol=0, atol=0)
     finally:
         model.End()
         if restored is not None:

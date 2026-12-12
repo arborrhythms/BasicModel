@@ -150,15 +150,15 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
         supervise(model, monkeypatch, ['Felix'])
         supplied(model, monkeypatch, ['act'])
         seen = observe(model, monkeypatch)
-        requests, look = [], model.request_read.look
+        requests, look = [], model.look_network.look
 
         def kept_request(encoded, rows=None):
             request = look(encoded, rows)
             requests.append(request)
             return request
-        monkeypatch.setattr(model.request_read, 'look', kept_request)
+        monkeypatch.setattr(model.look_network, 'look', kept_request)
         cost = SentencePath.answer_cost
-        named = dict(model.request_read.named_parameters())
+        named = dict(model.look_network.named_parameters())
         gradients = []
 
         def differentiated(model_, construction, *args, **kwargs):
@@ -166,7 +166,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
             live = [request for request in requests if request.requires_grad]
             grads = torch.autograd.grad(value.sum(), (*named.values(), *live),
                                         retain_graph=True, allow_unused=True)
-            rows = model_.request_read.rows
+            rows = model_.look_network.rows
             on_request = [(0. if g is None else float(g[:rows].norm()), 0. if g is None else float(g[rows:].norm()))
                           for g in grads[len(named):]]
             gradients.append(({name: 0. if g is None else float(g.norm())
@@ -391,7 +391,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
             made.update(fields=fields, wide=single(model_, derivation, fields[0]),
                         look=single(model_, derivation, fields[1]) if len(fields) > 1 else None,
                         index=int(path.decisions[0]['index'][0]) if path.decisions else None,
-                        request=(path.decisions[0]['request'][:model_.request_read.rows, 0, 0].clone()
+                        request=(path.decisions[0]['request'][:model_.look_network.rows, 0, 0].clone()
                                  if path.decisions else None))
             return result
         monkeypatch.setattr(Attends, 'run', kept)

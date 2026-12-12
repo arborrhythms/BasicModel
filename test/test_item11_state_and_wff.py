@@ -2,7 +2,7 @@
 
 1. Two-lane (sought, avoided) admission and ``.state`` stamping at ``look()``.
 2. Percept-side ``.state`` muxing into first-Pi concepts and the 4 use/presence cases.
-3. Learnable ``RequestRead.ask_against`` with strict legacy checkpoint compatibility.
+3. Learnable ``LookNetwork.ask_against`` with strict legacy checkpoint compatibility.
 4. Complex WFF ``remember()`` keeping sibling STM fragments without writing sidecar state.
 5. Joint/multi-clause WFF preservation, ``What.past`` scoring, and ``educate.py`` ``include_act=True``.
 """
@@ -31,7 +31,7 @@ from BasicPercepts import BasicPercepts, stamp_bank_state  # noqa: E402
 from Layers import SelectedSigma  # noqa: E402
 from Language import LanguageSpace  # noqa: E402
 from Memory import LTM0, STMChunks  # noqa: E402
-from RequestRead import RequestRead  # noqa: E402
+from LookNetwork import LookNetwork  # noqa: E402
 from SentenceAttends import Attends, strongest  # noqa: E402
 from ValueOps import clause_field, cover_loss, remember_clause, residual_field  # noqa: E402
 from What import What, WhatAnswer  # noqa: E402
@@ -141,10 +141,10 @@ def test_look_stamps_state_into_first_pi_and_four_use_cases():
     assert [bool(x > 0.5) for x in confirmed_absence.tolist()] == [False, False, False, True]
 
 
-def test_request_read_learns_against_lane():
-    """RequestRead exposes learnable ask_against parameters."""
+def test_look_network_learns_against_lane():
+    """LookNetwork exposes learnable ask_against parameters."""
     for cdim in (0, 8):
-        rr = RequestRead(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=None)
+        rr = LookNetwork(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=None)
         if cdim > 0:
             cb_w = torch.randn(6, cdim)
             rr._codebook_weights_and_inv_norm = lambda d, dt, w=cb_w: (
@@ -447,8 +447,16 @@ def test_the_residual_is_what_the_cover_leaves_and_is_zero_once_covered():
     assert float(residual_field(field, 2 * torch.ones_like(field)).abs().sum()) == 0.0
 
 
-def _remember_model(tmp_path, monkeypatch, rules):
-    use_eager_reading(monkeypatch)
+def _remember_model(tmp_path, monkeypatch, rules, *, compiled=False):
+    """The model of the remember tests. ``compiled``: the loop is left as a
+    compiled run has it (the ``eager`` backend, ``torch.while_loop`` its
+    own), for ``enable_compiled_step``; otherwise the same bodies run with
+    no graph capture."""
+    if compiled:
+        import util
+        monkeypatch.setattr(util, "TheCompileBackend", "eager")
+    else:
+        use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(
         tmp_path,
         monkeypatch,
@@ -508,36 +516,74 @@ def _script_tree_ops(model, monkeypatch, plan):
     return seen, taken
 
 
+def _read_and_remember_one_clause(model, monkeypatch):
+    """Read "alpha beta", push both words and remember: STM is left as it
+    stood, and the clause is persisted as the sentence's head. Returns what
+    the store gained: its new rows, and which of them hold the root."""
+    from test_item17_places import nominate
+    from test_item18_expect import read
+    nominate(model, ("alpha", "beta", "gamma"))
+    seen, taken = _script_tree_ops(model, monkeypatch, ['remember'])
+    before = len(model.ltm)
+    read(model, "alpha beta", training=True)
+    assert taken[:3] == ['enqueue', 'enqueue', 'remember']
+    counts = [count for count, *_ in seen]
+    at = counts.index(1)
+    stm_before, stm_after = seen[at - 1][1], seen[at][1]
+    assert _same_nodes(stm_before, stm_after)
+    assert int(stm_after[STMChunks.DEPTH][0]) == 2
+    assert bool(STMChunks.remembered(stm_after)[0]) and not bool(STMChunks.remembered(stm_before)[0])
+    assert float(seen[at - 1][2].abs().sum()) == 0.0
+    # One clause of one leaf: one idea, no relation to a WFF's row.
+    root_vec = stm_after[STMChunks.BUFFER][0, int(STMChunks.root(stm_after)[0])]
+    rows = [row for row in range(before, len(model.ltm))
+            if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, model.ltm._fit(root_vec)), atol=1e-4)]
+    assert rows and len(model.ltm) >= before + 1
+    # It is the sentence's head: no idea holds it as an operand.
+    ltm = model.ltm
+    assert all(ltm.position_of(ltm.occurrence_reference(row), whole) is None
+               for row in rows for whole in ltm.parts.wholes(ltm.occurrence_reference(row)))
+    assert not hasattr(model.ltm, '_state_codes')
+    return dict(written=len(ltm) - before, root=[row - before for row in rows],
+                operands=[len(tuple(ltm.parts.wholes(ltm.occurrence_reference(row))))
+                          for row in range(before, len(ltm))])
+
+
 def test_loop_remember_leaves_stm_and_one_clause_writes_no_wff_row(tmp_path, monkeypatch):
     """STM untouched; one clause, no WFF row; the residual reaches the round."""
     model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember")
-    from test_item17_places import nominate
-    from test_item18_expect import read
     try:
-        nominate(model, ("alpha", "beta", "gamma"))
-        seen, taken = _script_tree_ops(model, monkeypatch, ['remember'])
-        before = len(model.ltm)
-        read(model, "alpha beta", training=True)
-        assert taken[:3] == ['enqueue', 'enqueue', 'remember']
-        counts = [count for count, *_ in seen]
-        at = counts.index(1)
-        stm_before, stm_after = seen[at - 1][1], seen[at][1]
-        assert _same_nodes(stm_before, stm_after)
-        assert int(stm_after[STMChunks.DEPTH][0]) == 2
-        assert bool(STMChunks.remembered(stm_after)[0]) and not bool(STMChunks.remembered(stm_before)[0])
-        assert float(seen[at - 1][2].abs().sum()) == 0.0
-        # One clause of one leaf: one idea, no relation to a WFF's row.
-        root_vec = stm_after[STMChunks.BUFFER][0, int(STMChunks.root(stm_after)[0])]
-        rows = [row for row in range(before, len(model.ltm))
-                if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, model.ltm._fit(root_vec)), atol=1e-4)]
-        assert rows and len(model.ltm) >= before + 1
-        # It is the sentence's head: no idea holds it as an operand.
-        ltm = model.ltm
-        assert all(ltm.position_of(ltm.occurrence_reference(row), whole) is None
-                   for row in rows for whole in ltm.parts.wholes(ltm.occurrence_reference(row)))
-        assert not hasattr(model.ltm, '_state_codes')
+        _read_and_remember_one_clause(model, monkeypatch)
     finally:
         model.End()
+
+
+def test_a_compiled_run_persists_the_same_wff_as_the_eager_loop(tmp_path, monkeypatch):
+    """The sentence read under the compiled loop (``enable_compiled_step``
+    on the ``eager`` backend: the sentence's regions are captured graphs)
+    writes its remembered clause to memory as the eager loop does: the
+    same rows, the root at the same place among them, each held by as many
+    wholes."""
+    import torch._dynamo
+    eager = _remember_model(tmp_path, monkeypatch, "look done enqueue remember")
+    try:
+        expected = _read_and_remember_one_clause(eager, monkeypatch)
+    finally:
+        eager.End()
+    monkeypatch.undo()
+    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember", compiled=True)
+    try:
+        torch._dynamo.reset()
+        torch._dynamo.utils.counters.clear()
+        model.enable_compiled_step()
+        assert model._compiled_sentence_regions
+        persisted = _read_and_remember_one_clause(model, monkeypatch)
+        stats = dict(torch._dynamo.utils.counters.get("stats", {}))
+        assert stats.get("unique_graphs", 0) > 0, f"the run captured no graph: {stats}"
+        assert persisted == expected
+    finally:
+        model.End()
+        torch._dynamo.reset()
 
 
 def test_segment_score_function_credits_each_round_with_its_own_difference():
@@ -852,18 +898,18 @@ def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch
 
 
 def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, monkeypatch):
-    """Equal RequestRead starts, gradient into ask_against.weight through min(s, x), and openStateAttention=false."""
+    """Equal LookNetwork starts, gradient into ask_against.weight through min(s, x), and openStateAttention=false."""
     from BasicPercepts import lesser
     import SentenceAttends
 
-    # 1. Equal start on fresh RequestRead (both concept_dim=0 and concept_dim=8).
+    # 1. Equal start on fresh LookNetwork (both concept_dim=0 and concept_dim=8).
     class _Codebook:
         def __init__(self, W):
             self.W = W
 
     for cdim in (0, 8):
         codebook = _Codebook(torch.randn(6, 8)) if cdim > 0 else None
-        rr = RequestRead(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=codebook)
+        rr = LookNetwork(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=codebook)
         h = torch.randn(2, 8)
         torch.testing.assert_close(rr.request(h)[..., 0], rr.request(h)[..., 1])
         with torch.no_grad():
@@ -872,7 +918,7 @@ def test_open_state_attention_gradient_request_start_and_param_off(tmp_path, mon
         torch.testing.assert_close(req_after[..., 0], req_after[..., 1])
 
     # 2. Gradient from a loss on a concept's against pile reaches ask_against.weight through min(s, x).
-    rr = RequestRead(rows=2, width=4, concept_dim=0, stack=(0, 0), codebook=None)
+    rr = LookNetwork(rows=2, width=4, concept_dim=0, stack=(0, 0), codebook=None)
     with torch.no_grad():
         rr.set_ask_start(-2.0)  # s ~ 0.12 < x = 0.9 so min(s, x) = s carries unit slope wrt s
     sigma = SelectedSigma(2, 2, 3)

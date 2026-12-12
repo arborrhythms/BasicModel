@@ -897,10 +897,9 @@ residual, which does not wait for an invertible path, is
 Of what was left over when compose came to take one operation per round, the
 training temperature of the compose draws is built
 (`architecture.composeTemperature`, with evaluation deterministic), and no
-test asserts the shared-operator report any more. Two things remain: a
+test asserts the shared-operator report any more. One thing remains: a
 **sentence parsimony / work term**, accepted in direction for a later
-specification, and the rename of the native context-read `exploration_trial`
-flag, which is housekeeping.
+specification.
 
 ## One bank: the collision rule for property rows, and a merge rule (decided 2026-10-06, unscheduled)
 

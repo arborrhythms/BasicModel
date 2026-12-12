@@ -1,4 +1,4 @@
-"""Peak live CPU tensor storage and numerical checks for the RequestRead centroid."""
+"""Peak live CPU tensor storage and numerical checks for the LookNetwork centroid."""
 import json
 
 import pytest
@@ -6,7 +6,7 @@ import torch
 
 import torch.nn.functional as F
 
-from RequestRead import RequestRead, _centroid, _normalized_linear
+from LookNetwork import LookNetwork, _centroid, _normalized_linear
 
 
 def peak_bytes(call, path):
@@ -53,11 +53,11 @@ def test_compiled_centroid_reuses_graph_and_preserves_gradient(amp):
 
 
 def test_given_reads_both_fields_from_native_bank_in_bf16():
-    from RequestRead import RequestRead
+    from LookNetwork import LookNetwork
 
     book = torch.nn.Module()
     book.register_buffer("W", torch.rand(4201, 257))
-    reader = RequestRead(len(book.W), 8, concept_dim=book.W.shape[1], codebook=book)
+    reader = LookNetwork(len(book.W), 8, concept_dim=book.W.shape[1], codebook=book)
     opened = torch.rand(8, len(book.W), 2)
     memory = torch.rand_like(opened)
     expected = reader.given(opened, memory)
@@ -72,7 +72,7 @@ def test_given_reads_both_fields_from_native_bank_in_bf16():
 def test_request_backward_uses_forward_bank_after_online_update():
     book = torch.nn.Module()
     book.register_buffer("W", torch.randn(4201, 257))
-    reader = RequestRead(len(book.W), 8, concept_dim=257, codebook=book)
+    reader = LookNetwork(len(book.W), 8, concept_dim=257, codebook=book)
     with torch.no_grad():
         reader.ask.weight.normal_()
     h = torch.randn(3, 8, dtype=torch.bfloat16, requires_grad=True)
@@ -134,10 +134,10 @@ def test_compiled_normalized_linear_reuses_graph_and_preserves_gradient(amp):
     assert counter.frame_count == 1
 
 
-def test_request_reads_from_native_bank_in_bf16():
+def test_look_networks_from_native_bank_in_bf16():
     book = torch.nn.Module()
     book.register_buffer("W", torch.randn(17003, 257))
-    reader = RequestRead(len(book.W), 16, concept_dim=book.W.shape[1], codebook=book)
+    reader = LookNetwork(len(book.W), 16, concept_dim=book.W.shape[1], codebook=book)
     with torch.no_grad():
         reader.ask.weight.normal_(std=0.05)
         reader.ask_bias.fill_(-0.2)

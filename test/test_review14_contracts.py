@@ -150,27 +150,6 @@ def test_zero_parent_relative_search_remains_finite():
     assert not left.requires_grad and not right.requires_grad
 
 
-def test_review17_measurement_wiring_on_one_ordinary_batch(tmp_path):
-    import json, os, sys
-    from pathlib import Path
-    from bounded_tests import run_guarded, GIB
-    root=Path(__file__).resolve().parents[1]
-    receipt=root/'test/fixtures/2026-10-07-operators-final'
-    prior=root/'test/fixtures/2026-10-03-operators-attention'
-    env=os.environ.copy()
-    # The child installs its own observer and import path. Parent receipt
-    # plugins belong to the outer case and may live outside that path.
-    env.pop('PYTEST_ADDOPTS', None)
-    env.update(PYTEST_PLUGINS='operators_gate_observer', MODEL_COMPILE='none',
-        OWNERSHIP_OBSERVER_OUTPUT=str(tmp_path/'ownership'),
-        ITEM7_XOR_MEASUREMENTS=str(tmp_path/'observations.jsonl'), ITEM7_XOR_GATE='5',
-        REVIEW17_REPORTS=str(tmp_path/'reports.jsonl'),
-        PYTHONPATH=os.pathsep.join(map(str,(receipt,prior,root/'bin',root/'test'))))
-    result=run_guarded([sys.executable,'-m','pytest','-q',str(root/'test/observer_probe.py')],
-        cwd=root,env=env,log_path=tmp_path/'observer.log',memory_bytes=8*GIB,timeout=1800)
-    assert result['exit_code']==0,(tmp_path/'observer.log').read_text()
-
-
 def test_repeated_part_address_does_not_multiply_its_11b_evidence():
     cs,cb,ps,_,_=towers()
     row=word(cs,[((4,4,7),.5)])

@@ -369,7 +369,7 @@ class OccurrenceCredit:
     def forecast(self, request, field=None, previous=None, *, attended=None):
         """Reverse the focused concept field onto the attended percept rows,
         then locate the prediction with the look's place and time request."""
-        from RequestRead import spatial_match
+        from LookNetwork import spatial_match
         from Salience import reverse
         rows = self.owner.nVectors
         # Predict the percept content before accepting the fixation. The

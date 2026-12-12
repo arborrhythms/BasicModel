@@ -110,8 +110,8 @@ def test_chunk_push_cursor_advances_only_on_non_pending_named():
     assert int(res_state[STMChunks.IDENTITY][1, 0]) == -1
 
 
-def test_stm_parse_table_and_mtm_trial_overlay_isolation():
-    from Memory import MediumTermMemory, STMChunks
+def test_stm_parse_table_writes_and_reads_gated_rows():
+    from Memory import STMChunks
 
     state = STMChunks.empty(2, 4, 8)
     parse = STMChunks.parse_table_empty(state, 3)
@@ -124,26 +124,6 @@ def test_stm_parse_table_and_mtm_trial_overlay_isolation():
     read_back = STMChunks.parse_read(parse, physical)
     assert torch.equal(read_back[0], values[0])
     assert torch.equal(read_back[1], torch.zeros(3))
-
-    mtm = MediumTermMemory(capacity=8, n_vectors=16)
-    token = mtm.open((0, 0), kind=1, when=1, value=torch.zeros(4))
-    assigned_id = mtm.entries[token].transient
-
-    overlay = mtm.trial_overlay()
-    explore = overlay.fork()
-    exploit = overlay.fork()
-
-    explore.bind(assigned_id, value=torch.ones(4), kind=2, when=5, occurrence=(0, 1))
-    # Neither sibling nor MTM saw explore's mid-sentence mutation.
-    assert mtm.entries[token].kind == 1
-    assert mtm.entries[token].when == 1
-    assert exploit.lookup(assigned_id)["kind"] == 1
-    assert explore.lookup(assigned_id)["kind"] == 2
-
-    committed = explore.commit(mtm, when=7)
-    assert committed == 1
-    assert mtm.entries[token].kind == 2
-    assert mtm.entries[token].when == 7
 
 
 def test_pack_free_transient_ids_fullgraph_compile_parity():

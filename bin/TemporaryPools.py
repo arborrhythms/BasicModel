@@ -118,7 +118,7 @@ class BindSymbolLinks(nn.Module):
             buf[idx] = -1 if name in neg_one_bufs else 0
 
     def snapshot(self) -> dict[str, torch.Tensor]:
-        """Clone runtime buffers for explore/exploit round branching."""
+        """Clone the runtime buffers, to put one understanding's bindings back with ``restore()``."""
         return {name: buf.detach().clone() for name, buf in self.named_buffers()}
 
     @torch.no_grad()

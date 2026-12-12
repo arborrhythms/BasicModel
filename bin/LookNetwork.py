@@ -7,7 +7,7 @@ trace, proprioception's rows, and the embedding of the STM nodes. With
 the unit delay (``architecture.perceptDelay``) the trace is what the cycle
 of each look leaves (:func:`prime`; plan §9.5). ``look`` reads the encoding,
 in which proprioception's rows hold the place of its own last look, and
-forms the whole request (:class:`RequestRead`)."""
+forms the whole request (:class:`LookNetwork`)."""
 import weakref
 from typing import NamedTuple
 import torch
@@ -392,7 +392,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         return self.of(fields, stack, tail=tail, proprio=proprio, percepts=percepts)
 
 
-class RequestRead(_CodebookBank, nn.Module):
+class LookNetwork(_CodebookBank, nn.Module):
     """``look``'s own network: it forms the whole request, what to look
     for on each lane and where and when, from the round's shared encoding
     (:class:`Encoded`). The place of its own last look and the present
@@ -577,7 +577,7 @@ def install(model):
     from AttentionObjective import tolerate_heterogeneity
     model.het_tolerance = float(TheXMLConfig.get('architecture.hetTolerance', default=1.))
     tolerate_heterogeneity(torch.zeros(1, 2), model.het_tolerance)
-    model.request_read = None
+    model.look_network = None
     model.shared_encoding = None
     owner = model._concept_owner() if hasattr(model, '_concept_owner') else None
     if owner is None or not hasattr(owner, 'similarity_codebook') or not model.attention_budget:
@@ -594,10 +594,10 @@ def install(model):
         # network's own.
         model.shared_encoding = SharedEncoding(
             int(owner.nVectors), device='cpu', language=getattr(model, 'languageSpace', None), **shape).to(device)
-        model.request_read = RequestRead(
+        model.look_network = LookNetwork(
             int(owner.nVectors), width, device='cpu', encoding=model.shared_encoding, **shape).to(device)
     with torch.no_grad():
-        model.request_read.set_ask_start(float(TheXMLConfig.get('architecture.requestReadStart')))
+        model.look_network.set_ask_start(float(TheXMLConfig.get('architecture.requestReadStart')))
 
 
 def place_axes(bank):

@@ -506,7 +506,6 @@ def test_expectation_trains_predictor_without_moving_departure_chooser(monkeypat
     expose(discourse,goal.roles*.25)
     before=model.shared_grammar.thought_logits(goal,menu).detach().clone()
     run(model,goal,work_budget=64)
-    assert model._last_thought_comparison is None
     assert model.errors.total(objective='chooser') is None
     assert not hasattr(model,'_pending_thought_credit')
     expose(discourse,goal.roles)

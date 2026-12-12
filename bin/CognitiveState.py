@@ -304,7 +304,7 @@ class CognitiveState(NamedTuple):
 
     def lit_symbols(self, owner) -> torch.Tensor:
         """Dense concept/symbol readout ``[B, D]`` from base ``symbols``."""
-        from RequestRead import lit_symbols
+        from LookNetwork import lit_symbols
 
         return lit_symbols(owner, self.symbols[:, :self.effective_base, :])
 

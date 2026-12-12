@@ -25,7 +25,7 @@ The record is part of the field Attention reads: it takes reserved rows of
 the cognitive state after the concepts' (:meth:`CognitiveState.with_proprioception`),
 :data:`SEATS` of them, each row's presence on its for lane. Attention,
 ``look`` and ``act`` read the same rows, one value each, through the
-round's shared encoding (``RequestRead.Encoded.proprio``).
+round's shared encoding (``LookNetwork.Encoded.proprio``).
 
 The last rows are Attention's own percepts: what it wrote at the last
 round (``AttentionNetwork.percepts``, the sigmoid of a linear head on its
@@ -185,7 +185,7 @@ def adopt_checkpoint(state, operators, own):
       another count of seats, is :func:`widened`, and its columns on the
       seats no record had lit then (those past the now) start at zero;
     - ``look``'s weights on the place of its last look and on the present
-      (``request_read.state_weight``) become its projection's columns on
+      (``look_network.state_weight``) become its projection's columns on
       the ``where`` and ``now`` rows, which hold the same codes;
     - ``act``'s weights on the place of its last stroke
       (``motor_network.stroke_proj.weight``) become its projection's
@@ -193,7 +193,7 @@ def adopt_checkpoint(state, operators, own):
 
     Returns the keys it retired."""
     places = rows(operators)
-    for name in ('attention_network', 'request_read', 'motor_network'):
+    for name in ('attention_network', 'look_network', 'motor_network'):
         key = name + '.proprio_proj.weight'
         saved = state.get(key)
         if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] != SEATS:
@@ -217,8 +217,8 @@ def adopt_checkpoint(state, operators, own):
             wires = place.stop - place.start
             held[:, place] += weight[:, at:at + wires].to(held)
             at += wires
-    if torch.is_tensor(state.get('request_read.state_weight')):
-        fold('request_read.state_weight', 'request_read.proprio_proj.weight', (places['where'], places['now']))
+    if torch.is_tensor(state.get('look_network.state_weight')):
+        fold('look_network.state_weight', 'look_network.proprio_proj.weight', (places['where'], places['now']))
     if torch.is_tensor(state.get('motor_network.stroke_proj.weight')):
         fold('motor_network.stroke_proj.weight', 'motor_network.proprio_proj.weight', (places['stroke'],))
     return retired

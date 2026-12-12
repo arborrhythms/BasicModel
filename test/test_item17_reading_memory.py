@@ -274,7 +274,7 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
         state = model.conceptualSpace.stm.proprioception
         place = record_rows(int(model._stm_reducer()._menu_rows.shape[0]))['where']
         observed, requested = [], []
-        observe, units = state.observe, model.request_read.units
+        observe, units = state.observe, model.look_network.units
 
         def selected(spans, index):
             observe(spans, index)
@@ -291,7 +291,7 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
             return units(x, rows)
 
         monkeypatch.setattr(state, 'observe', selected)
-        monkeypatch.setattr(model.request_read, 'units', requested_at)
+        monkeypatch.setattr(model.look_network, 'units', requested_at)
         read(model, 'Felix Felix.')
         start, _ = model.where_registry.slices['text']
         words = {(start, start + 5), (start + 6, start + 11)}
@@ -326,7 +326,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
                 query = request.clone()
                 # The spatial request is a position half and an extent half
                 # (4d74726ce8); the letter is asked for by position alone.
-                rows, width = model.request_read.rows, direction.shape[-1]
+                rows, width = model.look_network.rows, direction.shape[-1]
                 query[rows:, :, 0] = 0.
                 query[rows:rows + width, :, 0] = direction.T
                 scores, activity = real_request(model, bank, query, own, eligible, field)

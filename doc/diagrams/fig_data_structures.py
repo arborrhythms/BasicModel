@@ -3,7 +3,7 @@
 
 Run from the repository root with python3 doc/diagrams/fig_data_structures.py.
 The STM and LTM column lists come from bin/Memory.py. The associations follow
-BasicPercepts, Spaces, Layers, Understanding, SentenceStrata, RequestRead and ReadingMemory.
+BasicPercepts, Spaces, Layers, Understanding, SentenceStrata, LookNetwork and ReadingMemory.
 """
 import ast
 from html import escape

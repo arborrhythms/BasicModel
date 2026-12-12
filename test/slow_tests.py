@@ -42,7 +42,6 @@ WEEKLY_CONTRACTS = frozenset({
     'test/test_grammar_word_learning.py::test_normal_text_reconstruction_updates_the_grammar_chooser[distinct]',
     'test/test_query_native_ids.py::test_real_sentence_capture_owns_native_object_ids_across_later_staging',
     'test/test_compiled_word_chunk.py::test_peer_leg_profiler_executes_real_ps_ws_and_conceptual_bodies',
-    'test/test_review14_contracts.py::test_review17_measurement_wiring_on_one_ordinary_batch',
     'test/test_arithmetic_isolation.py::test_numeric_and_renamed_sentence_paths_keep_oracles_out[texts1]',
     'test/test_ltm_consolidation.py::TestSerialForwardAppendsStore::test_forward_grows_store_not_deque',
     'test/test_output_walk.py::test_question_conditioner_optimizer_steps_both_widths',

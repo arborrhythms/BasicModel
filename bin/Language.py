@@ -7148,7 +7148,7 @@ class OperationSelectionLayer(nn.Module):
         self.configure_menu(rows, torch.arange(looks) + self.r_reduce + self.r_apply)
         # What the thought phase's chooser reads of the activations over
         # symbols: each lit symbol's code weighed by its two lanes
-        # (:func:`RequestRead.lit_symbols`), projected to the chooser's
+        # (:func:`LookNetwork.lit_symbols`), projected to the chooser's
         # width. Drawn by the layer's own initialiser from a fork of the
         # CPU stream, so that no module built after draws differently.
         from architecture import STATE_WIRES
@@ -7215,7 +7215,7 @@ class OperationSelectionLayer(nn.Module):
         the mean of every held node's value (zeros where the tree is empty or
         there is none); and of the activations over symbols, ``symbols`` =
         ``(codes [B, K, Dc], lanes [B, K, 2])`` of the lit symbols, read by
-        index (:func:`RequestRead.lit_symbols`), each code weighed by each
+        index (:func:`LookNetwork.lit_symbols`), each code weighed by each
         lane, summed and projected (:attr:`symbol_projection`)."""
         D = int(self.d_model)
         read = self._read_tree(state)

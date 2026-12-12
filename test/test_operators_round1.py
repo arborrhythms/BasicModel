@@ -9,14 +9,14 @@ import torch
 
 def test_look_gives_a_request_over_concepts_on_two_lanes():
     """``look``'s request is the read of the conceptual field
-    (``RequestRead.request``, rule 80): for each concept row and stream, how
+    (``LookNetwork.request``, rule 80): for each concept row and stream, how
     far it is asked for, in 0 to 1, and asked against by nothing. Under the
     concept rows the request names a place as a start half and an extent
     half, each ``WHERE_WIRES`` wide (item 1.5, commit 4d74726ce8, gave the
-    spatial request its extent, ``RequestRead.where_end``)."""
-    from RequestRead import RequestRead
+    spatial request its extent, ``LookNetwork.where_end``)."""
+    from LookNetwork import LookNetwork
     rows, streams = 3, 2
-    read = RequestRead(rows, 4)
+    read = LookNetwork(rows, 4)
     x = read.encoding.of(read.given(torch.rand(streams, rows, 2), torch.rand(streams, rows, 2)))
     request = read.look(x)
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES

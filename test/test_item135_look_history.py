@@ -145,7 +145,7 @@ def test_a_round_draws_its_choice_at_the_compose_temperature_in_training():
 
 
 def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, monkeypatch):
-    from RequestRead import at_rows
+    from LookNetwork import at_rows
     from SentenceAttends import read_look
     from test_item14_unmuxed_read import model_with, opened_bank
 
@@ -228,7 +228,7 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
             if args[-1] is not None and torch.is_grad_enabled():
                 errors = result[1][5]
                 first = errors[0].sum()
-                gradient, = torch.autograd.grad(first, model.request_read.where.bias, retain_graph=True)
+                gradient, = torch.autograd.grad(first, model.look_network.where.bias, retain_graph=True)
                 assert gradient.isfinite().all() and gradient.abs().sum() > 0
             captured.append((result, args[3].detach().clone()))
             return result

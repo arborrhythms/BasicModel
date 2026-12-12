@@ -561,16 +561,14 @@ def test_doc_spans_single_owner_and_transient_reset():
 
         for name in (
             "_last_sentence_field", "_last_field_cost", "_last_sentence_understanding",
-            "_last_output_walk_trace", "_last_output_comparison",
-            "_last_thought_comparison", "_last_answer_target",
+            "_last_output_walk_trace", "_last_answer_target",
         ):
             setattr(model, name, object())
         model.dispatch_per_row_reset([True])
         assert model._last_sentence_field is None
         for name in (
             "_last_field_cost", "_last_sentence_understanding",
-            "_last_output_walk_trace", "_last_output_comparison",
-            "_last_thought_comparison", "_last_answer_target",
+            "_last_output_walk_trace", "_last_answer_target",
         ):
             assert name not in model.__dict__
     finally:

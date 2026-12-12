@@ -469,11 +469,11 @@ def _looks_recorded(monkeypatch, model):
     look reads, what the request is given in place of ``memory``, and the
     field observed at the reading the look took."""
     import SentenceAttends
-    from RequestRead import RequestRead, at_rows
+    from LookNetwork import LookNetwork, at_rows
     from SentenceField import inventory
     owner = model._concept_owner()
     paths = []
-    from RequestRead import SharedEncoding
+    from LookNetwork import SharedEncoding
     run, look, given = SentenceAttends.Attends.run, SentenceAttends.mapped_look, SharedEncoding.given
     interpret = SentenceAttends.Attends._look_and_spread
 
@@ -489,7 +489,7 @@ def _looks_recorded(monkeypatch, model):
 
     def recorded_look(model_, bank, request, own, field=None, *, lit=None, **options):
         if paths and lit is None:
-            from RequestRead import prime
+            from LookNetwork import prime
             path = paths[-1]
             # The loop hands the look its step back (``previous``, the field
             # observed at the look before, concepts by streams).
@@ -522,7 +522,7 @@ def _looks_recorded(monkeypatch, model):
         request = args[1]
         # A round that takes a rule makes no look: no row is in it.
         paths[-1]['looked'].append(bool(rows.any()))
-        paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.request_read.rows].detach()).transpose(0, 1))
+        paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.look_network.rows].detach()).transpose(0, 1))
         return interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                          words, rows, index, *args, **kwargs)
     monkeypatch.setattr(SentenceAttends.Attends, 'run', recorded_run)
@@ -548,7 +548,7 @@ def _same(a, b):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the_trace(tmp_path, monkeypatch):
+def test_at_each_look_one_step_back_is_the_look_before_and_the_look_networks_the_trace(tmp_path, monkeypatch):
     """(a) Over the looks of a sentence of four words: what the unit delay
     has one step back as look k reads is the field observed at look k-1,
     and at the first look the field kept at the opening (look zero). What
@@ -556,7 +556,7 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
     at the first look what the opening's cycle left from present evidence, and at look k what the cycle of look k-1 left:
     the trace before it decayed, the field observed at look k-1 risen
     through the structure and met by expectation, and descended masked by
-    what ``look`` asked at look k-1 (:func:`RequestRead.prime`); so it
+    what ``look`` asked at look k-1 (:func:`LookNetwork.prime`); so it
     holds what look k-1 observed. (The request reads once more after the
     last look, to stop.)"""
     from test_item18_expect import read
@@ -605,7 +605,7 @@ def test_a_concept_two_steps_away_is_in_the_trace_after_two_looks():
     from types import SimpleNamespace
     from symbol_fixtures import readable
     from test_cs_sparse_weights import _cs, _mint_row
-    from RequestRead import prime
+    from LookNetwork import prime
     from util import TheXMLConfig
     cs = _cs(nS=64, order=2)
     x, y, z = (_mint_row(cs, 0, 9001 + i) for i in range(3))
@@ -644,11 +644,11 @@ def test_the_cycle_with_nothing_delayed_and_attention_open_is_the_field_spread_o
     """The limiting case: with nothing delayed, the strength of the field
     reads at zero and attention fully open, the cycle of a look leaves the
     field spread once, what the request read of the last look before the
-    unit delay (:func:`RequestRead.spread_once`)."""
+    unit delay (:func:`LookNetwork.spread_once`)."""
     from types import SimpleNamespace
     from symbol_fixtures import readable
     from test_cs_sparse_weights import _cs, _mint_row
-    from RequestRead import prime, spread_once
+    from LookNetwork import prime, spread_once
     cs = _cs(nS=64, order=2)
     x, y, z = (_mint_row(cs, 0, 9001 + i) for i in range(3))
     A, B = _mint_row(cs, 1, 9101), _mint_row(cs, 1, 9102)
@@ -675,7 +675,7 @@ def test_what_look_predicted_masks_the_way_down():
     from types import SimpleNamespace
     from symbol_fixtures import readable
     from test_cs_sparse_weights import _cs, _mint_row
-    from RequestRead import prime
+    from LookNetwork import prime
     cs = _cs(nS=64, order=2)
     x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
     A = _mint_row(cs, 1, 9101)

@@ -15,7 +15,7 @@ if str(BIN) not in sys.path:
 
 
 def test_codebook_normalized_linear_parity_and_inplace_safety():
-    from RequestRead import RequestRead, _CodebookNormalizedLinear
+    from LookNetwork import LookNetwork, _CodebookNormalizedLinear
 
     torch.manual_seed(0)
     B, V, D, H = 3, 256, 16, 24
@@ -40,7 +40,7 @@ def test_codebook_normalized_linear_parity_and_inplace_safety():
     torch.testing.assert_close(got_grad, ref_grad, rtol=1e-5, atol=1e-6)
 
     # Small codebook (cloned in _inv_norm_cache) survives in-place W mutation before backward.
-    reader_small = RequestRead(V, H, stack=(0, 0), concept_dim=D, codebook=cb)
+    reader_small = LookNetwork(V, H, stack=(0, 0), concept_dim=D, codebook=cb)
     with torch.no_grad():
         reader_small.ask.weight.normal_(std=0.1)
     units = torch.randn(B, H, requires_grad=True)
@@ -53,7 +53,7 @@ def test_codebook_normalized_linear_parity_and_inplace_safety():
     # Large codebook bypasses cloning via _CodebookNormalizedLinear (still no in-place crash).
     big_V, big_D = 16000, 256  # > 4_000_000 elements -> uses _CodebookNormalizedLinear
     cb_big = DummyCodebook(torch.randn(big_V, big_D))
-    reader_big = RequestRead(big_V, H, stack=(0, 0), concept_dim=big_D, codebook=cb_big)
+    reader_big = LookNetwork(big_V, H, stack=(0, 0), concept_dim=big_D, codebook=cb_big)
     with torch.no_grad():
         reader_big.ask.weight.normal_(std=0.1)
     units_big = torch.randn(2, H, requires_grad=True)
@@ -64,7 +64,7 @@ def test_codebook_normalized_linear_parity_and_inplace_safety():
 
 
 def test_shared_encoding_field_cache_parity_and_invalidation():
-    from RequestRead import SharedEncoding
+    from LookNetwork import SharedEncoding
 
     torch.manual_seed(1)
     B, V, D = 2, 128, 16
@@ -241,7 +241,7 @@ def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
     torch.testing.assert_close(c_on, c_off, rtol=0, atol=0)
     assert set(g_on) == set(g_off) and len(g_on) > 0
     for k in g_on:
-        torch.testing.assert_close(g_on[k], g_off[k], rtol=1e-5, atol=1e-5, msg=f"request_read.{k}")
+        torch.testing.assert_close(g_on[k], g_off[k], rtol=1e-5, atol=1e-5, msg=f"look_network.{k}")
 
 
 def test_record_look_requests_training_vs_eval():

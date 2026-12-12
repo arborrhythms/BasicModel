@@ -157,7 +157,6 @@ def test_policy_records_work_but_departure_uses_reconstruction_and_answer(monkey
     monkeypatch.setattr(model, 'WHAT_STEP_COST', 1000.)
     result = run(model, goal, work_budget=64)
     assert result.work.spent > 0
-    assert model._last_thought_comparison is None
     assert model.errors.total(objective='chooser') is None
 
 

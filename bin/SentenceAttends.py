@@ -2,7 +2,7 @@
 percept bank, read up again, and what it returns handed to the grammar.
 
 A look (§21, rules 34, 37, 39, 79 and 80): the request is ``look``'s read
-of the conceptual field (:mod:`RequestRead`), over concepts; an occurrence's
+of the conceptual field (:mod:`LookNetwork`), over concepts; an occurrence's
 activity is its salience, the request carried down by the model's way back
 (:func:`Salience.reverse`), capped at its own activity. Reading the bank with that activity gives
 the returned field, and the rows of the first Pi it lit most are what the
@@ -52,7 +52,7 @@ from torch.nn import functional as F
 
 from BasicPercepts import WHERE_WIRES, attended_capacity, reading_scope
 from MotorCortex import empty_canvas, paint_canvas
-from RequestRead import at_rows, spread_once
+from LookNetwork import at_rows, spread_once
 
 
 def _readback_scores_bank(flat_values, codes, *, meaning_start=None):
@@ -292,7 +292,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
-    rows = model.request_read.rows
+    rows = model.look_network.rows
     general = len(request) > rows
     # A located hypothesis has the query's spatial log weight and the
     # returned whole's content evidence. Apply the spatial weight once.
@@ -315,7 +315,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     extent = held[:, :width] & eligible.any(-1, keepdim=True)
     evidence = word_activity(field, concepts, known, extent, own, bank, general)
     if general:
-        from RequestRead import spatial_match
+        from LookNetwork import spatial_match
         prior = spatial_match(bank, request[rows:, :, 0].T, readings=field.evidence.shape[2])
         evidence = evidence + prior[:, :width]
     scores = evidence.masked_fill(~eligible, -torch.inf)
@@ -380,9 +380,9 @@ def request_occurrences(model, bank, request, own, eligible, field=None):
     """The neural request's scores at every observed occurrence of the
     sentence, its map made at the current field ``field`` ``[V, B, readings,
     2]`` as a look's is."""
-    from RequestRead import spatial_match
+    from LookNetwork import spatial_match
     from Salience import salience
-    rows = model.request_read.rows
+    rows = model.look_network.rows
     share = salience(model._concept_owner(), bank, request[:rows], field=field).events
     activity = bounded(share, own)
     score = activity
@@ -570,7 +570,8 @@ class AttendBuffer(NamedTuple):
     nothing to STM; ``enqueue`` puts the buffer's unit on the tree with its
     percepts."""
     # The unit the look took and no push has placed, ``[B]`` (``-1`` none: no
-    # look yet, a look that found none, a delimiter, a unit pushed).
+    # look yet, a look that found none, a unit pushed). A delimiter is a
+    # unit as a word is.
     unit: torch.Tensor
     # The rows of the first Pi the look returned and their activity, ``[B, A]``.
     percepts: torch.Tensor
@@ -714,7 +715,7 @@ class Attends:
         ``primed``, the path's kept field ``(observed, trace)``: the field
         observed at the reading taken (the delay) and what the look's cycle
         leaves, masked on the way down by what ``request`` asked
-        (:func:`RequestRead.prime`); ``memory`` is the trace. Where the
+        (:func:`LookNetwork.prime`); ``memory`` is the trace. Where the
         round took a fragment, ``kind`` ``[B]`` (``-1`` where none), the
         words the look returned are read as one node
         (:func:`FragmentRead.take`), placed by the ``enqueue`` of its unit."""
@@ -885,7 +886,7 @@ class Attends:
         """``act()``: its own network (:class:`MotorCortex.MotorNetwork`)
         maps live ``CognitiveState`` (both base symbols and reserved
         ``bind``/``dequeue`` tail seats), the round's shared ``encoded``
-        (:class:`RequestRead.Encoded`) into one motor brush stroke, and
+        (:class:`LookNetwork.Encoded`) into one motor brush stroke, and
         accumulates it onto the ``MotorCortex`` canvas ``painted``. Never
         pops or requires STM entries, so details understood in live
         cognition are spoken even when omitted from STM / saved WFFs. The
@@ -1683,7 +1684,7 @@ class Attends:
         self._field_count = self._decision_count = 0
         if bank is None:
             return
-        from RequestRead import prepare_place_axes
+        from LookNetwork import prepare_place_axes
         prepare_place_axes(bank)
         from Attention import ComposeRounds
         # A round of the one loop chooses among look, done, each fragment,
@@ -1750,7 +1751,7 @@ class Attends:
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
-            read=model.request_read, attention_network=getattr(model, 'attention_network', None),
+            read=model.look_network, attention_network=getattr(model, 'attention_network', None),
             motor_network=getattr(model, 'motor_network', None),
             motor_text_grid=motor_text_grid,
             held=held,
@@ -1998,7 +1999,7 @@ class Attends:
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``look``'s own network
         forms the request from the round's shared ``encoded``
-        (:class:`RequestRead.Encoded`), on whose proprioceptive rows the
+        (:class:`LookNetwork.Encoded`), on whose proprioceptive rows the
         place of its own last look lies, for the rows that make a look and
         for no other. ``pushed`` is what
         the round's ``enqueue`` wrote of the round's record
@@ -2227,15 +2228,15 @@ class Attends:
 
     @staticmethod
     def _trace(model, owner, observed, before, rows, request, *, previous=None, graph=None):
-        """What a look's cycle leaves (:func:`RequestRead.prime`): masked on
+        """What a look's cycle leaves (:func:`LookNetwork.prime`): masked on
         the way down by ``request`` carried down
         (:func:`Salience.concepts_asked`), or, with no request (the open
         look, ``CognitiveState.everything``), nothing masked."""
-        from RequestRead import prime
+        from LookNetwork import prime
         asked = None
         if request is not None:
             from Salience import concepts_asked
-            asked = concepts_asked(owner, request[:model.request_read.rows].detach(), previous).transpose(0, 1)
+            asked = concepts_asked(owner, request[:model.look_network.rows].detach(), previous).transpose(0, 1)
         if graph is None:
             return prime(model, owner, observed, before, rows, asked=asked)
         return prime(model, owner, observed, before, rows, asked=asked, graph=graph)

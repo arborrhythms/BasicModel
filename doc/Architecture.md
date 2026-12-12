@@ -883,12 +883,12 @@ two lanes, and learned. It names a place in the tree of concepts, and the
 more particular the concept asked for, the fewer words it selects. `look`'s
 map starts small on every concept and is taught from what it reads; no
 concept is declared for it to ask for.
-`look` reads four things and maps them to the request (`RequestRead`):
+`look` reads four things and maps them to the request (`LookNetwork`):
 the sentence's open field; the trace, which is what the looks before left
 ("The look cycle" below); the place of the last look; and the vine of the STM
 tree as the last look's shift and reduces left it, each of its entries, the
 end first, with its length (`STMChunks.request_view`). The stack is read
-through a weight of its own that starts at zero (`RequestRead.stack_weight`),
+through a weight of its own that starts at zero (`LookNetwork.stack_weight`),
 so before any teaching the request is what it is without the stack. Each
 path of a sentence reads its own STM. It asks for the word level in general
 and moves the location it asks for with the state of STM, so as to find the
@@ -2421,7 +2421,7 @@ read, before comprehension takes its leaves' objects, so that an object a
 sentence's words primed is preferred.
 
 **The look cycle.** Look zero forms its trace from present evidence alone.
-The following delayed cycle applies to subsequent focussed looks (`RequestRead.prime`). In order:
+The following delayed cycle applies to subsequent focussed looks (`LookNetwork.prime`). In order:
 the trace kept at the look before is reduced by `primingDecay`; the look's
 observed field rises through the structure (the fan up), and each concept's
 new activation is met by expectation (`Expectation.gain_field`, with the

@@ -46,7 +46,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     state = model.conceptualSpace.stm.proprioception
     place = record_rows(int(model._stm_reducer()._menu_rows.shape[0]))
     observe = state.observe
-    units = model.request_read.units
+    units = model.look_network.units
 
     def observe_extent(spans, index):
         observe(spans, index)
@@ -110,7 +110,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         monkeypatch.setattr(model.inputSpace.data, 'text_answers', {'train': ['Felix.'], 'validation': []})
         monkeypatch.setattr(model, '_output_target_cost', scored)
         monkeypatch.setattr(state, 'observe', observe_extent)
-        monkeypatch.setattr(model.request_read, 'units', read_state)
+        monkeypatch.setattr(model.look_network, 'units', read_state)
         batch = echo(model, 0, 'Felix.', train=True, optimizer=model.getOptimizer())
         assert bytes(batch.outputPred.detach().flatten().tolist()).rstrip(b'\0') == b'Felix.'
         assert comparisons and all(correct < min(errors) for correct, *errors in comparisons)

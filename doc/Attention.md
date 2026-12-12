@@ -5,12 +5,12 @@ A round of the sentence loop runs three networks. Attention chooses the round's 
 | Network | Class | Reads | Gives |
 | --- | --- | --- | --- |
 | Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` and its own percepts `[B, own]` |
-| `look` | [RequestRead](../bin/RequestRead.py) | the shared encoding, on whose proprioceptive rows the place of its own last look lies | the request `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` |
+| `look` | [LookNetwork](../bin/LookNetwork.py) | the shared encoding, on whose proprioceptive rows the place of its own last look lies | the request `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` |
 | `act` | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
 
 ## The shared encoding
 
-[SharedEncoding](../bin/RequestRead.py) (`model.shared_encoding`) turns the cognitive state and the STM state into one [Encoded](../bin/RequestRead.py) tuple each round. Its only trained layer is `stm_node`, the embedding of one STM node.
+[SharedEncoding](../bin/LookNetwork.py) (`model.shared_encoding`) turns the cognitive state and the STM state into one [Encoded](../bin/LookNetwork.py) tuple each round. Its only trained layer is `stm_node`, the embedding of one STM node.
 
 | Part | Shape | What it is | Read by |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ percepts = sigmoid(write · h + write_bias)
 
 ## `look`
 
-`look` is the request network, owned by the operator. `RequestRead.look(encoded, rows)` runs its own first layer over the shared encoding, then the request layers: `ask` and `ask_against` (the sought and avoided lanes over concepts, a sigmoid of normalized codebook inner products), and `where`, `where_end` and `when` (the place).
+`look` is the request network, owned by the operator. `LookNetwork.look(encoded, rows)` runs its own first layer over the shared encoding, then the request layers: `ask` and `ask_against` (the sought and avoided lanes over concepts, a sigmoid of normalized codebook inner products), and `where`, `where_end` and `when` (the place).
 
 The request is formed only for the rows that chose `look` or a fragment operator (`rows`). The units and the request of every other row are zero, and nothing those rows hold reaches the request.
 
@@ -71,7 +71,7 @@ The request is formed only for the rows that chose `look` or a fragment operator
 
 ## Optimizer ownership
 
-In [BaseModel.objective_parameter_groups](../bin/Models.py), `request_read` and `shared_encoding` are in the `attention` group, `attention_network` is in the compose group with the chooser's pending-structure read, and `motor_network` is in the `output` group. A group names the one optimizer that steps a parameter; it does not limit which losses reach it. The backward takes the gradient of every objective on every optimizer parameter ([GradientProjection.backward](../bin/GradientProjection.py)), so the compose lesson through Attention and the output loss through `act` reach `shared_encoding.stm_node` beside the request's losses, and the `attention` optimizer alone steps it.
+In [BaseModel.objective_parameter_groups](../bin/Models.py), `look_network` and `shared_encoding` are in the `attention` group, `attention_network` is in the compose group with the chooser's pending-structure read, and `motor_network` is in the `output` group. A group names the one optimizer that steps a parameter; it does not limit which losses reach it. The backward takes the gradient of every objective on every optimizer parameter ([GradientProjection.backward](../bin/GradientProjection.py)), so the compose lesson through Attention and the output loss through `act` reach `shared_encoding.stm_node` beside the request's losses, and the `attention` optimizer alone steps it.
 
 ## Configuration
 

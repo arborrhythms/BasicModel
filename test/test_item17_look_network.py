@@ -8,12 +8,12 @@ import torch
 
 def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient():
     from types import SimpleNamespace
-    from RequestRead import RequestRead, spatial_match
+    from LookNetwork import LookNetwork, spatial_match
     from WhereRegistry import WhereRegistry
     spans = torch.tensor([[[0, 1], [0, 5], [0, 5], [5, 6], [0, 0]]])
     bank = SimpleNamespace(span=spans, where=spans[:, [1, 3]], registry=WhereRegistry([('text', 6)]),
                            activity=spans[..., 1] > spans[..., 0], place_axes=None)
-    reader = RequestRead(3, 8)
+    reader = LookNetwork(3, 8)
     hidden = torch.ones(1, 8)
     def scores(**options):
         direction = reader(hidden)[reader.rows:, :, 0].T
@@ -32,8 +32,8 @@ def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient():
 def test_look_selects_two_times_at_one_place():
     from types import SimpleNamespace
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES, muxed
-    from RequestRead import RequestRead, spatial_match
-    read = RequestRead(3, 4)
+    from LookNetwork import LookNetwork, spatial_match
+    read = LookNetwork(3, 4)
     times = torch.eye(WHEN_WIRES)[:2][None]
     where = torch.zeros(1, 2, WHERE_WIRES)
     coordinates = torch.cat((where, times), -1)
@@ -51,8 +51,8 @@ def test_look_selects_two_times_at_one_place():
 
 
 def test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read():
-    from RequestRead import RequestRead
-    read = RequestRead(6, 8)
+    from LookNetwork import LookNetwork
+    read = LookNetwork(6, 8)
     with torch.no_grad():
         read.ask.bias.fill_(-4.)
     x = read.encoding.of(read.given(torch.rand(2, 6, 2), torch.rand(2, 6, 2)))
@@ -70,7 +70,7 @@ def test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read()
 
 def test_a_field_is_placed_at_its_concepts_rows_and_spread_once():
     from types import SimpleNamespace
-    from RequestRead import at_rows
+    from LookNetwork import at_rows
     evidence = torch.zeros(3, 1, 2, 2)
     evidence[0, 0, 0] = torch.tensor([.4, 0.])
     evidence[0, 0, 1] = torch.tensor([.7, .1])
@@ -96,7 +96,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)
         asked, scored = [], []
-        original, activity = model.request_read.look, SentenceAttends.word_activity
+        original, activity = model.look_network.look, SentenceAttends.word_activity
         def requested(encoded, rows=None):
             request = original(encoded, rows)
             request.retain_grad()
@@ -108,7 +108,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
                 words.retain_grad()
             scored.append(words)
             return words
-        monkeypatch.setattr(model.request_read, 'look', requested)
+        monkeypatch.setattr(model.look_network, 'look', requested)
         monkeypatch.setattr(SentenceAttends, 'word_activity', word_activity)
         optimizer = model.getOptimizer(lr=.01)
         reached = []
@@ -152,10 +152,10 @@ def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, 
                 recorded.append(len(credit.terms))
 
         monkeypatch.setattr(OccurrenceCredit, 'register', capture)
-        before = model.request_read.ask.weight.detach().clone()
+        before = model.look_network.ask.weight.detach().clone()
         optimizer = model.getOptimizer(lr=.01)
         read(model, 'This is', training=True, optimizer=optimizer)
         assert recorded == [2]
-        assert not torch.equal(model.request_read.ask.weight.detach(), before)
+        assert not torch.equal(model.look_network.ask.weight.detach(), before)
     finally:
         model.End()

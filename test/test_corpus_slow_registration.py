@@ -4,7 +4,7 @@ import pytest
 
 def test_large_corpus_has_an_isolated_bounded_weekly_tier(tmp_path, monkeypatch):
     import slow_weekly
-    nodes = ['test/ordinary.py::case', slow_weekly.NATIVE_FILE + '::case',
+    nodes = ['test/ordinary.py::case', 'test/other.py::case',
              slow_weekly.CORPUS_FILE + '::test_capacity_search_and_selected_corpus_prefix']
     tiers = slow_weekly.selected_tiers(nodes)
     assert [node for _, group, _, _ in tiers for node in group] == nodes

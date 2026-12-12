@@ -32,7 +32,7 @@ Proposals (Claude), needed to build the rulings:
 | --- | --- | --- |
 | "the chooser", for the round's choice | Attention | Documents; `separate_chooser` goes with its parameter |
 | `attend()`, `attend` | `look()`, `look` | The operator's name on the menu (`operator_runs('attend')`, `choice['attend']`), every document |
-| `RequestRead` | `LookNetwork` | [RequestRead.py](../../bin/RequestRead.py) |
+| `RequestRead` | `LookNetwork` | [LookNetwork.py](../../bin/LookNetwork.py) (renamed, with the module; the model's attribute is `look_network`, and a checkpoint's `request_read.*` keys are moved to `look_network.*` at load) |
 | `AttentionNetwork` | `AttentionNetwork` | [AttentionNetwork.py](../../bin/AttentionNetwork.py); it gains a trunk of its own |
 | `MotorNetwork` | `MotorNetwork` | [MotorCortex.py](../../bin/MotorCortex.py) |
 
@@ -262,7 +262,7 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 13. Withdrawn with step 2's first plan: a full conceptual request need not light the whole perceptual field. Measured again on 2026-12-11 over three sentences, a request of `[1, 1]` and one of `[1, 0]` on every concept each lit only the occurrences a nominated row reads (2 of 23, 2 of 11, 2 of 18).
 14. `open_request` does not exist, and `attend`, `look` and `_trace` take no `open` argument (built). `mapped_look(lit=...)` and the `opening` argument of `read_look` and `bound_content` stay: they are the open look.
 15. The proprioceptive rows are absent from what the open look returns, from every request's selection, and from the stroke.
-16. A look that lands on a delimiter returns its percepts (into the sensory buffer and returned percepts) and changes the field just like a look on any other input.
+16. A look that lands on a delimiter returns its percepts (into the sensory buffer and returned percepts) and changes the field just like a look on any other input. Built: `test_16_a_look_that_lands_on_a_delimiter_returns_its_percepts_and_changes_the_field` in [test_attention_look_act.py](../../test/test_attention_look_act.py).
 17. Step 6's two runs are recorded in [Testing](../Testing.md).
 
 ## Documents to change when this is built

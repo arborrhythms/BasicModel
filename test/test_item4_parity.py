@@ -36,10 +36,10 @@ def test_parity_configuration_removes_selection_prime_without_muting_the_predict
         # order prime is gone; look reads the conceptual field (rule 80),
         # so no prime reaches the request. The selection prime is the STM
         # reducer's ``_expectation_prime`` behind ``expectation_prime_enabled``;
-        # RequestRead's own ``prime`` (item 1.4) is the cycle of a look, a
+        # LookNetwork's own ``prime`` (item 1.4) is the cycle of a look, a
         # different thing, so the scan is for the selection prime's names.
-        import RequestRead
-        source = Path(RequestRead.__file__).read_text()
+        import LookNetwork
+        source = Path(LookNetwork.__file__).read_text()
         assert 'expectation_prime' not in source
     finally:
         model.End(); model.symbolSpace.soft_reset()

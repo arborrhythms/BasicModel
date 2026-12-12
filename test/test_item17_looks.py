@@ -281,7 +281,7 @@ def start_request(model, B=1):
     """``look``'s request as the read starts (rule 80): its tops at
     nothing, so it is the request's start on every concept whatever it
     reads."""
-    read = model.request_read
+    read = model.look_network
     V = read.rows
     x = read.encoding.of(read.given(torch.zeros(B, V, 2), torch.zeros(B, V, 2)))
     return read.look(x)
@@ -318,11 +318,11 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         width = int(columns[-1]) + 1
         concepts = model._attention_word_concepts[:, :width]
         words = start_request(model)
-        content = words[:model.request_read.rows]
+        content = words[:model.look_network.rows]
         assert bool((content[..., 0] > 0).all()) and bool((content[..., 0] < 1).all())
         assert float(content[..., 0].max() - content[..., 0].min()) == 0.
         assert torch.equal(content[..., 0], content[..., 1])
-        assert not words[model.request_read.rows:].any()
+        assert not words[model.look_network.rows:].any()
         found = {}
         for name, request in (('words', words), ('alpha', SentenceAttends.word_request(model, concepts, torch.tensor([0])))):
             field, activity, _ = SentenceAttends.look(model, bank, request, bank.activity)
@@ -385,7 +385,7 @@ def test_39_one_gain_field_gives_the_surprise_look_reads():
     from LookForecast import LookForecast
     from Expectation import gain_field
     root = Path(__file__).resolve().parents[1] / 'bin'
-    for name in ('LookForecast.py', 'SentenceAttends.py', 'RequestRead.py', 'Salience.py'):
+    for name in ('LookForecast.py', 'SentenceAttends.py', 'LookNetwork.py', 'Salience.py'):
         source = (root / name).read_text()
         assert 'def difference' not in source and 'attentionFloor' not in source
     actual = torch.tensor([[[.9, 0.], [0., 0.], [.2, .1]]])

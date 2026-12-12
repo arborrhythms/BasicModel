@@ -348,7 +348,7 @@ def test_basic_model_xml_compact_chooser_budget():
         op_params = sum(p.numel() for p in op.parameters())
         assert op_params < 5_500_000, f'expected compact operation_layer < 5.5M params, got {op_params:,}'
         attention_params = (
-            sum(p.numel() for p in model.request_read.parameters())
+            sum(p.numel() for p in model.look_network.parameters())
             + sum(p.numel() for p in model.answer_attention.parameters())
         )
         owner = model._concept_owner()

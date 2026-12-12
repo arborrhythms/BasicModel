@@ -1,12 +1,12 @@
-"""Stage 2C tests: flat-STM + codebook-geometry RequestRead and retired answer_attention.scorer."""
+"""Stage 2C tests: flat-STM + codebook-geometry LookNetwork and retired answer_attention.scorer."""
 from types import SimpleNamespace
 import pytest
 import torch
 
 
-def test_request_read_flat_stm_and_geometry_param_budget():
+def test_look_network_flat_stm_and_geometry_param_budget():
     from Memory import STMChunks, ShortTermMemory
-    from RequestRead import RequestRead
+    from LookNetwork import LookNetwork
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES
 
     B, V, D, H, C = 2, 10000, 32, 64, 4
@@ -30,7 +30,7 @@ def test_request_read_flat_stm_and_geometry_param_budget():
     )
     s = STMChunks.apply_choice(s, choice)
 
-    reader = RequestRead(V, H, stack=(C, D), concept_dim=D, codebook=codebook)
+    reader = LookNetwork(V, H, stack=(C, D), concept_dim=D, codebook=codebook)
     total_params = sum(p.numel() for p in reader.parameters())
     assert total_params < 100_000, f'expected O(D*H) params independent of V={V}, got {total_params}'
     assert reader.encoding.stm_node is not None and reader.stm_proj is not None
@@ -91,7 +91,7 @@ def test_basic_model_xml_parameter_hierarchy_and_retired_scorer(tmp_path):
         owner = model._concept_owner()
         chooser_params = sum(p.numel() for p in model._stm_reducer().parameters())
         attention_params = (
-            sum(p.numel() for p in model.request_read.parameters())
+            sum(p.numel() for p in model.look_network.parameters())
             + sum(p.numel() for p in model.answer_attention.parameters())
         )
         ce_params = sum(p.numel() for p in owner.concept_expectation.parameters())

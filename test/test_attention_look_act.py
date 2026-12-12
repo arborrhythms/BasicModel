@@ -29,7 +29,7 @@ from MotorCortex import MotorNetwork, empty_canvas  # noqa: E402
 from Proprioception import (  # noqa: E402
     LOOK_ROWS, SEATS, adopt_checkpoint, adopt_inputs, last_round, last_stroke, looks, rows as record_rows, seated, where_code,
     width as record_width)
-from RequestRead import RequestRead, SharedEncoding  # noqa: E402
+from LookNetwork import LookNetwork, SharedEncoding  # noqa: E402
 from architecture import WHERE_WIRES  # noqa: E402
 from reading_fixtures import use_eager_reading  # noqa: E402
 from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
@@ -52,7 +52,7 @@ def _networks():
     shared = SharedEncoding(V, **shape)
     menu = _Held(_menu_rows=torch.arange(MENU), chooser=None, _rule_owner=None)
     attention = AttentionNetwork(shared, menu, width=8)
-    look = RequestRead(V, 8, encoding=shared, **shape)
+    look = LookNetwork(V, 8, encoding=shared, **shape)
     act = MotorNetwork(V, 8, encoding=shared, concept_dim=D, codebook=book)
     with torch.no_grad():
         for weight in (attention.op_head, attention.op_bias, attention.stm_proj.weight, attention.proprio_proj.weight,
@@ -192,7 +192,7 @@ def test_6_attentions_percepts_are_read_the_next_round_and_by_look_and_act_in_th
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
                                   ltm_capacity=32)
     try:
-        attention, reader = model.attention_network, model.request_read
+        attention, reader = model.attention_network, model.look_network
         with torch.no_grad():
             attention.write.weight.normal_()
             # Exercise the look path even if the untrained menu would spend
@@ -628,10 +628,10 @@ def test_one_optimizer_group_steps_the_shared_encoding_and_every_loss_moves_it(t
             assert len(stepping) == 1 and stepping[0].objective_owner == 'attention'
         assert {id(p) for p in model.attention_network.parameters()} <= held['compose_lesson']
         assert {id(p) for p in model.motor_network.parameters()} <= held['output']
-        assert {id(p) for p in model.request_read.parameters()} <= held['attention']
+        assert {id(p) for p in model.look_network.parameters()} <= held['attention']
         # A loss through each network reaches the embedding, as the
         # backward takes it (every objective's gradient on every parameter).
-        attention, look, act, encoding = (model.attention_network, model.request_read, model.motor_network,
+        attention, look, act, encoding = (model.attention_network, model.look_network, model.motor_network,
                                           model.shared_encoding)
         assert look.shared_gradient and act.shared_gradient
         with torch.no_grad():
@@ -671,28 +671,28 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows():
     own, width, place = net.attention.own, net.look.width, record_rows(MENU)
     old_seats = 128
     saved = {'attention_network.proprio_proj.weight': torch.randn(8, old_seats),
-             'request_read.proprio_proj.weight': torch.randn(width, old_seats),
-             'request_read.state_weight': torch.randn(width, 2 * WHERE_WIRES + WHEN_WIRES),
+             'look_network.proprio_proj.weight': torch.randn(width, old_seats),
+             'look_network.state_weight': torch.randn(width, 2 * WHERE_WIRES + WHEN_WIRES),
              'motor_network.proprio_proj.weight': torch.randn(width, old_seats),
              'motor_network.stroke_proj.weight': torch.randn(width, WHERE_WIRES),
              'motor_network.first.weight': torch.randn(width, 2 * D + 2)}
     state = {key: value.clone() for key, value in saved.items()}
     retired = adopt_checkpoint(state, MENU, own)
     net.act.adopt_checkpoint(state, 'motor_network.')
-    assert retired == ['request_read.state_weight', 'motor_network.stroke_proj.weight']
+    assert retired == ['look_network.state_weight', 'motor_network.stroke_proj.weight']
     assert not set(retired) & set(state)
-    for name in ('attention_network', 'request_read', 'motor_network'):
+    for name in ('attention_network', 'look_network', 'motor_network'):
         new, old = state[name + '.proprio_proj.weight'], saved[name + '.proprio_proj.weight']
         assert new.shape == (old.shape[0], SEATS)
-        kept = place['now'].start if name == 'request_read' else place['now'].stop
+        kept = place['now'].start if name == 'look_network' else place['now'].stop
         assert torch.equal(new[:, :kept], old[:, :kept]) and torch.equal(new[:, SEATS - own:],
                                                                          old[:, old_seats - own:])
-    look = state['request_read.proprio_proj.weight']
-    torch.testing.assert_close(look[:, place['where']], saved['request_read.state_weight'][:, :2 * WHERE_WIRES])
+    look = state['look_network.proprio_proj.weight']
+    torch.testing.assert_close(look[:, place['where']], saved['look_network.state_weight'][:, :2 * WHERE_WIRES])
     # The now was a column of the record already: the two weights on it add.
     torch.testing.assert_close(
-        look[:, place['now']], saved['request_read.proprio_proj.weight'][:, place['now']]
-        + saved['request_read.state_weight'][:, 2 * WHERE_WIRES:])
+        look[:, place['now']], saved['look_network.proprio_proj.weight'][:, place['now']]
+        + saved['look_network.state_weight'][:, 2 * WHERE_WIRES:])
     torch.testing.assert_close(state['motor_network.proprio_proj.weight'][:, place['stroke']],
                                saved['motor_network.stroke_proj.weight'])
     first = state['motor_network.first.weight']
@@ -701,7 +701,7 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows():
     assert torch.equal(first[:, 4 * D:4 * D + 2], saved['motor_network.first.weight'][:, 2 * D:])
     assert not bool(first[:, 2 * D:4 * D].any()) and not bool(first[:, 4 * D + 2:].any())
     net.look.load_state_dict({key.split('.', 1)[1]: value for key, value in state.items()
-                              if key.startswith('request_read.')}, strict=False)
+                              if key.startswith('look_network.')}, strict=False)
     net.act.load_state_dict({key.split('.', 1)[1]: value for key, value in state.items()
                              if key.startswith('motor_network.')}, strict=False)
     assert torch.equal(net.look.proprio_proj.weight, look) and torch.equal(net.act.first.weight, first)
@@ -769,3 +769,128 @@ def test_inference_tree_prefix_is_recomputed_without_version_counters(monkeypatc
         state[STMChunks.DEPTH].zero_()
         second = net.attention._pending(state)
     assert first.eq(1).all() and second.eq(0).all()
+
+
+def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_network(tmp_path, monkeypatch):
+    """``look``'s network was saved as ``request_read`` before it was named
+    ``LookNetwork``: a checkpoint whose keys carry the old prefix loads
+    strictly, every tensor onto ``look_network``, and the loader says so."""
+    import Models
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    use_eager_reading(monkeypatch)
+    # The tiny model is built with the loader stubbed, so that it starts fresh.
+    load_weights = Models.BaseModel.load_weights
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
+                                  ltm_capacity=32)
+    try:
+        reader = model.look_network
+        assert isinstance(reader, LookNetwork) and not hasattr(model, 'request_read')
+        with torch.no_grad():
+            for parameter in reader.parameters():
+                parameter.normal_()
+        kept = {name: value.detach().clone() for name, value in reader.state_dict().items()}
+        assert kept
+        checkpoint = tmp_path / 'request_read.ckpt'
+        model.save_weights(str(checkpoint))
+        saved = torch.load(checkpoint, weights_only=False)
+        state = saved['state_dict']
+        present = [key for key in state if key.startswith('look_network.')]
+        assert {key[len('look_network.'):] for key in present} == set(kept)
+        for key in present:
+            state['request_read.' + key[len('look_network.'):]] = state.pop(key)
+        assert not any(key.startswith('look_network.') for key in state)
+        manifest = saved.get(Models.OPTIMIZER_PARAM_NAMES_KEY)
+        for leaf in (manifest or {}).get('leaves', ()):
+            for group in leaf['param_groups']:
+                for entry in group:
+                    if entry['name'].startswith('look_network.'):
+                        entry['name'] = 'request_read.' + entry['name'][len('look_network.'):]
+        torch.save(saved, checkpoint)
+        with torch.no_grad():
+            for parameter in reader.parameters():
+                parameter.zero_()
+        messages = []
+        monkeypatch.setattr(Models, 'TheMessage', lambda message, *args, **kwargs: messages.append(str(message)))
+        assert load_weights(model, str(checkpoint), strict=True, require_match=True)
+        assert model.look_network is reader
+        for name, value in reader.state_dict().items():
+            assert torch.equal(value, kept[name]), name
+        assert any(f'Moved {len(present)} request_read.* checkpoint keys to look_network.*' in message
+                   for message in messages)
+        assert not any(key.startswith('request_read.') for key in model.state_dict())
+    finally:
+        model.End()
+
+
+def test_16_a_look_that_lands_on_a_delimiter_returns_its_percepts_and_changes_the_field(monkeypatch):
+    """Check 16. In one batch the first look of two rows is placed on the
+    delimiter between the words and that of two on a word; both are live
+    occurrences of the look. The delimiter's look does what the word's
+    does: it takes its unit, returns percepts with activity, leaves them
+    and the unit in the sensory buffer the next round reads, and changes
+    the field."""
+    import Attention
+    import Models
+    from SentenceAttends import Attends
+    from nomination_fixtures import nominated_forms
+    from reading_fixtures import push_where_offered
+    from taught_cut import install, taught_cut
+    from test_mm_xor import _fresh_model
+    use_eager_reading(monkeypatch)
+    model, _, _ = _fresh_model(str(Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'))
+    try:
+        install(model, taught_cut())
+        push_where_offered(model, monkeypatch)
+        texts = ['hello world', 'hello there', 'loving world', 'loving there']
+        wanted = torch.tensor([1, 1, 0, 0])            # the delimiter, the delimiter, a word, a word
+        looks, buffers = [], []
+        select = Attention.select_occurrence
+
+        def placed(probabilities, *, sample, replay=None):
+            if not looks:
+                # The first look of the sentence: each row's occurrence is
+                # one the look could take of itself.
+                assert bool(probabilities.gather(1, wanted[:, None]).gt(0).all())
+                replay = wanted
+            return select(probabilities, sample=sample, replay=replay)
+
+        read_round, enqueue = Attends._read_round, Attends._enqueue
+
+        def observed_round(self, state, rounds, inputs, *args, **kwargs):
+            out = read_round(self, state, rounds, inputs, *args, **kwargs)
+            after, (_, _, _, unit, _, percepts, kept, rows, index, _) = out[1], out[2]
+            looks.append(dict(delimiters=state.delimiters.clone(), rows=rows.clone(), index=index.clone(),
+                              unit=unit.clone(), percepts=percepts.clone(), activity=kept.clone(),
+                              before=inputs.current.detach().clone(), after=after.current.detach().clone()))
+            return out
+
+        def observed_enqueue(self, state, inputs, buffer, *args, **kwargs):
+            buffers.append((len(looks), buffer.unit.clone(), buffer.percepts.clone(), buffer.activity.clone()))
+            return enqueue(self, state, inputs, buffer, *args, **kwargs)
+
+        monkeypatch.setattr(Attention, 'select_occurrence', placed)
+        monkeypatch.setattr(Attends, '_read_round', observed_round)
+        monkeypatch.setattr(Attends, '_enqueue', observed_enqueue)
+        nominated_forms(model, texts)
+        with torch.no_grad():
+            model(model.inputSpace.prepInput(texts))
+        first = looks[0]
+        assert bool(first['rows'].all()) and first['index'].tolist() == wanted.tolist()
+        on_delimiter = first['delimiters'].gather(1, first['index'][:, None])[:, 0]
+        assert on_delimiter.tolist() == [True, True, False, False]
+        # The look takes the delimiter as it takes a word.
+        assert bool(first['unit'].all())
+        # It returns percepts: rows of the first Pi, lit.
+        assert bool((first['activity'] > 0).any(-1).all())
+        assert bool(((first['percepts'] >= 0) & (first['activity'] > 0)).any(-1).all())
+        # It changes the field, in every row.
+        changed = (first['after'] - first['before']).abs().flatten(1).sum(-1)
+        assert bool((changed > 0).all()), changed
+        # The sensory buffer the next round's enqueue reads holds the unit
+        # and the percepts the look returned.
+        held = next(buffer for at, *buffer in buffers if at == 1)
+        assert held[0].tolist() == wanted.tolist()
+        assert torch.equal(held[1], first['percepts']) and torch.equal(held[2], first['activity'])
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()

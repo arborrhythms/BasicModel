@@ -972,10 +972,10 @@ STM tree's read, the value at the end of the vine with the mean of every held
 node's value, and the read of the activations over symbols, each lit symbol's
 code (the codebook's row, read by index) weighed by its two lanes, summed and
 projected (`symbol_projection`, drawn by its own initialiser)
-(`OperationSelectionLayer.tree_read`, `RequestRead.lit_symbols`). The lit
+(`OperationSelectionLayer.tree_read`, `LookNetwork.lit_symbols`). The lit
 symbols are the `attendedPercepts` most active of the field's activation as
 the sentence's looks left it (`CarriedState.field_activation`,
-`RequestRead.field_symbols`). An operator is on the menu where its flag in
+`LookNetwork.field_symbols`). An operator is on the menu where its flag in
 `rule_available` is up and what it reads exists, a comparison on the row's tree
 and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a

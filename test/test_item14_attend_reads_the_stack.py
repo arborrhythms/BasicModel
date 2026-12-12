@@ -1,6 +1,6 @@
 """Item 1.4: the round reads the state of the parse, the whole STM tree
 (plan §9.6, 1: "just pass the whole stack"). The tree is embedded once a
-round in the shared encoding (``RequestRead.SharedEncoding.stm``); ``look``
+round in the shared encoding (``LookNetwork.SharedEncoding.stm``); ``look``
 reads that embedding through its own weight, which starts at zero."""
 import torch
 
@@ -13,7 +13,7 @@ def recorded(model, monkeypatch):
     each ``look`` was handed and returned."""
     from SentenceAttends import Attends
     rounds, looks = [], []
-    choose, attention, reader = Attends._choose_round, model.attention_network, model.request_read
+    choose, attention, reader = Attends._choose_round, model.attention_network, model.look_network
     forward, look = attention.forward, reader.look
 
     def chosen(self, state, rounds_, inputs, held_stack, *slots, **kwargs):
@@ -48,7 +48,7 @@ def test_a_the_round_reads_the_stack_the_last_round_left(tmp_path, monkeypatch):
     from reading_fixtures import take_no_rule
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     try:
-        reader, shared = model.request_read, model.shared_encoding
+        reader, shared = model.look_network, model.shared_encoding
         stm = model.conceptualSpace.stm
         assert shared.stack == (stm.capacity, stm.concept_dim)
         # Each node of the tree goes through ``stm_node``; the nodes and the
@@ -89,8 +89,8 @@ def test_b_the_read_is_the_whole_stack():
     only in the order of the entry under the top, gives different units
     once look's weight of the stack is not zero."""
     from CognitiveState import CognitiveState
-    from RequestRead import RequestRead
-    read = RequestRead(6, 16, stack=(8, 5))
+    from LookNetwork import LookNetwork
+    read = LookNetwork(6, 16, stack=(8, 5))
     values = torch.rand(3, 5)
     base = built_stack(values, (0, 0, 0))
     bottom = built_stack(torch.cat((values[:1] + 1., values[1:])), (0, 0, 0))
@@ -119,7 +119,7 @@ def test_c_at_its_start_the_request_is_the_same_whatever_the_stack_holds(tmp_pat
     # (item 1.2, on by default) the untaught chooser takes no look.
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
-        reader = model.request_read
+        reader = model.look_network
         rounds, looks = recorded(model, monkeypatch)
         for text in ('alpha delta beta', 'delta gamma beta alpha'):
             rounds.clear(), looks.clear()

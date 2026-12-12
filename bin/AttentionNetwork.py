@@ -14,7 +14,7 @@ percepts = sigmoid(write · h + write_bias)
 ```
 
 The summaries and the STM embedding are the round's shared encoding
-(:class:`RequestRead.SharedEncoding`), which ``look`` and ``act`` read as
+(:class:`LookNetwork.SharedEncoding`), which ``look`` and ``act`` read as
 well, each through a first layer of its own. No hidden vector passes from
 Attention to either: they read what it wrote on its percepts.
 """
@@ -36,7 +36,7 @@ class AttentionRound(NamedTuple):
     scores: torch.Tensor
     #: The values of its own percepts ``[B, AttentionNetwork.own]``.
     percepts: torch.Tensor
-    #: The round's shared encoding (:class:`RequestRead.Encoded`), as
+    #: The round's shared encoding (:class:`LookNetwork.Encoded`), as
     #: Attention read it: ``look`` and ``act`` read the same.
     encoded: tuple
 

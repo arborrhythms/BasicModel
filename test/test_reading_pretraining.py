@@ -131,8 +131,8 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
         def capture(credit, registry):
             register(credit, registry)
             cost = Error._value(registry._terms['attention.next_observation']).sum()
-            parameters = (model.request_read.ask.weight, model.request_read.where.weight,
-                          model.request_read.first.weight)
+            parameters = (model.look_network.ask.weight, model.look_network.where.weight,
+                          model.look_network.first.weight)
             content, place, caller, *choices = torch.autograd.grad(
                 cost, (*parameters, *policy), allow_unused=True, retain_graph=True)
             assert all(value is None for value in choices)

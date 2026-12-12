@@ -202,7 +202,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
     grammar, marks no word read, consults no chooser and takes no round of
     ``attentionBudget``: every word is still there for the looks after."""
     import SentenceAttends
-    import RequestRead
+    import LookNetwork
     from Memory import STMChunks
     from test_item14_unit_delay import _lesson
     from test_item18_expect import read
@@ -211,7 +211,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
     try:
         assert owner.percept_delay
         primed, holds, requests, after = [], [], [], []
-        prime, hold, look = RequestRead.prime, STMChunks.hold, SentenceAttends.mapped_look
+        prime, hold, look = LookNetwork.prime, STMChunks.hold, SentenceAttends.mapped_look
         begin = SentenceAttends.Attends.begin
 
         def recorded_prime(model_, owner_, observed, before=None, rows=None, asked=None):
@@ -234,7 +234,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
             after.append(dict(taken=int(walk.taken), accepted=int(walk.accepted.sum()), live=int(live.sum()),
                               rounds=len(self.rounds), decisions=len(self.decisions),
                               observed=model.conceptualSpace.stm.proprioception.last_where.tolist()))
-        monkeypatch.setattr(RequestRead, 'prime', recorded_prime)
+        monkeypatch.setattr(LookNetwork, 'prime', recorded_prime)
         monkeypatch.setattr(STMChunks, 'hold', staticmethod(recorded_hold))
         monkeypatch.setattr(SentenceAttends, 'mapped_look', recorded_look)
         monkeypatch.setattr(SentenceAttends.Attends, 'begin', recorded_begin)

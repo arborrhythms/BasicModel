@@ -404,7 +404,7 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
             values = torch.tensor(taught[text]).amax(0).tolist()
             mine, other = (values[:2], values[2:]) if k == 0 else (values[2:], values[:2])
             # The request of a look is the read of one shared network
-            # (RequestRead, ae4cb97486), not the word's concept at one, so
+            # (LookNetwork, ae4cb97486), not the word's concept at one, so
             # what arrives is above nothing by the degree of an untaught
             # request and no longer above a half; the other sentence's
             # words still take exactly nothing.

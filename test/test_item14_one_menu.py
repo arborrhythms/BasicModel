@@ -201,7 +201,7 @@ def test_thought_operators_are_not_limited_at_an_open_slot():
 
 
 def test_lit_symbols_reads_the_codebook_by_the_lit_symbols_indices():
-    from RequestRead import lit_symbols
+    from LookNetwork import lit_symbols
     W = torch.arange(24.).reshape(6, 4)
     reads = []
 

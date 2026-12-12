@@ -129,8 +129,8 @@ def test_check3_box_bricks_move_transitive_bind_and_timeline():
     torch.testing.assert_close(at_t0["latest_predicate"]["predicate"], empty_pred)
 
 
-def test_check4_ambiguous_antecedent_isolated_across_explore_rounds():
-    """Check 4: cat vs dog bindings for 'it bit me' stay isolated across explore/exploit snapshots."""
+def test_check4_ambiguous_antecedent_isolated_across_understandings():
+    """Check 4: cat vs dog bindings for 'it bit me' stay isolated across two understandings of the sentence."""
     B, V_base, K_bind, D = 1, 10, 4, 6
     pools = BindSymbolLinks(B, bind_slots=K_bind, width=D)
     cat_v = torch.tensor([1., 0., 0., 0., 0., 0.])
@@ -143,12 +143,12 @@ def test_check4_ambiguous_antecedent_isolated_across_explore_rounds():
 
     base_snap = pools.snapshot()
 
-    # Round 1: explore binding cat -> it
+    # One understanding binds cat -> it
     seat_cat, slot_cat = pools.bind(0, o_cat, o_it, base_symbols=V_base)
     cat_tl = pools.query_timeline(0, slot_cat)
     assert [m["occ_id"] for m in cat_tl["occurrences"]] == [20, 22]
 
-    # Restore cleanly for Round 2: explore binding dog -> it (zero leakage from Round 1)
+    # Restored, the other understanding binds dog -> it (nothing of the first is left)
     pools.restore(base_snap)
     assert pools.binding_slot_of(0, 20) == -1
     assert pools.binding_slot_of(0, 22) == -1

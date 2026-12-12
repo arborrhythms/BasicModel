@@ -241,13 +241,9 @@ def test_native_answer_uses_owned_ideas_without_dense_symbol_state(tmp_path, out
         torch._dynamo.reset()
 
 
-def _assert_output_comparison(m):
-    # Output compares complete walks; the shared chooser is trained by
-    # reconstruction, and no separate output_policy loss is registered.
-    audit = m._last_output_comparison
-    assert audit is not None
-    assert audit['costs'].shape == (2, 2)
-    assert bool(torch.isfinite(audit['costs']).all())
+def _assert_output_owns_the_walk(m):
+    # The shared chooser is trained by reconstruction, and no separate
+    # output_policy loss is registered; the answer's trace names its owner.
     assert any(item.get('owner') == 'output'
                for item in m._last_answer_construction.trace)
 
@@ -399,7 +395,7 @@ def test_available_input_targets_do_not_train_answer_modules_after_adam(eager_re
         # only dedicated answer parameters must stop receiving credit.
         got = _answer_training_probe(m, opt, supplied)
         assert got["changed"][got["active_index"]]
-        _assert_output_comparison(m)
+        _assert_output_owns_the_walk(m)
         assert all(opt.state.get(p) for p in m.languageSpace.generate_parameters())
         for family, questions in (
                 ("present", (What.present(0), What.present(1))),
@@ -490,7 +486,7 @@ def test_supplied_text_scores_fixed_surface_and_masks_automatic_text(eager_readi
         assert got["surface_grad"] is not None
         assert bool(got["surface_grad"][0].abs().sum() > 0)
         assert torch.count_nonzero(got["surface_grad"][1]) == 0
-        _assert_output_comparison(m)
+        _assert_output_owns_the_walk(m)
         c = m._last_answer_construction
         before = {name: getattr(c, name).detach().clone()
                   for name in ("actual", "concepts", "percepts", "surface")}
