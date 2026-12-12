@@ -364,7 +364,7 @@ def test_grammar_chooser_has_no_stage_menu(chooser):
         text, labels = load(split)
         assert text == [row[1] for row in rows if row[0]==split]
         assert labels == {row[1]['id']:row[3] for row in rows if row[0]==split}
-    from np_experiment import batches,first_lesson,lesson_stage,STAGES
+    from np_experiment import batches,first_lesson,lesson_stage,STAGES,EPOCHS
     training,_ = load('train')
     scheduled=list(batches(training))
     assert len(scheduled)==11 and sorted(index for batch in scheduled for index in batch)==list(range(42))
@@ -379,7 +379,9 @@ def test_grammar_chooser_has_no_stage_menu(chooser):
     assert list(batches(first))==[[0,1,2]]
     partitions=[[row for row in training if lesson_stage(row)==stage] for stage in STAGES]
     assert [len(part) for part in partitions]==[3,3,12,12,12]
-    assert sum(4*len(list(batches(part))) for part in partitions)==44
+    assert EPOCHS == 2
+    assert sum(EPOCHS*len(list(batches(part))) for part in partitions)==22
+    assert EPOCHS*sum(map(len, partitions))==84
     assert [sum(lesson_stage(row)==stage for row in heldout) for stage in STAGES]==[1,1,4,4,4]
     # Final brackets include bare controls, even though occurrence credit is
     # restricted to the ten determiner NPs. No model call is needed here.
