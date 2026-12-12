@@ -14,10 +14,11 @@
    "stm_field",
    "clause_form",
    "determiner_mode",
-   "predicate_identity"
+   "predicate_identity",
+   "sentence"
   ],
   "rules": [
-   "S -> S",
+   "IDEA -> IDEA",
    "symbolize_argout1 -> symbolize.forward(symbolize_argin1)",
    "interpret_argout1 -> interpret.forward(interpret_argin1)",
    "sign_argout1 -> sign.forward(sign_argin1)",
@@ -48,7 +49,6 @@
    "connected_argout1 -> connected.forward(connected_argin1, connected_argin2)",
    "internalIdentity_argout1 -> internalIdentity.forward(internalIdentity_argin1, internalIdentity_argin2)",
    "externalIdentity_argout1 -> externalIdentity.forward(externalIdentity_argin1, externalIdentity_argin2)",
-   "isomorphicIdentity_argout1 -> isomorphicIdentity.forward(isomorphicIdentity_argin1, isomorphicIdentity_argin2)",
    "referentialIdentity_argout1 -> referentialIdentity.forward(referentialIdentity_argin1, referentialIdentity_argin2)",
    "interpret_argin1 -> interpret.reverse(interpret_argout1)",
    "symbolize_argin1 -> symbolize.reverse(symbolize_argout1)",
@@ -76,9 +76,9 @@
     null,
     null,
     1,
-    "S",
+    "IDEA",
     [
-     "S"
+     "IDEA"
     ],
     0,
     [],
@@ -88,6 +88,7 @@
      "symbol"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -110,7 +111,11 @@
     false,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "interpret",
@@ -130,7 +135,11 @@
     false,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "sign",
@@ -150,7 +159,11 @@
     false,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "part",
@@ -172,7 +185,12 @@
     false,
     null,
     null,
-    "part"
+    "part",
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "whole",
@@ -197,7 +215,12 @@
     false,
     null,
     null,
-    "part"
+    "part",
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "implies",
@@ -219,7 +242,12 @@
     false,
     "implies",
     null,
-    "implies"
+    "implies",
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "ask",
@@ -239,7 +267,11 @@
     false,
     null,
     null,
-    "ask"
+    "ask",
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "not",
@@ -259,7 +291,11 @@
     true,
     null,
     null,
-    "not"
+    "not",
+    [
+     "REL",
+     "REL"
+    ]
    ],
    [
     "non",
@@ -279,7 +315,11 @@
     false,
     null,
     null,
-    "non"
+    "non",
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "conjunction",
@@ -301,7 +341,12 @@
     false,
     null,
     null,
-    "conjunction"
+    "conjunction",
+    [
+     "REL",
+     "REL",
+     "REL"
+    ]
    ],
    [
     "disjunction",
@@ -323,7 +368,12 @@
     false,
     null,
     null,
-    "disjunction"
+    "disjunction",
+    [
+     "REL",
+     "REL",
+     "REL"
+    ]
    ],
    [
     "pending",
@@ -343,7 +393,11 @@
     false,
     null,
     null,
-    null
+    null,
+    [
+     "IDEA",
+     "IDEA"
+    ]
    ],
    [
     "lift",
@@ -363,7 +417,11 @@
     false,
     null,
     null,
-    "lift"
+    "lift",
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "add",
@@ -385,7 +443,12 @@
     false,
     null,
     null,
-    "add"
+    "add",
+    [
+     "IDEA",
+     "IDEA",
+     "IDEA"
+    ]
    ],
    [
     "subtract",
@@ -407,7 +470,12 @@
     false,
     null,
     null,
-    "subtract"
+    "subtract",
+    [
+     "IDEA",
+     "IDEA",
+     "IDEA"
+    ]
    ],
    [
     "multiply",
@@ -429,7 +497,12 @@
     false,
     null,
     null,
-    "multiply"
+    "multiply",
+    [
+     "IDEA",
+     "IDEA",
+     "IDEA"
+    ]
    ],
    [
     "divide",
@@ -451,7 +524,12 @@
     false,
     null,
     null,
-    "divide"
+    "divide",
+    [
+     "IDEA",
+     "IDEA",
+     "IDEA"
+    ]
    ],
    [
     "compound",
@@ -473,7 +551,12 @@
     false,
     null,
     null,
-    "compound"
+    "compound",
+    [
+     "S",
+     "S",
+     "IDEA"
+    ]
    ],
    [
     "surface",
@@ -495,7 +578,12 @@
     false,
     null,
     null,
-    "surface"
+    "surface",
+    [
+     "S",
+     "S",
+     "I2"
+    ]
    ],
    [
     "swap",
@@ -517,7 +605,8 @@
     false,
     null,
     null,
-    "swap"
+    "swap",
+    null
    ],
    [
     "lower_unary",
@@ -539,7 +628,11 @@
     false,
     null,
     null,
-    "lower"
+    "lower",
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "marker",
@@ -559,7 +652,11 @@
     false,
     null,
     null,
-    "marker"
+    "marker",
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "bind",
@@ -581,7 +678,12 @@
     false,
     null,
     null,
-    "bind"
+    "bind",
+    [
+     "S",
+     "S",
+     "I1"
+    ]
    ],
    [
     "measure",
@@ -601,7 +703,11 @@
     false,
     null,
     null,
-    "measure"
+    "measure",
+    [
+     "S",
+     "I1"
+    ]
    ],
    [
     "overlap",
@@ -623,7 +729,12 @@
     true,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "underlap",
@@ -645,7 +756,12 @@
     true,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "complement",
@@ -667,7 +783,12 @@
     true,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "connected",
@@ -689,7 +810,12 @@
     true,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "internalIdentity",
@@ -711,7 +837,12 @@
     true,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "externalIdentity",
@@ -733,29 +864,12 @@
     true,
     null,
     null,
-    null
-   ],
-   [
-    "isomorphicIdentity",
-    "isomorphicIdentity",
-    2,
-    "isomorphicIdentity_argout1",
-    [
-     "isomorphicIdentity_argin1",
-     "isomorphicIdentity_argin2"
-    ],
-    0,
-    [],
-    null,
     null,
     [
-     "field",
-     "field"
-    ],
-    true,
-    null,
-    null,
-    null
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "referentialIdentity",
@@ -777,7 +891,12 @@
     true,
     null,
     null,
-    null
+    null,
+    [
+     "S",
+     "S",
+     "REL"
+    ]
    ],
    [
     "interpret",
@@ -795,6 +914,7 @@
      "symbol"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -817,6 +937,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -837,7 +958,8 @@
     false,
     null,
     null,
-    "part"
+    "part",
+    null
    ],
    [
     "whole",
@@ -860,7 +982,8 @@
     false,
     null,
     null,
-    "part"
+    "part",
+    null
    ],
    [
     "implies",
@@ -880,7 +1003,8 @@
     false,
     null,
     null,
-    "implies"
+    "implies",
+    null
    ],
    [
     "ask",
@@ -900,7 +1024,8 @@
     false,
     null,
     null,
-    "ask"
+    "ask",
+    null
    ],
    [
     "not",
@@ -920,7 +1045,8 @@
     false,
     null,
     null,
-    "not"
+    "not",
+    null
    ],
    [
     "non",
@@ -940,7 +1066,8 @@
     false,
     null,
     null,
-    "non"
+    "non",
+    null
    ],
    [
     "conjunction",
@@ -960,7 +1087,8 @@
     false,
     null,
     null,
-    "conjunction"
+    "conjunction",
+    null
    ],
    [
     "disjunction",
@@ -980,7 +1108,8 @@
     false,
     null,
     null,
-    "disjunction"
+    "disjunction",
+    null
    ],
    [
     "lift",
@@ -1000,7 +1129,8 @@
     false,
     null,
     null,
-    "lift"
+    "lift",
+    null
    ],
    [
     "add",
@@ -1020,7 +1150,8 @@
     false,
     null,
     null,
-    "add"
+    "add",
+    null
    ],
    [
     "subtract",
@@ -1040,7 +1171,8 @@
     false,
     null,
     null,
-    "subtract"
+    "subtract",
+    null
    ],
    [
     "multiply",
@@ -1060,7 +1192,8 @@
     false,
     null,
     null,
-    "multiply"
+    "multiply",
+    null
    ],
    [
     "divide",
@@ -1080,7 +1213,8 @@
     false,
     null,
     null,
-    "divide"
+    "divide",
+    null
    ],
    [
     "compound",
@@ -1100,7 +1234,8 @@
     false,
     null,
     null,
-    "compound"
+    "compound",
+    null
    ],
    [
     "marker",
@@ -1120,7 +1255,8 @@
     false,
     null,
     null,
-    "marker"
+    "marker",
+    null
    ],
    [
     "surface",
@@ -1140,7 +1276,8 @@
     false,
     null,
     null,
-    "surface"
+    "surface",
+    null
    ],
    [
     "swap",
@@ -1162,7 +1299,8 @@
     false,
     null,
     null,
-    "swap"
+    "swap",
+    null
    ],
    [
     "lower_unary",
@@ -1184,7 +1322,8 @@
     false,
     null,
     null,
-    "lower"
+    "lower",
+    null
    ]
   ],
   "thought_rules": [
@@ -1208,7 +1347,6 @@
    "boundary_argout1 -> boundary.thought(boundary_argin1, boundary_argin2)",
    "internalIdentity_argout1 -> internalIdentity.thought(internalIdentity_argin1, internalIdentity_argin2)",
    "externalIdentity_argout1 -> externalIdentity.thought(externalIdentity_argin1, externalIdentity_argin2)",
-   "isomorphicIdentity_argout1 -> isomorphicIdentity.thought(isomorphicIdentity_argin1, isomorphicIdentity_argin2)",
    "referentialIdentity_argout1 -> referentialIdentity.thought(referentialIdentity_argin1, referentialIdentity_argin2)"
   ],
   "thought_grammar_attributes": [
@@ -1230,6 +1368,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -1248,6 +1387,7 @@
      "symbol"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1272,7 +1412,8 @@
     false,
     null,
     null,
-    "part"
+    "part",
+    null
    ],
    [
     "whole",
@@ -1297,7 +1438,8 @@
     false,
     null,
     null,
-    "part"
+    "part",
+    null
    ],
    [
     "not",
@@ -1315,6 +1457,7 @@
      "field"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1337,6 +1480,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -1357,6 +1501,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -1375,6 +1520,7 @@
      "symbol"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1399,7 +1545,8 @@
     false,
     null,
     null,
-    "operation:is-a"
+    "operation:is-a",
+    null
    ],
    [
     "has-a",
@@ -1421,7 +1568,8 @@
     false,
     null,
     null,
-    "operation:has-a"
+    "operation:has-a",
+    null
    ],
    [
     "define",
@@ -1443,7 +1591,8 @@
     false,
     null,
     null,
-    "operation:define"
+    "operation:define",
+    null
    ],
    [
     "infer",
@@ -1463,6 +1612,7 @@
      "symbol"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1490,6 +1640,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -1508,6 +1659,7 @@
      "symbol"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1532,6 +1684,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -1552,6 +1705,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -1570,6 +1724,7 @@
      "symbol"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1594,6 +1749,7 @@
     false,
     null,
     null,
+    null,
     null
    ],
    [
@@ -1614,6 +1770,7 @@
      "field"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1638,27 +1795,6 @@
     false,
     null,
     null,
-    null
-   ],
-   [
-    "isomorphicIdentity",
-    "isomorphicIdentity",
-    2,
-    "isomorphicIdentity_argout1",
-    [
-     "isomorphicIdentity_argin1",
-     "isomorphicIdentity_argin2"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "field",
-     "field"
-    ],
-    false,
-    null,
     null,
     null
    ],
@@ -1680,6 +1816,7 @@
      "field"
     ],
     false,
+    null,
     null,
     null,
     null
@@ -1704,7 +1841,6 @@
    "boundary",
    "internalIdentity",
    "externalIdentity",
-   "isomorphicIdentity",
    "referentialIdentity"
   ],
   "synthesize": [
@@ -1722,6 +1858,7 @@
    "apply",
    "conceptualize",
    "visualize",
+   "parts",
    "wholes",
    "cognize",
    "extend",
@@ -1757,7 +1894,7 @@
    "act"
   ],
   "reverse_rules": [
-   "(('S',), 'projectReverse', ('S',))",
+   "(('IDEA',), 'projectReverse', ('IDEA',))",
    "(('symbolize_argin1',), 'symbolizeReverse', ('symbolize_argout1',))",
    "(('interpret_argin1',), 'interpretReverse', ('interpret_argout1',))",
    "(('sign_argin1',), 'signReverse', ('sign_argout1',))",
@@ -1788,7 +1925,6 @@
    "(('connected_argin1', 'connected_argin2'), 'connectedReverse', ('connected_argout1',))",
    "(('internalIdentity_argin1', 'internalIdentity_argin2'), 'internalIdentityReverse', ('internalIdentity_argout1',))",
    "(('externalIdentity_argin1', 'externalIdentity_argin2'), 'externalIdentityReverse', ('externalIdentity_argout1',))",
-   "(('isomorphicIdentity_argin1', 'isomorphicIdentity_argin2'), 'isomorphicIdentityReverse', ('isomorphicIdentity_argout1',))",
    "(('referentialIdentity_argin1', 'referentialIdentity_argin2'), 'referentialIdentityReverse', ('referentialIdentity_argout1',))"
   ],
   "anchors": {
@@ -1799,16 +1935,10 @@
   },
   "start_patterns": [
    [
-    "S"
+    "IDEA"
    ],
    [
-    "part_argout1"
-   ],
-   [
-    "whole_argout1"
-   ],
-   [
-    "implies_argout1"
+    "REL"
    ]
   ],
   "ps_start_patterns": [
@@ -1817,12 +1947,10 @@
    ]
   ],
   "relative_starts": [
-   "implies_argout1",
-   "part_argout1",
-   "whole_argout1"
+   "REL"
   ],
   "absolute_starts": [
-   "S"
+   "IDEA"
   ]
  },
  "default.grammar": {

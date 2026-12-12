@@ -2,7 +2,7 @@
 
 from ReadingIndex import steps as recorded_steps
 import torch
-from Layers import GrammarLayer
+from Layers import GrammarLayer, UnaryOperation
 from Definitions import form_key
 from Memory import NULL_CONCEPT
 
@@ -181,10 +181,9 @@ class SilenceLayer(GrammarLayer):
         return store.append_idea(torch.zeros_like(like), trust=0.)
 
 
-class SignLayer(GrammarLayer):
+class SignLayer(UnaryOperation):
     """Keep the lexical carrier for generation. The kept site opens the percept."""
     rule_name = 'sign'
-    arity = 1
     space_role = 'SS'
     invertible = True
     mandatory = False
@@ -214,13 +213,12 @@ class Symbol(tuple):
     concepts = property(lambda self: self[1])
 
 
-class SymbolizeLayer(GrammarLayer):
+class SymbolizeLayer(UnaryOperation):
     """A concept's symbol (the book's symbolization, from a concept to its
     reference). The symbol is the concept's pass-through: the node holds
     what is under it, and ``interpret`` above it reads the other concept
     the symbol holds."""
     rule_name = 'symbolize'
-    arity = 1
     space_role = 'SS'
     invertible = True
     mandatory = False
@@ -237,9 +235,8 @@ class SymbolizeLayer(GrammarLayer):
         return symbol
 
 
-class InterpretLayer(GrammarLayer):
+class InterpretLayer(UnaryOperation):
     rule_name = 'interpret'
-    arity = 1
     space_role = 'SS'
     invertible = True
     mandatory = True

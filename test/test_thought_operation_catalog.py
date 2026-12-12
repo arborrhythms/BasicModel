@@ -262,6 +262,10 @@ def test_canonical_form_derives_closed_and_open_roles_without_alias_methods():
 
     closed = registry.form("isPart", part, whole)
     open_part = registry.form("isPart", whole, open_roles=("argin1",))
+    from Queries import BinaryThought, UnaryThought
+    assert isinstance(registry.signature_for(closed), BinaryThought)
+    assert isinstance(registry.signature_for(open_part), UnaryThought)
+    assert registry.signature_for(open_part).occupied_roles == ("argin2",)
     assert not __import__("ThoughtReferences").open_slots(closed)
     assert closed.role_mask.tolist() == [True, True, True]
     assert closed.role_refs[0] == part and closed.role_refs[2] == whole
@@ -563,7 +567,7 @@ def test_complete_grammar_exposes_its_declared_canonical_thought_operations():
     assert set(registry.executable_operation_ids) == {
         "ask", "recall", "part", "not", "non", "bind", "exist",
         "is-a", "has-a", "boundary", "internalIdentity", "externalIdentity",
-        "isomorphicIdentity", "referentialIdentity",
+        "referentialIdentity",
         "define", "infer", "intuit", "implies", "act", "measure",
     }
     assert {"true", "arma", "quantize", "lookup"}.isdisjoint(registry.executable_operation_ids)
@@ -849,7 +853,7 @@ def test_canonical_thought_executors_use_only_their_named_capability_views():
     arguments = {name: {'argin1': ('sym',1), 'argin2': ('sym',2)} for name in ('isPart','isEqual')}
     arguments.update({name: {'argin1':value, 'argin2':value} for name in (
         'part', 'equal', 'implies', 'define', 'is-a', 'has-a', 'boundary',
-        'internalIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity')})
+        'internalIdentity', 'externalIdentity', 'referentialIdentity')})
     arguments.update({name: {'argin1':meaning} for name in ('isTrue','ask','recall','not','non','act','measure')})
     arguments.update({name: {'argin1':value} for name in ('exist','gain')})
     from dataclasses import replace

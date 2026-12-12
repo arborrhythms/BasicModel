@@ -42,7 +42,7 @@ _FORBIDDEN_STATE_TOKENS = {
 _REQUIRED_OPS = {
     "part", "whole", "ask",
     "not", "non",
-    "intersection", "union", "add", "subtract", "multiply", "divide",
+    "conjunction", "disjunction", "add", "subtract", "multiply", "divide",
     "lift", "surface", "swap", "lower_unary",
 }
 
@@ -87,12 +87,9 @@ def test_symbolicspace_owns_its_starts():
     """WholeSpace owns the operator-output starts, split by name."""
     g = _load()
     ws_syms = {sym for pat in g.ws_start_patterns for sym in pat}
-    # part / whole / equal are compositional relation forms heading the
-    # relative-truth start; S is the absolute-truth start, without a truth-reducing wrapper.
-    assert "S" in ws_syms, ws_syms
-    assert g.ws_relative_starts == frozenset({
-        'part_argout1', 'whole_argout1', 'implies_argout1'})
-    assert "S" in g.ws_absolute_starts
+    assert ws_syms == {'IDEA', 'REL'}
+    assert g.ws_relative_starts == {'REL'}
+    assert g.ws_absolute_starts == {'IDEA'}
 
 
 def test_no_top_level_start():
@@ -147,6 +144,8 @@ def test_operator_coverage():
     """All required operators are present (Section 4.3)."""
     g = _load()
     methods = {r.method_name for r in g.rules if r.method_name}
+    assert {"intersection", "union"} <= set(g.compose_operators)
+    assert not methods & {"intersection", "union"}
     missing = _REQUIRED_OPS - methods
     assert not missing, f"{_GRAMMAR_NAME} missing ops: {missing}"
     assert not (methods & _RETIRED_COMPOSE_OPS), methods & _RETIRED_COMPOSE_OPS

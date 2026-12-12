@@ -25,7 +25,7 @@ import torch.nn.functional as F
 from itertools import chain
 import torch.optim as optim
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 from collections import namedtuple
 from dataclasses import dataclass, replace
 from contextlib import contextmanager
@@ -3870,6 +3870,49 @@ class GrammarLayer(Layer):
         existing call sites that invoke ``layer.decompose(...)``
         keep working unchanged."""
         return self.generate(*args, **kwargs)
+
+
+class OperationSignature(NamedTuple):
+    """Explicit grammar values only. Stores and execution context are implicit."""
+    inputs: int
+    outputs: int
+
+    def reverse(self):
+        return OperationSignature(self.outputs, self.inputs)
+
+
+class UnaryOperation(GrammarLayer):
+    """One operand produces one result. Context is supplied separately."""
+    signature = OperationSignature(1, 1)
+    arity = signature.inputs
+
+    def compose(self, value):
+        return self.forward(value)
+
+
+class BinaryOperation(GrammarLayer):
+    """Two ordered operands produce one result."""
+    signature = OperationSignature(2, 1)
+    arity = signature.inputs
+
+    def compose(self, left, right):
+        return self.forward(left, right)
+
+
+class PairOperation(GrammarLayer):
+    """Both directions read and return an ordered pair."""
+    signature = OperationSignature(2, 2)
+    arity = signature.inputs
+    preserves_pair = True
+
+    def compose(self, left, right):
+        return self.forward(left, right)
+
+    def generate(self, left, right):
+        return self.reverse(left, right)
+
+    def generate_from_grammar_context(self, left, right, *, context):
+        return self.generate(left, right)
 
 
 class SigmaLayer(GrammarLayer):

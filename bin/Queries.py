@@ -877,6 +877,18 @@ class ThoughtTaxonomyCapability:
         })
 
 
+def _requested_relation(pattern):
+    """Read the same explicit or grammatical predicate for lookup and fallback."""
+    from ThoughtReferences import bindings
+    from ClauseRow import predicate_relation
+    data = bindings(pattern)
+    relation = data.get('_query_relation') or ('equal' if data.get('_equality') else None)
+    if relation is not None:
+        return relation
+    predicate = pattern.role_refs[1]
+    return predicate_relation(predicate[1]) if predicate and predicate[:1] == ('sym',) else None
+
+
 class ThoughtLTMCapability:
     """Narrow LTM/episode/prediction reader used only at a thought boundary."""
 
@@ -1132,16 +1144,7 @@ class ThoughtLTMCapability:
                            for records in timelines['groups'])
             return evidence(dict(timelines, groups=scoped), pattern)
         data = bindings(pattern)
-        relation = data.get('_query_relation') or ('equal' if data.get('_equality') else None)
-        if relation is None:
-            # A grammatical relation already declares its predicate. Its
-            # endpoints address LTM1 even when ask/query wraps it directly.
-            from ClauseRow import predicate_relation
-            predicate = pattern.role_refs[1]
-            if predicate is not None and predicate[:1] == ('sym',):
-                relation = predicate_relation(predicate[1])
-                if relation == 'part' and data.get('_equality'):
-                    relation = 'equal'
+        relation = _requested_relation(pattern)
         if relation == 'truth':
             return self.premise_evidence(pattern.role_refs[0], max_records=max_records, work=work)
         if relation == 'part' and not open_slots(pattern):
@@ -1504,7 +1507,11 @@ class ThoughtLTMCapability:
             # the top row by the key is pushed.
             found = self.best_match(pattern, max_records=max_records, work=work,
                                     references=references)
-            frames = found.get('frames', ()) or found.get('episodic_frames', ()) or matched['value']
+            # An episodic near match cannot supply a missing conditional
+            # or override the order of its two event occurrences.
+            frames = found.get('frames', ())
+            if _requested_relation(pattern) != 'implies':
+                frames = frames or found.get('episodic_frames', ()) or matched['value']
             found = dict(found, records_scanned=found.get('records_scanned', 0) + matched['records_scanned'],
                          incomplete=tuple(dict.fromkeys((*found.get('incomplete', ()), *matched['incomplete']))))
         # The top row, one STM does not already hold, is pushed onto the
@@ -1776,7 +1783,7 @@ from ThoughtFaces import (act as _act, part as _conceptual_part, has_a as _has_a
     reverse_bind as _reverse_bind, define as _define, withhold as _withhold,
     boundary as _boundary, internal_identity as _internal_identity,
     external_identity as _external_identity,
-    isomorphic_identity as _isomorphic_identity, referential_identity as _referential_identity)
+    referential_identity as _referential_identity)
 
 
 _thought_executors = (
@@ -1829,18 +1836,15 @@ _thought_executors = (
     ThoughtExecutorDescriptor('externalIdentity', 'external-identity', ('concept', 'concept'), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _external_identity,
         evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),
-    ThoughtExecutorDescriptor('isomorphicIdentity', 'isomorphic-identity', ('concept', 'concept'), Mind.SERIAL,
-        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _isomorphic_identity,
-        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),
     ThoughtExecutorDescriptor('referentialIdentity', 'referential-identity', ('concept', 'concept'), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.MERONYMY, Mind.BUDGET), (Mind.SERIAL,), 'conceptual-identity', _referential_identity,
         evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'equal', 'raw_space')),)),
     ThoughtExecutorDescriptor('isEqual', 'symbolic-definition', ('reference', 'reference'), Mind.SERIAL,
         (Mind.SERIAL, Mind.SYMBOLIC, Mind.LTM, Mind.BUDGET), (Mind.SERIAL,), 'definition', _symbolic_equal,
         evidence_pair=True, method_grants=(('ltm', ('relation_evidence',)),)),
-    ThoughtExecutorDescriptor('implies', 'conceptual-implication', ('concept', 'concept'), Mind.SERIAL,
-        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,), 'containment', _implies,
-        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),)),
+    ThoughtExecutorDescriptor('implies', 'temporal-implication', ('reference', 'reference'), Mind.SERIAL,
+        (Mind.SERIAL, Mind.LTM, Mind.BUDGET), (Mind.SERIAL,), 'conditional', _implies,
+        evidence_pair=True, method_grants=(('ltm', ('relation_evidence',)),)),
     ThoughtExecutorDescriptor('infer', 'symbolic-derivation', ('reference', 'reference'), Mind.SERIAL,
         (Mind.SERIAL, Mind.SYMBOLIC, Mind.KNOWING, Mind.LTM, Mind.TAXONOMY, Mind.BUDGET), (Mind.SERIAL, Mind.KNOWING), 'inference', _infer,
         evidence_pair=True, relation_directions=((0, 2), (2, 0)),
@@ -2011,6 +2015,20 @@ class ThoughtSignature:
         if not isinstance(result, MappingProxyType):  # pragma: no cover - helper invariant
             raise AssertionError('thought result evidence must be frozen')
         return result
+
+
+class UnaryThought(ThoughtSignature):
+    """One bound role, including a binary question with one side open."""
+
+    def invoke(self, context, value):
+        return super().invoke(context, value)
+
+
+class BinaryThought(ThoughtSignature):
+    """Two bound roles in canonical operand order."""
+
+    def invoke(self, context, left, right):
+        return super().invoke(context, left, right)
 
 
 def _signature(name, semantic_id, domain, roles, kinds, result_kind,
@@ -2818,7 +2836,10 @@ class GrammaticalThoughtRegistry:
         if any(mask_flags[index] and index not in allowed_slots
                for index in range(len(mask_flags))):
             raise ValueError('thought meaning has occupancy outside its structural role contract')
-        signature = ThoughtSignature(operation, self.descriptors[semantic_id], occupied)
+        # A permitted open side is a question. Only the occupied roles
+        # supply arguments, in the order declared by the canonical form.
+        signature_type = {1: UnaryThought, 2: BinaryThought}.get(len(occupied), ThoughtSignature)
+        signature = signature_type(operation, self.descriptors[semantic_id], occupied)
         open_reference_kind = 'chunk' if semantic_id == 'infer' else 'sym'
         if signature.open_roles and any(
                 not (isinstance(meaning.role_refs[self._slot_for_operand(role)], tuple)

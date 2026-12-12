@@ -610,7 +610,7 @@ def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path,
     from test_item18_expect import read
     try:
         nominate(model, ("alpha", "beta", "gamma"))
-        _script_tree_ops(model, monkeypatch, ['remember', 'dequeue', 'remember'])
+        seen, taken = _script_tree_ops(model, monkeypatch, ['remember', 'dequeue', 'remember'])
         kept = []
         orig = Attends.clause_credit
 
@@ -633,7 +633,9 @@ def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path,
         looks, cost, (difference, mask) = kept[0]
         records = looks._remember_records
         valid, at, loss = records[REM_VALID][0], records[REM_ROUND][0], records[REM_LOSS][0]
-        # One sentence is remembered in a row: the second remember failed.
+        # The failed repeat keeps the first record and costs one failed action.
+        assert taken[2:5] == ['remember', 'dequeue', 'remember']
+        assert int(looks._failed_ops[0]) == seen[4][3] + 1
         assert valid.tolist() == [True] and int(records[0][0]) == 1
         first = int(at[0])
         assert 0 <= first < looks._round_count - 1

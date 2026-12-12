@@ -98,7 +98,7 @@ class STMChunks:
     node's left and right (``-1`` none; a unary node has a left alone). A
     node is held when it is on the vine or a child of a held node
     (:meth:`held`); nothing is held off the tree. The root is the head of
-    the vine (:meth:`root`): ``act``, ``apply`` and ``dequeue`` remove it
+    the vine (:meth:`root`). ``apply`` and ``dequeue`` remove it
     (:meth:`dequeue`), and ``look``/``cognize`` decay STM recency by ``1/8``
     per tick (:meth:`tick_decay`). ``NAMED``
     marks a node that holds its identity's value: the mention a publication

@@ -101,8 +101,9 @@ def is_equal(context, arguments):
 
 
 def implies(context, arguments):
-    # Implication is containment of conceptual regions, with the same two poles.
-    return part(context, arguments)
+    """Read an ordered conditional without executing its consequent."""
+    return context.ltm.relation_evidence('implies', arguments['argin1'], arguments['argin2'],
+        max_records=context.max_records, work=context.work)
 
 
 def infer(context, arguments):
@@ -362,10 +363,6 @@ def internal_identity(context, arguments):
 
 def external_identity(context, arguments):
     return _identity_face(context, arguments, 'externalIdentity')
-
-
-def isomorphic_identity(context, arguments):
-    return _identity_face(context, arguments, 'isomorphicIdentity')
 
 
 def referential_identity(context, arguments):

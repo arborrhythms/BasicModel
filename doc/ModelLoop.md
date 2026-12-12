@@ -10,21 +10,21 @@ This document defines the loop the model runs on an input, the attention network
 - **Idea** — The intension of a concept.
 - **Field** — The extension of a concept: the space of symbolic activations. An activation has two lanes, written (for, against).
 - **Order** — The level of a concept in the graph. Order rises by one every time step, so one order up is one tick later.
-- **STM** — Short-term memory: up to eight chunks, each a small tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)).
+- **STM** — Short-term memory holds up to eight chunks. Each is a well-formed formula (WFF) represented as a tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)).
 - **MTM, LTM** — Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered.
 - **Round** — One choice of one operator.
-- **Row** — One sentence of the batch, from its first round to `done`.
+- **Sentence** — One input in a batch. Each sentence has its own operator budget.
 - **`.state`** — The pair attention writes on a percept: how open the look was to its counting for, and to its counting against ([State](#state)).
 
 Other terms are in the [Glossary](Glossary.md).
 
 ## The loop
 
-After an input is presented the model runs three phases in order.
-
-- **Open attention** (one round) — Reads the whole input broadly. No operator is chosen.
-- **Focussed attention** (many rounds) — Chooses one operator per round until the row closes.
-- **Thought** (a fixed budget) — Works on the closed sentence's question.
+One open-attention round reads the input broadly. Focused attention then
+chooses one operation per round. Reading, composing, thinking and acting can
+interleave until `done` or the round limit. When the operator loop ends for a
+sentence, the model writes any staged WFF to LTM and delivers the motor output
+accumulated for that sentence.
 
 ### One Open Attention Round
 
@@ -38,20 +38,36 @@ The model takes one broad reading of the input before it chooses a focus.
 
 ### Multiple Focussed Attention Rounds
 
-There are no separate explore and exploit passes. On each round one operator loop chooses one operator from one menu, reading cognition, the field and STM. From one open-attention observation it can build one complex WFF, `S₁ AND S₂ AND S₃`, calling `remember` for each clause and reusing the fragments the clauses share ([One loop and complex WFFs](#one-loop-and-complex-wffs)).
+There are no separate explore and exploit passes. On each round one operator loop chooses one operator from one menu, reading cognition, the field and STM. From one open-attention observation it can build one complex WFF, `S₁ AND S₂ AND S₃`, reusing shared fragments and calling `remember` on the WFF attention selects ([One loop and complex WFFs](#one-loop-and-complex-wffs)).
 
 - **Legality** — Learned. Any operator may be chosen; one whose precondition fails does nothing and is charged.
 - **Availability** — Grows with age. Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operators on perception and cognition later.
-- **Ending** — A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty.
-- **Cost** — Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for a WFF that is not valid or does not reconstruct the open-attention conceptual field.
+- **Ending** — The operator loop ends for the current sentence when attention chooses `done` or reaches the round limit. The answer is what `act` produced, and may be empty.
+- **Cost** — Each operator, that is each round, has a small cost. The cost for each sentence also accounts for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for a WFF that does not reconstruct the open-attention conceptual field.
 
 #### Expected STM traversal for comprehension
 
-Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` keeps the constructed clause without clearing the fragments that later clauses share, and `act` writes what is active to motor cortex.
+Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns the selected root to cognition and removes it from STM, `remember` stages the selected WFF without clearing STM, and `act` writes what is active to motor cortex.
 
-### System2 Operations
+### Thought within focused attention
 
-Thought runs only on a closed sentence. One episode works on the sentence's question, that is its meaning with the open references left open, under a fixed budget. The same chooser picks each thought, and may conclude. A thought reads conceptual space and LTM; LTM is written only when the episode is kept. The thought operators are defined under [Thought operators](#thought-operators).
+Attention can work on a partial understanding as soon as the operands of a
+[thought operator](#thought-operators) are available. For example, while reading
+“Then I moved it”, attention can use the current fragment to `recall` a prior
+event, inspect the candidate, and choose whether to `bind` the pronoun before
+finishing the sentence. Recall leaves the question open. The next round can
+read another word, revise the tree, reason further or `act`.
+
+Every WFF in STM is eligible for `remember` as soon as it enters STM.
+Attention selects which WFF to remember and when. For example, it can
+remember “the box” while still reading “the box was empty”. Closing the
+sentence has no bearing on eligibility. The operator loop continues after
+`remember`, with the same round budget for reading, thinking and acting.
+
+**Implementation gap.** [ThoughtClosing](../bin/ThoughtClosing.py) and
+[`_run_selected_sentence_thoughts`](../bin/Models.py) still have paths that
+dispatch bounded thought on completed fields. Moving those choices into
+focused attention must also prevent a second execution at close.
 
 ## Attention
 
@@ -74,7 +90,7 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 
 ### `look` and `act`
 
-- **`look`** — Reads the shared encoding; the place of its own last look reaches it on proprioception's rows. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for the rows that chose `look` or a fragment.
+- **`look`** — Reads the shared encoding; the place of its own last look reaches it on proprioception's rows. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for sentences for which attention chose `look` or a fragment.
 - **`act`** — Reads the shared encoding, where the place of its own last stroke lies on proprioception's rows, and weighs the symbols of the cognitive state. Gives the stroke's concepts and its `.where`.
 
 ## State
@@ -102,13 +118,21 @@ Determinacy arises only where an expectation meets evidence. Evidence alone does
 
 ### One loop and complex WFFs
 
-Separate explore and exploit passes are to be replaced by one operator loop that can call `remember` for each interpretation it constructs. The loop starts from one open-attention observation. It can reuse a well-supported fragment, try a different attachment or binding, and submit each resulting clause. Clauses that share a fragment refer to the same Idea.
+One operator loop can build several WFFs from one open-attention observation.
+It can reuse fragments and consider alternative attachments before it calls
+`remember`. For “I saw the man with the telescope”, the two attachments can
+appear under a disjunction. Use conjunction for jointly asserted judgments.
+The first successful `remember` stages the selected WFF. Later attempts for the same sentence
+are dropped and charged as failed actions, even if the root has changed.
 
-The result is one complex WFF built from Ideas and Relations. "Alec typed" is the one-clause case. More generally the root expresses S₁ AND S₂ AND S₃. One sentence can therefore hold both compatible facts and alternative readings: for "I saw the man with the telescope", the WFF can retain both attachments.
+A relation is kept whole, with its ordered operands. If the field supports both "Alec helped Bea" and "Bea helped Alec", pooling the people and the verb loses who helped whom; two whole clauses under AND do not. Each clause carries the `.state` its own looks wrote, because that is already part of its concepts. The model scores how well the remembered WFF reconstructs the open-attention conceptual field.
 
-A relation is kept whole, with its ordered operands. If the field supports both "Alec helped Bea" and "Bea helped Alec", pooling the people and the verb loses who helped whom; two whole clauses under AND do not. Each clause carries the `.state` its own looks wrote, because that is already part of its concepts. The row is scored for the validity of the WFF and for how well it reconstructs the open-attention conceptual field.
-
-A row remembers one sentence ([Complex WFFs](plans/2026-12-10-complex-wff-and-fork-retirement.md)): `remember` records the tree at the root and leaves STM as it was, and the sentence close writes that tree to LTM, which joins nothing. Each row is read once, with no second path beside it: the choices of the reading are credited by the sentence remembered against the empty WFF.
+The model reads each sentence once and stages at most one WFF, which may be a
+[complex WFF](plans/2026-12-10-complex-wff-and-fork-retirement.md).
+`remember` records the tree at the root and leaves STM intact. When the
+operator loop ends, LTM stores that tree without joining any further clauses.
+The model assigns credit to the choices made during reading by comparing
+the remembered WFF with the empty WFF.
 
 ## Operators
 
@@ -188,13 +212,13 @@ The two operands should be held in STM. Otherwise `apply` has to create them in 
 
 An operation such as parthood may instead be carried out in the graph, when its arguments already exist there as nodes. A binary operation cannot return a value within the graph. Its result is therefore computed and represented as input: it is `imagine`d, so that the network processes it as input and not as activation over the set of nodes.
 
-**Identities.** The four identities are graph operations. Each compares what the graph holds below, above, or at the referents of its two operands.
+**Identities.** Three graph comparisons suffice for four identities. Each compares what the graph holds below, above, or at the referents of its two operands.
 
 | Operator | Holds when | The Whole Part |
 | --- | --- | --- |
 | `internalIdentity` | The two have the same parts. | Equation 3.11 |
 | `externalIdentity` | The two have the same wholes. | Equation 3.12 |
-| `isomorphicIdentity` | Both hold. The book calls this mereological identity. | Equation 3.13, section 2.3.3 |
+| Isomorphism (derived) | Both hold. The book calls this mereological identity. | Equation 3.13, section 2.3.3 |
 | `referentialIdentity` | Two references are equal, or their referents are referentially identical. | Equation 3.14, section 2.4.3 |
 
 **Nouns and verbs.** Every operator is itself a noun or a verb. Both are learned implicitly. Because order and time are one axis, the two are distinguished by the orders of their sources.
@@ -219,7 +243,7 @@ L1 regularization should leave only one symbol active per noun or verb, so that 
 
 | Operator | Definition |
 | --- | --- |
-| `implies` | An antecedent and a consequent, kept in that order. The consequent does not fire. |
+| `implies` | Temporal following. Keep antecedent and consequent in that order without firing the consequent. |
 | `add` | Sum, on each lane alone. |
 | `subtract` | Difference, on each lane alone. |
 | `multiply` | Product, on each lane alone. |
@@ -256,8 +280,8 @@ STM is an adjunct to cognition, and operates it.
 | Operator | Definition |
 | --- | --- |
 | `act` | Write the activation on the graph to motor cortex, as one stroke. Strokes accumulate over the rounds, and motor cortex writes to the output when the sentence closes. STM is left untouched. |
-| `remember` | Store the idea at the root in LTM, as it stands. It neither writes `.state` nor strips it: the two lanes written at `look` are by then part of the idea's concepts. It may be called once for each clause of a complex WFF, and incurs a loss in proportion to how far the WFF fails to reconstruct the open-attention conceptual field. |
-| `done` | Close the row. |
+| `remember` | Stage the selected WFF for LTM with its existing `.state`. Score its reconstruction of the opening conceptual field. Repeated calls fail and leave the staged root unchanged. |
+| `done` | End the operator loop for the current sentence. |
 
 ### Value operations
 
@@ -272,7 +296,7 @@ Some operations must return a value, such as a truth value, and a graph has no l
 
 ### Thought operators
 
-These run in the thought phase, on a closed sentence.
+The `<thought>` section declares operations on meanings and references. Its grouping specifies operand contracts, not a schedule.
 
 | Operator | Definition |
 | --- | --- |
@@ -283,24 +307,44 @@ These run in the thought phase, on a closed sentence.
 | `define` | How nearly two operands are equal. When kept, a membership each way. |
 | `infer` | Apply a held rule to a premise that matches its antecedent. The conclusion is no stronger than the premise, the match, or the rule. |
 | `inferBackward` | Match a rule's consequent and return its antecedent as a new question. |
-| `act` | Offer a meaning as the answer. |
+| `act` | Write a motor stroke from live cognitive activation. Further rounds may follow. |
 
 ## Operator arguments in the code
 
-An operator exists in the code in one of three forms, and each form takes its arguments differently. `I1` and `I2` are inputs and `O1` is the output, as [the grammar](../data/complete.grammar) writes them.
+[`complete.grammar`](../data/complete.grammar) declares each operation in the
+direction it runs. A signature counts explicit operands and results. The
+round supplies access to stores, activation and any inverse witness separately.
+[`Grammar.operation_signatures()`](../bin/Language.py) lists each declaration
+by section and spelling, including controls and percept operations.
+
+| Inputs → outputs | Call | Examples |
+| --- | --- | --- |
+| 0 → 0 | `f()` | `look`, `enqueue`, `dequeue`, `remember`, `act`, `done` act on the current state |
+| 1 → 1 | `O1 = f(I1)` | `lift`, `not`, `recall` |
+| 2 → 1 | `O1 = f(I1, I2)` | `part`, `compound`, `synthesize` |
+| 1 → 2 | `I1, I2 = f(O1)` | Generate the operands of `part` or analyze a synthesized percept |
+| 2 → 2 | `O1, O2 = f(I1, I2)` | `swap` in either direction |
+
+The structural subclasses are `UnaryOperation`, `BinaryOperation` and
+`PairOperation`. A declared inverse exchanges the input and output counts.
+The same spelling can have several forms. For example, composing `bind` takes
+the mention and a candidate, while its thought form takes one meaning.
+`UnaryThought` and `BinaryThought` count the bound arguments. An explicitly
+open role keeps its position in the question. For example, asking which part
+belongs to a given whole supplies only the second operand.
 
 ### Loop operators
 
-A loop operator takes no operands. It acts on the rows of the batch that chose it, and reads its arguments from the state of the round. The names are those of `LanguageSpace` in [Language.py](../bin/Language.py); the stores are those each operator declares it writes.
+A loop operator takes no operands. It acts on the sentences in the batch for which attention chose it, and reads its arguments from the state of the round. The names are those of `LanguageSpace` in [Language.py](../bin/Language.py); the stores are those each operator declares it writes.
 
 | Operator | Reads | Requires | Writes |
 | --- | --- | --- | --- |
 | `look` | The sensory request | Nothing | STM, activation |
 | `enqueue` | The unit in the buffer | A unit in the buffer, and room in STM or an entry to evict | STM, activation |
-| `dequeue` | The root | A root | STM |
+| `dequeue` | The root | A root | STM and cognitive activation |
 | `apply` | The root | A root | STM, activation |
-| `act` | The live symbols | Room in motor cortex | STM, activation |
-| `remember` | The root | A root | STM |
+| `act` | The live symbols | Room in motor cortex | Motor cortex |
+| `remember` | The selected WFF | Nonempty STM and an unused memory slot for this sentence | Staged WFF and STM remembered flag |
 | `conceptualize` | The buffer | Percepts in the buffer | Activation |
 | `visualize` | The field, or the root | Nothing | STM, activation |
 | `imagine` | The field | Nothing | STM, activation |
@@ -312,12 +356,13 @@ A loop operator takes no operands. It acts on the rows of the batch that chose i
 
 ### Tree rules
 
-A tree rule takes its operands from nodes of the STM tree and leaves its result as a node. In generation the same rule runs from the result to the operands.
+A tree rule takes its operands from nodes of the STM tree and leaves its result as a node. Generation runs from result to operands only for the rules declared in `<generate>`.
+The next generation work is to test exact recovery versus semantic replay for the remaining forms. A declared reverse alone does not guarantee exact wording.
 
 | Signature | Operators |
 | --- | --- |
 | `O1 = f(I1)` | `symbolize`, `interpret`, `sign`, `ask`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure` |
-| `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
+| `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
 | `O1, O2 = f(I1, I2)` | `swap` |
 | `U = f(U, U)` | `boundary`, `synthesize`, on percepts |
 
@@ -329,71 +374,40 @@ In the proposed curried reading, `helps(Alec)` still takes one argument. It can 
 
 [Item 1.0](plans/2026-12-11-stm-roots-in-cognition.md) proposes that both the verbal tree and the object tree live in cognition. The verbal tree serves as the scratchpad for constructing the object tree. Its unfinished phrases are themselves cognitive objects, typically around Order 1. STM holds ordered references to active roots of both trees. MTM manages their temporary nodes.
 
-#### Proposed sentence syntax for Item 1.0
+#### Sentence syntax
 
-Working draft for [`complete.grammar`](../data/complete.grammar). The productions
-below describe the understanding that a verbal tree constructs. The operator
-tables above describe the current implementation.
-
-`S` is the start symbol. `S0` describes a perceptual event or idea. `S1` relates
-understandings or combines judgments. These are grammatical categories. Conceptual
-order depends on the operands and the abstractions used to construct them.
-An `S1` can itself be an operand of another relation, so two categories suffice
-even when cognition uses many orders.
+[`complete.grammar`](../data/complete.grammar) defines the operator inventory and
+the sentence signatures. `S` accepts either start category. `I1` and `I2` in a
+result position inherit the corresponding operand's category. The chooser may
+attempt an ill-typed reduction. It leaves the stack untouched and costs a failed action.
 
 ```text
-S  → S0 | S1
-
-S0 → event
-   | intersection(S0, S0)
-   | union(S0, S0)
-   | ignore(S0)
-   | add(S0, S0)
-   | subtract(S0, S0)
-   | multiply(S0, S0)
-   | divide(S0, S0)
-
-S1 → mereology(S, S)
-   | conjunction(S1, S1)
-   | disjunction(S1, S1)
-   | negate(S1)
-   | ignore(S1)
-
-mereology(A, B)
-   → part(A, B)
-   | convenience(A, B)
-
-convenience(A, B)
-   → whole(A, B)
-   | overlap(A, B)
-   | underlap(A, B)
-   | complement(A, B)
-   | boundary(A, B)
-   | connected(A, B)
-   | internalIdentity(A, B)
-   | externalIdentity(A, B)
-   | isomorphicIdentity(A, B)
-   | referentialIdentity(A, B)
+S    → IDEA | REL
+IDEA → event | pending(IDEA) | compound(S, S)
+     | add(IDEA, IDEA) | subtract(IDEA, IDEA)
+     | multiply(IDEA, IDEA) | divide(IDEA, IDEA)
+REL  → part(S, S) | whole(S, S) | implies(S, S)
+     | overlap(S, S) | underlap(S, S) | complement(S, S) | connected(S, S)
+     | internalIdentity(S, S) | externalIdentity(S, S) | referentialIdentity(S, S)
+     | conjunction(REL, REL) | disjunction(REL, REL) | not(REL)
+X    → non(X) | lift(X) | lower(X) | measure(X)
+     | symbolize(X) | interpret(X) | sign(X) | ask(X) | marker(X)
+     | surface(S, X) | bind(X, S)
 ```
 
-At `S0`, `intersection` and `union` combine activity in the perceptual field.
-The only negative operation is `ignore` (`non`), which clears both evidence lanes
-and preserves the form. Ignoring a tree leaves open whether it is there.
-At `S1`, `negate` (`not`) exchanges the lanes and can express the judgment that
-the tree is absent. Arithmetic acts on each lane separately.
+`X` stands for either category. A leaf starts as an IDEA. `swap` permutes nodes.
+`intersection` and `union` combine graph activity. `non` ignores by clearing
+both lanes. Only a REL admits `not`, which exchanges support and denial.
+`measure` cancels shared evidence. A REL can itself be an operand.
 
-An operand of either category may be transformed before use. In the following
-schema, `X` stands for either `S0` or `S1`. The transformation preserves the
-grammatical category. `lift` and `lower` change conceptual order by one where
-that projection exists. `measure` cancels shared evidence.
+Conceptual order is independent of category. `lift` and `lower` move one order
+where the projection exists. A lifted IDEA remains an IDEA. A REL between
+basic events need not be abstract. Application consumes arity and recursion
+consumes time. Neither operation forces a lift.
 
-```text
-X → lift(X) | lower(X) | measure(X)
-```
-
-**Primitive and convenience operations.** Take `part(A, B)` as the primitive
-mereological relation. The grammar can keep short names for recurring expressions.
-`convenience` groups these names in the draft. It adds no operator to the model.
+**Primitive and derived operations.** `part(A, B)` reads “A is part of B.”
+`parts` and `wholes` traverse the cognitive graph. The following equations
+explain the operators, including derived expressions without a chooser entry.
 
 For each represented candidate X, read `parts(A)` as the evidence for
 `part(X, A)` and `wholes(A)` as the evidence for `part(A, X)`. Keep the witnesses
@@ -418,44 +432,43 @@ suffices, even if a larger common whole also contains C. This reading counts
 the immediate constituents of W, so a part of A does not itself count as a
 third constituent of W.
 
-**Parthood, typing and implication.** Read `part(A, B)` in English operand order,
-“A is part of B.” For “A is a B,” keep the token first and raise the type before
-applying `part`. Lifting the completed relation would instead take that relation
-itself as an object.
+**Three readings of implication**
 
-```text
-part(wheel, bicycle)       the wheel is part of the bicycle
-part(Fido, lift(dog))      Fido is a dog
-part(dog, lift(animal))    being a dog implies being an animal
-```
+| Reading | Expression | Interpretation |
+| --- | --- | --- |
+| Temporal following | `implies(A, B)` | A precedes B. The structural rule retains the pair. Thought checks the order of stored event occurrences. Recording a pair alone never fires B. |
+| Material implication | `part(A, B)` | Inclusion of A in B. |
+| Taxonomic membership | `part(token, type)` | Use an existing type directly. If B still needs abstraction, compose `part(A, lift(B))`. |
 
-The proposed reading of `implies(A, B)` is `part(A, lift(B))` when A and B are
-generalizations. The raising belongs to the second operand. Recording the
-implication does not fire the consequent. The converse of `part(A, lift(B))`
-is written `whole(lift(B), A)`. Successor may use the same token–type construction.
-Its precise operands remain open.
+For “Fido is a dog”, an already abstract dog type needs no lift. There is no
+equal-order precondition or fused membership production. The thought operation
+`is-a` is a directional bridge. Graph references express a directed dependency.
+Following two references to the same target can establish referential identity
+without asserting temporal succession or tying the two expressions.
 
-**Graph reference is implication.** When R refers to T, the directed edge
-from the reference to its referent has the same form as implication.
-
-```text
-reference(R, T) ≡ implies(R, T) ≡ part(R, lift(T))
-```
-
-For example, two distinct references R and S can both imply the same referent T.
-Following those edges establishes `referentialIdentity(R, S)`. A single edge
-from R to T expresses the reference itself. It does not equate R with T.
+Internal and external identity compare complete represented evidence profiles.
+A shared part or whole alone cannot establish agreement elsewhere. Referential
+identity additionally needs the reference links. Isomorphism uses the intersection
+of both aligned profile judgments on both lanes. It has no separate operator.
 
 **Equality ties nodes.** When cognition establishes `A = B`, it ties the nodes
 for A and B. The tie is symmetric. For example, R and S may both refer to T
 while remaining distinct expressions. If equality is established between R
 and S themselves, the tie joins R and S.
 
-**Before adoption.** Check that executing the field operations reconstructs the
-event without requiring a single consolidated concept. Verify that the grammar
-distinguishes ignoring from denying, preserves operand order under reversal and
-can express a nested implication as an `S1`. A single remembered root can then
-hold a compound judgment even with `memoriesPerSentence=1`.
+**Recall as STM moves into cognition**
+
+Today [recall](../bin/ThoughtFaces.py) passes the requested meaning and explicit
+LTM references to the [bounded reader](../bin/Queries.py). The top of STM cues
+episodic recall, which excludes held rows and requests at most one episode.
+The semantic read can also match propositions. A miss leaves the question open.
+Recall by itself concludes nothing.
+
+For Item 1.0, use the focused cognitive root as that cue. Keep the durable LTM
+index in MTM across close and reactivate the referenced tree with its ordered
+operands, evidence lanes and `.state`. STM then needs only a focus handle.
+Protect referenced entries through Sleep. Retrieving a root should neither
+bind it automatically nor spend the sentence's one `remember` opportunity.
 
 ### Thoughts
 
@@ -466,7 +479,8 @@ A thought takes one or two operands, each of a stated kind.
 | A meaning | `act`, `bind`, `not`, `non`, `measure`, `intuit` |
 | A description | `ask`, `recall` |
 | A concept | `exist` |
-| Two concepts | `part`, `is-a`, `has-a`, `define`, `implies`, `boundary`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
+| Two event references | `implies` |
+| Two concepts | `part`, `is-a`, `has-a`, `define`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
 | Two references | `infer` |
 
 `whole` is `part`, and `inferBackward` is `infer`, each with its two operands exchanged.

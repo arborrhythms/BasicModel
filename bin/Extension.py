@@ -70,7 +70,7 @@ def combine(operands, operation):
 
 DERIVED_RELATIONS = (
     'overlap', 'underlap', 'complement', 'connected',
-    'internalIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity',
+    'internalIdentity', 'externalIdentity', 'referentialIdentity',
 )
 MEREOLOGICAL = frozenset(('part', 'whole', *DERIVED_RELATIONS))
 
@@ -229,15 +229,6 @@ def restrict(owner, candidate, reference, operation):
         return _profile_identity(owner, lhs, rhs, candidate, reference, upward=False)
     if operation == 'externalIdentity':
         return _profile_identity(owner, lhs, rhs, candidate, reference, upward=True)
-    if operation == 'isomorphicIdentity':
-        internal = _profile_identity(owner, lhs, rhs, candidate, reference, upward=False)
-        lhs_up = project_reference(owner, candidate, rows, downward=False)
-        rhs_up = project_reference(owner, reference, rows, downward=False)
-        external = _profile_identity(owner, lhs_up, rhs_up, candidate, reference, upward=True)
-        ids = internal.ids
-        joined = reduce(torch.stack((internal.values, external.aligned(ids)), 1),
-                        operation='intersection', dim=1)
-        return ConceptSet(ids, joined)
     if operation == 'referentialIdentity':
         ref_lhs = _referent_profile(owner, candidate, rows)
         ref_rhs = _referent_profile(owner, reference, rows)
