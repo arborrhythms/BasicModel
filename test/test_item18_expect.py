@@ -91,7 +91,18 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         omit_second(monkeypatch, model, column=2)
         optimizer = model.getOptimizer(lr=.01)
         for presentation in range(200):
-            read(model, examples[presentation % 2], training=True, optimizer=optimizer)
+            # Each bigram is a separate document. A single continuous
+            # stream teaches transitions across the examples and leaves
+            # their previous thought episodes open.
+            model._thought_document_ends = (True,)
+            try:
+                read(model, examples[presentation % 2], training=True, optimizer=optimizer)
+            finally:
+                model._thought_document_ends = ()
+                model.End()
+                model.dispatch_per_row_reset([True])
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
         # A wholly hidden suffix has no live span for a narrow look.
         # Ask the same opening predictor that trained on the omission,
         # giving it only the missing extent and the visible observations.

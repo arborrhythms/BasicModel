@@ -297,7 +297,9 @@ class ActivationPredictor(nn.Module):
         mix = (activation / norm[..., None])[:, None] * same_f[None, :, :, None]
         field = torch.einsum('bonl,bnd->bold', mix, keys)
         mass = torch.einsum('bnl,on->bol', activation.to(same_f), same_f)
-        field = field / mass.clamp_min(1.)[..., None]
+        # Weak observations still locate a centroid. Clipping the sum
+        # to one instead makes low-activity contexts almost identical.
+        field = field / torch.where(mass > 0, mass, 1.)[..., None]
         query = self.context(torch.cat((context, field.flatten(-2)), -1))
         query = query.reshape(keys.shape[0], count, 2, self.width)
         if keys.shape[1] <= 1024:
@@ -407,8 +409,11 @@ class ConceptExpectation(ExpectationBase):
         activation = activation.detach().to(device=keys.device, dtype=keys.dtype)
         B, M, D = keys.shape
         strength = activation.amax(-1)
+        def total(weights):
+            mass = weights.sum(-1, keepdim=True)
+            return torch.where(mass > 0, mass, 1.)
         if key_orders is None:
-            mean = torch.einsum('bm,bmd->bd', strength, keys) / strength.sum(-1, keepdim=True).clamp_min(1.)
+            mean = torch.einsum('bm,bmd->bd', strength, keys) / total(strength)
             if M > 0:
                 top_val, top_idx = strength.max(dim=1)
                 recent = torch.where(
@@ -422,7 +427,7 @@ class ConceptExpectation(ExpectationBase):
         ko = key_orders.to(device=keys.device, dtype=torch.long).clamp(0, count - 1)
         same = (torch.arange(count, device=keys.device)[:, None] == ko[None]).to(keys)
         w = strength[:, None, :] * same[None, :, :]
-        mean = torch.einsum('bom,bmd->bod', w, keys) / w.sum(-1, keepdim=True).clamp_min(1.)
+        mean = torch.einsum('bom,bmd->bod', w, keys) / total(w)
         if M > 0:
             top_val, top_idx = w.max(dim=-1)
             recent = torch.where(
