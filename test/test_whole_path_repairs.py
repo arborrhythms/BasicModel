@@ -108,19 +108,6 @@ def test_reconstruction_gradient_follows_each_streams_selected_path():
     torch.testing.assert_close(values[2].grad, torch.tensor([.5, 0., 0.]))
 
 
-def test_no_departure_does_not_share_later_registry_writes():
-    from Layers import Error
-    from WholePaths import Path, Thinking, finish
-    active = torch.ones(1, dtype=torch.bool)
-    registry = Error(row_mask=active)
-    registry.add('reconstruction', torch.tensor([2.]), objective='reconstruction')
-    base = Path((), (), {}, registry, torch.tensor([[2., 0., 0.]]), Thinking(), None, None)
-    other = finish(None, (), 0, active, base=base, draw={'walk': torch.tensor([-1])}, trust=1.)
-    registry.add('attention.output', torch.tensor([3.]), objective='attention')
-    assert 'attention.output' not in other.registry._terms
-    assert other.registry.total(objective='reconstruction') == 2
-
-
 def test_free_percept_reconstruction_excludes_omitted_places(monkeypatch):
     import SentenceField
     from Layers import Error

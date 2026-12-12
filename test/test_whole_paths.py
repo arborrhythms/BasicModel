@@ -93,24 +93,6 @@ def test_retained_named_transient_captures_its_concept_not_its_mtm_address():
     assert pool.entries['retained'] is token and token.transient == 91
 
 
-def test_complete_path_cost_and_kept_exposure():
-    from SentenceCredit import comparison, reader_weights, score_function
-    # The second trial improves R but damages its eventual answer.
-    parts = torch.tensor([[[3., 100., 1.], [1., 0., 5.], [2., 0., 1.]],
-                          [[1., 0., 1.], [1., 9., 1.], [3., 0., 0.]]])
-    active = torch.ones(2, dtype=torch.bool)
-    draws = [dict(thought_round=torch.tensor([-1, 2])), dict(thought_round=torch.tensor([3, -1]))]
-    audit = comparison(parts, active)
-    assert audit['winner'].tolist() == [2, 0]
-    torch.testing.assert_close(reader_weights(parts, active, draws),
-                               torch.tensor([[0., 0., 1.], [1., 0., 0.]]))
-    probability = torch.tensor([[.3], [.4]], requires_grad=True)
-    credit, _ = score_function(probability, torch.ones_like(probability),
-        active[:, None], audit['costs'][:, :2])
-    credit.sum().backward()
-    torch.testing.assert_close(probability.grad, torch.tensor([[2.], [0.]]))
-
-
 def test_omission_protects_a_whole_word_and_never_draws_padding():
     from Omission import Omission
     policy = Omission(.9, 1., 1024)

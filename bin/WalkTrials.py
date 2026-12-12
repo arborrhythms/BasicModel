@@ -3,57 +3,6 @@ from dataclasses import dataclass, replace
 import torch
 
 
-def departure_at(eligible, *, uniform=None):
-    """One uniformly selected legal departure per row; -1 means none."""
-    if eligible.shape[-1] == 0:
-        return torch.full((eligible.shape[0],), -1, device=eligible.device, dtype=torch.long)
-    if uniform is None:
-        uniform=torch.rand(eligible.shape[0],device=eligible.device)
-    elif uniform.shape != eligible.shape[:1] or uniform.device != eligible.device:
-        raise ValueError('a departure draw must align with its streams')
-    rank=(uniform*eligible.sum(-1)).long()
-    selected=eligible & (eligible.long().cumsum(-1)==rank[:,None]+1)
-    return torch.where(eligible.any(-1),selected.long().argmax(-1),-1)
-
-
-def finished_wins(costs, pending, *, certified=None):
-    """Certified completion takes precedence; otherwise compare full costs."""
-    finished=~pending if certified is None else certified
-    return (~finished[:,0]&finished[:,1]) | (
-        (finished[:,0]==finished[:,1]) & (costs[:,1]<costs[:,0]))
-
-
-def generate_credit(language, audit, tops, features):
-    """The compose score function, including action and departure proposal q."""
-    from Expectation import alternative_probabilities
-    from SentenceCredit import score_function
-    departure = audit['departure']
-    ar = torch.arange(len(departure), device=tops.device)
-    step = departure.clamp_min(0)
-    observed = features[ar, step].detach()
-    from Generative import WALK_FEATURE_WIDTH
-    legal = observed[..., WALK_FEATURE_WIDTH - 1].bool()
-    logits = language.generate_policy_logits(tops[ar, step].detach(),
-        features=observed[..., :WALK_FEATURE_WIDTH - 1])
-    logits = logits.masked_fill(~legal, -torch.inf)
-    logits = torch.where(legal.any(-1, keepdim=True), logits, 0.)
-    _, logits = language.choose_generate(logits, return_logits=True)
-    excluded = torch.nn.functional.one_hot(audit['greedy'][ar, step].clamp_min(0), logits.shape[-1]).bool()
-    proposal = alternative_probabilities(logits.detach().masked_fill(excluded, -torch.inf),
-        fraction=language._tree_layer(2).exploration_fraction,
-        temperature=language._tree_layer(2).exploration_temperature)
-    action = audit['explore'][ar, step].clamp_min(0)[:, None]
-    probability = logits.softmax(-1).gather(1, action)
-    q_action = proposal.gather(1, action)
-    rounds = (audit['proposal_rounds'][:, None] if 'proposal_rounds' in audit else
-              audit['eligible'].sum(-1, keepdim=True))
-    mask = departure.ge(0)[:, None]
-    correction = torch.where(mask, rounds / q_action.clamp_min(torch.finfo(q_action.dtype).tiny), 0.)
-    credit, details = score_function(probability, correction.detach(), mask, audit['costs'])
-    audit['score_function'] = dict(details, proposal=q_action.detach(), eligible_rounds=rounds.detach())
-    return credit
-
-
 def _copy_containers(value):
     """Copy mutable scratch containers while retaining each live graph."""
     from collections import deque
@@ -418,48 +367,3 @@ class ThoughtTrialState:
                 held[0].concept_ids[:0], held[0].evidence[:0], torch.zeros_like(held[0].where),
                 torch.zeros_like(held[0].when), None) for field in fields]
             publish(chosen.model, select_fields(fields, winners, indices=indices))
-
-
-
-
-
-
-
-
-
-def observe_comparison(model,kind,audit,*,sentence=None,row=None,active=None):
-    """Bounded observation-only counts; geometry is never an acceptance bar."""
-    from collections import OrderedDict,deque
-    costs=torch.as_tensor(audit['costs']).detach().cpu().reshape(-1,2)
-    wins=torch.as_tensor(audit.get('wins',audit.get('explore_kept',False))).detach().cpu().reshape(-1)
-    greedy=torch.as_tensor(audit['greedy']).detach().cpu().reshape(len(costs),-1)
-    explore=torch.as_tensor(audit['explore']).detach().cpu().reshape(len(costs),-1)
-    departure=torch.as_tensor(audit.get('departure',-1)).detach().cpu().reshape(-1)
-    valid=torch.ones(len(costs),dtype=torch.bool) if active is None else active.detach().cpu().bool()
-    stats=getattr(model,'_walk_audit',None)
-    if stats is None:stats={};model._walk_audit=stats
-    result=stats.setdefault(kind,dict(walks=0,explorable=0,explore_wins=0,strict_violations=0,
-        stability_pairs=0,stable_pairs=0,explore_fraction=0.,derivation_stability=None))
-    previous=getattr(model,'_walk_previous',None)
-    if previous is None:previous=OrderedDict();model._walk_previous=previous
-    details=getattr(model,'_walk_observations',None)
-    if details is None:details=deque(maxlen=256);model._walk_observations=details
-    staged=getattr(model,'_attention_forms',None)
-    for b in range(len(costs)):
-        if not bool(valid[b]):continue
-        actual=b if row is None else row
-        surface=tuple(name for name in staged[0][actual] if name) if staged is not None and actual<len(staged[0]) else ('row',actual)
-        key=(kind,surface,sentence)
-        kept=tuple((explore if bool(wins[b]) else greedy)[b].tolist())
-        result['walks']+=1;result['explorable']+=int(departure[min(b,len(departure)-1)]>=0)
-        allowed = (finished_wins(costs, torch.as_tensor(audit['pending']).detach().cpu())[b]
-                   if 'pending' in audit else costs[b,1] < costs[b,0])
-        result['explore_wins']+=int(wins[b]);result['strict_violations']+=int(wins[b] and not allowed)
-        if key in previous:
-            result['stability_pairs']+=1;result['stable_pairs']+=int(previous[key]==kept)
-        previous[key]=kept;previous.move_to_end(key)
-        while len(previous)>512:previous.popitem(last=False)
-        result['explore_fraction']=result['explore_wins']/result['walks']
-        result['derivation_stability']=(result['stable_pairs']/result['stability_pairs'] if result['stability_pairs'] else None)
-        details.append(dict(kind=kind,surface=surface,sentence=sentence,row=actual,
-            costs=costs[b].tolist(),explore_kept=bool(wins[b]),actions=kept))

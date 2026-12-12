@@ -158,15 +158,20 @@ def test_generate_choice_is_the_policy_argmax(config):
 
 
 def _paths(monkeypatch, observations, construction):
-    """Each observation finished as an output departure of the stub path."""
+    """Each observation finished as the stub path's reading, with a stubbed
+    thought and output."""
     import WholePaths
+    import SentenceField
+    import ThoughtClosing
+    from contextlib import nullcontext
     from Layers import Error
-    from WalkTrials import ThoughtTrialState
-    from SentenceCredit import WALKS
     active = torch.tensor([True])
     model = NS(_what_memory=lambda: None, when_time=torch.tensor(7), when_encoding=NS(t=7),
         present=lambda: 7, _sentence_fields={}, _sentence_answer_predictions=None,
         inputSpace=NS(data=NS(has_supervised_outputs=True)),
+        _sentence_expectation_comparison=torch.zeros(1),
+        _sentence_closing_images=lambda observation, active: {}, _stm_reducer=lambda: None,
+        _committed_thought_scope=lambda sid, ready: nullcontext(),
         languageSpace=NS(not_trying_cost=8., _generate_binary_ops=(None,), _generate_unary_ops=(None,)))
     __import__('clock_fixtures').install(model, 7)
     # The load left is costed apart (test_reduction_pressure); at zero this
@@ -174,17 +179,20 @@ def _paths(monkeypatch, observations, construction):
     monkeypatch.setattr(WholePaths, 'load_cost', lambda model, observation, like: like.new_zeros(len(like)))
     monkeypatch.setattr(WholePaths, 'output', lambda *a, **k:
         (torch.tensor([0.]), construction, (torch.tensor([[1, 2, -1]]),)))
-    before = ThoughtTrialState(model)
+    # No thought: the path has no field to close.
+    monkeypatch.setattr(WholePaths, 'fields', lambda *a, **k: [None])
+    monkeypatch.setattr(ThoughtClosing, 'close', lambda *a, **k: ())
+    monkeypatch.setattr(SentenceField, 'publish', lambda *a, **k: None)
     paths = []
     for observation in observations:
         errors = Error(row_mask=active)
         errors.add('reconstruction', torch.tensor([2.]), objective='reconstruction')
-        base = WholePaths.Path((), (), dict(observation, record=NS(root=torch.ones(1, 2)), thoughts=(),
-            thought_fields=()), errors, torch.tensor([[2., 0., 3.]]),
-            WholePaths.Thinking(), before, before, output_trace=('held',))
-        draw = dict(walk=torch.tensor([WALKS.index('output')]), thought_round=torch.tensor([-1]),
-                    output_round=torch.tensor([0]))
-        paths.append(WholePaths.finish(model, (), 0, active, base=base, draw=draw, trust=1.))
+        model._sentence_cost_registry = errors
+        model._sentence_operators = observation.get('operators')
+        reading = dict(observation, entries=observation.get('entries', ()),
+                       record=NS(root=torch.ones(1, 2), understanding_field=None))
+        model._sentence_path_cost = lambda state, sid, active, *, incoming_trust, reading=reading: (None, (), reading)
+        paths.append(WholePaths.finish(model, (), 0, active, trust=1.))
     return paths
 
 

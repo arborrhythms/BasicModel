@@ -391,8 +391,7 @@ def test_completed_unary_concept_program_enters_the_normal_controller(
     memory.end_what_episode()
 
 
-def test_normal_controller_policy_sees_all_mandatory_roles_and_gets_credit():
-    from whole_path_fixtures import thought_surrogate as surrogate
+def test_normal_controller_policy_sees_all_mandatory_roles():
     model, registry, memory, part, whole = _world()
     question = registry.form('define', part, whole)
     chooser = model._selected_thought_chooser(question)
@@ -414,11 +413,6 @@ def test_normal_controller_policy_sees_all_mandatory_roles_and_gets_credit():
     padding[0].fill_(99.)
     torch.testing.assert_close(chooser.thought_logits(unary, (unary,)),
         chooser.thought_logits(unary, (replace(unary, roles=padding),)))
-    probability = chooser.thought_logits(question, (question, changed)).softmax(-1)[0]
-    loss = surrogate(dict(eligible=[True]), dict(choices=[dict(
-        probability=probability[1], alternatives=1)]), 0, (1., .25))
-    loss.backward()
-    assert any(p.grad is not None and bool(p.grad.abs().sum()) for p in chooser.parameters())
     with pytest.raises(ValueError, match='retired'):
         model._selected_thought_policy_loss(torch.tensor(.25))
 

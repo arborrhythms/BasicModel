@@ -46,7 +46,7 @@ def test_strength_has_declared_interval_and_zero_does_not_draw():
 def test_compose_credit_reaches_live_semantics_and_its_three_writers_are_attributable(tmp_path):
     from Language import OperationSelectionLayer
     from test_compose_operations import Add, Negate
-    from SentenceCredit import score_function
+    from SentenceCredit import segment_score_function
     from SentenceTraining import surrogate
     reports = []
     for separate in (True, False):
@@ -62,8 +62,8 @@ def test_compose_credit_reaches_live_semantics_and_its_three_writers_are_attribu
         _, value, route = chooser(theta, slots=1)
         # The binary rule on the last two entries of the vine: rules act at its end.
         probability = route['probabilities'][:, 1, None]
-        credit, _ = score_function(probability, torch.ones_like(probability),
-            torch.ones_like(probability, dtype=torch.bool), probability.new_tensor([[.8,.3]]))
+        credit, _ = segment_score_function(probability, torch.ones_like(probability),
+            torch.ones_like(probability, dtype=torch.bool), probability.new_tensor([[.3-.8]]))
         costs = dict(reconstruction=(value-.4).square().sum(),
                      output=(reader*value-.1).square().sum(), chooser=credit.sum())
         gradients = {name:torch.autograd.grad(cost, theta, retain_graph=True, allow_unused=True)[0]

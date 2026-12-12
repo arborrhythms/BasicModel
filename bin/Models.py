@@ -7258,11 +7258,6 @@ class BasicModel(BaseModel):
                 raise KeyError(f'{name} is not a run mark')
             setattr(self, '_' + name, value)
 
-    def install_path_trial(self, trial):
-        """Publish a path's trial records (``WalkTrials.PathTrial``)."""
-        for name, attribute in self.PATH_TRIAL_RECORDS.items():
-            setattr(self, attribute, getattr(trial, name))
-
     def _make_input_space(self, rawInputShape, spaceShape, inputShape, model_type):
         return InputSpace(rawInputShape, spaceShape, inputShape, model_type=model_type, data=self.data)
 
@@ -22697,7 +22692,7 @@ class BasicModel(BaseModel):
                                 lang, empty_feedback, perceive, symbolize, native_support, compose_word,
                                 *, incoming_trust, word_sources=None):
         from SentenceCompose import cached_word_sources, select_rows
-        from WholePaths import finish as finish_path, credit as path_credit, objectives as path_objectives
+        from WholePaths import finish as finish_path, objectives as path_objectives
         trust = incoming_trust
         # Raw forward enters here without runBatch's eager setup. Compiled
         # reconstruction must find its autograd anchors already allocated.
@@ -23279,7 +23274,6 @@ class BasicModel(BaseModel):
                 if speculative:
                     native_carries.append((sub, sym))
                 return path
-            entry_state = None
             def score(path, alternative, *, reuse=False):
                 self._sentence_field = field_trials[-1]
                 if not torch.compiler.is_compiling() and self._sentence_field is None and look_trials[-1] is not None:
@@ -23288,17 +23282,13 @@ class BasicModel(BaseModel):
                 if field_trials[-1] is not None:
                     self.inputSpace._ar_grammar_leaf_mask = field_trials[-1].grammar_leaves(source_leaf_mask)
                 meters = sentence_meters if greedy_attention is not None else None
-                shared_entry = entry_state if (not alternative or reuse) else None
                 if torch.compiler.is_compiling():
                     if greedy_attention is not None:
                         trial_looks = self._attention_meters
                         if not torch.is_tensor(trial_looks):
                             trial_looks = meters_for(self._attention_words)
                         attention_work_trials.append(trial_looks)
-                    result = finish_path(self, path, sid, present,
-                        base=complete_paths[0] if alternative else None,
-                        draw=self._sentence_departure if alternative else None, trust=trust,
-                        entry_state=shared_entry)
+                    result = finish_path(self, path, sid, present, trust=trust)
                     if greedy_attention is not None:
                         self._attention_meters = sentence_meters
                 else:
@@ -23310,10 +23300,7 @@ class BasicModel(BaseModel):
                             trial_meters = meters_for(self._attention_words)
                         self._attention_meters = trial_meters
                     try:
-                        result = finish_path(self, path, sid, present,
-                            base=complete_paths[0] if alternative else None,
-                            draw=self._sentence_departure if alternative else None, trust=trust,
-                            entry_state=shared_entry)
+                        result = finish_path(self, path, sid, present, trust=trust)
                         if meters is not None:
                             attention_work_trials.append(tuple({kind: count - original.counts.get(kind, 0)
                                 for kind, count in trial.counts.items()} for original, trial in zip(meters, trial_meters)))
@@ -23325,15 +23312,6 @@ class BasicModel(BaseModel):
                 cost_parts.append(result.parts)
                 paired_costs.append(result.parts[:, 0] + result.parts[:, 2])
                 return result
-
-            def greedy_departures():
-                path = complete_paths[0]
-                self._publish_sentence_scratch(path.state)
-                downstream = dict(thought=path.thinking.eligible(present),
-                                  output=None if path.output_trace is None else path.output_trace[1])
-                # The row is read once. Only the decisions after the reading
-                # are eligible for another trial.
-                return downstream
 
             from LookForecast import ForecastTrial
             growth = []

@@ -93,45 +93,6 @@ def test_free_inverse_cannot_erase_both_named_operands_to_fit_an_empty_meaning(m
             torch.testing.assert_close(operation.compose(a, b), parent)
             assert a[:, 4:].any() and b[:, 4:].any()
 
-@pytest.mark.parametrize('output_round', (-1, 0))
-def test_only_an_output_departure_credits_the_walk_policy(output_round):
-    from types import SimpleNamespace
-    from torch import nn
-    from Models import BaseModel
-    from Layers import Error
-    from Generative import WALK_FEATURE_WIDTH
-    from WholePaths import credit
-    from ObjectiveOwnership import registry_costs, backward_owned
-    model, operation = policy_fixture()
-    language = model.languageSpace
-    active = torch.ones(1, dtype=torch.bool)
-    features = torch.ones(1, 1, 2, WALK_FEATURE_WIDTH)
-    tops = model.reconstruction_parameter.reshape(1, 1, 2)
-    first = (torch.zeros(1, 1, dtype=torch.long), active[:, None], features, tops)
-    other = (torch.ones(1, 1, dtype=torch.long), active[:, None], features, tops)
-    draw = dict(output_round=torch.tensor([output_round]), thought_round=torch.tensor([-1]))
-    draw.update(walk_count=torch.ones(1), walk_rounds=torch.ones(1))
-    exploit = SimpleNamespace(parts=torch.tensor([[3., 0., 1.]]),
-        observation={'generation': SimpleNamespace(trace=first)}, attention_words=None, output_trace=first)
-    path = SimpleNamespace(parts=torch.tensor([[1., 0., 1.]]), draw=draw,
-        observation={'generation': SimpleNamespace(trace=other)}, attention_words=None, output_trace=other,
-        registry=Error(row_mask=active))
-    optimizer = torch.optim.SGD(model.parameters(), lr=.1)
-    old = {name: p.detach().clone() for name, p in model.named_parameters()}
-    credit(model, exploit, path, active)
-    if output_round < 0:
-        # Even two different reconstruction traces cannot start a departure.
-        assert not path.registry._terms
-        return
-    assert set(path.registry._terms) == {'output.walk_credit'}
-    owners = model.objective_parameter_groups(optimizer)
-    backward_owned(registry_costs(path.registry), owners)
-    optimizer.step()
-    changed = {name for name, p in model.named_parameters() if not torch.equal(p, old[name])}
-    assert changed == {'languageSpace.generate_policy.weight', 'languageSpace.generate_policy.bias'}
-    assert all(p.grad is None for p in owners['reconstruction'])
-
-
 def test_stimulation_reads_positive_and_negative_meaning_lanes_independently():
     from types import SimpleNamespace
     from FieldProjection import wholes
@@ -181,32 +142,20 @@ def policy_fixture():
     return model, operation
 
 
-@pytest.mark.parametrize('credited', ('clause', 'thought'))
-def test_separate_selection_credit_cannot_train_its_input_or_decoder(credited):
-    from types import SimpleNamespace
+def test_separate_selection_credit_cannot_train_its_input_or_decoder():
     from Layers import Error
-    from WholePaths import credit
     from ObjectiveOwnership import registry_costs, backward_owned
     model, operation = policy_fixture()
     active = torch.ones(1, dtype=torch.bool)
     probability = operation.chooser(model.reconstruction_parameter).softmax(0)[0]
     costs = torch.tensor([[4., 2.]])
     registry = Error(row_mask=active)
-    if credited == 'clause':
-        from ObjectiveOwnership import policy_objective
-        from SentenceCredit import segment_score_function
-        policy, _ = segment_score_function(probability.reshape(1, 1), torch.ones(1, 1),
-            active[:, None], (costs[:, 1:] - costs[:, :1]))
-        registry.add('output.clause_score_function', policy, category='output',
-            objective=policy_objective(model, 'compose', 'chooser'), side='A')
-    else:
-        draw = dict(output_round=torch.tensor([-1]),
-            thought_round=torch.tensor([0]), walk_count=torch.ones(1), walk_rounds=torch.ones(1))
-        first = SimpleNamespace(parts=torch.tensor([[3., 0., 1.]]), observation={}, attention_words=None, output_trace=None)
-        other = SimpleNamespace(parts=torch.tensor([[1., 0., 1.]]), observation={}, attention_words=None, output_trace=None,
-            draw=draw, registry=registry, thinking=SimpleNamespace(traces={0:dict(choices=[
-                dict(probability=probability, alternatives=1)])}))
-        credit(model, first, other, active)
+    from ObjectiveOwnership import policy_objective
+    from SentenceCredit import segment_score_function
+    policy, _ = segment_score_function(probability.reshape(1, 1), torch.ones(1, 1),
+        active[:, None], (costs[:, 1:] - costs[:, :1]))
+    registry.add('output.clause_score_function', policy, category='output',
+        objective=policy_objective(model, 'compose', 'chooser'), side='A')
     optimizer = torch.optim.SGD(model.parameters(), lr=.1)
     old = {name: p.detach().clone() for name, p in model.named_parameters()}
     backward_owned(registry_costs(registry), model.objective_parameter_groups(optimizer))

@@ -113,7 +113,6 @@ def geometry(model, record):
 def observe_run():
     from Models import BasicModel, BaseModel
     from util import TheXMLConfig
-    import SentenceCredit
     result=dict(reader_weights=[],reader_mse=[],
                 reader_training_rows=[],sentence_gradients={},form_containment={})
     closing_images = BasicModel._sentence_closing_images
@@ -227,29 +226,9 @@ def observe_run():
         return value
     from round2_score_probe import observe_score_function
     from review17_decomposition_probe import observe_decomposition
-    departure = SentenceCredit.departure
-    def observed_departure(**kwargs):
-        # W is the number of nonempty walk menus. Read the eligibility
-        # masks without drawing or changing an action.
-        active = kwargs['active']
-        menus = dict(thought=kwargs.get('thought'), output=kwargs.get('output'))
-        counts = torch.zeros((len(active), len(menus)), dtype=torch.long, device=active.device)
-        for index, (name, menu) in enumerate(menus.items()):
-            if menu is None:
-                continue
-            for row in range(len(active)):
-                eligible = set(menu[row].nonzero().flatten().tolist())
-                consumed = {int(prior[name + '_round'][row])
-                            for prior in kwargs.get('used', ())}
-                counts[row, index] = len(eligible - consumed)
-        counts *= active[:, None]
-        value = departure(**kwargs)
-        torch.testing.assert_close(value['walk_count'], counts.gt(0).sum(-1))
-        value['observed_eligible_walk_counts'] = counts.detach()
-        return value
     preferences=observe_score_function(result)
     from handoff_probe import observe_handoff
-    with patch.object(BasicModel, '_sentence_closing_images', observe_images), patch.object(SentenceCredit, 'departure', observed_departure), observe_handoff(result), preferences, patch.object(BasicModel,'_commit_sentence',observed_commit), observe_decomposition(result), patch.object(BasicModel,'_reconstruct_trial',observed_trial), patch.object(BasicModel,'runEpoch',observed_epoch), patch.object(BasicModel,'_project_sentence_parameters',observed_projection), patch.object(BaseModel,'_backward_training_loss',observed_backward):
+    with patch.object(BasicModel, '_sentence_closing_images', observe_images), observe_handoff(result), preferences, patch.object(BasicModel,'_commit_sentence',observed_commit), observe_decomposition(result), patch.object(BasicModel,'_reconstruct_trial',observed_trial), patch.object(BasicModel,'runEpoch',observed_epoch), patch.object(BasicModel,'_project_sentence_parameters',observed_projection), patch.object(BaseModel,'_backward_training_loss',observed_backward):
         try:
             yield result
         finally:

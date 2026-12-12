@@ -107,50 +107,6 @@ def test_memory_attention_is_bounded_metered_and_row_local():
         memory.end_what_episode(row)
 
 
-@pytest.mark.parametrize('depth', [1, 2])
-def test_policy_selects_nested_what_part_and_receives_actual_episode_credit(depth, monkeypatch):
-    """A real grammar softmax completes a departure inside nested asks."""
-    from test_item6_2_thinking import credit_chain_world, run
-    from Queries import ThoughtOperationCandidate
-    from ThoughtReferences import has_open_slots, open_slots
-    import ThoughtStream
-    model, registry, store, goal, menu = credit_chain_world(monkeypatch)
-    # The neutral final head learns from explicit, unsaturated candidate
-    # features; a random hidden layer is not the subject of this certificate.
-    with torch.no_grad():
-        chooser = model.shared_grammar.chooser
-        first = chooser.mlp[0]
-        first.weight.zero_(); first.bias.fill_(1.)
-        width = model.shared_grammar.d_model
-        first.weight[:, width:2*width].copy_(torch.eye(first.out_features, width))
-        chooser.mlp[-1].weight.zero_(); chooser.mlp[-1].bias.zero_()
-    base_menu = ThoughtStream.candidates
-    outer = goal
-    for _ in range(depth): outer = registry.form('ask', outer)
-    def nested(registry, root, active, current, records, descriptions=(), *, stm):
-        if not has_open_slots(current): return ()
-        name = registry.signature_for(root, verify_reference=False).operation.semantic_id
-        if name == 'ask':
-            return (ThoughtOperationCandidate(registry.operation_spec('ask'), root, ()),)
-        return base_menu(registry, root, active, current, records, descriptions, stm=stm)
-    monkeypatch.setattr(ThoughtStream, 'candidates', nested)
-    selected = run(model, outer, work_budget=128,
-        score=lambda result: dict(reconstruction=float(has_open_slots(result.meaning)), answer=0.))
-    assert not open_slots(selected.meaning)
-    assert max(record.level for record in selected.records) == depth
-    assert sum(record.kind == 'descend' for record in selected.records) == depth
-    assert selected.support_true == 1.
-    assert model._fixture_path_audit['explore_kept']
-    before = model.shared_grammar.chooser.mlp[-1].weight.detach().clone()
-    optimizer = torch.optim.SGD(model.shared_grammar.parameters(), lr=.1)
-    optimizer.zero_grad();model._fixture_path_credit['surrogate'].backward();optimizer.step()
-    assert not torch.equal(before, model.shared_grammar.chooser.mlp[-1].weight)
-    memory = model._what_memory()
-    for record in selected.records:
-        if record.kind == 'return':
-            assert any(memory.thought_reference(record) in later.sources for later in selected.records)
-
-
 def _retired_thought_chooser(context_dim, hidden=16):
     """The parameters a checkpoint of the retired thought chooser held:
     one hidden block over the context and two action flags."""

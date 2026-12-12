@@ -147,17 +147,9 @@ def test_percept_staging_never_teaches_and_native_arrivals_update_shared_owner_o
     assert not hasattr(model,'_percept_word_gain')
 
 
-def test_content_assertion_and_exact_tie_credit_are_fail_loud():
-    from SentenceCredit import score_function
+def test_content_assertion_is_fail_loud():
     with pytest.raises(RuntimeError,match='nonnegative'):
         gain_field(torch.tensor([[-.1,0.]]),torch.zeros(1,2),strength=0.)
-    p=torch.tensor([[.4],[.6]],requires_grad=True)
-    # A different row's candidate-attention R cannot credit a tied compose row.
-    loss,_=score_function(p,torch.tensor([[51.],[60.]]),torch.tensor([[True],[False]]),
-        torch.tensor([[1.,1.],[1.,2.]]))
-    assert not loss.requires_grad and not loss.any()
-    with pytest.raises(RuntimeError,match='proposal correction'):
-        score_function(p,torch.zeros_like(p),torch.ones_like(p,dtype=torch.bool),torch.tensor([[1.,2.],[1.,2.]]))
 
 
 def test_word_read_starts_from_factual_previous_context_and_never_forecasts_itself():

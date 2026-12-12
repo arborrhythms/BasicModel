@@ -1,5 +1,4 @@
 """Direct output-chain, checkpoint and side/owner certificates for round 6."""
-from types import SimpleNamespace as NS
 from types import MethodType
 import pytest
 import torch
@@ -44,35 +43,3 @@ def test_output_calls_the_common_decoder_and_reports_retired_checkpoint_keys(loo
     assert set(model._retired_answer_checkpoint_keys) == set(retired)
     assert all(name in str(reports[0].message) and name not in state for name in retired)
     model.load_state_dict(state, strict=True)
-
-
-def test_output_departure_credit_reaches_generate_policy_on_the_answer_side():
-    from Language import LanguageSpace
-    from generation_fixtures import FixedChoices
-    from Generative import WALK_FEATURE_WIDTH
-    from WalkTrials import generate_credit
-    from Layers import Error
-    from ObjectiveOwnership import registry_costs
-    from GradientProjection import sides
-    policy = FixedChoices(2, 3)
-    reader = torch.nn.Linear(2, 2)
-    language = NS(generate_policy=policy, _generate_policy_width=2,
-        _tree_layer=lambda arity: NS(exploration_fraction=.5, exploration_temperature=1.))
-    language.generate_policy_logits = policy
-    from generation_fixtures import native_policy
-    language._generate_binary_ops = ()
-    language._generate_unary_ops = (NS(), NS(),)
-    native_policy(language)
-    audit = dict(departure=torch.tensor([0]), greedy=torch.tensor([[0]]),
-        explore=torch.tensor([[1]]), eligible=torch.tensor([[True]]), costs=torch.tensor([[.3, .8]]))
-    credit = generate_credit(language, audit, reader(torch.ones(1, 1, 2)),
-        torch.ones(1, 1, 3, WALK_FEATURE_WIDTH))
-    errors = Error()
-    errors.add('output.walk_credit', credit, category='output', objective='output', side='A')
-    costs = registry_costs(errors)
-    assert set(costs) == {'output'}
-    split = sides(costs, .5)
-    assert split['R'] is None
-    split['A'].backward()
-    assert policy.weight.grad is not None and policy.weight.grad.abs().sum() > 0
-    assert all(parameter.grad is None for parameter in reader.parameters())

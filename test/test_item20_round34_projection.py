@@ -1,5 +1,4 @@
 """Direct certificates for the two-sided gradient and cost routing."""
-from types import SimpleNamespace
 import json
 import os
 from pathlib import Path
@@ -84,38 +83,6 @@ def test_registry_routes_all_declared_sides_without_changing_values():
         assert result['A' if side == 'R' else 'R'] is None
     record('routes', {name:dict(owner=(['reconstruction','expectation','output','attention'] if owner == 'reg'
         else term_owner(name, owner, owner)), side=side) for name,(owner,side) in routes.items()})
-
-
-def test_generate_credit_uses_proposal_correction_and_ties_have_no_graph():
-    from WalkTrials import generate_credit
-    from Expectation import alternative_probabilities
-    logits = torch.nn.Parameter(torch.tensor([[2., 1., 0.]]))
-    language = SimpleNamespace(exploration_fraction=.5, exploration_temperature=2.,
-        generate_policy_logits=lambda top, features:logits)
-    language._tree_layer = lambda arity:language
-    from generation_fixtures import native_policy
-    language._generate_binary_ops = ()
-    language._generate_unary_ops = (SimpleNamespace(), SimpleNamespace(),)
-    native_policy(language)
-    tops = torch.zeros(1, 2, 1)
-    features = torch.zeros(1, 2, 3, 9)
-    features[..., -1] = 1
-    audit = dict(departure=torch.tensor([0]), greedy=torch.tensor([[0, 0]]),
-        explore=torch.tensor([[1, 0]]), eligible=torch.tensor([[True, True]]),
-        costs=torch.tensor([[3., 1.]]), wins=torch.tensor([True]))
-    credit = generate_credit(language, audit, tops, features)
-    proposal = alternative_probabilities(logits.detach().masked_fill(torch.tensor([[True, False, False]]), -torch.inf),
-        fraction=.5, temperature=2.)
-    expected = logits.softmax(-1)[0, 1] * 2 / proposal[0, 1] * -2
-    torch.testing.assert_close(credit[0], expected)
-    credit.sum().backward()
-    assert logits.grad[0, 1] < 0
-    details = audit['score_function']
-    record('generate-credit', dict(probability=float(details['probabilities'][0,0]),
-        proposal=float(proposal[0,1]), correction=float(details['scale'][0,0]),
-        delta=-2., credit=float(credit.detach()[0]), alternative_probabilities=proposal.tolist()))
-    audit['costs'] = torch.tensor([[1., 1.]])
-    assert not generate_credit(language, audit, tops, features).requires_grad
 
 
 @pytest.mark.large_memory

@@ -280,10 +280,8 @@ def test_real_runbatch_steps_sentence_trials_then_batch_only_objectives(monkeypa
     assert calls == steps == expected * 2
 
 
-def test_answer_path_operators_are_independently_owned_and_keep_learning(monkeypatch, tmp_path):
+def test_answer_path_operators_are_independently_owned(monkeypatch, tmp_path):
     from test_native_attention_field import _model
-    from Generative import WALK_FEATURE_WIDTH
-    from WalkTrials import generate_credit
     model = _model(tmp_path, monkeypatch)
     try:
         optimizer = model.getOptimizer(lr=.001)
@@ -292,18 +290,6 @@ def test_answer_path_operators_are_independently_owned_and_keep_learning(monkeyp
         ids = {id(p) for p in policy}
         assert ids <= {id(p) for p in groups['output']}
         assert not ids & {id(p) for p in groups['reconstruction']}
-        size, width = model.languageSpace._generate_choices, model.languageSpace._generate_policy_width
-        tops = torch.ones(2, 1, width)
-        features = torch.ones(2, 1, size, WALK_FEATURE_WIDTH)
-        audit = dict(departure=torch.zeros(2, dtype=torch.long),
-            greedy=torch.zeros(2, 1, dtype=torch.long), explore=torch.ones(2, 1, dtype=torch.long),
-            eligible=torch.ones(2, 1, dtype=torch.bool), costs=torch.tensor([[0., 1.], [0., 1.]]))
-        before = [p.detach().clone() for p in policy]
-        credit = generate_credit(model.languageSpace, audit, tops, features)
-        from ObjectiveOwnership import backward_owned
-        backward_owned({'output': credit.mean()}, groups)
-        optimizer.step()
-        assert any(not torch.equal(p, old) for p, old in zip(policy, before))
     finally:
         model.End(); model.symbolSpace.soft_reset()
 

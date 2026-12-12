@@ -3,37 +3,6 @@ from types import SimpleNamespace
 import torch
 
 
-def test_reader_exposes_the_kept_trial_and_takes_one_owned_step():
-    from Layers import Error
-    from SentenceCredit import reader_weights, reader_costs
-    from ObjectiveOwnership import backward_owned
-    active = torch.tensor([True, True, True, True, False])
-    parts = torch.zeros(5, 2, 3)
-    parts[:, 0, 0] = torch.tensor([0., 1., 0., 1., 1.])
-    parts[:, 1, 0] = torch.tensor([1., 0., 0., 0., 0.])
-    draw = dict(output_round=torch.tensor([0, 0, -1, -1, -1]))
-    weights = reader_weights(parts, active, draw)
-    torch.testing.assert_close(weights, torch.tensor([[1.,0.],[0.,1.],[1.,0.],[0.,1.],[0.,0.]]))
-    parameter = torch.nn.Parameter(torch.tensor(2.))
-    optimizer = torch.optim.Adam([parameter], lr=.01)
-    roots = [torch.arange(1., 6., requires_grad=True), torch.arange(6., 11., requires_grad=True)]
-    registries = []
-    for root in roots:
-        registry = Error(row_mask=active)
-        registry.error('answer', (parameter * root.detach()).square(), 1., category='output')
-        registries.append(registry)
-    costs = reader_costs(registries, weights)
-    expected = sum((parameter * root.detach()).square() * weights[:, i] for i, root in enumerate(roots)).sum() / active.sum()
-    torch.testing.assert_close(costs['output'], expected)
-    backward_owned({}, {'output': (parameter,)})
-    optimizer.step()
-    assert parameter not in optimizer.state
-    backward_owned(costs, {'output': (parameter,)})
-    optimizer.step()
-    assert optimizer.state[parameter]['step'] == 1
-    assert all(root.grad is None for root in roots)
-
-
 def test_pole_handoff_preserves_both_magnitudes_independently_of_presence():
     from ModelAttention import reference_evidence
     presence = torch.tensor([[[.3], [.6], [.8], [.4]]], requires_grad=True)

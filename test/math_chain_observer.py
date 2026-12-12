@@ -22,24 +22,18 @@ class Observer:
         self.folder = folder
         self.counts = Counter()
         self.operations = Counter()
-        self.credits = Counter()
         self.results = {}
         self.source_texts = {}
         self.questions = []
         self.context = {}
-        self.credit_sample = []
-        self.gradient_l2_sum = 0.
-        self.gradient_l2_max = 0.
         self.question_log = (folder / 'questions.jsonl').open('w')
 
     def __enter__(self):
         from Models import BasicModel
         from ThoughtReferences import open_slots
-        import WholePaths
         import EqualityLearning
         self.stack = ExitStack()
         run = BasicModel.run_selected_thought
-        credit = WholePaths.credit
         equality_cost = EqualityLearning.cost
 
         def equality(language, programs, active, like):
@@ -70,44 +64,7 @@ class Observer:
             self.results[row] = (value, committed)
             return value
 
-        def credited(model, value, *, costs, source, row, category='reconstruction'):
-            owner = (model._concept_owner().components.reference_close if category == 'expectation'
-                     else model._selected_thought_chooser(None))
-            parameters = tuple(parameter for parameter in owner.parameters() if parameter.requires_grad)
-            gradients = (torch.autograd.grad(value, parameters, retain_graph=True, allow_unused=True)
-                         if value is not None and value.requires_grad else ())
-            gradient_norm = sum(float(gradient.detach().double().square().sum())
-                                for gradient in gradients if gradient is not None) ** .5
-            item = dict(source=source, row=row, category=category, costs=list(map(float, costs)),
-                        graph=value is not None and value.requires_grad,
-                        surrogate=None if value is None else float(value.detach()),
-                        raw_chooser_gradient_l2=gradient_norm)
-            self.gradient_l2_sum += gradient_norm
-            self.gradient_l2_max = max(self.gradient_l2_max, gradient_norm)
-            self.credits[source] += 1
-            self.credits['nonzero_graph'] += int(item['graph'] and item['surrogate'] != 0.)
-            self.credits['ties'] += costs[0] == costs[1]
-            self.credits['nonzero_chooser_gradients'] += gradient_norm > 0.
-            if len(self.credit_sample) < 100:
-                self.credit_sample.append(dict(self.context, **item))
-
-        def path_credited(model, first, path, active, **kwargs):
-            # Item 1.5 passes the gathered round schedule to the path credit.
-            result = credit(model, first, path, active, **kwargs)
-            term = path.registry._terms.get('output.thought_score_function')
-            if term is not None:
-                values = path.registry._value(term)
-                costs = torch.stack((first.parts[:, 0] + first.parts[:, 2],
-                                     path.parts[:, 0] + path.parts[:, 2]), -1)
-                for row, at in enumerate(path.draw['thought_round'].tolist()):
-                    if at >= 0:
-                        credited(model, values[row], costs=costs[row].tolist(),
-                            source='reconstruction_and_answer', row=row,
-                            category=path.thinking.traces[row]['choices'][at].get('category', 'reconstruction'))
-            return result
-
         self.stack.enter_context(patch.object(BasicModel, 'run_selected_thought', observed))
-        self.stack.enter_context(patch.object(WholePaths, 'credit', path_credited))
         self.stack.enter_context(patch.object(EqualityLearning, 'cost', equality))
         return self
 
@@ -184,10 +141,7 @@ class Observer:
         return NUMBER_WORDS
 
     def report(self):
-        return dict(counts=dict(self.counts), operations=dict(self.operations),
-                    credit=dict(self.credits), credit_sample=self.credit_sample,
-                    raw_chooser_gradient_l2_sum=self.gradient_l2_sum,
-                    raw_chooser_gradient_l2_max=self.gradient_l2_max)
+        return dict(counts=dict(self.counts), operations=dict(self.operations))
 
     def __exit__(self, *args):
         self.stack.close()

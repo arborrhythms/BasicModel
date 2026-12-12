@@ -63,34 +63,6 @@ def sentence_cost(resolver, plans, *, active=None, enabled=True):
     return model._sentence_cost_registry
 
 
-def test_bind_departure_changes_r_keep_and_the_resolvers_score_function():
-    from SentenceCredit import components, comparison, score_function
-    resolver, store, a, words, _ = world()
-    first, _ = keep(resolver, mention(a[0], reference=words['three']))
-    frame = SituationFrame.from_row(store.row(first))
-    node = description(a, words, a[0]+a[1])
-    with torch.no_grad():
-        resolver.policy.zero_()
-    before = snapshot(resolver)
-    greedy = resolver.preview(node, chunk_context(resolver, (frame,)))
-    explore = resolver.preview(node, chunk_context(resolver, (frame,)), departure=0)
-    assert greedy['items'][0]['own_object']
-    selected = explore['items'][0]
-    assert not selected['own_object'] and selected['selected'] in selected['candidates']
-    assert explore['decisions'][0]['departed']
-    registries = [sentence_cost(resolver, [plan]) for plan in (greedy, explore)]
-    parts = torch.stack([components(registry, None, torch.zeros(1)) for registry in registries], 1)
-    torch.testing.assert_close(parts, torch.tensor([[[0., 0., 0.], [.5, 0., 0.]]]))
-    audit = comparison(parts, torch.tensor([True]))
-    assert audit['keep_decision'] == ['greedy'] and audit['deciding'] == ['reconstruction']
-    decision = explore['decisions'][0]
-    probability = decision['probabilities'][decision['selected']].reshape(1, 1)
-    loss, _ = score_function(probability, torch.ones(1, 1), torch.ones(1, 1, dtype=torch.bool), audit['costs'])
-    loss.sum().backward()
-    assert resolver.policy.grad is not None and resolver.policy.grad.abs().sum() > 0
-    unchanged(resolver, before)
-
-
 def test_same_close_alias_charges_the_bound_mention_and_not_the_mint():
     resolver, _, a, words, _ = world()
     first = mention(a[0], reference=words['three'])

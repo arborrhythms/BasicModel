@@ -56,29 +56,6 @@ def test_definite_with_nonpositive_best_candidate_keeps_its_own_object(weight):
     assert pool.entries[token].kind == words['three']
 
 
-def test_bind_departure_takes_next_option_and_has_the_shared_r_plus_a_credit():
-    from SentenceCredit import score_function, comparison
-    resolver, store, atoms, words, _ = world()
-    first, _ = keep(resolver, mention(atoms[0], reference=words['three']))
-    frames = (SituationFrame.from_row(store.row(first)),)
-    greedy = resolver.preview(noun(atoms, words), chunk_context(resolver, frames))
-    explore = resolver.preview(noun(atoms, words), chunk_context(resolver, frames), departure=0)
-    a, b = greedy['decisions'][0], explore['decisions'][0]
-    assert a['selected'] == 1 and b['selected'] == b['next'] == 0 and b['departed']
-    torch.testing.assert_close(a['logits'], b['logits'])
-    # A supplied-referent failure is the advantage; the local menu cost is absent.
-    parts = torch.tensor([[[0., 0., 0.], [0., 0., 1.]]])
-    audit = comparison(parts, torch.tensor([True]))
-    probability = b['probabilities'][b['selected']].reshape(1, 1)
-    loss, probe = score_function(probability, torch.ones(1, 1), torch.ones(1, 1, dtype=torch.bool), audit['costs'])
-    loss.sum().backward()
-    assert resolver.policy.grad is not None and resolver.policy.grad[1] < 0
-    assert audit['keep_decision'] == ['greedy'] and probe['mask'].all()
-    tied, _ = score_function(probability, torch.ones(1, 1), torch.ones(1, 1, dtype=torch.bool),
-                            torch.zeros(1, 2))
-    assert not tied.requires_grad
-
-
 def test_gap_with_dummy_stays_open_without_an_object():
     resolver, store, atoms, words, _ = world()
     first, _ = keep(resolver, mention(atoms[0], reference=words['three']))

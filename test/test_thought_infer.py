@@ -334,9 +334,8 @@ def test_question_thought_menu_offers_built_intuit(monkeypatch):
     assert invoke(model, registry, request).evidence_kind == 'intuition'
 
 
-def test_binding_cost_grades_two_incorrect_text_trials_and_credits_better(monkeypatch):
+def test_binding_cost_grades_two_incorrect_text_answers():
     from BindingAnswers import cost
-    from whole_path_fixtures import thought_surrogate as surrogate
     model, registry, store, refs = world()
     owner = model._concept_owner()
     target = refs[2]
@@ -355,12 +354,6 @@ def test_binding_cost_grades_two_incorrect_text_trials_and_credits_better(monkey
     costs = [float(score_answer(model, [answer(value)], torch.ones(1))[0]) for value in (.2, .8)]
     assert costs == pytest.approx([float(cost(model, answer(value), 'target')) + 1. for value in (.2, .8)])
     assert costs[1] < costs[0]
-    parameter = torch.nn.Parameter(torch.tensor([.2, -.1]))
-    probability = parameter.softmax(0)
-    credit = surrogate(dict(eligible=[True]),
-        dict(choices=[dict(probability=probability[1], alternatives=1)]), 0, costs)
-    credit.backward()
-    assert parameter.grad[1] < 0 < parameter.grad[0]
 
 
 def test_worked_token_property_line_queries_backward_and_forward_then_replays(monkeypatch):

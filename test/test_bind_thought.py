@@ -363,16 +363,6 @@ def test_distinct_open_roles_are_distinct_bind_sites_even_after_no_access(monkey
     assert [a.open_roles for a in actions if a.semantic_id == 'bind'] == [(2,)]
 
 
-def test_bind_has_no_update_when_episode_r_plus_a_ties(monkeypatch, tmp_path):
-    from test_reference_review10 import test_thought_bind_is_credited_only_by_episode_advantage
-    test_thought_bind_is_credited_only_by_episode_advantage(monkeypatch, tmp_path, 0.)
-
-
-def test_bind_resolver_and_form_learn_only_from_episode_advantage(monkeypatch, tmp_path):
-    from test_reference_review10 import test_thought_bind_is_credited_only_by_episode_advantage
-    test_thought_bind_is_credited_only_by_episode_advantage(monkeypatch, tmp_path, 1.)
-
-
 def test_selected_open_formation_keeps_one_site_and_its_objectless_cue(monkeypatch):
     from ClauseJournal import finish_clause
     from ReferenceClose import constituents

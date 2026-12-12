@@ -67,11 +67,7 @@ def open_part(registry, reference, open_role):
 
 
 def run(model, q, **kwargs):
-    score = kwargs.pop("score", None)
     with model._query_boundary_scope((0,)):
-        if score is not None:
-            from whole_path_fixtures import thoughts
-            return thoughts(model, q, score, **kwargs)
         return model.run_selected_thought(q, **kwargs)
 
 
@@ -151,32 +147,13 @@ def test_conclude_gate_and_exhaustion_question(monkeypatch):
     assert result.records[0].kind == 'begin' and result.records[-1].kind == 'finish'
 
 
-def test_thought_uses_existing_compose_scorer_and_owner_credit():
+def test_thought_uses_existing_compose_scorer():
     model,registry,store,(a,b,c)=world()
     model.train()
     model.errors.clear()
-    result=run(model,registry.form('define',a,a),work_budget=20,
-               score=lambda result:float(has_open_slots(result.meaning)))
+    result=run(model,registry.form('define',a,a),work_budget=20)
     assert model._selected_thought_chooser(result.meaning) is model.shared_grammar
     assert not hasattr(model,'selected_thought_choosers')
-    assert model._fixture_path_audit is not None
-    value=model._fixture_path_credit['surrogate']
-    if value is not None:
-        value.backward()
-        assert any(p.grad is not None for p in model.shared_grammar.chooser.parameters())
-
-
-def test_credit_sign_and_exact_tie():
-    from whole_path_fixtures import thought_surrogate as surrogate
-    parameter=torch.nn.Parameter(torch.tensor([.2,-.1]))
-    probability=parameter.softmax(0)
-    trace=dict(eligible=[True,True])
-    other=dict(choices=[dict(probability=probability[1],alternatives=1)])
-    value=surrogate(trace,other,0,(2.,.1))
-    value.backward()
-    assert parameter.grad[1]<0 and parameter.grad[0]>0
-    tie = surrogate(trace,other,0,(1.,1.))
-    assert tie == 0 and not tie.requires_grad
 
 
 def test_not_exchanges_both_poles_and_preserves_content():
@@ -283,19 +260,6 @@ def test_modus_ponens_requires_premise_and_implication_witnesses(monkeypatch):
     assert store.part_row(rule[1])['evidence'] == pytest.approx((.9, 0.))
 
 
-def test_expectation_only_credit_does_not_enter_departure_comparison():
-    from whole_path_fixtures import thought_surrogate
-    model,registry,store,(a,b,c)=world()
-    parameter=torch.nn.Parameter(torch.tensor([.2,-.1]))
-    probability=parameter.softmax(0)
-    trace=dict(eligible=[True,True])
-    other=dict(choices=[dict(probability=probability[1],alternatives=1)])
-    value = thought_surrogate(trace,other,0,(0.,0.))
-    assert value == 0 and not value.requires_grad
-    assert parameter.grad is None
-    assert not hasattr(model,'_pending_thought_credit')
-
-
 def contained_pair(registry, part, whole):
     """Give the child exact positive support without relying on random codes."""
     from Queries import _existing_row
@@ -346,42 +310,6 @@ def credit_chain_world(monkeypatch):
     model.train()
     model.errors.clear()
     return model,registry,store,goal,(direct.request,first.request)
-
-
-def test_answer_credit_moves_shared_chooser_toward_the_completed_chain(monkeypatch):
-    model,registry,store,goal,menu=credit_chain_world(monkeypatch)
-    chooser=model.shared_grammar
-    # The policy sees relative row times and the held observation, rather
-    # than the source goal's absolute time band. Measure the policy at the
-    # actual departure on which its score-function credit was computed.
-    observed = []
-    logits = chooser.thought_logits
-    def capture(active, requests, **reads):
-        if len(requests) == len(menu) and all(request is not None for request in requests):
-            observed.append((active.detached(), tuple(request.detached() for request in requests)))
-        return logits(active, requests, **reads)
-    monkeypatch.setattr(chooser, 'thought_logits', capture)
-    result=run(model,goal,work_budget=64,
-            score=lambda result:float(has_open_slots(result.meaning)))
-    assert model._fixture_path_audit['explore_kept']
-    assert tuple(item[1] for item in model._fixture_path_audit['components'])==(1.,0.)
-    assert model._fixture_path_audit['costs'][0] > model._fixture_path_audit['costs'][1]
-    assert not has_open_slots(result.meaning)
-    value=model._fixture_path_credit['surrogate']
-    assert value is not None
-    active, requests = observed[-2]  # selected policy, before its raw proposal
-    before = logits(active, requests).softmax(-1)[0,1].detach()
-    optimizer=torch.optim.SGD(chooser.parameters(),lr=.1)
-    optimizer.zero_grad();value.backward();optimizer.step()
-    assert logits(active, requests).softmax(-1)[0,1]>before
-    model.eval()
-    model._what_memory().end_what_episode()
-    learned=run(model,goal,work_budget=64)
-    assert [r.operation for r in learned.records if r.kind=='thought']==['part','conclude']
-    assert not open_slots(learned.meaning)
-    assert store.part_row(store.parts.find(learned.meaning.role_refs[0][1],goal.role_refs[2][1]))['evidence']==(1.,0.)
-
-
 
 
 def test_pair_argument_and_conceptual_extent_keep_both_lanes():
@@ -447,18 +375,6 @@ def test_open_closing_and_later_binding_are_reference_driven(surface):
     bound_clause=Clause(supplied,point=supplied.roles[0],refs=(b[1],-1,-1),evidence=(1.,0.))
     assert closing_question(supplied,bound_clause,replace(supplied),
         SimpleNamespace(lexical_forms=(surface,))) is not None
-
-
-def test_answer_credit_is_complete_before_document_end():
-    from whole_path_fixtures import thought_surrogate
-    model,registry,store,(a,b,c)=world()
-    parameter=torch.nn.Parameter(torch.zeros(2))
-    probability=parameter.softmax(-1)[1]
-    value = thought_surrogate(dict(eligible=[True]),
-        dict(choices=[dict(probability=probability,alternatives=1)]),0,(1.,.5))
-    assert not hasattr(model,'_pending_thought_credit')
-    value.backward()
-    assert parameter.grad[1]<0
 
 
 def event_world(positions):

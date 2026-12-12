@@ -4,6 +4,19 @@ import torch
 from torch import nn
 
 
+def one_of(eligible, *, uniform=None):
+    """One uniformly selected eligible column per row; -1 means none."""
+    if eligible.shape[-1] == 0:
+        return torch.full((eligible.shape[0],), -1, device=eligible.device, dtype=torch.long)
+    if uniform is None:
+        uniform=torch.rand(eligible.shape[0],device=eligible.device)
+    elif uniform.shape != eligible.shape[:1] or uniform.device != eligible.device:
+        raise ValueError('a draw must align with its streams')
+    rank=(uniform*eligible.sum(-1)).long()
+    selected=eligible & (eligible.long().cumsum(-1)==rank[:,None]+1)
+    return torch.where(eligible.any(-1),selected.long().argmax(-1),-1)
+
+
 @dataclass(frozen=True)
 class Draw:
     words: torch.Tensor
@@ -44,8 +57,7 @@ class Omission(nn.Module):
         self.idle = not training or self.target == 1 or not bool(self.rates.any())
         if self.idle:
             return Draw(torch.zeros_like(words), empty, protected, drawn=False)
-        from WalkTrials import departure_at
-        protected = departure_at(words)
+        protected = one_of(words)
         kept = torch.arange(words.shape[1], device=words.device)[None] == protected[:, None]
         dropped = (torch.rand(words.shape, device=valid.device) < self.rates[0]) & words & ~kept
         forms = ((torch.rand(valid.shape, device=valid.device) < self.rates[1])

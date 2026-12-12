@@ -1,4 +1,4 @@
-"""Complete sentence derivations, with one keep and one credit per departure."""
+"""The sentence's path: its reading, thought and output, and their costs."""
 from MemoryActivity import trial_activity
 from dataclasses import dataclass, replace
 import torch
@@ -7,32 +7,16 @@ from Understanding import Understanding, SentenceEndState
 from Meaning import ConceptualMeaning
 
 
-def walk_options(trace, departure, *, reuse=None):
-    return ({} if trace is None or not bool((departure >= 0).any() | (False if reuse is None else reuse.any())) else
-            dict(exploit_actions=trace[0], departure=departure, exploit_prefix=trace[5], reuse_rows=reuse))
-
-
 class Thinking:
-    def __init__(self, base=None, departure=None):
-        self.base, self.departure = base, departure
+    """The traces of a path's thought, by row."""
+
+    def __init__(self):
         self.traces, self.absences = {}, {}
 
     def thought_trace(self, row):
-        old = None if self.base is None else self.base.traces.get(row)
-        at = -1 if self.departure is None else int(self.departure[row])
-        if old is None or at < 0:
-            trace, fork = dict(actions=[], eligible=[], choices=[], collect_fork=True), None
-        else:
-            fork = old['forks'][at]
-            trace = dict(actions=old['actions'][:at], eligible=old['eligible'][:at],
-                choices=old['choices'][:at], departure=at, excluded=fork['excluded'])
+        trace = dict(actions=[], eligible=[], choices=[])
         self.traces[row] = trace
-        return trace, fork
-
-    def eligible(self, active):
-        width = max((len(trace['eligible']) for trace in self.traces.values()), default=0)
-        rows = [self.traces.get(row, {}).get('eligible', ()) for row in range(len(active))]
-        return active.new_tensor([list(row) + [False] * (width - len(row)) for row in rows]).reshape(len(active), width)
+        return trace, None
 
 
 @dataclass
@@ -135,7 +119,7 @@ def _has_answer_supervision(model):
     return bool(fn()) if callable(fn) else bool(model.inputSpace.data.has_supervised_outputs)
 
 
-def output(model, state, observation, sid, active, registry, *, trace=None, departure=None, reuse=None):
+def output(model, state, observation, sid, active, registry):
     """The single reader takes a thought answer, or the numeric sentence state."""
     if not _has_answer_supervision(model):
         return None, None, None
@@ -151,9 +135,8 @@ def output(model, state, observation, sid, active, registry, *, trace=None, depa
     questions = supplied or tuple(What.inference(row) for row in range(len(active)))
     derivation = model._resolve_answer(understanding, questions,
                                       selected_thoughts=observation['thoughts'])
-    options = walk_options(trace, departure, reuse=reuse)
     construction = model.reverseOutput(understanding, derivation,
-                                      _walk_options=dict(options, return_candidates=True),
+                                      _walk_options=dict(return_candidates=True),
                                       field=observation.get('done_field'))
     cost = answer_cost(model, construction, observation['thoughts'], questions, active, registry, supplied=bool(supplied))
     residual(registry, model._last_output_walk_trace, active, 'output')
@@ -302,26 +285,14 @@ def load_cost(model, observation, like):
 
 
 @trial_activity()
-def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_state=None):
-    """Run only the suffix after this path's departure, ending before a write."""
+def finish(model, state, sid, active, *, trust):
+    """Cost the sentence's path: its reading, its thought and its output,
+    ending before a write."""
     from WalkTrials import PathTrial
-    if base is not None and not torch.compiler.is_compiling() and not bool((draw['walk'] >= 0).any()):
-        from WalkTrials import _copy_containers
-        registry = Error(row_mask=base.registry.row_mask)
-        registry._terms = _copy_containers(base.registry._terms)
-        registry._disabled = set(base.registry._disabled)
-        trial = PathTrial.capture(model)
-        trial.cost_registry = registry
-        return replace(base, registry=registry, draw=draw, trial=trial)
     from SentenceField import publish
     from WalkTrials import ThoughtTrialState
-    from SentenceCredit import WALKS, components
+    from SentenceCredit import components
     from ThoughtClosing import close
-    compiling = torch.compiler.is_compiling()
-    # A trial reuses the first path's reading and its cost.
-    reading = compiling or base is None
-    rethink_rows = active if base is None else active & (draw['walk'] >= 0) & (draw['walk'] <= WALKS.index('thought'))
-    rethink = compiling or bool(rethink_rows.any())
     supervised = _has_answer_supervision(model)
     conceptual = (model._concept_owner() if hasattr(model, '_concept_owner')
                   else getattr(model, 'conceptualSpace', None))
@@ -329,49 +300,30 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
                    '_cs_field_wires', '_cs_field_concept_ids')
     saved_field = (None if supervised or conceptual is None
                    else {name: getattr(conceptual, name) for name in field_attrs if hasattr(conceptual, name)})
-    before = (entry_state if entry_state is not None else ThoughtTrialState(model)) if supervised else None
+    before = ThoughtTrialState(model) if supervised else None
     original_errors = getattr(model, '_sentence_close_errors', None)
     original_fields = dict(model._sentence_fields)
     old_thinking = getattr(model, '_path_thinking', None)
     try:
-        if reading:
-            _, rebuilt, observation = model._sentence_path_cost(state, sid, active, incoming_trust=trust)
-            registry = model._sentence_cost_registry
-            expectation = model._sentence_expectation_comparison
-        else:
-            rebuilt, observation = base.reconstruction, dict(base.observation)
-            registry = Error(row_mask=active)
-            registry._terms = {name: dict(term) for name, term in base.registry._terms.items()
-                if term.get('objective') != 'output' and not name.startswith('output.')}
-            expectation = base.parts[:, 1]
-        if reading:
-            # This path's field at done, for the single output (output),
-            # and its compose loop's operators, for its cost.
-            observation['done_field'] = model.__dict__.get('_sentence_done_field')
-            observation['operators'] = model.__dict__.get('_sentence_operators')
+        _, rebuilt, observation = model._sentence_path_cost(state, sid, active, incoming_trust=trust)
+        registry = model._sentence_cost_registry
+        expectation = model._sentence_expectation_comparison
+        # The path's field at done, for the single output (output), and
+        # its compose loop's operators, for its cost.
+        observation['done_field'] = model.__dict__.get('_sentence_done_field')
+        observation['operators'] = model.__dict__.get('_sentence_operators')
         observation['incoming_trust'] = float(trust)
         # Reconstruction has its own operated field. Questions and the
         # answer reader start from what this sentence understood.
-        if reading:
-            publish(model, observation['record'].understanding_field)
+        publish(model, observation['record'].understanding_field)
         model._sentence_close_errors = registry
-        thinking = Thinking(None if base is None else base.thinking,
-                            None if draw is None else draw['thought_round'])
-        if base is not None:
-            thinking.traces.update(base.thinking.traces)
-            thinking.absences.update({row: list(values) for row, values in base.thinking.absences.items()})
-        if supervised and rethink:
-            if base is not None:
-                ThoughtTrialState.keep([base.before_output, before], rethink_rows.long())
-                publish(model, observation['record'].understanding_field)
+        thinking = Thinking()
+        if supervised:
             preview = fields(model, observation, sid, trust=observation['incoming_trust'])
-            if base is not None:
-                preview = [value if bool(rethink_rows[row]) else base.observation['thought_fields'][row]
-                           for row, value in enumerate(preview)]
             model._sentence_fields[sid] = tuple(preview)
             inputs = {row: field.query if field.query is not None else field.meaning
                       for row, field in enumerate(preview) if field is not None}
-            ready = tuple(row for row, field in enumerate(preview) if field is not None and bool(rethink_rows[row]))
+            ready = tuple(row for row, field in enumerate(preview) if field is not None and bool(active[row]))
             model._path_thinking = thinking
             images = model._sentence_closing_images(observation, active)
             # The reading prime belongs to composition. Thought now starts
@@ -383,29 +335,15 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
             with model._committed_thought_scope(sid, ready):
                 thoughts = close(model, preview, sentence=sid, ready=ready, images=images,
                                 readings=observation['entries'])
-            if base is not None:
-                thoughts = tuple(sorted((*thoughts, *(item for item in base.observation['thoughts']
-                    if not bool(rethink_rows[item[0]]))), key=lambda item: item[0]))
             observation.update(thoughts=thoughts, thought_fields=tuple(preview),
                                thought_absences=thinking.absences, thought_inputs=inputs)
-        elif supervised:
-            thinking = base.thinking
-            base.before_output.restore()
         before_output = ThoughtTrialState(model) if supervised else None
         if supervised:
-            cost, construction, output_trace = output(model, state, observation, sid, active, registry,
-                trace=None if base is None else base.output_trace,
-                departure=None if draw is None else draw['output_round'],
-                reuse=None if draw is None else draw['walk'] < 0)
+            cost, construction, output_trace = output(model, state, observation, sid, active, registry)
             observation['answer_predictions'] = (None if cost is None else
                 model._sentence_answer_predictions)
         else:
             cost, construction, output_trace = None, None, None
-        # A reused prefix may already hold this term. Replace its complete
-        # count after the changed suffix, rather than charging the prefix twice.
-        registry._terms.pop('operator.answer_length', None)
-        registry._terms.pop('operator.illegal', None)
-        registry._terms.pop('compose.not_trying', None)
         like = observation['record'].root.new_zeros(len(active))
         count = operator_count(model.languageSpace, observation, output_trace, like)
         registry.add('operator.answer_length', answer_length_charge(observation, construction, like),
@@ -419,19 +357,18 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
         registry.add('compose.not_trying',
             not_trying(model.languageSpace, observation, count, like) * active.to(like),
             category='reconstruction', objective='reconstruction', side='R', kind='relative')
-        registry._terms.pop('compose.load', None)
         registry.add('compose.load',
             load_cost(model, observation, observation['record'].root),
             category='reg', objective='reconstruction', side='R')
         effects = ThoughtTrialState(model) if supervised else None
         parts = components(registry, expectation, observation['record'].root.sum(-1)*0,
                            answer=answer_part(model.languageSpace, cost))
-        attention = (getattr(model, '_attention_words', None) if reading else base.attention_words)
+        attention = getattr(model, '_attention_words', None)
         trial = PathTrial.capture(model)
         trial.cost_registry = registry
         trial.attention_words = attention
         return Path(state, rebuilt, observation, registry, parts, thinking, effects, before_output,
-                    construction, output_trace, draw, attention, trial=trial)
+                    construction, output_trace, None, attention, trial=trial)
     finally:
         if before is not None:
             before.restore()
@@ -444,44 +381,6 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
         model._sentence_fields = original_fields
         model._sentence_close_errors = original_errors
         model._path_thinking = old_thinking
-
-
-def credit(model, exploit, path, active, *, schedule=None):
-    """A departure's sole reward is its complete path's change in R + A."""
-    from WalkTrials import generate_credit
-    from ObjectiveOwnership import policy_objective
-    from SentenceCredit import score_function
-    draw = path.draw
-    costs = torch.stack((exploit.parts[:, 0] + exploit.parts[:, 2],
-                         path.parts[:, 0] + path.parts[:, 2]), -1)
-    first, other = exploit.output_trace, path.output_trace
-    if schedule is None:
-        schedule = dict(output=first is not None and other is not None and bool((draw['output_round'] >= 0).any()),
-                        thoughts=draw['thought_round'].tolist())
-    if first is not None and other is not None and schedule['output']:
-        audit = dict(departure=draw['output_round'], greedy=first[0], explore=other[0],
-            eligible=first[1], costs=costs, proposal_rounds=draw['walk_count'] * draw['walk_rounds'])
-        value = generate_credit(model.languageSpace, audit, other[-1], other[-2])
-        path.registry.add('output.walk_credit', value, category='output',
-            objective=policy_objective(model, 'generate', 'chooser'), side='A')
-    # The close supplies host-owned thought records once. Price the selected
-    # departures together; no per-stream scorer or scalar device read.
-    choices = [None if at < 0 else path.thinking.traces[row]['choices'][at]
-               for row, at in enumerate(schedule['thoughts'])]
-    first_choice = next((choice for choice in choices if choice is not None), None)
-    if first_choice is not None:
-        probabilities = torch.stack([costs.new_zeros(()) if choice is None else
-            choice['probability'].reshape(()) for choice in choices])[:, None]
-        alternatives = costs.new_tensor([0 if choice is None else choice['alternatives']
-                                          for choice in choices])
-        correction = (draw['walk_count'] * draw['walk_rounds']).to(costs) * alternatives
-        value, _ = score_function(probabilities, correction[:, None],
-            (active & (draw['thought_round'] >= 0))[:, None], costs)
-        # Error.add has always retained the first contribution's owner for
-        # this term. Keep that routing contract while batching its values.
-        category = first_choice.get('category', 'reconstruction')
-        path.registry.add('output.thought_score_function', value,
-            category='output', objective=policy_objective(model, 'compose', 'chooser') if category == 'reconstruction' else category, side='A')
 
 
 def objectives(paths, parts, active, draws, *, selected=None, active_winners=None):

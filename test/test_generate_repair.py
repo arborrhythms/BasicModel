@@ -141,41 +141,6 @@ def test_native_walk_below_bound_matches_frozen_103c(monkeypatch, tmp_path):
 
 
 
-def test_winning_departure_credit_reaches_only_generate_policy_and_its_owner():
-    from Language import LanguageSpace
-    from Models import BaseModel
-    from WalkTrials import generate_credit
-    from generation_fixtures import FixedChoices
-    policy = FixedChoices(2, 3)
-    upstream = torch.nn.Linear(2, 2)
-    language = SimpleNamespace(generate_policy=policy, _generate_policy_width=2,
-        generate_parameters=lambda: tuple(policy.parameters()),
-        _tree_layer=lambda arity: SimpleNamespace(exploration_fraction=.5, exploration_temperature=1.))
-    language._generate_binary_ops = (SimpleNamespace(),)
-    language._generate_unary_ops = (SimpleNamespace(),)
-    language.generate_policy_logits = policy
-    for name in ('choose_generate',):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    tops = upstream(torch.ones(3, 4, 2))
-    audit = dict(departure=torch.tensor([1, 2, -1]), wins=torch.tensor([True, False, False]),
-        explore=torch.tensor([[0, 1, 2, 0]]*3), costs=torch.tensor([[1.,0.],[0.,1.],[0.,0.]]),
-        greedy=torch.tensor([[2,0,1,0]]*3), eligible=torch.ones(3,4,dtype=torch.bool))
-    features = torch.ones(3,4,3,9)
-    model = SimpleNamespace(languageSpace=language, _sentence_output_walk_credits=[])
-    credit = generate_credit(language, audit, tops, features)
-    assert credit[0] < 0 and credit[1] > 0 and credit[2] == 0
-    credit.sum().backward()
-    assert policy.weight.grad.abs().sum() > 0
-    assert all(p.grad is None for p in upstream.parameters())
-    optimizer = torch.optim.SGD([*policy.parameters(), *upstream.parameters()], lr=.01)
-    groups = BaseModel.objective_parameter_groups(model, optimizer)
-    assert {id(p) for p in policy.parameters()} <= {id(p) for p in groups['output']}
-    assert not {id(p) for p in policy.parameters()} & {id(p) for p in groups['reconstruction']}
-    audit['costs'].zero_()
-    tied = generate_credit(language, audit, tops, features)
-    assert tied.eq(0).all() and not tied.requires_grad
-
-
 def identity_fixture():
     from Meaning import ConceptualMeaning
     from test_orders_learned import equality_fixture
@@ -189,4 +154,3 @@ def identity_fixture():
     key = owner.mtm.token_of(identity)
     owner.mtm.bind(key, occurrence, kind=None, when=0, value=value, reading=word)
     return owner, store, alloc, key, word, occurrence
-

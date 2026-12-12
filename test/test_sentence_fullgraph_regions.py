@@ -53,12 +53,10 @@ def _step(model, optimizer, data, texts):
 def test_sentence_regions_compile_without_graph_breaks(monkeypatch):
     import LookForecast
     import RequestRead
-    import WholePaths
 
     model, optimizer, data = _build_xor_model()
     model.enable_compiled_step()
 
-    monkeypatch.setattr(WholePaths, "credit", torch.compile(WholePaths.credit, backend="eager", fullgraph=True))
     monkeypatch.setattr(RequestRead.RequestRead, "forward", torch.compile(RequestRead.RequestRead.forward, backend="eager", fullgraph=True))
     monkeypatch.setattr(RequestRead.RequestRead, "given", torch.compile(RequestRead.RequestRead.given, backend="eager", fullgraph=True))
     monkeypatch.setattr(RequestRead.RequestRead, "units", torch.compile(RequestRead.RequestRead.units, backend="eager", fullgraph=True))

@@ -141,7 +141,6 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     from Layers import Error
     from Models import BasicModel
     from Generative import selected_residual
-    from WalkTrials import generate_credit
     from util import TheXMLConfig
     cs = _cs(dim=12)
     radix = cs.basic_percepts.native
@@ -225,11 +224,6 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     for i, band in enumerate(('form', 'for', 'against')):
         errors.add('reconstruction.walk_residual.' + band, residual[:, i], category='reconstruction', objective='reconstruction', side='R')
     assert any(g is not None and bool(g.abs().any()) for g in gradient('reconstruction.walk_residual.', inverse))
-    audit = dict(departure=torch.tensor([0]), greedy=torch.tensor([[0]]), explore=torch.tensor([[1]]),
-        eligible=torch.tensor([[True]]), costs=torch.tensor([[.5, 1.5]]))
-    credit = generate_credit(model.languageSpace, audit, parent[:, None], torch.ones(1, 1, 2, 9))
-    errors.add('output.walk_credit', credit, category='output', objective='output', side='A')
-    assert any(g is not None and bool(g.abs().any()) for g in gradient('output.walk_credit', tuple(policy.parameters())))
     # No delimiter was read, so none is said between the two words: no
     # space is written after a word by rule.
     assert proposal.realization_field.where[0].tolist() == [[0, 1], [1, 2]]

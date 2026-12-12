@@ -1,4 +1,4 @@
-"""Retained rows and policy credit have one tensor operation graph per batch."""
+"""Retained rows have one tensor operation graph per batch."""
 from types import SimpleNamespace
 
 import pytest
@@ -34,49 +34,6 @@ def test_stream_selection_preserves_values_and_gradients_with_flat_graph(device,
         for actual, wanted in zip(actual_grad, expected_grad, strict=True):
             torch.testing.assert_close(actual, wanted, rtol=0, atol=0)
     assert len(operations) == 2 and operations[0] == operations[1]
-
-
-@pytest.mark.parametrize('batch', [4, 16])
-@pytest.mark.parametrize('tie', [False, True])
-def test_thought_credit_matches_serial_values_and_gradients_in_one_call(device, batch, tie, monkeypatch):
-    from Layers import Error
-    import SentenceCredit
-    from WholePaths import credit
-    probabilities = torch.linspace(.1, .8, batch, device=device, requires_grad=True)
-    active = torch.arange(batch, device=device) % 4 != 3
-    rounds = torch.where(torch.arange(batch, device=device) % 3 == 0, -1, 0)
-    draws = dict(thought_round=rounds, walk_count=torch.full_like(rounds, 2), walk_rounds=torch.full_like(rounds, 3))
-    parts = torch.ones(batch, 3, device=device)
-    alternative = parts.clone()
-    if not tie:
-        alternative[:, 0] += torch.arange(batch, device=device) % 3 - 1
-    choices = {row: dict(choices=[dict(probability=probabilities[row], alternatives=row + 2)])
-               for row in range(batch)}
-    first = SimpleNamespace(parts=parts, output_trace=None)
-    path = SimpleNamespace(parts=alternative, draw=draws, attention_words=None, output_trace=None,
-                           thinking=SimpleNamespace(traces=choices), registry=Error(row_mask=active))
-    costs = torch.stack((parts[:, 0] + parts[:, 2], alternative[:, 0] + alternative[:, 2]), -1)
-    original = SentenceCredit.score_function
-    expected = probabilities.new_zeros(batch)
-    for row in range(batch):
-        if int(rounds[row]) < 0:
-            continue
-        value, _ = original(probabilities[row:row+1, None], probabilities.new_tensor([[6 * (row + 2)]]),
-                            active[row:row+1, None], costs[row:row+1])
-        expected = expected.index_add(0, rounds.new_tensor([row]), value)
-    calls = []
-    def observe(*args):
-        calls.append(args[0].shape[0])
-        return original(*args)
-    monkeypatch.setattr(SentenceCredit, 'score_function', observe)
-    credit(None, first, path, active)
-    actual = path.registry._value(path.registry._terms['output.thought_score_function'])
-    assert calls == [batch]
-    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    assert actual.requires_grad == expected.requires_grad
-    if actual.requires_grad:
-        torch.testing.assert_close(torch.autograd.grad(actual.sum(), probabilities, retain_graph=True)[0],
-                                   torch.autograd.grad(expected.sum(), probabilities)[0], rtol=0, atol=0)
 
 
 def test_thought_retention_aligns_percept_keys_extents_and_gradients(device):

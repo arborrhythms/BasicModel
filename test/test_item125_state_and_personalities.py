@@ -347,28 +347,3 @@ def test_single_event_multi_wordline_preserves_common_source_and_counts_evidence
         assert ev_against == pytest.approx(0.0, abs=1e-6)
     finally:
         model.End()
-
-
-def test_sentence_credit_modal_divergence_trains_on_divergent_wordlines():
-    from SentenceCredit import path_comparison, score_function
-
-    active = torch.tensor([True, True])
-    # Parts shape [B=2, paths=2 (exploit, explore), components=3 (recon, exp, ans)].
-    parts = torch.tensor([
-        [[0.60, 0.0, 0.40], [0.45, 0.0, 0.25]],  # explore lower cost -> beats exploit
-        [[0.50, 0.0, 0.30], [0.50, 0.0, 0.30]],  # exact tie -> exploit keeps
-    ])
-    cmp_out = path_comparison(parts, active)
-    assert cmp_out["winner"].tolist() == [1, 0]
-    assert cmp_out["wins"].tolist() == [True, False]
-
-    logits = torch.tensor([[1.0, 1.0], [1.0, 1.0]], requires_grad=True)
-    probs = logits.softmax(-1)[:, :1]
-    scale = torch.tensor([[2.0], [2.0]])
-    mask = torch.tensor([[True], [True]])
-    surrogate, info = score_function(probs, scale, mask, cmp_out["costs"])
-    assert float(surrogate[0].detach()) < 0.0
-    assert float(surrogate[1].detach()) == 0.0
-    surrogate.sum().backward()
-    assert logits.grad is not None and bool(logits.grad[0].abs().sum() > 0)
-    assert not bool(logits.grad[1].abs().sum() > 0)

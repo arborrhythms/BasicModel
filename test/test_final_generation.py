@@ -59,37 +59,6 @@ def test_residual_charges_each_step_and_unresolved_frontier_without_cancellation
     torch.testing.assert_close(drained,torch.tensor([[.3,0.,0.]]))
 
 
-def test_certified_completion_only_has_priority_and_pending_improvement_gets_credit():
-    from WalkTrials import finished_wins,generate_credit
-    from Language import LanguageSpace
-    from generation_fixtures import FixedChoices
-    from types import MethodType
-    pending=torch.tensor([[True,False],[True,False],[True,True]])
-    certified=torch.tensor([[False,False],[False,True],[False,False]])
-    costs=torch.tensor([[.1,.2],[.1,10.],[.8,.3]])
-    wins=finished_wins(costs,pending,certified=certified)
-    assert wins.tolist()==[False,True,True]
-    policy=FixedChoices(2,2)
-    language=SimpleNamespace(generate_policy=policy,_generate_policy_width=2,
-        _tree_layer=lambda arity: SimpleNamespace(exploration_fraction=.5, exploration_temperature=1.))
-    language.generate_policy_logits=policy
-    from generation_fixtures import native_policy
-    language._generate_binary_ops = ()
-    language._generate_unary_ops = (SimpleNamespace(),)
-    native_policy(language)
-    tops=torch.ones(3,1,2,requires_grad=True)
-    features=torch.ones(3,1,2,9,requires_grad=True)
-    features.data[:,0,0,0]=.1
-    audit=dict(departure=torch.tensor([0,0,0]),wins=wins,explore=torch.zeros(3,1,dtype=torch.long),
-        greedy=torch.ones(3,1,dtype=torch.long), eligible=torch.ones(3,1,dtype=torch.bool), costs=costs)
-    loss=generate_credit(language,audit,tops,features)
-    assert (loss[:2] > 0).all() and loss[2] < 0
-    loss.sum().backward()
-    assert tops.grad is None and features.grad is None
-    assert policy.weight.grad.abs().sum()>0
-    assert policy.feature_projection.weight.grad.abs().sum()>0
-
-
 def test_selected_residual_has_the_native_forward_gradient():
     from Generative import selected_residual,absolute_residual
     parent=torch.tensor([[.35,.65]],requires_grad=True)

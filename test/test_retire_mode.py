@@ -241,35 +241,6 @@ def test_public_open_field_uses_the_same_controller(monkeypatch):
     assert memory.thought_state().finished and not memory.in_episode(0)
 
 
-def test_whole_path_opening_fork_can_keep_zero_work_without_history(monkeypatch):
-    import ThoughtStream
-    from WholePaths import Thinking
-    from WalkTrials import ThoughtTrialState
-    from test_normal_thought_controller import _catalog_world
-    from meaning_fixtures import replay_thought_plan
-    model, registry, memory, part, whole = _catalog_world()
-    value = registry.form('part', part, whole)
-    candidates = ThoughtStream.candidates
-    monkeypatch.setattr(ThoughtStream, 'candidates', lambda *a, **k:
-        tuple(item for item in candidates(*a, **k) if item.semantic_id == 'part')[:1])
-    replay_thought_plan(model, monkeypatch, lambda root, active, actions, **kwargs:
-        actions[0] if memory.thought_state() is None else None)
-    model.train()
-    before = ThoughtTrialState(model)
-    first = Thinking()
-    model._path_thinking = first
-    with model._query_boundary_scope((0,)):
-        greedy = model.run_selected_thought(value, work_budget=16)
-    assert greedy.records and first.traces[0]['eligible'][0]
-    before.restore()
-    model._path_thinking = Thinking(first, torch.tensor([0]))
-    with model._query_boundary_scope((0,)):
-        other = model.run_selected_thought(value, work_budget=16)
-    assert other.records == () and other.work.spent == 0
-    assert memory.thought_history() == [] and not memory.in_episode(0)
-    assert model._path_thinking.traces[0]['actions'][0] != first.traces[0]['actions'][0]
-
-
 @pytest.mark.parametrize('operation', ['query', 'exist'])
 @pytest.mark.parametrize('budget', [0, 8])
 def test_chooser_opened_read_reuses_unchanged_chain_and_stamp(monkeypatch, budget, operation):
@@ -326,7 +297,7 @@ def test_thought_reader_exposure_keeps_priority_and_baselines(exposures, target)
 
 def test_silent_premise_keeps_full_trial_and_still_trains_output():
     from Layers import Error
-    from SentenceCredit import components, comparison, reader_costs, reader_weights
+    from SentenceCredit import components, comparison, reader_weights
     from test_supplied_answer_training import _sentence
     model, full, parameters = _sentence(True)
     questions = tuple(What.supervised(row) for row in range(2))
@@ -373,8 +344,11 @@ def test_silent_premise_keeps_full_trial_and_still_trains_output():
     assert all(term['trained'] for term in registries[0]._terms.values()
                if term['objective'] == 'output')
     # The ordinary output-owner path still receives the kept silence error.
-    training = reader_costs(registries, weights)
-    assert sum(value.sum() for value in training.values()) > 0
+    from ObjectiveOwnership import registry_costs
+    training = [registry_costs(registry, reader_rows=rows)
+                for registry, rows in zip(registries, weights.unbind(-1), strict=True)]
+    assert sum(value.sum() for costs in training for name, value in costs.items()
+               if name in ('output', 'penalty.output')) > 0
     ordinary = BasicModel._sentence_numeric_error(model, full, 0, active, {'record': None})
     assert ordinary[0] == raw[0][0]  # The thought scorer's shared reader is unchanged.
     asked_gradient, = torch.autograd.grad(answers[0][1], parameters[-1], retain_graph=True)

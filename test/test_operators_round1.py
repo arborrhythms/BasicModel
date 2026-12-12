@@ -7,28 +7,6 @@ import pytest
 import torch
 
 
-@pytest.mark.parametrize('advantage', [-2., 0., 3.])
-def test_attention_score_function_has_greedy_baseline_and_uniform_counts(advantage):
-    from SentenceCredit import score_function
-    logits = torch.tensor([[.2, .6, -.1]], dtype=torch.float64, requires_grad=True)
-    probability = logits.softmax(-1)
-    loss, record = score_function(probability[:,1:2], torch.tensor([[6]]),
-        torch.tensor([[True]]), torch.tensor([[4.,4.+advantage]]))
-    assert record['advantage'].item() == advantage
-    if advantage == 0:
-        assert not loss.requires_grad and loss.item() == 0
-        return
-    gradient, = torch.autograd.grad(loss.sum(), logits)
-    p = probability.detach()[0]
-    expected = -p * p[1]; expected[1] += p[1]
-    torch.testing.assert_close(gradient[0], expected * 6 * advantage)
-    epsilon = 1e-5
-    plus, minus = logits.detach().clone(), logits.detach().clone()
-    plus[0, 1] += epsilon; minus[0, 1] -= epsilon
-    numerical = 6 * advantage * (plus.softmax(-1)[0, 1] - minus.softmax(-1)[0, 1]) / (2 * epsilon)
-    torch.testing.assert_close(numerical, gradient[0, 1])
-
-
 def test_attend_gives_a_request_over_concepts_on_two_lanes():
     """``attend``'s request is the read of the conceptual field
     (``RequestRead.request``, rule 80): for each concept row and stream, how

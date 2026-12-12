@@ -25,43 +25,6 @@ def test_reconstruction_keeps_total_credits_and_supplied_answer_only():
     assert trial([1.,1.,1.],[0.,0.,0.])[:,2].eq(0).all()
 
 
-@pytest.mark.parametrize('walk',['thought','output'])
-def test_walk_first_departure_counts_and_gradient(walk,monkeypatch):
-    import WalkTrials
-    from SentenceCredit import departure,score_function
-    seen=[]
-    def choose(mask):
-        seen.append(mask)
-        if len(seen)==1:return torch.tensor([0 if walk=='thought' else 1])
-        return torch.tensor([2])
-    monkeypatch.setattr(WalkTrials,'departure_at',choose)
-    draw=departure(active=torch.tensor([True]),thought=torch.tensor([[True,False,True]]),
-                   output=torch.tensor([[False,True,True,True]]))
-    # The row is read once: a trial departs in thought or in output.
-    assert seen[0].tolist()==[[True,True]]
-    assert seen[1].tolist()==[[True,False,True]]
-    assert draw['rounds'].item()==5
-    assert draw['walk_count'].item()==2
-    assert draw['walk_rounds'].item()==(2 if walk=='thought' else 3)
-    assert draw['walk'].item()==(0 if walk=='thought' else 1)
-    assert (draw['thought_round']>=0).sum()+(draw['output_round']>=0).sum()==1
-    logits=torch.tensor([[.2,.8,-.3]],dtype=torch.float64,requires_grad=True)
-    def value(x):
-        return score_function(x.softmax(-1)[:,1:2],
-            2*(draw['walk_count']*draw['walk_rounds'])[:,None],
-            torch.tensor([[True]]),torch.tensor([[3.,1.]]))[0].sum()
-    gradient,=torch.autograd.grad(value(logits),logits)
-    probability=logits.detach().softmax(-1)
-    expected=-probability*probability[:,1:2]
-    expected[:,1]+=probability[:,1]
-    expected*=2*draw['walk_count']*draw['walk_rounds']*(-2)
-    torch.testing.assert_close(gradient,expected)
-    for column in range(3):
-        plus,minus=logits.detach().clone(),logits.detach().clone()
-        plus[0,column]+=1e-5;minus[0,column]-=1e-5
-        torch.testing.assert_close(gradient[0,column],(value(plus)-value(minus))/2e-5)
-
-
 @pytest.mark.parametrize('gain',[0.,.5,1.])
 @pytest.mark.parametrize('presence,mask',[(1.,0.),(0.,0.),(1.,1.)])
 def test_closing_gain_whole_identity_and_exact_restoration(gain,presence,mask):

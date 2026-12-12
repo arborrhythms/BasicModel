@@ -268,24 +268,6 @@ def test_empty_close_has_no_policy_gradient_or_store_side_effect():
     assert not resolver.components.individual_ids and not resolver._participants()
 
 
-def test_answer_credit_credits_the_departure_without_changing_exact_reconstruction():
-    from Layers import Error
-    from SentenceCredit import components, comparison, score_function
-    registry, like = Error(), torch.zeros(1)
-    registry.add('reconstruction.exact', like, category='reconstruction')
-    # Only a supplied referent's answer error enters A; local bind prices do not.
-    parts = torch.stack([components(registry, like+100, like, answer=like+1),
-                         components(registry, like+200, like, answer=like)], 1)
-    audit = comparison(parts, torch.ones(1, dtype=torch.bool))
-    assert audit['keep_costs'].tolist() == [[1., 0.]] and bool(audit['wins'].all())
-    assert audit['advantage'].tolist() == [-1.] and audit['deciding'] == ['answer']
-    probability = torch.tensor([[.5]], requires_grad=True)
-    loss, _ = score_function(probability, torch.ones_like(probability),
-        torch.ones_like(probability, dtype=torch.bool), audit['costs'])
-    loss.sum().backward()
-    assert probability.grad.tolist() == [[-1.]]
-
-
 def test_revision_merges_three_accessible_groups_transitively_across_cued_documents():
     resolver, store, atoms = fixture()
     accessible = resolver.accessible
