@@ -785,6 +785,15 @@ Run `20261212-115813-6cbdd6` recorded **8,117 passed, 129 failed, 340 skipped,
 The [full-checkout baseline](plans/2026-12-12-cpu-sweep-4d6648fec9.md)
 accounts for all 49 archive errors and links each remaining failure to its diagnostic.
 
+**Item 1.1 intermediate CPU sweep** on ArborStudio, 2026-12-12.
+Run `20261212-142929-9cf3a4` at `9f18481e77` used
+`env -u RUN_TRAINED -u RUN_SLOW BASICMODEL_DEVICE=cpu make test`.
+All 8,609 selected cases completed in 2,659.575 seconds with
+8,235 passed, [24 failed](plans/2026-12-12-cpu-sweep-9f18481e77.md),
+340 skipped, 6 xfailed and 4 xpassed. Peak aggregate memory was
+12,103,285,232 bytes. The runner retried 49 cases after stale compiler
+headers. Exit 1. Repairs after this commit require a new receipt.
+
 ### Item 1.1 focused CPU checks, 2026-12-12
 
 The following are development snapshots during repair of the full-checkout
