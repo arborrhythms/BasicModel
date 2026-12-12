@@ -6,7 +6,7 @@ import pytest
 import torch
 from torch.nn import functional as F
 from test_review13_subspaces import fixture, word
-from ConceptIndex import index_part_row
+from definition_fixtures import declared_parent
 from Memory import SYMBOL, OCCURRENCE
 from nomination_fixtures import recurrent_word
 
@@ -30,16 +30,16 @@ def test_symbol_and_promoted_occurrence_members_have_the_same_definition():
     from Meaning import ConceptualMeaning
     cs, cb, alloc, store, (a,b,base) = placed_fixture()
     ids = [cs.concept_id_at_row(row) for row in (a,b,base)]
-    first = index_part_row(cs, ids[0], ids[2])
-    index_part_row(cs, ids[1], first)
+    first = declared_parent(cs, ids[0], ids[2])
+    declared_parent(cs, ids[1], first)
     occurrence = store.append_meaning(ConceptualMeaning.from_description(cb.lookup_rows(b)),
         )
     key = store.occurrence_of(occurrence)
     cs.mtm.open(key, kind=None, when=0, value=cb.lookup_rows(b))
     cs.mtm.promote(key, ids[1])
     other_base = word(cs, [(4,1.)])
-    second = index_part_row(cs, ids[0], cs.concept_id_at_row(other_base))
-    index_part_row(cs, (OCCURRENCE,key[-1]), second)
+    second = declared_parent(cs, ids[0], cs.concept_id_at_row(other_base))
+    declared_parent(cs, (OCCURRENCE,key[-1]), second)
     left,right = cs._concept_row_of(first),cs._concept_row_of(second)
     # Each states the same members, and gives them no value (System 1
     # weights by experience).
@@ -56,7 +56,7 @@ def test_transient_occurrence_is_deferred_and_covered_when_its_symbol_arrives():
         )
     key = store.occurrence_of(occurrence)
     cs.mtm.open(key, kind=None, when=0, value=cb.lookup_rows(b))
-    parent = index_part_row(cs, (OCCURRENCE,key[-1]), cs.concept_id_at_row(base))
+    parent = declared_parent(cs, (OCCURRENCE,key[-1]), cs.concept_id_at_row(base))
     row = cs._concept_row_of(parent)
     assert not cs.concept_weights(row) and cb.mereology.placement_witnesses[row] == 0
     pointers = cb.W.data_ptr(),cb.mereology.placement.data_ptr()
@@ -70,7 +70,7 @@ def test_transient_occurrence_is_deferred_and_covered_when_its_symbol_arrives():
     assert pointers == (cb.W.data_ptr(),cb.mereology.placement.data_ptr())
 
 
-def test_defining_equality_promotes_a_pending_subject_without_an_order_or_choice():
+def test_defining_equality_keeps_a_pending_subject_without_minting():
     from test_orders_learned import equality_fixture, equal_close
     from Meaning import ConceptualMeaning
     cs, store, alloc = equality_fixture()
@@ -85,31 +85,10 @@ def test_defining_equality_promotes_a_pending_subject_without_an_order_or_choice
     cs.mtm.open(key, kind=None, when=0, value=value, reading=subject)
     assert cs.definitions.objects(subject) == () and cs.mtm.entries[key].symbol is None
     equal_close(cs, store, key[-1], label)
-    symbol = cs.mtm.entries[key].symbol
-    assert symbol is not None and cs.definitions.objects(subject) == (symbol,)
-    assert not alloc.raised and not cs.definitions.objects(label)
-    other_symbols = []
-    for number in (1, 2):
-        point = value.detach().clone()
-        point[0] = value[0] + number
-        other = store.append_meaning(ConceptualMeaning.from_description(point),
-            )
-        token = store.occurrence_of(other)
-        cs.mtm.open(token, kind=None, when=number, value=point)
-        equal_close(cs, store, token[-1], label)
-        other_symbols.append(cs.mtm.entries[token].symbol)
-        if number == 1:
-            # Two distinct published identities establish the class. A
-            # third member must join that same class without raising again.
-            parent, = cs.definitions.objects(label)
-            assert parent in alloc.raised
-            assert set(alloc.parts.parts((SYMBOL, parent))) == {(SYMBOL, symbol), (SYMBOL, other_symbols[0])}
-    parents = [parent for parent in alloc.raised if (SYMBOL,symbol) in alloc.parts.parts((SYMBOL,parent))]
-    assert len(parents) == 1
-    assert {x for _, x in alloc.parts.parts((SYMBOL, parents[0]))} == {symbol, *other_symbols}
-    row = cs._concept_row_of(parents[0])
-    assert dict(cs.concept_weights(row))[cs._concept_row_of(symbol)] > 0
-    assert cs.definitions.objects(label) == tuple(parents)
+    assert cs.mtm.entries[key].symbol is None
+    assert not cs.definitions.objects(subject) and not cs.definitions.objects(label)
+    assert alloc.parts.find((OCCURRENCE, key[-1]), (SYMBOL, label)) is not None
+    assert not hasattr(alloc, 'raised')
 
 
 ROW_RETIREMENTS = ('provisional','managed','participation','context_seen','witness_strength',
@@ -171,8 +150,6 @@ def test_allocation_certificate_has_no_inventory_square_or_dense_candidate_table
     with AllocationRead():
         for _ in range(3):
             _observe(cs,{rows[0][1]:1.,rows[1][1]:1.,rows[2][1]:1.})
-        from FamiliarTier import promote_candidates
-        promote_candidates(cs)
         saved = cs.mtm.state()
         cs.mtm.restore(saved)
     assert all(isinstance(entry.support,dict) and len(entry.support)<=cs.mtm.field_width
@@ -193,8 +170,7 @@ def test_opposite_observations_in_the_horizon_also_refuse_promotion():
         key=observe_candidate(cs,1,{rows[0][1]:1., rows[1][1]:1.},pair=pair)
         _close(cs)
     assert cs.mtm.entries[key].count == 3
-    from FamiliarTier import promote_candidates
-    assert not promote_candidates(cs)
+    assert cs.mtm.entries[key].symbol is None
 
 
 def test_same_field_readings_keep_both_lanes_without_counting_twice():
@@ -211,8 +187,7 @@ def test_same_field_readings_keep_both_lanes_without_counting_twice():
     for _ in range(2):
         observe_candidate(cs, 1, support)
         _close(cs)
-    from FamiliarTier import promote_candidates
-    assert not promote_candidates(cs)
+    assert cs.mtm.entries[first].symbol is None
 
 
 def test_candidate_count_tracks_observations_when_the_open_read_crosses_its_horizon():
@@ -230,7 +205,7 @@ def test_candidate_count_tracks_observations_when_the_open_read_crosses_its_hori
     assert pool.entries[key].readings == ((0,4,1.,0.),)
 
 
-def test_candidate_promotion_keeps_weighted_definition_and_no_inherited_place_or_form():
+def test_repetition_keeps_support_in_mtm_without_seating_a_class():
     from FamiliarTier import observe_candidate
     from test_attention_promotion import _close
     cs, cb, alloc, store, (a,b,_) = placed_fixture()
@@ -239,21 +214,12 @@ def test_candidate_promotion_keeps_weighted_definition_and_no_inherited_place_or
         key = observe_candidate(cs, 1, {a:2.,b:1.})
         _close(cs)
     pointers = cb.W.data_ptr(), cb.mereology.placement.data_ptr()
-    from FamiliarTier import promote_candidates
-    symbol, = promote_candidates(cs)
-    row = cs._concept_row_of(symbol)
-    assert cs.mtm.entries[key].symbol == symbol
-    # The mint states the support's members and gives them no value: each
-    # entry begins as any new entry does (System 1 weights by experience).
-    assert set(dict(cs.concept_weights(row))) == {a,b}
-    assert not cb.lookup_rows(row)[:3].any()
-    from ConceptPlacement import seed
-    torch.testing.assert_close(cb.mereology.placement[row], seed(cs.concept_id_at_row(row), cb.mereology.placement[row]))
-    assert cb.mereology.placement_witnesses[row] == 0
+    assert cs.mtm.entries[key].symbol is None
+    assert set(cs.mtm.entries[key].support) == {a,b}
     assert pointers == (cb.W.data_ptr(),cb.mereology.placement.data_ptr())
 
 
-def test_kept_close_restricts_promotion_to_active_streams():
+def test_kept_close_scopes_active_streams_without_minting():
     from FamiliarTier import kept_close, observe_candidate
     from test_attention_promotion import _fixture, _close
     cs, rows = _fixture()
@@ -265,12 +231,12 @@ def test_kept_close_restricts_promotion_to_active_streams():
     @kept_close
     def update(model, state, sid, active):
         assert cs._mtm_active_streams == set(active.nonzero().flatten().tolist())
-        from FamiliarTier import promote_candidates
-        return promote_candidates(cs)
-    assert update(model, None, 0, torch.tensor([False,False])) == []
-    assert len(update(model, None, 0, torch.tensor([True,False]))) == 1
+        return model._concept_owner()._mtm_active_streams.copy()
+    assert update(model, None, 0, torch.tensor([False,False])) == set()
+    assert update(model, None, 0, torch.tensor([True,False])) == {0}
     pending = [entry for entry in cs.mtm.entries.values() if entry.symbol is None]
-    assert len(pending) == 1 and set(pending[0].support) == {rows[2][1], rows[3][1]}
+    assert {frozenset(entry.support) for entry in pending} == {
+        frozenset((rows[i][1], rows[i+1][1])) for i in (0,2)}
     assert cs._mtm_active_streams is None
 
 
@@ -316,7 +282,7 @@ def test_prepend_carries_candidates_with_live_gradient_and_rejects_recycled_tran
 def test_promoting_an_identity_does_not_reinitialize_unrelated_classes():
     from Meaning import ConceptualMeaning
     cs, cb, alloc, store, (a,b,base) = placed_fixture()
-    parent = index_part_row(cs,cs.concept_id_at_row(a),cs.concept_id_at_row(base))
+    parent = declared_parent(cs,cs.concept_id_at_row(a),cs.concept_id_at_row(base))
     row = cs._concept_row_of(parent)
     retained = cb.W[row].clone()
     with torch.no_grad():
@@ -410,8 +376,8 @@ def test_answer_judges_the_carried_candidate_bind_without_an_individual_menu(mon
     assert (pool.entries[key].count, pool.accesses, len(f.store)) == (count, accesses, size)
 
 
-def test_identity_promotion_at_capacity_preserves_the_open_token_and_rows():
-    from FamiliarTier import promote_identity
+def test_resolution_at_capacity_preserves_an_unknown_token_and_rows():
+    from FamiliarTier import resolve_known_reference
     from test_presentation_memory import fixture, write
     resolver, store, points = fixture()
     owner = resolver.components.owner
@@ -423,8 +389,7 @@ def test_identity_promotion_at_capacity_preserves_the_open_token_and_rows():
         layer.assign_row(('occupied', index), capacity=owner.nVectors, base=0)
     assert len(layer._tensor_row_keys) == owner.nVectors
     before = (alloc.next_id, dict(layer._tensor_rows), len(store.parts))
-    with pytest.warns(RuntimeWarning, match='order 1 block'):
-        assert promote_identity(owner, token) is None
+    resolve_known_reference(owner, token, 1)
     assert (alloc.next_id, dict(layer._tensor_rows), len(store.parts)) == before
     assert owner.mtm.entries[token].symbol is None
 

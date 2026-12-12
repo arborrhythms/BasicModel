@@ -330,10 +330,10 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
     reading of the other sentence, whose letters it shares (the concept of
     ``alpha`` reads zero on "beta delta"). (d) With the second word omitted,
     what arrives at a look, which the concepts' stage of expectation is
-    compared with (``ConceptSpread.look_cost``), gives the words of the
+    compared with (``ConceptExpectation.loss_concepts``), gives the words of the
     sentence read, to the degree of the look's request, and zero to the
     words of the other."""
-    import ConceptSpread
+    from LookForecast import inventory
     from Spaces import ConceptualSpace
     from test_item18_expect import lesson, read
     from Omission import Draw
@@ -382,12 +382,18 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
             assert float(y[other].abs().max()) == 0.
         monkeypatch.setattr(ConceptualSpace, 'cs_read_percept_field', original)
         taught = {}
-        cost = ConceptSpread.look_cost
+        teacher = owner.concept_expectation
+        cost = teacher.loss_concepts
 
-        def kept_cost(owner, before, arrived, **kwargs):
-            taught.setdefault(model._reading_text, []).append(arrived[0, concepts, 0].tolist())
-            return cost(owner, before, arrived, **kwargs)
-        monkeypatch.setattr(ConceptSpread, 'look_cost', kept_cost)
+        def kept_cost(keys, before, arrived, **kwargs):
+            # The expectation network reads allocated rows in inventory
+            # order. Its target has no padding for unallocated concepts.
+            rows = list(inventory(owner))
+            assert arrived.shape[1] == len(rows)
+            columns = [rows.index(c) for c in concepts]
+            taught.setdefault(model._reading_text, []).append(arrived[0, columns, 0].tolist())
+            return cost(keys, before, arrived, **kwargs)
+        monkeypatch.setattr(teacher, 'loss_concepts', kept_cost)
         def draw(valid, *, training):
             # The second word, unit 2, is omitted.
             hidden = torch.zeros_like(valid)
@@ -1178,30 +1184,18 @@ def test_the_symbol_of_a_concept_is_its_rows():
     assert table.of(cats) == rows[2] and table.reading(felix) == [rows[1]]
 
 
-def test_same_thing_is_two_entries_one_step_back_and_each_keeps_its_order():
-    """"Felix is my cat": each concept contains the other, the row of each
-    on the other's symbol one step back; neither entry gives an order, so
-    the pair is no cycle. Two of different orders, or of order zero, make
-    nothing."""
-    from ConceptSpread import definition_depth
+def test_mutual_testimony_is_replayed_in_both_directions_without_retyping():
+    from Memory import LTM0
     cs, store, ids, rows = _small_space()
-    alloc = cs._concept_allocator
-    felix, cat = ids[1], ids[2]
-    orders = alloc.order_of(felix), alloc.order_of(cat)
-    entries = cs.same_thing(felix, cat)
-    assert entries is not None and len(entries) == 2
-    assert (rows[1], store.delayed_column(rows[2])) in store._index
-    assert (rows[2], store.delayed_column(rows[1])) in store._index
-    # Stating it again, either way round, makes nothing new.
-    count = len(store._index)
-    assert sorted(cs.same_thing(cat, felix)) == sorted(entries) and len(store._index) == count
-    assert cs.same_thing(ids[0], felix) is None
-    assert (alloc.order_of(felix), alloc.order_of(cat)) == orders
-    assert (cs._row_order(rows[1]), cs._row_order(rows[2])) == (1, 1)
-    depth = definition_depth(store, store.nOutput, store.inventory_indices(store.nOutput, torch.device('cpu')))
-    print(dict(depth=depth))
-    # Each is seated from the other's activity at the look before.
-    assert cs.reads_concept(rows[1], rows[2]) and cs.reads_concept(rows[2], rows[1])
+    a, b = ids[1:3]
+    memory = LTM0(cs.nDim, capacity=8)
+    for x, y in ((a, b), (b, a)):
+        memory.parts.add(x, y, truth_plus=1.)
+    assert cs.consolidation.run_on_space(cs, ltm_store=memory)['admitted'] == 2
+    for x, y in ((1, 2), (2, 1)):
+        assert cs.consolidation._find_store_entry(store, rows[x], rows[y]) is not None
+        assert cs.symbol_order(ids[x]) == 1
+    assert cs.consolidation.run_on_space(cs, ltm_store=memory)['admitted'] == 0
 
 
 def test_kind_entry_and_the_fit_of_a_concept():

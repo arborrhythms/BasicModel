@@ -300,6 +300,8 @@ class Consolidation:
     @staticmethod
     def _find_store_entry(store, ant_row: int, cons_row: int):
         ant_cols = {store.column_of_row(r) for r in store.ladder_rows_of(ant_row).values()}
+        if store.__dict__.get('_delayed_columns') and store.row_order(ant_row) == store.row_order(cons_row):
+            ant_cols.add(store.delayed_column(ant_row))
         for rung in store.ladder_rows_of(cons_row).values():
             for cand_row in (rung, *store.tied(rung)):
                 found = store.sigma_of(cand_row)
@@ -312,6 +314,155 @@ class Consolidation:
                         return sigma, local, col, int(place)
         return None
 
+    @staticmethod
+    def _remembered(cs, ltm):
+        """Read surviving M1 handles, including positioned WFF operands.
+
+        Handles in the two stores are separate namespaces. Never apply the
+        trust of an unrelated M0 at the same integer to a symbolic relation.
+        """
+        from Memory import SYMBOL, OCCURRENCE
+        from FieldProjection import inventory, _point_seed
+
+        parts = ltm.parts
+        parts.refresh_effective()
+        concepts = {}
+        rows = None
+
+        def symbol(ref):
+            nonlocal rows
+            kind, name = ref
+            if kind == SYMBOL:
+                return name
+            if kind != OCCURRENCE:
+                return None
+            if name in concepts:
+                return concepts[name]
+            index = ltm.index_of_row(name)
+            if index is None:
+                return None
+            reference = ltm.referent_of(index)
+            result = None
+            if reference is not None and reference[0] == 'sym':
+                result = reference[1]
+            elif reference is None:
+                # Unseated WFF nodes have only their point. Use the same
+                # order-restricted match as wholes and decline ambiguous ties.
+                if rows is None:
+                    rows = inventory(cs)
+                point = ltm.slots[index]
+                if rows and point.numel() == cs.similarity_codebook.W.shape[-1]:
+                    direct, _, _ = _point_seed(cs, rows, point, ltm.order_of_row(index))
+                    support = direct[:, 0, 0, 0]
+                    winners = ((support > 0) & (support == support.max())).nonzero().flatten()
+                    if len(winners) == 1:
+                        result = cs.concept_id_at_row(rows[int(winners[0])])
+            concepts[name] = result
+            return result
+
+        for handle in parts.indices().tolist():
+            left, right = parts.references(handle)
+            plus = float(parts.effective_plus[handle])
+            minus = float(parts.effective_minus[handle])
+            if right[0] == OCCURRENCE and left[0] == OCCURRENCE:
+                first = ltm.index_of_row(left[1])
+                whole = ltm.index_of_row(right[1])
+                if first is None or whole is None:
+                    continue
+                if int(parts.position[handle]):
+                    # The link records operand position. Its parent's
+                    # evidence supplies polarity, including the paired row.
+                    plus, minus = ltm.evidence_of(whole)
+                    for other in parts.parts(right):
+                        if other[0] != OCCURRENCE or ltm.places_of(other, right):
+                            continue
+                        sibling = ltm.index_of_row(other[1])
+                        if sibling is not None and torch.equal(ltm.slots[sibling], ltm.slots[whole]):
+                            minus = max(minus, ltm.evidence_of(sibling)[1])
+                elif minus and torch.equal(ltm.slots[first], ltm.slots[whole]):
+                    continue
+            if max(plus, minus) <= 0:
+                continue
+            a, b = symbol(left), symbol(right)
+            if a is not None and b is not None and a != b:
+                yield handle, a, b, plus, minus
+
+    @torch.no_grad()
+    def _replay_memory(self, cs, store, ltm, stats, optimizer, limit, evidence_fn):
+        """Train existing and new ladder reads from both retained lanes."""
+        from Spaces import ConceptRowCapacityError
+        targets = {}
+        for handle, a, b, plus, minus in self._remembered(cs, ltm):
+            if evidence_fn is not None and not evidence_fn(handle):
+                stats['rejected'] += 1
+                continue
+            # Join repeated testimony before replay so physical row order
+            # cannot decide which side of a contradiction survives.
+            prior = targets.get((a, b), (0., 0.))
+            targets[a, b] = max(plus, prior[0]), max(minus, prior[1])
+        touched = set()
+        for (a, b), (plus, minus) in targets.items():
+            source, target = cs._relation_rows(a, b)
+            if source is None or target is None or source == target:
+                stats['rejected'] += 1
+                continue
+            entry = self._find_store_entry(store, source, target)
+            if entry is None:
+                try:
+                    if ((b, a) in targets and store.__dict__.get('_delayed_columns')
+                            and store.row_order(source) == store.row_order(target) > 0):
+                        admitted = cs.add_thing_edge(target, ('delayed', source)) is not None
+                    else:
+                        admitted = cs.implies(a, b)
+                except ConceptRowCapacityError:
+                    admitted = False
+                entry = self._find_store_entry(store, source, target) if admitted else None
+                if entry is None:
+                    stats['rejected'] += 1
+                    continue
+                stats['admitted'] += 1
+            sigma, row, col, place = entry
+            if not sigma.value.requires_grad:
+                continue
+            # A diagonal is a positive pivot. Preserve it and compensate
+            # on the independent not-value read when evidence is negative.
+            reads = sigma.table[row].tolist()
+            pos = row * sigma.K + reads.index(col) if col in reads else None
+            neg_col = col + sigma.nSymbols
+            neg = row * sigma.K + reads.index(neg_col) if neg_col in reads else None
+            floor = 1. if pos is not None and int(sigma.place_kind[pos]) == sigma.DIAGONAL else 0.
+            if (minus and neg is None) or (plus and pos is None):
+                if -1 not in reads:
+                    stats['rejected'] += 1
+                    continue
+                if neg is None:
+                    neg = sigma.add_read(row, neg_col, optimizer)
+                else:
+                    pos = sigma.add_read(row, col, optimizer)
+            offset = max(0., floor - plus) if minus else 0.
+            for at, goal in ((pos, max(floor, plus)), (neg, minus + offset)):
+                if at is None:
+                    continue
+                for _ in range(limit):
+                    weight = float(sigma.w(unsigned=True)[at])
+                    if abs(goal - weight) < self._MIN_WEIGHT:
+                        break
+                    # Bounded steps on the effective coefficient, preserving
+                    # the other entries that share its LDU scale.
+                    new = weight + max(-self._SIGMA_LR, min(self._SIGMA_LR, goal - weight))
+                    before = float(sigma.value[at])
+                    sigma.set_w(at, new, bounded=True)
+                    if float(sigma.value[at]) == before:
+                        break
+                    stats['replayed'] += 1
+                if sigma.four_routes is not None:
+                    sigma.four_routes[at, 0].zero_()
+            if sigma.four_routes is not None:
+                sigma.four_routes[place, 0, 0] = plus
+                sigma.four_routes[place, 0, 1] = minus
+            touched.add(sigma)
+        return touched
+
     def run_on_space(
         self,
         cs,
@@ -323,7 +474,7 @@ class Consolidation:
         ltm_store=None,
         basis=None,
     ) -> dict[str, int]:
-        """Drain and replay ``cs.pending_relations()`` against LTM1 evidence and concept stores."""
+        """Replay durable sentence relations during Sleep, or explicit maintenance requests without LTM."""
         self.last_clarifications = []
         prev_ctx = (self._truth_layer, self._ltm_store, self._basis)
         if truth_layer is not None or ltm_store is not None or basis is not None:
@@ -346,7 +497,7 @@ class Consolidation:
         evidence_fn: Optional[Callable[[int], bool]] = None,
         max_repeats: Optional[int] = None,
     ) -> dict[str, int]:
-        pending = cs.clear_pending_relations()
+        pending = () if self._ltm_store is not None else cs.clear_pending_relations()
         stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
         if getattr(cs, "_online_learning_frozen", False):
             return stats
@@ -378,7 +529,7 @@ class Consolidation:
                     return True
             return False
 
-        if not pending and not _has_zeroed():
+        if self._ltm_store is None and not pending and not _has_zeroed():
             return stats
 
         limit = self.repeats if max_repeats is None else max(1, int(max_repeats))
@@ -387,6 +538,10 @@ class Consolidation:
         check_fn = self.verified if evidence_fn is None else evidence_fn
         touched_sigmas = set()
         touched_pi = None
+
+        if getattr(self._ltm_store, 'parts', None) is not None:
+            touched_sigmas.update(self._replay_memory(
+                cs, store, self._ltm_store, stats, optimizer, limit, evidence_fn))
 
         for rel in pending:
             if not bool(check_fn(rel.row_handle)):

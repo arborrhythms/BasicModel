@@ -104,7 +104,7 @@ def test_unchanged_forward_reuses_edges_bridge_forms_and_witnesses(monkeypatch):
         __import__('PartRead')
 
 
-def test_promotion_keeps_its_id_seed_and_has_no_higher_order_form(monkeypatch):
+def test_repeated_bindings_preserve_placement_without_minting(monkeypatch):
     import weakref
     from ClauseRow import attach_clause_index
     from Memory import LTM0
@@ -138,22 +138,9 @@ def test_promotion_keeps_its_id_seed_and_has_no_higher_order_form(monkeypatch):
     placed = derived.placement_witnesses > 0
     key = derived.reading_key(reading)
     cs._mtm_placement_contexts = {0: (context,key)}
-    from FamiliarTier import promote_candidates
-    actions = promote_candidates(cs)
-    assert actions
-    symbol = cs.mtm.entries[addresses[0]].symbol
-    row = cs._concept_row_of(symbol)
-    cb.lookup_rows(row)
-    assert not cb.W[row,:3].any()
-    from ConceptPlacement import seed
-    expected = seed(symbol, derived.placement[row])
-    torch.testing.assert_close(derived.placement[row], expected, rtol=0, atol=0)
-    assert int(derived.placement_witnesses[row]) == 0
-    torch.testing.assert_close(derived.placement[placed], before_codes[placed], rtol=0, atol=0)
-    radius = cb.trust.lengths[row, 0]
-    assert float(radius) == pytest.approx(1 - math.exp(-3/3))
-    torch.testing.assert_close(cb.W[row,3:11], F.normalize(expected.clamp_min(0),dim=0) * radius)
-    assert not cb.W[row,11:].any()
+    assert all(cs.mtm.token_of(address) == addresses[0] for address in addresses)
+    assert cs.mtm.entries[addresses[0]].symbol is None
+    torch.testing.assert_close(derived.placement, before_codes, rtol=0, atol=0)
 
 
 

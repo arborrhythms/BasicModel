@@ -31,7 +31,6 @@ def admit(m, text, *, object_order=0):
         obj = cs.new_concept(order=order)
         cs.add_part(obj, ('sym', member))
         cs._concept_allocator.singletons.add(obj)
-        cs._concept_allocator.raised.add(obj)
         cs._populate_concept_weights(obj)
         cs.interpret.define(word, obj)
     assert cs._concept_source_order(obj) == object_order

@@ -33,7 +33,6 @@ def _wikipedia_model():
 
 @pytest.mark.usefixtures("eager_reading")
 def test_sleep_wikipedia_trust_set_rejects_contradiction_and_preserves_trust():
-    from Consolidation import PendingRelation
 
     model = _wikipedia_model()
     cs = model._concept_owner()
@@ -64,7 +63,7 @@ def test_sleep_wikipedia_trust_set_rejects_contradiction_and_preserves_trust():
         trusted_handle = int(ltm.row_name(trusted_idx))
         bad_handle = int(ltm.row_name(bad_idx))
 
-        # Queue one relation from a trusted Wikipedia fact and one from the contradicting claim.
+        # LTM1 handles are independent of the positive and negative M0 names.
         c0 = cs.new_concept(order=0)
         c1 = cs.new_concept(order=0)
         c2 = cs.new_concept(order=0)
@@ -73,11 +72,11 @@ def test_sleep_wikipedia_trust_set_rejects_contradiction_and_preserves_trust():
         for cid, row in zip((c0, c1, c2), rows0):
             store0.symbol_table.principal(int(row), int(cid))
 
-        cs.queue_relation(c0, c1, row_handle=trusted_handle, kind="has-a", trust=0.8)
-        cs.queue_relation(c2, c1, row_handle=bad_handle, kind="has-a", trust=0.8)
+        ltm.parts.add(c0, c1, truth_plus=.8)
+        ltm.parts.add(c2, c1, truth_minus=.8)
 
         report1 = model.sleep(max_repeats=8)
-        assert report1["consolidation"]["rejected"] >= 1
+        assert not cs.pending_relations()
         assert report1["consolidation"]["admitted"] >= 1 or report1["consolidation"]["replayed"] >= 1
         assert report1["clarifications"], "contradictory vandalism claim must surface clarification prompts"
         assert model._last_clarifications == report1["clarifications"]

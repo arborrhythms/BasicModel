@@ -131,7 +131,7 @@ def test_basic_compose_presence_keeps_the_existing_weighted_mean_pullback():
         native_norm=float(gradients[1].norm()), finite=True, weighted_presence_unchanged=True))
 
 
-def test_recurring_basic_collection_promotes_once_without_an_order_zero_concept():
+def test_recurring_basic_collection_does_not_promote_by_count():
     from test_cs_sparse_weights import _cs
     from Memory import LTM0
     from ClauseRow import attach_clause_index
@@ -152,15 +152,11 @@ def test_recurring_basic_collection_promotes_once_without_an_order_zero_concept(
             value=point, where=None, when=clock, stream=0)
         assert collection is None or key == collection
         collection = key
-        from FamiliarTier import promote_candidates
         owner.mtm.close(store, stream=0)
-        promote_candidates(owner)
-        assert int(basic.count) == int(clock == 2)
-    from FamiliarTier import promote_candidates
-    promote_candidates(owner)
-    assert int(basic.count) == 1 and basic.promoted[row]
+        assert int(basic.count) == 0
+    assert not basic.promoted[row] and owner.mtm.entries[collection].symbol is None
     assert set(owner._concept_allocator.symbol_types) == concept_ids
-    receipt('basic-recurrence', dict(closes=3, promoted_rows=1, new_order_zero_concepts=0,
+    receipt('basic-recurrence', dict(closes=3, promoted_rows=0, new_order_zero_concepts=0,
         transient_released=owner.mtm.entries[collection].transient is None))
 
 

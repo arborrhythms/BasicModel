@@ -207,7 +207,7 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
 
 
 @pytest.mark.parametrize('run', range(3))
-def test_learned_particular_stays_at_one_scattered_kind_raises_to_two(run):
+def test_scattered_reading_does_not_allocate_a_class(run):
     cs, felix, _ = field_case([49, 49])
     garfield = _mint_row(cs, 1, 102)
     weigh(cs, cs.add_concept_edge(garfield, 0), 1., negated=True)
@@ -238,10 +238,7 @@ def test_learned_particular_stays_at_one_scattered_kind_raises_to_two(run):
     # The particular is read for, and not against: a pure reading.
     assert float(field[felix, 0, 0, 0].detach()) > .5 and float(field[felix, 0, 0, 1].detach()) == 0
     observe(cs, cs.refinement_field(cs._percept_field), 32)
-    context = torch.zeros(store.nOutput)
-    context[0] = 1.
-    evidence = torch.ones(2 * (store.nOutput + 1))
-    assert cs.maybe_raise_order(felix, garfield, context, batch=0, evidence=evidence) is None
+    before = cs._concept_allocator.next_id
     # The same learned property over separated particulars cannot become
     # pure by further fitting this definition: both supports remain witnessed.
     native, extents = binary_features(cs, torch.tensor([[49, 65, 48]]))
@@ -253,10 +250,7 @@ def test_learned_particular_stays_at_one_scattered_kind_raises_to_two(run):
         loss.backward()
         optimizer.step()
         observe(cs, cs.refinement_field(cs._percept_field), step)
-    cat = cs.maybe_raise_order(felix, garfield, context, batch=0, evidence=evidence)
-    assert cat is not None and cs.mtm.entries[cat].order == 2
-    assert set(cs.mtm.entries[cat].support) == {0, felix, garfield}
-    assert cs.mtm.entries[cat].symbol is None
-    # The geometry and permission are per turn, never the row's identity.
+    assert not hasattr(cs, 'maybe_raise_order')
+    assert cs._concept_allocator.next_id == before
     cs._clear_percept_field()
-    assert cs.maybe_raise_order(felix, garfield, context, batch=0, evidence=evidence) is None
+    assert cs._concept_allocator.next_id == before

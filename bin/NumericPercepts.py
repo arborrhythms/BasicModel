@@ -52,7 +52,7 @@ class NumericPercepts:
         closed, and with the delay each concept's activation is kept for the
         step."""
         from FieldProjection import inventory, close
-        from FamiliarTier import observe_intersection, promote_candidates
+        from FamiliarTier import observe_intersection
         from Places import meet, nominate
         owner = self.model._concept_owner()
         raw = inputs.reshape(len(inputs), -1)
@@ -86,7 +86,6 @@ class NumericPercepts:
                          if concept is not None and float(presence[index, batch, A, 0].detach()) > 0]
                 observe_intersection(owner, lanes, batch=batch)
                 owner.mtm.close(None, stream=batch, references=getattr(owner, '_field_activated_references', {}).get(batch, ()))
-            promote_candidates(owner)
         rows = inventory(owner)
         lanes, inputs = presence, nominated
         if owner.percept_delay:

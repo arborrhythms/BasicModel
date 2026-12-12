@@ -65,7 +65,7 @@ def test_open_pass_ignores_later_attention_narrowing_and_respects_inactive_strea
     assert not model._last_open_attention['brackets'].any()
 
 
-def test_update_has_one_promotion_after_placement_and_no_close_observer():
+def test_update_has_no_mtm_promotion_or_close_observer():
     import ast, inspect, textwrap
     from Models import BasicModel
     text = inspect.getsource(BasicModel._commit_sentence)
@@ -73,9 +73,8 @@ def test_update_has_one_promotion_after_placement_and_no_close_observer():
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
              and ((isinstance(node.func, ast.Name) and node.func.id == 'promote_candidates')
                   or (isinstance(node.func, ast.Attribute) and node.func.attr == 'promote_candidates'))]
-    assert len(calls) == 1
-    assert 'if bool(active.any()):' in text
-    assert text.index('consolidate(owner') < text.index('promote_candidates(owner)')
+    assert not calls
+    assert 'consolidate(owner' in text
     assert 'derive_class_placements' not in text and 'condition(' not in text
     assert 'SerialConcepts' not in text
 

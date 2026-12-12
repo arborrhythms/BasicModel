@@ -12630,6 +12630,8 @@ def _concept_alloc_of(host):
         alloc.reference_order = getattr(host, '_concept_source_order', None)
         alloc.order_from_row = getattr(host, '_seated_concept_order', None)
         alloc.order_blocks = getattr(host, '_order_caps', None)
+        if alloc.order_blocks and int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
+            alloc.field_width = int(host.outputShape[1])
         object.__setattr__(host, "_concept_allocator", alloc)
         object.__setattr__(host, "_concept_parts",
                            _ConceptRoleView(host, "part"))
@@ -14920,18 +14922,9 @@ class ConceptualSpace(Space):
         higher-order symbols are excluded too (their constituents are their
         definition, not a refinement backlog)."""
         alloc = _concept_alloc_of(self)
-        return sorted(s for s in alloc.concepts
-                      if alloc.records(s) and s not in alloc.raised)
-
-    def _concept_raise_set(self):
-        """The set of HIGHER-ORDER symbols minted by σ-synthesis (idempotency:
-        a raised symbol's many constituents are its DEFINITION, not over-
-        collection, so it is never re-refined)."""
-        return _concept_alloc_of(self).raised
-
-
-
-
+        from ConceptHierarchy import classes
+        defined = classes(self)
+        return sorted(s for s in alloc.concepts if alloc.records(s) and s not in defined)
 
     def _sparse_active(self):
         """Whether this pass runs conceptual sigma/pi over the shared store.
@@ -15727,28 +15720,6 @@ class ConceptualSpace(Space):
         found = sorted(row for row, held in read.items() if held == columns
                        and self._row_order(row) == int(order))
         return None if not found else self.concept_id_at_row(found[0])
-
-    def same_thing(self, left, right):
-        """MTM's making from a statement that two are the same ("Felix is
-        my cat"): each concept contains the other, two entries read one step
-        back, the row of ``left`` on the symbol of ``right`` one step back
-        and the row of ``right`` on that of ``left``, each stated. Returns
-        the two entries' positions, or ``None`` where the two are one, are
-        of different orders, are of order zero (whose rows do not read the
-        store), lack a row, or the store has no columns one step back. Each
-        concept keeps its own vector and its order: an entry one step back
-        gives none."""
-        left, right = int(left), int(right)
-        if left == right:
-            return None
-        alloc = _concept_alloc_of(self)
-        if alloc.order_of(left) != alloc.order_of(right) or alloc.order_of(left) < 1:
-            return None
-        rows = self._concept_row_of(left), self._concept_row_of(right)
-        if None in rows or not alloc.layer(0).__dict__.get('_delayed_columns'):
-            return None
-        return tuple(self.add_thing_edge(reader, ('delayed', source))
-                     for reader, source in (rows, rows[::-1]))
 
     def read_each_other(self, left, right):
         """Mutual parthood of two concepts: each states an entry on the
@@ -16881,6 +16852,38 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
+    def _field_pi_columns(self, store, field, addresses, delayed, target_order):
+        """Pool selected seats per source order, independently for each stream.
+
+        Temporary products feed back through their coordinate weights and
+        the same codes. The bias and delayed columns bypass the field.
+        """
+        from Symbols import FieldPi
+        ids = torch.arange(store.nInput, device=field.device)
+        columns = store.column_lanes_at(ids, field, addresses, delayed)
+        codes = self._field_codes(rows=addresses).transpose(0, 1).to(field).clamp(0, 1)
+        results = []
+        lo = 0
+        for order, layer in enumerate(store.field_pi):
+            hi = lo + layer.nOutput
+            if target_order is not None and order >= target_order:
+                break
+            if hi == lo:
+                continue
+            valid = (addresses >= lo) & (addresses < hi)
+            lanes = field * valid[..., None, None]
+            pooled = FieldPi.field(codes, lanes)
+            symbols, dense = layer(pooled, columns[lo:hi])
+            if dense is not None:
+                weights = layer.candidate_weight.to(field).clamp_min(0)
+                routes = (codes @ weights.T) * valid[..., None]
+                feedback = torch.einsum('sbk,kblp->sblp', routes, dense * layer.candidate_gain.to(field)[:, None, None, None])
+                symbols = symbols + store._gather_field_rows(feedback, addresses - lo,
+                                                            ids[:hi-lo], hi-lo)
+            results.append(symbols)
+            lo = hi
+        return torch.cat((*results, columns[lo:])), ids
+
     def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
@@ -16924,11 +16927,18 @@ class ConceptualSpace(Space):
                 return delayed_holder[0]
 
             delayed = _get_delayed() if (has_delayed and has_delayed_cols) else previous
-            values_sub = store.column_lanes_at(cols, field, addresses, delayed)
             # Dense rows see every seated concept, even when no sparse row
             # has yet acquired its delayed column. Keep their rows transient.
             pi = store.symbol_table.pi
             candidate_options = {}
+            field_columns = None
+            if hasattr(store, 'field_pi'):
+                field_columns, candidate_ids = self._field_pi_columns(
+                    store, field, addresses, _get_delayed(), target_order)
+                values_sub = field_columns.index_select(0, cols)
+                candidate_options['candidate_inputs'] = (field_columns, candidate_ids)
+            else:
+                values_sub = store.column_lanes_at(cols, field, addresses, delayed)
             if pi.n_candidates:
                 ids = torch.arange(store._room, device=field.device)
                 concepts = store._gather_field_rows(field, addresses, ids, store._room)
@@ -16946,7 +16956,13 @@ class ConceptualSpace(Space):
                 def _fn():
                     if key not in obs_cache:
                         d = _get_delayed() if has_delayed else None
-                        obs_cache[key] = store.column_magnitudes(field, addresses, d, reduce_lanes=key)
+                        if field_columns is None:
+                            obs_cache[key] = store.column_magnitudes(field, addresses, d, reduce_lanes=key)
+                        else:
+                            observed = field_columns.detach()
+                            if key:
+                                observed = store.negation.difference(observed)
+                            obs_cache[key] = observed.abs().flatten(2).sum(-1)
                     return obs_cache[key]
 
                 return _fn
@@ -17205,7 +17221,7 @@ class ConceptualSpace(Space):
                 self._concept_source_order(value,seen) if tag == RELATION else -1
                 for tag,value in refs)
             right = refs[1][1] if refs[1][0] == SYMBOL else refs[1]
-            name = ('equal' if right in alloc.singletons and right not in alloc.raised else
+            name = ('equal' if right in alloc.singletons and 'class' not in alloc.symbol_types.get(right, ()) else
                     'part' if all(tag == SYMBOL for tag, _ in refs) else 'change')
             return denoted_order(SimpleNamespace(method_name=name), orders, refs, alloc)
         row = self.symbol_seat(concept_id)
@@ -17550,24 +17566,6 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_refinement_both', current)
         object.__setattr__(self, '_refinement_raise_ready', ready)
         return requests
-
-    def maybe_raise_order(self, focal, alternative, context, *, batch, evidence):
-        """Symbolize a context-matched pair; beyond individuals require a
-        stalled both reading on discontiguous field support. All edges are
-        sigma to the preceding order; pi remains in the order-0 field.
-        """
-        order = self._row_order(focal)
-        if order + 1 >= len(self._order_caps()):
-            return None
-        if order > 0:
-            ready = getattr(self, '_refinement_raise_ready', None)
-            if (not getattr(self, '_mereology_raise', False) or ready is None
-                    or not bool(ready[focal, batch])):
-                return None
-        from FamiliarTier import observe_candidate
-        support = {int(row): float(weight) for row, weight in enumerate(context) if weight > 0}
-        support.update({focal: 1., alternative: 1.})
-        return observe_candidate(self, order+1, support, batch=batch)
 
     def _priming_dim(self):
         """The CS surface spans the concept inventory (the similarity
@@ -17974,7 +17972,8 @@ class ConceptualSpace(Space):
         that are constituents of a linked raised symbol. Removes relation
         records AND sparse edges. Returns ``(concept, side, code)`` triples."""
         alloc = _concept_alloc_of(self)
-        raised = alloc.raised
+        from ConceptHierarchy import classes
+        raised = classes(self)
         dropped = []
         words = self._word_definition_ids()
         for c in list(alloc.concepts):
@@ -18413,10 +18412,6 @@ class ConceptualSpace(Space):
         if index is None:
             raise RuntimeError('interpret requires the common truth store')
         return index
-
-    def index_part_row(self, part, whole):
-        from ConceptIndex import index_part_row
-        return index_part_row(self, part, whole)
 
     def ps_children_of_whole(self, concept):
         """Native percept parts reachable through a concept's word bindings."""

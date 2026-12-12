@@ -378,29 +378,21 @@ def test_some_every_include_actual_and_use_both_lanes(monkeypatch):
     assert necessary['support_true']==pytest.approx(.8) and necessary['support_false']==pytest.approx(.2)
 
 
-def test_promotion_folds_only_actual_events_and_document_end_keeps_ideas(monkeypatch):
+def test_alternate_mentions_preserve_actual_events_and_document_end_keeps_ideas(monkeypatch):
     from MemoryConsolidation import consolidate
     f,verb,modifier=fixture(monkeypatch)
     _,frame,actual_row,_=close(f,recording(f,('change',('lower_unary','subject'),'move')),evidence=(1.,0.))
     token,entry=next(iter(f.cs.mtm.entries.items()))
-    actual_value=f.store.slots[actual_row].clone()
+    actual_events = tuple(entry.events)
     tree=('change',('bind','subject'),('modifier','move','shift'))
     ideas=[]
     for position in (1,2):
         _,frame,row,_=close(f,recording(f,tree,(frame,)),(frame,),position=position)
-        # This direct resolver fixture supplies the model's per-sentence
-        # promotion boundary after the close and its placement work.
-        from FamiliarTier import promote_candidates
-        promote_candidates(f.cs)
         ideas.append(f.store.occurrence_of(row))
     entry=f.cs.mtm.entries[token]
-    assert entry.symbol is not None and len(entry.occurrences)==3
-    promoted_row = f.cs._concept_row_of(entry.symbol)
-    from ConceptPlacement import seed
-    torch.testing.assert_close(f.cs.similarity_codebook.W[promoted_row],
-                               seed(entry.symbol, f.cs.similarity_codebook.W[promoted_row]))
-    torch.testing.assert_close(f.cs.similarity_codebook.trust.content[promoted_row], actual_value)
-    assert f.cs.mtm.value_of(entry, timeline=1).ne(actual_value).any()
+    assert entry.symbol is None and len(entry.occurrences)==3
+    assert entry.events == actual_events
+    assert f.cs.mtm.value_of(entry, timeline=1).ne(f.cs.mtm.value_of(entry)).any()
     rows,bank=f.store.slots.clone(),f.cs.similarity_codebook.W.clone()
     consolidate(f.cs,f.store)
     assert token in f.cs.mtm.entries and f.cs.mtm.names

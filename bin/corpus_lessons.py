@@ -206,6 +206,7 @@ def measure(config, lessons, output, *, eager=False, presentations=None, curricu
     from Models import BaseModel
     from MathChainTraining import present
     from BindingAnswers import matches, cost
+    from ConceptHierarchy import classes
     from Memory import SYMBOL
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -334,7 +335,7 @@ def measure(config, lessons, output, *, eager=False, presentations=None, curricu
                     null_concept=owner.null_concept_read(),
                     raised_classes=[dict(symbol=cid, order=alloc.order_of(cid),
                         members=list(alloc.parts.parts((SYMBOL, cid))),
-                        membership_witnesses=membership_report(alloc,cid)) for cid in sorted(alloc.raised)],
+                        membership_witnesses=membership_report(alloc,cid)) for cid in sorted(classes(owner))],
                     candidates=[dict(key=list(key), order=entry.order, count=entry.count,
                         symbol=entry.symbol, support=list(entry.support.items()),readings=entry.readings,
                         both=all(any(reading[pole] > 0 for reading in entry.readings) for pole in (2,3)))

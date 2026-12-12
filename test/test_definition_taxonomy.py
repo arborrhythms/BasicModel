@@ -20,13 +20,14 @@ def test_part_testimony_symbols_the_parent_one_order_above_the_object():
     cat = witness_object(cs, word_cat)
     word_animal = recurrent_word(interpret, [8], [1], form='animal')
     animal = witness_object(cs, word_animal)
-    parent = cs.index_part_row(cat, animal)
+    from definition_fixtures import declared_parent
+    parent = declared_parent(cs, cat, animal)
     assert parent != animal
     assert cs._concept_source_order(parent) == cs._concept_source_order(cat) + 1
     assert cat in cs.taxonomy_children(parent)
     assert parent in cs.taxonomy_parents(cat)
     assert parent in cs.word_concepts('animal')
-    assert cs.index_part_row(cat, animal) == parent
+    assert declared_parent(cs, cat, animal) == parent
     assert parent not in cs.definitions.word_ids
     assert word_cat not in cs.taxonomy_children(parent)
 

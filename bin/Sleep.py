@@ -122,7 +122,7 @@ def sleep(
             cons_stats = cons.run_on_space(
                 cs,
                 optimizer=optimizer,
-                max_repeats=max_repeats,
+                max_repeats=max_repeats, truth_layer=truth_layer, ltm_store=ltm, basis=basis,
             )
             for note in getattr(cons, "last_clarifications", ()):
                 if note not in clarifications:

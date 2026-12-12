@@ -115,7 +115,7 @@ def test_43_writes_at_one_present_take_distinct_names_and_no_time():
 @pytest.mark.parametrize('mentioned', (False, True))
 def test_23_13_promotion_without_actual_events_keeps_the_current_mtm_value(mentioned):
     from ClauseRow import Clause, Composition
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     from Meaning import ConceptualMeaning
     from QueryWork import QueryWorkBudget
     from RowTime import encoder
@@ -147,12 +147,10 @@ def test_23_13_promotion_without_actual_events_keeps_the_current_mtm_value(menti
     assert not owner.mtm.entries[key].events
     current = owner.mtm.value_of(key).clone()
     torch.testing.assert_close(current[:2], current.new_tensor([1., 1.]))
-    symbol = promote_identity(owner, key)
-    torch.testing.assert_close(owner.similarity_codebook.trust.content[owner._concept_row_of(symbol)],
-                               current, rtol=0, atol=0)
-    from ConceptPlacement import seed
-    torch.testing.assert_close(owner.similarity_codebook.W[owner._concept_row_of(symbol)],
-                               seed(symbol, current), rtol=0, atol=0)
+    assert owner.mtm.entries[key].symbol is None
+    symbol = bind_known_identity(owner, key)
+    assert owner.mtm.entries[key].symbol == symbol
+    torch.testing.assert_close(owner.mtm.value_of(key), current, rtol=0, atol=0)
 
 
 def test_43_a_new_thought_advances_the_clock_and_leaves_retained_rows_as_written():
@@ -189,7 +187,7 @@ def test_46_checkpoint_keeps_the_current_mtm_link_before_its_close():
 
 
 def test_43_63_time_and_concept_with_the_same_integer_keep_their_native_orders():
-    from ConceptIndex import index_part_row
+    from definition_fixtures import declared_parent
     from Memory import OCCURRENCE, SYMBOL
     from test_reference_close import fixture, known_concept
     resolver, store, points = fixture(percept=True)
@@ -201,7 +199,7 @@ def test_43_63_time_and_concept_with_the_same_integer_keep_their_native_orders()
     assert store.row_name(row) == other
     assert owner._concept_source_order((OCCURRENCE, other)) == 0
     assert owner._concept_source_order((SYMBOL, other)) == 2
-    parent = index_part_row(owner, (OCCURRENCE, other), (SYMBOL, shared))
+    parent = declared_parent(owner, (OCCURRENCE, other), (SYMBOL, shared))
     assert owner._concept_allocator.order_of(parent) == 1
 
 

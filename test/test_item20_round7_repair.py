@@ -85,7 +85,7 @@ def test_nested_introduction_prepares_its_child_before_claiming_the_written_orde
     from test_reference_close import fixture, known_concept
     from test_medium_term_memory import mention, keep
     from ClauseRow import Clause, Composition
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     resolver, store, atoms = fixture()
     owner = resolver.components.owner
     word = recurrent_word(owner.interpret, [122], (), form='lexical-witness')
@@ -105,7 +105,7 @@ def test_nested_introduction_prepares_its_child_before_claiming_the_written_orde
     key = owner.mtm.token_of(store.occurrence_of(row))
     assert [item['member_order'] for item in plan['items']] == [0, 0]
     assert store.order_of_row(row) == owner.mtm.entries[key].refinement['member_order'] == 0
-    assert owner._concept_source_order(promote_identity(owner, key)) == 1
+    assert owner._concept_source_order(bind_known_identity(owner, key)) == 1
 
 
 @pytest.mark.parametrize('cleared_row', (None, 0))
@@ -209,7 +209,7 @@ def test_state_trial_uses_the_retained_member_order_before_identity_promotion(mo
     from test_reference_close import fixture, known_concept
     from chunk_fixtures import context
     from ClauseRow import Clause, Composition
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     import MemoryLink
     resolver, store, atoms = fixture()
     owner = resolver.components.owner
@@ -236,7 +236,7 @@ def test_state_trial_uses_the_retained_member_order_before_identity_promotion(mo
         owner.mtm.close(store, stream=0)
         keys.append(key)
     assert keys[0] == keys[1] == keys[2]
-    raised = promote_identity(owner, keys[0])
+    raised = bind_known_identity(owner, keys[0], order=member_order+1)
     assert owner._concept_source_order(raised) == member_order + 1
     assert owner.mtm.entries[keys[0]].refinement['member_order'] == member_order
 
@@ -247,7 +247,7 @@ def test_lexical_introduction_and_checked_thought_keep_the_written_member_order(
     from test_medium_term_memory import mention, keep
     from ThoughtReferences import with_slots
     from ThoughtStream import write
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     resolver, store, atoms = fixture()
     owner = resolver.components.owner
     word = recurrent_word(owner.interpret, [122], (), form='lexical-witness')
@@ -266,14 +266,18 @@ def test_lexical_introduction_and_checked_thought_keep_the_written_member_order(
     assert owner.mtm.entries[key].refinement['member_order'] == 0
     meaning = ConceptualMeaning(torch.stack((atoms[0], atoms[1], atoms[0]*0)),
         torch.ones(3, dtype=torch.bool), role_refs=(occurrence, ('sym', concept), None),
-        bindings={'_bound_roles': (('referent', 0),), '_producing_operation': 'ask',
+        bindings={'_bound_roles': (('referent', 0),), '_producing_operation': 'recall',
                   '_chain_view': True}, sentence_kind='relation')
     proof = write(SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store)),
         with_slots(meaning, (), pair=(1., 0.)), row=0)
     assert store.order_of_row(proof) == 0
+    # The proof is durable. Only recall joins the new occurrence to MTM.
+    assert owner.mtm.token_of(store.occurrence_of(proof)) is None
+    from QueryWork import QueryWorkBudget
+    store.recall_identities([store.row(row), store.row(proof)], work=QueryWorkBudget(128))
     assert owner.mtm.token_of(store.occurrence_of(proof)) == key
     assert len(owner.mtm.entries[key].occurrences) == 2
-    promoted = promote_identity(owner, key)
+    promoted = bind_known_identity(owner, key)
     assert owner._concept_source_order(promoted) == 1
 
 

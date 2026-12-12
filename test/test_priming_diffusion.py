@@ -61,11 +61,11 @@ def test_membership_cache_follows_native_addresses_evidence_forgetting_and_load(
 
 def class_fixture():
     from test_review13_subspaces import fixture, word
-    from ConceptIndex import index_part_row
+    from definition_fixtures import declared_parent
     cs, cb, _, alloc = fixture(meaning_pairs=2)
     a, b, base = [word(cs, [(4, 1.)]) for _ in range(3)]
-    symbol = index_part_row(cs, cs.concept_id_at_row(a), cs.concept_id_at_row(base))
-    assert index_part_row(cs, cs.concept_id_at_row(b), symbol) == symbol
+    symbol = declared_parent(cs, cs.concept_id_at_row(a), cs.concept_id_at_row(base))
+    assert declared_parent(cs, cs.concept_id_at_row(b), symbol) == symbol
     row = cs._concept_row_of(symbol)
     derived = cb.mereology
     derived.placement[[a,b]] = directions([0, 10], dtype=torch.float32)

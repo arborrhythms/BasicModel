@@ -2765,7 +2765,7 @@ class BaseModel(Mereology, nn.Module):
         order_zero = getattr(owner, 'order_zero', None)
         orders = () if store is None else tuple(getattr(store, 'orders', ()))
         candidates = []
-        for layer in (basic_pi, order_zero, sym_pi, *orders):
+        for layer in (basic_pi, order_zero, sym_pi, *getattr(store, 'field_pi', ()), *orders):
             if (
                 layer is not None
                 and getattr(layer, 'n_candidates', 0) > 0
@@ -2795,6 +2795,17 @@ class BaseModel(Mereology, nn.Module):
 
         tbl = None if store is None else getattr(store, 'symbol_table', None)
         sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
+        for order, layer in enumerate(getattr(store, 'field_pi', ())):
+            if not layer.n_candidates:
+                continue
+            lo = sum(store._blocks[:order])
+            # Preserve stated principals. Coordinate numbers must never
+            # be admitted as concept addresses in the membership table.
+            free = (r for r in (layer.coordinates[:, 0] < 0).nonzero().flatten().tolist()
+                    if not tbl.is_made(lo + r))
+            res = layer.promote_candidates(free, optimizer=optimizer)
+            if res:
+                promoted.append(('field_pi_' + str(order), res))
         if sym_pi is not None and getattr(sym_pi, 'n_candidates', 0) > 0:
             def _free_sym_rows():
                 cap = min(int(tbl.capacity), int(sym_pi.nOutput))
@@ -4280,7 +4291,7 @@ class BaseModel(Mereology, nn.Module):
         beside that structure; their vectors remain in registered buffers.
         """
         alloc_fields = (
-            "concepts", "raised", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
+            "concepts", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
@@ -4450,7 +4461,7 @@ class BaseModel(Mereology, nn.Module):
             raise ValueError('checkpoint relation/witness capacities or order blocks differ from construction: '
                              f'{construction!r} != {expected!r}')
         fields = (
-            "concepts", "raised", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
+            "concepts", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
@@ -4487,7 +4498,7 @@ class BaseModel(Mereology, nn.Module):
 
         next_id = int(saved.get("next_id", 1) or 1)
         known_ids = {0}
-        for name in ("concepts", "raised", "singletons", "retired",
+        for name in ("concepts", "singletons", "retired",
                      "identity", "reserved_word_symbols"):
             value = getattr(alloc, name, {})
             known_ids.update(int(v) for v in (
@@ -22030,11 +22041,6 @@ class BasicModel(BaseModel):
         # scored. Move word/argument positions only after those writes finish.
         for words, occupied in placements:
             self.languageSpace.parts_of_speech._place_groups(words, occupied)
-        # One promotion boundary after every active stream's placement.
-        if bool(active.any()):
-            owner = self._concept_owner()
-            from FamiliarTier import promote_candidates
-            promote_candidates(owner)
         fields = []
         registry = _boundary_registry(self)
         from ThoughtClosing import closing_question

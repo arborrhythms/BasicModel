@@ -1,17 +1,17 @@
 # Time, proprioception and implicit raising
 
-*Specification, 2026-12-11. **Steps 1–3 built (`b1543c9236`–`fb15594289`); Steps 4 and 8 integrated. Step 5 has a standalone prototype. The `ModelState` proprioception fold-in is built. Steps 6–7 remain.** An Item 1.1 deliverable, built alongside [Attention, `look` and `act`](2026-12-10-attention-look-act.md); remaining work is partitioned across **C1**, **C3**, and **X11–X14** in [todo](../../todo.md). It records Alec's rulings of 2026-12-11, made during the review of `95c9d23a2b` ([Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md#after-the-review-of-95c9d23a2b-2026-12-11)). The review began with the `.when` stamped on a row of LTM. Removing that stamp needs proprioception, and removing the explicit raising of orders, which read the stamp, needs the candidates refactored.*
+*Specification, 2026-12-11. **Steps 1–8 and the `ModelState` proprioception fold-in are integrated on `main`.** An Item 1.1 deliverable, built alongside [Attention, `look` and `act`](2026-12-10-attention-look-act.md); integration receipts and follow-up verification live in [todo](../../todo.md). It records Alec's rulings of 2026-12-11, made during the review of `95c9d23a2b` ([Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md#after-the-review-of-95c9d23a2b-2026-12-11)). The review began with the `.when` stamped on a row of LTM. Removing that stamp needs proprioception, and removing the explicit raising of orders, which read the stamp, needs the candidates refactored.*
 
-## Build status as of `6a84898ab0` (2026-12-12)
+## Build status (2026-12-12)
 
-| Area | Status as of `6a84898ab0` | Next queue |
+| Area | Status | Landed in |
 | --- | --- | --- |
-| Steps 1–3: no LTM `.when` stamp, `_clause_end_state` stamps nothing, age readers migrated, Sleep-only forgetting & pre-save Sleep | **Built** (`b1543c9236`–`fb15594289`) | Settled (Alec, 2026-12-12): keep `4D` whole-intension expectation input (no precomputed age difference) |
-| Proprioception modality (`WhereRegistry` `'proprioception'`, `now`, `attentionPercepts`, order-zero Σ `proprioceptive_input`, the carried state) | **Built** | The state carried on the model is owned by `Proprioception.CarriedState` and exposed on the record's rows (**C1**) |
-| Step 4: candidates take part in the graph + delayed activations | **Integrated** | **X13** (`codex/candidates-in-graph`) |
-| Step 5: field form of Π | **Standalone prototype** | **X14** (`codex/pi-field-form`) |
-| Step 6–7: Sleep LTM consolidation & explicit-raising removal | **Not built** | **C3** (after **X13–X14**) |
-| Step 8: `query` → `recall` rename + MTM recall caching | **Integrated** | **X12** (`codex/rename-query-to-recall`) |
+| Steps 1–3: no LTM `.when` stamp, `_clause_end_state` stamps nothing, age readers migrated, Sleep-only forgetting & pre-save Sleep | **Integrated** | `b1543c9236`–`fb15594289`; `4D` expectation input settled (Alec, 2026-12-12) |
+| Proprioception modality (`WhereRegistry` `'proprioception'`, `now`, `attentionPercepts`, order-zero Σ `proprioceptive_input`, the carried state) | **Integrated** | `Proprioception.CarriedState` (**C1**, `f890c81bc6`) |
+| Step 4: candidates take part in the graph + delayed activations | **Integrated** | **X13** (`e908edf1c2`) |
+| Step 5: field form of Π | **Integrated** | **X14** (`13f2a47b50`) |
+| Step 6–7: Sleep LTM consolidation & explicit-raising removal | **Integrated** | **C3** (`1ae52e44d7`) |
+| Step 8: `query` → `recall` rename + MTM recall caching | **Integrated** | **X12** (`cf8d08087d`) |
 
 Where a form is Claude's proposal and not Alec's ruling, it says so.
 
@@ -122,7 +122,7 @@ MTM refers to LTM and CognitiveState by index. Reading an indexed value makes no
 
 The principles are in [Architecture](../Architecture.md#decided-in-direction-raising-is-implicit-alec-2026-12-11).
 
-**What is explicit today, and goes:**
+**Explicit paths retired in Steps 6–7**
 
 | Path | Where | Covered by |
 | --- | --- | --- |
@@ -132,13 +132,13 @@ The principles are in [Architecture](../Architecture.md#decided-in-direction-rai
 | The raise on a stalled reading | `Spaces.maybe_raise_order` | Σ by time: A and A′ both come before the same B |
 | Things that occur together | `FamiliarTier` (percept collections, conjunctions) | Π over the field ([What a Π reads](#what-a-π-reads)) |
 
-`alloc.raised`, which these fill, is read at about a dozen places (`Spaces`, `ConceptIndex`, `ConceptHierarchy`, `ConceptLessons`, `ReferenceLedger`, `corpus_lessons`). About forty test files exercise the paths.
+Class readers use seated order, membership and declared class roles. Checkpoints no longer write `alloc.raised`. Binding may reuse a known identity. A count of repeated mentions cannot create one.
 
 **What the two principles do not give by themselves** (Claude's reading):
 
 - **Denial.** Order in time only adds membership. "X is not a Y" needs the against lane of the stored relation replayed by consolidation.
 - **Incidental sequence.** Every adjacent pair in a sentence also induces a membership. The penalty on the weights and repetition thin those; what is asserted and what is incidental differ in degree only.
-- **Consolidation's source.** `Consolidation.run_on_space` replays the queue the explicit closing fills (`pending_relations`). With that closing gone it must read LTM.
+- **Consolidation's source.** `Consolidation.run_on_space` reads live LTM relations during pre-save Sleep. A positioned operand takes evidence from its parent, including the parent's paired against row. The pairing link itself contributes no membership. An idea without an explicit referent must have a unique positive match at its own order. Replay combines repeated evidence by taking the maximum on each lane independently, then updates the corresponding Σ reads. The standalone queue remains available for maintenance without LTM.
 - **Sleep.** The save path must run Sleep, including consolidation, before serializing the model.
 
 ### Candidates
@@ -179,12 +179,36 @@ The field form (Claude's proposal, accepted by ruling 23):
 - **Co-occurrence.** A row with weight on coordinates that different concepts supply needs them all, since a product needs each factor.
 - **Width.** A full candidate row is as wide as the conceptual space and not as wide as the count of concepts.
 
-What it needs, none of it checked:
+Requirements checked by `test/test_item11_field_pi.py` and `test/test_layer_implicit_candidates.py`
 
 - Coordinates that are not negative at every order, since the Π works in the log domain.
 - A bounded sum where several active concepts share a coordinate. A probabilistic OR is proposed.
 - Acceptance that two active concepts in different places blend: a row cannot tell one concept at both coordinates from two concepts, one at each.
 - New symbol rows. The Π's width changes from the count of concepts to the width of the space, so rows and checkpoints of the present form do not carry over.
+
+#### Production read and migration (X14)
+
+In the version 4 conceptual store, `store.field_pi[k]` holds the learned
+products over source order `k`. At a higher rung the read uses the selected
+inventory addresses per stream, clamps the codes and evidence to [0, 1],
+and pools independently by order, place and lane. Candidate feedback uses
+the same code coordinates. The result supplies both ordinary and candidate
+Σ inputs. The bias and the delayed columns keep their original meanings.
+
+A candidate has one exponent per conceptual coordinate. Promotion keeps
+up to four concentrated coordinates in a free symbol slot of the same order.
+The slot is local to the block. Add the block start to get its Σ column.
+The `coordinates` and `exponents` tensors never contain concept addresses.
+For Sleep, reuse the ordinary rung read when replaying a scene. Applying
+`symbol_table.pi` alone only follows the explicit membership graph.
+
+Stated principals and reversible coverage remain addressable. Unpromoted
+slots retain their stated reads. A pre-field checkpoint starts with no
+promoted coordinate products and zero candidate feedback. Its old address
+candidates cannot be converted exactly, even at equal widths. Resume with
+fresh optimizer state for the changed parameters. New checkpoints retain
+coordinate indices, exponents, candidate weights and gains under distinct
+per-order keys.
 
 The alternative not taken tests each concept's vector against the row's cone and sums the matches by activity. It keeps concepts apart, costs concepts × dimensions for a row, and gives sameness only.
 

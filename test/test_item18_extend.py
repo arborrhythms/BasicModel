@@ -120,10 +120,10 @@ def test_36_definite_reads_the_held_identity_and_both_its_lanes(monkeypatch):
     from Extension import held_context,ConceptSet
     f=SentenceFixture(monkeypatch)
     members=tuple(f.noun(word) for word in ('a','b','c'))
-    from ConceptIndex import index_part_row
+    from definition_fixtures import declared_parent
     from Memory import SYMBOL
     common=f.noun('shared')
-    kinds=[index_part_row(f.cs,(SYMBOL,cid),(SYMBOL,common)) for cid in members]
+    kinds=[declared_parent(f.cs,(SYMBOL,cid),(SYMBOL,common)) for cid in members]
     assert len(set(kinds)) == 1
     kind=kinds[0]
     # Isolated operator coverage: §27.1 removes this declaration from

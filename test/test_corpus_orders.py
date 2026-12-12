@@ -1,5 +1,6 @@
 """Item 2.7 mechanisms; native learning is measured separately."""
 import pytest
+from Memory import OCCURRENCE, SYMBOL
 
 from test_orders_learned import equality_fixture, event, equal_close
 from nomination_fixtures import recurrent_word
@@ -7,11 +8,10 @@ from nomination_fixtures import recurrent_word
 
 def named_individual(cs, store, alloc, name, offset):
     word = recurrent_word(cs.interpret, [offset], [offset + 1], form=name)
-    first, second = event(cs, store, offset), event(cs, store, offset + 1)
-    equal_close(cs, store, first, word)
-    equal_close(cs, store, second, word)
-    equal_close(cs, store, event(cs, store, offset + 2), word)
-    individual = cs.interpret.forward(word)
+    from test_reference_close import known_concept
+    first = event(cs, store, offset)
+    individual = known_concept(cs, store.slots[store.index_of_row(first)])
+    cs.interpret.define(word, individual)
     assert individual != word and alloc.order_of(individual) == 1
     row = store.index_of_row(first)
     from ChainRead import point
@@ -34,7 +34,7 @@ def symbol_equality(cs, store, left, right):
         composition=composed, order=composed.order), evidence=(1., 0.))
 
 
-def test_two_witnessed_individuals_name_a_kind_without_forcing_any_order():
+def test_repeated_equality_records_members_without_naming_a_kind():
     from Memory import SYMBOL
     cs, store, alloc = equality_fixture()
     left = named_individual(cs, store, alloc, 'alpha', 1)
@@ -49,10 +49,10 @@ def test_two_witnessed_individuals_name_a_kind_without_forcing_any_order():
     symbol_equality(cs, store, other, word)
     assert not cs.definitions.objects(word)
     symbol_equality(cs, store, third, word)
-    kind = cs.interpret.forward(word)
-    assert kind != word and alloc.order_of(kind) == 2
+    assert cs.interpret.forward(word) is None
     assert alloc.order_of(word) == 0
-    assert set(alloc.parts.parts((SYMBOL, kind))) == {(SYMBOL, left), (SYMBOL, other), (SYMBOL, third)}
+    for member in (left, other, third):
+        assert alloc.parts.find(member, word) is not None
     assert alloc.singleton_values.data_ptr() == pointer
 
 
@@ -62,14 +62,13 @@ def test_an_unbound_label_keeps_first_witnesses_of_different_orders_independent(
     word = recurrent_word(cs.interpret, [5], [6], form='category')
     individual = named_individual(cs, store, alloc, 'alpha', 1)
     occurrence = event(cs, store, 5)
-    before = len(alloc.raised)
+    before = alloc.next_id - len(alloc.parts)
     calls = (lambda: symbol_equality(cs, store, individual, word),
              lambda: equal_close(cs, store, occurrence, word))
     for close in calls if member_first else reversed(calls):
         close()
-    assert len(alloc.raised) == before
+    assert alloc.next_id - len(alloc.parts) == before
     assert cs.interpret.forward(word) is None and alloc.order_of(word) == 0
-    snapshots = [entry for entry in alloc.singleton_members.values()
-                 if entry[0][1] in (individual, occurrence)]
-    assert len(snapshots) == 2
-    assert snapshots[0][2].data_ptr() != snapshots[1][2].data_ptr()
+    assert not alloc.singleton_members
+    assert alloc.parts.find(individual, word) is not None
+    assert alloc.parts.find((OCCURRENCE, occurrence), (SYMBOL, word)) is not None

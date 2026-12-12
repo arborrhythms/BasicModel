@@ -3,11 +3,15 @@ import torch
 from torch.nn.functional import normalize
 
 
-def classes(owner):
+def is_class(owner, cid):
     alloc = owner._concept_allocator
-    return ({key[1] for key in alloc.relate_idx if key[0] == 'part-base'}
-            | set(alloc.raised)
-            | {cid for cid, kinds in alloc.symbol_types.items() if 'class' in kinds})
+    return (('part-base', cid) in alloc.relate_idx
+            or 'class' in alloc.symbol_types.get(cid, ())
+            or ((alloc.seated_order(cid) or 0) > 0 and bool(members(owner, cid))))
+
+
+def classes(owner):
+    return {cid for cid in owner._concept_allocator.concepts if is_class(owner, cid)}
 
 
 def members(owner, identity):

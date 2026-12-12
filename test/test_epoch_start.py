@@ -7,7 +7,7 @@ import pytest
 from part_fixtures import stored_pair
 import torch
 
-from FamiliarTier import promote_identity
+from definition_fixtures import bind_known_identity
 from Memory import OCCURRENCE, RELATION, SYMBOL
 from Meaning import ConceptualMeaning
 from test_presentation_memory import begin, fixture, model_for, write
@@ -84,7 +84,7 @@ def test_other_order_active_definition_does_not_hide_remembered_identity():
     word=recurrent_word(owner.interpret, [23],[],form='label')
     first=write(store,points[0],'first')
     token=owner.mtm.open(first,kind=None,value=points[0],when=0,reading=word)
-    known=promote_identity(owner,token,word=word)
+    known=bind_known_identity(owner,token,word=word)
     begin(model)
     other=owner.new_concept()
     force_order(owner,other,2)
@@ -92,7 +92,10 @@ def test_other_order_active_definition_does_not_hide_remembered_identity():
     assert owner.interpret.define(word,other) is not None
     now=write(store,points[1],'again')
     token=owner.mtm.open(now,kind=None,value=points[1],when=1,reading=word)
-    assert promote_identity(owner,token,word=word)==known
+    from FamiliarTier import resolve_known_reference
+    resolve_known_reference(owner,token,1)
+    assert owner.mtm.entries[token].symbol is None
+    assert owner.interpret.referent(word) == other
     assert owner.definitions.objects(word)==tuple(sorted((known,other)))
     assert owner.interpret.denotations(word)==tuple(sorted((known,other)))
     assert owner.interpret.referent(word)==other

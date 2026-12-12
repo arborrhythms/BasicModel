@@ -19,26 +19,18 @@ def test_known_concept_read_preserves_the_parameter_magnitude():
     torch.testing.assert_close(cb.W.grad, torch.tensor([[1., 1.], [0., 0.]]))
 
 
-def test_promoting_a_candidate_initializes_only_its_new_row():
+def test_candidate_count_does_not_initialize_any_row():
     from test_attention_promotion import _fixture, _close
-    from FamiliarTier import observe_candidate, centroid, promote_candidates
+    from FamiliarTier import observe_candidate, centroid
     cs, rows = _fixture()
     support = {row: 1. for _, row in rows[:2]}
+    W = cs.similarity_codebook.W
+    before = W.detach().clone()
     for _ in range(3):
         key = observe_candidate(cs, 1, support)
         _close(cs)
-    W = cs.similarity_codebook.W
-    before = W.detach().clone()
-    expected = centroid(cs, support)
-    discovered = promote_candidates(cs)
-    assert len(discovered) == 1
-    row = cs._concept_row_of(discovered[0])
-    keep = torch.arange(len(W)) != row
-    torch.testing.assert_close(W[keep], before[keep], rtol=0, atol=0)
-    from ConceptPlacement import seed
-    torch.testing.assert_close(W[row], seed(discovered[0], W[row]))
-    torch.testing.assert_close(cs.similarity_codebook.trust.content[row], expected)
-
+    assert cs.mtm.entries[key].symbol is None
+    torch.testing.assert_close(W, before, rtol=0, atol=0)
 
 
 def test_admitting_a_phrase_does_not_compose_or_normalize_its_code():

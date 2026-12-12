@@ -250,111 +250,6 @@ class PartClosing:
             return head_idea(self.store, reference[1]) if reference[0] == RELATION else point(self.store, reference)
         return record['value'].point if not record['children'] else None
 
-    def _equality_member(self, reference):
-        from ChainRead import envelope, point
-        pool = self.owner.mtm
-        token = pool.token_of(reference[1] if reference[0] == SYMBOL else envelope(self.store, reference))
-        value = pool.value_of(token) if token is not None else point(self.store, reference)
-        return token, value
-
-    def _distinct_member(self, member, token, value, witness):
-        other, other_token, previous = witness
-        if member == other:
-            return False
-        if token is not None and other_token is not None:
-            return token != other_token and not torch.equal(value.detach().to(previous), previous)
-        start = self.store.when_start
-        if token is None and other_token is None and member[0] == other[0] == OCCURRENCE and start is not None:
-            return not torch.equal(value[start-WHERE_WIRES:start+4].detach().to(previous), previous[start-WHERE_WIRES:start+4])
-        return False
-
-    def observe_members(self, left, right, evidence_refs, words=(None, None)):
-        """Both endpoints see the same admitted row, including a promoted token's origin."""
-        from util import TheXMLConfig
-        threshold = float(TheXMLConfig.space('ConceptualSpace', 'raiseEvidence', 0.))
-        if not 0 <= threshold <= 1:
-            raise ValueError('raiseEvidence must lie in [0, 1]')
-        row = self.parts.find(*evidence_refs)
-        if row is None:
-            raise ValueError('equality observation requires its durable evidence')
-        if left == right or not float(self.parts.truth_plus[row]) > threshold:
-            return
-        if left[0] == right[0] == SYMBOL:
-            # The statement that the two are the same: one symbol holding
-            # both, found by its fit or made.
-            self.owner.same_thing(left[1], right[1])
-        for member, side, word in ((left, right, words[1]), (right, left, words[0])):
-            self._admit_member(member, side, word, evidence_refs, threshold)
-
-    def _admit_member(self, member, side, word, evidence_refs, threshold):
-        from ConceptIndex import index_part_row, unbound_label
-        if (SYMBOL, NULL_CONCEPT) in (member, side):
-            return
-        order = self.owner._concept_source_order(member)
-        if order < 0:
-            return
-        shared_order = self.owner._concept_source_order(side)
-        if (side[0] == SYMBOL and ('part-base', side[1]) in self.alloc.relate_idx
-                and order + 1 == shared_order):
-            index_part_row(self.owner, member, side)
-            return
-        key = side[1] if side[0] == SYMBOL else side
-        shared = side
-        if side[0] == OCCURRENCE:
-            shared_token, _ = self._equality_member(side)
-            if shared_token is not None:
-                key = shared_token
-                shared = (OCCURRENCE, int(shared_token[-1]))
-        parent = self.alloc.relate_idx.get(('part-kind', shared, order + 1))
-        if parent is not None:
-            index_part_row(self.owner, member, (SYMBOL, parent))
-            return
-        if order != shared_order:
-            if not unbound_label(self.owner, side):
-                return
-            key = (side, order)
-        token, value = self._equality_member(member)
-        if value is None or (token is None and member[0] != OCCURRENCE):
-            return
-        # The first witness holds the equality class seat; the next distinct
-        # witness promotes directly via index_part_row / Consolidation without raiseCount.
-        members = []
-        seat = key
-        witness = self.alloc.singleton_members.get(seat)
-        if witness is not None:
-            old_refs = self.alloc.singleton_rows.get(seat, (witness[0], side))
-            old_row = self.parts.find(*old_refs)
-            if (old_row is not None and float(self.parts.truth_plus[old_row]) > threshold
-                    and self.owner._concept_source_order(witness[0]) == order):
-                if old_refs == evidence_refs or not self._distinct_member(member, token, value, witness):
-                    return
-                members.append(witness[0])
-        if not members:
-            self.alloc.remember_singleton(seat, member, token, value, replace=True)
-            self.alloc.singleton_rows[seat] = evidence_refs
-            return
-        if all(ref[0] == SYMBOL for ref in (*members, member)):
-            # Check for an existing fit first: a concept one order above the
-            # members whose entries read their symbols and nothing else.
-            fit = self.owner.concept_fit([ref[1] for ref in (*members, member)], order + 1)
-            if fit is not None and ('part-kind', shared, order + 1) not in self.alloc.relate_idx:
-                self.alloc.relate_idx['part-kind', shared, order + 1] = fit
-                self.alloc.relate_idx['part-base', fit] = shared
-        parent = index_part_row(self.owner, members[0], shared)
-        for admitted in (*members[1:], member):
-            if index_part_row(self.owner, admitted, shared) != parent:
-                raise RuntimeError('equality witnesses disagree on their shared parent')
-        names = (word,) if 'word' in self.alloc.symbol_types.get(word, ()) else ()
-        if not names and side[0] == SYMBOL:
-            names = ((side[1],) if 'word' in self.alloc.symbol_types.get(side[1], ())
-                     else self.owner.definitions.words(side[1]))
-        for name in names:
-            self.owner.interpret.define(name, parent)
-
-    def _observe_equality(self, left, right, record, pair):
-        words = tuple(child['value'].word_id for child in record['children'])
-        self.observe_members(left, right, (left, right), words)
-
     def occurrence_reference(self, record):
         """The identity a located mention carries, readable before admission."""
         if record.get('selected_reference') is not None:
@@ -595,24 +490,11 @@ class PartClosing:
                 left, right = right, left
             row = self._pair(left, right, pair, surprise)
             self.edges.append(row)
-            if term.operation == 'define':
+            if term.operation in ('equal', 'define'):
                 # A kept definition consists of ordinary Part rows. Its
                 # opposite direction is not a new durable relation kind.
                 reverse = self._pair(right, left, pair, surprise)
                 self.edges.append(reverse)
-            if (self.working is None and assertion and left[0] == SYMBOL
-                    and right[0] == SYMBOL and pair[0] > 0
-                    and hasattr(self.owner, 'queue_relation')):
-                self.owner.queue_relation(
-                    int(left[1]), int(right[1]),
-                    row_handle=int(row), kind='is-a' if term.operation == 'is-a' else 'has-a', trust=float(pair[0]),
-                )
-                if term.operation == 'define':
-                    self.owner.queue_relation(
-                        int(right[1]), int(left[1]),
-                        row_handle=int(reverse), kind='has-a', trust=float(pair[0]),
-                    )
-            promoted = False
             if self.working is None and assertion and term.operation in ('equal', 'define', 'part', 'assertPart') and pair[0] > 0:
                 from FamiliarTier import define_pending
                 if 'percept_value' in children[0]:
@@ -624,7 +506,6 @@ class PartClosing:
                     other_word = children[1]['value'].word_id
                     self.owner.__dict__.setdefault('_kept_definition_witnesses', []).append(
                         (left, right, None, other_word, True))
-                    promoted = True
                 elif (term.operation in ('equal', 'define') or left[0] != SYMBOL or right[0] != SYMBOL
                       or not (self.owner.interpret.no_object(left[1])
                               and self.owner.interpret.no_object(right[1]))):
@@ -632,13 +513,11 @@ class PartClosing:
                     # Neither supplies a witnessed object for a definition.
                     word = children[0]['value'].word_id
                     word = None if word in (None, -1, 0) else word
-                    promoted = define_pending(self.owner, left, right, word=word)
-                    if not promoted:
+                    resolved = define_pending(self.owner, left, right, word=word)
+                    if not resolved:
                         self.owner.__dict__.setdefault('_kept_definition_witnesses', []).append((left, right, word, None, False))
             if self.working is None and assertion and term.operation in ('equal', 'define'):
                 self.alloc.singletons.add(right[1] if right[0] == SYMBOL else right)
-                if not promoted:
-                    self._observe_equality(left, right, record, pair)
             result = RELATION, row
         self._entries[id(term)] = result
         self.symbols[id(term)] = result[1] if result[0] == SYMBOL else None

@@ -93,13 +93,13 @@ def test_objectless_field_word_survives_checkpoint(tmp_path):
 
 def test_taxonomy_keeps_the_forms_derived_from_definition_rows():
     from test_cs_sparse_weights import _cs
-    from ConceptIndex import index_part_row
+    from definition_fixtures import declared_parent
     cs = _cs(nS=64, order=3)
     # Words with no object stand for themselves.
     whole, none = recurrent_interpretation(cs, [7], [1], key='animal')
     part, _ = recurrent_interpretation(cs, [8], [1], key='cat')
     assert none is None
-    parent = index_part_row(cs, part, whole)
+    parent = declared_parent(cs, part, whole)
     assert parent in cs.word_concepts('animal')
     assert cs._concept_source_order(parent) == cs._concept_source_order(part) + 1
 
