@@ -85,6 +85,8 @@ Attention still selects an explicit binding.
 
 ## Later milestone — execute several object trees together
 
+See the [implementation plan and acceptance tests](2026-12-12-item10-recalled-trees.md) for direct recall, S0 eligibility and typed execution.
+
 Keep one attention loop. Each successful `remember()` contributes the selected
 closed object tree to the row's WFF and leaves the working roots intact. Repeating
 the call on an unchanged root adds nothing. Preserve the ordered operands of each

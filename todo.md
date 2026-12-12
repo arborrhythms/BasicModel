@@ -46,6 +46,7 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
     - **Open**. Recheck the six `test/test_item17_echo.py` cases including the retired `walk emitted` key. Triage the remaining groups in the linked report and rerun the sweep in a full checkout to establish the new count.
 
 - **X16 — Item 1.0: STM as an Array of Roots in Cognition (`branch: codex/item10-stm-roots-impl`, [spec](doc/plans/2026-12-11-stm-roots-in-cognition.md)):**
+  - Follow the [direct recall and concurrent tree plan](doc/plans/2026-12-12-item10-recalled-trees.md) for higher-order S0 storage, direct LTM-to-STM access and parallel execution.
   - Review the [first milestone](doc/STM.md#item-10-working-roots) and [root tests](test/test_item10_stm_roots.py). Remaining work includes retiring the inverse position index after migrating its readers and comparing parallel execution of recalled trees with serial execution.
 
 - **X17 — Item 1.1 Learning Gates & Voluntary `act()` Convergence (`branch: codex/item11-learning-gates`):**
