@@ -325,26 +325,23 @@ def _native_word_fields(model):
 def _attention_trace(model):
     """Observe each look's request and what it returned, without choosing
     or replaying an act."""
-    import SentenceAttends
     from SentenceAttends import Attends
     walks, current = [], []
-    run, requested = Attends.run, SentenceAttends.attend
+    run = Attends.run
 
-    def observed_request(model_, units, **kwargs):
-        result = requested(model_, units, **kwargs)
-        if current and model_ is model:
+    def observed_request(module, args, result):
+        if current:
             asked = (result[..., 0] > 0).nonzero().tolist()
-            current[-1]['requests'].append([[row, stream] for row, stream in asked])
-        return result
+            current[-1]['requests'].append(asked)
 
-    def observed_run(path, **kwargs):
+    def observed_run(path, *args, **kwargs):
         if path.model is not model:
-            return run(path, **kwargs)
+            return run(path, *args, **kwargs)
         state = path.walk
         item = dict(requests=[], limit=state.limit.tolist(), spans=state.spans.tolist())
         current.append(item)
         try:
-            result = run(path, **kwargs)
+            result = run(path, *args, **kwargs)
             item.update(actions=result.actions.tolist(), accepted=result.accepted.tolist(),
                         descended=result.descended.tolist(), looks=result.looks.tolist(), turns=[
                             dict(extent=field['extent'].tolist(), active=field['active'].tolist(),
@@ -356,11 +353,15 @@ def _attention_trace(model):
         finally:
             current.pop()
 
-    Attends.run, SentenceAttends.attend = observed_run, observed_request
+    reader = getattr(model, 'request_read', None)
+    hook = reader.register_forward_hook(observed_request) if reader is not None else None
+    Attends.run = observed_run
     try:
         yield walks
     finally:
-        Attends.run, SentenceAttends.attend = run, requested
+        Attends.run = run
+        if hook is not None:
+            hook.remove()
 
 
 def _references(meaning):
@@ -605,22 +606,18 @@ def units_across_modality(model):
     return dict(sorted(Counter(order for _, order, _ in units(model._concept_owner())).items()))
 
 
-#: The operators that run in the echo lesson (plan §9.11, §9.15, 5):
-#: ``look``, ``enqueue`` to put what a look took in STM, where the answer
-#: is read from, and ``done`` to close the sentence. With no generate rule and
-#: no thought operator running, the answer is one output
-#: (:meth:`Language.LanguageSpace.answers_once`).
-ECHO_OPERATORS = ('look', 'enqueue', 'done')
+# A look supplies a live symbol. Only a voluntary act speaks it.
+ECHO_OPERATORS = ('look', 'enqueue', 'done', 'act')
 
 
-def begin_echo_lesson(model, *, include_act=False):
-    """Raise the operators of the echo lesson (:data:`ECHO_OPERATORS`) that
-    do not run yet (:meth:`Language.LanguageSpace.make_available`), the
-    assessment's step from ``look`` alone to ``look``, ``enqueue`` and ``done``.
-    Pass ``include_act=True`` to also open motor ``act``. Returns the names raised."""
+def begin_echo_lesson(model, *, include_act=True):
+    """Open the motor echo grammar. Isolated nonmotor probes may opt out."""
     language = model.languageSpace
-    targets = (*ECHO_OPERATORS, 'act') if include_act else ECHO_OPERATORS
-    raised = tuple(name for name in targets if not bool(language.runs(name)))
+    targets = ECHO_OPERATORS if include_act else ECHO_OPERATORS[:-1]
+    # A restored rule may be enabled while its compose-tree slot is closed.
+    raised = tuple(name for name in targets if not bool(language.runs(name))
+                   or (name in getattr(language, 'TREE_OPERATORS', ())
+                       and not bool(language.tree_runs()[language.TREE_OPERATORS.index(name)])))
     for name in raised:
         language.make_available(name)
     return raised
@@ -635,7 +632,7 @@ def operator_order():
     over (Alec, 2026-12-05: "Babies babble. Repeated unaries are part of
     the learning process."; negation and ``ask`` wait for a basic
     understanding). ``look`` runs from the start and
-    :func:`begin_echo_lesson` raises ``enqueue`` and ``done``; the fragments and the
+    :func:`begin_echo_lesson` raises ``enqueue``, ``done`` and ``act``; the fragments and the
     delimiters are not in the order. A test of named operators as a unit
     need not follow it: it names what runs (``rulesAvailable``)."""
     from AgeChart import measured_rows

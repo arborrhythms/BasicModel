@@ -7,8 +7,7 @@ from unittest.mock import patch
 
 import torch
 from AgeChart import Question, chart, early_lessons, echo_lesson
-from Assessment import assess_age, begin_echo_lesson, present_context
-from What import What
+from Assessment import assess_age, begin_echo_lesson
 
 
 def save_checkpoint(model, path):
@@ -25,49 +24,9 @@ def teach(model, cases, optimizer, *, previous_input=False):
     teacher = getattr(model, 'teacher', None)
     if teacher is not None and hasattr(teacher, 'teach_stage'):
         return teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
-    data = model.inputSpace.data
-    previous = data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses
-    try:
-        model.train()
-        if previous_input:
-            if any(len(q.context) != 1 or q.context[0] != q.answer for q in cases):
-                raise ValueError('temporal practice requires one preceding answer presentation')
-            data.train_input = [text for q in cases for text in (*q.context, q.text)]
-            data.source_addresses = {'train': [dict(document=i // 2, sentence=i % 2)
-                                                for i in range(len(data.train_input))]}
-        else:
-            data.train_input = [case.text for case in cases]
-            data.source_addresses = {'train': [dict(document=i, sentence=0)
-                                                for i in range(len(cases))]}
-        data.text_answers = None if previous_input else {'train': [case.answer for case in cases]}
-        for index, case in enumerate(cases):
-            try:
-                model.begin_presentation()
-                data.has_supervised_outputs = not previous_input and case.answer is not None
-                present_context(model, case.context)
-                source = model.inputSpace.prepInput([case.text])
-                if previous_input:
-                    question = What.past(2 * index + 1)
-                elif case.answer is None:
-                    question = What.present(index)
-                else:
-                    question = What.supervised(index, prompt=case.prompt)
-                model._thought_document_ends = (True,)
-                batch, _ = model.runBatch(train=True, optimizer=optimizer, batchSize=1,
-                    split='train', questions=(question,),
-                    batch_override=(source, torch.empty(1, 0, device=source.device)))
-                if batch is None:
-                    raise RuntimeError(f'no training result for presentation {index}')
-                del batch
-            finally:
-                model._thought_document_ends = ()
-                model.End()
-                model.flush_word_buffers()
-                model.dispatch_per_row_reset([True])
-                model.dispatch_soft_reset()
-                model.post_tick_compact()
-    finally:
-        data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses = previous
+    # Small students without a Teacher use the identical staging contract.
+    from Teacher import Teacher
+    return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
 
 
 def recall_diagnostics(model):
@@ -189,7 +148,7 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
                         report['recall_diagnostics'] = recall_diagnostics(model)
                 record('exhausted')
                 break
-            if name == echo:
+            if name in (echo, 'one word', 'recognise a form'):
                 begin_echo_lesson(model, include_act=True)
             if prepare is not None and resume is None and not attempts:
                 if prepare(model, optimizer) is False:
@@ -201,7 +160,7 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
                 attempt = attempts.get(name, 0) + 1
                 guided = guide_recall(model, optimizer, attempt)
                 report.setdefault('recall_practice', []).append(dict(attempt=attempt, skills=guided))
-            teach(model, lessons[name], optimizer)
+            teach(model, lessons[name], optimizer, previous_input=name == 'one word')
             attempt = attempts.get(name, 0) + 1
             if reinforce is not None:
                 check = reinforce(model, optimizer, name, attempt)

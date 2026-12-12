@@ -93,6 +93,30 @@ def graded_cohorts(filename, stages):
         yield stage, splits
 
 
+def cloud_questions():
+    """Ask about different participants and objects in the same observation.
+
+    The question is read first so it can guide attention during the scene.
+    Each presentation has one ordinary path. No target, state coordinate or
+    reading label is supplied to the observer.
+    """
+    casts = {'train': [('Alec', 'Bea'), ('Cora', 'Dan')],
+             'validation': [('Eve', 'Finn')], 'test': [('Gia', 'Hugo')]}
+    splits = {}
+    for split, pairs in casts.items():
+        cases = []
+        for a, b in pairs:
+            for left, right in ((a, b), (b, a)):
+                for first, second in (('book', 'ball'), ('ball', 'book')):
+                    scene = f'{left} carries a {first} and {right} carries a {second}.'
+                    for person, item in ((left, first), (right, second)):
+                        for cue, answer in ((f'Who carries the {item}?', person),
+                                            (f'What does {person} carry?', item)):
+                            cases.append(Question(scene, answer, context=(cue,)))
+        splits[split] = cases
+    return splits
+
+
 def modal_questions():
     """Teach the four evidence regions using independent witnesses to two events.
 
@@ -164,6 +188,7 @@ def cohorts(local_root, speech=None):
             yield str(entry.get('path') or entry['file']), splits
     yield from graded_cohorts('exercises.jsonl', LEVELS[3:])
 
+    yield 'guided scene questions', cloud_questions()
     yield 'modal evidence', modal_questions()
     yield 'passage-transfer', passage_questions()
 
@@ -308,9 +333,7 @@ def practice_recall(model, optimizer, attempt):
             teach(model, cases, optimizer)
             record[skill]['after'] = _text_row(model, cases)
             break
-    # The native temporal request exercises memory, but the text-generation
-    # objective only scores supervised questions. Supply the same alternatives
-    # for two different preceding names, then withdraw the alternatives.
+    # Score the previous input natively, then practice with paired choices.
     teach(model, fixed, optimizer, previous_input=True)
     choices = []
     for first, second in zip(fixed[::2], fixed[1::2]):
@@ -381,7 +404,7 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
             chosen = [rows[(attempt - 1) % len(rows)] for rows in by_answer.values()]
             return [Question('What was there?', q.answer,
                     context=(dict(q.text, text=q.answer),)) for q in chosen]
-        teach(model, cases('train'), optimizer)
+        teach(model, cases('train'), optimizer, previous_input=task == 'one word')
         teach(model, counted_scenes('train'), optimizer)
         return dict(ao_childes=_text_row(model, cases('validation')),
                     counted_scenes=_text_row(model, counted_scenes('validation')))
@@ -397,7 +420,7 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
             present_context(model, (name,) * model._concept_owner().concept_mint_count)
             model.dispatch_per_row_reset([True])
         teach(model,[Question(name,name) for name in names],optimizer)
-        teach(model,[q for q in recall if q.text==recall[0].text],optimizer)
+        teach(model, [q for q in recall if q.text == recall[0].text], optimizer, previous_input=True)
     stages = completed_stages(prior) if prior and (prior/'stages.json').is_file() else []
     resumed_count = len(stages)
     baseline = (prior or output)/'M0.ckpt'
@@ -487,7 +510,10 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
             stages.append(record)
             write()
             for epoch in range(epochs):
-                teach(model,split['train'],optimizer)
+                if name.startswith('child-directed-recall-'):
+                    teach(model, split['train'], optimizer, previous_input=True)
+                else:
+                    teach(model, split['train'], optimizer)
                 held = [q for q in split.get('validation', ()) if q.answer is not None]
                 if held:
                     with torch.compiler.set_stance('force_eager'):

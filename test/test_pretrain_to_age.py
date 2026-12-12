@@ -58,12 +58,16 @@ def test_loop_reloads_before_advancing_and_stops_on_exhaustion(tmp_path, monkeyp
         model.age.fill_(age)
         return dict(age=age, rows=[dict(status='failed', measure='recognise a form' if age else 'one word')])
     monkeypatch.setattr(runner, 'assess_age', assess)
-    taught = []
-    monkeypatch.setattr(runner, 'teach', lambda model, cases, optimizer: taught.append((model, cases)))
+    taught, opened = [], []
+    monkeypatch.setattr(runner, 'begin_echo_lesson',
+                        lambda model, *, include_act: opened.append((model, include_act)))
+    monkeypatch.setattr(runner, 'teach', lambda model, cases, optimizer, *, previous_input:
+                        taught.append((model, cases, previous_input)))
     result = runner.run(tmp_path / 'config.xml', tmp_path / 'run', .75, 1)
     assert result['checkpoints'] == ['age-0.70.ckpt']
     assert result['status'] == 'exhausted' and result['first_unmet'] == 'recognise a form'
-    assert taught == list(zip(models, early_lessons('train').values()))
+    assert taught == list(zip(models, early_lessons('train').values(), (True, False)))
+    assert opened == [(model, True) for model in models]
 
 def test_train_to_age_rejects_numeric_output_before_scoring(tmp_path, monkeypatch):
     import pytest
@@ -89,6 +93,9 @@ def test_temporal_practice_resolves_only_the_previous_input_of_each_episode():
     observed = []
     def batch(*, questions, **kwargs):
         q, = questions
+        from What import WhatRelation
+        assert q.relation == WhatRelation.PAST
+        assert not data.has_supervised_outputs and data.text_answers is None
         observed.append((q.where, q.offset, data.what(q).what))
         return object(), None
     model = SimpleNamespace(inputSpace=SimpleNamespace(data=data, prepInput=lambda rows: torch.ones(1)),
@@ -100,3 +107,59 @@ def test_temporal_practice_resolves_only_the_previous_input_of_each_episode():
     teach(model, cases, None, previous_input=True)
     assert observed == [(1, -1, 'Ash'), (3, -1, 'Bay')]
     assert (data.train_input, data.source_addresses, data.text_answers, data.has_supervised_outputs) == prior
+
+
+def test_guided_scene_training_reads_each_cue_before_the_same_field():
+    import torch
+    from Teacher import Teacher
+    from What import WhatRelation
+    from data import Data
+    from educate import cloud_questions
+    from pretrain_to_age import teach
+
+    cases = cloud_questions()['train'][:4]
+    data = Data()
+    events = []
+
+    def prepare(rows):
+        events.append(rows[0])
+        return torch.ones(1)
+
+    def batch(*, questions, **kwargs):
+        question, = questions
+        assert question.relation == WhatRelation.SUPERVISED
+        assert question.prompt is None
+        events.append(data.what(question).what)
+        return object(), None
+
+    model = SimpleNamespace(inputSpace=SimpleNamespace(data=data, prepInput=prepare),
+                            teacher=Teacher(data), train=lambda: None, End=lambda: None,
+                            understand=lambda x: None, begin_presentation=lambda: None,
+                            flush_word_buffers=lambda: None, dispatch_soft_reset=lambda: None,
+                            post_tick_compact=lambda: None, dispatch_per_row_reset=lambda mask: None,
+                            runBatch=batch)
+    teach(model, cases, None)
+    assert events == [value for case in cases for value in (*case.context, case.text, case.answer)]
+    assert len(set(events[::3])) == 4 and len(set(events[1::3])) == 1
+
+
+def test_teacher_curriculum_opens_motor_and_scores_previous_names(monkeypatch):
+    from Teacher import Teacher
+    from data import Data
+
+    teacher = Teacher(Data())
+    enabled = {'look'}
+    language = SimpleNamespace(runs=enabled.__contains__, make_available=enabled.add)
+    model = SimpleNamespace(languageSpace=language)
+    staged = []
+
+    def observe(student, cases, optimizer, *, previous_input):
+        assert student is model
+        assert enabled == {'look', 'enqueue', 'done', 'act'}
+        staged.append((cases, previous_input))
+
+    monkeypatch.setattr(teacher, 'teach_stage', observe)
+    lessons = early_lessons('train')
+    teacher.teach_curriculum(model, [(name, cases, ()) for name, cases in lessons.items()],
+                             optimizer=object())
+    assert staged == [(lessons['one word'], True), (lessons['recognise a form'], False)]
