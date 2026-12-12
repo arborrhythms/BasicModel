@@ -256,3 +256,47 @@ def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network(
     finally:
         model.End()
         model.symbolSpace.soft_reset()
+
+
+def test_proprioception_takes_rows_of_the_field_and_the_trunk_reads_them():
+    """The record sits on rows of the cognitive state after every other, on
+    the for lane, and only in the present field. With the trunk's read of
+    them at its start the units are those of a state without the record;
+    once it is not, lighting one row changes the units, and a row past the
+    record does not exist to be lit."""
+    from RequestRead import RequestRead
+    from Proprioception import SEATS, seated
+    B, V = 2, 6
+    opened = torch.rand(B, V, 2)
+    for bind in (0, 3):
+        cog = CognitiveState.from_open(opened, primed=torch.rand(B, V, 2), bind_slots=bind)
+        record = torch.zeros(B, 9)
+        record[0, 2] = record[1, 5] = 1.
+        with_record = cog.with_proprioception(seated(record))
+        assert with_record.effective_base == V and with_record.bind_slots == bind
+        assert with_record.symbols.shape[1] == V + bind + SEATS
+        assert torch.equal(with_record.symbols[:, :V + bind], cog.symbols)
+        assert torch.equal(with_record.proprio_slice[:, :9, 0], record)
+        assert not bool(with_record.proprio_slice[..., 1].any()) and not bool(with_record.proprio_slice[:, 9:].any())
+        for name in ('primed', 'opened'):
+            assert not bool(getattr(with_record, name)[:, V + bind:][:, bind:].any())
+        assert torch.equal(with_record.bind_slice, cog.bind_slice)
+        assert torch.equal(with_record.detached().proprio_slice, with_record.proprio_slice)
+        with pytest.raises(ValueError):
+            with_record.with_proprioception(seated(record))
+        rr = RequestRead(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None)
+        found = torch.ones(B, dtype=torch.bool)
+        plain = rr.encode_cognitive_state(cog, found)
+        torch.testing.assert_close(rr.encode_cognitive_state(with_record, found), plain, rtol=0, atol=0)
+        with torch.no_grad():
+            rr.proprio_proj.weight.copy_(torch.rand_like(rr.proprio_proj.weight) + .5)
+            rr.first.bias.fill_(1.)        # keep the units off the rectifier's floor
+        lit = rr.encode_cognitive_state(with_record, found)
+        base = rr.encode_cognitive_state(cog, found)
+        assert bool((lit - base).abs().gt(0).any(-1).all())
+        other = torch.zeros(B, 9)
+        other[0, 3] = other[1, 5] = 1.
+        moved = rr.encode_cognitive_state(cog.with_proprioception(seated(other)), found)
+        assert not torch.equal(moved[0], lit[0]) and torch.equal(moved[1], lit[1])
+    with pytest.raises(ValueError):
+        seated(torch.zeros(B, SEATS + 1))

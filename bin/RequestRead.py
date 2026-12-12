@@ -203,6 +203,11 @@ class RequestRead(nn.Module):
         self.state_weight = nn.Parameter(self.first.weight.new_zeros(self.width, 2 * WHERE_WIRES + WHEN_WIRES))
         self.tail_proj = nn.Linear(8, self.width, bias=False, device=device)
         nn.init.zeros_(self.tail_proj.weight)
+        # Proprioception's rows of the field, one value each. Silent at the
+        # start: the units are then those of a read without them.
+        from Proprioception import SEATS
+        self.proprio_proj = nn.Linear(SEATS, self.width, bias=False, device=device)
+        nn.init.zeros_(self.proprio_proj.weight)
         self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
@@ -356,6 +361,8 @@ class RequestRead(nn.Module):
             # ``stack_weight``: it is read at zero, as it starts.
             state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
             state_dict.setdefault(prefix + 'tail_proj.weight', torch.zeros_like(self.tail_proj.weight))
+            # A checkpoint made before proprioception reads its rows at zero.
+            state_dict.setdefault(prefix + 'proprio_proj.weight', torch.zeros_like(self.proprio_proj.weight))
             state_dict.setdefault(prefix + 'ask_against.weight', torch.zeros_like(self.ask_against.weight))
             if self.ask_against.bias is not None:
                 state_dict.setdefault(prefix + 'ask_against.bias', self.ask_against.bias.detach().clone())
@@ -377,7 +384,7 @@ class RequestRead(nn.Module):
             return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
         return torch.zeros((B, 8), device=device, dtype=dtype)
 
-    def units(self, x, state=None, stack=None, tail=None):
+    def units(self, x, state=None, stack=None, tail=None, proprio=None):
         """The read's units from ``x`` (:meth:`given`), the last look's place
         ``state`` and the STM ``stack``, a state tuple
         (:class:`Memory.STMChunks`) as the parse holds it."""
@@ -386,6 +393,8 @@ class RequestRead(nn.Module):
             hidden = hidden + F.linear(state.to(hidden), self.state_weight)
         if tail is not None and hasattr(self, 'tail_proj') and self.tail_proj is not None:
             hidden = hidden + self.tail_proj(tail.to(device=hidden.device, dtype=hidden.dtype))
+        if proprio is not None:
+            hidden = hidden + self.proprio_proj(proprio.to(device=hidden.device, dtype=hidden.dtype))
         if stack is not None:
             if self.stm_proj is not None:
                 from Memory import STMChunks
@@ -420,7 +429,8 @@ class RequestRead(nn.Module):
         primed_b = cognitive_state.primed[:, :base, :]
         x = self.given(opened_b, primed_b, found)
         tail = self._tail_features(cognitive_state, x.device, x.dtype) if has_tail else None
-        return self.units(x, state, stack, tail=tail)
+        proprio = cognitive_state.proprio_slice[..., 0] if int(cognitive_state.proprio_slots) else None
+        return self.units(x, state, stack, tail=tail, proprio=proprio)
 
     def request(self, h):
         """The request ``[V, B, 2]``: learned sought and avoided lanes over concepts."""

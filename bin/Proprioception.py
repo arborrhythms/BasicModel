@@ -8,11 +8,29 @@ for each operator on the menu, lit for the one that was drawn, and then the
 rows of :data:`LOOP_ROWS`. Each round replaces the last, and no row carries
 a gradient.
 
+The record is part of the field Attention reads: it takes reserved rows of
+the cognitive state after the concepts' (:meth:`CognitiveState.with_proprioception`),
+:data:`SEATS` of them, each row's presence on its for lane.
+
 The rows of Attention's own percepts, the now, and the range of places
 (``WhereRegistry``) with its Π are not built yet
 (doc/plans/2026-12-11-time-proprioception-and-implicit-raising.md).
 """
 import torch
+import torch.nn.functional as F
+
+#: The rows of the field kept for the record. A menu and the loop's rows
+#: must fit them.
+SEATS = 128
+
+
+def seated(record):
+    """The record ``[B, R]`` on its seats ``[B, SEATS, 2]``: presence on
+    the for lane, nothing against, and the seats past the record silent."""
+    if record.shape[-1] > SEATS:
+        raise ValueError(f'proprioception has {SEATS} rows; the record needs {record.shape[-1]}')
+    presence = F.pad(record, (0, SEATS - record.shape[-1]))
+    return torch.stack((presence, torch.zeros_like(presence)), -1)
 
 #: The rows after the operators' own: the chosen operator did not run;
 #: words are left unread; a unit was looked at and is not yet enqueued;

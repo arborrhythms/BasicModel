@@ -32,8 +32,8 @@ def recorded(model, monkeypatch):
             opened.append(dict(reads=len(reads), choices=len(choices)))
         return attend(model, given, open=open)
 
-    def read_units(self, x, state=None, stack=None, tail=None):
-        result = units(self, x, state, stack, tail=tail)
+    def read_units(self, x, state=None, stack=None, tail=None, proprio=None):
+        result = units(self, x, state, stack, tail=tail, proprio=proprio)
         reads.append(dict(x=x.detach().clone(), state=None if state is None else state.detach().clone(),
                           stack=None if stack is None else tuple(v.detach().clone() for v in stack),
                           tail=None if tail is None else tail.detach().clone(), units=result.detach().clone(),

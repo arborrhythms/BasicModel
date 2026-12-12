@@ -2059,6 +2059,18 @@ class Attends:
             tail_seats=pool_tail,
             bind_slots=(s.bind_slots if pool_tail is not None else 0),
         )
+        record = None
+        if getattr(chooser, 'use_proprioception', False):
+            # Proprioception's record of the last round, as this round finds
+            # it: rows of the field Attention reads.
+            from Proprioception import last_round, seated
+            record = last_round(
+                rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
+                motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
+                else torch.ones_like(words_left))
+            cog = cog.with_proprioception(seated(record))
+            if not torch.compiler.is_compiling():
+                self.proprioception = record
         att_net = getattr(s, 'attention_network', None)
         use_att_net = (
             att_net is not None
@@ -2094,6 +2106,7 @@ class Attends:
                         id(left), getattr(left, '_version', None),
                         None if held_stack is None else tuple((id(t), getattr(t, '_version', None)) for t in held_stack),
                         None if pool_tail is None else (id(pool_tail), getattr(pool_tail, '_version', None)),
+                        None if record is None else tuple(record.flatten().tolist()),
                         bool(torch.is_grad_enabled()),
                         None if att_proj is None else getattr(att_proj.weight, '_version', None),
                         bool(use_att_net),
@@ -2123,14 +2136,6 @@ class Attends:
                 delimiter_context=inputs.delimiter_context,
                 separate=chooser.separate_chooser,
             )
-        if getattr(chooser, 'use_proprioception', True) and not torch.compiler.is_compiling():
-            # Proprioception's record of the last round, as this round finds
-            # it. Nothing reads it yet (Attention specification, step 3).
-            from Proprioception import last_round
-            self.proprioception = last_round(
-                rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
-                motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
-                else torch.ones_like(words_left))
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, tree_key, left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,

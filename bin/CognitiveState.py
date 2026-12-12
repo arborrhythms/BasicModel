@@ -37,6 +37,8 @@ class CognitiveState(NamedTuple):
             (``0`` means the whole axis is treated as base rows).
         bind_slots: Number of reserved per-stream ``Sigma`` binding seats after
             ``base_symbols``.
+        proprio_slots: Number of rows after the binding seats that hold
+            proprioception's record (:mod:`Proprioception`).
     """
 
     symbols: torch.Tensor
@@ -46,6 +48,7 @@ class CognitiveState(NamedTuple):
     opened: torch.Tensor
     base_symbols: int = 0
     bind_slots: int = 0
+    proprio_slots: int = 0
 
     @classmethod
     def from_open(
@@ -96,6 +99,26 @@ class CognitiveState(NamedTuple):
     def bind_slice(self) -> torch.Tensor:
         return self.symbols[:, self.bind_range, :]
 
+    @property
+    def proprio_slice(self) -> torch.Tensor:
+        start = self.effective_base + int(self.bind_slots)
+        return self.symbols[:, start:start + int(self.proprio_slots), :]
+
+    def with_proprioception(self, seats: torch.Tensor) -> "CognitiveState":
+        """The state with proprioception's record ``[B, R, 2]`` on rows of
+        its own after every other. The record is of the present round only:
+        the trace, the opening and the observed fields hold nothing there."""
+        if self.proprio_slots:
+            raise ValueError('the cognitive state already holds a proprioceptive record')
+        seats = seats.detach().to(device=self.symbols.device, dtype=self.symbols.dtype)
+        silent = torch.zeros_like(seats)
+        widen = lambda field, rows: None if field is None else torch.cat((field, rows.to(field)), dim=1)
+        return self._replace(
+            symbols=widen(self.symbols, seats), primed=widen(self.primed, silent),
+            observed=widen(self.observed, silent), previous=widen(self.previous, silent),
+            opened=widen(self.opened, silent), base_symbols=self.effective_base,
+            proprio_slots=int(seats.shape[1]))
+
     def with_symbols(self, symbols: torch.Tensor) -> "CognitiveState":
         """Return an updated ``CognitiveState`` carrying ``symbols``."""
         return self._replace(symbols=symbols)
@@ -143,6 +166,7 @@ class CognitiveState(NamedTuple):
             opened=self.opened.detach(),
             base_symbols=self.base_symbols,
             bind_slots=self.bind_slots,
+            proprio_slots=self.proprio_slots,
         )
 
     def lit_symbols(self, owner) -> torch.Tensor:

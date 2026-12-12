@@ -59,7 +59,10 @@ def test_request_read_flat_stm_and_geometry_param_budget():
         reader.ask.weight.normal_(std=0.05)
 
     x = reader.given(opened, memory, found)
-    u = reader.units(x, loc_state, s, tail=tail)
+    from Proprioception import SEATS
+    with torch.no_grad():
+        reader.proprio_proj.weight.fill_(0.05)
+    u = reader.units(x, loc_state, s, tail=tail, proprio=torch.rand(B, SEATS))
     out = reader(u)
     assert out.shape == (V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2)
     assert torch.isfinite(out).all()
