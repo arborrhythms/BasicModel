@@ -91,6 +91,10 @@ class AttentionNetwork(nn.Module):
         # What should happen next depends jointly on the context and on
         # whether the previous action has already produced a stroke.
         self.painted_op_head = nn.Parameter(torch.zeros_like(self.op_head))
+        # Read the observed semantic field directly as well as through the
+        # hidden units. A cue distinguishing speech from silence can then
+        # receive credit from the first decision at which it is perceived.
+        self.field_feedback = nn.Parameter(torch.zeros(2, menu_size, encoding.fields_width))
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
@@ -249,6 +253,11 @@ class AttentionNetwork(nn.Module):
             status = torch.stack((~occupied, occupied, fill), -1).to(weight)
             feedback = feedback + F.linear(status, self.canvas_feedback[:scores.shape[1]])
             if encoded is not None:
+                field = F.layer_norm(encoded.fields, (encoded.fields.shape[-1],))
+                empty, painted = self.field_feedback[:, :weight.shape[0]].unbind(0)
+                present = torch.where(occupied[:, None],
+                                      F.linear(field, painted.to(field)), F.linear(field, empty.to(field)))
+                feedback = feedback + present.to(feedback)
                 h = self.units(encoded)
                 # Replace only the learned context scores on a painted
                 # canvas. The common bias and the grammar's tree read apply

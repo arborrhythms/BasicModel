@@ -41,7 +41,8 @@ def motor_presence(choices, lengths):
 
     At each sampled decision the canvas prefix is fixed. An unfilled answer
     needs another stroke eventually, while excess strokes incur a cost.
-    Average the two portions separately so long runs do not swamp short ones.
+    Average the pending choices. Once covered, a single further stroke
+    anywhere on the trajectory can spoil the answer.
     """
     logits, action, proposal, column = choices
     painted = (action == column).long()
@@ -58,5 +59,8 @@ def motor_presence(choices, lengths):
     def average(value, mask):
         return torch.where(mask, value, 0.).sum(0) / mask.sum(0).clamp_min(1)
     need = average(torch.nn.functional.softplus(-margin), live & pending)
-    extra = average(torch.nn.functional.softplus(margin), live & ~pending)
+    # In greedy operation every remaining decision must stay below the
+    # competing action. An average can hide an isolated positive margin.
+    excess = torch.where(live & ~pending, torch.nn.functional.softplus(margin), 0.)
+    extra = torch.cat((excess, margin.new_zeros(1, margin.shape[1])), 0).amax(0)
     return need + extra

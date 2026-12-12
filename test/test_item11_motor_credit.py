@@ -114,3 +114,25 @@ def test_echo_rate_restored_on_early_exit(monkeypatch):
     monkeypatch.setattr(SyntheticMath, '_prepare_echo', lesson)
     SyntheticMath.prepare_echo(None, optimizer, seed=None, count=4, rounds=1)
     assert [g['lr'] for g in optimizer.param_groups] == [.001, .0001]
+
+
+def test_excess_stroke_cannot_be_hidden_by_many_quiet_rounds():
+    logits = torch.tensor([[[0., 1.]], [[0., -4.]], [[0., -3.]]], requires_grad=True)
+    action = torch.zeros((3, 1), dtype=torch.long)
+    def cost(n):
+        return motor_presence((logits[:n], action[:n], torch.ones_like(action[:n]), 1),
+                              torch.tensor([0]))
+    torch.testing.assert_close(cost(3), cost(1), rtol=0, atol=0)
+    gradient, = torch.autograd.grad(cost(3).sum(), logits)
+    assert gradient[0, 0, 1] > 0 and not gradient[1:].any()
+
+
+def test_omitted_prompt_retains_proportional_speech_credit():
+    from types import SimpleNamespace
+    from SentencePath import visible_cue_weight
+    valid = torch.ones(3, 2, 1, dtype=torch.bool)
+    hidden = torch.tensor([[False, False], [False, True], [True, True]])
+    draw = SimpleNamespace(words=hidden, forms=hidden[..., None])
+    model = SimpleNamespace(_omission_targets=dict(counted=valid, draw=draw))
+    actual = visible_cue_weight(model, torch.ones(3))
+    torch.testing.assert_close(actual, torch.tensor([1., 2 / 3, 1 / 3]), rtol=0, atol=0)
