@@ -776,6 +776,15 @@ terminates the worker and its children and returns failure. Linux enforcement
 is sampled, without the additional macOS kernel cap. Unsupported platforms
 fail before running tests.
 
+## Item 1.1 full-checkout CPU sweeps
+
+On 2026-12-12, `env -u RUN_TRAINED -u RUN_SLOW BASICMODEL_DEVICE=cpu make test`
+at `4d6648fec9` completed 8,597 of 8,597 cases with two workers in 5,995.083 seconds.
+Run `20261212-115813-6cbdd6` recorded **8,117 passed, 129 failed, 340 skipped,
+7 xfailed and 4 xpassed**. Peak aggregate memory was **9,726,978,176 bytes**.
+The [full-checkout baseline](plans/2026-12-12-cpu-sweep-4d6648fec9.md)
+accounts for all 49 archive errors and links each remaining failure to its diagnostic.
+
 ## X18 integrated CPU checks
 
 The [original CPU sweep](plans/2026-12-12-cpu-sweep-a19bdf1653.md) predates
