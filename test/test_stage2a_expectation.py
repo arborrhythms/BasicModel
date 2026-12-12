@@ -143,3 +143,30 @@ def test_look_forecast_skips_concept_spread_flow(tmp_path, monkeypatch):
     finally:
         model.End()
         model.symbolSpace.soft_reset()
+
+
+def test_forecast_context_preserves_weak_readings_beside_strong_shared_cues():
+    from LookForecast import LookForecast
+    evidence = torch.zeros(1, 3, 3, 2)
+    evidence[0, 0, 0] = torch.tensor([1., .5]) / 1024
+    evidence[0, 1, 1, 0] = 1.
+    evidence[0, 2, 2, 0] = 1.
+    visible = torch.tensor([[True, True, False]])
+    context = LookForecast._context(evidence, visible)
+    expected = torch.tensor([[[1., .5], [1., 0.], [0., 0.]]])
+    torch.testing.assert_close(context, expected, rtol=0, atol=0)
+    assert not LookForecast._context(torch.zeros_like(evidence), visible).any()
+
+
+def test_forecast_context_preserves_prefix_evidence_on_shared_rows():
+    from LookForecast import LookForecast
+    readings = torch.zeros(2, 2, 2, 2)
+    # Both concepts respond to the shared delimiter. Only the first
+    # concept responds to the first prefix, and only the second to the other.
+    readings[:, 1, :, 0] = 1.
+    readings[0, 0, 0, 0] = .1
+    readings[1, 0, 1, 0] = .2
+    visible = torch.ones(2, 2, dtype=torch.bool)
+    context = LookForecast._context(readings, visible)
+    torch.testing.assert_close(context[:, :, 0], torch.tensor([[1., .5], [.5, 1.]]), rtol=0, atol=0)
+    assert not context[:, :, 1].any()

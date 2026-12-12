@@ -475,7 +475,7 @@ class ConceptExpectation(ExpectationBase):
         has_key = self._valid_key_mask(keys, probs.shape[0]).to(device=probs.device)
         return torch.where(has_outside[:, None, None] & has_key[..., None], probs, 0.)
 
-    def loss_concepts(self, keys, activation, target, *, key_orders=None, context=None):
+    def loss_concepts(self, keys, activation, target, *, key_orders=None, context=None, omitted=False):
         logits = self.score_concepts(keys, activation, key_orders=key_orders, context=context)
         if logits.shape[1] == 0:
             return activation.new_zeros(activation.shape[0], dtype=logits.dtype) + logits.sum() * 0.
@@ -483,7 +483,20 @@ class ConceptExpectation(ExpectationBase):
             logits, target.detach().to(logits).clamp(0., 1.), reduction='none')
         has_key = self._valid_key_mask(keys, logits.shape[0]).to(device=bce.device)
         key_mask = torch.where(has_key.any(-1, keepdim=True), has_key, True).to(dtype=bce.dtype)[..., None]
-        return (bce * key_mask).sum((-1, -2)) / (key_mask.sum((-1, -2)) * bce.shape[-1]).clamp_min(1.)
+        cost = (bce * key_mask).sum((-1, -2)) / (key_mask.sum((-1, -2)) * bce.shape[-1]).clamp_min(1.)
+        if omitted:
+            # A withheld occurrence occupies very few seats. Averaging
+            # over the inventory alone dilutes its signal every time the
+            # vocabulary grows. Compare it with the strongest competing
+            # absent name while retaining independent BCE on both lanes.
+            wanted = (target[..., 0] > 0) & has_key
+            absent = has_key & ~wanted & ~activation.ne(0).any(-1)
+            scores = logits[..., 0].float()
+            valid = wanted.any(-1) & absent.any(-1)
+            positive = scores.masked_fill(~wanted, torch.inf).amin(-1)
+            other = scores.masked_fill(~absent, -torch.inf).amax(-1)
+            cost = cost + torch.where(valid, F.softplus(other - positive), 0.)
+        return cost
 
 
 def symbol_activations(keys, values, occupied, lanes=None, *, identities=None, bank_ids=None, key_valid=None,

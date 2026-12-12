@@ -153,13 +153,34 @@ class LookForecast:
         """The inventory's values ``[n, V, 2]`` at this forecast's positions."""
         return torch.cat((value[:, :self.order_zero_width], value[:, self.higher_rows]), 1)
 
+    @classmethod
+    def _context(cls, observations, visible):
+        """Pool the relative evidence within each visible reading.
+
+        Sigma slopes differ across concepts. A strong shared delimiter can
+        otherwise swamp the less active prefix that distinguishes two
+        contexts. Scale the two lanes together and preserve empty readings.
+        """
+        if observations.shape[-2] == 0:
+            return cls._pool(observations, visible[:, None])[:, 0]
+        # A row can occur in several readings. A max across readings
+        # discards its prefix evidence whenever a shared delimiter is
+        # stronger on the same row. Each nonempty reading contributes
+        # once to the context, preserving its relative evidence.
+        values = torch.where(visible[..., None, None], observations, 0.).clamp_min(0.)
+        mass = values.amax((-1, -2), keepdim=True)
+        relative = values / torch.where(mass > 0, mass, 1.)
+        pooled = relative.sum(1)
+        peak = pooled.amax((-1, -2), keepdim=True)
+        return pooled / torch.where(peak > 0, peak, 1.)
+
     def _outside_allocated(self, extent, looked=None, *, observations=None):
         """Pool outside-extent observations onto all allocated inventory rows."""
         observations = self.observations if observations is None else observations
         width = observations.shape[1]
         extent = F.pad(extent, (0, max(0, width - extent.shape[1])))[:, :width]
         live = extent.any(-1) if looked is None else looked.to(extent.device)
-        outside_basic = self._pool(observations, (~extent)[:, None])[:, 0]
+        outside_basic = self._context(observations, ~extent)
         outside_alloc = F.pad(outside_basic, (0, 0, 0, len(self.rows) - self.basic_count))
         return live, outside_alloc
 
@@ -220,7 +241,7 @@ class LookForecast:
         if not torch.compiler.is_compiling() and not bool(has_omitted.any()):
             return None
         visible = live_w & ~hidden_w
-        outside_basic = self._pool(self.observations, visible[:, None])[:, 0]
+        outside_basic = self._context(self.observations, visible)
         outside_alloc = F.pad(outside_basic, (0, 0, 0, len(self.rows) - self.basic_count))
         target_alloc = self._with_withheld_targets(outside_alloc.new_zeros(outside_alloc.shape), omitted)
         has_outside = outside_alloc.abs().sum((-1, -2)) > 0
@@ -228,7 +249,8 @@ class LookForecast:
         active = has_omitted & has_outside & has_target
         loss = torch.where(
             active,
-            ce.loss_concepts(self.allocated_keys, outside_alloc, target_alloc, key_orders=self.allocated_orders),
+            ce.loss_concepts(self.allocated_keys, outside_alloc, target_alloc,
+                             key_orders=self.allocated_orders, omitted=True),
             0.,
         )
         return loss, active

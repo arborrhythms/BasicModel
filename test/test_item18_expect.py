@@ -111,16 +111,16 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         initialize = LookForecast.__init__
         def keep_opening(self, *args, **kwargs):
             initialize(self, *args, **kwargs)
-            openings.append(self)
+            openings.append((self, self.observations))
         monkeypatch.setattr(LookForecast, '__init__', keep_opening)
         for text, hidden_row in zip(examples, hidden_rows):
             openings.clear()
             read(model, text)
             assert owner._observed_knowing[0, hidden_row].sum() == 0
-            opening = openings[0]
+            opening, observations = openings[0]
             extent = torch.tensor([[False, False, True]], device=opening.spans.device)
-            prediction = opening.forecast(extent, looked=extent.any(-1))
-            _, inputs = opening._outside(extent, compact=False)
+            prediction = opening.forecast(extent, looked=extent.any(-1), observations=observations)
+            _, inputs = opening._outside(extent, compact=False, observations=observations)
             came = inputs[0].amax(-1) > 0
             assert bool(came.any()) and not bool(came[hidden_row])
             knowing = prediction[0]
