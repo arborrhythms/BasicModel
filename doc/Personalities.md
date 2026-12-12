@@ -94,9 +94,9 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   the corresponding percepts, “The tree was green” becomes “The fir tree in the yard is green.”
 - **Heraclitus** retains an intact parse and working STM throughout each sentence. The
   break in STM continuity across sentences leaves Heraclitus without a continuing self.
-- **Cloud** runs multiple explore rounds even at inference. Each occupies a separate
-  `.state` wordline, allowing Cloud to entertain several accurate stories about one
-  event. The other personas default to one understanding of a single state of affairs.
+- **Cloud** was defined by running explore paths at inference, each on its own
+  `.state` wordline. A sentence now has one path, so `Cloud.xml` sets nothing that
+  tells Cloud from the default persona.
 - **Shankar**, named for the Advaita scholar, takes the Golden Rule perspective by
   exchanging the subject and object of an action. On perceiving “Alec helps Bea,”
   Shankar can consider “Bea helps Alec.” The first describes the observation; the

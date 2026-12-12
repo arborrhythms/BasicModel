@@ -111,25 +111,6 @@ def test_complete_path_cost_and_kept_exposure():
     torch.testing.assert_close(probability.grad, torch.tensor([[2.], [0.]]))
 
 
-def test_departures_are_distinct_and_correct_remaining_proposal():
-    from SentenceCredit import departure, WALKS
-    active = torch.ones(64, dtype=torch.bool)
-    eligible = active[:, None].expand(-1, 3)
-    draws = []
-    for count in range(6):
-        draw = departure(active=active, thought=eligible, output=eligible, used=draws)
-        assert 'reconstruction_round' not in draw and 'reconstruction' not in WALKS
-        for previous in draws:
-            assert not bool(((previous['walk'] == draw['walk']) &
-                ((previous['thought_round'] == draw['thought_round']) &
-                 (previous['output_round'] == draw['output_round']))).any())
-        assert draw['rounds'].tolist() == [6-count] * len(active)
-        assert bool((draw['walk_rounds'] > 0).all())
-        draws.append(draw)
-    exhausted = departure(active=active, thought=eligible, output=eligible, used=draws)
-    assert exhausted['walk'].tolist() == [-1] * len(active)
-
-
 def test_omission_protects_a_whole_word_and_never_draws_padding():
     from Omission import Omission
     policy = Omission(.9, 1., 1024)
@@ -159,46 +140,6 @@ def test_omission_rates_checkpoint_and_disabled_rng_identity():
     restored = Omission(1., .5, 1024)
     restored.load_state_dict(policy.state_dict())
     assert restored.report() == policy.report()
-
-
-@pytest.mark.parametrize('explores', [1, 2])
-def test_native_numeric_paths_share_one_head_and_one_update(explores, monkeypatch, tmp_path):
-    from pathlib import Path
-    import Models
-    import util
-    from test_mm_xor import _fresh_model
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    source = Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'
-    config = tmp_path / 'paths.xml'
-    config.write_text(source.read_text().replace('<architecture>', f'<architecture><explorePaths>{explores}</explorePaths>', 1))
-    model, _, data = _fresh_model(str(config))
-    calls, steps = [], []
-    generate, step = model.generate, model._sentence_train_step
-    def generated(*args, **kwargs):
-        calls.append(kwargs)
-        return generate(*args, **kwargs)
-    def stepped(loss):
-        steps.append(True)
-        return step(loss)
-    monkeypatch.setattr(model, 'generate', generated)
-    monkeypatch.setattr(model, '_sentence_train_step', stepped)
-    try:
-        batch = next(iter(data.data_loader(split='train', num_streams=4)))
-        raw, target = model.inputSpace.prepInput(batch[0]), model.outputSpace.prepOutput(batch[1])
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.01), batchSize=4,
-                       split='train', batch_override=(raw, target))
-        assert not hasattr(model, 'comparison_reader')
-        assert not any('comparison_reader' in name for name in model.state_dict())
-        assert len(steps) == 1
-        assert len(calls) <= 1 + explores
-        audit = model._last_sentence_credit
-        assert audit['costs'].shape == (4, explores + 1)
-        assert len(audit['departures']) == explores
-        for draw in audit['departures']:
-            assert bool((draw['output_round'] == -1).all())
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
 
 
 @pytest.mark.usefixtures('taught_models')
@@ -255,47 +196,6 @@ def test_native_omission_keeps_targets_off_the_reading_path(tmp_path, monkeypatc
         model.symbolSpace.soft_reset()
 
 
-@pytest.mark.parametrize('explores', [1, 2])
-def test_native_verbal_paths_finish_before_one_commit(tmp_path, monkeypatch, explores):
-    from test_compiled_word_chunk import _tiny_canonical_model
-    from What import WhatAnswer
-    import util
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'answerSynthesis': True, 'explorePaths': explores, 'omissionTarget': 1})
-    model._tensor_peer_while_eager = True
-    model.inputSpace.data.has_supervised_outputs = True
-    monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)
-    generate, think, commit = model.generate, model.run_selected_thought, model._commit_sentence
-    calls = []
-    def generated(*args, **kwargs):
-        calls.append('generate')
-        return generate(*args, **kwargs)
-    def thought(*args, **kwargs):
-        assert 'commit' not in calls
-        calls.append('think')
-        return think(*args, **kwargs)
-    def committed(*args, **kwargs):
-        calls.append('commit')
-        return commit(*args, **kwargs)
-    monkeypatch.setattr(model, 'generate', generated)
-    monkeypatch.setattr(model, 'run_selected_thought', thought)
-    monkeypatch.setattr(model, '_commit_sentence', committed)
-    try:
-        source = model.inputSpace.prepInput(['alpha gamma'])
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
-            batch_override=(source, torch.empty(1, 0)))
-        assert calls.count('commit') == 1
-        assert calls.count('generate') <= 2 * (1 + explores)
-        assert calls.count('think') <= 1 + explores
-        assert model._last_sentence_credit['costs'].shape == (1, 1 + explores)
-        assert model._kept_path_output is not None
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-
-
 @pytest.mark.usefixtures('taught_models')
 def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
@@ -333,7 +233,7 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
         torch.random.set_rng_state(initial)
         model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
             concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-            architecture_overrides={'explorePaths': 0})
+            )
         model._tensor_peer_while_eager = True
         model.inputSpace.data.has_supervised_outputs = False
         def hide(valid, *, training):
@@ -436,50 +336,6 @@ def test_omission_target_one_matches_removing_omission_from_the_native_path(tmp_
         torch.testing.assert_close(value, states[1][0][name], rtol=0, atol=0, msg=name)
 
 
-def test_output_departure_runs_only_the_last_stage(monkeypatch):
-    from types import SimpleNamespace as NS
-    from Layers import Error
-    from WalkTrials import ThoughtTrialState
-    from SentenceCredit import WALKS
-    from WholePaths import Path, Thinking, finish
-    import WholePaths
-    active = torch.tensor([True])
-    model = NS(_what_memory=lambda: None, when_time=torch.tensor(7),
-        when_encoding=NS(t=7), present=lambda: 7, _sentence_fields={}, _sentence_answer_predictions=None,
-        inputSpace=NS(data=NS(has_supervised_outputs=True)),
-        # The stub path takes no operator; its cost of not trying is not
-        # what is measured here.
-        languageSpace=NS(not_trying_cost=2., _generate_binary_ops=(), _generate_unary_ops=()))
-    __import__('clock_fixtures').install(model, 7)
-    before = ThoughtTrialState(model)
-    registry = Error(row_mask=active)
-    registry.add('reconstruction', torch.tensor([2.]), objective='reconstruction')
-    observation = dict(record=NS(root=torch.ones(1,2)), thoughts=(), thought_fields=())
-    base = Path((), (), observation, registry, torch.tensor([[2.,0.,3.]]),
-                Thinking(), before, before, output_trace=('held',))
-    def forbidden(*args, **kwargs):
-        raise AssertionError('an output departure repeated its prefix')
-    model._sentence_path_cost = forbidden
-    monkeypatch.setattr('SentenceField.reconstruct', forbidden)
-    monkeypatch.setattr('ThoughtClosing.close', forbidden)
-    calls = []
-    def output(*args, **kwargs):
-        assert kwargs['trace'] is base.output_trace
-        calls.append(True)
-        return torch.tensor([1.]), None, None
-    monkeypatch.setattr(WholePaths, 'output', output)
-    # No program was composed, so the working-memory load is nothing.
-    monkeypatch.setattr(WholePaths, 'load_cost',
-        lambda model, observation, like: like.new_zeros(len(like)))
-    draw = dict(walk=torch.tensor([WALKS.index('output')]),
-                thought_round=torch.tensor([-1]), output_round=torch.tensor([0]))
-    path = finish(model, (), 0, active, base=base, draw=draw, trust=1.)
-    assert len(calls) == 1 and path.observation['record'] is base.observation['record']
-    # MAX_N is 2 here: the path took no operator, which adds MAX_N to its
-    # first part, and its answer's error 1 stands times MAX_N.
-    assert path.parts.tolist() == [[4.,0.,2.]]
-
-
 def test_no_concluded_answer_has_no_occupied_role_or_surface(tmp_path, monkeypatch, eager_reading):
     from test_output_path_supervised import _native_answer_model
     from test_output_walk import _capture_program_probe, _stop
@@ -536,7 +392,6 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     model = _small_model(tmp_path, monkeypatch, rules="attend done enqueue act")
     try:
         nominate(model, ("alpha", "beta"))
-        model.explore_paths = 0
         # Start with a visible stroke so the supervised step exercises paint
         # and its derivative rather than the empty-canvas noise penalty.
         with torch.no_grad():
@@ -598,7 +453,7 @@ def test_unsupervised_report_uses_the_kept_thought_and_stays_silent(tmp_path, mo
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'answerSynthesis': True, 'explorePaths': 1, 'omissionTarget': 1})
+        architecture_overrides={'answerSynthesis': True, 'omissionTarget': 1})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)

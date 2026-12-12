@@ -1164,7 +1164,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
     model = _tiny_canonical_model(
         tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'explorePaths': 1, 'omissionTarget': 1},
+        architecture_overrides={'omissionTarget': 1},
     )
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
@@ -1215,111 +1215,6 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
     finally:
         model.End()
         model.symbolSpace.soft_reset()
-
-
-def test_step3_output_only_walks_each_explore_path_as_the_first(monkeypatch):
-    from types import SimpleNamespace
-    import SentenceCredit
-    import WalkTrials
-    import WholePaths
-    from Output import AnswerConstruction, AnswerDerivation
-
-    class FakeModel:
-        def __init__(self):
-            self.explore_paths = 2
-            self.training = True
-            self.when_time = torch.tensor(1, dtype=torch.long)
-            self._kept_path_output = None
-            self._kept_path_output_actions = None
-            self._last_output_walk_trace = None
-            self.languageSpace = SimpleNamespace(
-                _tree_layer=lambda _i: SimpleNamespace(exploration_fraction=0.5, exploration_temperature=1.0),
-                _generate_binary_ops=(),
-                _generate_unary_ops=(),
-                generate_policy_logits=lambda top, features=None: torch.zeros((top.shape[0], 3), requires_grad=True),
-                choose_generate=lambda logits, return_logits=True: (logits.argmax(-1), logits),
-            )
-            self.errors = SimpleNamespace(added=[], add=lambda *a, **kw: self.errors.added.append((a, kw)))
-            self.symbolSpace = SimpleNamespace(ltm_store=None)
-            self.conceptualSpace = None
-            self._when_calls = []
-            self.reverse_batches = []
-
-        def _what_memory(self):
-            return None
-
-        def present(self):
-            return int(self.when_time)
-
-        def set_present(self, clock):
-            self.when_time.copy_(clock)
-
-        def _concept_owner(self):
-            return None
-
-        def resolveAnswer(self, understanding, questions):
-            return AnswerDerivation(
-                answer_symbol=torch.zeros(2, 4),
-                questions=tuple(questions),
-                row_sources=('identity', 'identity'),
-                sentence_states=(None, None),
-                answer_meanings=((), ()),
-            )
-
-        def reverseOutput(self, understanding, derivation, *, score=None, _walk_options=None, field=None):
-            B = len(derivation.questions)
-            self.reverse_batches.append(B)
-            self.when_time = self.when_time + 1
-            actual = torch.arange(B, dtype=torch.float32, requires_grad=True)[:, None] + (
-                0.0 if _walk_options and 'departure' not in _walk_options else 0.5
-            )
-            # 3-step trace, all active and eligible on steps 0..1
-            actions = torch.zeros(B, 3, dtype=torch.long)
-            eligible = torch.ones(B, 3, dtype=torch.bool)
-            tops = torch.zeros(B, 3, 4)
-            features = torch.zeros(B, 3, 3, 9)
-            features[..., -1] = 1.0
-            self._last_output_walk_trace = (
-                actions, eligible, torch.zeros(B, dtype=torch.bool),
-                torch.zeros(B, 3), features, None, features, tops,
-            )
-            return AnswerConstruction(
-                actual=actual,
-                derivation=derivation,
-                concepts=torch.zeros(B, 2, 4),
-                percepts=torch.zeros(B, 2, 4),
-                surface=actual,
-                texts=tuple(f't{i}' for i in range(B)),
-            )
-
-    from Understanding import Understanding
-    model = FakeModel()
-    understanding = Understanding(
-        conceptual_state=torch.zeros(2, 4),
-        sentence_states=(),
-        sentence_records=(),
-        perceptual_context=None,
-    )
-    monkeypatch.setattr(WalkTrials, 'ThoughtTrialState', type(
-        'StubTrialState', (), {
-            '__init__': lambda self, m: setattr(self, 'clock', m.when_time.clone()) or setattr(self, 'saved', [(m, {}, ())]),
-            'restore': lambda self, **kw: None,
-            'keep': classmethod(lambda cls, states, winners: None),
-        },
-    ))
-    monkeypatch.setattr(WholePaths, 'keep_output', lambda m, paths, winner, sid: setattr(m, '_kept_path_output', paths[int(winner[0])].construction))
-    monkeypatch.setattr(SentenceCredit, 'policy_objective', lambda *a, **kw: 'output', raising=False)
-    import ObjectiveOwnership
-    monkeypatch.setattr(ObjectiveOwnership, 'policy_objective', lambda *a, **kw: 'output')
-
-    res = WholePaths.output_only(model, understanding, (0, 1), score=lambda c: c.actual.sum(-1))
-    assert res is not None
-    # Every path is walked by the same process, each its own walk of the
-    # batch's rows from the entry state; its effects are the state it left.
-    assert model.reverse_batches == [2, 2, 2]
-    added_names = [a[0] for a, _ in model.errors.added]
-    assert added_names.count('answer') >= 1
-    assert added_names.count('output.walk_credit') == 2
 
 
 @pytest.mark.usefixtures('taught_models')

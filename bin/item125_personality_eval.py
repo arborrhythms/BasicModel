@@ -116,7 +116,6 @@ def run(name):
         owner = model._concept_owner()
         owner.install_order_zero()
         profile = dict(allow_contradiction=model.allow_contradiction, sentence_reset=model.stm_sentence_reset,
-                       inference_explore_paths=model.inference_explore_paths,
                        perspective_exchange=model.perspective_exchange, negation_scale=owner.order_zero.negation.scale)
         before = evaluate(model)
         practice = [Question("Who helped?", who, context=(f"{who} helped {other}.",))

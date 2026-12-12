@@ -181,26 +181,22 @@ parameters.
 
 ## Whole-path credit and concept episodes
 
-A sentence is costed over whole paths: one greedy path and `explorePaths`
-explore paths, each departing once from the greedy one. At the opening,
-the common inverse reconstructs the input from the live concept field. Each
-trial then runs its reading, thought and answer generation. The trials share
-the opening inverse and its input comparison. They are scored at the same
-parameters before the sentence's one update. A path's comparison
-cost is R + A, each stream keeps its strictly cheapest path, and a tie keeps
-the greedy one. On data that supervises output, a path's A is its answer cost
-on every row: the supplied answer where one was asked and silence otherwise,
-so a path that speaks where nothing was asked pays for it, and silence takes
-part in which path is kept. The direct field reconstruction remains
-grammar-free. The numeric modality uses the path's composed state through one
-affine head. The path and its two costs are drawn in
-[Architecture](Architecture.md#whole-paths-and-concept-episodes).
+A sentence has one reading and one path (Alec, 2026-12-11): nothing is tried
+beside it and no path is compared with another. At the opening, the common
+inverse reconstructs the input from the live concept field. The path then runs
+its reading, thought and answer generation, and is costed R + A before the
+sentence's one update. On data that supervises output, the path's A is its
+answer cost on every row: the supplied answer where one was asked and silence
+otherwise, so a row that speaks where nothing was asked pays for it. The direct
+field reconstruction remains grammar-free. The numeric modality uses the
+path's composed state through one affine head. The path and its two costs are
+drawn in [Architecture](Architecture.md#whole-paths-and-concept-episodes).
 
-A single departure is drawn over attention, compose, bind, thought or output (`SentenceCredit.WALKS`). Every departure receives its whole-path change in R + A with the proposal correction of that draw, reading its own path's compose departure mask and attention state. Each stream receives the opening reconstruction gradient once through its admitted trial. The other trials reuse that forward value. The existing factor 2/(1+K) still applies to expectation, compose and generate lessons, attention and their all-path regularizers. The answer trains on the union of the kept path, explore paths departing in compose, and the greedy path when that set includes a compose departure; weights sum to one per stream. Both compositions train the reader because a reader trained only on what is kept reads the kept composition better because it is kept, which biases the comparison toward the incumbent; with one reader the bias returns unless the reader sees both. A departure in attention or in a bind is another reading of the input, to which the supplied answer does not apply, and a path that departed in the thought or a read-out is not asked to answer from a conclusion it did not keep. The rule's known cost is that the rejected composition's share does not decay as the chooser commits. Answer costs and `penalty.output` already carry those reader weights; chooser and `.A` departure costs are booked once and receive no additional all-path multiplier. The exploit's one reading lesson is added once outside the path sum. A no-departure path has an independent registry container, so subsequent bookings cannot leak between paths. The input inverse receives its field before the grammar chooses any steps. Only the output walk draws generation departures and receives their credit on side A. Default gradient projection and optional separate owner pullbacks each make one sentence update. There are no `thought_comparison` terms or separately trained comparison-reader parameters.
+The reading's choices are credited by the sentence it remembered: the rounds up to the `remember` are given the change in the cover's loss against the empty WFF with the cost of their rounds, and a row that remembered nothing is given its loss less the batch's mean (`Attends.clause_credit`, `SentenceCredit.segment_score_function`). A round that drew nothing is no sample and is not credited.
 
-Hard derivations train only what they select: a path's costs reach the operators it applied, and an operator that no path selects receives no gradient beyond the negligible derivative through its candidate score. Its route to credit is a departure, an explore path that selects it, trains it with that path's costs and is compared with the exploit on R + A. The proposal's uniform floor (`explorationUniformFraction`) gives every eligible alternative a positive probability at each departure, and `explorePaths` sets how many explore paths a sentence draws; the two set how quickly an unused operator is tried.
+Hard derivations train only what they select: the path's costs reach the operators it applied, and an operator the path did not select receives no gradient beyond the negligible derivative through its candidate score. Its route to credit is being drawn: `composeTemperature` gives every legal operator a chance at each round of the reading.
 
-New question-conditioner widths join the optimizer before the same sentence's first backward. Live thought results and output conditioning retain the selected path's graph; only choice evidence and durable storage use their existing detach boundaries. Batch-end reporting uses the recorded output without another walk or loss. On data without supervised outputs, paths compare on R and only the kept reconstruction runs a thought.
+New question-conditioner widths join the optimizer before the same sentence's first backward. Live thought results and output conditioning retain the selected path's graph; only choice evidence and durable storage use their existing detach boundaries. Batch-end reporting uses the recorded output without another walk or loss. On data without supervised outputs, the path's reconstruction runs a thought.
 
 Omission's original contents are detached loss-side targets only, captured before the sentence is read. `reconstruction_order_zero` restores the original input; `reconstruction_reverse` scores visible positions. `reconstruction.free_percept` excludes omitted brackets from both its numerator and its normalization. Loss-only codes for unseen target bytes neither admit percepts nor consume the forward random stream. Expectation's word and percept reads exclude omitted observations that would otherwise leak content into state; `expect` alone reads them, as its detached teacher, the field with the hidden units present. Rates and accuracy averages are checkpointed statistics, with no gradient. Episodic concept entries are also detached: only their references and signed values are stored, while fields and semantic truth rows retain both poles. A recall rebuilds the poles from the signs, lays out references in their stored order and publishes their field directly, and direct `reverse` can read it without a reconstruction charge.
 
@@ -1055,8 +1051,7 @@ record and the answer cut. [Priming tests](../test/test_sentence_priming.py)
 check that batch rows never prime each other, that serial reading keeps its
 prediction apart from placed rows, and the part graph's constructed capacity.
 [Selection tests](../test/test_reconstruction_precedence.py) retain reconstruction
-precedence; [sentence comparison tests](../test/test_sentence_comparison.py)
-check equal-parameter costs before updates.
+precedence.
 
 Superseded mechanisms and their measurements are recorded in
 [DevelopmentHistory](DevelopmentHistory.md).

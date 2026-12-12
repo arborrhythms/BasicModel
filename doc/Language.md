@@ -1064,15 +1064,9 @@ One XML parameter, `architecture.composeTemperature` (finite, nonnegative,
 `1` in `data/model.xml`), controls the reading's hard choices: at zero the
 greatest logit wins, exact logit ties keeping the structural preference, and
 a positive temperature samples `softmax(logits / composeTemperature)`. Each
-row is read once. Each of `explorePaths` trials reuses that reading and
-departs once in thought or output, at a round where an action other than the
-one taken is drawn from the exploration proposal
-(`SentenceCredit.departure`). Each stream keeps its
-strictly cheapest complete path on R + A, ties keeping the greedy path, and
-only then commits its program, STM, LTM and thought effects; keeping the
-cheaper neighbour is a hill climb in derivation space, one departure at a
-time. Evaluation runs the greedy path alone, with deterministic logit
-argmax.
+row is read once, and nothing is tried beside that reading: a sentence has
+one path, which commits its program, STM, LTM and thought effects.
+Evaluation takes the greatest logit at every round.
 
 For selected candidate `c` with probability `p`, the straight-through value is
 `detach(c) + (p*c - detach(p*c))`: forward execution is hard while both the

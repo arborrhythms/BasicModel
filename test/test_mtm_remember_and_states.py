@@ -51,37 +51,6 @@ def _small_model(
     return model
 
 
-def test_a_row_without_remember_is_read_once_and_each_trial_departs_downstream(tmp_path, monkeypatch):
-    from SentenceAttends import Attends
-    import SentenceCredit
-    from test_item18_expect import read
-
-    model = _small_model(
-        tmp_path,
-        monkeypatch,
-        rules_available="attend done enqueue",
-    )
-    passes, menus = [], []
-    run, depart = Attends.run, SentenceCredit.departure
-
-    def counted(self, *args, **kwargs):
-        passes.append(self)
-        return run(self, *args, **kwargs)
-
-    def observed(**options):
-        assert set(options) <= {"active", "thought", "output", "used"}
-        menus.append((options.get("thought"), options.get("output")))
-        return depart(**options)
-
-    monkeypatch.setattr(Attends, "run", counted)
-    monkeypatch.setattr(SentenceCredit, "departure", observed)
-    try:
-        read(model, "a b", training=True)
-        assert len(passes) == 1 and len(menus) == model.explore_paths
-    finally:
-        model.End()
-
-
 def test_remember_clause_joins_gated_rows_and_charges_field_reconstruction_loss():
     B, V, D = 2, 12, 8
     decoder = torch.randn(V, D)
@@ -113,7 +82,6 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
             rules_available="attend done enqueue remember dequeue",
             architecture_overrides={
                 "stmSentenceReset": True,
-                "explorePaths": 1,
             },
         ),
         taught_cut(),

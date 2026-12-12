@@ -1112,11 +1112,8 @@ For each B-wide batch:
    terms are listed under
    [Relative errors and their owners](#relative-errors-and-their-owners).
    Raw fidelity metrics remain available but do not duplicate them.
-7. Each sentence runs one greedy path and `explorePaths` alternatives, each
-   reusing the greedy prefix and departing once. All are costed under the same
-   parameters; each stream keeps its strictly cheapest $R + A$ path (ties keep
-   the greedy one), and input and thought effects commit only after the
-   comparison. The sentence then takes one optimizer step, in either ownership
+7. Each sentence runs one path: one reading, its thought and its answer,
+   costed $R + A$. Input and thought effects commit after it. The sentence then takes one optimizer step, in either ownership
    mode. The batch-end step runs only when a remaining registered term
    differentiates. Diagnostics observe these updates without adding one.
    Percept expectation's context and moments adapt at each arrival as loop

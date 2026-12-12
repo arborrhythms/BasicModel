@@ -169,33 +169,3 @@ def test_only_the_kept_sentence_understanding_has_a_pullback(streams):
     torch.testing.assert_close(values.grad, torch.tensor([2., 1.])[:streams])
 
 
-@pytest.mark.usefixtures('taught_models')
-def test_native_sentence_keeps_one_live_composition_per_stream(tmp_path, monkeypatch, eager_reading):
-    from test_compiled_word_chunk import _tiny_canonical_model
-    from SentenceUnderstanding import SentenceUnderstanding
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
-                                  training_overrides={'reconstructInLoop': False})
-    model.separate_chooser = False
-    model._tensor_peer_while_eager = True
-    model.inputSpace.data.has_supervised_outputs = False
-    try:
-        optimizer = model.getOptimizer(lr=1e-4)
-        observed = []
-        select = SentenceUnderstanding.select.__func__
-        def checked(cls, left, right, wins, **kwargs):
-            assert wins.shape == (2,) and kwargs['live']
-            kept = select(cls, left, right, wins, **kwargs)
-            assert kept.root.requires_grad
-            observed.append(kept.root.detach().clone())
-            return kept
-        monkeypatch.setattr(SentenceUnderstanding, 'select', classmethod(checked))
-        # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-        from nomination_fixtures import nominated_sentences; nominated_sentences(model, ['a b', 'c d'])
-        raw = model.inputSpace.prepInput(['a b', 'c d'])
-        model.runBatch(train=True, optimizer=optimizer, batchSize=2, split='runtime',
-                       batch_override=(raw, torch.empty(2, 0)))
-        assert len(observed) == 1
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-        torch._dynamo.reset()

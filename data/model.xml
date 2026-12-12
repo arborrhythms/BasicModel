@@ -22,13 +22,11 @@
          read (Alec, 2026-12-11). -->
     <useProprioception>true</useProprioception>
     <reconstructionJitter>0</reconstructionJitter>
-    <explorePaths>1</explorePaths>
     <measureCollapseWordlines>false</measureCollapseWordlines>
     <parallelState>false</parallelState>
     <parallelStateWidth>2</parallelStateWidth>
     <openStateAttention>true</openStateAttention>
     <stmSentenceReset>false</stmSentenceReset>
-    <inferenceExplorePaths>0</inferenceExplorePaths>
     <perspectiveExchange>false</perspectiveExchange>
     <roundReverseRules>false</roundReverseRules>
     <!-- C(O): what a path's answer pays at a full output buffer

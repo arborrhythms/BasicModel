@@ -29,7 +29,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--seed', type=int, default=1505)
-    parser.add_argument('--explore-paths', type=int, help='override the candidate count in a benchmark-only config')
     parser.add_argument('--batch-size', type=int, help='study a different batch width using distinct lesson pages')
     parser.add_argument('--steps', type=int, default=12)
     parser.add_argument('--lesson', action='store_true')
@@ -86,21 +85,9 @@ def main():
         lesson = args.output.resolve() / 'lesson.json'
         lesson.write_text(json.dumps(spec, indent=2) + '\n')
     if args.corpus:
-        if args.lesson or args.batch_size or args.explore_paths is not None or args.compiled_step:
+        if args.lesson or args.batch_size or args.compiled_step:
             parser.error('--corpus uses its own lesson configuration')
         config = ROOT / 'data' / ('MM_corpus_lessons.xml' if args.corpus == 'lesson-13' else 'MM_math_chain.xml')
-    if args.explore_paths is not None:
-        import xml.etree.ElementTree as ET
-        if args.explore_paths < 0:
-            parser.error('--explore-paths must be nonnegative')
-        tree = ET.parse(config)
-        architecture = tree.getroot().find('architecture')
-        setting = architecture.find('explorePaths')
-        if setting is None:
-            setting = ET.SubElement(architecture, 'explorePaths')
-        setting.text = str(args.explore_paths)
-        config = args.output.resolve() / 'benchmark.xml'
-        tree.write(config, encoding='utf-8', xml_declaration=True)
     record = dict(source=args.source_revision or subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
                   seed=args.seed, torch=torch.__version__, torch_git=torch.version.git_version, platform=platform.platform(),
                   threads=torch.get_num_threads(), batch_size=spec['batch_size'],
@@ -111,7 +98,6 @@ def main():
                       'MODEL_', 'BASICMODEL_', 'PYTHONHASH', 'TORCHINDUCTOR',
                       'PYTORCH_MPS_', 'PYTORCH_ENABLE_MPS_', 'MTL_CAPTURE_'))},
                   steps=[])
-    record['explore_paths_override'] = args.explore_paths
     record['source_files'] = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                               for p in sorted((ROOT / 'bin').iterdir()) if p.suffix in ('.py', '.metal')}
 
@@ -245,7 +231,6 @@ def main():
                 parser.error('batch size must fit the available distinct pages')
             texts = pages[:args.batch_size]
         record['batch_size'] = len(texts)
-        record['explore_paths'] = model.explore_paths
         record['texts'] = texts
         data = model.inputSpace.data
 

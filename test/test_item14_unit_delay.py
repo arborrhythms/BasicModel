@@ -736,7 +736,7 @@ def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back
         assert _same(path['previous'][0], opening)
         assert _same(path['given'][0], trace)
         trials, winners = kept[-1]
-        assert len(trials) == 1 + model.explore_paths and all(trial is path['path'] for trial in trials)
+        assert len(trials) == 1 and all(trial is path['path'] for trial in trials)
         winner = trials[int(winners[0])]
         held = owner._concept_trace.transpose(0, 1)
         assert winner.final is not None and _same(held, winner.final[2])

@@ -72,11 +72,6 @@ def test_footprint_scales_with_xml_model_parameters(monkeypatch):
     _, row_half_w = estimate_footprint_bytes(half_w, amp_mode="off")
     assert row_half_w < large_row
 
-    more_explore = copy.deepcopy(large_cfg)
-    more_explore["architecture"]["explorePaths"] = int(large_cfg["architecture"].get("explorePaths", 1)) + 2
-    _, row_explore = estimate_footprint_bytes(more_explore, amp_mode="off")
-    assert row_explore > large_row
-
     bigger_stm = copy.deepcopy(large_cfg)
     bigger_stm["ConceptualSpace"]["stmCapacity"] = (
         int(large_cfg["ConceptualSpace"]["stmCapacity"]) * 2

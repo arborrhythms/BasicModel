@@ -457,7 +457,7 @@ def _remember_model(tmp_path, monkeypatch, rules):
         dimension=16,
         ltm_capacity=64,
         language_overrides={"rulesAvailable": rules},
-        architecture_overrides={"stmSentenceReset": True, "explorePaths": 1},
+        architecture_overrides={"stmSentenceReset": True},
     )
     # These rows are read with no answer supplied.
     model.inputSpace.data.has_supervised_outputs = False

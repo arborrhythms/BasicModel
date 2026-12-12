@@ -236,7 +236,7 @@ def test_four_personalities_validate_xsd_and_exhibit_distinct_behavior(name, tmp
     overrides = {
         key: arch[key]
         for key in ('collapseEveryOrder', 'eventLevelSpeech', 'conceptLayers',
-                    'stmSentenceReset', 'inferenceExplorePaths', 'perspectiveExchange')
+                    'stmSentenceReset', 'perspectiveExchange')
         if key in arch
     }
     model = model_for(tmp_path, monkeypatch, architecture_overrides=overrides)
@@ -250,12 +250,6 @@ def test_four_personalities_validate_xsd_and_exhibit_distinct_behavior(name, tmp
             stm.set_state(STMChunks.empty(1, stm._init_capacity, stm._init_concept_dim,
                                           percepts=percepts, nodes=stm._init_nodes))
             assert stm.state[STMChunks.STATE].shape[-1] == 2
-        elif name == 'Cloud':
-            assert model.inference_explore_paths >= 2
-            model.eval()
-            active = (model.explore_paths if (model.training or not model.inference_explore_paths)
-                      else max(model.explore_paths, model.inference_explore_paths))
-            assert active >= 2
         elif name == 'Shankar':
             assert model.perspective_exchange is True
             D = model.conceptualSpace.nDim

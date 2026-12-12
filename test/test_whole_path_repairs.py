@@ -121,54 +121,6 @@ def test_no_departure_does_not_share_later_registry_writes():
     assert other.registry.total(objective='reconstruction') == 2
 
 
-@pytest.mark.usefixtures('taught_models')
-def test_two_explore_paths_are_credited_under_their_own_state(tmp_path, monkeypatch):
-    import WholePaths
-    import util
-    from test_compiled_word_chunk import _tiny_canonical_model
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'explorePaths': 2, 'omissionTarget': 1})
-    model._tensor_peer_while_eager = True
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
-    model.inputSpace.data.has_supervised_outputs = False
-    finished, credited = [], []
-    original_finish, original_credit = WholePaths.finish, WholePaths.credit
-    def finish(*args, **kwargs):
-        result = original_finish(*args, **kwargs)
-        finished.append(result)
-        return result
-    def credit(owner, base, path, active, **kwargs):
-        # Each trial is credited against the one reading, with its own
-        # draw, registry and state published on the model.
-        assert base is finished[0] and path in finished[1:]
-        assert owner._sentence_departure is path.draw
-        assert owner._sentence_cost_registry is path.registry
-        assert owner._attention_words is path.attention_words
-        credited.append(path)
-        return original_credit(owner, base, path, active, **kwargs)
-    monkeypatch.setattr(WholePaths, 'finish', finish)
-    monkeypatch.setattr(WholePaths, 'credit', credit)
-    try:
-        source = model.inputSpace.prepInput(['alpha gamma alpha gamma'])
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
-                       batch_override=(source, torch.empty(1, 0)))
-        assert len(finished) == 3 and credited == finished[1:]
-        first, second = (path.draw for path in credited)
-        assert first is not second and first is not finished[0].draw
-        # Two trials of one sentence never depart at the same round.
-        departed = (first['walk'] >= 0) & (second['walk'] >= 0)
-        same = ((first['walk'] == second['walk'])
-                & (first['thought_round'] == second['thought_round'])
-                & (first['output_round'] == second['output_round']))
-        assert not bool((departed & same).any())
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-
-
 def test_free_percept_reconstruction_excludes_omitted_places(monkeypatch):
     import SentenceField
     from Layers import Error
@@ -210,7 +162,7 @@ def test_partial_omission_admits_only_the_visible_form_parts(tmp_path, monkeypat
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'explorePaths': 0})
+        )
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     # Under the taught cut the space is a unit of its own: gamma is unit 2.

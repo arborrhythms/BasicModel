@@ -237,12 +237,11 @@ def estimate_footprint_bytes(cfg: dict, *, amp_mode: str | None = None) -> tuple
     mode = resolve_amp_mode(cfg, amp_mode=amp_mode)
     stream_buf_bytes = 6 * 4 * sum(nvectors.values()) + stm_nodes * cs_dim * 16
     word_cap = max(1, int(arch.get("occurrenceCapacity", 256) or 256))
-    explore = max(0, int(arch.get("explorePaths", 1) or 0))
     depth_scale = max(0.5, (binding_depth + concept_layers) / 9.0)
     stm_scale = max(1.0, stm_cap / 8.0)
     act_dtype_scale = 0.55 if mode in ("bf16", "fp16") else 1.0
     activation_bytes = int(round(
-        5632 * word_cap * (1 + explore) * cs_dim * depth_scale * stm_scale * act_dtype_scale
+        11264 * word_cap * cs_dim * depth_scale * stm_scale * act_dtype_scale
     ))
     per_row_bytes = max(1, int(stream_buf_bytes + activation_bytes))
     return int(fixed_bytes), int(per_row_bytes)

@@ -1592,8 +1592,9 @@ cheapest complete path is what is conceived, written and answered from; and
 what is learned at the choice is the surprise, the difference between what was
 expected and what turned out better. Nothing in this is sampling for its own
 sake. A departure is the model's own expectation being contradicted. A
-sentence puts `explorePaths` such questions to its greedy path, each departing
-once ([Architecture](Architecture.md#whole-paths-and-concept-episodes)).
+sentence is read once: its departures are the draws of its own rounds, and
+no second path is run beside it
+([Architecture](Architecture.md#whole-paths-and-concept-episodes)).
 
 The same reading runs through every level. Each level has its own predictor
 and a local error against that level's own observation; the difference is

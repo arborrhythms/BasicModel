@@ -666,10 +666,8 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
 
 @trial_activity(commit=True)
 def output_only(model, understanding, questions, *, score=None):
-    """A batch without a sentence read uses the same path judge, over output."""
-    from SentenceCredit import costs_and_winner, departure, reader_weights
-    from WalkTrials import ThoughtTrialState, generate_credit
-    from ObjectiveOwnership import policy_objective
+    """A batch without a sentence read walks its output once."""
+    from WalkTrials import ThoughtTrialState
     closed = any(field is not None and field.thought_completed
                  for field in understanding.sentence_states)
     if closed:
@@ -681,55 +679,15 @@ def output_only(model, understanding, questions, *, score=None):
     else:
         derivation = model.resolveAnswer(understanding, questions)
     before = ThoughtTrialState(model)
-    constructions, traces, costs, draws = [], [], [], []
     try:
         first = model.reverseOutput(understanding, derivation,
                                     _walk_options=dict(return_candidates=True))
-        constructions.append(first)
-        traces.append(model._last_output_walk_trace)
-        effects = [ThoughtTrialState(model)]
-        B = len(first.actual)
-        active = torch.ones(B, dtype=torch.bool, device=first.actual.device)
-        costs.append(first.actual.new_zeros(B) if score is None else score(first))
-        explores = model.explore_paths if model.training and torch.is_grad_enabled() and score is not None else 0
-        for _ in range(explores):
-            draws.append(departure(active=active, output=traces[0][1], used=draws))
-        # Each explored path is walked by the same process as the first: from
-        # the entry state, by its own walk, and its effects are the state
-        # that walk left. A path that departs nowhere is the first path.
-        for draw in draws:
-            if not torch.compiler.is_compiling() and not bool((draw['walk'] >= 0).any()):
-                constructions.append(first)
-                traces.append(traces[0])
-                costs.append(costs[0])
-                effects.append(effects[0])
-                continue
-            before.restore()
-            other = model.reverseOutput(understanding, derivation,
-                _walk_options=dict(walk_options(traces[0], draw['output_round'],
-                    reuse=draw['walk'] < 0), return_candidates=True))
-            constructions.append(other)
-            traces.append(model._last_output_walk_trace)
-            costs.append(score(other))
-            effects.append(ThoughtTrialState(model))
-        values = torch.stack(costs, 1)
-        parts = torch.stack((torch.zeros_like(values), torch.zeros_like(values), values), -1)
-        _, winner = costs_and_winner(parts, active)
-        weights = reader_weights(parts, active, draws, winner=winner)
-        for index in range(len(costs)):
-            if bool(weights[:, index].any()):
-                model.errors.add('answer', costs[index] * weights[:, index], category='prediction', objective='output')
-            if index:
-                draw = draws[index-1]
-                audit = dict(departure=draw['output_round'], greedy=traces[0][0], explore=traces[index][0],
-                    eligible=traces[0][1], costs=values[:, [0, index]],
-                    proposal_rounds=draw['walk_count'] * draw['walk_rounds'])
-                model.errors.add('output.walk_credit', generate_credit(model.languageSpace, audit,
-                    traces[index][-1], traces[index][-2]), category='output', objective=policy_objective(model, 'generate', 'chooser'), side='A')
+        if score is not None:
+            model.errors.add('answer', score(first), category='prediction', objective='output')
         from types import SimpleNamespace
-        paths = [SimpleNamespace(construction=c, output_trace=t) for c, t in zip(constructions, traces)]
-        ThoughtTrialState.keep(effects, winner)
-        keep_output(model, paths, winner, None)
+        winner = torch.zeros(len(first.actual), dtype=torch.long, device=first.actual.device)
+        keep_output(model, [SimpleNamespace(construction=first, output_trace=model._last_output_walk_trace)],
+                    winner, None)
         return model._kept_path_output
     finally:
         before.restore(effects_only=True)

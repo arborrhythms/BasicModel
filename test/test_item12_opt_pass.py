@@ -165,7 +165,7 @@ def test_occurrence_credit_forecast_checkpoint_grad_parity():
         torch.testing.assert_close(g5, g5_nockpt, rtol=1e-5, atol=1e-5)
 
 
-def _build_pair_model(tmp_path, monkeypatch, *, explore_paths=1):
+def _build_pair_model(tmp_path, monkeypatch):
     import util
     from test_compiled_word_chunk import _tiny_canonical_model
 
@@ -178,7 +178,7 @@ def _build_pair_model(tmp_path, monkeypatch, *, explore_paths=1):
         input_width=32,
         concept_rows=32,
         training_overrides={"reconstructionPlacement": "eager"},
-        architecture_overrides={"explorePaths": explore_paths, "omissionTarget": 1},
+        architecture_overrides={"omissionTarget": 1},
     )
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
@@ -194,7 +194,7 @@ def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
             sub.mkdir(parents=True, exist_ok=True)
             torch.manual_seed(17)
             util.init_device("cpu")
-            model = _build_pair_model(sub, mp, explore_paths=1)
+            model = _build_pair_model(sub, mp)
             chooser = model._stm_reducer()
             orig_menu = chooser.menu_scores
             def biased_menu(key, prefix=None):

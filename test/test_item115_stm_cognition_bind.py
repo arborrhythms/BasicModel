@@ -446,7 +446,7 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         dimension=16,
         ltm_capacity=64,
         language_overrides={"rulesAvailable": "attend done enqueue dequeue apply cognize nothing everything"},
-        architecture_overrides={"stmSentenceReset": True, "explorePaths": 1},
+        architecture_overrides={"stmSentenceReset": True},
     )
     try:
         nominate(model, ("alpha", "beta"))
@@ -593,7 +593,7 @@ def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantizat
         dimension=16,
         ltm_capacity=64,
         language_overrides={"rulesAvailable": "attend done apply nothing"},
-        architecture_overrides={"stmSentenceReset": True, "explorePaths": 1},
+        architecture_overrides={"stmSentenceReset": True},
     )
     try:
         nominate(model, ("alpha",))

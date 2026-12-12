@@ -94,17 +94,17 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore')
             m.runBatch(train=True, batchSize=4, optimizer=optimizer, batch_override=batch)
-        assert [row[0] for row in observed] == [False, True]
+        assert [row[0] for row in observed] == [False]
         assert updates == [True]
         assert all(torch.isfinite(torch.tensor(row[3])) for row in observed)
-        # Both complete paths share one input tick. This numeric reader
+        # The path takes one input tick. This numeric reader
         # produces no verbal sentence and no accepted thought deposit.
         assert not m.answer_synthesis
         assert m._sentence_ticks == {0: clock0 + 1}
         assert m.present() - clock0 == 1
         assert m._training_step_count - steps0 == 1
         assert len(commits) == 1
-        chosen = torch.where(m._sentence_winners[0][:, None, None], observed[1][2], observed[0][2])
+        chosen = observed[0][2]
         selected, committed, depths = commits[0]
         torch.testing.assert_close(selected, chosen)
         # The kept close leaves the end of the vine as the tree's one node,
@@ -117,14 +117,8 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
             torch.testing.assert_close(committed[b, :depth][..., kept], chosen[b, :depth][..., kept])
         assert (m._reconstruction_stack()._choice_actions == -1).all()
         assert not m._reconstruction_stack()._choice_mask.any()
-        audit=m._last_sentence_credit
-        draw=audit['departure']
-        # One departure across the walks of thought and output; the trial
-        # reuses the one reading and its compose rounds.
-        from SentenceCredit import WALKS
-        rounds = torch.stack([draw[name + '_round'] for name in WALKS], -1)
-        assert rounds.ge(0).sum(-1).eq(draw['walk'].ge(0).long()).all()
-        assert torch.equal(observed[0][1], observed[1][1])
+        # Nothing is tried beside the one path.
+        assert m._last_sentence_credit['departure'] is None
         assert m._exploration_trial is False
     finally:
         m.End()

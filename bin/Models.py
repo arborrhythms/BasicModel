@@ -1964,9 +1964,6 @@ class BaseModel(Mereology, nn.Module):
         arch = cfg["architecture"]
         self._configure_generate_budget(arch.get('generateBudget', 32))
         self.separate_chooser = bool(arch.get('separateChooser', False))
-        self.explore_paths = int(arch['explorePaths'])
-        if self.explore_paths < 0:
-            raise ValueError('explorePaths must be nonnegative')
         self.measure_collapse_wordlines = bool(TheXMLConfig.get('architecture.measureCollapseWordlines', default=False))
         self.parallel_state = bool(TheXMLConfig.get('architecture.parallelState', default=False))
         self.parallel_state_width = max(1, int(TheXMLConfig.get('architecture.parallelStateWidth', default=2) or 1))
@@ -1974,9 +1971,6 @@ class BaseModel(Mereology, nn.Module):
         from Spaces import StateEncoding
         self.state_encoding = StateEncoding() if self.parallel_state else None
         self.stm_sentence_reset = bool(TheXMLConfig.get('architecture.stmSentenceReset', default=False))
-        self.inference_explore_paths = int(TheXMLConfig.get('architecture.inferenceExplorePaths', default=0) or 0)
-        if self.inference_explore_paths < 0:
-            raise ValueError('inferenceExplorePaths must be nonnegative')
         self.perspective_exchange = bool(TheXMLConfig.get('architecture.perspectiveExchange', default=False))
         self.round_reverse_rules = bool(TheXMLConfig.get('architecture.roundReverseRules', default=False))
         from Omission import Omission
@@ -2487,7 +2481,7 @@ class BaseModel(Mereology, nn.Module):
                 self.conceptualSpace.stm.concept_dim,
                 self.symbolSpace.ltm_store.percept_width,
                 relation_capacity=self._concept_owner()._concept_allocator.parts.capacity,
-                paths=1 + max(self.explore_paths, self.inference_explore_paths), operators=self._compose_trace_width(),
+                paths=1, operators=self._compose_trace_width(),
                 episodic_concepts=self.symbolSpace.ltm_store.episodic_capacity))
             self._concept_owner().reserve_candidate_pools()
             from ThoughtStrata import bound_to_sentence
@@ -7222,7 +7216,7 @@ class BasicModel(BaseModel):
                 cs.stm.concept_dim,
                 ss.ltm_store.percept_width,
                 relation_capacity=owner._concept_allocator.parts.capacity,
-                paths=1 + max(self.explore_paths, self.inference_explore_paths), operators=self._compose_trace_width(),
+                paths=1, operators=self._compose_trace_width(),
                 episodic_concepts=ss.ltm_store.episodic_capacity,
             )
             if hasattr(strata, 'to'):
@@ -22862,8 +22856,6 @@ class BasicModel(BaseModel):
             from Generative import LiveConstituents
             from SymbolField import SymbolField
             from Memory import STMChunks
-            _active_explore = (self.explore_paths if (self.training or not self.inference_explore_paths)
-                               else max(self.explore_paths, self.inference_explore_paths))
             discourse = getattr(self.symbolSpace, 'expectation', None)
             if discourse is not None:
                 from ModelAttention import stage_symbol_bank
@@ -22892,7 +22884,8 @@ class BasicModel(BaseModel):
                 # their leaves closed until their own walk publishes them.
                 source_leaf_mask = torch.zeros_like(active)
             from ModelAttention import NativeReading
-            speculative = single and _active_explore and self.grammar_phases.vector
+            # A sentence has one reading and one path: nothing is tried beside it.
+            speculative = False
             shared_sources = (self.conceptualSpace.stm.reserve_word_sources(W, sub[3], sub[4])
                               if speculative and word_sources is not None else None)
             if shared_sources is not None:
@@ -23352,35 +23345,9 @@ class BasicModel(BaseModel):
                 return trial.active(self, B)
 
             try:
-                supervised_sentence = self._has_answer_supervision()
                 with trial_scope():
                     first = compose()
-                    if supervised_sentence and single and _active_explore:
-                        from WalkTrials import ThoughtTrialState
-                        entry_state = ThoughtTrialState(self)
                     score(first, False)
-                if single and _active_explore:
-                    from SentenceCredit import departure
-                    menus = greedy_departures()
-                    for _ in range(_active_explore):
-                        draws.append(departure(active=present, used=draws, **menus))
-                # Each trial departs in thought or output and reuses the
-                # one reading.
-                for path_index, draw in enumerate(draws):
-                    if path_index:
-                        self._publish_sentence_scratch(complete_paths[0].state)
-                    self._sentence_departure = draw
-                    with trial_scope(reuse=True):
-                        if speculative:
-                            native_paths.append(native_paths[0])
-                            native_carries.append(native_carries[0])
-                            native_paths[0].publish(self)
-                        attention_trials.append(attention_trials[0])
-                        field_trials.append(field_trials[0])
-                        look_trials.append(look_trials[0])
-                        compound_trials.append(compound_trials[0])
-                        self._sentence_trial = 'explore'
-                        score(first, True, reuse=True)
                 from SentenceCredit import path_comparison
                 parts = torch.stack(cost_parts, 1)
                 audit = path_comparison(parts, present)
@@ -23427,18 +23394,6 @@ class BasicModel(BaseModel):
                                 'output.clause_score_function', policy, category='output',
                                 objective=policy_objective(self, 'compose', 'chooser'), side='A')
                 if single:
-                    from SentenceCredit import credit_schedule
-                    schedule = credit_schedule(draws)
-                    for path_index, candidate in enumerate(complete_paths[1:], 1):
-                        credit = schedule[path_index - 1]
-                        draw = draws[path_index - 1]
-                        if candidate.trial is not None:
-                            self.install_path_trial(candidate.trial)
-                        self._sentence_departure = draw
-                        self._sentence_cost_registry = candidate.registry
-                        self._publish_sentence_scratch(candidate.state)
-                        self._attention_words = candidate.attention_words
-                        path_credit(self, complete_paths[0], candidate, present, schedule=credit)
                     single_costs, weights = path_objectives(complete_paths, parts, present, draws,
                         selected=selected, active_winners=active_winners)
                     self._sentence_reader_weights = weights
