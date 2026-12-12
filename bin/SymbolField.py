@@ -144,6 +144,10 @@ class SymbolField:
         ba = self.owner._bank_addresses.detach()
         bo = self.owner._bank_orders.detach()
         if regions:
+            # Both consumers in _arrive_core use detached observations.
+            # Do this before Dynamo guards on the producer's grad mode.
+            if lanes is not None:
+                lanes = lanes.detach()
             for _t, _d in ((keys, 1), (logits, 1), (ba, 0), (bo, 0)):
                 if torch.is_tensor(_t) and _t.ndim > _d and _t.shape[_d] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, _d)

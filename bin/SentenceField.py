@@ -613,7 +613,7 @@ def _charge_scope(field, raw, targets, hidden):
 
 
 def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=True, text_width=None,
-           prepared_forms=None):
+           prepared_forms=None, prepared_targets=None):
     """A reconstruction's error (:meth:`Layers.Error.pyramid`, the spatial
     pyramid match) on the content of the bytes put back against that of the
     input's bytes in its readings, the hidden ones left out where
@@ -625,9 +625,13 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     (:func:`FieldReverse.forms_in`). Returns the input's bytes' ``.what``
     at each place of its readings, hidden bytes included."""
     from Omission import target as omission_target
-    targets = omission_target(model)
+    targets = omission_target(model) if prepared_targets is None else prepared_targets
     raw = (model._staged_concepts_in if targets is None else targets['raw'])[:, 0].long()
     full_width = raw.shape[1]
+    if prepared_targets is not None:
+        # The coverage tensor already has the selected text width. Reading
+        # it here avoids guarding a different Python integer per sentence.
+        text_width = prepared_forms[1][3].shape[1]
     if text_width is not None:
         raw = raw[:, :text_width]
     scope = _charge_scope(field, raw, targets, hidden)
@@ -841,6 +845,8 @@ def reconstruct(model, record, errors, active, second, *, sentence=None, _core_f
                   else torch.tensor(int(record.sentence), device=record.word_values.device, dtype=torch.long))
     fn = _core_fn if _core_fn is not None else _reconstruct_core
     if _core_fn is not None:
+        if bytes_hidden is None:
+            bytes_hidden = torch.zeros_like(raw, dtype=torch.bool)
         for _t in (second._reconstruction_percepts, field.where, raw, decoded,
                    record.word_values, record.word_valid, prior, bytes_hidden):
             if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:

@@ -77,8 +77,8 @@ class NumericPercepts:
         self.model.perceptualSpace.set_sentence_bank(bank)
         presence = basic.read_bank(bank).values
         if self.model.training:
-            # The places' concepts read together at the bracket recur, and
-            # their conjunction is nominated.
+            # Record joint place support in MTM. Repetition alone does
+            # not add a basic percept or promote a new concept.
             concepts = {index: owner.concept_of_basic_percept(row) for index, row in enumerate(nominated)
                         if row in basic.place_rows}
             for batch in range(B):

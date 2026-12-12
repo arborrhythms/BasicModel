@@ -191,24 +191,27 @@ def test_sentence_quota_applies_to_different_roots_and_resets(tmp_path, monkeypa
     from reading_fixtures import use_eager_reading
     from taught_cut import install, taught_cut
     use_eager_reading(monkeypatch)
-    options = dict(stmSentenceReset=True)
+    # The quota is measured on two intact operands in each sentence.
+    options = dict(stmSentenceReset=True, omissionTarget=1)
     if limit is not None:
         options['memoriesPerSentence'] = limit
+    cut = taught_cut()
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
         concept_rows=64, dimension=16, ltm_capacity=64,
         language_overrides={'rulesAvailable': 'look done enqueue remember dequeue'},
         architecture_overrides=options)
     try:
-        install(model, taught_cut())
+        install(model, cut)
         assert model.memories_per_sentence == (limit or 1)
-        nominate(model, ('alpha', 'beta', 'gamma'))
-        for text in ('alpha beta', 'gamma alpha'):
+        nominate(model, ('the', 'cat'))
+        for text in ('the cat', 'cat the'):
+            assert model.wholeSpace.unit_spans_of_bytes(text.encode()) == [(0, 3), (3, 4), (4, 7)]
             with monkeypatch.context() as patch:
                 plan = ['remember', 'remember', 'dequeue', 'remember']
                 seen, taken = _script_tree_ops(model, patch, plan)
                 before = len(model.ltm)
                 read(model, text, training=True)
-                assert taken == ['enqueue', 'enqueue', *plan]
+                assert taken == ['enqueue', 'enqueue', *plan], (text, taken)
                 counts = [r[0] for r in seen]
                 first = counts.index(1)
                 assert counts[0] == 0 and counts[first:first+3] == [1, 1, 1]

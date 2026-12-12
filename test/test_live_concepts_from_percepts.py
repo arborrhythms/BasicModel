@@ -16,7 +16,7 @@ def _space():
     nn.Module.__init__(cs)
     cs.nWhat, cs.nWhere, cs.nWhen = 2, 1, 1
     cs.concept_dim = 4
-    cs.intuit_map = cs.idea_stack = None
+    cs.intuit_map = cs.idea_stack = cs.concept_expectation = None
     cs.inputShape = cs.outputShape = [2, 4]
     # Four basic percepts, sixteen concepts of order zero.
     cs.order_zero = SelectedSigma(4, 16, 4)

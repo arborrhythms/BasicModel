@@ -249,9 +249,11 @@ class TestArityContract(unittest.TestCase):
     """Default GrammarLayer.compose enforces the arity contract."""
 
     def test_unary_accepts_one_operand(self):
-        layer = NotLayer()
-        with self.assertRaises(ValueError):
-            layer.compose(torch.zeros(1, 1, 6), torch.zeros(1, 1, 6))
+        layer = NotLayer(representation='poles')
+        value = torch.tensor([[[.25, .75]]])
+        torch.testing.assert_close(layer.compose(value), value.flip(-1))
+        with self.assertRaises(TypeError):
+            layer.compose(value, value)
 
     def test_arity_two_default_raises(self):
         # A bare GrammarLayer subclass with arity=2 but no compose

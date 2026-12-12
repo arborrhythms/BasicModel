@@ -2,7 +2,7 @@
 
 With ``architecture.basicFullMatrices`` the first Pi holds an entry on
 every what column of a what's row, begun where it changes nothing and moved
-by the gradient alone; MTM reserves a conjunction's row. The order-zero
+by the gradient alone; MTM records a joint field candidate. The order-zero
 Sigma is full: each concept's entry on the row that brought it begins at
 one, every other at the random start, signed, and all are
 learned. No percept is
@@ -80,14 +80,14 @@ def test_1_an_untaught_model_answers_alike_with_the_setting_on_and_off(tmp_path)
 
 
 def test_3_the_xor_lesson_is_learned_with_the_setting_on():
-    """The numeric certificate under the setting: one conjunction row over
+    """The numeric certificate under the setting: one MTM candidate over
     the two places, its error below 1e-6 (asserted there); the evaluations
     of the loss it took are printed."""
     from numeric_xor import certificate
     model, prediction, error = certificate()
     basic = model._concept_owner().basic_percepts
     print(dict(answers=prediction.tolist(), mse=error, evaluations=model.xor_evaluations))
-    assert basic.full and len(basic.conjunctions) == 1
+    assert basic.full and not basic.conjunctions
 
 
 def test_4_no_reading_returns_an_against_value_for_a_percept(tmp_path):

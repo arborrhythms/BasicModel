@@ -41,7 +41,7 @@ def _aligned_model(n, *, cs_cb, order_slices=None, regions_only=False):
 
 
 def _forecast_language(live_rows, capacity, *, width=8, regions_only=False):
-    torch.manual_seed(17)
+    from Layers import SymbolExpectation
     keys = torch.randn(live_rows, width)
     orders = torch.randint(0, 3, (live_rows,))
     addresses = torch.arange(100, 100 + live_rows)
@@ -54,8 +54,8 @@ def _forecast_language(live_rows, capacity, *, width=8, regions_only=False):
         _bank_addresses=addresses,
         _bank_order_count=3,
         _inter_predictor=predictor,
-        _prediction_inputs=lambda inputs, orders=None: (inputs[0], inputs[1], inputs[2], None, orders),
     )
+    expectation_owner._prediction_inputs = SymbolExpectation._prediction_inputs.__get__(expectation_owner)
 
     cs_cb = SimpleNamespace(W=torch.zeros(capacity, width))
     arg_rows = addresses[:2].clone()
@@ -127,7 +127,6 @@ def test_generate_occupation_forecast_matches_full_capacity_bank(monkeypatch):
 
 
 def test_match_symbols_chunked_matches_unchunked(monkeypatch):
-    torch.manual_seed(23)
     B, K, V, D = 2, 700, 5, 16
     keys = torch.randn(B, K, D)
     values = torch.randn(B, V, D)

@@ -151,7 +151,7 @@ def test_bind_bank_with_form_only_interpreter_offers_only_dummy():
     bank = SimpleNamespace(interpreter=SimpleNamespace(owner=SimpleNamespace(
         similarity_codebook=SimpleNamespace(mereology=mereology))),
         ids=torch.empty(1, 0, dtype=torch.long), values=torch.empty(1, 0, width),
-        valid=torch.empty(1, 0, dtype=torch.bool), orders=None, types=None)
+        valid=torch.empty(1, 0, dtype=torch.bool), orders=None, denoted_orders=None, types=None)
     rule = SimpleNamespace(method_name='bind')
     integers = torch.zeros(1, 2, dtype=torch.long)
     menu = prepare_operands(value.expand(1, 2, width), integers, integers, integers,

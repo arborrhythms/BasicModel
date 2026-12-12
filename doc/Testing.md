@@ -776,6 +776,52 @@ terminates the worker and its children and returns failure. Linux enforcement
 is sampled, without the additional macOS kernel cap. Unsupported platforms
 fail before running tests.
 
+## X18 integrated CPU checks
+
+The [original CPU sweep](plans/2026-12-12-cpu-sweep-a19bdf1653.md) predates
+the combined X15, X16 and X17 changes. These are focused reruns on CPU.
+Counts from different runs can overlap.
+
+- The first integration run had 185 passes and three failures. The quota
+  fixture now verifies two whole words before the scripted operations and
+  disables random omission for this test. The expanded run passed 228 tests
+  in 275.56 seconds, including all three quotas, compiled WFF parity, the
+  X18 regressions and documentation links. Both motor-output tests passed
+  after earlier punctuation and transposition failures. Their stability
+  remains open.
+- All 21 numeric XOR failures passed. The learner already solved XOR. The
+  certificate now checks that MTM holds one joint observation with positive
+  support from both place concepts and that each concept learns to read the
+  other place. Implicit raising does not mint a third basic percept.
+- 75 tests passed across conceptual matching, unsigned coordinates, live
+  percepts, math chains and scene ranges. The stand-ins now expose the
+  production interfaces and the scene tests check the proprioception range.
+- 27 tests passed across generation occupancy, grammar arity, personality
+  state and positive evidence.
+
+### Memory and compilation
+
+Run `BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 PYTHONPATH=bin .venv/bin/python -m pytest test/test_x18_brick.py test/test_x18_seat_scores.py`.
+The boundary checks exercise two successive eight-stream training batches,
+including checkpoint release and preservation of the detached values.
+A small CPU probe found ten graph tensors after warm-up and none after
+garbage collection at the end of each of the next four batches. Other
+probes intermittently retained checkpoint tensors. The model ownership
+check alone cannot establish total device memory release.
+
+For 8 streams of 512 STM seats against 83 arguments at width 448, the largest
+float32 minimum tensor fell from 581 MiB to 18.2 MiB with 128 seats per tile.
+Fresh CPU processes peaked at 797–798 MiB before and 235 MiB after in the
+isolated scoring benchmark. The tests compare scores and gradients with the
+untiled formula. All seats still participate, including padding.
+
+The prepared text path avoids specializing on the length of the Python bank
+tuple. Changing text width can still recompile the pyramid match because
+`Layers.Error.pyramid_match` computes the next power of two with
+`bit_length()`. Spelling and surface buckets can also change. Measure
+first-round allocation, recompiles and throughput again on MPS at B=8
+with the original 0.60 watermark before closing X18.
+
 ## X17 learning gates on CPU, 2026-12-12
 
 These are individual unseeded runs based on `a19bdf1653`. They measure progress

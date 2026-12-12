@@ -99,19 +99,24 @@ def certificate(config='data/MM_xor.xml'):
 
 
 def full_certificate(model, prediction, error):
-    """With basicFullMatrices MTM reserves the conjunction's row over the two
-    places; every concept reads every row of the order-zero Sigma, every
-    entry begun at the random start, and all are learned. Each place's concept has come to hold a learned
-    entry on a row other than its own; the readout reads those concepts."""
+    """MTM observes the joint field. Both place concepts learn cross-place reads."""
     owner = model._concept_owner()
     basic = owner.basic_percepts
     sigma = owner.order_zero
     places = sorted(basic.place_rows)
     assert len(places) == 2
-    assert list(basic.conjunctions.values()) == [tuple(places)]
     concepts = [owner.concept_of_basic_percept(place) for place in places]
+    # Implicit raising leaves the joint observation in MTM. The numeric
+    # reader no longer mints a third percept from a repeated pair.
+    assert not basic.conjunctions
+    assert None not in concepts and len(set(concepts)) == 2
+    joint = ('field', tuple(sorted((row, 0) for row in concepts)))
+    candidate, = (entry for entry in owner.mtm.entries.values()
+                  if entry.refinement.get('literal_key') == joint)
+    assert set(candidate.support) == set(concepts)
+    assert all(weight > 0 for weight in candidate.support.values())
     learned = {concept: {source: round(weight, 4)
-                         for source, weight in sigma.entries(concept) if source != place}
+                         for source, weight in sigma.entries(concept) if source in places and source != place}
                for concept, place in zip(concepts, places)}
     assert all(any(abs(w) > 1e-3 for w in held.values()) for held in learned.values())
     print(dict(answers=prediction.detach().tolist(), learned=learned, mse=error,

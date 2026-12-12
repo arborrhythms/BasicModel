@@ -488,7 +488,7 @@ def _reconstruction_while_loop(condition, body, values):
 def _release_loop_checkpoints(roots=()):
     """Drop the per-trip checkpoints of the ``torch.while_loop`` backward
     nodes reachable from ``roots`` (tensors of a brick whose backward and
-    optimizer step have run; call at the next brick's entry).  The HOP's
+    optimizer step have run).  The HOP's
     autograd node keeps its stacked per-trip outputs, initial carries and
     additional inputs as plain attributes of the node, and the node
     outlives the brick (its consumers hold it from the C++ graph), so
@@ -500,9 +500,11 @@ def _release_loop_checkpoints(roots=()):
     stack = [t.grad_fn for t in roots if torch.is_tensor(t) and t.grad_fn is not None]
     while stack:
         node = stack.pop()
-        if node is None or id(node) in seen:
+        if node is None or node in seen:
             continue
-        seen.add(id(node))
+        # Keep the wrappers alive during this walk. The next edge can
+        # otherwise reuse a freed wrapper's id and hide an entire loop.
+        seen.add(node)
         if type(node).__name__ == "WhileLoopAutogradOpBackward":
             for name in ("fw_outputs", "carries", "additional_inputs"):
                 if getattr(node, name, None) is not None:
@@ -512,7 +514,7 @@ def _release_loop_checkpoints(roots=()):
                     except Exception:
                         pass
         for nxt, _ in getattr(node, "next_functions", ()):
-            if nxt is not None and id(nxt) not in seen:
+            if nxt is not None and nxt not in seen:
                 stack.append(nxt)
     return released
 
@@ -15863,11 +15865,6 @@ class BasicModel(BaseModel):
         _trace = _trace() if callable(_trace) else None
         if _trace is not None and hasattr(_trace, "detach_live"):
             _trace.detach_live()
-        _release_loop_checkpoints(tuple(        # the previous brick's own loops
-            getattr(self, name, None) for name in (
-                "_stm_single_S", "_recon_cost", "_recon_idea_cost",
-                "_tensor_sentence_roots_live", "_tensor_pushed_ideas",
-                "_sentence_roots")))
         object.__setattr__(self, "_recon_cost", None)
         object.__setattr__(self, "_recon_completed", False)
         object.__setattr__(self, "_reconstruction_product", None)
@@ -16860,8 +16857,46 @@ class BasicModel(BaseModel):
         self._ir_mask_positions = None
         self._ir_pre_mask_input = None
 
+        if train:
+            self._release_trained_brick()
         self.End()
         return result, batchNum
+
+    def _release_trained_brick(self):
+        """Cut the final publication after the last backward of this batch.
+
+        SentenceBoundary.finish preserves the perception graph for later
+        sentences. The final publication can also overwrite its detached
+        results. Release those owners now, before End drops the roots and
+        before a caller starts the next forward.
+        """
+        from SentenceBoundary import released
+        roots = ("_stm_single_S", "_recon_cost", "_recon_idea_cost",
+                 "_tensor_sentence_roots_live", "_tensor_pushed_ideas",
+                 "_sentence_roots")
+        _release_loop_checkpoints(tuple(getattr(self, name, None) for name in roots))
+        for name in roots:
+            if name in self.__dict__:
+                self.__dict__[name] = released(self.__dict__[name])
+        for space in self.conceptualSpaces:
+            stm = getattr(space, 'stm', None)
+            if stm is not None:
+                stm.detach_live()
+        trace = self._reconstruction_stack()
+        if trace is not None:
+            trace.detach_live()
+            for name in ('_chunk_state', '_case_state'):
+                if name in vars(trace):
+                    setattr(trace, name, released(getattr(trace, name)))
+        # These owners do not go through Space.End's plain tensor cleanup.
+        for owner, names in (
+                (self.symbolSpace, ('_word_reference_presences',)),
+                (self.languageSpace, ('_form_wholes',)),
+                (getattr(self, '_sentence_order_zero_reverse', None),
+                 ('_radix_activity', '_reconstruction_percepts'))):
+            for name in names:
+                if hasattr(owner, name):
+                    setattr(owner, name, released(getattr(owner, name)))
 
     def _clear_recall_history(self, rows=None):
         rows = None if rows is None else tuple(rows)
@@ -22573,12 +22608,18 @@ class BasicModel(BaseModel):
                     _md(getattr(_carrier, '_reconstruction_amounts', _carrier._radix_activity.amounts), 1)
                     from Omission import target as _om_target
                     _om = _om_target(self)
-                    _md((self._staged_concepts_in if _om is None else _om['raw']), 1)
+                    _raw = self._staged_concepts_in if _om is None else _om['raw']
+                    _hidden = None if _om is None else _om.get('bytes')
+                    if _hidden is None:
+                        _hidden = torch.zeros_like(_raw[:, 0], dtype=torch.bool)
+                    _md(_raw, 2)
+                    _md(_hidden, 1)
                     _rows_of, _spellings, _found, _cover = _prepared_forms[1]
                     _md(_cover, 1)
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
-                        _carrier, opened, present, hidden=False, text_width=text_width,
-                        prepared_forms=_prepared_forms)
+                        _carrier, opened, present, hidden=False,
+                        prepared_forms=_prepared_forms,
+                        prepared_targets={'raw': _raw, 'bytes': _hidden})
                 # A row's image is put back from the field and charged beside it.
                 from ImagePercepts import charge as charge_image
                 charge_image(self, self._opening_errors, sid, opened, present)
@@ -23258,8 +23299,8 @@ class BasicModel(BaseModel):
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
                         self._promote_layer_candidates(optimizer=self._sentence_optimizer)
-                        if looks is not None and looks.look_credit is not None:
-                            looks.look_credit.terms.clear()
+                        if looks is not None:
+                            looks.release_training_path()
                     self._single_sentence_objectives = None
                     # The next sentence sees state, never a previous step's graph.
                     self._percept_arrival_loss = self._percept_arrival_loss.detach()

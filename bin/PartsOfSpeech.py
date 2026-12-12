@@ -131,7 +131,6 @@ class PartsOfSpeech(nn.Module):
 
     def value_scores(self, values):
         """Candidate coverage in the same normalized meaning coordinates."""
-        from IdentityRows import meet_ratios
         if not self._value_width:
             return values.new_zeros(*values.shape[:-1], len(self.arguments))
         direction = torch.nn.functional.normalize(
@@ -147,7 +146,19 @@ class PartsOfSpeech(nn.Module):
             else:
                 args_dev = args.to(values)
                 self.__dict__['_value_arguments_dev_cache'] = (key, args, args_dev)
-        return meet_ratios(direction[..., None, :], args_dev)[0]
+        # Keep each width reduction intact, but limit the broadcast to a
+        # fixed number of seats at a time. Tree reads have padded STM capacity
+        # and occupancy can change on every compiled round.
+        width = min(direction.shape[-1], args_dev.shape[-1])
+        rows = direction[..., :width].reshape(math.prod(direction.shape[:-1]), width)
+        arguments = args_dev[..., :width]
+        meet = torch.cat([
+            torch.minimum(block[:, None, :], arguments).sum(-1)
+            for block in rows.split(128)
+        ], dim=0)
+        mass = arguments.sum(-1)
+        scores = torch.where(mass > 0, meet / torch.where(mass > 0, mass, 1.), 0.)
+        return scores.reshape(*direction.shape[:-1], arguments.shape[0])
 
     @property
     def owner(self):

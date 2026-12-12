@@ -256,10 +256,16 @@ def test_four_personalities_validate_xsd_and_exhibit_distinct_behavior(name, tmp
         elif name == 'Heraclitus':
             assert model.stm_sentence_reset is True
             stm = model.conceptualSpace.stm
-            percepts = stm._live_chunk_percepts.shape[-1]
-            stm.set_state(STMChunks.empty(1, stm._init_capacity, stm._init_concept_dim,
-                                          percepts=percepts, nodes=stm._init_nodes))
+            # Exercise the real seat layout including the owner's order blocks.
+            before = stm.state
+            gate = torch.ones_like(before[STMChunks.DEPTH], dtype=torch.bool)
+            state, _ = STMChunks.deposit(before, torch.ones_like(before[STMChunks.BUFFER][:, 0]), gate)
+            stm.set_state(state)
             assert stm.state[STMChunks.STATE].shape[-1] == 2
+            assert (stm.roots[:, 0] >= 0).all()
+            stm.clear(hard=False)
+            assert (stm.roots == -1).all()
+            torch.testing.assert_close(stm.state[STMChunks.BLOCK_ENDS], before[STMChunks.BLOCK_ENDS])
         elif name == 'Shankar':
             assert model.perspective_exchange is True
             D = model.conceptualSpace.nDim

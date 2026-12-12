@@ -230,7 +230,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     if (basic is not None and getattr(basic, 'state_entries', None) is not None
             and getattr(sal, 'state', None) is not None and getattr(bank, 'table', None) is not None):
         from BasicPercepts import stamp_bank_state
-        bank = stamp_bank_state(bank, sal.state, basic=basic)
+        bank = stamp_bank_state(bank, sal.state, basic=basic, for_read=True)
     row_filter = sal.row_lanes if open_state else None
     reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter,
                         proprio=proprio)
@@ -761,6 +761,16 @@ class Attends:
         finally:
             stm.look_history = previous
             self.compose_state = None
+
+    def release_training_path(self):
+        """Discard the opening and closures over the grammar after backward.
+
+        Evaluation keeps the stack reader for inspection of the final tree.
+        """
+        self.open_look = None
+        self._stack = self._forget = self._rules_open = None
+        if self.look_credit is not None:
+            self.look_credit.terms.clear()
 
     @staticmethod
     def _should_record_look_requests(model):
@@ -2032,6 +2042,14 @@ class Attends:
         stream, word_slots = s.stream, s.word_slots
         regions = None if s.compiling else s.regions
         own, memory, observed, current = inputs.own, inputs.memory, inputs.observed, inputs.current
+        if regions:
+            # Base fields are views into [B, V + occurrences, 2]. Passing
+            # that row stride to Dynamo specializes the look on the last
+            # sentence's occurrence count, even at identical base shapes.
+            memory = memory.contiguous()
+            current = current.contiguous()
+            if observed is not None:
+                observed = observed.contiguous()
         where, observations, history = inputs.where, inputs.observations, inputs.history
         primed = None if observed is None else (observed, memory)
         turn = state.taken
@@ -2060,6 +2078,8 @@ class Attends:
         # Proprioception's rows as they stand when the look runs: the last
         # round's record, and what Attention wrote this round.
         own_rows = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
+        if regions and own_rows is not None:
+            own_rows = own_rows.contiguous()
         anticipated = (None if self.look_credit is None else
                        self.look_credit.forecast(request, current, previous, attended=attended))
         unread = live & ~state.accepted & rows[:, None]
@@ -2077,13 +2097,14 @@ class Attends:
             captured = [False]
             field_caps = self._native_field_caps
             known = state.known
+            has_previous, has_proprio = previous is not None, own_rows is not None
 
             def _narrow_ckpt(req, cur, own_in, *opt):
                 kw = {'field_caps': field_caps, 'return_state': True}
                 opt = list(opt)
-                if previous is not None:
+                if has_previous:
                     kw['previous'] = opt.pop(0)
-                if own_rows is not None:
+                if has_proprio:
                     kw['proprio'] = opt.pop(0)
                 lf, ext, wds, lkd, lt, perc, inv, lstate = narrow_field(
                     model, bank, req, own_in, concepts, known, unread, cur, **kw)

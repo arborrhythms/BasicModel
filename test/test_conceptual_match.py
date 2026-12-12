@@ -105,7 +105,7 @@ def word_menu(state, word, inputs, interpreter, *, word_source=-1):
         # recent LTM and no resolved concepts.
         bank=SimpleNamespace(interpreter=interpreter, valid=torch.zeros(1, 0, dtype=torch.bool),
                              ids=torch.zeros(1, 0, dtype=torch.long), values=word.new_zeros(1, 0, len(word)),
-                             orders=None, types=None), live=None,
+                             orders=None, denoted_orders=None, types=None), live=None,
         active=torch.tensor([[True, False]]), chunk_state=state, source=integers,
         word_sources=integers+word_source, word_inputs=inputs, word_interpreter=interpreter)
 

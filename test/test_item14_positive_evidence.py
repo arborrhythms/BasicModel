@@ -318,7 +318,7 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
 def test_the_other_gate_reads_no_basic_percept():
     """``test_item25_completion``'s gate is over symbols alone: nothing of
     order zero is read, so item 1.4's removal cannot reach it."""
-    from test_item25_completion import test_a_previously_named_shared_concept_denotes_its_raised_class as gate
+    from test_item25_completion import test_a_previously_named_shared_concept_keeps_its_denotation as gate
     import BasicPercepts
     import Spaces
     seen = []

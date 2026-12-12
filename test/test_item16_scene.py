@@ -25,8 +25,9 @@ _SCENE = os.path.join("scene", "BasicModel_scene.xml")
 # The configuration the scene's was copied from.
 _SOURCE = "BasicModel.xml"
 # The configurations added after item 1.6 besides the scene's: the education
-# curriculum's (671f3c4895) and the four personality models (ee3cee7bc9).
-_PERSONALITIES = ("Animus.xml", "Basho.xml", "Basic.xml", "Erasmus.xml")
+# curriculum's and the personality models.
+_PERSONALITIES = ("Animus.xml", "Basho.xml", "Basic.xml", "Cloud.xml", "Erasmus.xml",
+                  "Heraclitus.xml", "Shankar.xml")
 _ADDED = ("MM_education.xml", *_PERSONALITIES)
 # The configurations that declare the box an image is laid in: the scene's,
 # the curriculum's two (464c9e95ff, 671f3c4895) and the personality models
@@ -146,9 +147,8 @@ def scene_model(models):
 
 def test_s1_the_key():
     """The key's default declares no box; the scene's configuration and the
-    curriculum's two declare one, the same; the scene's differs from the
-    configuration it was copied from in that, in its weights' path and in
-    ``attentionPromotion`` alone."""
+    curriculum and personality configurations declare the same box. Check
+    the scene configuration's known differences from its source as well."""
     defaults = _flat(os.path.join(_DATA, "model.xml"))
     assert defaults["/architecture/sceneShape"] == ""
     declaring = [n for n in _configurations()
@@ -157,7 +157,9 @@ def test_s1_the_key():
     assert {_flat(os.path.join(_DATA, n))["/architecture/sceneShape"] for n in declaring} == {"8 8 8"}
     scene, source = _flat(os.path.join(_DATA, _SCENE)), _flat(os.path.join(_DATA, _SOURCE))
     differ = sorted(k for k in set(scene) | set(source) if scene.get(k) != source.get(k))
-    assert differ == ["/architecture/attentionPromotion", "/architecture/sceneShape", "/architecture/weightsPath"]
+    assert differ == ["/SymbolSpace/episodicConcepts", "/architecture/attentionPromotion",
+                      "/architecture/requestReadWidth", "/architecture/sceneShape",
+                      "/architecture/transformChooserHidden", "/architecture/weightsPath"]
     assert scene["/architecture/sceneShape"] == "8 8 8"
     print(f"S1 sceneShape: default empty; declared by {declaring}, as "
           f"{scene['/architecture/sceneShape']!r}; it differs from {_SOURCE} in {differ}")
@@ -196,25 +198,28 @@ def test_s1_every_range_is_where_it_was(name):
     addresses["conceptual"][1] += grown
     # c7eea0514e leaves the conceptual interval and the concept rows
     # unassigned and keeps the symbols where cb2fbcbf52 appended them,
-    # after the concept rows (as many as the symbols); the symbols are the
-    # last range, so the capacity ends with them. MTM and LTM hold no
+    # after the concept rows (as many as the symbols); proprioception
+    # follows the symbols. MTM and LTM hold no
     # addresses, but the encoding's periods still count them.
     conceptual = addresses.pop("conceptual")
     ranges = {k: list(v["addresses"]) for k, v in now["ranges"].items()}
-    assert list(ranges)[-1] == "symbols", name
+    assert list(ranges)[-2:] == ["symbols", "proprioception"], name
+    proprio_lo, proprio_hi = ranges.pop("proprioception")
     lo, hi = ranges.pop("symbols")
     assert lo - conceptual[1] == hi - lo >= 0, name
+    from Proprioception import SEATS
+    assert proprio_lo == hi and proprio_hi - proprio_lo == SEATS
     # The period is the encoding's for the capacity it is set to (a
     # configuration whose stores carry it past its former period takes the
     # next one).
     from Spaces import _ladder_periods
     assert then["period"] == _ladder_periods(then["capacity"])[0], name
-    assert now["capacity"] == hi and now["encoded"] == hi + now["mtm"] + now["ltm"], name
+    assert now["capacity"] == proprio_hi and now["encoded"] == proprio_hi + now["mtm"] + now["ltm"], name
     assert now["period"] == _ladder_periods(now["encoded"])[0], name
     assert ranges == addresses, name
     boxes = now["ranges"]
     assert boxes["text"]["origin"] == [1, 0, 0]
-    for own in ("parts", "wholes", "symbols"):
+    for own in ("parts", "wholes", "symbols", "proprioception"):
         assert boxes[own]["origin"][:2] == [0, 0] and boxes[own]["origin"][2] >= 1, own
     for felt in ("numeric", "scalar"):
         assert min(boxes[felt]["origin"]) >= 1, felt
@@ -236,9 +241,9 @@ def test_s1_the_scene_has_its_box(models):
     assert hi - lo == 512 and shape == (8, 8, 8)
     # The symbols (cb2fbcbf52) are appended after the scene, so the scene
     # keeps its addresses after the body's ranges and the conceptual
-    # interval c7eea0514e leaves unassigned; the symbols keep their box and
-    # their size, and their addresses move on by the scene's 512.
-    stores = ("symbols",)
+    # interval c7eea0514e leaves unassigned; the symbols and proprioception
+    # keep their boxes and sizes, and their addresses move on by 512.
+    stores = ("symbols", "proprioception")
     body = [name for name in plain.slices if name not in stores]
     assert list(plain.slices) == [*body, *stores]
     nodes = max(int(space.stm.nodes) for space in models["plain"].conceptualSpaces)

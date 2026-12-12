@@ -290,14 +290,14 @@ def test_v4_a_place_by_its_wires():
 def test_v5_xor_from_input_to_output():
     """test/numeric_xor.py's certificate: its error, its answers and its
     exact reconstruction as they are. With basicFullMatrices (``MM_xor``)
-    MTM reserves one conjunction row over the two places, and the places'
+    MTM records one joint candidate over the two places, and the places'
     concepts have learned to read each other's rows (asserted there)."""
     from numeric_xor import certificate
     model, prediction, error = certificate()
     basic = model._concept_owner().basic_percepts
     print(dict(conjunctions=basic.conjunctions, places=sorted(basic.place_rows), mse=error,
                evaluations=model.xor_evaluations))
-    assert basic.full and len(basic.conjunctions) == 1 and len(basic.place_rows) == 2
+    assert basic.full and not basic.conjunctions and len(basic.place_rows) == 2
 
 
 def test_v6_one_not():

@@ -154,11 +154,17 @@ class PerceptBank:
         require_sentence_tensor((~valid | (names[at] == rows)).all(), 'missing basic percept in sentence bank')
         return torch.where(valid[..., None], codes_table[at], 0.)
 
-    def _with_table(self, table, read_basis=None):
+    def _with_table(self, table, read_basis=None, *, tensor_rows=False):
         """Shallow copy updating ``table`` and ``read_basis`` without re-running
         ``__post_init__`` (avoiding ``len(self.rows)`` Dynamo guards)."""
         out = object.__new__(type(self))
         for name in _PERCEPT_BANK_FIELDS:
+            if tensor_rows and name in ('rows', 'row_keys'):
+                # Reading either Python tuple guards its exact length.
+                # A prepared text look uses row_ids throughout, and its
+                # eager caller restores the keys on the resulting field.
+                object.__setattr__(out, name, self.row_ids if name == 'rows' else ())
+                continue
             object.__setattr__(out, name, getattr(self, name))
         object.__setattr__(out, 'table', table)
         object.__setattr__(out, 'read_basis', read_basis)
@@ -231,7 +237,7 @@ def has_state(table, width):
     return wires_of(table, width).shape[-2] >= WHERE_WIRES + WHEN_WIRES + STATE_WIRES
 
 
-def stamp_bank_state(bank, state_pair, *, basic=None):
+def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
     """Stamp unsigned ``(for, against)`` ``state_pair`` ``[B, O, 2]`` onto ``bank.table``."""
     if state_pair is None or getattr(bank, 'table', None) is None or bank.table.shape[1] == 0:
         return bank
@@ -263,7 +269,11 @@ def stamp_bank_state(bank, state_pair, *, basic=None):
             rows_arg = row_ids if row_ids is not None else bank.rows
             sf = field_factor(state_of(new_table, bank.width), basic._state_entries(rows_arg, new_table))
             new_basis = (part, whole, live * sf, stored * sf)
-    return bank._with_table(new_table, read_basis=new_basis)
+    tensor_rows = (for_read and torch.compiler.is_compiling() and new_basis is not None
+                   and bank.values is None and bank.image_offset is None
+                   and bank.where_meta is not None
+                   and (basic.full or not basic.conjunctions))
+    return bank._with_table(new_table, read_basis=new_basis, tensor_rows=tensor_rows)
 
 
 def attended(bank):
@@ -2559,6 +2569,10 @@ class BasicPercepts(nn.Module):
         """Release the prepared Pi reads when their opening ends."""
         object.__setattr__(bank, 'read_basis', None)
         object.__setattr__(bank, 'place_axes', None)
+        # A checkpoint replay closure may still own this bank after the
+        # space has dropped it. It must not keep the spent opening graph.
+        if not torch.compiler.is_compiling() and bank.table.grad_fn is not None:
+            object.__setattr__(bank, 'table', bank.table.detach())
 
     def read_bank(self, bank, activity=None, look=None, *, fixation=None):
         """The basic percepts of a bank's readings over a look's table
