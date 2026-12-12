@@ -8,7 +8,10 @@ def install(model, tick=0):
     from RowTime import encoder
     if isinstance(model, BasicModel):
         from Memory import ModelState
+        from Proprioception import CarriedState
         model.conceptualSpace.stm.model_state = ModelState()
+        # The clock's owner and the carried state are built together.
+        model.conceptualSpace.stm.proprioception = CarriedState()
         model.set_present(tick)
     else:
         model.when_time = torch.tensor(tick, dtype=torch.long)

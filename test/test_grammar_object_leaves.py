@@ -1,4 +1,4 @@
-"""Every serial binding deposits word codes before comprehension."""
+"""Every serial binding deposits each unit's code, the words and the delimiter, before comprehension."""
 from pathlib import Path
 
 import pytest
@@ -29,7 +29,7 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
             # Keep an absolute composition for this lexical read-back.
             from reading_fixtures import force_absolute_reading
             force_absolute_reading(model)
-    # Every real word is read: the looks are supplied in source order,
+    # Every unit is read: the looks are supplied in source order,
     # look while a word is left (an untaught chooser need not read on), the
     # enqueue after each look (the loop forces none, item 1.4), then done.
     from reading_fixtures import SourceOrder, take_no_rule
@@ -66,19 +66,25 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
             torch.testing.assert_close(idea[live], expected[live], rtol=0, atol=0)
             torch.testing.assert_close(row.reshape(-1)[live], own_rows[live], rtol=0, atol=0)
             torch.testing.assert_close(order.reshape(-1)[live], own_orders[live], rtol=0, atol=0)
-            seen.extend(own_rows[live].tolist())
+            seen.extend(zip(index[live].tolist(), own_rows[live].tolist()))
         return push(state, idea, gate, order, grammar_order, row, activation)
     monkeypatch.setattr(ShortTermMemory, 'functional_push_step_masked', staticmethod(observed))
     try:
         inputs = model.inputSpace.prepInput(texts)
         with torch.no_grad():
             model(inputs)
-        assert len(seen) == 8, f'every real word must be deposited once; observed {len(seen)} word leaves'
+        # Each text is a word, the space and a word. The space is a unit as
+        # any other: it is perceived and deposited as a leaf, after the words.
+        delimiter = [unit == 1 for unit, _ in seen]
+        words = [row for unit, row in seen if unit != 1]
+        assert len(words) == 8, f'every real word must be deposited once; observed {len(words)} word leaves'
+        assert sum(delimiter) == 4, f'each sentence deposits its delimiter once; observed {sum(delimiter)}'
+        assert delimiter == [False] * 8 + [True] * 4, 'the delimiter is read once no word is left'
         owner = model._concept_owner()
         expected_rows = {owner._concept_row_of(owner.interpret.word_for_form(word))
                          for word in ('hello', 'loving', 'world', 'there')}
         assert len(expected_rows) == 4
-        assert set(seen) == expected_rows
+        assert set(words) == expected_rows
     finally:
         model.End()
         model.symbolSpace.soft_reset()
