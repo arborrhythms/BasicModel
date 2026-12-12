@@ -15,7 +15,18 @@ The limit is independent of `stmCapacity`. Attention may build, share and suspen
 several fragments before committing one tree. First verify that path end to end.
 Use values above one only for the later multi-root experiments below.
 
-## The verbal tree is the scratchpad
+## The verbal tree is a scratchpad within cognition
+
+Both the verbal tree and the object tree are subgraphs of cognition. A verbal
+node represents a construction, such as a noun phrase or a verb phrase awaiting
+its subject. Even an unfinished construction is a cognitive object that attention
+can select and reactivate. MTM manages temporary nodes in both trees.
+
+We expect a verbal construction over Order 0 particulars to live around Order 1.
+For example, in *Alec helps Bea*, the phrase *helps Bea* can be an Order 1
+object available to cognition before it takes *Alec* as subject. Its order
+depends on what it abstracts over. Neither the number of words nor the depth
+of the parse determines it.
 
 The verbal tree is a formula for constructing the object tree. While reading, attention
 needs word order, grammatical applications, open argument places and the ability to
@@ -23,7 +34,8 @@ return to an earlier fragment. Keep those dependencies in the verbal tree. As so
 an application is understood, its result is available in cognition, even while the
 rest of the sentence remains open.
 
-Represent STM for each stream as a bounded array of root indices into cognition.
+Represent STM for each stream as a bounded, ordered array of symbol indices
+referring to active roots of either tree in cognition.
 Each live root identifies a fragment that attention can select, extend, suspend or
 drop. The active root supplies the head used by the existing grammar. Ordered links
 from a node to its operands preserve the derivation. Roots can share a subtree, so
@@ -100,7 +112,9 @@ from exact wording with a retained surface trace.
 
 ## Exit experiment
 
-1. Compare the nested sentence with and without suspension. Vary the final object
+1. Verify that attention can recover the unfinished verbal node from its STM
+   root index in cognition and resume it without a separate parse tree.
+   Compare the nested sentence with and without suspension. Vary the final object
    and swap the roles. Check the resumed verb's result, argument order and conceptual
    order against uninterrupted execution.
 2. Construct both telescope attachments. Drop one root, reuse its freed seats and

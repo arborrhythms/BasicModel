@@ -138,7 +138,8 @@ Standing rules:
    - **No stored `order` on symbol or concept pointers** (Alec, 2026-12-11): remove any `order` field stored alongside a symbol or concept pointer (for example `STMChunks` `orders`/`grammar_orders`, `LTM0`/`Ideas` stored order columns, `ReferenceContext` cached order tables, and `ChunkJournal`). Every concept is addressed by its index into the concept array, so its order is read directly from that index (`order_slice` / `_row_order`).
 - **1.0. Compiler work.** Built by Claude, side by side with item 0.5 on Codex (Alec, 2026-11-09).
    - **STM as an array of roots in cognition** ([spec](doc/plans/2026-12-11-stm-roots-in-cognition.md)).
-     The verbal tree is the parsing scratchpad. Its applications build object trees in cognition.
+     Both trees live in cognition. Verbal nodes, typically around Order 1, form the parsing
+     scratchpad for constructing the object tree. STM holds ordered references to active roots.
      MTM manages their temporary nodes using the same machinery as `bind()`. First verify one
      remembered tree per sentence (`memoriesPerSentence` defaults to `1`). Then test parallel
      execution of multiple roots, preserving operand order and shared subtrees.
