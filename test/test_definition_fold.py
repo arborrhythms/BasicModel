@@ -3,7 +3,7 @@ from basic_fixtures import feature as basic_feature
 from types import SimpleNamespace
 import torch
 from test_familiar_tier import placed_fixture
-from ConceptIndex import index_part_row
+from definition_fixtures import declared_parent
 from DefinitionFold import examples, prepare, loss
 from Memory import SYMBOL
 from symbol_fixtures import entry_factor, joined_grad, store_parameters, weigh
@@ -12,7 +12,7 @@ from symbol_fixtures import entry_factor, joined_grad, store_parameters, weigh
 def fixture():
     cs, cb, alloc, store, (a,b,base) = placed_fixture()
     ids = [cs.concept_id_at_row(row) for row in (a,b,base)]
-    cid = index_part_row(cs, ids[0], ids[2])
+    cid = declared_parent(cs, ids[0], ids[2])
     row = cs._concept_row_of(cid)
     witness = alloc.parts.find((SYMBOL,ids[0]),(SYMBOL,cid))
     alloc.parts.add(ids[0],cid,truth_minus=.8)

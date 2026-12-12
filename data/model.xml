@@ -757,7 +757,6 @@
          bounds the sparse 32-destination blocks and raises on exhaustion.
          The lesser of this and the complete reservation is held. -->
     <primingBridgeCapacity>8388608</primingBridgeCapacity>
-    <raiseEvidence>0</raiseEvidence>
     <trustViews>3</trustViews>
     <definitionTrust>0.5</definitionTrust>
     <mtmPrepend>64</mtmPrepend>

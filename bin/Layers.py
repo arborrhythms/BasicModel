@@ -7732,13 +7732,15 @@ class SelectedSigma(Layer):
         return None if at < 0 else at
 
     @torch.no_grad()
-    def set_w(self, place, weight):
+    def set_w(self, place, weight, *, bounded=False):
         """The weight at ``place`` on its own read (its value or its
         not-value) written to ``weight``, at or above zero: its number is
         the weight, less the products that fall at its pair, over the ``d``
         that scales it. Where it is a diagonal, the numbers it scales are
         written again so that W at their places is kept (the products of L
-        and U that fall at a pair follow their factors)."""
+        and U that fall at a pair follow their factors). During bounded
+        replay a target below the indirect contribution stops at the
+        local floor, preserving the other paths through the layer."""
         place, weight = int(place), float(weight)
         if weight < 0:
             raise ValueError('a Sigma\'s weight is at or above zero: a denial is a weight on the not-value')
@@ -7752,7 +7754,9 @@ class SelectedSigma(Layer):
         # One step more on what is left, so that the rounding of the
         # products falls below the float's last place.
         self.value[place] += (weight - float(self.w(unsigned=True)[place])) / scale
-        if float(self.value[place]) < 0:
+        if bounded:
+            self.value[place].clamp_(min=self.floor()[place])
+        elif float(self.value[place]) < 0:
             raise ValueError('the products at that place exceed the weight: it cannot be written at or above zero')
         if self.four_routes is not None:
             self.four_routes.data[place, 0, 0] = self.value.data[place]
@@ -11542,7 +11546,6 @@ class ConceptAllocator:
         self.reserved_word_symbols = set()  # names available to MTM, not concepts yet
         self.reclaimed_seats = 0         # capacity credits, never recycled handles
         self.concepts = {}               # the live concept ids, insertion-ordered; no stored order
-        self.raised = set()              # σ-raised: never re-refined
         self.singletons = set()          # unit-set rows (min-support exempt)
         self.singleton_members = {}     # shared side and seat -> member, token, snapshot
         self.singleton_rows = {}        # evidence endpoints, including a minted member's origin
@@ -11749,8 +11752,7 @@ class ConceptAllocator:
         raw = self.store_of(cid).constituents(cid)
         def structural(part, whole):
             # A reflexive Part proposition does not create a constituent.
-            # Keep its evidence in LTM1, matching index_part_row's identity
-            # case instead of turning the fact into a recursive definition.
+            # Keep its evidence in LTM1 without defining a recursive member.
             # The physical owner is shared, but a name is not a taxonomic
             # parent and a word's objects are not its composing constituents.
             # An unasserted or negative-only Part row records a proposition,

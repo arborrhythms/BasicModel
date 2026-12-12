@@ -1,4 +1,4 @@
-"""Sentence-open familiarity and kept-close promotion in the shared MTM pool."""
+"""Sentence-open familiarity and kept references in the shared MTM pool."""
 from dataclasses import replace
 from functools import wraps
 
@@ -7,7 +7,7 @@ from Memory import NULL_CONCEPT
 
 
 def kept_close(method):
-    """Scope promotion to active streams and defer the kept word views."""
+    """Scope observations to active streams and defer the kept word views."""
     @wraps(method)
     def boundary(model, state, sid, active, *args, **kwargs):
         if torch.compiler.is_compiling():
@@ -103,8 +103,7 @@ def held_members(owner):
 
 
 def units(owner):
-    """Each unit across modality: a concept of order one or above that the
-    ordinary promotion made, among whose members one lies in the range
+    """Each unit across modality: a concept of order one or above, among whose members one lies in the range
     ``scene`` alone and one in the range ``text`` alone (:func:`ranges`).
     Each is ``(concept, order, members)``, the members those of one range.
     None where the registry has no range ``scene``."""
@@ -275,7 +274,7 @@ def use_witnessed(owner, cid, support, batch):
     accesses = next((value for role, value in store.constituents(cid) if role == 'familiar_access'), 0)
     store.set_role_constituents(cid, 'familiar_access', [accesses + 1])
     previous = witnessed_support(owner, cid)
-    if (cid in owner._concept_allocator.raised and owner._concept_source_order(cid) > 0
+    if (owner._concept_source_order(cid) > 0
             and owner._concept_row_of(cid) not in support
             and any(role == 'candidate_support' for role, _ in store.constituents(cid))):
         _ground_candidate_members(owner, cid, support)
@@ -367,17 +366,6 @@ def observe_field(owner, field=None, *, active_streams=None):
     readings = symbols(field).detach()
     activated = {}
     witnessed = set(owner._witnessed_rows())
-    # Snapshot familiar contexts before this observation; a newly opened
-    # candidate cannot supply its own alternative in the same field.
-    contexts = [(focal, context) for entry in owner.mtm.entries.values()
-                for focal, context in entry.refinement.get('contexts', {}).items()]
-    for focal in witnessed:
-        cid = owner.concept_id_at_row(focal)
-        saved = owner._concept_allocator.store_of(cid).constituents(cid)
-        context = {row: weight for role, value in saved if role == 'familiar_context'
-                   for symbol, weight in (value,) if (row := owner._concept_row_of(symbol)) is not None}
-        if context:
-            contexts.append((focal, context))
     for batch in range(B):
         if not bool(active_streams[batch]):
             continue
@@ -396,17 +384,6 @@ def observe_field(owner, field=None, *, active_streams=None):
             context = {row: weight for row, weight in offered.items() if row != focal}
             if not context:
                 continue
-            context_order = support_order(owner, context, order)
-            value = centroid(owner, context, order=context_order)
-            for alternative, previous in contexts:
-                if (alternative in used or owner._row_order(alternative) != order
-                        or support_order(owner, previous, order) != context_order):
-                    continue
-                if shared_part(owner, value, centroid(owner, previous, order=context_order)) >= owner.concept_match_part:
-                    dense = field.new_zeros(owner.nVectors)
-                    dense[list(context)] = dense.new_tensor(list(context.values()))
-                    owner.maybe_raise_order(focal, alternative, dense, batch=batch, evidence=None)
-                    break
             observe_candidate(owner, order, context, batch=batch,
                               pair=tuple(float(x) for x in paired[focal]), focal=focal)
         observe_native_cases(owner, batch, used)
@@ -654,8 +631,7 @@ def commit_read_words(owner, reading, *, batch, document, position, clause=None,
     """Retain identified word mentions once, at the kept reading's close.
 
     A grammar's participant selection does not erase a word that was read.
-    The observed lexical order supplies this occurrence's witness; promotion
-    still belongs to the common update after every active stream closes.
+    The observed lexical order supplies this occurrence's witness.
     """
     if reading is None or reading.word_ids is None:
         return
@@ -711,132 +687,16 @@ def resolve_known_reference(owner, key, order, *, stream=None):
         return
     if (order == entry.refinement.get('member_order', order) + 1
             and owner._concept_source_order(owner.interpret.referent(word, batch=stream)) == order):
-        promote_identity(owner, key, word=word, stream=stream)
-
-
-@torch.no_grad()
-def promote_identity(owner, key, *, word=None, stream=None):
-    """A kept definition or recurrent mention supplies an object's witness."""
-    pool, alloc = owner.mtm, owner._concept_allocator
-    entry = pool.entries[key]
-    if entry.symbol is not None:
-        return entry.symbol
-    if not entry.occurrences:
-        raise RuntimeError('identity promotion requires a kept mention')
-    if entry.native is not None:
-        pool.promote(key, entry.native)
-        return entry.native
-    origin = entry.occurrences[0]
-    store = owner._closed_clause_store()
-    index = None if store is None else store.location(origin)
-    member_order = entry.refinement.get('member_order',
-        -1 if index is None else owner._concept_source_order(origin))
-    reading = pool.reading_of(origin)
-    if 'word' in alloc.symbol_types.get(reading, ()):
-        denotation = owner.interpret.referent(reading, batch=stream)
-        if denotation is not None and owner._concept_source_order(denotation) == member_order:
-            reading = denotation
-    constituent = (('sym', reading) if reading is not None else
-        ('rel' if isinstance(index, tuple) else 'occ', origin[-1]))
-    if member_order < 0:
-        record = None if index is None else store.raw_meaning_of(index)
-        raise RuntimeError(f'identity promotion has no witnessed order: occurrence={origin!r}, record={record!r}')
-    # A lexical alias introduced by a bind is an observation of the token.
-    # Naming belongs to the token's introducing word or the kept definition.
-    introducing_word = pool.reading_of(key) if entry.kind != NULL_CONCEPT else None
-    if 'word' not in alloc.symbol_types.get(introducing_word, ()):
-        introducing_word = None
-    words = {name for name in (introducing_word, word) if name is not None}
-    if entry.pending:
-        remembered = {cid for name in words for cid in owner.interpret.denotations(name)
-                      if cid in alloc.individuals and alloc.order_of(cid) == member_order}
-        if len(remembered) > 1:
-            raise ValueError(f'ambiguous pending identity re-entry: {sorted(remembered)}')
-        if remembered:
-            # A weak definition may open a pending name after an epoch, but
-            # its remembered individual is already the member being read.
-            # Re-enter it instead of minting and naming a higher-order class.
-            cid, = remembered
-            pool.promote(key, cid)
-            for name in words:
-                owner.interpret.define(name, cid)
-            return cid
-    # A name of an existing member is not automatically the name of the
-    # higher-order collection formed from repeated uses of that member.
-    words = {name for name in words if not any(alloc.order_of(cid) == member_order
-        for cid in owner.interpret.denotations(name))}
-    known = set()
-    for name in words:
-        candidates = owner.interpret.denotations(name)
-        known.update(cid for cid in candidates if cid not in alloc.retired
-                     and alloc.order_of(cid) == member_order + 1)
-    if len(known) > 1:
-        forms = [owner.interpret.lexical_form(name) for name in sorted(words)]
-        raise ValueError(f'ambiguous identity promotion for words {sorted(words)} {forms}: denotations {sorted(known)}')
-    if known:
-        cid, = known
-        if cid in alloc.individuals:
-            alloc.store_of(cid).add_constituent(cid, 'part', constituent)
-        pool.promote(key, cid)
-        for name in words:
-            owner.interpret.define(name, cid)
-        return cid
-    # Check for an existing fit first: a concept of this order that reads
-    # the constituent's symbol and nothing else.
-    fit = (owner.concept_fit((constituent[1],), member_order + 1)
-           if constituent[0] == 'sym' else None)
-    if fit is not None:
-        pool.promote(key, fit)
-        for name in words:
-            owner.interpret.define(name, fit)
-        return fit
-    from ConceptPlacement import promotion_seat, identity_start
-    if not promotion_seat(owner, member_order + 1, context='MTM identity promotion'):
-        return None
-    owner._preflight_concept_allocation(1, context='MTM identity promotion')
-    cid = alloc.new_concept()
-    # An identity's retained occurrence supplies its order. No grammar choice
-    # or caller order is supplied to this operation.
-    from Memory import OCCURRENCE
-    alloc.store_of(cid).add_constituent(cid, 'part', constituent)
-    alloc.settle(cid)
-    row = owner._csw_concept_row(alloc.order_of(cid), cid)
-    if row is None:
-        raise RuntimeError('identity promotion exceeds the constructed inventory')
-    alloc.individuals.add(cid)
-    alloc.symbol_types.setdefault(cid, set()).update(('concept', 'object'))
-    derived = getattr(owner.similarity_codebook, 'mereology', None)
-    current = pool.value_of(key)
-    # The actual event fold is retained as extension evidence on a whole-
-    # value chart. A derived chart's fold contains only form, so its concept
-    # extension is the MTM reading instead. Neither becomes a position.
-    from MemoryConsolidation import _fold
-    actual = dict.fromkeys(event.occurrence for event in entry.events if event.role == 0)
-    locations = (store.location(address) for address in actual)
-    members = [index for index in locations if isinstance(index, int)]
-    folded = _fold(owner, store, members) if derived is None else None
-    extension = current if folded is None else folded
-    identity_start(owner, cid, words)
-    owner.similarity_codebook.trust.remember(cid, extension)
-    from ConceptTrust import observe
-    for address in entry.occurrences:
-        location = store.location(address)
-        if isinstance(location, int):
-            observe(owner, cid)
-    if derived is not None:
-        derived.remember_content(row, current)
-    pool.promote(key, cid)
-    for name in words:
-        owner.interpret.define(name, cid)
-    owner._priming_edge_revision = None
-    return cid
+        # Binding may reuse a seated denotation, never allocate a class.
+        target = owner.interpret.referent(word, batch=stream)
+        if isinstance(target, int) and owner.symbol_seat(target) is not None:
+            pool.promote(key, target)
 
 
 @torch.no_grad()
 def define_pending(owner, left, right, *, word=None, other_word=None, null_referent=False):
     """Consume a kept equality/IS witness once its subject token is retained."""
     from Memory import SYMBOL, OCCURRENCE
-    from ConceptIndex import unbound_label
     parts = owner._concept_allocator.parts
     relation = parts.find(left, right)
     if relation is None:
@@ -851,31 +711,9 @@ def define_pending(owner, left, right, *, word=None, other_word=None, null_refer
         return _resolve_null_token(owner, key, left, right, other_word)
     if key is not None and owner.mtm.entries[key].kind == NULL_CONCEPT:
         return _resolve_null_token(owner, key, left, right, other_word)
-    if key is None or not owner.mtm.entries[key].pending or owner.mtm.entries[key].order is not None:
-        return False
-    # An unresolved or order-incompatible shared side is still a premise,
-    # not a defining class witness. Use the origin's witnessed order before
-    # allocating; index_part_row must never be asked to invent compatibility.
-    alloc = owner._concept_allocator
-    entry = owner.mtm.entries[key]
-    if not entry.occurrences:
-        return False  # The kept reading will retain its mentions before finish_definitions.
-    member_order = owner._concept_source_order(entry.occurrences[0]) + 1
-    shared_order = owner._concept_source_order(right)
-    existing_class = right[0] == SYMBOL and ('part-base', right[1]) in alloc.relate_idx
-    # A label keeps its lexical order after two witnesses raise its class.
-    # A later member still addresses the original shared side of that class.
-    named_class = ('part-kind', right, member_order + 1) in alloc.relate_idx
-    if not (named_class or unbound_label(owner, right) or member_order == shared_order
-            or existing_class and member_order == shared_order-1):
-        return False
-    cid = promote_identity(owner, key, word=word)
-    if cid is None:
-        return False
-    if left != right:
-        from PartClosing import PartClosing
-        PartClosing(owner, store).observe_members((SYMBOL, cid), right, (left, right), (word, None))
-    return True
+    # The assertion is already in LTM. Leave a new identity pending until
+    # the graph supplies a denotation, without minting one here.
+    return False
 
 
 def _resolve_null_token(owner, key, left, right, other_word):
@@ -901,7 +739,7 @@ def _resolve_null_token(owner, key, left, right, other_word):
             if label in (None,-1,0):
                 label = pool.reading_of(envelope(store,right))
     if target is None and label not in (None,-1,0) and unbound_label(owner,(SYMBOL,label)):
-        target = promote_identity(owner,key,word=label)
+        return False
     elif (target is not None and alloc.order_of(target) == order and
           (target in alloc.individuals or 'object' in alloc.symbol_types.get(target, ()))):
         pool.promote(key,target)
@@ -909,8 +747,6 @@ def _resolve_null_token(owner, key, left, right, other_word):
         pool.entries[key] = replace(entry,kind=target)
         return True
     else:
-        return False
-    if target is None:
         return False
     pool.entries[key] = replace(pool.entries[key],kind=target)
     row = alloc.parts.find(left,right)
@@ -932,180 +768,3 @@ def finish_definitions(owner):
     # Resolve that witness once: its first use may already promote the token.
     for left, right, word, other_word, null_referent in dict.fromkeys(pending):
         define_pending(owner, left, right, word=word, other_word=other_word, null_referent=null_referent)
-
-
-@torch.no_grad()
-def promote_candidates(owner):
-    pool, alloc = owner.mtm, owner._concept_allocator
-    if getattr(owner, '_online_learning_frozen', False):
-        return []
-    result = []
-    for key, entry in tuple(pool.entries.items()):
-        literal = entry.refinement.get('literal')
-        if 'defining_word' in entry.refinement:
-            continue  # The named percept-collection writer counts these views.
-        if entry.kind == NULL_CONCEPT:
-            continue
-        if entry.symbol is not None or 'promoted_percept' in entry.refinement:
-            continue
-        active = getattr(owner, '_mtm_active_streams', None)
-        if active is not None and not any(stream in active and clock == pool.closes.get(stream)
-                                         for stream, clock in pool.accesses.get(key, {}).items()):
-            continue
-        if entry.order is not None:
-            existing = witnessed_match(owner, entry.order, entry.support,
-                literal_key=entry.refinement.get('literal_key', entry.refinement.get('literal')))
-            if existing is not None:
-                use_witnessed(owner, existing, entry.support, next(iter(pool.accesses.get(key, {})), 0))
-                pool.promote(key, existing)
-                result.append(existing)
-                continue
-            if (entry.refinement.get('literal') is None and len(entry.support) == 1
-                    and next(iter(entry.support)) in owner._witnessed_rows()):
-                pool._detach(key)
-                continue
-        readings = [item for item in entry.readings
-                    if pool.closes.get(item[0], 0)-item[1] <= pool.horizon]
-        if entry.order is None:
-            mentions = entry.refinement.get('mentions', {})
-            # Several closing adapters can reference the same read site.
-            # Recurrence counts distinct kept readings, not those aliases.
-            count = (len({(stream, clock) for address, (stream, clock) in mentions.items()
-                          if (address in entry.occurrences
-                              or address in entry.refinement.get('chain_mentions', ()))
-                          and pool.closes.get(stream, 0)-clock <= pool.horizon})
-                     if pool.closes else len(entry.occurrences))
-        else:
-            count = len(readings) if readings else entry.count
-        if count < owner.concept_mint_count:
-            continue
-        if entry.refinement.get('member_kind') == 'percept':
-            rows = {concept[1] for address, concept in entry.refinement['members']}
-            basic = owner.basic_percepts
-            parts = tuple(dict.fromkeys(part for row in sorted(rows) for part in basic.occurrences[row][0]))
-            wholes = set.intersection(*(set(basic.occurrences[row][1]) for row in rows))
-            percept = basic.reserve(parts, tuple(sorted(wholes)))
-            owner.basic_percepts.promote(percept)
-            pool._release_id(entry)
-            pool.entries[key] = replace(entry, transient=None,
-                refinement=dict(entry.refinement, promoted_percept=percept))
-            continue
-        if entry.order is None:
-            identity = promote_identity(owner, key)
-            if identity is not None:
-                result.append(identity)
-            continue
-        lanes = tuple(max((item[pole] for item in readings), default=0.) for pole in (2, 3))
-        if not owner._promotion_enabled or min(lanes) > 0:
-            continue
-        support = {row: weight for row, weight in entry.support.items() if weight >= owner.concept_part_floor}
-        if not support:
-            continue
-        entry = replace(entry, support=support)
-        pool.entries[key] = entry
-        if entry.order > 0:
-            orders = {symbol: alloc.order_of(symbol) for row in support
-                      if (symbol := owner.concept_id_at_row(row)) is not None}
-            if not orders or min(orders.values()) < 0:
-                raise ValueError(f'MTM candidate {key!r} has unwitnessed member orders {orders!r}')
-            order = 1 + max(orders.values())
-            if order != entry.order:
-                # The open field is addressed by its focal row. A class from
-                # this same support can sit one order above its highest member.
-                existing = witnessed_match(owner, order, support)
-                if existing is not None:
-                    use_witnessed(owner, existing, support, next(iter(pool.accesses.get(key, {})), 0))
-                    pool.promote(key, existing)
-                    result.append(existing)
-                    continue
-        else:
-            order = 0
-        if order > 0:
-            # Check for an existing fit first: a concept of this order whose
-            # entries read the same symbols as the candidate's members.
-            members = [cid for row in support if (cid := owner.concept_id_at_row(row)) is not None]
-            fit = owner.concept_fit(members, order) if len(members) == len(support) else None
-            if fit is not None:
-                pool.promote(key, fit)
-                result.append(fit)
-                continue
-        from ConceptPlacement import promotion_seat
-        if not promotion_seat(owner, order, context='MTM candidate promotion'):
-            continue
-        owner._preflight_concept_allocation(1, context='MTM candidate promotion')
-        cid = alloc.new_concept()
-        literal = entry.refinement.get('literal')
-        if entry.order == 0:
-            # A literal conjunction stays in the perceptual order. Its field
-            # support is initialization evidence, not a higher-order member.
-            alloc.identity[cid] = (None, None)
-            if literal is not None and literal[0] != 'field':
-                for pid in literal[1]:
-                    alloc.add(cid, 'part', pid)
-            # Field conjunction members are same-order form witnesses.
-            # Their records keep that distinction from a raised sigma class.
-            scale = max(entry.support.values())
-            for member, weight in entry.support.items():
-                symbol = owner.concept_id_at_row(member)
-                if symbol is not None:
-                    alloc.store_of(cid).add_constituent(cid, 'part', ('field', symbol, weight/scale))
-        else:
-            _ground_candidate_members(owner, cid, entry.support)
-        # Keep the order the actual parts derive when their historical
-        # grounding is withdrawn at the next epoch boundary.
-        derived = alloc.settle(cid)
-        if derived != order:
-            raise ValueError(f'MTM candidate {key!r} derives order {derived}, expected {order}')
-        row = owner._csw_concept_row(derived, cid)
-        if row is None:
-            raise RuntimeError('candidate promotion exceeds the constructed inventory')
-        pool.promote(key, cid)
-        alloc.raised.add(cid)
-        alloc.relate_idx['part-base', cid] = ('candidate', key[1])
-        cover_members(owner, cid, entry.support, conjunctive=literal is not None and literal[0] == 'field')
-        remember_candidate(owner, cid, entry.support,
-            entry.refinement.get('literal_key', literal))
-        if literal is not None:
-            if literal[0] == 'field':
-                if owner.basic_full:
-                    # The conjunction is a row of the first Pi over its
-                    # members' basic percepts, begun at their weights, and
-                    # its concept begins at its own entry on that row; the
-                    # Sigma's other entries on it are admitted and learned. A row
-                    # reads one modality: one row for each modality that
-                    # holds two or more of the members' percepts.
-                    basic = owner.basic_percepts
-                    held = tuple(dict.fromkeys(percept for member, pole in literal[1] if not pole
-                                               for percept in owner.concept_percepts(member)))
-                    for place in (False, True):
-                        group = [percept for percept in held if (percept in basic.place_rows) == place]
-                        if len(group) > 1:
-                            percept = basic.promote(basic.reserve_conjunction(group))
-                            owner.bring_concept(percept, row)
-                    result.append(cid)
-                    continue
-                # A conjunction of order-zero concepts is a row of the first
-                # Pi over their basic percepts. A member read on its against
-                # lane, or a member with several percepts, is not one row's
-                # member at order zero; no row is written for it, nor for
-                # members of more than one modality (a what and a where are
-                # joined by a concept's Sigma).
-                percepts = [owner.concept_percepts(member) for member, _ in literal[1]]
-                if (all(not pole for _, pole in literal[1]) and all(len(p) == 1 for p in percepts)
-                        and owner.basic_percepts.one_modality([p for p, in percepts])):
-                    percept = owner.basic_percepts.reserve_conjunction([p for p, in percepts])
-                    owner.basic_percepts.promote(percept)
-                    owner.bring_concept(percept, row)
-            elif literal[0] == 'ps':
-                # The existing field-case curriculum witnesses an entire
-                # native run. Its parts/wholes become one basic percept at
-                # recurrence; no raw part columns enter its concept row.
-                raw = entry.refinement['literal_key']
-                wholes = owner._model.wholeSpace.property_rows_for_bytes(raw)
-                percept = owner.basic_percepts.reserve(literal[1], wholes)
-                owner.basic_percepts.promote(percept)
-                owner.bring_concept(percept, row)
-            else:
-                owner.add_concept_feature(row, literal[0], literal[1])
-        result.append(cid)
-    return result

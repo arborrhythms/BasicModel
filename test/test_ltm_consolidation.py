@@ -43,7 +43,7 @@ _DEFAULTS = os.path.join(_DATA_DIR, "model.xml")
 #: thought operators concludes from what it read and writes that among the
 #: truths. Every other operator runs.
 CONTROLLED_READING = ('* -done -modifier -lower -part -equal -bind -conjunction -disjunction -sign'
-                      ' -ask -query -not -isTrue -exist -isPart -isEqual -infer -intuit -implies -gain')
+                      ' -ask -recall -not -isTrue -exist -isPart -isEqual -infer -intuit -implies -gain')
 
 
 def _with_language(text, rules):

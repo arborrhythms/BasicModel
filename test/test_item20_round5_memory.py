@@ -64,7 +64,7 @@ def test_all_link_callers_window_likeness_and_reference_values():
 def test_merge_path_promotion_cycle_and_epoch_withdrawal():
     from test_reference_close import fixture
     from MemoryLink import Occurrence
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     from Memory import OCCURRENCE, SYMBOL
     def members_of(store, concept):
         return store.parts.parts((2, concept))
@@ -83,7 +83,7 @@ def test_merge_path_promotion_cycle_and_epoch_withdrawal():
     merged = pool.merge(keys[1], keys[0], when=4)
     assert pool.entries[merged].occurrences == tuple(addresses)
     transient = pool.entries[merged].transient
-    concept = promote_identity(owner, merged)
+    concept = bind_known_identity(owner, merged)
     assert pool.entries[merged].transient is None
     members = tuple((OCCURRENCE, address[-1]) for address in addresses)
     assert members_of(store, concept) == members
@@ -91,7 +91,7 @@ def test_merge_path_promotion_cycle_and_epoch_withdrawal():
     assert all(parts.find(left, right) is None for left, right in zip(members, members[1:]))
     parts.add(members[-1], members[0], truth_plus=1.)
     assert set(members_of(store, concept)) == set(members) and len(members_of(store, concept)) == 4
-    assert concept in owner._concept_allocator.symbol_types
+    assert concept in owner._concept_allocator.individuals
     receipt('promotion-membership', dict(members=4, membership_rows=4, successor_rows=0,
         released=transient, order=owner._concept_source_order(concept), retained_concept=concept))
 
@@ -99,7 +99,7 @@ def test_merge_path_promotion_cycle_and_epoch_withdrawal():
 def test_promoted_reference_reenters_as_one_higher_order_member():
     from test_reference_close import fixture
     from MemoryLink import Occurrence
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     resolver, store, atoms = fixture()
     owner, pool = resolver.components.owner, resolver.components.owner.mtm
     key, original = None, []
@@ -110,7 +110,7 @@ def test_promoted_reference_reenters_as_one_higher_order_member():
         key = owner.link(Occurrence(address, order=0, selected=key), {},
             value=atoms[0], where=None, when=clock, stream=0)
         pool.closes[0] = clock+1
-    concept = promote_identity(owner, key)
+    concept = bind_known_identity(owner, key)
     assert owner._concept_source_order(concept) == 1
     # Supply the higher-order position this reference-menu fixture reads.
     # Promotion keeps its extension separately and leaves this position unset.
@@ -137,7 +137,8 @@ def test_promoted_reference_reenters_as_one_higher_order_member():
     def members_of(store, concept):
         return store.parts.parts((2, concept))
     path_before = members_of(store, concept)
-    assert promote_identity(owner, higher[0]) == concept
+    pool.promote(higher[0], concept)
+    assert pool.entries[higher[0]].symbol == concept
     assert members_of(store, concept) == path_before and len(path_before) == 3
     with pytest.raises(ValueError, match='cannot mix collection kinds or orders'):
         owner.link(Occurrence(original[0], order=2, selected=key), {},
@@ -151,7 +152,7 @@ def test_promoted_reference_reenters_as_one_higher_order_member():
 def test_event_relation_path_promotes_with_native_tags_and_bands():
     from test_reference_close import fixture
     from MemoryLink import Occurrence
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     from Memory import OCCURRENCE, RELATION, SYMBOL
     def members_of(store, concept):
         return store.parts.parts((2, concept))
@@ -168,7 +169,7 @@ def test_event_relation_path_promotes_with_native_tags_and_bands():
             value=atoms[0]+atoms[1], where=None, when=clock, stream=0)
         owner.mtm.closes[0] = clock+1
     count = len(store)
-    concept = promote_identity(owner, key)
+    concept = bind_known_identity(owner, key)
     assert len(store) == count and members_of(store, concept) == tuple(members)
     assert all(parts.find(member, (SYMBOL, concept)) is not None for member in members)
     assert all(parts.find(left, right) is None for left, right in zip(members, members[1:]))
@@ -277,8 +278,8 @@ def test_reference_departure_filters_collection_order_before_selection():
     assert keys[0] not in choices and keys[1] in choices and native not in choices
     selected = plan['items'][0]['selected']
     assert selected != keys[0]
-    from FamiliarTier import promote_identity
-    promoted = promote_identity(owner, keys[1])
+    from definition_fixtures import bind_known_identity
+    promoted = bind_known_identity(owner, keys[1], order=2)
     assert owner._concept_source_order(promoted) == 2
     receipt('reference-departure-order', dict(equal_content_candidates_before=2,
         eligible_collection_candidates_after=1, query_order=1, excluded_order=0,
@@ -754,15 +755,13 @@ def test_consecutive_state_links_witness_a_noun_without_a_separate_counter():
         member = store.occurrence_of(row)
         pool.event(noun, member, verb=1, role=0, when=close, before=atoms[0])
         owner.link(Occurrence(member, kind='state', order=0), {}, value=atoms[0], where=None, when=close, stream=0)
-        from FamiliarTier import promote_candidates
         pool.close(store, stream=0)
-        promote_candidates(owner)
     entry = pool.entries[noun]
     assert len(entry.refinement['chain_mentions']) == 3
-    assert entry.symbol is not None and owner._concept_source_order(entry.symbol) == 1
+    assert entry.symbol is None
     assert entry.count == 1  # The ordinary mention clock, not a second recurrence counter.
     receipt('nouns-from-chains', dict(state_links=3, mention_count=entry.count,
-        chain_witnesses=3, promoted_order=1))
+        chain_witnesses=3, promoted_order=None))
 
 
 def test_operator_choice_does_not_scale_relation_endpoint_confidence(monkeypatch):

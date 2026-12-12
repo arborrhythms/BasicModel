@@ -34,58 +34,6 @@ def unbound_label(cs, reference):
             and not cs.definitions.objects(reference[1]))
 
 
-def index_part_row(cs, part, whole):
-    """Admit a witnessed member to the next-order class of the shared side."""
-    from Memory import SYMBOL
-    alloc = _concept_alloc_of(cs)
-    part_ref, whole_ref = alloc.parts.reference(part), alloc.parts.reference(whole)
-    if (SYMBOL, NULL_CONCEPT) in (part_ref, whole_ref):
-        raise ValueError('null-concept cannot participate in membership or raising')
-    if part_ref == whole_ref:
-        return whole_ref[1]
-    part_order = (alloc.order_of(part_ref[1]) if part_ref[0] == SYMBOL
-                  else cs._concept_source_order(part_ref))
-    whole_order = (alloc.order_of(whole_ref[1]) if whole_ref[0] == SYMBOL
-                   else cs._concept_source_order(whole_ref))
-    base = alloc.relate_idx.get(('part-base', whole_ref[1])) if whole_ref[0] == SYMBOL else None
-    if base is not None and part_order == whole_order - 1:
-        # A later member joins the witnessed equivalence class. Naming its
-        # parent after the first raise must not raise that same class again.
-        whole_ref, whole_order = base, whole_order - 1
-    elif unbound_label(cs, whole_ref):
-        # The word's form is order zero; two equality witnesses establish
-        # its object's order without stamping the word at the first witness.
-        whole_order = part_order
-    if part_order < 0 or whole_order < 0:
-        raise ValueError('a class requires witnessed member and shared-side orders')
-    order = whole_order + 1
-    if part_order != whole_order:
-        raise ValueError('a class member must have the shared side order')
-    key = ('part-kind', whole_ref, order)
-    parent = alloc.relate_idx.get(key)
-    if parent is None:
-        cs._preflight_concept_row(order, context='class raising')
-        parent = cs.new_concept()
-        alloc.relate_idx[key] = parent
-        alloc.relate_idx['part-base', parent] = whole_ref
-    alloc.parts.add(part_ref, (SYMBOL, parent), truth_plus=1.)
-    alloc.singletons.add(parent)
-    member = part_ref[1] if part_ref[0] == SYMBOL else None
-    alloc.raised.add(parent)
-    alloc.settle(parent)
-    if whole_ref[0] == SYMBOL:
-        _inherit_forms(cs, whole_ref[1], parent)
-    destination = cs._csw_concept_row(order, parent)
-    # The class has its own place. Its word supplies form through the mapping.
-    cs._priming_edge_revision = None
-    from FamiliarTier import class_members
-    cs.cover_members(parent, class_members(cs, parent))
-    if member is not None and cs._concept_row_of(member) is not None:
-        # The statement of kind: the class's entry on the member's symbol.
-        cs.kind_entry(parent, member)
-    return int(parent)
-
-
 def taxonomy_children(cs, cid):
     alloc = _concept_alloc_of(cs)
     if cid in alloc.retired:

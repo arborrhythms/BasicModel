@@ -94,13 +94,14 @@ def test_checkpoint_preserves_both_and_neither_in_occurrence_field():
 
 def test_discovered_symbol_remains_available_after_nonuse():
     from test_attention_promotion import _fixture, _close
-    from FamiliarTier import observe_candidate, promote_candidates
+    from FamiliarTier import observe_candidate
     cs, rows = _fixture()
     a, b = [r for _, r in rows[:2]]
     for _ in range(3):
         key = observe_candidate(cs, 1, {a: 1., b: 1.})
         _close(cs)
-    cid = promote_candidates(cs)[0]
+    from definition_fixtures import known_support
+    cid = known_support(cs, cs.mtm.entries[key].support)
     row = cs._concept_row_of(cid)
     for _ in range(cs.mtm.horizon+2):
         _close(cs)
@@ -110,8 +111,8 @@ def test_discovered_symbol_remains_available_after_nonuse():
     result = cs.cs_forward_content(a0)
     # The Sigma reads the present member by its entry's weight.
     store = Spaces._concept_alloc_of(cs).layer()
-    weight = sum(float(store.values[p].abs()) for p in cs.concept_entries(row, a))
-    assert float(result[row, 0, 0, 0]) == pytest.approx(math.tanh(weight))
+    weight = sum(float(store.values[p].detach().abs()) for p in cs.concept_entries(row, a))
+    assert float(result[row, 0, 0, 0].detach()) == pytest.approx(math.tanh(weight))
 
 
 

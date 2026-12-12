@@ -36,15 +36,15 @@ def test_existing_candidate_is_used_across_two_epochs_without_remint(literal):
     for _ in range(cs.concept_mint_count):
         key = observe_candidate(cs, 0, support, **arguments)
         _close(cs)
-    from FamiliarTier import promote_candidates
-    cid, = promote_candidates(cs)
+    from definition_fixtures import known_support
+    cid = known_support(cs, support, 0, literal)
     before = cs._concept_allocator.next_id
     for _ in range(2):
         cs.mtm.restore(None)
         for _ in range(3):
             assert observe_candidate(cs, 0, support, **arguments) is None
             _close(cs)
-            assert promote_candidates(cs) == []
+            assert not cs.mtm.entries
         assert cs._concept_allocator.next_id == before and not cs.mtm.entries
     assert dict(cs._concept_allocator.store_of(cid).constituents(cid))['familiar_access'] == 6
 
@@ -61,8 +61,8 @@ def test_promotion_uses_a_row_that_became_witnessed_after_open():
     cover_members(cs, cid, support)
     remember_candidate(cs, cid, support)
     before = cs._concept_allocator.next_id
-    from FamiliarTier import promote_candidates
-    assert promote_candidates(cs) == [cid]
+    assert witnessed_match(cs, 1, support) == cid
+    cs.mtm.promote(key, cid)
     assert cs.mtm.entries[key].symbol == cid and cs._concept_allocator.next_id == before
 
 
@@ -95,8 +95,8 @@ def test_literal_reuse_adds_coverage_by_maximum():
     for _ in range(3):
         observe_candidate(cs, 0, support, literal=('ps',(4,7)), literal_key=b'case')
         _close(cs)
-    from FamiliarTier import promote_candidates
-    cid, = promote_candidates(cs)
+    from definition_fixtures import known_support
+    cid = known_support(cs, support, 0, b"case")
     row = cs._concept_row_of(cid)
     before = dict(cs.concept_weights(row))
     cs.mtm.restore(None)

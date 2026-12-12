@@ -53,7 +53,7 @@ def native(owner, point):
 
 
 
-def test_token_promotes_at_three_sentences_with_the_occurrence_fold_and_keeps_its_state():
+def test_token_stays_pending_until_bound_and_keeps_its_state():
     resolver, store, atoms = fixture()
     owner, pool = resolver.components.owner, resolver.components.owner.mtm
     kind = native(owner, atoms[0])
@@ -68,8 +68,6 @@ def test_token_promotes_at_three_sentences_with_the_occurrence_fold_and_keeps_it
         row = store.write_clause(prepared,
                                   written_rows=written)
         resolver.commit(plan, row, written, document='consolidation', position=position, training=False)
-        from FamiliarTier import promote_candidates
-        promote_candidates(owner)
         return store.location(written[('occurrence', id(plan['items'][0]['written_node']))]), plan
     first, _ = actual(mention(atoms[0], reference=kind))
     token = store.occurrence_of(first)
@@ -78,7 +76,9 @@ def test_token_promotes_at_three_sentences_with_the_occurrence_fold_and_keeps_it
     assert pool.entries[token].symbol is None
     # A repeated sentence is a distinct retained observation (§17.21).
     third, _ = actual(mention(atoms[0]+atoms[1], mode='bind'), (frame,), position=1)
-    assert pool.entries[token].symbol is not None
+    assert pool.entries[token].symbol is None
+    from definition_fixtures import bind_known_identity
+    known = bind_known_identity(owner, token)
     # The lifecycle certificate supplies the fourth kept binding. A newly
     # seeded identity no longer has its descriptive fold as its position;
     # discovering that binding from geometry is a separate contract.
@@ -89,19 +89,15 @@ def test_token_promotes_at_three_sentences_with_the_occurrence_fold_and_keeps_it
     entry = pool.entries[token]
     assert entry.occurrences == (token, store.occurrence_of(second), store.occurrence_of(third), store.occurrence_of(fourth))
     assert entry.kind == kind and entry.symbol is not None and entry.count == 4
-    expected = atoms[0] + 2*atoms[1]/3
-    torch.testing.assert_close(owner.similarity_codebook.trust.content[owner._concept_row_of(entry.symbol)], expected)
-    from ConceptPlacement import seed
-    torch.testing.assert_close(owner.similarity_codebook.W[owner._concept_row_of(entry.symbol)], seed(entry.symbol, expected))
+    assert entry.symbol == known
+    expected = owner.similarity_codebook.W[owner.symbol_seat(known)].detach().clone()
     assert resolver._derivation_symbol(token) == entry.symbol
     changed = store.append_idea(atoms[3])
     pool.event(token, store.occurrence_of(changed), verb=verb, role=0, when=50,
         before=pool.value_of(token))
     consolidate(owner, store)
     torch.testing.assert_close(pool.value_of(token), atoms[3])
-    torch.testing.assert_close(owner.similarity_codebook.trust.content[owner._concept_row_of(entry.symbol)], expected)
-    from ConceptPlacement import seed
-    torch.testing.assert_close(owner.similarity_codebook.W[owner._concept_row_of(entry.symbol)], seed(entry.symbol, expected))
+    torch.testing.assert_close(owner.similarity_codebook.W[owner.symbol_seat(known)], expected)
     restored = MediumTermMemory(pool.capacity,pool.horizon,n_vectors=int(pool.transient_ids[0]), field_width=pool.field_width)
     restored.restore(pool.state())
     assert restored.entries[token].symbol == entry.symbol and restored.names == pool.names

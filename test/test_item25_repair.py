@@ -107,7 +107,7 @@ def test_epoch_report_reads_actual_understanding_gradients_without_changing_the_
 
 def test_reflexive_part_fact_is_not_an_intuition_definition_cycle(tmp_path):
     from dataclasses import replace
-    from ConceptIndex import index_part_row
+    from definition_fixtures import declared_parent
     from Intuition import extract, read
     from test_thought_infer import setup
     model, registry, store, refs = setup()
@@ -122,7 +122,7 @@ def test_reflexive_part_fact_is_not_an_intuition_definition_cycle(tmp_path):
     before = read(owner, extract(owner, value, work=QueryWorkBudget(32)))
     structural = alloc.records(cid)
     relation = store.append_relation(cid, cid, truth_plus=1., truth_minus=.25)
-    assert index_part_row(owner, cid, cid) == cid
+    assert declared_parent(owner, cid, cid) == cid
     states = {name: tensor.clone() for name, tensor in alloc.parts.state_dict().items()}
     pointers = {name: (tensor.data_ptr(), tuple(tensor.shape))
                 for name, tensor in alloc.parts.named_buffers()}

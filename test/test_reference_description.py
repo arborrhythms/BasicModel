@@ -110,7 +110,7 @@ def test_one_leaf_close_retains_its_word_reading(monkeypatch):
 
 
 def test_description_promotion_does_not_define_its_derived_reading(monkeypatch):
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     f = SentenceFixture(monkeypatch)
     resolver = f.cs.components.reference_close
     # A non-lexical field has a native derived kind but no word reading.
@@ -121,7 +121,7 @@ def test_description_promotion_does_not_define_its_derived_reading(monkeypatch):
     assert reading is None  # A description references its own idea, never its derived kind.
     assert 'word' not in f.cs._concept_allocator.symbol_types.get(reading, ())
     before = {word: f.cs.definitions.objects(word) for word in f.cs.definitions.word_ids}
-    identity = promote_identity(f.cs, token)
+    identity = bind_known_identity(f.cs, token)
     assert f.cs.mtm.entries[token].symbol == identity
     assert {word: f.cs.definitions.objects(word) for word in f.cs.definitions.word_ids} == before
     assert all(identity not in f.cs.definitions.objects(word) for word, kinds in f.cs._concept_allocator.symbol_types.items() if 'word' in kinds)

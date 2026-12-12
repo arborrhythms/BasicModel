@@ -44,8 +44,8 @@ def test_percept_start_and_candidate_centroid_ignore_higher_orders():
     torch.testing.assert_close(centroid(owner, support, order=0), expected)
 
 
-def test_full_identity_promotion_warns_once_and_leaves_the_entry():
-    from FamiliarTier import promote_identity
+def test_full_identity_store_leaves_unknown_token_pending_without_allocation():
+    from FamiliarTier import resolve_known_reference
     from test_presentation_memory import fixture, write
     resolver, store, points = fixture()
     owner = resolver.components.owner
@@ -57,11 +57,9 @@ def test_full_identity_promotion_warns_once_and_leaves_the_entry():
     before = (alloc.next_id, dict(alloc.layer()._tensor_rows), len(store.parts))
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter('always')
-        assert promote_identity(owner, token) is None
-        assert promote_identity(owner, token) is None
-    assert len(recorded) == 1 and recorded[0].category is RuntimeWarning
-    assert 'order 1' in str(recorded[0].message)
-    assert owner._promotion_refusals == {1:2}
+        resolve_known_reference(owner, token, 1)
+        resolve_known_reference(owner, token, 1)
+    assert not recorded
     assert (alloc.next_id, alloc.layer()._tensor_rows, len(store.parts)) == before
     assert owner.mtm.entries[token].symbol is None
     from Spaces import ConceptRowCapacityError

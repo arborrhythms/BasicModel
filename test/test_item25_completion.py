@@ -12,7 +12,7 @@ from nomination_fixtures import recurrent_word
 @pytest.mark.parametrize('operation', ['equal', 'part'])
 def test_same_order_identity_row_survives_the_epoch_boundary(operation):
     from ClauseRow import Clause, Composition, predicate_identity
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     from Meaning import ConceptualMeaning
     from test_presentation_memory import begin, fixture, model_for, write
     resolver, store, points = fixture()
@@ -23,7 +23,7 @@ def test_same_order_identity_row_survives_the_epoch_boundary(operation):
     for i, point in enumerate(points[:2]):
         occurrence = write(store, point, ('admission', i))
         token = owner.mtm.open(occurrence, kind=None, value=point, when=i)
-        symbols.append(promote_identity(owner, token))
+        symbols.append(bind_known_identity(owner, token))
     left, right = symbols
     operands = tuple(Composition(point, reference=cid, order=1) for cid, point in zip(symbols, points))
     term = Composition(operands[0].point, operands, operation=operation, order=1)
@@ -65,7 +65,7 @@ def test_order_boundary_membership_follows_one_rule():
 def test_fold_and_cover_read_only_recorded_class_members():
     from DefinitionFold import examples
     from FamiliarTier import class_members
-    from ConceptIndex import index_part_row
+    from definition_fixtures import declared_parent
     from test_familiar_tier import placed_fixture
     owner, _, alloc, _, (source, _, peer_row) = placed_fixture()
     member = owner.concept_id_at_row(source)
@@ -75,7 +75,7 @@ def test_fold_and_cover_read_only_recorded_class_members():
     field[source, 0, 0, 0] = .6
     assert not examples(owner, field) and not class_members(owner, peer)
     assert not class_members(owner, member)
-    whole = index_part_row(owner, member, peer)
+    whole = declared_parent(owner, member, peer)
     witness = alloc.parts.find(member, whole)
     alloc.parts.add(member, whole, truth_minus=.8)
     assert [e.witness for e in examples(owner, field)] == [witness]
@@ -86,29 +86,25 @@ def test_fold_and_cover_read_only_recorded_class_members():
 
 
 @pytest.mark.parametrize('shared_first', (False, True))
-def test_three_distinct_members_at_either_end_name_one_class(shared_first):
+def test_equality_at_either_end_records_members_without_minting(shared_first):
     from test_corpus_orders import named_individual, symbol_equality
     from test_orders_learned import equality_fixture
     owner, store, alloc = equality_fixture()
     members = [named_individual(owner, store, alloc, str(i), 3*i+1) for i in range(4)]
     word = recurrent_word(owner.interpret, [20], [21], form='group')
-    raised = set(alloc.raised)
+    before = alloc.next_id - len(alloc.parts)
     for i, member in enumerate(members):
         ends = (word, member) if shared_first else (member, word)
         symbol_equality(owner, store, *ends)
         assert alloc.parts.find(*ends) is not None
         assert alloc.order_of(member) == 1 and alloc.order_of(word) == 0
-        if i < 1:
-            assert set(alloc.raised) == raised and not owner.definitions.objects(word)
-        else:
-            parent, = set(alloc.raised) - raised
-            assert owner.definitions.objects(word) == (parent,) and alloc.order_of(parent) == 2
-            assert set(alloc.refs(parent, 'part')) == {('sym', x) for x in members[:i+1]}
+        assert alloc.parts.find(*reversed(ends)) is not None
+        assert alloc.next_id - len(alloc.parts) == before
     alloc.definitions.rebuild()
-    assert owner.definitions.objects(word) == (parent,)
+    assert not owner.definitions.objects(word)
 
 
-def test_a_previously_named_shared_concept_denotes_its_raised_class():
+def test_a_previously_named_shared_concept_keeps_its_denotation():
     from test_corpus_orders import named_individual, symbol_equality
     from test_orders_learned import equality_fixture
     owner, store, alloc = equality_fixture()
@@ -117,23 +113,23 @@ def test_a_previously_named_shared_concept_denotes_its_raised_class():
     symbol_equality(owner, store, shared, members[0])
     assert owner.interpret.forward(name) == shared
     symbol_equality(owner, store, shared, members[1])
-    parent = owner.interpret.forward(name)
-    assert alloc.order_of(parent) == 2 and alloc.order_of(shared) == 1
     symbol_equality(owner, store, shared, members[2])
-    assert owner.interpret.forward(name) == parent
-    assert set(alloc.refs(parent, 'part')) == {('sym', member) for member in members}
+    assert owner.interpret.forward(name) == shared
+    assert alloc.order_of(shared) == 1
+    for member in members:
+        assert alloc.parts.find(shared, member) is not None
     assert name in owner.definitions.words(shared)
 
 
-def test_equality_promotes_without_raise_count():
+def test_equality_never_raises_by_count():
     from test_orders_learned import equality_fixture, equal_close, event
     owner, store, alloc = equality_fixture()
     assert not hasattr(alloc, 'raise_count')
     word = recurrent_word(owner.interpret, [1], [2], form='group')
     equal_close(owner, store, event(owner, store, 1), word)
-    assert not alloc.raised
+    before = alloc.next_id - len(alloc.parts)
     equal_close(owner, store, event(owner, store, 2), word)
-    assert len(alloc.raised) == 1
+    assert alloc.next_id - len(alloc.parts) == before and not hasattr(alloc, "raised")
 
 
 @pytest.mark.parametrize('difference,ready', [(8e-5, False), (2e-4, True)])
@@ -174,13 +170,13 @@ def test_epoch_gradient_combines_replaced_definition_values_by_name_and_edge():
 
 def test_lesson_sides_read_the_kept_occurrence_and_leave_an_unresolved_slot():
     from corpus_lessons import observed_sides
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     from test_presentation_memory import fixture, write
     resolver, store, points = fixture()
     owner = resolver.components.owner
     address = write(store, points[0], 'reading')
     token = owner.mtm.open(address, kind=None, value=points[0], when=0)
-    symbol = promote_identity(owner, token)
+    symbol = bind_known_identity(owner, token)
     assert observed_sides(owner, ((OCCURRENCE, address[-1]),)) == [
         dict(reference=(OCCURRENCE, address[-1]), symbol=symbol, order=1),
         dict(reference=None, symbol=None, order=None)]
@@ -337,7 +333,14 @@ def test_sign_question_reads_the_latest_named_token_and_no_concept_for_an_unname
             before=pool.value_of(reference))
         assert resolver.coordinates(pool.value_of(reference)).sum() > 0
     observe(occurrence, 1)
-    target, = f.cs.interpret.denotations(label)
+    from test_reference_close import known_concept
+    from FamiliarTier import define_pending
+    from Memory import OCCURRENCE, SYMBOL
+    target = known_concept(f.cs, observed)
+    f.cs.interpret.define(label, target)
+    f.store.parts.add((OCCURRENCE, occurrence[-1]), (SYMBOL, label), truth_plus=1.)
+    define_pending(f.cs, (OCCURRENCE, occurrence[-1]), (SYMBOL, label),
+                   other_word=label, null_referent=True)
     with torch.no_grad():
         f.cs.similarity_codebook.W[f.cs._concept_row_of(target)].copy_(observed)
     assert f.cs.definitions.objects(label) == (target,)
@@ -681,8 +684,7 @@ def test_no_op_keeps_the_form_then_binds_and_acquires_a_kind(monkeypatch, tmp_pa
     assert owner.mtm.token_of(occurrence) == token
     assert owner.mtm.entries[token].kind == owner.null_concept_id
     assert torch.equal(owner.mtm.value_of(token), form)
-    from FamiliarTier import promote_candidates
-    assert not promote_candidates(owner)
+    assert owner.mtm.entries[token].symbol is None
     # The no-op has no inverse operation. Read-back is its retained form.
     assert decisions[1] == 'no_op'
     assert torch.equal(site['node'].composition.point, reading.leaves[1])
@@ -767,6 +769,8 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
         associations=torch.tensor([[7, 13]]), orders=torch.tensor([[1]]), lexical_capacity=1,
         close_references=True)
     owner = SimpleNamespace(language_layer=SimpleNamespace(operation_layer=layer),
+        parts_of_speech=SimpleNamespace(_operation_symbols=torch.empty(0, dtype=torch.long)),
+        _parse_binary_operators=torch.empty(0, dtype=torch.long),
         _tree_layer=lambda arity: layer, _compose_binary_rules=(), _compose_unary_rules=rules,
         _structural_context=lambda **kwargs: None, _reference_bank=bank,
         chunk_journal=ChunkJournal((), rules))
@@ -849,6 +853,6 @@ def test_optional_interpretation_keeps_the_pending_definition_path(monkeypatch):
     address = f.store.write_clause(kept,  evidence=(1., 0.), written_rows=written)
     resolver.commit(plan, address, written, document='optional-symbol', position=0, training=False, reading=reading)
     word = f.cs.interpret.word_for_form('Name')
-    identity, = f.cs.interpret.denotations(word)
-    assert f.cs._concept_allocator.order_of(identity) == 1
-    assert not f.cs.interpret.no_object(word)
+    assert not f.cs.interpret.denotations(word)
+    assert f.cs.interpret.no_object(word)
+    assert word is not None and len(f.store.parts) > 0

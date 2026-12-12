@@ -290,7 +290,7 @@ def test_space_admit_pending_works_inside_no_grad():
 
 
 @pytest.mark.parametrize("operation", ["part", "has-a"])
-def test_part_closing_queues_relation_for_admit_pending(operation):
+def test_part_closing_leaves_durable_relation_for_sleep(operation):
     from ClauseRow import Clause, Composition
     from Meaning import ConceptualMeaning
     from Memory import LTM0, RELATION, SYMBOL
@@ -317,16 +317,13 @@ def test_part_closing_queues_relation_for_admit_pending(operation):
     closing.prepare(clause)
     ref_kind, row = closing.close(clause, pair=(0.5, 0.0), sentence=True)
     assert ref_kind == RELATION
-    pending = cs.pending_relations()
-    assert len(pending) == 1
-    rel = pending[0]
-    assert (rel.antecedent, rel.consequent, rel.row_handle, rel.kind, rel.trust) == (
-        a_id, b_id, int(row), "has-a", 0.5
-    )
+    assert not cs.pending_relations()
     assert alloc.parts.contains(row)
     assert alloc.parts.references(row) == ((SYMBOL, a_id), (SYMBOL, b_id))
 
-    cs.admit_pending()
+    assert cs.consolidation._find_store_entry(store, a_row, b_row) is None
+    ltm.parts = alloc.parts
+    cs.consolidation.run_on_space(cs, ltm_store=ltm)
     assert cs.pending_relations() == []
     _, sigma, local = store.sigma_of(b_row)
     place = sigma.find(local, store.column_of_row(a_row))
@@ -411,7 +408,7 @@ def test_space_consolidation_replays_is_a_and_forgets_zeroed_entries():
     assert table.pi.find(b_row, table.symbol_of[a_id]) is None
 
 
-def test_part_closing_has_a_queues_member_first_for_consolidation():
+def test_part_closing_has_a_keeps_member_first_for_consolidation():
     from ThoughtReferences import with_slots
     from ThoughtStream import write
     from test_item6_2_thinking import world
@@ -420,7 +417,8 @@ def test_part_closing_has_a_queues_member_first_for_consolidation():
     owner = model.conceptualSpace
     proposed = registry.form('has-a', bicycle, wheel)
     write(model, with_slots(proposed, (), pair=(0.8, 0.0)), row=0)
-    relation, = owner.pending_relations()
-    assert (relation.antecedent, relation.consequent, relation.kind) == (wheel[1], bicycle[1], 'has-a')
-    assert store.parts.find(wheel[1], bicycle[1]) == relation.row_handle
+    assert not owner.pending_relations()
+    handle = store.parts.find(wheel[1], bicycle[1])
+    assert handle is not None
+    assert float(store.parts.truth_plus[handle]) == pytest.approx(.8)
     assert store.parts.find(bicycle[1], wheel[1]) is None

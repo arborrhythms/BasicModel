@@ -583,7 +583,6 @@ def test_empty_content_counts_views_then_adopts_first_nonempty_reference():
 
 @pytest.mark.parametrize('signs',[1,3])
 def test_null_kind_named_from_held_signs_is_the_words_object(signs):
-    from FamiliarTier import promote_identity
     from definition_fixtures import agreeing_views
     owner,store,_=fixture()
     word=recurrent_word(owner.interpret, [4],[],form='Felix')
@@ -601,7 +600,13 @@ def test_null_kind_named_from_held_signs_is_the_words_object(signs):
         else:
             owner.mtm.bind(key,occurrence,kind=owner.null_concept_id,when=n,value=empty)
     assert owner.mtm.entries[key].kind == owner.null_concept_id
-    identity=promote_identity(owner,key,word=word)
+    assert len(owner.mtm.entries[key].occurrences) == signs
+    assert owner.mtm.entries[key].symbol is None
+    identity = mint(owner, empty)
+    for _ in range(signs - 1):
+        observe(owner, identity, empty)
+    owner.interpret.define(word, identity)
+    owner.mtm.promote(key, identity)
     bank=owner.similarity_codebook
     seat=owner._concept_row_of(identity)
     assert bank.trust.views[seat] == bank.trust.agreement[seat] == signs

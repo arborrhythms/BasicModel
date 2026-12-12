@@ -136,7 +136,7 @@ def test_verb_group_boundary_forgets_witnesses_but_keeps_the_learned_basis():
 
 @pytest.mark.parametrize('negative', [0., .8])
 def test_unasserted_part_does_not_raise_a_retained_identity_order(negative):
-    from FamiliarTier import promote_identity
+    from definition_fixtures import bind_known_identity
     from Memory import SYMBOL, RELATION
     from order_fixtures import force_order
     resolver, store, atoms = fixture()
@@ -145,13 +145,13 @@ def test_unasserted_part_does_not_raise_a_retained_identity_order(negative):
     begin(model_for(owner, store))
     origin = write(store, atoms[0], 'identity-origin')
     key = owner.mtm.open(origin, kind=None, value=atoms[0], when=0)
-    cid = promote_identity(owner, key)
+    cid = bind_known_identity(owner, key)
     assert alloc.order_of(cid) == 1
     left = owner.new_concept()
     force_order(owner, left, 0)
     other_origin = write(store, atoms[1], 'other-identity-origin')
     other = owner.mtm.open(other_origin, kind=None, value=atoms[1], when=0)
-    right = promote_identity(owner, other)
+    right = bind_known_identity(owner, other)
     relation = store.parts.add(left, right, truth_plus=1.)
     assert owner._concept_source_order(relation) == 1
     unknown = store.parts.add((RELATION, relation), (SYMBOL, cid), truth_minus=negative)

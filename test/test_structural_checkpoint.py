@@ -74,7 +74,6 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
         kind, whole_ref=("sym", word), part_ref=("sym", obj))
     alloc.settle(kind)
     alloc.relate_idx[(7, 41)] = word
-    alloc.raised.add(kind)
     alloc.singletons.add(obj)
     alloc.identity[word] = (7, 41)
 

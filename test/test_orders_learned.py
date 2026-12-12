@@ -57,7 +57,7 @@ def equal_close(cs, store, left, right, *, word=None, evidence=(1., 0.)):
         composition=composed, order=composed.order), evidence=evidence)
 
 
-def test_two_event_witnesses_raise_the_named_object_without_work(tmp_path, monkeypatch):
+def test_repeated_event_witnesses_stay_in_memory_until_sleep(tmp_path, monkeypatch):
     from QueryWork import QueryWorkBudget
     from Memory import OCCURRENCE, SYMBOL
     cs, store, alloc = equality_fixture()
@@ -68,25 +68,19 @@ def test_two_event_witnesses_raise_the_named_object_without_work(tmp_path, monke
     equal_close(cs, store, first, word)
     assert cs.interpret.forward(word) is None and alloc.order_of(word) == 0
     equal_close(cs, store, second, word)
-    assert not alloc.raised and not cs.definitions.objects(word)
+    assert not hasattr(alloc, "raised") and not cs.definitions.objects(word)
     assert [alloc.parts.find((OCCURRENCE, member), (SYMBOL, word)) is not None
             for member in (first, second)] == [True, True]
     third = event(cs, store, 3)
     equal_close(cs, store, third, word)
-    parent = cs.interpret.forward(word)
-    assert parent is not None and cs._row_order(cs._concept_row_of(parent)) == alloc.order_of(parent) == 1
-    assert set(alloc.parts.parts((SYMBOL, parent))) == {(OCCURRENCE, m) for m in (first, second, third)}
+    assert cs.interpret.forward(word) is None
+    assert set(alloc.parts.parts((SYMBOL, word))) >= {(OCCURRENCE, m) for m in (first, second, third)}
     assert alloc.singleton_values.data_ptr() == pointer
-    fourth = event(cs, store, 4)
-    equal_close(cs, store, fourth, parent, word=word)
-    assert cs.interpret.forward(word) == parent and alloc.order_of(parent) == 1
-    assert set(alloc.parts.parts((SYMBOL, parent))) == {(OCCURRENCE, m) for m in (first, second, third, fourth)}
-    (tmp_path/'certificate.json').write_text(json.dumps(dict(parent=parent, order=alloc.order_of(parent),
-        members=alloc.parts.parts((SYMBOL, parent)), work=0, fixed_snapshot_slab=True), indent=2)+'\n')
+    assert not alloc.singleton_members
 
 
-@pytest.mark.parametrize('same_token,same_value,raises', [(False, False, True), (False, True, False), (True, False, False)])
-def test_only_distinct_published_identities_raise(same_token, same_value, raises):
+@pytest.mark.parametrize('same_token,same_value', [(False, False), (False, True), (True, False)])
+def test_distinct_occurrences_do_not_mint_a_class(same_token, same_value):
     from Memory import OCCURRENCE, SYMBOL
     cs, store, alloc = equality_fixture()
     word = recurrent_word(cs.interpret, [1], [2], form='category')
@@ -102,14 +96,13 @@ def test_only_distinct_published_identities_raise(same_token, same_value, raises
                     kind=17, when=2)
     equal_close(cs, store, first, word)
     equal_close(cs, store, second, word)
-    assert not alloc.raised
+    assert not hasattr(alloc, "raised")
     third = event(cs, store, 3, order=1, value=.9, token=True)
     equal_close(cs, store, third, word)
     result = cs.interpret.forward(word)
-    assert (result is not None) == raises
-    if raises:
-        assert cs._row_order(cs._concept_row_of(result)) == 2
-        assert set(alloc.parts.parts((SYMBOL, result))) == {(OCCURRENCE, m) for m in (first, second, third)}
+    assert result is None
+    for occurrence in (first, second, third):
+        assert alloc.parts.find((OCCURRENCE, occurrence), (SYMBOL, word)) is not None
 
 
 def test_one_identity_equality_and_weak_testimony_do_not_raise(monkeypatch):
@@ -118,13 +111,12 @@ def test_one_identity_equality_and_weak_testimony_do_not_raise(monkeypatch):
     word = recurrent_word(cs.interpret, [1], [2], form='label')
     first, second = event(cs, store, 1), event(cs, store, 2)
     equal_close(cs, store, first, word)
-    assert not alloc.raised
-    monkeypatch.setitem(util.TheXMLConfig.data.setdefault('ConceptualSpace', {}), 'raiseEvidence', .5)
+    assert not hasattr(alloc, "raised")
     equal_close(cs, store, first, word)
-    assert not alloc.raised
+    assert not hasattr(alloc, "raised")
     equal_close(cs, store, second, word, evidence=(.5, 0.))
     equal_close(cs, store, event(cs, store, 3), word)
-    assert not alloc.raised
+    assert not hasattr(alloc, "raised")
 
 
 @pytest.mark.parametrize('name,orders,expected', [
@@ -245,7 +237,7 @@ def test_relation_handles_read_their_tagged_reference_orders():
     # The resulting class is not a unit equality side merely because the
     # allocator exempts its first witnessed member from minimum support.
     alloc.singletons.add(whole)
-    alloc.raised.add(whole)
+    alloc.symbol_types.setdefault(whole, set()).add('class')
     assert cs._concept_source_order(taxonomy) == 2
 
 
@@ -274,20 +266,12 @@ def test_forgotten_first_equality_renews_its_existing_snapshot_seat():
     word = recurrent_word(cs.interpret, [1], [2], form='label')
     first, second, third = (event(cs, store, place) for place in (1, 2, 3))
     equal_close(cs, store, first, word)
-    pointer = alloc.singleton_members[word][2].data_ptr()
     alloc.parts.remove((OCCURRENCE, first), (SYMBOL, word))
     equal_close(cs, store, second, word)
-    assert not alloc.raised
-    assert alloc.singleton_members[word][0] == (OCCURRENCE, second)
-    assert alloc.singleton_members[word][2].data_ptr() == pointer
     equal_close(cs, store, third, word)
-    assert not alloc.raised
-    fourth = event(cs, store, 4)
-    equal_close(cs, store, fourth, word)
-    parent = cs.interpret.forward(word)
-    assert set(alloc.parts.parts((SYMBOL, parent))) == {(OCCURRENCE, m) for m in (second, third, fourth)}
-
-
+    assert not alloc.singleton_members
+    assert alloc.parts.find((OCCURRENCE, first), (SYMBOL, word)) is None
+    assert cs.interpret.forward(word) is None
 
 
 @pytest.mark.parametrize('order', (0, 1, -1))

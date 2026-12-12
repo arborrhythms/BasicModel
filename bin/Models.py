@@ -4287,7 +4287,7 @@ class BaseModel(Mereology, nn.Module):
         beside that structure; their vectors remain in registered buffers.
         """
         alloc_fields = (
-            "concepts", "raised", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
+            "concepts", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
@@ -4457,7 +4457,7 @@ class BaseModel(Mereology, nn.Module):
             raise ValueError('checkpoint relation/witness capacities or order blocks differ from construction: '
                              f'{construction!r} != {expected!r}')
         fields = (
-            "concepts", "raised", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
+            "concepts", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
@@ -4494,7 +4494,7 @@ class BaseModel(Mereology, nn.Module):
 
         next_id = int(saved.get("next_id", 1) or 1)
         known_ids = {0}
-        for name in ("concepts", "raised", "singletons", "retired",
+        for name in ("concepts", "singletons", "retired",
                      "identity", "reserved_word_symbols"):
             value = getattr(alloc, name, {})
             known_ids.update(int(v) for v in (
@@ -22013,11 +22013,6 @@ class BasicModel(BaseModel):
         # scored. Move word/argument positions only after those writes finish.
         for words, occupied in placements:
             self.languageSpace.parts_of_speech._place_groups(words, occupied)
-        # One promotion boundary after every active stream's placement.
-        if bool(active.any()):
-            owner = self._concept_owner()
-            from FamiliarTier import promote_candidates
-            promote_candidates(owner)
         fields = []
         registry = _boundary_registry(self)
         from ThoughtClosing import closing_question

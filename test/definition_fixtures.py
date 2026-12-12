@@ -125,7 +125,6 @@ def class_over(cs, members):
         cs._concept_allocator.singletons.add(identity)
     for member in members:
         cs.add_part(identity, member)
-    cs._concept_allocator.raised.add(identity)
     cs._populate_concept_weights(identity)
     return identity
 
@@ -148,3 +147,57 @@ def forget_definitions(cs):
     for word in tuple(index.word_ids):
         for obj in index.objects(word):
             forget_definition(cs, word, obj)
+
+
+def declared_parent(cs, member, base):
+    """Supply a pre-existing class for tests of reading a definition.
+
+    The class is declared by this fixture. Learning from a sentence is
+    tested separately in test_sleep_implicit_raising.
+    """
+    from Memory import SYMBOL
+    from FamiliarTier import class_members
+    alloc = cs._concept_allocator
+    part = alloc.parts.reference(member)
+    label = alloc.parts.reference(base)
+    if part == label:
+        return label[1]
+    declared = cs.__dict__.setdefault('_fixture_parents', {})
+    if label not in declared:
+        order = cs._concept_source_order(part) + 1
+        parent = cs.new_concept(order=order)
+        declared[label] = declared[SYMBOL, parent] = parent
+        alloc.symbol_types.setdefault(parent, set()).add('class')
+        alloc.settle(parent)
+        cs._csw_concept_row(order, parent)
+        if label[0] == SYMBOL:
+            from ConceptIndex import _inherit_forms
+            _inherit_forms(cs, label[1], parent)
+    parent = declared[label]
+    alloc.parts.add(part, (SYMBOL, parent), truth_plus=1.)
+    cs.cover_members(parent, class_members(cs, parent))
+    return parent
+
+
+def bind_known_identity(owner, key, *, word=None, order=1):
+    """Supply a known region for a test of binding or persistence."""
+    from test_reference_close import known_concept
+    entry = owner.mtm.entries[key]
+    if entry.symbol is None:
+        content = owner.mtm.value_of(key)
+        identity = known_concept(owner, content, order=order)
+        owner.mtm.promote(key, identity)
+        entry = owner.mtm.entries[key]
+    if word is not None:
+        owner.interpret.define(word, entry.symbol)
+    return entry.symbol
+
+
+def known_support(cs, support, order=1, literal_key=None):
+    """Declare a seated row for readback tests without inferring a class."""
+    from FamiliarTier import cover_members, remember_candidate
+    cid = cs.new_concept(order=order)
+    cs._concept_allocator.settle(cid)
+    cover_members(cs, cid, support)
+    remember_candidate(cs, cid, support, literal_key)
+    return cid

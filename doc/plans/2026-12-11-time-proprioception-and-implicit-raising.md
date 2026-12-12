@@ -10,7 +10,7 @@
 | Proprioception modality (`WhereRegistry` `'proprioception'`, `now`, `attentionPercepts`, order-zero Σ `proprioceptive_input`) | **Partially built** (`b1543c9236`–`6a84898ab0`) | Fold `ModelState` / `request_state` / `last_stroke` into proprioception, fix `Proprioception.OWN` (**C1**) |
 | Step 4: candidates take part in the graph + delayed activations | **Integrated** | **X13** (`codex/candidates-in-graph`) |
 | Step 5: field form of Π | **Production graph** | **X14** (`codex/field-form-pi`) |
-| Step 6–7: Sleep LTM consolidation & explicit-raising removal | **Not built** | **C3** (after **X13–X14**) |
+| Step 6–7: Sleep LTM consolidation & explicit-raising removal | **Implemented on branch** | **C3** (`codex/sleep-consolidation-and-implicit-raising`) |
 | Step 8: `query` → `recall` rename + MTM recall caching | **Integrated** | **X12** (`codex/rename-query-to-recall`) |
 
 Where a form is Claude's proposal and not Alec's ruling, it says so.
@@ -122,7 +122,7 @@ MTM refers to LTM and CognitiveState by index. Reading an indexed value makes no
 
 The principles are in [Architecture](../Architecture.md#decided-in-direction-raising-is-implicit-alec-2026-12-11).
 
-**What is explicit today, and goes:**
+**Explicit paths retired in Steps 6–7**
 
 | Path | Where | Covered by |
 | --- | --- | --- |
@@ -132,13 +132,13 @@ The principles are in [Architecture](../Architecture.md#decided-in-direction-rai
 | The raise on a stalled reading | `Spaces.maybe_raise_order` | Σ by time: A and A′ both come before the same B |
 | Things that occur together | `FamiliarTier` (percept collections, conjunctions) | Π over the field ([What a Π reads](#what-a-π-reads)) |
 
-`alloc.raised`, which these fill, is read at about a dozen places (`Spaces`, `ConceptIndex`, `ConceptHierarchy`, `ConceptLessons`, `ReferenceLedger`, `corpus_lessons`). About forty test files exercise the paths.
+Class readers use seated order, membership and declared class roles. Checkpoints no longer write `alloc.raised`. Binding may reuse a known identity. A count of repeated mentions cannot create one.
 
 **What the two principles do not give by themselves** (Claude's reading):
 
 - **Denial.** Order in time only adds membership. "X is not a Y" needs the against lane of the stored relation replayed by consolidation.
 - **Incidental sequence.** Every adjacent pair in a sentence also induces a membership. The penalty on the weights and repetition thin those; what is asserted and what is incidental differ in degree only.
-- **Consolidation's source.** `Consolidation.run_on_space` replays the queue the explicit closing fills (`pending_relations`). With that closing gone it must read LTM.
+- **Consolidation's source.** `Consolidation.run_on_space` reads live LTM relations during pre-save Sleep. A positioned operand takes evidence from its parent, including the parent's paired against row. The pairing link itself contributes no membership. An idea without an explicit referent must have a unique positive match at its own order. Replay combines repeated evidence by taking the maximum on each lane independently, then updates the corresponding Σ reads. The standalone queue remains available for maintenance without LTM.
 - **Sleep.** The save path must run Sleep, including consolidation, before serializing the model.
 
 ### Candidates

@@ -523,10 +523,11 @@ class ReferenceLedger(nn.Module):
                     membership(owner, occurrence, int(symbol))
             from FamiliarTier import class_members
             alloc = owner._concept_allocator
+            from ConceptHierarchy import is_class
             affected = {
                 parent for occurrence in entry.occurrences
                 for kind, parent in alloc.parts.wholes(member(owner._closed_clause_store(), occurrence)[0])
-                if kind == SYMBOL and parent in alloc.raised
+                if kind == SYMBOL and is_class(owner, parent)
             }
             for parent in affected:
                 members = class_members(owner, parent)
