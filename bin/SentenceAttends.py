@@ -1175,10 +1175,11 @@ class Attends:
             # remember a copy of the tree at the root (the fields
             # ``STMChunks.clause`` gives, each ``[B, K, N, ...]``), the
             # root's slot and whether the record is in use, and last the
-            # row's cover of the open field. ``K`` is fixed for the
-            # compiled loop at stmCapacity, the width of the vine; ``N`` is
-            # the nodes STM holds.
-            rem_cap = int(STMChunks.entries(stm0))
+            # row's cover of the open field. ``K`` is one; ``N`` is the
+            # nodes STM holds.
+            # One sentence is remembered in a row (Alec, 2026-12-11): a
+            # second remember finds no room and fails as any operator does.
+            rem_cap = 1
             dev0 = inputs.current.device
             open0 = s.held[:, :int(s.owner.nVectors), :]
             def _record(field, fill=0):
@@ -1611,32 +1612,34 @@ class Attends:
             record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
 
     def clause_credit(self, round_cost):
-        """Credit by clause pairs. The WFF before a clause and the WFF after
-        it differ by the choices of the rounds between the two calls of
-        ``remember``, so every round of segment ``k`` is given
+        """Credit by the sentence remembered. A row remembers one sentence,
+        and the rounds that led to it are compared with the empty WFF:
 
-            ``ΔC_k = (ℓ_k − ℓ_{k−1}) + round_cost × the rounds of segment k``
+            ``ΔC = (ℓ_1 − ℓ_0) + round_cost × the rounds up to the remember``
 
-        with the first clause compared against the empty WFF. Returns the
-        difference ``[B, R]`` and the rounds it applies to ``[B, R]``: those
-        up to the row's last ``remember`` where more than one operator could
-        be taken. The rounds after the last clause have no pair inside the
-        row. ``None`` where the loop kept no clause records."""
+        A row that remembered nothing has no such pair: its rounds are given
+        its loss ``ℓ_0`` less the mean loss of the rows of the batch, with
+        the cost of its rounds, so that an early ``done`` is not without a
+        gradient (Alec, 2026-12-11).
+
+        Returns the difference ``[B, R]`` and the rounds it applies to
+        ``[B, R]``: those where more than one operator could be taken, up to
+        the row's ``remember``, or all of them where it remembered nothing.
+        The rounds after the ``remember`` have no pair inside the row.
+        ``None`` where the loop kept no clause records."""
         records = getattr(self, '_remember_records', None)
         if records is None or self._compose_rounds is None or not self._round_count:
             return None
-        valid, at, loss = records[REM_VALID], records[REM_ROUND], records[REM_LOSS]
-        R = self._round_count
-        turn = torch.arange(R, device=at.device)[None, :, None]              # [1, R, 1]
-        # The clause each round leads to: the count of clauses remembered
-        # before it.
-        segment = (valid[:, None, :] & (at[:, None, :] < turn)).sum(-1)      # [B, R]
-        inside = segment < valid.sum(-1, keepdim=True)
-        k = segment.clamp_max(valid.shape[1] - 1)
-        end = at.gather(1, k)
-        start = torch.where(k > 0, at.gather(1, (k - 1).clamp_min(0)), -1)
-        gain = loss.gather(1, k + 1) - loss.gather(1, k)
-        difference = gain + float(round_cost) * (end - start).to(gain)
+        valid, at, loss, charge = records[REM_VALID][:, 0], records[REM_ROUND][:, 0], records[REM_LOSS], records[-1]
+        turn = torch.arange(self._round_count, device=at.device)[None]                   # [1, R]
+        taken = self.round_column('action').ge(0)
+        remembered = (loss[:, 1] - loss[:, 0]) + float(round_cost) * (at + 1).to(loss)
+        # No sentence: the row's loss against the batch's, and its rounds.
+        present = self.present.to(charge.device)
+        baseline = (charge * present).sum() / present.sum().clamp_min(1)
+        empty = (charge - baseline) + float(round_cost) * taken.sum(-1).to(loss)
+        difference = torch.where(valid, remembered, empty)[:, None].expand(-1, self._round_count)
+        inside = torch.where(valid[:, None], turn <= at[:, None], taken)
         return difference.detach(), inside & self.round_column('eligible')
 
     def round_column(self, name):

@@ -292,17 +292,9 @@ def test_generated_clauses_retain_ordered_operands_in_one_wff():
             result = remember_clause(cover, root[None], field)
             cover = result['cover']
         assert result['loss'].item() == 0 and result['residual'].abs().sum().item() == 0
-        written = store.write_wff(records)
-        rows = written['roots']
-        assert len(rows) == len({tuple(c) for c in clauses})
-        assert (written['wff'] is not None) == (len(rows) >= 2)
-        if written['wff'] is not None:
-            # The joins are AND, left to right: down the first operands.
-            node, joined = written['wff'], []
-            for _ in range(len(rows) - 1):
-                node, last = store.operands_of(node)
-                joined.append(last)
-            assert set(joined + [node]) == set(rows)
+        # Each clause is a sentence of its own in LTM, which joins nothing.
+        rows = tuple(store.write_wff([record])['roots'][0] for record in records)
+        assert len(set(rows)) == len(records)
         said = set()
         for row in rows:
             first, second = store.operands_of(row)

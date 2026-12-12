@@ -127,7 +127,8 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
 
         # A root is remembered once as it stands: the first leaves before
         # the second arrives and is remembered in its turn.
-        plan = ["enqueue", "remember", "dequeue", "enqueue", "remember"]
+        plan = ["enqueue", "remember", "dequeue", "enqueue"]
+        open_after = []
         taken = []
         depths_after_remember = []
         observed_records = []
@@ -139,6 +140,8 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
             push = pushing(chooser, options, can_attend)
             push_col = int(push_action(chooser, options))
             step = plan[len(taken)] if len(taken) < len(plan) else None
+            if "remember" in taken:
+                open_after.append(bool(options["tree_open"][0, remember_idx]))
             if step == "enqueue" and bool(push.any()):
                 taken.append(step)
                 action = can_attend.long().new_full(can_attend.shape, push_col)
@@ -158,7 +161,7 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
                           pool_carry=None, rem_carry=None):
             if rem_carry is not None:
                 count, nodes, valid = rem_carry[0], rem_carry[1], rem_carry[10]
-                assert valid.shape[1] == model.conceptualSpace.stm.capacity
+                assert valid.shape[1] == 1          # one sentence is remembered in a row
                 assert nodes.shape[:3] == (1, valid.shape[1], held_stack[STMChunks.STACK].shape[1])
                 observed_records.append((
                     int(count[0].item()),
@@ -187,21 +190,21 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         assert attends_calls == 1
         assert taken == plan
         # remember leaves STM as it was: the root it recorded still stands.
-        assert depths_after_remember == [1, 1]
-        assert any(s == 1 and slots[:2] == (True, False) for s, _, slots, _ in observed_records)
-        assert any(s == 2 and slots[:3] == (True, True, False) for s, _, slots, _ in observed_records)
+        # One sentence is remembered in a row: after it remember is closed,
+        # on the new root as on the old.
+        assert open_after and not any(open_after)
+        assert depths_after_remember == [1]
+        assert all(s == 1 and slots[:1] == (True,) for s, _, slots, _ in observed_records if s)
+        assert any(s == 1 for s, _, slots, _ in observed_records)
 
         from test_item11_state_and_wff import _what
         ltm = model.ltm
-        # The clause's root is the row of its content that a WFF holds.
-        roots = [next((row for row in range(len(ltm))
-                       if torch.allclose(_what(ltm, ltm.slots[row]),
-                                         _what(ltm, ltm._fit(next(root for s, _, _, root in observed_records if s == k))),
-                                         atol=1e-4) and ltm.holders_of(row)), None)
-                 for k in (1, 2)]
-        assert None not in roots and roots[0] != roots[1]
-        wffs = model.ltm.holders_of(roots[0])
-        assert len(wffs) == 1 and set(model.ltm.operands_of(wffs[0])) == set(roots)
+        # The sentence's root is written as its own head: no row holds it.
+        vec = ltm._fit(next(root for s, _, _, root in observed_records if s == 1))
+        rows = [row for row in range(len(ltm))
+                if torch.allclose(_what(ltm, ltm.slots[row]), _what(ltm, vec), atol=1e-4)
+                and not list(ltm.parts.wholes(ltm.occurrence_reference(row)))]
+        assert rows
         assert not hasattr(model.ltm, "_state_codes")
         assert not hasattr(model._concept_owner().mtm, "retrieved")
         assert not hasattr(model._concept_owner().mtm, "_retrieved_meta")

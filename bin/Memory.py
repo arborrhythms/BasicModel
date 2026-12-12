@@ -2375,9 +2375,8 @@ class Memory(MemoryStore, nn.Module):
             node two clauses share, the same content over the same operands,
             is one idea with two wholes. Each operand is one relation from
             it to its node, with its place, and an idea given as both
-            operands holds both places. Two or more clauses are joined by
-            AND, left to right: each join is a node over its two operands.
-            One clause writes no join.
+            operands holds both places. One sentence is written: a second
+            clause is refused, since LTM joins nothing.
 
             A node of two-lane evidence holds two rows, its for row and its
             against row. The against row is a part of the for row, by a
@@ -2385,8 +2384,7 @@ class Memory(MemoryStore, nn.Module):
             forgotten together.
 
             The write is planned before a row is touched. Returns ``roots``
-            (a row for each clause) and ``wff`` (the row of the last join,
-            the sentence's head, or ``None``); ``None`` and nothing written where the store has not
+            (the row of the sentence's root); ``None`` and nothing written where the store has not
             the room."""
             if self._defer_idea_op('write_wff', clauses, trust=trust):
                 return None
@@ -2422,25 +2420,11 @@ class Memory(MemoryStore, nn.Module):
                     index = planned(clause, root, {})
                     if index not in roots:
                         roots.append(index)
-            # Clauses are joined by AND, an operation on sentences that
-            # returns a sentence (Alec, 2026-12-11): each join is a node like
-            # any other, its two operands at their places, its ``.what`` the
-            # conjunction of theirs and its evidence their meet. The time and
-            # place it holds are those of its newer operand, its head.
-            top = None
+            # LTM joins nothing (Alec, 2026-12-11). A sentence is one tree,
+            # however complex: where it holds several sentences they are
+            # joined in STM by an operator, as conjunction joins them.
             if len(roots) >= 2:
-                from Layers import Ops
-                top = roots[0]
-                for index in roots[1:]:
-                    (left, lpair, lorder, _), (right, rpair, rorder, _) = made[top], made[index]
-                    joined = Ops._conjunction_kernel(self._fit(left), self._fit(right))
-                    if ws is not None and int(ws) >= WHERE_WIRES:
-                        band = slice(int(ws) - WHERE_WIRES, int(ws) + 4)
-                        joined = joined.clone()
-                        joined[band] = self._fit(right)[band]
-                    pair = (min(lpair[0], rpair[0]), max(lpair[1], rpair[1]))
-                    made.append((joined, pair, max(lorder, rorder), [top, index]))
-                    top = len(made) - 1
+                raise NotImplementedError('LTM writes one sentence: join its clauses in STM')
             # A node of two-lane evidence holds two rows.
             rows_needed = sum(max(1, sum(1 for v in pair if v)) for _, pair, _, _ in made)
             links_needed = sum(len(set(kids)) + int(all(pair)) for _, pair, _, kids in made)
@@ -2460,20 +2444,7 @@ class Memory(MemoryStore, nn.Module):
                 for place, kid in enumerate(kids):
                     self.parts.add(self.occurrence_reference(written[kid]), whole, truth_plus=1., position=place)
                 written.append(row)
-            return dict(roots=tuple(written[index] for index in roots),
-                        wff=None if top is None else written[top])
-
-        def holders_of(self, row):
-            """The rows of the ideas that hold the idea at ``row`` as an
-            operand: its wholes at a place. Where clauses are joined, a
-            clause's holder is its join."""
-            mine = self.occurrence_reference(row)
-            out = []
-            for kind, name in self.parts.wholes(mine):
-                index = self.index_of_row(name) if kind == OCCURRENCE else None
-                if index is not None and self.position_of(mine, (kind, name)) is not None:
-                    out.append(int(index))
-            return tuple(out)
+            return dict(roots=tuple(written[index] for index in roots))
 
         def operands_of(self, row):
             """The rows of the operands of the idea at ``row``, by position:

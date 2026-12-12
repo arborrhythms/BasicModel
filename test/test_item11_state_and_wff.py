@@ -276,44 +276,20 @@ def test_clause_record_copies_the_tree_at_the_root_only():
     assert float(clause['nodes'][3].abs().sum()) == 0.0 and clause['children'][3].tolist() == [-1, -1]
 
 
-def test_two_clauses_write_one_wff_row_and_a_shared_part_is_one_row():
-    """Two clauses, one WFF; shared part; "What else was said of this?"."""
-    saw, man, scope, with_scope = (torch.randn(8) for _ in range(4))
-    s1_root, s2_root, man_with = torch.randn(8), torch.randn(8), torch.randn(8)
-    # S1: saw(the man) with the telescope.  S2: saw (the man with the telescope).
-    s1 = _clause_of(_stm_tree([saw, man, with_scope, s1_root], [(-1, -1), (-1, -1), (-1, -1), (1, 2)], vine=[3]))
-    s2 = _clause_of(_stm_tree([man, with_scope, man_with, saw, s2_root],
-                              [(-1, -1), (-1, -1), (0, 1), (-1, -1), (3, 2)], vine=[4], capacity=4))
-    ideas = _ideas(8)
-    out = ideas.write_wff([s1, s2])
-    r1, r2 = out['roots']
-    wff = out['wff']
-    assert wff is not None and r1 != r2
-    # The join is AND over the two clauses: a node like any other, with
-    # its two operands at their places and a ``.what`` of its own.
-    assert ideas.operands_of(wff) == (r1, r2)
-    assert ideas.holders_of(r1) == (wff,) and ideas.holders_of(r2) == (wff,)
-    assert bool(_what(ideas, ideas.slots[wff]).any())
-    from Layers import Ops
-    torch.testing.assert_close(_what(ideas, ideas.slots[wff]),
-        _what(ideas, Ops._conjunction_kernel(ideas.slots[r1], ideas.slots[r2])))
-    # "The man" is one idea with two wholes.
-    man_row = ideas.row_by_content(man)
-    assert sum(bool(torch.allclose(ideas.slots[r], ideas._fit(man))) for r in range(len(ideas))) == 1
-    wholes = ideas.parts.wholes(ideas.occurrence_reference(man_row))
-    assert len(wholes) == 2
-    # From one clause, its join leads to the other.
-    assert set(ideas.operands_of(ideas.holders_of(r1)[0])) - {r1} == {r2}
-
-
-def test_one_clause_writes_no_wff_row():
+def test_a_sentence_is_written_as_its_own_tree_and_a_second_is_refused():
     a, b, ab = torch.randn(8), torch.randn(8), torch.randn(8)
     clause = _clause_of(_stm_tree([a, b, ab], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
     ideas = _ideas(8)
     out = ideas.write_wff([clause])
-    assert out['wff'] is None and len(out['roots']) == 1
+    assert set(out) == {'roots'} and len(out['roots']) == 1
     assert len(ideas) == 3 and len(ideas.parts) == 2
-    assert ideas.holders_of(out['roots'][0]) == ()
+    # The root is the sentence's head: no row holds it.
+    assert not list(ideas.parts.wholes(ideas.occurrence_reference(out['roots'][0])))
+    # LTM joins nothing: two clauses are not one write.
+    other = _clause_of(_stm_tree([torch.randn(8)], [(-1, -1)], vine=[0]))
+    with pytest.raises(NotImplementedError):
+        ideas.write_wff([clause, other])
+    assert len(ideas) == 3
     # Written again, it is held again: no row is reused.
     again = ideas.write_wff([clause])
     assert again['roots'] != out['roots'] and len(ideas) == 6 and len(ideas.parts) == 4
@@ -330,38 +306,6 @@ def test_one_idea_given_as_both_operands_holds_both_places():
     assert len(ideas) == 2 and len(ideas.parts) == 1
     assert ideas.operands_of(root) == (a_row, a_row)
     assert ideas.places_of(ideas.occurrence_reference(a_row), ideas.occurrence_reference(root)) == (0, 1)
-
-
-def test_equal_roots_over_exchanged_operands_are_two_ideas():
-    """Equal root vectors over A/B and B/A, in one WFF, are two ideas."""
-    a, b, root = torch.randn(8), torch.randn(8), torch.randn(8)
-    ab = _clause_of(_stm_tree([a, b, root], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
-    ba = _clause_of(_stm_tree([b, a, root], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
-    ideas = _ideas(8)
-    out = ideas.write_wff([ab, ba])
-    first, second = out['roots']
-    assert first != second and out['wff'] is not None
-    # A and B are each one idea of this WFF, with two wholes.
-    assert len(ideas) == 5
-    assert ideas.operands_of(first) == tuple(reversed(ideas.operands_of(second)))
-
-
-def test_three_clauses_are_joined_left_to_right_and_forgotten_as_one():
-    from Forgetting import forget, ForgettingConfig
-    ideas = _ideas(8, capacity=16)
-    clauses = [_clause_of(_stm_tree([torch.randn(8)], [(-1, -1)], vine=[0])) for _ in range(3)]
-    out = ideas.write_wff(clauses)
-    a, b, c = out['roots']
-    inner, last = ideas.operands_of(out['wff'])
-    assert last == c and ideas.operands_of(inner) == (a, b)
-    assert len(ideas) == 5 and len(ideas.parts) == 4
-    # The sentence has one head, its last join, and goes whole.
-    assert ideas.holders_of(out['wff']) == ()
-    names = set(ideas.row_names[:5].tolist())
-    while len(ideas) < 13:
-        ideas.write_wff(clauses[:1])
-    forget(ideas, ForgettingConfig(high_water=.75, low_water=.5))
-    assert not names & set(ideas.row_names[:len(ideas)].tolist())
 
 
 def test_what_is_said_twice_is_held_twice_each_with_its_own_evidence():
@@ -387,7 +331,6 @@ def test_a_write_the_store_has_no_room_for_changes_nothing():
     assert ideas.write_wff([first]) is not None
     before = len(ideas), len(ideas.parts), ideas.slots.clone(), ideas.parts.position.clone()
     assert ideas.write_wff([other]) is None
-    assert ideas.write_wff([first, other]) is None
     assert (len(ideas), len(ideas.parts)) == before[:2]
     assert torch.equal(ideas.slots, before[2]) and torch.equal(ideas.parts.position, before[3])
 
@@ -419,79 +362,6 @@ def test_the_close_reads_a_record_by_its_named_places():
     # A record cut at the wrong place is refused, not read.
     with pytest.raises(ValueError):
         staged_clauses(record[:REM_VALID + 2][1:])
-
-
-def _helping(ideas):
-    alec, bea, helped = torch.randn(8), torch.randn(8), torch.randn(8)
-    helped = F.normalize(helped, dim=0)
-    # A clause's intension holds what was done; who did it to whom is in its tree.
-    first = _clause_of(_stm_tree([alec, bea, helped + 0.25 * F.normalize(alec, dim=0)],
-                                 [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
-    second = _clause_of(_stm_tree([bea, alec, helped + 0.25 * F.normalize(bea, dim=0)],
-                                  [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
-    out = ideas.write_wff([first, second])
-    return alec, bea, helped, out
-
-
-def _who(ideas, clause_rows, *, helped_row):
-    """Who helped the idea at ``helped_row``: from each clause whose second
-    operand it is, the first operand with the clause's evidence."""
-    answers = []
-    for row in clause_rows:
-        first, second = ideas.operands_of(row)
-        if second == helped_row:
-            answers.append((first, tuple(ideas.evidence[row].tolist())))
-    return answers
-
-
-def test_ordered_operands_tell_who_helped_whom():
-    """Ordered operands: two roots; who helped Bea is Alec, from the first alone."""
-    ideas = _ideas(8)
-    alec, bea, helped, out = _helping(ideas)
-    r1, r2 = out['roots']
-    assert r1 != r2 and out['wff'] is not None
-    alec_row, bea_row = ideas.row_by_content(alec), ideas.row_by_content(bea)
-    assert ideas.operands_of(r1) == (alec_row, bea_row)
-    assert ideas.operands_of(r2) == (bea_row, alec_row)
-    assert [row for row, _ in _who(ideas, (r1,), helped_row=bea_row)] == [alec_row]
-    assert _who(ideas, (r2,), helped_row=bea_row) == []
-    # The two children exchanged at one node are different relations.
-    whole = ideas.occurrence_reference(r1)
-    assert ideas.position_of(ideas.occurrence_reference(alec_row), whole) == 0
-    assert ideas.position_of(ideas.occurrence_reference(bea_row), whole) == 1
-
-
-def test_a_query_every_clause_answers_alike_returns_one_answer():
-    """Agreement: "Did someone help?" matches every clause of the WFF."""
-    ideas = _ideas(8)
-    _alec, _bea, helped, out = _helping(ideas)
-    _scores, rows = ideas.recall_intension(helped, top_k=2, min_score=0.5, active_only=False)
-    assert {int(r) for r in rows} == set(out['roots'])
-    # Each clause says so with its own tree, and the two are one WFF.
-    assert all(None not in ideas.operands_of(int(r)) for r in rows)
-    assert ideas.holders_of(int(rows[0])) == ideas.holders_of(int(rows[1])) == (out['wff'],)
-
-
-def test_a_query_the_clauses_answer_differently_returns_both_with_evidence():
-    """Disagreement: "Who helped?" has two answers, each with its clause's evidence."""
-    ideas = _ideas(8)
-    alec, bea, _helped, _out = _helping(ideas)
-    had, tele = torch.randn(8), torch.randn(8)
-    s1 = _clause_of(_stm_tree([alec, tele, had], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
-    s2 = _clause_of(_stm_tree([bea, tele, had + 0.5], [(-1, -1), (-1, -1), (0, 1)], vine=[2]))
-    s1['truth'][2] = torch.tensor([0.75, 0.0])
-    s2['truth'][2] = torch.tensor([0.25, 0.0])
-    out = ideas.write_wff([s1, s2])
-    tele_row = ideas.row_by_content(tele)
-    answers = _who(ideas, ideas.operands_of(out['wff']), helped_row=tele_row)
-    # Each answer is this WFF's own idea of who had it: no row of the
-    # earlier WFF is reused.
-    earlier = {ideas.row_by_content(alec), ideas.row_by_content(bea)}
-    rows = [row for row, _ in answers]
-    assert len(set(rows)) == 2 and earlier.isdisjoint(rows)
-    assert sorted(bool(torch.allclose(ideas.slots[row], ideas._fit(who))) for row in rows for who in (alec, bea)) \
-        == [False, False, True, True]
-    assert sorted(ev[0] for _, ev in answers) == [0.25, 0.75]
 
 
 def test_no_row_carries_a_state_code_and_no_row_is_reused():
@@ -661,43 +531,11 @@ def test_loop_remember_leaves_stm_and_one_clause_writes_no_wff_row(tmp_path, mon
         rows = [row for row in range(before, len(model.ltm))
                 if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, model.ltm._fit(root_vec)), atol=1e-4)]
         assert rows and len(model.ltm) >= before + 1
-        assert all(model.ltm.holders_of(row) == () for row in rows)
+        # It is the sentence's head: no idea holds it as an operand.
+        ltm = model.ltm
+        assert all(ltm.position_of(ltm.occurrence_reference(row), whole) is None
+                   for row in rows for whole in ltm.parts.wholes(ltm.occurrence_reference(row)))
         assert not hasattr(model.ltm, '_state_codes')
-    finally:
-        model.End()
-
-
-def test_loop_repeat_fails_and_two_roots_write_one_wff(tmp_path, monkeypatch):
-    """No repeat; two clauses, one WFF."""
-    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember dequeue")
-    from test_item17_places import nominate
-    from test_item18_expect import read
-    try:
-        nominate(model, ("alpha", "beta", "gamma"))
-        seen, taken = _script_tree_ops(model, monkeypatch, ['remember', 'remember', 'dequeue', 'remember'])
-        read(model, "alpha beta", training=True)
-        assert taken[2:6] == ['remember', 'remember', 'dequeue', 'remember']
-        counts = [count for count, *_ in seen]
-        first = counts.index(1)
-        # The second remember on the same root wrote nothing and was charged.
-        assert counts[first + 1] == 1
-        assert seen[first + 1][3] == seen[first][3] + 1
-        assert _same_nodes(seen[first][1], seen[first + 1][1])
-        assert max(counts) == 2
-        second = counts.index(2)
-        roots = []
-        for at in (first, second):
-            stm = seen[at][1]
-            vec = model.ltm._fit(stm[STMChunks.BUFFER][0, int(STMChunks.root(stm)[0])])
-            # The clause's root is the row of its content that a WFF holds:
-            # other rows of that content are other ideas (no row is reused).
-            roots.append(next((row for row in range(len(model.ltm))
-                               if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, vec), atol=1e-4)
-                               and model.ltm.holders_of(row)), None))
-        assert None not in roots and roots[0] != roots[1]
-        wffs = model.ltm.holders_of(roots[0])
-        assert len(wffs) == 1 and model.ltm.holders_of(roots[1]) == wffs
-        assert set(model.ltm.operands_of(wffs[0])) == set(roots)
     finally:
         model.End()
 
@@ -718,8 +556,8 @@ def test_segment_score_function_credits_each_round_with_its_own_difference():
     assert record['mask'].tolist() == [[True, True, False], [False, False, False]]
 
 
-def test_loop_credits_each_segment_by_its_clause_pair(tmp_path, monkeypatch):
-    """ΔC_k = (ℓ_k − ℓ_{k−1}) + the cost of the rounds of segment k; none after the last clause."""
+def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path, monkeypatch):
+    """ΔC = (ℓ_1 − ℓ_0) + the cost of the rounds up to the remember; none after it. A second remember fails."""
     from SentenceAttends import REM_LOSS, REM_ROUND, REM_VALID
     model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember dequeue")
     from test_item17_places import nominate
@@ -749,20 +587,19 @@ def test_loop_credits_each_segment_by_its_clause_pair(tmp_path, monkeypatch):
         looks, cost, (difference, mask) = kept[0]
         records = looks._remember_records
         valid, at, loss = records[REM_VALID][0], records[REM_ROUND][0], records[REM_LOSS][0]
-        assert valid.tolist()[:3] == [True, True, False]
-        first, second = int(at[0]), int(at[1])
-        assert 0 <= first < second < looks._round_count
+        # One sentence is remembered in a row: the second remember failed.
+        assert valid.tolist() == [True] and int(records[0][0]) == 1
+        first = int(at[0])
+        assert 0 <= first < looks._round_count - 1
         for r in range(looks._round_count):
             if r <= first:
                 want = float(loss[1] - loss[0]) + cost * (first + 1)
-            elif r <= second:
-                want = float(loss[2] - loss[1]) + cost * (second - first)
             else:
                 assert not bool(mask[0, r])
                 continue
             assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
         # The charge of the row is the loss after its last clause.
-        assert float(records[-1][0].detach()) == pytest.approx(float(loss[2]), rel=1e-5, abs=1e-6)
+        assert float(records[-1][0].detach()) == pytest.approx(float(loss[1]), rel=1e-5, abs=1e-6)
         # A round is credited where it drew its choice, with one over the
         # chance of the draw as the correction. This reading was supplied:
         # no round of it drew, so none is credited by its policy's chance.
@@ -1229,7 +1066,7 @@ def test_two_lane_evidence_is_forgotten_with_its_node():
     assert list(ideas.parts.wholes(ideas.occurrence_reference(against))) == [ideas.occurrence_reference(root)]
     # The against row is no operand and no holder holds it.
     assert None not in ideas.operands_of(root) and against not in ideas.operands_of(root)
-    assert ideas.holders_of(against) == ()
+    assert list(ideas.parts.wholes(ideas.occurrence_reference(against))) == [ideas.occurrence_reference(root)]
     names = {ideas.row_name(row) for row in range(4)}
     while len(ideas) < 13:
         sentence((1., 0.))
@@ -1246,3 +1083,39 @@ def test_a_wff_is_written_at_the_trust_it_is_given():
     served = ideas.write_wff([clause], trust=0.)
     assert all(ideas.row(row)['trust'] == 0. for row in range(len(ideas)))
     assert served is not None
+
+
+def test_a_row_that_remembers_nothing_is_credited_against_the_batch(tmp_path, monkeypatch):
+    """K = 0: no clause to leave out. Every round of the row is given its
+    loss of the empty WFF less the batch's mean loss, and the cost of its
+    rounds, so an early done is not without a gradient."""
+    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember dequeue")
+    from test_item17_places import nominate
+    from test_item18_expect import read
+    try:
+        nominate(model, ("alpha", "beta", "gamma"))
+        kept = []
+        orig = Attends.clause_credit
+
+        def spy(self, round_cost):
+            out = orig(self, round_cost)
+            kept.append((self, round_cost, out))
+            return out
+
+        monkeypatch.setattr(Attends, "clause_credit", spy)
+        _script_tree_ops(model, monkeypatch, [])
+        read(model, "alpha beta", training=True)
+        assert kept
+        looks, cost, (difference, mask) = kept[0]
+        records = looks._remember_records
+        assert not bool(records[10].any())
+        charge, present = records[-1], looks.present
+        baseline = float((charge * present).sum() / present.sum())
+        taken = looks.round_column('action').ge(0)
+        assert bool(taken[0].any())
+        want = float(charge[0]) - baseline + cost * int(taken[0].sum())
+        for r in range(looks._round_count):
+            assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
+        assert torch.equal(mask, taken & looks.round_column('eligible'))
+    finally:
+        model.End()

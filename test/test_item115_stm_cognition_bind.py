@@ -334,7 +334,7 @@ def test_value_ops_part_and_ask_and_remember_clause():
     clause = dict(held=torch.ones(1, dtype=torch.bool), root=0, nodes=idea.detach(),
                   children=torch.full((1, 2), -1), orders=torch.zeros(1, dtype=torch.long), truth=torch.zeros(1, 2))
     written = ltm.write_wff([clause], trust=0.75)
-    assert written["wff"] is None and len(written["roots"]) == 1 and len(ltm) == 1
+    assert set(written) == {"roots"} and len(written["roots"]) == 1 and len(ltm) == 1
     assert float(ltm.trust[written["roots"][0]]) == pytest.approx(0.75)
 
     # 4. DecayingSTM core operations trace with fullgraph=True
