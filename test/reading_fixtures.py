@@ -465,6 +465,14 @@ class UnitOrder(SourceOrder):
     names_delimiters = True
 
 
+class WordsThenSpaces(UnitOrder):
+    """Read every unit, keeping spaces in source order after the words."""
+    def positions(self, forms, spans):
+        units = super().positions(forms, spans)
+        return [sorted(row, key=lambda i: not names[i].strip())
+                for names, row in zip(forms, units, strict=True)]
+
+
 def push_action(chooser, options):
     """The action number of ``enqueue`` at a round: the last of the choice,
     after look, done, each fragment and the rules the round is offered."""

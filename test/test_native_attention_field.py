@@ -23,8 +23,9 @@ def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, m
     # Repeated bind used the remaining rounds after one word. Let the
     # supplied pair form a surface after both words arrive.
     model = _model(tmp_path, monkeypatch, rules='look enqueue symbolize interpret surface')
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    from reading_fixtures import WordsThenSpaces, push_where_offered
+    monkeypatch.setattr(model, '_attention_supplied_reading', WordsThenSpaces(), raising=False)
+    push_where_offered(model, monkeypatch)
     registries = []
     path_cost = model._sentence_path_cost
     def observed(*args, **kwargs):

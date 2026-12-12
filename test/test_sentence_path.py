@@ -386,7 +386,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         # and its derivative rather than the empty-canvas noise penalty.
         with torch.no_grad():
             model.motor_network.emit_bias.zero_()
-        model.inputSpace.data.has_supervised_outputs = True
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
         monkeypatch.setattr(model.inputSpace.data, 'what', lambda question: WhatAnswer(question, "beta"))
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
         chooser = model._stm_reducer()
@@ -536,10 +536,13 @@ def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     config = Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'
     model, _, data = _fresh_model(str(config))
-    from reading_fixtures import SourceOrder, take_binary_rules
-    class RightFirst(SourceOrder):
+    from reading_fixtures import UnitOrder, take_binary_rules
+    class RightFirst(UnitOrder):
         def positions(self, forms, spans):
-            return [row[::-1] for row in super().positions(forms, spans)]
+            units = super().positions(forms, spans)
+            # Each validation pair has two outside operands. The middle
+            # unit is their separator even before MTM names its surface.
+            return [[row[-1], row[0], *row[1:-1]] if len(row) > 1 else row for row in units]
     # The words are read right first (a supplied reading): each is enqueued
     # at the round after its look and a binary rule taken where one is
     # offered. The loop's rounds choose the rules (572b84e38b), unmasked by
@@ -564,9 +567,8 @@ def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
         for positions, actions in captured:
             for words, row in zip(positions, actions, strict=True):
                 # The device event table retains its constructed word width.
-                # The reading names the two words; the delimiter between
-                # them is left to the look, arrives third as a leaf like
-                # either, and a second rule takes it.
+                # The supplied delimiter arrives third as a leaf like
+                # either word, and a second rule takes it.
                 assert words[:3] == [2, 0, 1] and all(word == -1 for word in words[3:])
                 assert [kind for kind, _, _ in row if kind >= 0] == [0, 0, 1, 0, 1]
     finally:

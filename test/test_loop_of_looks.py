@@ -66,8 +66,8 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     model.eval()
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
-    from reading_fixtures import SourceOrder, push_action, pushing
-    model._attention_supplied_reading = SourceOrder()
+    from reading_fixtures import WordsThenSpaces, push_action, pushing
+    model._attention_supplied_reading = WordsThenSpaces()
     # The subject is the looks and their words: each round is supplied, a
     # look while a word is left and the push of the unit it took at the
     # round after it, and takes no rule. ``leave_first``: the first push

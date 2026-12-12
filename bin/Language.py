@@ -6722,22 +6722,25 @@ class MLPTransformChooser(nn.Module):
         # The context-free public head has a bitwise legacy contract.
         # Keep its single reduction order. Contextual scoring factors the
         # projection to avoid expanding the tree over every candidate.
-        if budget is None and extra is None and order_ctx is None and reference_ctx is None:
+        if budget is None and extra is None and reference_ctx is None:
             slots = slot.unsqueeze(2).expand(B, Npos, R, -1)
             values = cand if cand.dim() == 4 else cand.unsqueeze(2).expand_as(slots)
             tools = tool_rows.view(1, 1, R, -1).expand(B, Npos, R, -1)
             positions = pos.view(1, Npos, 1, -1).expand(B, Npos, R, -1)
-            return self.mlp(torch.cat((slots, values, tools, positions), -1)).squeeze(-1).to(slot.dtype)
-        linear0 = self.mlp[0]
-        w_slot, w_cand, w_tool, w_pos = linear0.weight.split(
-            (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
-        h_base = F.linear(slot, w_slot) + F.linear(pos, w_pos, linear0.bias).unsqueeze(0)
-        h_tool = F.linear(tool_rows, w_tool).view(1, 1, R, -1)
-        h_cand = F.linear(cand, w_cand)
-        if cand.dim() == 4:
-            hidden = h_cand + h_base.unsqueeze(2) + h_tool
+            # A zero-initialized order projection must give exactly the
+            # same scores when loading an unordered checkpoint.
+            hidden = self.mlp[0](torch.cat((slots, values, tools, positions), -1))
         else:
-            hidden = (h_base + h_cand).unsqueeze(2) + h_tool
+            linear0 = self.mlp[0]
+            w_slot, w_cand, w_tool, w_pos = linear0.weight.split(
+                (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
+            h_base = F.linear(slot, w_slot) + F.linear(pos, w_pos, linear0.bias).unsqueeze(0)
+            h_tool = F.linear(tool_rows, w_tool).view(1, 1, R, -1)
+            h_cand = F.linear(cand, w_cand)
+            if cand.dim() == 4:
+                hidden = h_cand + h_base.unsqueeze(2) + h_tool
+            else:
+                hidden = (h_base + h_cand).unsqueeze(2) + h_tool
         # Cast to the slot dtype so the computed path and the degenerate
         # zero fallbacks agree even under autocast (the MLP may emit
         # bf16/fp16; the fallbacks keep the input dtype).

@@ -68,10 +68,10 @@ def test_same_candidate_values_do_not_erase_operand_order():
 
 
 def test_legacy_grammar_weights_keep_predictions_and_new_order_weights_start_zero():
-    torch.manual_seed(793)
+    before = torch.random.get_rng_state()
     legacy = MLPTransformChooser(d_model=4, n_copy=1, n_op=2)
     rng_after = torch.random.get_rng_state().clone()
-    torch.manual_seed(793)
+    torch.random.set_rng_state(before)
     current = MLPTransformChooser(
         d_model=4, n_copy=1, n_op=2, ordered_binary=True)
     assert torch.equal(torch.random.get_rng_state(), rng_after)

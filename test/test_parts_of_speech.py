@@ -50,8 +50,8 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
     from test_item18_expect import CANONICAL_READING
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=2, word_buckets='16', concept_meaning_width=8,
                                   language_overrides={'rulesAvailable': CANONICAL_READING + ' -marker'})
-    from reading_fixtures import SourceOrder, take_binary_rules
-    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    from reading_fixtures import UnitOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', UnitOrder(), raising=False)
     take_binary_rules(model, monkeypatch)
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = True
@@ -118,7 +118,7 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
             torch.testing.assert_close(program.word_ids,winner.word_ids,rtol=0,atol=0)
             # Independent host replay compares every kept decision's input
             # distributions with the words its actual program carries.
-            # SourceOrder preserves positions, including the two separate
+            # UnitOrder preserves positions, including the two separate
             # occurrences of the delimiter with the same word identity.
             words = winner.word_ids.tolist()
             assert len(words) == 5

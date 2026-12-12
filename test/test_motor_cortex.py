@@ -29,7 +29,7 @@ from test_item18_expect import lesson  # noqa: E402
 def _small_model(tmp_path, monkeypatch, *, rules="look done enqueue act remember dequeue apply"):
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
-    return _tiny_canonical_model(
+    model = _tiny_canonical_model(
         tmp_path,
         monkeypatch,
         batch_size=1,
@@ -38,6 +38,8 @@ def _small_model(tmp_path, monkeypatch, *, rules="look done enqueue act remember
         ltm_capacity=32,
         language_overrides={"rulesAvailable": rules},
     )
+    monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+    return model
 
 
 def _known_rows(model):

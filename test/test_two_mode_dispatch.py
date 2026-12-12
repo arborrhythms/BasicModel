@@ -22,8 +22,8 @@ def test_native_carrier_contract_replaces_traversal_switch(name,grammatical,eage
     # The loop forces no enqueue (item 1.4) and an untaught chooser need not
     # read on: the looks and their words are supplied, in source order,
     # look while a word is left, the enqueue after each look, then done.
-    from reading_fixtures import SourceOrder, take_no_rule
-    monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
+    from reading_fixtures import UnitOrder, take_no_rule
+    monkeypatch.setattr(model,'_attention_supplied_reading',UnitOrder(),raising=False)
     take_no_rule(model,monkeypatch)
     assert not hasattr(model,'serial') and not hasattr(model,'symbolicOrder')
     assert not hasattr(model,'subsymbolic_loop') and not hasattr(model,'mode_schedule')
