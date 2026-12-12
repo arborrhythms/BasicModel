@@ -1,7 +1,7 @@
 """The §13 paired stages 1–2 pass and its conditional order-one identity lesson.
 
 Seed, lexical order, 76 presentations and learning rate are inherited from
-identity_experiment. Every presentation uses the native explore/keep optimizer
+identity_experiment. Every presentation uses the native sentence optimizer
 path. No stage 3/4 or order-two recovery experiment is run in this pass.
 """
 import argparse
@@ -144,7 +144,6 @@ def main():
                 for batch, (name, fields) in enumerate(schedule):
                     current.update(batch=batch, fields=fields)
                     result = present(model, dict(fields=fields), train=True, optimizer=optimizer)
-                    assert len(result['trials']) == 2, 'paired training did not expose both trials'
                     reports.append(dict(name=name, fields=fields, training=True, **result))
                     save(args.out/'results.json', reports)
                     save(args.out/'singleton-presentations.json', records)

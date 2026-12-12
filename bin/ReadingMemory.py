@@ -448,7 +448,9 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     from LookForecast import _occurrence_observe_core
     from Models import _carries_with_grad, _reconstruction_while_loop
     from RequestRead import at_rows, spread_once
-    from SentenceAttends import attend, read_look, request_occurrences, round_key, lit_rows, returned
+    from CognitiveState import CognitiveState
+    from RequestRead import Encoded
+    from SentenceAttends import read_look, request_occurrences, lit_rows, returned
     owner, reader = model._concept_owner(), model.request_read
     chooser = model._stm_reducer()
     observation = model.conceptualSpace.stm.model_state
@@ -456,12 +458,14 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     budget = min(capacity, model.attention_budget)
     left = bank.activity > 0
     own = bank.activity.clone()
-    key = round_key(chooser, None, opened)
-    context = torch.zeros_like(key)
+    attention = model.attention_network
 
-    def can_look(context, left, allowed):
+    def choose(looked, memory, left, allowed):
+        """Attention's round: the rows that take a look, and the round's
+        shared encoding, which the look reads."""
         can = left.any(-1) & allowed
-        return can & chooser.choose_look(key, can, delimiter_context=context)['looks']
+        scores, _, encoded = attention(CognitiveState(looked, memory, None, None, opened), None)
+        return can & chooser.choose_look(scores, can)['looks'], encoded
 
     memory = torch.zeros_like(opened)
     indices = bank.span.new_full((budget, len(opened)), -1)
@@ -475,19 +479,19 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         return indices.new_zeros(()), (indices, trust, wires, ids, values, *grade)
     owner._open_read()
     graph = structure(owner, opened.device)
-    active = can_look(context, left, torch.ones_like(left[:, 0]))
+    active, encoded = choose(opened, memory, left, torch.ones_like(left[:, 0]))
     attended, _ = returned(bank, credit.observed.amax(1).T)
     initial = (indices.new_zeros(()), active, left, own, opened.clone(), memory,
-               observation.last_where.clone(), context, attended, indices, trust, wires, ids, values, *grade)
+               observation.last_where.clone(), *encoded, attended, indices, trust, wires, ids, values, *grade)
 
     def running(turn, active, *state):
         return (turn < budget) & active.any()
 
-    def step(turn, active, left, own, looked, memory, where, context, attended, *history):
+    def step(turn, active, left, own, looked, memory, where, fields, tail, proprio, percepts, stm, attended,
+             *history):
         slot = turn.reshape(1)
-        state = observation.request_state(model.where_registry, where)
-        units = reader.units(reader.given(opened, memory, active), state)
-        request = attend(model, units)
+        encoded = Encoded(fields, tail, proprio, percepts, stm)
+        request = reader.look(encoded, observation.request_state(model.where_registry, where), active)
         previous = looked.transpose(0, 1)[:, :, None]
         scores, activity = request_occurrences(model, bank, request, own, left & active[:, None], previous)
         index = select_occurrence(occurrence_probabilities(scores), sample=model.training)
@@ -511,16 +515,11 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         looked = torch.where(found[:, None, None], current, looked)
         next_rows, _ = returned(bank, lit_rows(perception))
         attended = torch.where(found[:, None], next_rows, attended)
-        if model.languageSpace.delimiter_names:
-            start = bank.span[batch, seats, 0].clamp(0, surface.shape[1] - 1)
-            context = model.languageSpace.read_delimiter(context, surface[batch, start], found & ~content[batch, seats])
-        else:
-            context = context.clone()
-        active = can_look(context, left, active & found.any() & (turn + 1 < budget))
+        active, encoded = choose(looked, memory, left, active & found.any() & (turn + 1 < budget))
         return (turn + 1, active, left, torch.where(left, own, 0.), looked, memory,
-                where, context, attended, *saved)
+                where, *encoded, attended, *saved)
 
-    count, _, _, _, _, _, where, _, _, *history = _reconstruction_while_loop(running, step, _carries_with_grad(initial))
+    count, _, _, _, _, _, where, _, _, _, _, _, _, *history = _reconstruction_while_loop(running, step, _carries_with_grad(initial))
     observation.last_where = where
     return count, history
 

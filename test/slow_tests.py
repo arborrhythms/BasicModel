@@ -18,7 +18,6 @@ WEEKLY_CONTRACTS = frozenset({
     'test/test_output_walk.py::test_walk_compiles_fullgraph_and_matches_eager',
     'test/test_bounded_test_recycling.py::test_time_pressure_recycles_after_complete_cases_without_dropping_coverage',
     'test/test_bounded_test_recycling.py::test_live_worker_receipt_keeps_completed_cases_when_a_later_case_times_out',
-    'test/test_math_chain_repair2.py::test_eight_corpus_sentences_train_at_distinct_fork_rounds',
     'test/test_arithmetic_isolation.py::test_supervised_update_cannot_use_exact_arithmetic_or_fallback_codes',
     'test/test_generation_catalog.py::test_normal_supervised_output_respects_gradient_contract[True]',
     'test/test_output_walk.py::test_output_ignores_input_derivation_on_conceptual_slots',

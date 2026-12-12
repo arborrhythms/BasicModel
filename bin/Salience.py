@@ -24,14 +24,14 @@ reconstruction takes too (:func:`FieldReverse._reverse_core`):
   one signed number for its presence, with no Not (a basic percept has
   nothing against);
 * the first Pi's way back: a row's salience at an occurrence is what it is
-  asked for times its read of that occurrence, taken back through the
-  reading (the greatest of its occurrences): a what's row reads the
-  ``.what`` (:func:`BasicPercepts.held_at`), a place's row its share on the
-  where wires (:meth:`BasicPercepts.BasicPercepts.where_share`), a where row
+  asked for times its read of that occurrence, every occurrence the row
+  reads: a what's row reads the
+  ``.what`` (:func:`BasicPercepts.held_at`), a place's row by the factor the
+  way up reads it with (``place_factor``), a where row
   under ``basicFullMatrices`` its places' shares by its weights over the
   where field (:meth:`BasicPercepts.BasicPercepts.where_back`).
 
-What lands on an occurrence is the sum over the rows, never below zero:
+What lands on an occurrence is the greatest over the rows, never below zero:
 nothing is multiplied across modalities. Nothing here is a parameter of its
 own, and nothing is read on the host.
 
@@ -238,7 +238,15 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
 
 
 def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
-    """Two-lane unsigned ``(for, against)`` openness ``[R, ..., 2]`` at order zero."""
+    """The way down at order zero, also called imagination or
+    visualization: what each of ``rows`` (basic percepts) is given on its
+    two unsigned lanes ``(for, against)``, ``[R, ..., 2]``, by the Sigma's
+    own inverse of what each concept holds on that lane
+    (:meth:`Layers.SelectedSigma.back_rows`). ``charted``: the concepts are
+    values the Sigma's chart gave, undone first. ``known``: the inputs one
+    step back, taken out before the way back. A look's request
+    (:func:`salience`) and the loop's ``imagine`` and ``visualize`` take
+    this one way down."""
     if torch.is_tensor(rows):
         if rows.shape[0] == 0:
             return concepts.new_zeros(0, *concepts.shape[1:-1], 2)
@@ -248,7 +256,15 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
     n = min(len(concepts), sigma.nOutput)
     q = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
     q[:n] = concepts[:n].clamp_min(0.)
-    return sigma.back_presence_lanes(q, rows, known)
+    if charted and sigma.nonlinear:
+        from Layers import bounded_atanh, EPS_LOG
+        q = bounded_atanh(q, EPS_LOG)
+    # Each lane goes back by the Sigma's own way back. A basic percept has
+    # presence and nothing against, so what is known of the inputs one step
+    # back is known on the for lane and is nothing on the other.
+    silent = None if known is None else (torch.zeros_like(known[0]), known[1])
+    lanes = [sigma.back_rows(q[..., lane], rows, given) for lane, given in enumerate((known, silent))]
+    return torch.stack(lanes, -1).clamp(0., 1.)
 
 
 def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, present_only=False):
@@ -309,12 +325,13 @@ def past(owner, like, *, present_only=False):
 
 def rows_read(basic, bank):
     """Each row's read of every occurrence of the bank, ``[R, B,
-    occurrences]``, for alone: a what's row, the percept it keeps matched
-    against the occurrence's ``.what`` by shared size (``held_at``); a
-    place's row, its share on the where wires (``where_share``, the first
-    Pi's way back to them). Under ``basicFullMatrices`` a where row goes
-    back by its weights over the where field (``where_back``); otherwise a
-    conjunction, read through its members' rows, reads nothing here."""
+    occurrences]``, for alone, as the way up reads it: the percept the row
+    keeps matched against the occurrence's ``.what`` by shared size
+    (``held_at``), times its factor on the where and the when
+    (``place_factor``), a place's row as every other. Under
+    ``basicFullMatrices`` a where row goes back by its weights over the
+    where field (``where_back``); otherwise a conjunction, read through its
+    members' rows, reads nothing here."""
     from BasicPercepts import held_at
     meta = getattr(bank, 'rows_read_meta', None)
     if meta is not None:
@@ -325,9 +342,6 @@ def rows_read(basic, bank):
             part, whole, _, at = bank.read_basis
         keep_mask, place_t, place_rows, through = meta
         read = part * whole * at
-        if place_t is not None:
-            share = basic.where_share(bank.table, place_rows).to(read)
-            read = read.index_copy(0, place_t.to(read.device), share)
         if not through:
             read = basic.where_back(read, bank.rows, where_meta=getattr(bank, 'where_meta', None))
         return read if keep_mask is None else read * keep_mask[:, None, None].to(read)
@@ -342,10 +356,6 @@ def rows_read(basic, bank):
     through = not getattr(basic, 'full', False)
     keep = torch.tensor([not (through and row in basic.conjunctions) for row in bank.rows], device=at.device)
     read = part * whole * at
-    place = [n for n, row in enumerate(bank.rows) if row in places]
-    if place:
-        share = basic.where_share(bank.table, [bank.rows[n] for n in place]).to(read)
-        read = read.index_copy(0, torch.tensor(place, device=read.device), share)
     if not through:
         read = basic.where_back(read, bank.rows)
     return read * keep[:, None, None].to(read)
@@ -397,23 +407,26 @@ def asked_rows_lanes(owner, rows, request, field=None, previous=None):
     if field is not None:
         both = both_of(field, len(request)).to(request)
         request = request + torch.stack((both, both), -1)
-    return reverse_lanes(owner, _at_concepts(owner, request), rows, previous=previous)[:, :, 0, :]
+    return reverse_lanes(owner, _at_concepts(owner, request), rows, charted=True, previous=previous)[:, :, 0, :]
 
 
 def salience(owner, bank, request, *, field=None, previous=None):
     """The salience map of ``request`` ``[V, B, 2]`` (each concept's two
     lanes: asked for, asked against) over every occurrence of ``bank``.
 
-    Each lane travels only its own routes and nothing is netted: an
-    occurrence's ``.state`` is the greatest ``s * read`` across rows on
-    each lane, and admission ``events`` is the sum over rows and lanes."""
+    Salience is the inverse of the way up: the request goes down the
+    Sigmas (:func:`asked_rows_lanes`), and each row gives every occurrence
+    it reads its own value times its read of that occurrence, the factor
+    the way up reads it by (:func:`rows_read`). Each lane travels alone and
+    nothing is netted: an occurrence's ``.state`` is the greatest across
+    rows on each lane, and its admission ``events`` the greater of the two."""
     rows = getattr(bank, 'row_ids', None)
     if rows is None:
         rows = bank.rows
     row_lanes = asked_rows_lanes(owner, rows, request, field, previous)
-    read = through_the_reading(rows_read(owner.basic_percepts, bank).to(row_lanes), bank.token)
+    read = rows_read(owner.basic_percepts, bank).to(row_lanes)
     occ_lanes = (row_lanes[:, :, None, :] * read[..., None]).clamp_min(0.)
     occ_state = (occ_lanes.amax(0) if occ_lanes.shape[0] else
                  row_lanes.new_zeros(read.shape[1], read.shape[2], 2)).clamp(0., 1.)
-    events = occ_lanes.sum(0).sum(-1)
+    events = occ_state.amax(-1)
     return SalienceMap(events, state=occ_state, row_lanes=row_lanes)

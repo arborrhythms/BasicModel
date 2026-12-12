@@ -192,15 +192,15 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
         return stop, unary + 1e6
     monkeypatch.setattr(chooser, 'score_unary', prefer_unary)
     # Since e346a40367 a round's operator is chosen from one menu scored by
-    # the one chooser (``menu_scores``), not by ``score_unary``: the same
+    # Attention (``AttentionNetwork.scores``), not by ``score_unary``: the same
     # preference is given to the menu's unary rules.
     layer = model._stm_reducer()
-    menu = layer.menu_scores
+    menu = model.attention_network.scores
     unary_columns = layer._rule_menu_columns[layer.r_reduce:]
-    def prefer_unary_menu(read, prefix=None):
-        scores = menu(read, prefix)
+    def prefer_unary_menu(h, stm=None):
+        scores = menu(h, stm)
         return scores.index_add(-1, unary_columns, torch.full_like(scores[..., unary_columns], 1e6))
-    monkeypatch.setattr(layer, 'menu_scores', prefer_unary_menu)
+    monkeypatch.setattr(model.attention_network, 'scores', prefer_unary_menu)
     # The replaced scores are a supplied preference, so the fixture supplies
     # the reading too (as bdbb1d3453 does): the looks in source order, the
     # enqueue after each look, and the legal menu (with learned legality,

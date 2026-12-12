@@ -34,13 +34,13 @@ def test_a_round_takes_an_offered_rule_and_no_other(monkeypatch):
     column of the menu; a rule not offered is not taken; a rule taken is no
     look; with nothing that can be taken ``done`` is."""
     chooser = layer(monkeypatch)
-    key = torch.randn(4, 2)
+    key = torch.randn(4, int(chooser._menu_rows.shape[0]))
     can_look = torch.tensor([True, True, False, False])
     # Rows: both rules offered; none; the unary rule alone; none.
     rules = torch.tensor([[True, True], [False, False], [False, True], [False, False]])
     choice = chooser.choose_look(key, can_look, rules=rules)
     assert choice['logits'].shape == (4, 4) and choice['scores'].shape == (4, 4)
-    menu = chooser.menu_scores(key)
+    menu = key
     torch.testing.assert_close(choice['scores'][:, 2:], menu.index_select(-1, chooser._rule_menu_columns),
                                rtol=0, atol=0)
     open_ = torch.isfinite(choice['logits'])
@@ -69,7 +69,7 @@ def test_a_round_takes_an_offered_rule_and_no_other(monkeypatch):
 def test_a_row_that_took_a_rule_stays_open(monkeypatch):
     from Attention import ComposeRounds
     chooser = layer(monkeypatch)
-    key = torch.randn(3, 2)
+    key = torch.randn(3, int(chooser._menu_rows.shape[0]))
     left = torch.tensor([True, False, False])
     rules = torch.tensor([[True, True], [False, True], [False, False]])
     rounds = ComposeRounds.empty(key, 4, 4)
@@ -184,7 +184,7 @@ def test_done_is_the_one_end_of_a_rows_rounds(monkeypatch):
     # ``done`` does not run, as under the default ``* -done``.
     monkeypatch.setattr(chooser, 'operator_runs',
                         lambda name: torch.tensor(name != 'done'))
-    key = torch.randn(4, 2)
+    key = torch.randn(4, int(chooser._menu_rows.shape[0]))
     none = torch.zeros(4, dtype=torch.bool)
     no_rule = torch.zeros(4, 2, dtype=torch.bool)
     # The last action: no word left and no rule offered. Done alone.

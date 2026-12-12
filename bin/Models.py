@@ -2719,10 +2719,12 @@ class BaseModel(Mereology, nn.Module):
         # and their features' projection are the walk's, the rest compose's.
         walk = getattr(language, 'generate_parameters', None)
         generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
-        att_net = getattr(self, 'attention_network', None)
-        attention = parameters([getattr(self, 'request_read', None)])
-        att_net_dispatch = parameters([att_net]) - attention
-        compose = (parameters([getattr(operation, 'chooser', None)]) - generate) | att_net_dispatch
+        # ``look``'s network and the encoding the three networks share
+        # learn from the losses that flow through the request; Attention
+        # learns from the credit of its sampled choice, with the chooser.
+        attention = parameters([getattr(self, 'request_read', None), getattr(self, 'shared_encoding', None)])
+        compose = ((parameters([getattr(operation, 'chooser', None)]) - generate)
+                   | parameters([getattr(self, 'attention_network', None)]))
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
             (*getattr(language, '_generate_binary_ops', ()),
              *getattr(language, '_generate_unary_ops', ()))])
@@ -3072,7 +3074,8 @@ class BaseModel(Mereology, nn.Module):
         # the ``self.spaces`` walk above misses their params -- collect them
         # explicitly (deduped). Absent / gate-off => the attr is None => no
         # extra params => byte-identical optimizer state.
-        for _att_name in ("answer_attention", "request_read", "attention_network", "motor_network", "percept_expectation"):
+        for _att_name in ("answer_attention", "shared_encoding", "request_read", "attention_network", "motor_network",
+                          "percept_expectation"):
             _att = getattr(self, _att_name, None)
             if _att is not None:
                 for p in _att.parameters():
@@ -12727,11 +12730,11 @@ class BasicModel(BaseModel):
         return extents, observations
 
     def _stage_mixing_grammar_leaf_mask(self):
-        """Keep a delimiter in perception, but off the mixing grammar's stack.
-
-        A delimiter is a unit the cut learned to stand alone; it is decided
-        by the learned predicate, independently of whether a word or object
-        identity has been admitted. With nothing learned there is none.
+        """The leaves of the mixing grammar's stack. In the native byte
+        presentation every present unit is one, a delimiter as any other:
+        the loop pushes what a look left, whatever the cut calls it. In the
+        word presentation a delimiter is a unit the cut learned to stand
+        alone, decided by the learned predicate, and is kept off the stack.
         """
         isp = self.inputSpace
         active = getattr(isp, '_word_active_mask', None)
@@ -12741,7 +12744,7 @@ class BasicModel(BaseModel):
         surface, units = percepts.get('sentence_bytes'), percepts.get('unit_spans')
         if torch.is_tensor(surface) and torch.is_tensor(units) and units.shape[:2] == active.shape:
             from WordSurfaces import grammar_leaves
-            leaves = grammar_leaves(surface, units, active, percepts.get('unit_delimiters'))
+            leaves = grammar_leaves(surface, units, active)
             attention = getattr(self, '_attention_words', None)
             isp._ar_grammar_leaf_mask = leaves if attention is None else leaves & attention.accepted
             return

@@ -14,7 +14,7 @@ the cognitive state after the concepts' (:meth:`CognitiveState.with_propriocepti
 :data:`SEATS` of them, each row's presence on its for lane.
 
 The last :data:`OWN` rows are Attention's own percepts: what it wrote at
-the last round (``RequestRead.own_percepts``, the sigmoid of a linear head
+the last round (``AttentionNetwork.percepts``, the sigmoid of a linear head
 on its hidden state), carried with the record on ``ComposeRounds.seats``. They are its
 working memory, and unlike the record they carry a gradient.
 

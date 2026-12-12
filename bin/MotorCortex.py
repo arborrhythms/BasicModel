@@ -1,10 +1,12 @@
-"""Motor cortex buffer and learned symbol-to-motor projection (act()).
+"""Motor cortex buffer and ``act``'s own network.
 
-``act()`` is a client of live symbols (:class:`CognitiveState`): rather than
-speaking a stored STM tree, each ``act()`` invocation runs :class:`MotorNetwork`
-over the live symbolic activation state (both base symbols and reserved
-``bind`` / ``dequeue`` tail seats) and paints one brush stroke into the
-accumulating motor-cortex canvas. At sentence close, that accumulated
+``act`` reads cognition and STM and forms the stroke: what to write and
+where. Each ``act()`` runs :class:`MotorNetwork` over the live symbolic
+activation state (:class:`CognitiveState`: both base symbols and reserved
+``bind`` / ``dequeue`` tail seats), the round's shared encoding of STM and
+proprioception (:class:`RequestRead.Encoded`) and the place of its own last
+stroke, and paints one brush stroke into the accumulating motor-cortex
+canvas. At sentence close, that accumulated
 :class:`Understanding.MotorCortex` buffer writes to output and earns credit
 independently via the ``output`` objective.
 """
@@ -41,6 +43,14 @@ def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, de
     )
 
 
+def last_stroke(canvas):
+    """The place of the last stroke on ``canvas`` ``[B, W]``, which motor
+    cortex holds with each stroke: zero for a row that has painted none."""
+    _, _, where, count = canvas
+    index = (count - 1).clamp_min(0)[:, None, None].expand(-1, 1, where.shape[-1])
+    return where.gather(1, index)[:, 0] * (count > 0)[:, None].to(where)
+
+
 def paint_canvas(canvas, stroke):
     """Append brush ``stroke = (percepts, activity, where)`` into ``canvas`` at cursor ``count``.
 
@@ -66,10 +76,19 @@ def paint_canvas(canvas, stroke):
 
 
 class MotorNetwork(nn.Module):
-    """Learned projection from live :class:`CognitiveState` symbols into motor cortex."""
+    """``act``'s own network: from live :class:`CognitiveState` symbols, the
+    shared encoding of STM and proprioception, the place of its own last
+    stroke and the canvas cursor, the stroke. The projections of the STM
+    embedding (``stm_proj``) and of proprioception's rows (``proprio_proj``)
+    start at zero, so the stroke is that of a network without them until
+    they are trained."""
 
-    def __init__(self, rows, width, *, concept_dim=0, codebook=None, device=None, dtype=None):
+    def __init__(self, rows, width, *, concept_dim=0, codebook=None, stm_width=0, device=None, dtype=None):
         super().__init__()
+        from Proprioception import SEATS
+        from util import TheXMLConfig
+        #: Whether ``act``'s losses train the shared STM embedding.
+        self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
         self.rows = int(rows)
         self.width = int(width)
         self.concept_dim = int(concept_dim)
@@ -80,7 +99,14 @@ class MotorNetwork(nn.Module):
         self.first = nn.Linear(symbol_in, self.width, device=device, dtype=dtype)
         self.tail_proj = nn.Linear(8, self.width, bias=False, device=device, dtype=dtype)
         nn.init.zeros_(self.tail_proj.weight)
-        self.where_in_proj = nn.Linear(WHERE_WIRES, self.width, bias=False, device=device, dtype=dtype)
+        # The place of the network's own last stroke.
+        self.stroke_proj = nn.Linear(WHERE_WIRES, self.width, bias=False, device=device, dtype=dtype)
+        self.stm_proj = None
+        if int(stm_width) > 0:
+            self.stm_proj = nn.Linear(int(stm_width), self.width, bias=False, device=device, dtype=dtype)
+            nn.init.zeros_(self.stm_proj.weight)
+        self.proprio_proj = nn.Linear(SEATS, self.width, bias=False, device=device, dtype=dtype)
+        nn.init.zeros_(self.proprio_proj.weight)
         self.cursor_proj = nn.Linear(4, self.width, bias=False, device=device, dtype=dtype)
         self.second = nn.Linear(self.width, self.width, device=device, dtype=dtype)
         self.emit_query = nn.Linear(
@@ -178,8 +204,13 @@ class MotorNetwork(nn.Module):
         phase = frac * math.pi
         return torch.stack((frac, torch.sin(phase), torch.cos(phase), (c > 0).to(dtype)), dim=-1)
 
-    def project_concepts(self, cognitive_state, *, where=None, count=None, capacity=1, text_grid=None):
-        """Map live symbols into weighted concept activations ``[B, V, 2]`` and ``.where``."""
+    def project_concepts(self, cognitive_state, *, encoded=None, last=None, count=None, capacity=1,
+                         text_grid=None):
+        """Map live symbols into weighted concept activations ``[B, V, 2]``
+        and ``.where``. ``encoded``: the round's shared encoding
+        (:class:`RequestRead.Encoded`), of which the STM embedding and
+        proprioception's rows are read. ``last`` ``[B, WHERE_WIRES]``: the
+        place of the network's own last stroke (:func:`last_stroke`)."""
         if torch.is_tensor(cognitive_state):
             symbols = cognitive_state
             base = int(symbols.shape[1])
@@ -201,23 +232,16 @@ class MotorNetwork(nn.Module):
         if has_tail:
             tail_feats = self._tail_features(cognitive_state, dev, net_dtype)
             hidden = hidden + self.tail_proj(tail_feats)
-        where_wires = None
-        valid_where = None
         grid = None
         if text_grid is not None and text_grid.shape[0] > 0:
             grid = text_grid.to(device=dev, dtype=net_dtype)
-        if where is not None:
-            if where.shape[-1] == WHERE_WIRES:
-                where_wires = where[:, 0, :] if where.ndim > 2 else where
-                where_wires = where_wires.to(device=dev, dtype=net_dtype)
-                valid_where = where_wires.ne(0).any(-1)
-            elif where.shape[-1] == 2 and grid is not None:
-                w_span = where[:, 0, :] if where.ndim > 2 else where
-                valid_where = (w_span[:, 0] >= 0).to(dev)
-                idx = w_span[:, 0].to(device=dev, dtype=torch.long).clamp(0, grid.shape[0] - 1)
-                where_wires = torch.where(valid_where[:, None], grid.index_select(0, idx), 0.0)
-        if where_wires is not None:
-            hidden = hidden + self.where_in_proj(where_wires)
+        if last is not None:
+            hidden = hidden + self.stroke_proj(last.to(device=dev, dtype=net_dtype))
+        if encoded is not None:
+            hidden = hidden + self.proprio_proj(encoded.proprio.to(device=dev, dtype=net_dtype))
+            if self.stm_proj is not None:
+                stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
+                hidden = hidden + self.stm_proj(stm.to(device=dev, dtype=net_dtype))
         hidden = hidden + self.cursor_proj(self._cursor_features(count, capacity, B, dev, net_dtype))
         h = F.relu(self.second(F.relu(hidden)))
 
@@ -251,21 +275,21 @@ class MotorNetwork(nn.Module):
             grid_fallback = grid.index_select(0, c_idx)
         else:
             grid_fallback = torch.zeros((B, WHERE_WIRES), device=dev, dtype=net_dtype)
-        if where_wires is not None:
-            base_where = torch.where(valid_where[:, None], where_wires, grid_fallback)
-        else:
-            base_where = grid_fallback
-        stroke_where = base_where + self.where_head(h)
+        stroke_where = grid_fallback + self.where_head(h)
         return motor_concepts, stroke_where
 
-    def stroke(self, owner, cognitive_state, *, where=None, count=None, capacity=1, acting=None, text_grid=None):
-        """Render one motor brush stroke ``(percepts [B,1,A], activity [B,1,A], where [B,1,W])``."""
+    def stroke(self, owner, cognitive_state, *, encoded=None, last=None, count=None, capacity=1, acting=None,
+               text_grid=None):
+        """Render one motor brush stroke ``(percepts [B,1,A], activity
+        [B,1,A], where [B,1,W])``, for the rows ``acting`` and for no
+        other."""
         from Salience import reverse
         from SentenceAttends import strongest
 
         motor_concepts, stroke_where = self.project_concepts(
             cognitive_state,
-            where=where,
+            encoded=encoded,
+            last=last,
             count=count,
             capacity=capacity,
             text_grid=text_grid,
@@ -288,7 +312,7 @@ class MotorNetwork(nn.Module):
 
 
 def install(model):
-    """Install ``model.motor_network`` beside ``request_read`` / ``attention_network``."""
+    """Install ``model.motor_network``, ``act``'s own network."""
     from util import TheXMLConfig
 
     model.motor_network = None
@@ -303,5 +327,6 @@ def install(model):
             width,
             concept_dim=int(owner.concept_dim),
             codebook=owner.similarity_codebook,
+            stm_width=int(getattr(getattr(model, 'shared_encoding', None), 'stm_width', 0)),
             device='cpu',
         ).to(device)

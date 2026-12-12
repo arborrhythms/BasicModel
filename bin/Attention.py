@@ -18,7 +18,7 @@ class Reading(NamedTuple):
     where it took none); ``alternatives`` marks a look whose word was drawn
     from several eligible words, a departure's menu."""
     values: torch.Tensor              # [B, W, D] each pushed word's key
-    accepted: torch.Tensor            # [B, W] taken: pushed, or a delimiter read
+    accepted: torch.Tensor            # [B, W] taken: pushed
     descended: torch.Tensor           # [B, W] read whole with no word concept
     actions: torch.Tensor             # [B, looks] the word each look took
     alternatives: torch.Tensor        # [B, looks] had multiple eligible occurrences
@@ -96,9 +96,10 @@ class ComposeRounds(NamedTuple):
         return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
                    RoundHistory.empty(keys, budget, operators), keys.new_zeros((len(keys), SEATS)))
 
-    def choose(self, chooser, key, left, *, open_rows=None, push_open=None, tree_open=None,
+    def choose(self, chooser, scores, left, *, open_rows=None, push_open=None, tree_open=None,
                reverse_open=None, learned_legality=False, rule_exec=None, **options):
-        """One round's choice. Returns the rounds after it, the choice, the
+        """One round's choice among Attention's ``scores`` ``[B, R]`` of the
+        menu. Returns the rounds after it, the choice, the
         rows that make a look, the compose rule each row took (``-1``
         none), the rows that push and the tree operator each row took
         (``-1`` none). A row's rounds end by ``done`` (Alec,
@@ -114,7 +115,7 @@ class ComposeRounds(NamedTuple):
         given). ``rule_exec`` ``[B, C]``: optional execution-time arity check
         applied after the chooser picks freely under ``learned_legality``."""
         choice = chooser.choose_look(
-            key, left, push_open=push_open, tree_open=tree_open, reverse_open=reverse_open,
+            scores, left, push_open=push_open, tree_open=tree_open, reverse_open=reverse_open,
             open_rows=open_rows, learned_legality=learned_legality, draw=True, **options)
         rows = left & choice['looks']
         rule = torch.where(rows, -1, choice['rule'])
@@ -158,7 +159,7 @@ class SentenceReading:
                  delimiters=None):
         self.chooser, self.keys, self.spans = chooser, keys, spans
         self.known, self.native_poles, self.limit = known, poles, limit
-        # The units the cut stands alone: looked at and read, never pushed.
+        # The units the cut stands alone.
         self.delimiters = torch.zeros_like(known) if delimiters is None else delimiters
         self.width = width
         self.accepted = torch.zeros_like(known)
@@ -169,13 +170,11 @@ class SentenceReading:
                                    alternatives.clone(), probabilities.clone())
         self.taken = 0
 
-    def record(self, index, pushed, read=None):
-        """The word ``index`` pushed where ``pushed``; a delimiter
-        at ``index`` is taken, unread no more, where ``read``."""
+    def record(self, index, pushed):
+        """The word ``index`` pushed where ``pushed``."""
         at = torch.arange(self.known.shape[1], device=index.device)[None] == index[:, None]
         picked = at & pushed[:, None]
-        taken = picked if read is None else picked | (at & read[:, None])
-        self.accepted = self.accepted | taken
+        self.accepted = self.accepted | picked
         self.values = torch.where(picked[..., None], self.keys, self.values)
 
     @property

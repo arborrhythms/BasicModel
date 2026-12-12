@@ -78,6 +78,7 @@ class STMFlatView(NamedTuple):
     depth: torch.Tensor
     state: torch.Tensor = None
     recency: torch.Tensor = None
+    remembered: torch.Tensor = None
 
 
 class STMChunks:
@@ -268,6 +269,8 @@ class STMChunks:
         op = torch.where(valid, gather(state[STMChunks.OPERATOR], safe), -1)
         chunk_state = gather(state[STMChunks.STATE], safe) * valid[..., None]
         recency = gather(state[STMChunks.RECENCY], safe) * valid if len(state) > STMChunks.RECENCY else None
+        remembered = (gather(state[STMChunks.REMEMBERED], safe) * valid
+                      if len(state) > STMChunks.REMEMBERED else None)
         raw_vine = STMChunks.vine(state)
         vine = torch.where(raw_vine >= 0, inv.gather(1, raw_vine.clamp(0, C - 1)), -1)
         return STMFlatView(
@@ -287,6 +290,7 @@ class STMChunks:
             depth=state[STMChunks.DEPTH],
             state=chunk_state,
             recency=recency,
+            remembered=remembered,
         )
 
     @staticmethod

@@ -262,24 +262,19 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
         cog_a = CognitiveState.from_open(torch.zeros((1, V, 2)), bind_slots=4)
         cog_a = cog_a.write_bind_seats(torch.ones((1, 4, 2)))
         cog_b = cog_a.write_bind_seats(torch.tensor([[[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]]]))
-        found = torch.ones(1, dtype=torch.bool)
         stm = STMChunks.empty(1, model.conceptualSpace.stm.capacity, D, percepts=2)
 
         # Zero-init parity: tail_proj starts at zero so reserved tail preserves parity.
-        h_base = att_net.encode_round(cog_base, found, stack=stm)
-        h_zero = att_net.encode_round(cog_a, found, stack=stm)
+        h_base = att_net.units(att_net.encoding(cog_base, stm))
+        h_zero = att_net.units(att_net.encoding(cog_a, stm))
         torch.testing.assert_close(h_base, h_zero)
 
         with torch.no_grad():
-            rr.tail_proj.weight.fill_(0.15)
-        h_a = att_net.encode_round(cog_a, found, stack=stm)
-        h_b = att_net.encode_round(cog_b, found, stack=stm)
+            att_net.tail_proj.weight.fill_(0.15)
+        h_a = att_net.units(att_net.encoding(cog_a, stm))
+        h_b = att_net.units(att_net.encoding(cog_b, stm))
         assert not torch.allclose(h_a, h_base)
         assert not torch.allclose(h_a, h_b)
-
-        R = int(model._stm_reducer()._menu_rows.shape[0])
-        codes = model.where_registry.operation_where_codes(R)
-        assert torch.unique(codes, dim=0).shape[0] == R
     finally:
         model.End()
 
@@ -327,8 +322,8 @@ def test_ltm_compaction_and_long_run_scratch_cleanup(tmp_path, monkeypatch):
         assert ltm.rows_for_source_event(("s", 1)) == (0,)
 
         model.request_read.clear_caches()
-        assert model.request_read._opened_given_cache is None
-        assert model.request_read._memory_given_cache is None
+        assert model.shared_encoding._field_cache == {}
+        assert model.shared_encoding._inv_norm_cache is None
         assert model.request_read._inv_norm_cache is None
     finally:
         model.End()

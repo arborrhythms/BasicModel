@@ -145,9 +145,7 @@
     <placeCapacity>1024</placeCapacity>
     <!-- Retain both overlapping meaning lanes at the mask input. -->
     <hetTolerance>1</hetTolerance>
-    <!-- look's read of the conceptual field (rule 80): its rectified
-         units, shared by the request and the word said; and the
-         sharpness of a look's softmax share over the unread words. -->
+    <!-- The width of the hidden layer of look's network and of act's. -->
     <requestReadWidth>64</requestReadWidth>
     <!-- The request's start on every concept, as log-odds: small, so that
          no occurrence's share is held at its own activity and the request
@@ -156,6 +154,13 @@
     <!-- Attention's own percepts: rows of proprioception it writes each
          round and reads the next. They start silent (requestReadStart). -->
     <attentionPercepts>16</attentionPercepts>
+    <!-- The width of Attention's own hidden layer. requestReadWidth
+         sizes look's and act's. -->
+    <attentionWidth>64</attentionWidth>
+    <!-- Whether look's and act's losses train the embedding of the STM
+         nodes that the three networks share. With false they read it
+         detached and Attention's credit alone trains it. -->
+    <sharedEncodingGradient>true</sharedEncodingGradient>
     <thoughtSearchExhaustion>1</thoughtSearchExhaustion>
 
     <!-- Reverse from the idea rather than replaying the forward grammar trace.

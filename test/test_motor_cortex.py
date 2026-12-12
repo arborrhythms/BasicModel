@@ -79,7 +79,7 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         stroke = mnet.stroke(
             owner,
             cog,
-            where=where,
+            last=where,
             count=count,
             capacity=8,
             acting=torch.tensor([True]),
@@ -171,12 +171,12 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
         orig_act = Attends._act
         injected = []
 
-        def act_with_omitted_detail(self, inputs, acting, painted, *, buffer=None, pool_tail=None):
+        def act_with_omitted_detail(self, inputs, acting, painted, *, buffer=None, pool_tail=None, encoded=None):
             boost = torch.zeros_like(inputs.current)
             boost[0, row_b, 0] = 1.0
             boosted = inputs.with_cognitive(inputs.cognitive_state().with_symbols(inputs.current + boost))
             injected.append(float(boosted.current[0, row_b, 0].detach()))
-            return orig_act(self, boosted, acting, painted, buffer=buffer, pool_tail=pool_tail)
+            return orig_act(self, boosted, acting, painted, buffer=buffer, pool_tail=pool_tail, encoded=encoded)
 
         monkeypatch.setattr(chooser, "choose_look", scripted_choice)
         monkeypatch.setattr(Attends, "_act", act_with_omitted_detail)

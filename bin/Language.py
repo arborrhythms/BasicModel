@@ -6597,8 +6597,7 @@ class MLPTransformChooser(nn.Module):
         """Every row: the tool table's, the menu's, then the generate walk's."""
         return torch.cat((self.tool_embedding, self.menu_embedding, self.generate_embedding))
 
-    def score_menu(self, read, rows, *, extra=None, hidden_bias=None,
-                   prefix_rows=None, prefix_queries=None, features=None):
+    def score_menu(self, read, rows, *, extra=None, features=None):
         """``[B, R]``: the score of each operator whose rows of :meth:`table`
         are ``rows`` ``[R]``, all reading the shared state ``read`` ``[B, D]``.
 
@@ -6615,8 +6614,6 @@ class MLPTransformChooser(nn.Module):
             (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
         pos = self._pos_emb(1, read.device, read.dtype)
         h = F.linear(read, w_slot + w_cand) + F.linear(pos, w_pos, linear0.bias)
-        if hidden_bias is not None:
-            h = h + hidden_bias.to(h.dtype)
         for block in self.mlp[1:-1]:
             h = block(h)
         table = self.table()
@@ -6626,13 +6623,6 @@ class MLPTransformChooser(nn.Module):
             op_dir = op_dir + self.menu_head.index_select(0, rows)
         scores = F.linear(h, op_dir.to(h.dtype)) + self.mlp[-1](h)
         w_out = self.mlp[-1].weight
-        if (prefix_rows is not None and prefix_queries is not None
-                and self.prefix_projection.shape[1] > 0
-                and prefix_rows['is'].shape[-1] == self.seat_match.shape[0]):
-            from TreeRead import read_scores
-            scores = scores + read_scores(
-                self.seat_match, self.flag_weight, self.prefix_projection,
-                w_out, prefix_rows, prefix_queries).to(scores.dtype)
         if features is not None:
             w_feat = w_out.to(features.dtype) @ self.feature_projection.weight.to(features.dtype)
             scores = scores + F.linear(features, w_feat).squeeze(-1).to(scores.dtype)
@@ -7079,7 +7069,6 @@ def _hash_coeffs(width: int, device: torch.device):
 
 
 class OperationSelectionLayer(nn.Module):
-    LOOP_CONTEXT_DIM = 6
     """One global categorical choice over operations at all live locations.
 
     The slab width and round budget are static. Only the occupied depth changes;
@@ -7157,58 +7146,33 @@ class OperationSelectionLayer(nn.Module):
         offset = self.chooser.n_copy
         rows = torch.cat((torch.arange(self.r_reduce + self.r_apply) + offset, self._look_operator_rows + offset))
         self.configure_menu(rows, torch.arange(looks) + self.r_reduce + self.r_apply)
-        # What the chooser reads of the activations over symbols: each lit
-        # symbol's code weighed by its two lanes (:func:`RequestRead.lit_symbols`),
-        # projected to the chooser's width. Drawn by the layer's own
-        # initialiser from a fork of the CPU stream, so that no module built
-        # after draws differently.
+        # What the thought phase's chooser reads of the activations over
+        # symbols: each lit symbol's code weighed by its two lanes
+        # (:func:`RequestRead.lit_symbols`), projected to the chooser's
+        # width. Drawn by the layer's own initialiser from a fork of the
+        # CPU stream, so that no module built after draws differently.
         from architecture import STATE_WIRES
-        att_width = int(TheXMLConfig.get('architecture.requestReadWidth', default=0) or 0)
         hidden = int(self.chooser.hidden)
         sym_rank = min(self.d_model, hidden)
         with torch.random.fork_rng(devices=[]):
             self.symbol_projection = nn.Linear(2 * self.d_model, sym_rank, bias=False)
             self.symbol_out = nn.Linear(sym_rank, self.d_model, bias=False) if sym_rank < self.d_model else None
-            self.loop_context_proj = nn.Linear(self.LOOP_CONTEXT_DIM, hidden, bias=False)
-            nn.init.zeros_(self.loop_context_proj.weight)
-        self.attention_proj = None
-        if att_width > 0:
-            self.attention_proj = nn.Linear(att_width, hidden, bias=False, device='meta')
-            self.attention_proj.weight = nn.Parameter(
-                self.loop_context_proj.weight.new_zeros(hidden, att_width)
-            )
-        self.state_proj = nn.Linear(STATE_WIRES, self.d_model, bias=False, device='meta')
-        self.state_proj.weight = nn.Parameter(
-            self.loop_context_proj.weight.new_zeros(self.d_model, STATE_WIRES)
-        )
+            self.state_proj = nn.Linear(STATE_WIRES, self.d_model, bias=False)
+        nn.init.zeros_(self.state_proj.weight)
         self._active_only_rules = None
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
-        defaults = [
-            ('loop_context_proj.weight', self.loop_context_proj.weight),
-            ('state_proj.weight', self.state_proj.weight),
-        ]
-        if self.symbol_out is not None:
-            defaults.append(('symbol_out.weight', self.symbol_out.weight))
-        if self.attention_proj is not None:
-            defaults.append(('attention_proj.weight', self.attention_proj.weight))
-        for param_key, param in defaults:
-            key = prefix + param_key
-            if key not in state_dict:
-                state_dict[key] = param.detach().clone()
-        compat = [
-            ('symbol_projection.weight', self.symbol_projection.weight),
-            ('loop_context_proj.weight', self.loop_context_proj.weight),
-        ]
+        key = prefix + 'state_proj.weight'
+        if key not in state_dict:
+            state_dict[key] = self.state_proj.weight.detach().clone()
+        compat = [('symbol_projection.weight', self.symbol_projection.weight)]
         if self.symbol_out is not None:
             compat.append(('symbol_out.weight', self.symbol_out.weight))
-        if self.attention_proj is not None:
-            compat.append(('attention_proj.weight', self.attention_proj.weight))
         for param_key, param in compat:
             key = prefix + param_key
             saved = state_dict.get(key)
-            if torch.is_tensor(saved) and saved.shape != param.shape:
+            if saved is None or (torch.is_tensor(saved) and saved.shape != param.shape):
                 state_dict[key] = param.detach().clone()
         if self.symbol_out is None:
             state_dict.pop(prefix + 'symbol_out.weight', None)
@@ -7246,7 +7210,7 @@ class OperationSelectionLayer(nn.Module):
                              dtype=torch.long, device=device), persistent=False)
 
     def tree_read(self, state, symbols=None):
-        """``[B, D]``, what the chooser reads for every operator: of a row's
+        """``[B, D]``, what the thought phase's chooser reads: of a row's
         STM tree ``state``, detached, the value at the end of the vine with
         the mean of every held node's value (zeros where the tree is empty or
         there is none); and of the activations over symbols, ``symbols`` =
@@ -7284,16 +7248,6 @@ class OperationSelectionLayer(nn.Module):
             mean_state = (st * held[..., None]).sum(1) / denom
             read = read + self.state_proj(mean_state.to(self.state_proj.weight)).to(read)
         return read
-
-    def menu_scores(self, read, prefix=None, *, hidden_bias=None):
-        """``[B, R]``: every operator of the menu scored by the one chooser on
-        the same ``read`` ``[B, D]`` (:meth:`tree_read`), and on its own read
-        of the tree in prefix order where ``prefix`` gives the tree's rows
-        (:func:`TreeRead.node_rows`)."""
-        queries = getattr(self, '_menu_seats', None)
-        return self.chooser.score_menu(
-            read, self._menu_rows, hidden_bias=hidden_bias,
-            prefix_rows=prefix, prefix_queries=queries)
 
     def generate_logits(self, top, features=None):
         """``[B, C]``: the generate walk's choices (its binary rules, unary
@@ -7398,10 +7352,9 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
-    def choose_look(self, key, can_look, *, replay_action=None, delimiter_context=None,
-                    prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
-                    reverse_open=None, loop_context=None, learned_legality=False, open_rows=None,
-                    attention_units=None, precomputed_menu=None, draw=False):
+    def choose_look(self, menu, can_look, *, replay_action=None,
+                    rules=None, done_open=None, push_open=None, tree_open=None,
+                    reverse_open=None, learned_legality=False, open_rows=None, draw=False):
         """The compose loop's operator at one round: ``look`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7409,10 +7362,9 @@ class OperationSelectionLayer(nn.Module):
         ``look`` and each fragment can be taken where ``can_look`` ``[B]``
         (a word is left) and it runs; ``done`` can always be taken where it
         runs. Their scores are their columns of the round's menu
-        (:meth:`menu_scores`), the one chooser scoring every operator on the
-        same state: ``key`` ``[B, D]`` is the state the round reads, the STM
-        tree's read (:meth:`tree_read`), and none pays a cost: the choice is
-        the scorer's alone. Where one alone can be taken it is
+        ``menu`` ``[B, R]``, Attention's score of every operator
+        (:class:`AttentionNetwork.AttentionNetwork`), and none pays a cost:
+        the choice is Attention's alone. Where one alone can be taken it is
         taken; where none, ``done`` is.
 
         ``push_open`` ``[B]`` bool offers ``enqueue``, where the row's last
@@ -7467,28 +7419,6 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         K = len(self.fragment_kinds)
         fragments_run = (can_look.new_ones(K) if owner is None else owner.available_fragments())
-        # The grammar sees the observed stack as given. Its learned
-        # delimiter context receives credit from the following choice.
-        key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
-        if precomputed_menu is not None:
-            menu = precomputed_menu
-        else:
-            hidden_bias = None
-            if loop_context is not None:
-                hb = self.loop_context_proj(loop_context.detach().to(key))
-                hidden_bias = hb if hidden_bias is None else hidden_bias + hb
-            att_proj = getattr(self, 'attention_proj', None)
-            if attention_units is not None and att_proj is not None and attention_units.shape[-1] == att_proj.in_features:
-                att = attention_units.to(key)
-                hb = att_proj(att).to(key)
-                hidden_bias = hb if hidden_bias is None else hidden_bias + hb
-            if hidden_bias is None:
-                menu = self.menu_scores(key, prefix)
-            else:
-                try:
-                    menu = self.menu_scores(key, prefix, hidden_bias=hidden_bias)
-                except TypeError:
-                    menu = self.menu_scores(key, prefix)
         scores = menu.index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((look_legal, done_legal), -1),
                            row_open[:, None] & fragments_run[None]), -1)
@@ -7570,15 +7500,6 @@ class OperationSelectionLayer(nn.Module):
                     proposal=proposal, logits=logits, scores=scores, rule=rule,
                     rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
                     rule_local=torch.where(rule < 0, 0, torch.where(binary, rule, rule - self.r_reduce)))
-
-    def look_and_score(self, request_read, *, opened, memory, found, state=None, stack=None,
-                       symbols=None, can_look=None, **choose_kwargs):
-        """Run one shared sensory attention encoding and score all loop operators over it."""
-        units = request_read.encode_round(opened, memory, found, state, stack)
-        key = self.tree_read(stack, symbols)
-        look_mask = found if can_look is None else can_look
-        choice = self.choose_look(key, look_mask, attention_units=units, **choose_kwargs)
-        return choice, units
 
     def thought_logits(self, active, requests, *, operators=None, tree=None):
         """Thought locations use the compose scorer and its one categorical law.
@@ -12288,10 +12209,6 @@ class LanguageSpace(nn.Module):
         delimiters = tuple(name for name in TheGrammar.compose_operators if name.startswith('Delimiter'))
         self.generate_operators = TheGrammar.generate_operators
         self.delimiter_names = delimiters
-        if delimiters and operations is not None:
-            with torch.random.fork_rng(devices=[]):
-                self.delimiter_binding = nn.Embedding(256, len(delimiters))
-            self.delimiter_effect = nn.Parameter(torch.zeros(len(delimiters), operations.d_model))
         grammar_names = tuple(rule.method_name for rules in groups for rule in rules)
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
@@ -12300,11 +12217,8 @@ class LanguageSpace(nn.Module):
                                      *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
         historical_base = tuple(name for name in base if name not in self.DIRECTED_RELATIONS)
-        self._pre_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds)))
         self._post_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds, *delimiters, *self.generate_operators)))
         self.rule_names = names
-        self.register_buffer('_delimiter_indices', torch.tensor([names.index(name) for name in delimiters],
-                             dtype=torch.long), persistent=False)
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
         normalized = set()
@@ -12559,19 +12473,6 @@ class LanguageSpace(nn.Module):
         row = self._operator_writes[self.rule_names.index(canonical)]
         return frozenset(store for store, held in zip(STORES, row.tolist()) if held)
 
-    def menu(self, state, words_left, *, previous_unary=None, symbols=None):
-        """One round's menu: ``scores`` ``[B, R]`` of every operator of
-        :attr:`rule_names` by the one chooser, each reading the same state
-        of the row's STM tree and of the activations over symbols
-        ``symbols`` (:meth:`OperationSelectionLayer.tree_read`);
-        ``needs`` (:meth:`needs`); and ``logits``, the scores of the operators
-        that can be taken."""
-        operations = self.language_layer.operation_layer
-        from TreeRead import node_rows
-        scores = operations.menu_scores(operations.tree_read(state, symbols), node_rows(self, state))
-        needs = self.needs(state, words_left, previous_unary=previous_unary)
-        return dict(scores=scores, needs=needs, logits=scores.masked_fill(~needs, -torch.inf))
-
     def get_extra_state(self):
         from IndependentComponents import _pack_state
         return _pack_state(self.rule_names)
@@ -12587,8 +12488,7 @@ class LanguageSpace(nn.Module):
         from IndependentComponents import _unpack_state
         order = _unpack_state(state_dict.get(names_key))
         if order is None:
-            order = (self._post_delimiter_rules if prefix + 'delimiter_effect' in state_dict
-                     else self._pre_delimiter_rules)
+            order = self._post_delimiter_rules
             state_dict[names_key] = order
         key = prefix + 'rule_available'
         saved = state_dict.get(key)
@@ -12610,23 +12510,9 @@ class LanguageSpace(nn.Module):
             flags = self.tree_available.clone()
             flags[:saved.numel()] = saved
             state_dict[key] = flags
-        if hasattr(self, 'delimiter_binding'):
-            for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
-                                ('delimiter_effect', self.delimiter_effect)):
-                state_dict.setdefault(prefix + name, value.detach().clone())
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
         self.sync_enabled_tree_ops()
-
-    def read_delimiter(self, previous, byte, seen):
-        """Compose chooser context after observing the cut's single-byte delimiter."""
-        if not hasattr(self, 'delimiter_binding'):
-            return previous
-        enabled = self.rule_available[self._delimiter_indices]
-        logits = self.delimiter_binding(byte.long())
-        weights = logits.masked_fill(~enabled, torch.finfo(logits.dtype).min).softmax(-1) * enabled
-        context = weights @ self.delimiter_effect
-        return torch.where(seen[:, None], context.to(previous), previous)
 
     def available_fragments(self):
         """``[K]`` bool: which fragment operators run, in their order."""

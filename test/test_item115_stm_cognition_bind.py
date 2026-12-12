@@ -410,7 +410,7 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     for row, strength in ((noun_row, .6), (higher_noun, .8), (verb_row, .9), (higher_verb, .5)):
         field[:, row, 0] = strength
     field[:, noun_row, 1] = .2
-    inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, field, None, None, None, None)
     for name, kept in (('noun', higher_noun), ('verb', verb_row)):
         result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         lit = result.current[0, :, 0].nonzero().flatten().tolist()
@@ -422,7 +422,7 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     only_verbs = torch.zeros(2, cs.nVectors, 2)
     only_verbs[:, verb_row, 0] = .9
     dark, _ = Attends._field_step(looks, 'noun', selected, None,
-                                  LookInputs.of(None, None, None, only_verbs, None, None, None, None, None), None)
+                                  LookInputs.of(None, None, None, only_verbs, None, None, None, None), None)
     assert not dark.current[0].count_nonzero()
 
 
@@ -524,11 +524,11 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         assert seat >= int(owner.nVectors)
         tail = owner.mtm.bind_links.tail_activations(1, device=cog.symbols.device, dtype=cog.symbols.dtype)
         with torch.no_grad():
-            model.request_read.tail_proj.weight.fill_(0.2)
-            h_before = model.attention_network.encode_round(cog, torch.ones(1, dtype=torch.bool))
+            model.attention_network.tail_proj.weight.fill_(0.2)
+            h_before = model.attention_network.units(model.attention_network.encoding(cog))
             cog_bound = owner.mtm.bind_links.sync_to_cognitive_state(cog)
             assert float(cog_bound.bind_slice.abs().sum()) > 0.0
-            h_after = model.attention_network.encode_round(cog_bound, torch.ones(1, dtype=torch.bool))
+            h_after = model.attention_network.units(model.attention_network.encoding(cog_bound))
             assert not torch.allclose(h_before, h_after)
             assert owner.mtm.bind_links.release_ref(0, slot) == 0
             assert bool(owner.mtm.bind_links.sigma_scheduled_delete[0, slot])

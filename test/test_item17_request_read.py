@@ -29,13 +29,11 @@ def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient():
     assert torch.equal(scores(readings=2), torch.zeros(2))
 
 
-def test_look_selects_two_times_at_one_place_and_loads_an_older_read():
+def test_look_selects_two_times_at_one_place():
     from types import SimpleNamespace
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES, muxed
     from RequestRead import RequestRead, spatial_match
     read = RequestRead(3, 4)
-    legacy = {k: v for k, v in read.state_dict().items() if not k.startswith('when.')}
-    read.load_state_dict(legacy)
     times = torch.eye(WHEN_WIRES)[:2][None]
     where = torch.zeros(1, 2, WHERE_WIRES)
     coordinates = torch.cat((where, times), -1)
@@ -57,8 +55,8 @@ def test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read()
     read = RequestRead(6, 8)
     with torch.no_grad():
         read.ask.bias.fill_(-4.)
-    x = read.given(torch.rand(2, 6, 2), torch.rand(2, 6, 2), torch.ones(2))
-    assert x.shape == (2, 4 * 6 + 1)
+    x = read.encoding.of(read.given(torch.rand(2, 6, 2), torch.rand(2, 6, 2)))
+    assert x.fields.shape == (2, 4 * 6)
     units = read.units(x)
     request = read.request(units)
     assert request.shape == (6, 2, 2) and not request[..., 1].any()
@@ -98,9 +96,9 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)
         asked, scored = [], []
-        original, activity = SentenceAttends.attend, SentenceAttends.word_activity
-        def requested(model, units):
-            request = original(model, units)
+        original, activity = model.request_read.look, SentenceAttends.word_activity
+        def requested(encoded, state=None, rows=None):
+            request = original(encoded, state, rows)
             request.retain_grad()
             asked.append(request)
             return request
@@ -110,7 +108,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
                 words.retain_grad()
             scored.append(words)
             return words
-        monkeypatch.setattr(SentenceAttends, 'attend', requested)
+        monkeypatch.setattr(model.request_read, 'look', requested)
         monkeypatch.setattr(SentenceAttends, 'word_activity', word_activity)
         optimizer = model.getOptimizer(lr=.01)
         reached = []

@@ -131,7 +131,8 @@ class Observer:
                                          words=arrivals, streams=streams))
             return result
         patch.setattr(Attends, 'run', measured_path)
-        attend = SentenceAttends.attend
+        from RequestRead import RequestRead
+        attend = RequestRead.look
         def attending(*args, **kwargs):
             self.look_count += 1
             self.in_attention += 1
@@ -139,7 +140,7 @@ class Observer:
                 return attend(*args, **kwargs)
             finally:
                 self.in_attention -= 1
-        patch.setattr(SentenceAttends, 'attend', attending)
+        patch.setattr(RequestRead, 'look', attending)
         select = Language.OperationSelectionLayer.select_logits
         def selecting(chooser, *args, **kwargs):
             result = select(chooser, *args, **kwargs)

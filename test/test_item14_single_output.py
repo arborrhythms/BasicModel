@@ -150,13 +150,13 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
         supervise(model, monkeypatch, ['Felix'])
         supplied(model, monkeypatch, ['act'])
         seen = observe(model, monkeypatch)
-        requests, attend = [], SentenceAttends.attend
+        requests, look = [], model.request_read.look
 
-        def kept_request(model_, units):
-            request = attend(model_, units)
+        def kept_request(encoded, state=None, rows=None):
+            request = look(encoded, state, rows)
             requests.append(request)
             return request
-        monkeypatch.setattr(SentenceAttends, 'attend', kept_request)
+        monkeypatch.setattr(model.request_read, 'look', kept_request)
         cost = SentencePath.answer_cost
         named = dict(model.request_read.named_parameters())
         gradients = []

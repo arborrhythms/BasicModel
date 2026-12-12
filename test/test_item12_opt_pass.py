@@ -63,50 +63,48 @@ def test_codebook_normalized_linear_parity_and_inplace_safety():
     assert units_big.grad is not None and torch.isfinite(units_big.grad).all()
 
 
-def test_request_read_given_opened_cache_parity_and_invalidation():
-    from RequestRead import RequestRead
+def test_shared_encoding_field_cache_parity_and_invalidation():
+    from RequestRead import SharedEncoding
 
     torch.manual_seed(1)
-    B, V, D, H = 2, 128, 16, 24
+    B, V, D = 2, 128, 16
 
     class DummyCodebook:
         def __init__(self, w):
             self.W = w
 
     cb = DummyCodebook(torch.randn(V, D))
-    reader = RequestRead(V, H, stack=(0, 0), concept_dim=D, codebook=cb)
+    shared = SharedEncoding(V, stack=(0, 0), concept_dim=D, codebook=cb)
     opened = torch.rand(B, V, 2)
     memory = torch.rand(B, V, 2)
-    found = torch.tensor([True, False])
 
-    # Uncached grad-enabled reference vs cached no-grad path must match bit-for-bit.
-    ref = reader.given(opened.clone().requires_grad_(True), memory, found)
-    out1 = reader.given(opened, memory, found)
-    assert reader._opened_given_cache is not None
-    torch.testing.assert_close(out1, ref, rtol=1e-6, atol=1e-6)
+    def reference(field, primed):
+        return shared.given(field.clone().requires_grad_(True), primed.clone().requires_grad_(True))
 
-    # Cache hit on same opened/W with new memory.
-    cached_entry = reader._opened_given_cache
+    # Uncached grad-enabled reference vs cached no-grad path must match.
+    out1 = shared.given(opened, memory)
+    assert set(shared._field_cache) == {'symbols', 'primed'}
+    torch.testing.assert_close(out1, reference(opened, memory), rtol=1e-6, atol=1e-6)
+
+    # Cache hit on the same opened field and W with new memory.
+    cached_entry = shared._field_cache['symbols']
     memory2 = torch.rand(B, V, 2)
-    out2 = reader.given(opened, memory2, found)
-    assert reader._opened_given_cache is cached_entry
-    ref2 = reader.given(opened.clone().requires_grad_(True), memory2, found)
-    torch.testing.assert_close(out2, ref2, rtol=1e-6, atol=1e-6)
+    out2 = shared.given(opened, memory2)
+    assert shared._field_cache['symbols'] is cached_entry
+    torch.testing.assert_close(out2, reference(opened, memory2), rtol=1e-6, atol=1e-6)
 
-    # Mutating opened invalidates the cache.
+    # Mutating opened invalidates its entry.
     opened[:1, :4, 0] += 0.5
-    out3 = reader.given(opened, memory2, found)
-    assert reader._opened_given_cache is not cached_entry
-    ref3 = reader.given(opened.clone().requires_grad_(True), memory2, found)
-    torch.testing.assert_close(out3, ref3, rtol=1e-6, atol=1e-6)
+    out3 = shared.given(opened, memory2)
+    assert shared._field_cache['symbols'] is not cached_entry
+    torch.testing.assert_close(out3, reference(opened, memory2), rtol=1e-6, atol=1e-6)
 
-    # Mutating codebook W also invalidates both _inv_norm_cache and _opened_given_cache.
-    cached_entry2 = reader._opened_given_cache
+    # Mutating codebook W also invalidates it.
+    cached_entry2 = shared._field_cache['symbols']
     cb.W[:8].add_(1.5)
-    out4 = reader.given(opened, memory2, found)
-    assert reader._opened_given_cache is not cached_entry2
-    ref4 = reader.given(opened.clone().requires_grad_(True), memory2, found)
-    torch.testing.assert_close(out4, ref4, rtol=1e-6, atol=1e-6)
+    out4 = shared.given(opened, memory2)
+    assert shared._field_cache['symbols'] is not cached_entry2
+    torch.testing.assert_close(out4, reference(opened, memory2), rtol=1e-6, atol=1e-6)
 
 
 def test_occurrence_credit_forecast_checkpoint_grad_parity():
@@ -196,14 +194,14 @@ def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
             util.init_device("cpu")
             model = _build_pair_model(sub, mp)
             chooser = model._stm_reducer()
-            orig_menu = chooser.menu_scores
-            def biased_menu(key, prefix=None):
-                scores = orig_menu(key, prefix)
+            orig_menu = model.attention_network.scores
+            def biased_menu(h, stm=None):
+                scores = orig_menu(h, stm)
                 attend_col = chooser._look_menu_columns[0]
                 mask = torch.zeros(scores.shape[-1], device=scores.device, dtype=scores.dtype)
                 mask[attend_col] = 20.0
                 return scores + mask
-            mp.setattr(chooser, "menu_scores", biased_menu)
+            mp.setattr(model.attention_network, "scores", biased_menu)
             model._checkpoint_narrow = flag
             model._concept_owner()._checkpoint_occurrence_credit = False
             ckpt_calls = [0]

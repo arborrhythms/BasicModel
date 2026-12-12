@@ -719,7 +719,7 @@ def test_workstream2_language_space_compiled_regions_wiring():
         _restore_device_and_compile(saved)
 
 
-def test_stm_buffer_stack_view_and_round_key_parity():
+def test_stm_buffer_stack_view_and_tree_read_parity():
     from Memory import STMChunks
     import SentenceAttends
 
@@ -742,14 +742,14 @@ def test_stm_buffer_stack_view_and_round_key_parity():
     state = tuple(state_l)
 
     torch.testing.assert_close(STMChunks.buffer_stack_view(state), STMChunks.stack_view(state)[STMChunks.BUFFER])
-    # A round reads the STM tree's read: the end of the vine with the mean of
+    # The thought phase reads the STM tree's read: the end of the vine with the mean of
     # every held node's value (OperationSelectionLayer.tree_read).
     from types import MethodType
     from Language import OperationSelectionLayer
     chooser = SimpleNamespace(d_model=8, _menu_rows=torch.zeros(1, dtype=torch.long))
     chooser.tree_read = MethodType(OperationSelectionLayer.tree_read, chooser)
     chooser._read_tree = MethodType(OperationSelectionLayer._read_tree, chooser)
-    rk = SentenceAttends.round_key(chooser, state, buf)
+    rk = chooser.tree_read(state)
     end = STMChunks.at(state)
     ref_newest = torch.where((end >= 0)[:, None], STMChunks.gather(buf, end.clamp_min(0)), 0.)
     held = STMChunks.held(state)

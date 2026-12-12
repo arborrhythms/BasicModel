@@ -1,5 +1,5 @@
-"""Tests for unified symbolic CognitiveState, subjective +z operation coordinates,
-and single-MLP AttentionNetwork with .where single-dispatch."""
+"""Tests for the unified symbolic CognitiveState, the subjective +z operation
+coordinates, and Attention's own network beside ``look``'s and ``act``'s."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     assert not det.opened.requires_grad
 
     # The inputs are built from their parts, and the state holds them.
-    li = LookInputs.of(None, torch.zeros(2, 8, 2), None, opened, None, None, None, None, None)
+    li = LookInputs.of(None, torch.zeros(2, 8, 2), None, opened, None, None, None, None)
     li_cog = li.cognitive_state()
     assert li_cog.symbols is opened and li_cog.opened is opened
     li2 = li.with_cognitive(cog3)
@@ -71,7 +71,7 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     assert torch.equal(li2.observed, obs) and torch.equal(li2.previous, prev)
     # With a bank, each occurrence's own activity is carried in the state.
     own = torch.rand(2, 5)
-    held = LookInputs.of(own, torch.zeros(2, 8, 2), None, opened, None, None, None, None, None)
+    held = LookInputs.of(own, torch.zeros(2, 8, 2), None, opened, None, None, None, None)
     seated = held.cognitive_state()
     assert seated is held.state and seated.percept_slots == 5 and torch.equal(held.own, own)
     assert torch.equal(held.current, opened)
@@ -145,75 +145,64 @@ def test_where_registry_operation_places_on_subjective_z_axis(tmp_path, monkeypa
         assert bool((places[:, 2] >= sym_origin[2] + sym_shape[2]).all())
         # Operation places are disjoint from all other registry boxes.
         assert bool((reg.address(places) < 0).all())
-
-        codes = reg.operation_where_codes(R)
-        assert codes.shape == (R, model.request_read.where.out_features)
-        assert not codes.requires_grad
-        assert torch.isfinite(codes).all()
-        assert torch.unique(codes, dim=0).shape[0] == R
     finally:
         model.End()
 
 
-def test_attention_network_single_mlp_where_dispatch_and_separation(tmp_path, monkeypatch):
+def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, monkeypatch):
+    """Attention, ``look`` and ``act`` each hold layers of their own; the
+    encoding they share is the model's and no network's. One round of
+    Attention and of ``look`` traces as one graph, and a loss on the scores
+    and on the request reaches each network's own layers and the shared
+    STM embedding."""
     model = _small_model(tmp_path, monkeypatch)
     try:
         att_net = model.attention_network
         assert isinstance(att_net, AttentionNetwork)
-        rr = model.request_read
+        rr, motor, shared = model.request_read, model.motor_network, model.shared_encoding
         op_layer = model._stm_reducer()
+        assert att_net.encoding is shared and rr.encoding is shared
+        assert att_net.width == att_net.first.out_features
 
-        # Non-owning references do not duplicate RequestRead or chooser parameters.
-        rr_ids = {id(p) for p in rr.parameters()}
-        op_ids = {id(p) for p in op_layer.parameters()}
-        net_ids = {id(p) for p in att_net.parameters()}
-        assert rr_ids.isdisjoint(net_ids)
-        assert op_ids.isdisjoint(net_ids)
+        owned = [{id(p) for p in module.parameters()} for module in (att_net, rr, motor, shared, op_layer)]
+        assert all(ids for ids in owned)
+        for i, first in enumerate(owned):
+            for second in owned[i + 1:]:
+                assert first.isdisjoint(second)
+        assert {name for name, _ in shared.named_parameters()} == {'stm_node.weight', 'stm_node.bias'}
 
         B = 2
         V = int(rr.rows)
         D = int(op_layer.d_model)
-        opened = torch.rand(B, V, 2)
-        cog = CognitiveState.from_open(opened, primed=torch.rand(B, V, 2))
+        cog = CognitiveState.from_open(torch.rand(B, V, 2), primed=torch.rand(B, V, 2))
         found = torch.ones(B, dtype=torch.bool)
         stm = ShortTermMemory(batch=B, capacity=model.conceptualSpace.stm.capacity, concept_dim=D)
         s, _ = STMChunks.deposit(stm.state, torch.randn(B, D), found, order=torch.zeros(B, dtype=torch.long))
-        prefix = node_rows(model.languageSpace, s)
-        tree_key = op_layer.tree_read(s)
+        rows = torch.tensor([True, False])
 
-        # Fullgraph compile parity on encode_round + dispatch_scores + sensory_request.
-        if hasattr(torch, "compile"):
-            def fn(op_t, mem_t, f_t, tk_t, *st):
-                c = CognitiveState.from_open(op_t, primed=mem_t)
-                h = att_net.encode_round(c, f_t, None, st)
-                sc = att_net.dispatch_scores(h, tk_t)
-                rq = att_net.sensory_request(h)
-                return h, sc, rq
+        def fn(symbols, primed, chose, *tree):
+            scores, percepts, encoded = att_net(CognitiveState.from_open(symbols, primed=primed), tree)
+            return scores, percepts, rr.look(encoded, None, chose)
 
-            compiled = torch.compile(fn, fullgraph=True, backend="eager")
-            e_h, e_sc, e_rq = fn(cog.opened, cog.primed, found, tree_key, *s)
-            c_h, c_sc, c_rq = compiled(cog.opened, cog.primed, found, tree_key, *s)
-            torch.testing.assert_close(c_h, e_h, atol=1e-6, rtol=1e-5)
-            torch.testing.assert_close(c_sc, e_sc, atol=1e-6, rtol=1e-5)
-            torch.testing.assert_close(c_rq, e_rq, atol=1e-6, rtol=1e-5)
+        compiled = torch.compile(fn, fullgraph=True, backend="eager")
+        eager = fn(cog.symbols, cog.primed, rows, *s)
+        traced = compiled(cog.symbols, cog.primed, rows, *s)
+        for one, other in zip(traced, eager):
+            torch.testing.assert_close(one, other, atol=1e-6, rtol=1e-5)
 
-        # Make where / tree_proj non-zero to verify unified gradient flow across all paths.
+        # Off their silent starts, a loss on the scores and on the request
+        # reaches every layer the round passes.
         with torch.no_grad():
-            rr.where.weight.normal_(std=0.05)
-            att_net.tree_proj.weight.normal_(std=0.05)
-
+            for weight in (att_net.stm_proj.weight, att_net.op_head, rr.stm_proj.weight, rr.where.weight):
+                weight.normal_(std=0.05)
         model.zero_grad(set_to_none=True)
-        h, scores, req = att_net.step(cog, found, tree_key, stack=s, prefix=prefix)
-        assert h.shape == (B, att_net.width)
+        scores, percepts, request = fn(cog.symbols, cog.primed, rows, *s)
         assert scores.shape == (B, int(op_layer._menu_rows.shape[0]))
-        assert req.shape[1] == B
-        loss = scores.sum() + req.sum()
-        loss.backward()
-        assert rr.first.weight.grad is not None and float(rr.first.weight.grad.abs().sum()) > 0
-        assert rr.where.weight.grad is not None and float(rr.where.weight.grad.abs().sum()) > 0
-        assert att_net.op_where_scale.grad is not None and float(att_net.op_where_scale.grad.abs().sum()) > 0
-        assert att_net.op_head.grad is not None and float(att_net.op_head.grad.abs().sum()) > 0
-        assert att_net.tree_proj.weight.grad is not None and float(att_net.tree_proj.weight.grad.abs().sum()) > 0
+        assert request.shape[1] == B
+        (scores.sum() + request.sum()).backward()
+        for weight in (att_net.first.weight, att_net.stm_proj.weight, att_net.op_head, rr.first.weight,
+                       rr.stm_proj.weight, rr.where.weight, shared.stm_node.weight):
+            assert weight.grad is not None and float(weight.grad.abs().sum()) > 0
     finally:
         model.End()
 
@@ -248,7 +237,7 @@ def test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_st
         model.End()
 
 
-def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network():
+def test_basic_model_xml_ownership_of_the_three_networks():
     from Models import BaseModel
     from data import Data
 
@@ -260,42 +249,26 @@ def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network(
 
         optimizer = model.getOptimizer(lr=0.001)
         owners = model.objective_parameter_groups(optimizer)
-        rr_params = {id(p): p for p in model.request_read.parameters()}
-        assert id(model.request_read.tail_proj.weight) in rr_params
-        dispatch_params = {id(p): p for p in model.attention_network.parameters()}
-        assert dispatch_params
-        assert not any(
-            n.startswith(("mtm_slot.", "mtm_proj.", "mtm_obj_proj."))
-            for n, _ in model.attention_network.named_parameters()
-        )
-        assert set(dispatch_params) <= {id(p) for p in owners["compose_lesson"]}
-        assert set(dispatch_params) <= {id(p) for p in owners["reconstruction"]}
-        assert set(dispatch_params).isdisjoint({id(p) for p in owners["attention"]})
-        assert set(rr_params) <= {id(p) for p in owners["attention"]}
-        assert set(rr_params).isdisjoint({id(p) for p in owners["reconstruction"]})
+        look_params = {id(p) for module in (model.request_read, model.shared_encoding)
+                       for p in module.parameters()}
+        assert id(model.request_read.tail_proj.weight) in look_params
+        assert id(model.shared_encoding.stm_node.weight) in look_params
+        attention_params = {id(p) for p in model.attention_network.parameters()}
+        assert attention_params
+        assert attention_params <= {id(p) for p in owners["compose_lesson"]}
+        assert attention_params <= {id(p) for p in owners["reconstruction"]}
+        assert attention_params.isdisjoint({id(p) for p in owners["attention"]})
+        assert look_params <= {id(p) for p in owners["attention"]}
+        assert look_params.isdisjoint({id(p) for p in owners["reconstruction"]})
         assert len({id(p) for p in owners["attention"]} & {id(p) for p in owners["reconstruction"]}) == 0
-
-        # Legacy checkpoints lacking attention_network.* OR carrying retired mtm_* keys load cleanly.
-        # This migration changes checkpoint keys only. Keep tensor storage shared.
-        legacy = {
-            k: v
-            for k, v in model.state_dict().items()
-            if not k.startswith("attention_network.")
-        }
-        model.load_state_dict(legacy, strict=True)
-        with_retired_mtm = dict(model.state_dict())
-        with_retired_mtm["attention_network.mtm_slot.weight"] = torch.zeros(1, 1)
-        with_retired_mtm["attention_network.mtm_proj.weight"] = torch.zeros(1, 1)
-        with_retired_mtm["attention_network.mtm_obj_proj.weight"] = torch.zeros(1, 1)
-        model.load_state_dict(with_retired_mtm, strict=True)
     finally:
         model.End()
         model.symbolSpace.soft_reset()
 
 
-def test_proprioception_takes_rows_of_the_field_and_the_trunk_reads_them():
+def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
     """The record sits on rows of the cognitive state after every other, on
-    the for lane, and only in the present field. With the trunk's read of
+    the for lane, and only in the present field. With ``look``'s read of
     them at its start the units are those of a state without the record;
     once it is not, lighting one row changes the units, and a row past the
     record does not exist to be lit."""
@@ -320,60 +293,21 @@ def test_proprioception_takes_rows_of_the_field_and_the_trunk_reads_them():
         with pytest.raises(ValueError):
             with_record.with_proprioception(seated(record))
         rr = RequestRead(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None)
-        found = torch.ones(B, dtype=torch.bool)
-        plain = rr.encode_cognitive_state(cog, found)
-        torch.testing.assert_close(rr.encode_cognitive_state(with_record, found), plain, rtol=0, atol=0)
+        units = lambda state: rr.units(rr.encoding(state))
+        plain = units(cog)
+        torch.testing.assert_close(units(with_record), plain, rtol=0, atol=0)
         with torch.no_grad():
             rr.proprio_proj.weight.copy_(torch.rand_like(rr.proprio_proj.weight) + .5)
             rr.first.bias.fill_(1.)        # keep the units off the rectifier's floor
-        lit = rr.encode_cognitive_state(with_record, found)
-        base = rr.encode_cognitive_state(cog, found)
+        lit = units(with_record)
+        base = units(cog)
         assert bool((lit - base).abs().gt(0).any(-1).all())
         other = torch.zeros(B, 9)
         other[0, 3] = other[1, 5] = 1.
-        moved = rr.encode_cognitive_state(cog.with_proprioception(seated(other)), found)
+        moved = units(cog.with_proprioception(seated(other)))
         assert not torch.equal(moved[0], lit[0]) and torch.equal(moved[1], lit[1])
     with pytest.raises(ValueError):
         seated(torch.zeros(B, SEATS - OWN + 1))
-
-
-def test_attention_writes_its_own_percepts_and_reads_them_the_next_round():
-    """Attention's own percepts are the last rows of proprioception. They
-    start silent; the write carries a gradient to the head, and what one
-    round writes moves the units of the next."""
-    import math
-    from CognitiveState import CognitiveState
-    from Proprioception import OWN, SEATS, seated
-    from RequestRead import RequestRead
-    from util import TheXMLConfig
-    B, V = 2, 6
-    assert OWN == int(TheXMLConfig.get('architecture.attentionPercepts'))
-    rr = RequestRead(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None)
-    cog = CognitiveState.from_open(torch.rand(B, V, 2), primed=torch.rand(B, V, 2))
-    found = torch.ones(B, dtype=torch.bool)
-    record = torch.zeros(B, 9)
-    start = float(TheXMLConfig.get('architecture.requestReadStart'))
-    with torch.no_grad():
-        rr.first.bias.fill_(1.)            # keep the units off the rectifier's floor
-    first = rr.encode_cognitive_state(cog.with_proprioception(seated(record, torch.zeros(B, OWN))), found)
-    written = rr.own_percepts(first)
-    assert written.shape == (B, OWN) and written.requires_grad
-    torch.testing.assert_close(written, torch.full((B, OWN), 1 / (1 + math.exp(-start))))
-    rows = seated(record, written)
-    assert rows.shape == (B, SEATS, 2)
-    assert torch.equal(rows[:, SEATS - OWN:, 0], written) and not bool(rows[..., 1].any())
-    # With weights on the head and on the rows, the next round's units
-    # depend on the write, and the gradient reaches the head through them.
-    with torch.no_grad():
-        rr.own_head.weight.copy_(torch.rand_like(rr.own_head.weight))
-        rr.own_head.bias.zero_()
-        rr.proprio_proj.weight.copy_(torch.rand_like(rr.proprio_proj.weight) + .5)
-    silent = rr.encode_cognitive_state(cog.with_proprioception(seated(record, torch.zeros(B, OWN))), found)
-    written = rr.own_percepts(silent)
-    second = rr.encode_cognitive_state(cog.with_proprioception(seated(record, written)), found)
-    assert bool((second - silent).abs().gt(0).any(-1).all())
-    second.sum().backward()
-    assert rr.own_head.weight.grad is not None and bool(rr.own_head.weight.grad.abs().gt(0).any())
 
 
 def test_percepts_are_rows_of_the_state_and_everything_and_nothing_light_them():

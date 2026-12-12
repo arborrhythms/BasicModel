@@ -1,47 +1,67 @@
-# Attention Network
+# Attention, `look` and `act`
 
-[AttentionNetwork](../bin/AttentionNetwork.py) unifies sensory attention ([RequestRead](../bin/RequestRead.py)) and single-dispatch menu selection ([WhereRegistry](../bin/WhereRegistry.py) + [OperationSelectionLayer](../bin/Language.py)) into one shared Attention MLP evaluated once per round in [Attends._choose_round](../bin/SentenceAttends.py).
+A round of the sentence loop runs three networks. Attention chooses the round's operator. `look` forms the request of a look. `act` forms a motor stroke. Each has its own layers; no hidden vector passes from one to another. They read one shared encoding of the round, computed once in [Attends._choose_round](../bin/SentenceAttends.py). The design and its acceptance checks are in the [plan](plans/2026-12-10-attention-look-act.md).
 
-## Overview
-
-Each focused round runs `encode_round(...)` **once** over cognition (`CognitiveState`, including reserved tail seats for temporary `bind()` `Sigma` and `dequeue()` `Pi` pools), location state, and decaying short-term memory (`STM`) to produce a shared hidden state `h [B, width]`:
-
-1. **Menu single-dispatch (`dispatch_scores`):** Projects `h` (plus tree root key and loop context) onto the subjective `+z` `.where` axis (`WhereRegistry.operation_where_codes`), adds the linear operator head (`op_head`, `op_bias`) and associative `TreeRead.read_scores`, and selects the round's single operation (`look`, `enqueue`, rule, `remember`, `act`, `done`, etc.). Attending to an operation's subjective `.where` coordinate selects its execution.
-2. **Sensory field request (`sensory_request`):** When `look` runs, the exact same `h` emits the sensory query over normalized codebook inner products and `.where` / `.when` bands without a second trunk pass.
-
-## Inputs to Attention
-
-### 1. Trunk inputs (`AttentionNetwork.encode_round`)
-
-| Input | Shape | Source & Representation | Trunk Weights |
+| Network | Class | Reads | Gives |
 | --- | --- | --- | --- |
-| `cognitive_state.opened` | `[B, V, 2]` | Current symbolic `CognitiveState` open/present activation over `V` rows (for, against); compressed to normalized codebook centroids + `log1p` masses `[B, 2 * concept_dim + 2]`. | `request_read.first` |
-| `cognitive_state.primed` | `[B, V, 2]` | Delayed priming trace activation over `V` rows; compressed to normalized centroids + `log1p` masses `[B, 2 * concept_dim + 2]`. | `request_read.first` |
-| `found` | `[B]` (`bool`) | Whether unread words remain in the sentence (`words_left`); concatenated as `[B, 1]`. | `request_read.first` |
-| `place_state` | `[B, 2*WHERE_WIRES + WHEN_WIRES]` | Last attended `.where` start, `.where` extent, and `.when` quadrature band (`ObservationState.request_state`). | `request_read.state_weight` |
-| `stack` (STM) | `STMChunks.flat_view` (`[B, K, d_model + 7]`) | Compacted held STM tree nodes (`K = 2 * stmCapacity`: `intension`, `valid`, `evidence`, normalized `order`, `activity`, `has_op`, `has_child`) plus normalized vine depth (`depth / stmCapacity`). | `request_read.stm_node`, `request_read.stm_proj` |
-| `cognitive_state.bind_slice`, `compile_slice` | `[B, bind_slots + compile_slots, 2]` | Active temporary `Sigma` (`bind()`) and `Pi` (`dequeue()`) pool activations pooled into `[B, 8]` (mean & max per slice) from reserved `CognitiveState` tail seats (`MTMRememberedBuffer`, `ObjectStore`, and `mtm_*` projections are retired). | `request_read.tail_proj` |
+| Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` and its own percepts `[B, OWN]` |
+| `look` | [RequestRead](../bin/RequestRead.py) | the shared encoding and the place of its own last look | the request `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` |
+| `act` | [MotorNetwork](../bin/MotorCortex.py) | the cognitive state, the shared encoding and the place of its own last stroke | concept activations `[B, V, 2]` and the stroke's `.where` |
 
-`request_read.tail_proj` initializes to zero weights so `encode_round` preserves bit-for-bit parity before reserved-tail training and maintains clean checkpoint migration. Legacy `attention_network.mtm_*` keys are ignored cleanly in `AttentionNetwork._load_from_state_dict`.
+## The shared encoding
 
-### 2. Dispatch head inputs (`AttentionNetwork.dispatch_scores`)
+[SharedEncoding](../bin/RequestRead.py) (`model.shared_encoding`) turns the cognitive state and the STM state into one [Encoded](../bin/RequestRead.py) tuple each round. Its only trained layer is `stm_node`, the embedding of one STM node.
 
-| Input | Shape | Role |
+| Part | Shape | What it is |
 | --- | --- | --- |
-| `h` | `[B, width]` | Shared trunk output, live. |
-| `tree_key` + `delimiter_context` | `[B, d_model]` | Active STM vine root summary (`TreeRead.round_key`) summed with any recent delimiter context (`tree_proj`). |
-| `loop_context` | `[B, 6]` | Normalized depth, room, pending unit, and root flags (`loop_proj`). |
-| `prefix` & `_menu_seats` | `TreeRead.node_rows` | Pending STM operator/argument structure for associative `TreeRead.read_scores`. |
+| `fields` | `[B, 4*concept_dim + 4]` | The symbols and the primed trace, each lane summarized as a normalized codebook centroid and a `log1p` mass. |
+| `tail` | `[B, 8]` | The reserved tail seats (`bind_slice`, `compile_slice`), mean and max of each. |
+| `proprio` | `[B, SEATS]` | The proprioceptive rows ([Proprioception](../bin/Proprioception.py)): the record of the last round, and in the last `OWN` rows Attention's own percepts. |
+| `percepts` | `[B, 3*PERCEPT_SEATS]` | The percept rows of the state. |
+| `stm` | `[B, stm_width]` | Every node of the STM tree through `stm_node`, and the depth of the vine. |
 
-## Outputs from Attention
+A node of STM is read as its intension, validity, evidence, order, activity, whether it has an operator and children, its `.where` and `.when`, which operator made it, its recency and whether it is remembered ([STMChunks.flat_view](../bin/Memory.py)).
 
-| Output | Shape | Consumer & Semantics |
-| --- | --- | --- |
-| `h` | `[B, width]` | Reused by both heads within the same round. |
-| `dispatch_scores` | `[B, R]` | Unmasked log-probabilities/scores over all `R` menu operations: `F.linear(rr.where(h_op), where_codes) * op_where_scale + op_head(h_op) + op_bias + TreeRead.read_scores`. Passed to `ComposeRounds.choose` after legality masking (`tree_open`, `rules`, `push_open`, `done_open`). |
-| `sensory_request` | `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` | Sensory cortex query: `ask` (`sigmoid(normalized_inner_product + ask_bias)` on `for`, `0` on `against`), plus `.where` start, `.where` end, and `.when` bands for `mapped_look` when `look` is chosen. |
+`architecture.sharedEncodingGradient` (default true) says whether the losses of `look` and `act` train `stm_node`. When it is false they read the STM embedding detached, and Attention alone trains it.
 
-## Optimizer Ownership & Direct LTM Remember
+## Attention
 
-- **Ownership (`BaseModel.objective_parameter_groups`):** Trunk encoders (`request_read.*`, including `request_read.tail_proj`) belong to the **`attention`** group. Operation dispatch parameters (`tree_proj`, `loop_proj`, `op_head`, `op_bias`, `op_where_scale`) belong to **`compose_lesson` / `reconstruction`**.
-- **Direct LTM `remember()`:** When Attention invokes `remember()` during the compose loop, the head idea is charged a differentiable conceptual-field reconstruction loss (`memory.remember_reconstruction`), cleared from STM, and committed directly to `LTM0` on sentence close. It takes no account of `.state`, requires only a root, and an idea already kept at the same address is not written twice.
+```
+h        = relu(first(fields) + tail_proj(tail) + proprio_proj(proprio) + stm_proj(stm))
+scores   = op_head · h + op_bias + read_scores(pending structure)
+percepts = sigmoid(write · h + write_bias)
+```
+
+`AttentionNetwork.forward(cognitive_state, stm)` returns an `AttentionRound`: the scores, the percepts, and the encoding it read. Its width is `architecture.attentionWidth`.
+
+- The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality nothing is masked, and Attention learns what cannot run from the proprioceptive rows.
+- `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
+- The percepts are Attention's working memory. The loop seats them in the last `OWN` proprioceptive rows. `look` and `act` read them in the same round, and Attention reads them in the next. The write is not detached: a loss on the next round's scores, or on the same round's request, reaches `write`. The head starts silent: weights zero, bias `architecture.requestReadStart`.
+
+## `look`
+
+`look` is the request network, owned by the operator. `RequestRead.look(encoded, state, rows)` runs its own first layer over the shared encoding and the place of its own last look ([ObservationState.request_state](../bin/Memory.py)), then the request layers: `ask` and `ask_against` (the sought and avoided lanes over concepts, a sigmoid of normalized codebook inner products), and `where`, `where_end` and `when` (the place).
+
+The request is formed only for the rows that chose `look` or a fragment operator (`rows`). The units and the request of every other row are zero, and nothing those rows hold reaches the request.
+
+`look` also reads the percept rows of the state (`percept_proj`). Its projections of the tail, the proprioceptive rows, the percept rows and STM start at zero.
+
+## `act`
+
+`act` is the motor network. `MotorNetwork.stroke` maps the live cognitive state to concept activations, and from those to percepts on the motor canvas. It reads the shared encoding's STM embedding through `stm_proj` and its proprioceptive rows through `proprio_proj`, both starting at zero, and the place of its own last stroke (`MotorCortex.last_stroke`, through `stroke_proj`). It reads nothing of the place of the last look.
+
+## Optimizer ownership
+
+In [BaseModel.objective_parameter_groups](../bin/Models.py), `request_read` and `shared_encoding` are in the `attention` group, and `attention_network` is in the compose group with the chooser's pending-structure read.
+
+## Configuration
+
+| Parameter | Meaning |
+| --- | --- |
+| `architecture.attentionWidth` | Width of Attention's hidden state. |
+| `architecture.requestReadWidth` | Width of `look`'s hidden state. |
+| `architecture.requestReadStart` | Start bias of the request's ask and of Attention's write head. |
+| `architecture.attentionPercepts` | The number of Attention's own percepts, the last rows of proprioception (`Proprioception.OWN`). |
+| `architecture.sharedEncodingGradient` | Whether `look` and `act` train the shared STM embedding. |
+
+See [Params](Params.md) for defaults.

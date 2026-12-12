@@ -275,8 +275,6 @@ def test_score_menu_factored_associative_tree_read_grads_and_compile():
     layer.chooser = MLPTransformChooser(d_model=D, n_copy=1, n_op=3, hidden=H, depth=1)
     layer.symbol_projection = nn.Linear(2 * D, H, bias=False)
     layer.symbol_out = nn.Linear(H, D, bias=False)
-    layer.loop_context_proj = nn.Linear(layer.LOOP_CONTEXT_DIM, H, bias=False)
-    layer.attention_proj = nn.Linear(6, H, bias=False)
     layer.chooser.extend(menu=3, generate=2)
     layer.chooser.extend_seats(S)
     layer.configure_menu(torch.arange(R), look_columns=torch.arange(2))
@@ -286,8 +284,6 @@ def test_score_menu_factored_associative_tree_read_grads_and_compile():
         layer.chooser.prefix_projection.normal_(0.0, 0.25)
         layer.chooser.menu_head.normal_(0.0, 0.1)
         layer.chooser.flag_weight.normal_(0.0, 0.1)
-        layer.loop_context_proj.weight.normal_(0.0, 0.1)
-        layer.attention_proj.weight.normal_(0.0, 0.1)
 
     prefix_rows = {
         'is': torch.rand(B, N, S),
@@ -299,30 +295,29 @@ def test_score_menu_factored_associative_tree_read_grads_and_compile():
     tree_base = torch.randn(B, D)
     sym = layer.symbol_projection(torch.einsum('bkl,bkd->bld', lanes, codes).flatten(1))
     read = tree_base + layer.symbol_out(sym)
-    hb = layer.loop_context_proj(torch.randn(B, layer.LOOP_CONTEXT_DIM)) + layer.attention_proj(torch.randn(B, 6))
 
-    # Associative prefix-tree contribution must equal explicit linear(read_prefix, mlp[-1].weight).
-    without = layer.chooser.score_menu(read, layer._menu_rows, hidden_bias=hb)
-    with_assoc = layer.chooser.score_menu(
-        read, layer._menu_rows, hidden_bias=hb,
-        prefix_rows=prefix_rows, prefix_queries=layer._menu_seats,
-    )
+    # Attention's read of the pending structure adds to the menu's scores
+    # what the explicit linear(read_prefix, mlp[-1].weight) gives.
+    from TreeRead import read_scores
+
+    def scored(r, mrows, is_t, fl_t, val_t, q_t):
+        chooser = layer.chooser
+        return chooser.score_menu(r, mrows) + read_scores(
+            chooser.seat_match, chooser.flag_weight, chooser.prefix_projection, chooser.mlp[-1].weight,
+            {'is': is_t, 'flags': fl_t, 'valid': val_t}, q_t)
+
+    without = layer.chooser.score_menu(read, layer._menu_rows)
+    arguments = (read, layer._menu_rows, prefix_rows['is'], prefix_rows['flags'], prefix_rows['valid'],
+                 layer._menu_seats)
+    with_assoc = scored(*arguments)
     extra = layer.chooser.read_prefix(prefix_rows, layer._menu_seats)
     explicit = without + torch.nn.functional.linear(extra, layer.chooser.mlp[-1].weight).squeeze(-1)
     torch.testing.assert_close(with_assoc, explicit, atol=1e-6, rtol=1e-6)
 
-    # Verify fullgraph compile of score_menu.
+    # Verify fullgraph compile of the scores.
     if hasattr(torch, 'compile'):
-        def _fn(r, mrows, bias, is_t, fl_t, val_t, q_t):
-            return layer.chooser.score_menu(
-                r, mrows, hidden_bias=bias,
-                prefix_rows={'is': is_t, 'flags': fl_t, 'valid': val_t},
-                prefix_queries=q_t,
-            )
-        comp = torch.compile(_fn, backend='eager', fullgraph=True)
-        out_comp = comp(read, layer._menu_rows, hb, prefix_rows['is'], prefix_rows['flags'],
-                        prefix_rows['valid'], layer._menu_seats)
-        torch.testing.assert_close(out_comp, with_assoc, atol=1e-6, rtol=1e-6)
+        comp = torch.compile(scored, backend='eager', fullgraph=True)
+        torch.testing.assert_close(comp(*arguments), with_assoc, atol=1e-6, rtol=1e-6)
 
     # Every chooser & projection parameter receives non-zero gradient.
     layer.zero_grad(set_to_none=True)
@@ -338,8 +333,6 @@ def test_score_menu_factored_associative_tree_read_grads_and_compile():
         ('flag_weight', layer.chooser.flag_weight),
         ('symbol_projection', layer.symbol_projection.weight),
         ('symbol_out', layer.symbol_out.weight),
-        ('attention_proj', layer.attention_proj.weight),
-        ('loop_context_proj', layer.loop_context_proj.weight),
     ):
         assert param.grad is not None and float(param.grad.abs().sum()) > 0, f'missing grad on {pname}'
 

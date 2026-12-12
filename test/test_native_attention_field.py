@@ -50,16 +50,16 @@ def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, m
         report = model._last_sentence_field
         assert len(interval_reads) == 1
         assert model._last_sentence_field is report
-        # The two words are admitted and read in order; the delimiter
-        # between them (unit 1 under the taught cut) is not admitted.
+        # The two words are admitted and read in order, and the delimiter
+        # between them (unit 1 under the taught cut) as any unit is.
         admitted = report['admission'].bool()
-        assert admitted.tolist() == [[True, False, True]] * 2
+        assert admitted.tolist() == [[True, True, True]] * 2
         assert (report['when'][:, 0, 1] <= report['when'][:, 2, 0]).all()
         # Rows can push on different rounds. The report groups by
         # round and unit, while source order is a per-stream property.
         for row in range(len(admitted)):
-            assert [int(entry['index']) for entry in report['reads'] if entry['rows'][row]] == [0, 2]
-        assert report['iterations'].tolist() == [2, 2]
+            assert [int(entry['index']) for entry in report['reads'] if entry['rows'][row]] == [0, 2, 1]
+        assert report['iterations'].tolist() == [3, 3]
         assert all(m.counts['look'] > 0 for m in model._attention_meters)
         assert all('serial-word-loop' not in m.counts for m in model._attention_meters)
         assert model._last_field_cost is None  # the compose-forest reconstruction is retired

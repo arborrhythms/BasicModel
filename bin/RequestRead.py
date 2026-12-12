@@ -1,11 +1,15 @@
-"""Attention requests concepts from the open field, the preceding look and
-the state of the parse.
+"""The encoding Attention, ``look`` and ``act`` share, and ``look``'s own
+network, which forms the request.
 
-With the unit delay (``architecture.perceptDelay``) the preceding look is
-read from the trace, what the cycle of each look leaves (:func:`prime`;
-plan §9.5). The state of the parse is the whole STM stack, as it stands
-after the last look's shift and reduces (plan §9.6, 1)."""
+Each round the cognitive state and STM are encoded once
+(:class:`SharedEncoding`): the summaries of the current field and of the
+trace, proprioception's rows, and the embedding of the STM nodes. With
+the unit delay (``architecture.perceptDelay``) the trace is what the cycle
+of each look leaves (:func:`prime`; plan §9.5). ``look`` reads the encoding
+and the place of its own last look, and forms the whole request
+(:class:`RequestRead`)."""
 import weakref
+from typing import NamedTuple
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -152,113 +156,14 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
 PERCEPT_SEATS = 256
 
 
-class RequestRead(nn.Module):
-    """The request's read over two fields, one availability flag, the last
-    look's place and the STM tree. Where the reading ends is not read here:
-    it is the compose loop's choice of ``done`` (:meth:`Language.choose_look`).
-
-    In codebook-geometry mode (``concept_dim > 0``), inputs are normalized
-    codebook centroids and ``ask`` projects into ``concept_dim`` to score
-    all inventory rows via normalized codebook inner products, reading the
-    compacted flat STM view (:meth:`Memory.STMChunks.flat_view`) directly.
-    Standalone tests with ``concept_dim == 0`` keep row-indexed projections."""
-
-    def __init__(self, rows, width, device=None, stack=(0, 0), concept_dim=0, codebook=None):
-        super().__init__()
-        from Memory import STMChunks
-        from BasicPercepts import WHERE_WIRES, WHEN_WIRES
-        self.rows = int(rows)
-        self.width = int(width)
-        self.stack = (int(stack[0]), int(stack[1]))
-        self.concept_dim = int(concept_dim)
-        self._codebook_ref = None if codebook is None else weakref.ref(codebook)
-        self._inv_norm_cache = None
-        self._opened_given_cache = None
-        self._memory_given_cache = None
-
-        if self.concept_dim > 0:
-            given = 4 * self.concept_dim + 5
-            self.first = nn.Linear(given, self.width, device=device)
-            self.ask = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
-            self.ask_bias = nn.Parameter(self.first.weight.new_zeros(1))
-            self.ask_against = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
-            self.ask_against_bias = nn.Parameter(self.first.weight.new_zeros(1))
-            stm_nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
-            if stm_nodes > 0:
-                stm_hidden = min(32, max(8, self.width // 2))
-                self.stm_node = nn.Linear(self.stack[1] + 7, stm_hidden, device=device)
-                self.stm_proj = nn.Linear(stm_nodes * stm_hidden + 1, self.width, bias=False, device=device)
-                nn.init.zeros_(self.stm_proj.weight)
-            else:
-                self.stm_node = None
-                self.stm_proj = None
-        else:
-            given = 4 * self.rows + 1
-            self.first = nn.Linear(given, self.width, device=device)
-            self.ask = nn.Linear(self.width, self.rows, device=device)
-            self.ask_bias = None
-            self.ask_against = nn.Linear(self.width, self.rows, device=device)
-            self.ask_against_bias = None
-            self.stm_node = None
-            self.stm_proj = None
-            self.stack_weight = nn.Parameter(
-                self.first.weight.new_zeros(self.width, STMChunks.request_width(*self.stack)))
-
-        # Two native place codes and the present, plus reserved-tail pooling.
-        self.state_weight = nn.Parameter(self.first.weight.new_zeros(self.width, 2 * WHERE_WIRES + WHEN_WIRES))
-        self.tail_proj = nn.Linear(8, self.width, bias=False, device=device)
-        nn.init.zeros_(self.tail_proj.weight)
-        # Proprioception's rows of the field, one value each. Silent at the
-        # start: the units are then those of a read without them.
-        from Proprioception import SEATS
-        self.proprio_proj = nn.Linear(SEATS, self.width, bias=False, device=device)
-        nn.init.zeros_(self.proprio_proj.weight)
-        # Attention's own percepts: silent until trained (set_ask_start).
-        from Proprioception import OWN
-        from util import TheXMLConfig
-        self.own_head = nn.Linear(self.width, OWN, device=device)
-        nn.init.zeros_(self.own_head.weight)
-        nn.init.constant_(self.own_head.bias, float(TheXMLConfig.get('architecture.requestReadStart')))
-        # The percepts' rows of the state: for each of the first
-        # ``PERCEPT_SEATS`` occurrences its own activity and what the last
-        # look lit of it, sought and avoided. Silent at the start.
-        self.percept_proj = nn.Linear(3 * PERCEPT_SEATS, self.width, bias=False, device=device)
-        nn.init.zeros_(self.percept_proj.weight)
-        self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
-        self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
-        self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
-        for top in (self.ask, self.ask_against, self.where, self.where_end, self.when):
-            nn.init.zeros_(top.weight)
-            if top.bias is not None:
-                nn.init.zeros_(top.bias)
-
-    def clear_caches(self):
-        """Release cached normalized codebook projections and opened/memory centroids."""
-        self._inv_norm_cache = None
-        self._opened_given_cache = None
-        self._memory_given_cache = None
-
-    def own_percepts(self, h):
-        """Attention's own percepts ``[B, OWN]`` for this round, from its
-        hidden state ``h``. The write is not detached."""
-        return torch.sigmoid(self.own_head(h))
-
-    def set_ask_start(self, value):
-        val = float(value)
-        self.own_head.bias.fill_(val)
-        if self.concept_dim > 0:
-            self.ask_bias.fill_(val)
-            if getattr(self, 'ask_against_bias', None) is not None:
-                self.ask_against_bias.fill_(val)
-        else:
-            self.ask.bias.fill_(val)
-            if getattr(self, 'ask_against', None) is not None and self.ask_against.bias is not None:
-                self.ask_against.bias.fill_(val)
+class _CodebookBank:
+    """The codebook's rows and the inverse of their norms, as a reader of
+    concepts holds them (``rows``, ``_codebook_ref``, ``_inv_norm_cache``)."""
 
     def _codebook_weights_and_inv_norm(self, device, dtype):
         cb = self._codebook_ref() if self._codebook_ref is not None else None
         if cb is None or getattr(cb, 'W', None) is None:
-            raise RuntimeError('RequestRead geometry mode requires an active codebook')
+            raise RuntimeError(f'{type(self).__name__} geometry mode requires an active codebook')
         raw_W = cb.W[:self.rows].detach()
         # Keep large banks native. The mixed-precision centroid casts only the
         # active tile, and the request projection owns its own operand dtype.
@@ -284,116 +189,146 @@ class RequestRead(nn.Module):
         self._inv_norm_cache = (key, cached_W, inv_norm)
         return cached_W, inv_norm
 
-    def given(self, opened, memory, found):
-        if self.concept_dim > 0:
-            W, inv_norm = self._codebook_weights_and_inv_norm(opened.device, opened.dtype)
-            B = opened.shape[0]
-            V = min(opened.shape[1], W.shape[0])
-            w_ver = getattr(W, '_version', None)
-            autocast_dtype = (
-                torch.get_autocast_dtype(W.device.type)
-                if torch.is_autocast_enabled(W.device.type)
-                else None
-            )
-            if not torch.compiler.is_compiling() and not (opened.requires_grad and memory.requires_grad):
-                opened_hit = None
-                mem_hit = None
-                if not opened.requires_grad:
-                    okey = (
-                        id(opened), getattr(opened, '_version', None),
-                        W.data_ptr(), w_ver, W.device, W.dtype, B, V, opened.dtype, autocast_dtype,
-                    )
-                    ocached = getattr(self, '_opened_given_cache', None)
-                    if ocached is not None and ocached[0] == okey:
-                        opened_hit = (ocached[2], ocached[3])
-                if not memory.requires_grad:
-                    mkey = (
-                        id(memory), getattr(memory, '_version', None),
-                        W.data_ptr(), w_ver, W.device, W.dtype, B, V, memory.dtype, autocast_dtype,
-                    )
-                    mcached = getattr(self, '_memory_given_cache', None)
-                    if mcached is not None and mcached[0] == mkey:
-                        mem_hit = (mcached[2], mcached[3])
-                if opened_hit is not None and mem_hit is not None:
-                    return torch.cat((opened_hit[0], mem_hit[0], opened_hit[1], mem_hit[1],
-                                      found[:, None].to(opened)), dim=-1)
-                if opened_hit is None and mem_hit is None and not opened.requires_grad and not memory.requires_grad:
-                    w4 = torch.cat((opened[:, :V].permute(2, 0, 1), memory[:, :V].permute(2, 0, 1)), dim=0)
-                    mass = w4.sum(-1)
-                    scaled = (w4 / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-                    centroids = _centroid(scaled.reshape(4 * B, V), W[:V]).reshape(4, B, self.concept_dim)
-                    c_op, c_mem = centroids.split(2, dim=0)
-                    m_op, m_mem = mass[:2], mass[2:]
-                    opened_centroids = c_op.permute(1, 0, 2).flatten(1)
-                    opened_masses = torch.log1p(m_op.clamp_min(0.).T)
-                    mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
-                    mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
-                    self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
-                    self._memory_given_cache = (mkey, memory, mem_centroids, mem_masses)
-                    return torch.cat((opened_centroids, mem_centroids, opened_masses, mem_masses,
-                                      found[:, None].to(opened)), dim=-1)
-                if opened_hit is None:
-                    w_op = opened[:, :V].permute(2, 0, 1)
-                    m_op = w_op.sum(-1)
-                    s_op = (w_op / m_op.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-                    c_op = _centroid(s_op.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
-                    opened_centroids = c_op.permute(1, 0, 2).flatten(1)
-                    opened_masses = torch.log1p(m_op.clamp_min(0.).T)
-                    if not opened.requires_grad:
-                        self._opened_given_cache = (okey, opened, opened_centroids, opened_masses)
-                else:
-                    opened_centroids, opened_masses = opened_hit
-                if mem_hit is None:
-                    w_mem = memory[:, :V].permute(2, 0, 1)
-                    m_mem = w_mem.sum(-1)
-                    s_mem = (w_mem / m_mem.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-                    c_mem = _centroid(s_mem.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
-                    mem_centroids = c_mem.permute(1, 0, 2).flatten(1)
-                    mem_masses = torch.log1p(m_mem.clamp_min(0.).T)
-                    if not memory.requires_grad:
-                        self._memory_given_cache = (mkey, memory, mem_centroids, mem_masses)
-                else:
-                    mem_centroids, mem_masses = mem_hit
-                return torch.cat((opened_centroids, mem_centroids, opened_masses, mem_masses,
-                                  found[:, None].to(opened)), dim=-1)
-            w4 = torch.cat((opened[:, :V].permute(2, 0, 1), memory[:, :V].permute(2, 0, 1)), dim=0)
-            mass = w4.sum(-1)
-            scaled = (w4 / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-            centroids = _centroid(scaled.reshape(4 * B, V), W[:V]).reshape(4, B, self.concept_dim)
-            centroids = centroids.permute(1, 0, 2).flatten(1)
-            masses = torch.log1p(mass.clamp_min(0.).T)
-            return torch.cat((centroids, masses, found[:, None].to(opened)), dim=-1)
-        return torch.cat((opened.flatten(1), memory.flatten(1), found[:, None].to(opened)), -1)
 
-    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        # A saved read's stop weights are ignored: the read has no stop.
-        for name in ('stop.weight', 'stop.bias'):
-            state_dict.pop(prefix + name, None)
+class Encoded(NamedTuple):
+    """One round's shared encoding, what Attention, ``look`` and ``act``
+    each read through a first layer of their own
+    (:class:`SharedEncoding`). Every part is a tensor of a fixed width, at
+    zero where the round holds nothing of it."""
+    #: The summaries of ``symbols`` and ``primed`` ``[B, fields_width]``.
+    fields: torch.Tensor
+    #: The binding seats' summary ``[B, 8]``.
+    tail: torch.Tensor
+    #: Proprioception's rows ``[B, Proprioception.SEATS]``, one value each.
+    proprio: torch.Tensor
+    #: The percepts' rows ``[B, 3 * PERCEPT_SEATS]``.
+    percepts: torch.Tensor
+    #: The embedding of the STM nodes and the depth ``[B, stm_width]``.
+    stm: torch.Tensor
+
+
+class SharedEncoding(_CodebookBank, nn.Module):
+    """What Attention, ``look`` and ``act`` all read, computed once a round
+    from the cognitive state and STM (:class:`Encoded`):
+
+    - the summaries of the two fields Attention reads, ``symbols`` and
+      ``primed``: for each lane the centroid of the lit rows against the
+      codebook and the log of their mass (:meth:`given`);
+    - the binding seats' summary, proprioception's rows and the percepts'
+      rows, as the state holds them;
+    - the embedding of the STM nodes (:meth:`stm`), its one learned part
+      (``stm_node``). A node gives its intension, evidence, order, activity,
+      whether it holds an operator and which one made it, whether it has a
+      child, its ``.where`` and ``.when``, its recency and whether it has
+      been remembered.
+
+    With ``concept_dim == 0`` (a reader built alone on row-indexed fields)
+    the fields are read flat and the stack through
+    :meth:`Memory.STMChunks.request_view`, with no learned part."""
+
+    def __init__(self, rows, device=None, stack=(0, 0), concept_dim=0, codebook=None, language=None):
+        super().__init__()
+        from Memory import STMChunks
+        from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+        from Proprioception import SEATS
+        self.rows = int(rows)
+        self.stack = (int(stack[0]), int(stack[1]))
+        self.concept_dim = int(concept_dim)
+        self._codebook_ref = None if codebook is None else weakref.ref(codebook)
+        self._language_ref = None if language is None else weakref.ref(language)
+        self._inv_norm_cache = None
+        self._field_cache = {}
+        speech = getattr(language, 'parts_of_speech', None)
+        #: The grammar's operators: a node's maker is one of them.
+        self.operators = len(getattr(speech, 'operations', ()))
+        self.proprio_width = SEATS
+        self.percept_width = 3 * PERCEPT_SEATS
+        self.stm_node = None
         if self.concept_dim > 0:
-            state_dict.pop(prefix + 'stack_weight', None)
-            state_dict.pop(prefix + 'ask.bias', None)
-            current = self.state_dict()
-            for name, target in current.items():
-                key = prefix + name
-                value = state_dict.get(key)
-                if value is None or value.shape != target.shape or value.dtype != target.dtype:
-                    state_dict[key] = target.detach().clone()
+            self.fields_width = 4 * self.concept_dim + 4
+            nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
+            self.stm_width = 0
+            if nodes > 0:
+                hidden = 32
+                features = self.stack[1] + 9 + WHERE_WIRES + WHEN_WIRES + self.operators
+                self.stm_node = nn.Linear(features, hidden, device=device)
+                self.stm_width = nodes * hidden + 1
         else:
-            # A checkpoint made before the read took the stack has no
-            # ``stack_weight``: it is read at zero, as it starts.
-            state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
-            state_dict.setdefault(prefix + 'tail_proj.weight', torch.zeros_like(self.tail_proj.weight))
-            # A checkpoint made before proprioception reads its rows at zero.
-            state_dict.setdefault(prefix + 'proprio_proj.weight', torch.zeros_like(self.proprio_proj.weight))
-            state_dict.setdefault(prefix + 'own_head.weight', self.own_head.weight.detach().clone())
-            state_dict.setdefault(prefix + 'own_head.bias', self.own_head.bias.detach().clone())
-            state_dict.setdefault(prefix + 'percept_proj.weight', torch.zeros_like(self.percept_proj.weight))
-            state_dict.setdefault(prefix + 'ask_against.weight', torch.zeros_like(self.ask_against.weight))
-            if self.ask_against.bias is not None:
-                state_dict.setdefault(prefix + 'ask_against.bias', self.ask_against.bias.detach().clone())
-            for name, value in self.when.named_parameters():
-                state_dict.setdefault(prefix + 'when.' + name, torch.zeros_like(value))
-        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+            self.fields_width = 4 * self.rows
+            self.stm_width = STMChunks.request_width(*self.stack)
+
+    def clear_caches(self):
+        """Release the cached codebook rows and field summaries."""
+        self._inv_norm_cache = None
+        self._field_cache = {}
+
+    def _summary(self, field, slot):
+        """One field's centroids ``[B, 2 * concept_dim]`` and log masses
+        ``[B, 2]``. A field that carries no gradient is summarised once
+        for as long as it and the codebook stand."""
+        W, inv_norm = self._codebook_weights_and_inv_norm(field.device, field.dtype)
+        B = field.shape[0]
+        V = min(field.shape[1], W.shape[0])
+        key = None
+        if not torch.compiler.is_compiling() and not field.requires_grad:
+            autocast = (torch.get_autocast_dtype(W.device.type)
+                        if torch.is_autocast_enabled(W.device.type) else None)
+            key = (id(field), getattr(field, '_version', None), W.data_ptr(), getattr(W, '_version', None),
+                   W.device, W.dtype, B, V, field.dtype, autocast)
+            cached = self._field_cache.get(slot)
+            if cached is not None and cached[0] == key:
+                return cached[2], cached[3]
+        lanes = field[:, :V].permute(2, 0, 1)
+        mass = lanes.sum(-1)
+        scaled = (lanes / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
+        centroids = _centroid(scaled.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
+        centroids = centroids.permute(1, 0, 2).flatten(1)
+        masses = torch.log1p(mass.clamp_min(0.).T)
+        if key is not None:
+            self._field_cache[slot] = (key, field, centroids, masses)
+        return centroids, masses
+
+    def given(self, symbols, primed):
+        """The two fields' summaries ``[B, fields_width]``: the centroids of
+        ``symbols`` and of ``primed``, then their log masses."""
+        if self.concept_dim > 0:
+            now, mass_now = self._summary(symbols, 'symbols')
+            before, mass_before = self._summary(primed, 'primed')
+            return torch.cat((now, before, mass_now, mass_before), dim=-1)
+        return torch.cat((symbols.flatten(1), primed.flatten(1)), -1)
+
+    def stm(self, stack, like):
+        """The STM tree ``stack`` (:class:`Memory.STMChunks`) as the three
+        networks read it ``[B, stm_width]``, in the batch, device and dtype
+        of ``like``; zeros where there is no tree."""
+        B = like.shape[0]
+        if stack is None or not self.stm_width:
+            return like.new_zeros((B, self.stm_width))
+        from Memory import STMChunks
+        if self.stm_node is None:
+            return STMChunks.request_view(stack).to(like)
+        flat = STMChunks.flat_view(stack)
+        buf = flat.intension.detach().to(like)
+        valid = flat.valid.to(buf)[..., None]
+        one = lambda value: value.detach().to(buf)[..., None]
+        ev = flat.evidence.detach().to(buf)
+        order = one(flat.order + 1) * 0.25
+        has_op = one(flat.op >= 0)
+        has_child = one((flat.children >= 0).any(-1))
+        made = buf.new_zeros((*flat.op.shape, self.operators))
+        language = None if self._language_ref is None else self._language_ref()
+        if self.operators and language is not None:
+            symbols = language.parts_of_speech._operation_symbols
+            if symbols is not None and symbols.numel() == self.operators:
+                made = ((flat.op[..., None] == symbols.to(flat.op.device)) & (flat.op[..., None] >= 0)).to(buf)
+        recency = buf.new_zeros(valid.shape) if flat.recency is None else one(flat.recency)
+        remembered = buf.new_zeros(valid.shape) if flat.remembered is None else one(flat.remembered)
+        node = torch.cat((buf, valid, ev, order, one(flat.activity), has_op, has_child,
+                          flat.where.detach().to(buf), flat.when.detach().to(buf), made,
+                          recency, remembered), dim=-1) * valid
+        embedded = F.relu(self.stm_node(node)) * valid
+        depth = (flat.depth.to(buf) / float(max(1, self.stack[0])))[:, None]
+        return torch.cat((embedded.flatten(1), depth), dim=-1)
 
     @staticmethod
     def _tail_features(cognitive_state, device, dtype):
@@ -409,53 +344,25 @@ class RequestRead(nn.Module):
             return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
         return torch.zeros((B, 8), device=device, dtype=dtype)
 
-    def units(self, x, state=None, stack=None, tail=None, proprio=None, percepts=None):
-        """The read's units from ``x`` (:meth:`given`), the last look's place
-        ``state`` and the STM ``stack``, a state tuple
-        (:class:`Memory.STMChunks`) as the parse holds it."""
-        hidden = self.first(x)
-        if state is not None:
-            hidden = hidden + F.linear(state.to(hidden), self.state_weight)
-        if tail is not None and hasattr(self, 'tail_proj') and self.tail_proj is not None:
-            hidden = hidden + self.tail_proj(tail.to(device=hidden.device, dtype=hidden.dtype))
-        if proprio is not None:
-            hidden = hidden + self.proprio_proj(proprio.to(device=hidden.device, dtype=hidden.dtype))
-        if percepts is not None:
-            hidden = hidden + self.percept_proj(percepts.to(device=hidden.device, dtype=hidden.dtype))
-        if stack is not None:
-            if self.stm_proj is not None:
-                from Memory import STMChunks
-                flat = STMChunks.flat_view(stack)
-                buf = flat.intension.detach().to(hidden)
-                valid = flat.valid.to(buf)[..., None]
-                ev = flat.evidence.detach().to(buf)
-                order_f = ((flat.order + 1).to(buf) * 0.2)[..., None]
-                act_f = flat.activity.detach().to(buf)[..., None]
-                has_op = (flat.op >= 0).to(buf)[..., None]
-                has_child = (flat.children >= 0).any(-1).to(buf)[..., None]
-                node_feats = torch.cat((buf, valid, ev, order_f, act_f, has_op, has_child), dim=-1) * valid
-                node_emb = F.relu(self.stm_node(node_feats)) * valid
-                depth_f = (flat.depth.to(buf) / float(max(1, self.stack[0])))[:, None]
-                stm_flat = torch.cat((node_emb.flatten(1), depth_f), dim=-1)
-                hidden = hidden + self.stm_proj(stm_flat)
-            elif hasattr(self, 'stack_weight') and self.stack_weight.shape[1]:
-                from Memory import STMChunks
-                hidden = hidden + F.linear(STMChunks.request_view(stack).to(hidden), self.stack_weight)
-        return F.relu(hidden)
+    def of(self, fields, stack=None, *, tail=None, proprio=None, percepts=None):
+        """An :class:`Encoded` from its parts: ``fields`` (:meth:`given`),
+        the STM tree ``stack``, and whichever of the rest is given."""
+        B = fields.shape[0]
+        zeros = lambda width: fields.new_zeros((B, width))
+        return Encoded(
+            fields,
+            zeros(8) if tail is None else tail.to(fields),
+            zeros(self.proprio_width) if proprio is None else proprio.to(fields),
+            zeros(self.percept_width) if percepts is None else percepts.to(fields),
+            self.stm(stack, fields))
 
-    def encode_round(self, opened, memory, found, state=None, stack=None, tail=None):
-        """Encode one round's shared attention state from field, memory, availability, place, and STM."""
-        x = self.given(opened, memory, found)
-        return self.units(x, state, stack, tail=tail)
-
-    def encode_cognitive_state(self, cognitive_state, found, state=None, stack=None):
-        """Encode one round directly from a unified symbolic :class:`CognitiveState`."""
+    def forward(self, cognitive_state, stack=None):
+        """The round's :class:`Encoded` from the :class:`CognitiveState` and
+        the STM tree ``stack``."""
         base = cognitive_state.effective_base
-        has_tail = int(cognitive_state.bind_slots) > 0
-        opened_b = cognitive_state.opened[:, :base, :]
-        primed_b = cognitive_state.primed[:, :base, :]
-        x = self.given(opened_b, primed_b, found)
-        tail = self._tail_features(cognitive_state, x.device, x.dtype) if has_tail else None
+        fields = self.given(cognitive_state.symbols[:, :base, :], cognitive_state.primed[:, :base, :])
+        tail = (self._tail_features(cognitive_state, fields.device, fields.dtype)
+                if int(cognitive_state.bind_slots) > 0 else None)
         proprio = cognitive_state.proprio_slice[..., 0] if int(cognitive_state.proprio_slots) else None
         percepts = None
         if int(cognitive_state.percept_slots):
@@ -463,7 +370,153 @@ class RequestRead(nn.Module):
             rows = torch.cat((cognitive_state.opened[:, span, :1], cognitive_state.symbols[:, span]), -1)
             rows = rows[:, :PERCEPT_SEATS]
             percepts = F.pad(rows, (0, 0, 0, PERCEPT_SEATS - rows.shape[1])).flatten(1)
-        return self.units(x, state, stack, tail=tail, proprio=proprio, percepts=percepts)
+        return self.of(fields, stack, tail=tail, proprio=proprio, percepts=percepts)
+
+
+class RequestRead(_CodebookBank, nn.Module):
+    """``look``'s own network: it forms the whole request, what to look
+    for on each lane and where and when, from the round's shared encoding
+    (:class:`Encoded`) and the place of its own last look. Where the
+    reading ends is not read here: it is Attention's choice of ``done``.
+
+    Its first layer is its own: ``first`` over the fields' summaries, and a
+    projection of each other part of the encoding (the binding seats,
+    proprioception's rows, the percepts' rows, the STM embedding) and of
+    the place, each starting at zero. Above it stand the request layers:
+    ``ask`` and ``ask_against``, ``where``, ``where_end`` and ``when``.
+
+    In codebook-geometry mode (``concept_dim > 0``) ``ask`` projects into
+    ``concept_dim`` to score all inventory rows via normalized codebook
+    inner products. A reader built alone holds an encoding of its own
+    (``own_encoding``); the model's reads the model's
+    (``model.shared_encoding``), which it does not own."""
+
+    def __init__(self, rows, width, device=None, stack=(0, 0), concept_dim=0, codebook=None, encoding=None):
+        super().__init__()
+        from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+        self.rows = int(rows)
+        self.width = int(width)
+        self.stack = (int(stack[0]), int(stack[1]))
+        self.concept_dim = int(concept_dim)
+        self._codebook_ref = None if codebook is None else weakref.ref(codebook)
+        self._inv_norm_cache = None
+        if encoding is None:
+            self.own_encoding = SharedEncoding(self.rows, device=device, stack=self.stack,
+                                               concept_dim=self.concept_dim, codebook=codebook)
+            encoding = self.own_encoding
+        self.__dict__['_encoding_ref'] = weakref.ref(encoding)
+        from util import TheXMLConfig
+        #: Whether ``look``'s losses train the shared STM embedding.
+        self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
+
+        self.first = nn.Linear(encoding.fields_width, self.width, device=device)
+        if self.concept_dim > 0:
+            self.ask = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
+            self.ask_bias = nn.Parameter(self.first.weight.new_zeros(1))
+            self.ask_against = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
+            self.ask_against_bias = nn.Parameter(self.first.weight.new_zeros(1))
+        else:
+            self.ask = nn.Linear(self.width, self.rows, device=device)
+            self.ask_bias = None
+            self.ask_against = nn.Linear(self.width, self.rows, device=device)
+            self.ask_against_bias = None
+
+        def silent(inputs):
+            layer = nn.Linear(inputs, self.width, bias=False, device=device)
+            nn.init.zeros_(layer.weight)
+            return layer
+        # The place of the reader's own last look: two native place codes
+        # and the present.
+        self.state_weight = nn.Parameter(self.first.weight.new_zeros(self.width, 2 * WHERE_WIRES + WHEN_WIRES))
+        self.tail_proj = silent(8)
+        # Proprioception's rows, one value each: the record of the last
+        # round, and what Attention wrote this round.
+        self.proprio_proj = silent(encoding.proprio_width)
+        # The percepts' rows of the state: for each of the first
+        # ``PERCEPT_SEATS`` occurrences its own activity and what the last
+        # look lit of it, sought and avoided.
+        self.percept_proj = silent(encoding.percept_width)
+        self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
+        self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
+        self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
+        self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
+        for top in (self.ask, self.ask_against, self.where, self.where_end, self.when):
+            nn.init.zeros_(top.weight)
+            if top.bias is not None:
+                nn.init.zeros_(top.bias)
+
+    @property
+    def encoding(self):
+        """The shared encoding this reader reads (:class:`SharedEncoding`)."""
+        ref = self.__dict__.get('_encoding_ref')
+        return None if ref is None else ref()
+
+    def __deepcopy__(self, memo):
+        import copy
+        result = self.__class__.__new__(self.__class__)
+        memo[id(self)] = result
+        ref = self.__dict__.get('_encoding_ref')
+        for name, value in self.__dict__.items():
+            if name != '_encoding_ref':
+                result.__dict__[name] = copy.deepcopy(value, memo)
+        target = None if ref is None else ref()
+        if target is not None:
+            # The copy reads the copy of the encoding: the one its owner's
+            # copy holds, made here where this reader is copied first.
+            target = copy.deepcopy(target, memo)
+        result.__dict__['_encoding_ref'] = None if target is None else weakref.ref(target)
+        return result
+
+    def clear_caches(self):
+        """Release the cached normalized codebook projection."""
+        self._inv_norm_cache = None
+        own = self._modules.get('own_encoding')
+        if own is not None:
+            own.clear_caches()
+
+    def set_ask_start(self, value):
+        val = float(value)
+        if self.concept_dim > 0:
+            self.ask_bias.fill_(val)
+            self.ask_against_bias.fill_(val)
+        else:
+            self.ask.bias.fill_(val)
+            self.ask_against.bias.fill_(val)
+
+    def given(self, symbols, primed):
+        """The two fields' summaries (:meth:`SharedEncoding.given`)."""
+        return self.encoding.given(symbols, primed)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if self.concept_dim > 0:
+            current = self.state_dict()
+            for name, target in current.items():
+                key = prefix + name
+                value = state_dict.get(key)
+                if value is None or value.shape != target.shape or value.dtype != target.dtype:
+                    state_dict[key] = target.detach().clone()
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+    def units(self, encoded, state=None, rows=None):
+        """``look``'s units from the round's ``encoded`` (:class:`Encoded`)
+        and the place of its own last look ``state``
+        (:meth:`Memory.ObservationState.request_state`). ``rows`` ``[B]``
+        bool: the rows that make a look; the units of every other row are
+        zero, whatever it holds."""
+        hidden = self.first(encoded.fields)
+        like = dict(device=hidden.device, dtype=hidden.dtype)
+        if state is not None:
+            hidden = hidden + F.linear(state.to(hidden), self.state_weight)
+        hidden = hidden + self.tail_proj(encoded.tail.to(**like))
+        hidden = hidden + self.proprio_proj(encoded.proprio.to(**like))
+        hidden = hidden + self.percept_proj(encoded.percepts.to(**like))
+        if self.stm_proj is not None:
+            stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
+            hidden = hidden + self.stm_proj(stm.to(**like))
+        hidden = F.relu(hidden)
+        if rows is not None:
+            hidden = torch.where(rows[:, None], hidden, torch.zeros_like(hidden))
+        return hidden
 
     def request(self, h):
         """The request ``[V, B, 2]``: learned sought and avoided lanes over concepts."""
@@ -485,10 +538,22 @@ class RequestRead(nn.Module):
             asked_against = torch.sigmoid(self.ask_against(h)).transpose(0, 1)
         return torch.stack((asked, asked_against), -1)
 
-    def forward(self, units):
-        """One query over concept evidence and the native location band."""
+    def forward(self, units, rows=None):
+        """One query over concept evidence and the native location band,
+        ``[V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2]``. ``rows`` ``[B]`` bool:
+        the rows that make a look; the request of every other row is zero
+        on every lane."""
         location = torch.cat((self.where(units), self.where_end(units), self.when(units)), dim=-1).T
-        return torch.cat((self.request(units), torch.stack((location, torch.zeros_like(location)), -1)))
+        request = torch.cat((self.request(units), torch.stack((location, torch.zeros_like(location)), -1)))
+        if rows is not None:
+            request = torch.where(rows[None, :, None], request, torch.zeros_like(request))
+        return request
+
+    def look(self, encoded, state=None, rows=None):
+        """The whole request of one round (:meth:`forward`), formed for the
+        rows that make a look (``rows`` ``[B]`` bool; every row where not
+        given) and zero for every other."""
+        return self(self.units(encoded, state, rows), rows)
 
 
 def install(model):
@@ -499,6 +564,7 @@ def install(model):
     model.het_tolerance = float(TheXMLConfig.get('architecture.hetTolerance', default=1.))
     tolerate_heterogeneity(torch.zeros(1, 2), model.het_tolerance)
     model.request_read = None
+    model.shared_encoding = None
     owner = model._concept_owner() if hasattr(model, '_concept_owner') else None
     if owner is None or not hasattr(owner, 'similarity_codebook') or not model.attention_budget:
         return
@@ -507,13 +573,15 @@ def install(model):
     # The read's start is drawn from its own fork, so that installing it
     # moves no other draw of the model.
     stm = model.conceptualSpace.stm
+    shape = dict(stack=(stm.capacity, stm.concept_dim), concept_dim=int(owner.concept_dim),
+                 codebook=owner.similarity_codebook)
     with torch.random.fork_rng(devices=[]):
+        # The encoding the three networks share is the model's, and no
+        # network's own.
+        model.shared_encoding = SharedEncoding(
+            int(owner.nVectors), device='cpu', language=getattr(model, 'languageSpace', None), **shape).to(device)
         model.request_read = RequestRead(
-            int(owner.nVectors), width, device='cpu',
-            stack=(stm.capacity, stm.concept_dim),
-            concept_dim=int(owner.concept_dim),
-            codebook=owner.similarity_codebook,
-        ).to(device)
+            int(owner.nVectors), width, device='cpu', encoding=model.shared_encoding, **shape).to(device)
     with torch.no_grad():
         model.request_read.set_ask_start(float(TheXMLConfig.get('architecture.requestReadStart')))
 

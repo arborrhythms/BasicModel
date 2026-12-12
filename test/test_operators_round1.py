@@ -15,13 +15,10 @@ def test_look_gives_a_request_over_concepts_on_two_lanes():
     half, each ``WHERE_WIRES`` wide (item 1.5, commit 4d74726ce8, gave the
     spatial request its extent, ``RequestRead.where_end``)."""
     from RequestRead import RequestRead
-    from SentenceAttends import attend
     rows, streams = 3, 2
     read = RequestRead(rows, 4)
-    model = SimpleNamespace(request_read=read)
-    x = read.given(torch.rand(streams, rows, 2), torch.rand(streams, rows, 2),
-                   torch.ones(streams))
-    request = attend(model, read.units(x))
+    x = read.encoding.of(read.given(torch.rand(streams, rows, 2), torch.rand(streams, rows, 2)))
+    request = read.look(x)
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES
     assert request.shape == (rows + 2 * WHERE_WIRES + WHEN_WIRES, streams, 2)
     assert not request[rows:].any()
@@ -37,7 +34,7 @@ def test_look_gives_a_request_over_concepts_on_two_lanes():
         read.ask.weight.normal_()
         read.ask.bias.normal_()
     units = read.units(x)
-    request = attend(model, units)
+    request = read(units)
     torch.testing.assert_close(request[:rows, :, 0], torch.sigmoid(read.ask(units)).transpose(0, 1))
     torch.testing.assert_close(request[rows:rows + WHERE_WIRES, :, 0], read.where(units).T)
     torch.testing.assert_close(request[rows + WHERE_WIRES:rows + 2 * WHERE_WIRES, :, 0], read.where_end(units).T)

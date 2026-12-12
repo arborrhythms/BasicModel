@@ -16,17 +16,12 @@ def can_demonstrate(options, column, arity):
     if rules is None:
         return False
     ready = rules[:, column]
-    context = options.get('loop_context')
-    if context is not None:
-        # The learned menu offers the rule even before STM has operands.
-        ready = ready & (context[:, 3 if arity == 1 else 4] > 0)
     return bool(ready.all())
 
 
 @contextmanager
 def grammar_lesson(chooser, pending_column, monkeypatch):
-    """Demonstrate retain/operator/operand choices; collect the real chooser inputs."""
-    examples = []
+    """Demonstrate retain/operator/operand choices."""
     opened = set()
     ordinary = chooser.choose_look
 
@@ -40,35 +35,11 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
             action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + pending_column)
             opened.add('operator')
         options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
-        choice = ordinary(key, can_look, **options)
-        if rules is not None and choice['eligible'].any():
-            columns = torch.cat((chooser._look_menu_columns, chooser._rule_menu_columns,
-                                 chooser._push_menu_column, chooser._tree_menu_columns))
-            delimiter = options.get('delimiter_context')
-            key = key if delimiter is None else key + delimiter
-            examples.append((key.detach(), options['loop_context'].detach(), options['prefix'],
-                             columns, choice['logits'].isfinite(), choice['action']))
-        return choice
+        return ordinary(key, can_look, **options)
 
     with monkeypatch.context() as patch:
         patch.setattr(chooser, 'choose_look', demonstrate)
         yield opened.clear
-
-    keys, contexts, prefixes, columns, legal, actions = zip(*examples)
-    keys, legal, actions = map(torch.cat, (keys, legal, actions))
-    prefix = {name: torch.cat([row[name] for row in prefixes]) for name in prefixes[0]}
-    contexts = torch.cat(contexts).to(keys)
-    opt = torch.optim.Adam([*chooser.chooser.parameters(), *chooser.loop_context_proj.parameters()], lr=.005)
-    for _ in range(300):
-        logits = chooser.menu_scores(
-            keys, prefix, hidden_bias=chooser.loop_context_proj(contexts)
-        ).index_select(-1, columns[0])
-        loss = torch.nn.functional.cross_entropy(logits.masked_fill(~legal, -torch.inf), actions)
-        opt.zero_grad()
-        loss.backward()
-        opt.step()
-        if loss.item() < .01:
-            break
 
 
 def test_complete_grammar_plain_mlp_expectation_runs_end_to_end(tmp_path, monkeypatch, eager_reading):

@@ -473,7 +473,8 @@ def _looks_recorded(monkeypatch, model):
     from SentenceField import inventory
     owner = model._concept_owner()
     paths = []
-    run, look, given = SentenceAttends.Attends.run, SentenceAttends.mapped_look, RequestRead.given
+    from RequestRead import SharedEncoding
+    run, look, given = SentenceAttends.Attends.run, SentenceAttends.mapped_look, SharedEncoding.given
     interpret = SentenceAttends.Attends._look_and_spread
 
     def kept(name):
@@ -506,12 +507,12 @@ def _looks_recorded(monkeypatch, model):
                 path['given'].append(path['last_given'])
         return look(model_, bank, request, own, field, lit=lit, **options)
 
-    def recorded_given(self, opened, memory, found):
+    def recorded_given(self, symbols, memory):
         if paths:
-            # Round-level AttentionNetwork encodes every round; latch the latest
+            # The round's shared encoding is formed every round; latch the latest
             # memory so each look captures the exact trace passed for that look.
             paths[-1]['last_given'] = memory.detach().clone()
-        return given(self, opened, memory, found)
+        return given(self, symbols, memory)
 
     def recorded_interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                            words, rows, index, *args, **kwargs):
@@ -526,7 +527,7 @@ def _looks_recorded(monkeypatch, model):
                          words, rows, index, *args, **kwargs)
     monkeypatch.setattr(SentenceAttends.Attends, 'run', recorded_run)
     monkeypatch.setattr(SentenceAttends, 'mapped_look', recorded_look)
-    monkeypatch.setattr(RequestRead, 'given', recorded_given)
+    monkeypatch.setattr(SharedEncoding, 'given', recorded_given)
     monkeypatch.setattr(SentenceAttends.Attends, '_look_and_spread', recorded_interpret)
     return paths
 

@@ -127,8 +127,9 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         bricks = [event[1] for event in events if event[0]=='brick']
         assert bricks == words and len(set(words)) == len(words)
         # A word looked at and not pushed is asked for again at the next look.
-        assert words == [0,2,4]
-        # The two delimiters are read as any unit is, each at its own look.
+        # The two delimiters are read as any unit is, each at its own look,
+        # after the words the lesson supplies.
+        assert words[:3] == [0,2,4] and sorted(words[3:]) == [1,3]
         # The looks are the rounds that took look; a word's push is the
         # round after its look, and makes no look.
         path, = walked
@@ -139,10 +140,10 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         # The look runs only at a round that attends: the push and the
         # rule rounds between them do not evaluate it.
         assert len(calls) == looks
-        assert looks == len(words) + 2 + (1 if leave_first else 0)
+        assert looks == len(words) + (1 if leave_first else 0)
         assert sum(pushes) == len(words)
         assert all(taken[turn - 1] == 0 for turn, push in enumerate(pushes) if push)
-        assert path.source_orders() == ([0, 2, 4],)
+        assert path.source_orders() == (words,)
         assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[-1]
         readings = model._sentence_look_fields[0]
         # One entry for the open look and one for each round of the turn.

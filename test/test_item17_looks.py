@@ -282,11 +282,10 @@ def start_request(model, B=1):
     """``look``'s request as the read starts (rule 80): its tops at
     nothing, so it is the request's start on every concept whatever it
     reads."""
-    import SentenceAttends
     read = model.request_read
     V = read.rows
-    x = read.given(torch.zeros(B, V, 2), torch.zeros(B, V, 2), torch.zeros(B))
-    return SentenceAttends.attend(model, read.units(x))
+    x = read.encoding.of(read.given(torch.zeros(B, V, 2), torch.zeros(B, V, 2)))
+    return read.look(x)
 
 
 def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_path, monkeypatch):
@@ -581,10 +580,14 @@ def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence(monkeypat
                 if silent:
                     rows = range(before, len(store))
                     from Memory import OCCURRENCE
-                    assert len(rows) == 2
-                    head, = set(store.parts.indices().tolist()) - previous_pairs
-                    assert store.parts.references(head) == tuple(
-                        (OCCURRENCE, store.row_name(row)) for row in rows)
+                    assert len(rows) == 3          # two words and the space between them
+                    # Three units are written as a pair within a pair: the
+                    # last two, and the first with them.
+                    inner, head = sorted(set(store.parts.indices().tolist()) - previous_pairs)
+                    assert store.parts.references(inner) == tuple(
+                        (OCCURRENCE, store.row_name(row)) for row in rows[1:])
+                    first, rest = store.parts.references(head)
+                    assert first == (OCCURRENCE, store.row_name(rows[0])) and rest[1] == inner
                     assert model._concept_owner().mtm.entries == entries
                     assert booked and float(booked[-1].sum()) == 1.
         finally:
@@ -673,8 +676,8 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
             return field.evidence.detach().clone(), value[0].detach().clone()
         first_field, first = found(words, bank.activity)
         print(dict(known=known[0].tolist(), words=first.tolist()))
-        # A delimiter names no word, so it is not known.
-        assert known[0].tolist() == [False, False, True, False, False]
+        # A delimiter is a unit as any other: it names a concept once it is read.
+        assert known[0].tolist() == [False, True, True, True, False]
         assert torch.isfinite(first)[columns].tolist() == [False, True, False]
         # 36: a look for another word, then the first request again.
         found(SentenceAttends.word_request(model, concepts, torch.tensor([2])), bank.activity)

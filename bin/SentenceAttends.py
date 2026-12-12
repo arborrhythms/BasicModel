@@ -15,7 +15,7 @@ import contextlib
 from typing import NamedTuple
 from collections.abc import Sequence
 from Memory import STMChunks, STMAttendHistory
-from ValueOps import cover_loss, remember_clause, residual_field
+from ValueOps import cover_loss, remember_clause
 
 # Places in the loop's clause records (``rem_carry``): the count, the nine
 # fields of each clause's tree (``REM_TREE``), then which records hold a
@@ -51,7 +51,7 @@ import torch
 from torch.nn import functional as F
 
 from BasicPercepts import WHERE_WIRES, attended_capacity, reading_scope
-from MotorCortex import empty_canvas, paint_canvas
+from MotorCortex import empty_canvas, last_stroke, paint_canvas
 from RequestRead import at_rows, spread_once
 
 
@@ -362,15 +362,6 @@ def lower(own, bank, index, rows):
     return torch.where(gone, 0., own)
 
 
-def attend(model, units):
-    """Predict one located concept from the open field and STM context,
-    ``units`` ``[B, ...]``."""
-    att_net = getattr(model, 'attention_network', None)
-    if att_net is not None:
-        return att_net.sensory_request(units)
-    return model.request_read(units)
-
-
 def open_look(model, sid):
     """The open look's descent (:meth:`Attends.begin` makes its read, place,
     slot and trace at each path's look zero): after the opening has read the
@@ -487,18 +478,17 @@ def _pool_tail_of(pool_carry):
 class LookInputs(NamedTuple):
     """What a path carries to its next round: the :class:`CognitiveState`
     (the symbols, the trace, the observed fields, and each occurrence's own
-    activity and what the last look lit of it), the delimiter context, the
-    place, the observations and the look history. The state is the one
+    activity and what the last look lit of it), the place of the last
+    look, the observations and the look history. The state is the one
     holder of the activations: ``own``, ``current``, ``memory``,
     ``observed`` and ``previous`` are read from it."""
     state: object
-    delimiter_context: torch.Tensor
     where: torch.Tensor
     observations: torch.Tensor | None
     history: STMAttendHistory
 
     @classmethod
-    def of(cls, own, memory, observed, current, delimiter_context, where, observations, previous, history,
+    def of(cls, own, memory, observed, current, where, observations, previous, history,
            *, opened=None):
         """The inputs from their parts: the occurrences' own activity
         ``own`` ``[B, O]`` (``None`` on a path with no bank), the trace
@@ -507,8 +497,7 @@ class LookInputs(NamedTuple):
         from CognitiveState import CognitiveState
         state = CognitiveState(symbols=current, primed=memory, observed=observed, previous=previous,
                                opened=current if opened is None else opened)
-        return cls(state if own is None else state.with_percepts(own),
-                   delimiter_context, where, observations, history)
+        return cls(state if own is None else state.with_percepts(own), where, observations, history)
 
     @property
     def own(self):
@@ -557,8 +546,7 @@ class LookInputs(NamedTuple):
             return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
         state = self.state._replace(**{name: kept(getattr(before.state, name), getattr(self.state, name))
                                        for name in ('symbols', 'primed', 'observed', 'opened')})
-        return self._replace(state=state, delimiter_context=kept(before.delimiter_context, self.delimiter_context),
-                             where=kept(before.where, self.where))
+        return self._replace(state=state, where=kept(before.where, self.where))
 
 
 class LoopOperators(NamedTuple):
@@ -610,7 +598,6 @@ class Attends:
         self._opening = None
         self._field_count = self._decision_count = 0
         self._compose_rounds, self._look_inputs, self._round_count, self._failed_ops = None, None, 0, None
-        self._lit_symbols_cache = None
         self.look_credit = None
         self.open_forecast = None
         self.open_look = None
@@ -630,7 +617,6 @@ class Attends:
         self._stack = self._held = self._painted = self.done_field = None
         self._round_branch_hint = None
         self._round_log_ref = None
-        self._node_rows_cache = None
         self._hop_safe = True
 
     @property
@@ -694,12 +680,9 @@ class Attends:
                               request, own, memory, stream, word_slots, primed=None, kind=None,
                               spread_graph=None):
         word = index.clamp_min(0)
-        # A delimiter is read at its look and is never a unit to push.
-        stands = found & state.delimiters.gather(1, word[:, None])[:, 0]
-        unknown = found & ~stands & ~state.known.gather(1, word[:, None])[:, 0]
-        unit = found & ~stands & (~unknown | torch.isfinite(words.gather(1, word[:, None])[:, 0]))
+        unknown = found & ~state.known.gather(1, word[:, None])[:, 0]
+        unit = found & (~unknown | torch.isfinite(words.gather(1, word[:, None])[:, 0]))
         state.descended = state.descended | ((word_slots == word[:, None]) & unknown[:, None])
-        state.record(word, torch.zeros_like(stands), stands)
         fragment = None
         if kind is not None:
             from FragmentRead import take
@@ -725,7 +708,7 @@ class Attends:
                          request,
                          own, memory, stream, word_slots, turn, primed=None, kind=None):
         """What a look leaves: whether the word it found is a unit a
-        ``enqueue`` can place (``[B]``; a delimiter is read here and is none),
+        ``enqueue`` can place (``[B]``),
         and what the next request reads of this look: with no unit delay,
         ``memory``, the field at the reading taken spread once; with it,
         ``primed``, the path's kept field ``(observed, trace)``: the field
@@ -898,13 +881,17 @@ class Attends:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
         return pushing, word, record
 
-    def _act(self, inputs, acting, painted, *, buffer=None, pool_tail=None):
-        """``act()`` as a client of live symbols: map live ``CognitiveState``
-        (both base symbols and reserved ``bind``/``dequeue`` tail seats) via the
-        learned :class:`MotorCortex.MotorNetwork` into one motor brush stroke and
-        accumulate it onto the ``MotorCortex`` canvas ``painted``. Never pops or
-        requires STM entries, so details understood in live cognition are spoken
-        even when omitted from STM / saved WFFs."""
+    def _act(self, inputs, acting, painted, *, buffer=None, pool_tail=None, encoded=None):
+        """``act()``: its own network (:class:`MotorCortex.MotorNetwork`)
+        maps live ``CognitiveState`` (both base symbols and reserved
+        ``bind``/``dequeue`` tail seats), the round's shared ``encoded``
+        (:class:`RequestRead.Encoded`: STM and proprioception) and the
+        place of its own last stroke into one motor brush stroke, and
+        accumulates it onto the ``MotorCortex`` canvas ``painted``. Never
+        pops or requires STM entries, so details understood in live
+        cognition are spoken even when omitted from STM / saved WFFs. The
+        place of the last look is not read: the places of what was read
+        reach ``act`` through the STM nodes."""
         from CognitiveState import CognitiveState
         from Salience import reverse
 
@@ -912,15 +899,12 @@ class Attends:
         owner = s.owner
         if isinstance(inputs, CognitiveState):
             cog = inputs
-            where = None
         else:
             tail_active = pool_tail is not None and s.bind_slots > 0
             cog = inputs.cognitive_state(
-                s.held,
                 tail_seats=pool_tail if tail_active else None,
                 bind_slots=s.bind_slots if tail_active else 0,
             )
-            where = inputs.where
             if buffer is not None and buffer.percepts is not None and buffer.activity is not None:
                 has_sensory = (buffer.percepts >= 0).any(-1)
                 if torch.compiler.is_compiling() or bool(has_sensory.any()):
@@ -948,7 +932,8 @@ class Attends:
             stroke = motor_net.stroke(
                 owner,
                 cog,
-                where=where,
+                encoded=encoded,
+                last=last_stroke(painted),
                 count=painted[3],
                 capacity=painted[0].shape[1],
                 acting=acting,
@@ -965,31 +950,11 @@ class Attends:
             strength = torch.where(act_mask[:, None], strength, 0)
             if text_grid is not None and text_grid.shape[0] > 0:
                 grid = text_grid.to(device=sym.device, dtype=sym.dtype)
-                if where is not None and where.shape[-1] == 2:
-                    w_span = where[:, 0, :] if where.ndim > 2 else where
-                    valid_w = (w_span[:, 0] >= 0).to(sym.device)
-                    idx = w_span[:, 0].to(device=sym.device, dtype=torch.long).clamp(0, grid.shape[0] - 1)
-                    stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
-                    c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
-                        0, grid.shape[0] - 1
-                    )
-                    stroke_where = torch.where(valid_w[:, None], grid.index_select(0, idx), grid.index_select(0, c_idx))
-                elif where is not None and where.shape[-1] == WHERE_WIRES:
-                    w_in = (where[:, 0, :] if where.ndim > 2 else where).to(device=sym.device, dtype=sym.dtype)
-                    valid_w = w_in.ne(0).any(-1)
-                    stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
-                    c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
-                        0, grid.shape[0] - 1
-                    )
-                    stroke_where = torch.where(valid_w[:, None], w_in, grid.index_select(0, c_idx))
-                else:
-                    stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
-                    c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
-                        0, grid.shape[0] - 1
-                    )
-                    stroke_where = grid.index_select(0, c_idx)
-            elif where is not None and where.shape[-1] == WHERE_WIRES:
-                stroke_where = (where[:, 0, :] if where.ndim > 2 else where).to(device=sym.device, dtype=sym.dtype)
+                stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
+                c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
+                    0, grid.shape[0] - 1
+                )
+                stroke_where = grid.index_select(0, c_idx)
             else:
                 stroke_where = sym.new_zeros((B, WHERE_WIRES))
             stroke_where = torch.where(act_mask[:, None], stroke_where.to(percepts.device), 0)
@@ -1264,7 +1229,7 @@ class Attends:
         def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
                        has_tree=True, has_reverse=True, word_active_ops=None, close_active_ops=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry = loop_state
-            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, attention_units = scheduled
+            rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
@@ -1287,14 +1252,14 @@ class Attends:
                 before_look = inputs
                 _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
                                                      dict(pushed, pushed=pushing, word=word),
-                                                     attended=buffer.percepts, attention_units=attention_units,
+                                                     attended=buffer.percepts, encoded=encoded,
                                                      in_place=not capturing)
                 _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result
                 inputs = inputs.stands(before_look, rows)
                 if prediction is not None:
                     prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
                 # A look replaces the row's buffer: the unit it took (none where
-                # it found none or read a delimiter) and what it returned.
+                # it found none) and what it returned.
                 held = buffer.fragment
                 if held is not None and fragment is not None:
                     held = {name: torch.where(rows.reshape(-1, *([1] * (value.ndim - 1))), fragment[name].to(value), value)
@@ -1338,7 +1303,8 @@ class Attends:
                     acting = tree == names.index('act')
                     if acting_any := (capturing or bool(acting.any())):
                         buffer = buffer._replace(
-                            painted=self._act(inputs, acting, buffer.painted, buffer=buffer, pool_tail=_pool_tail_of(pool_carry))
+                            painted=self._act(inputs, acting, buffer.painted, buffer=buffer,
+                                              pool_tail=_pool_tail_of(pool_carry), encoded=encoded)
                         )
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
@@ -1692,8 +1658,6 @@ class Attends:
         model, state = self.model, self.walk
         self._walk_state = None
         self._compose_rounds, self._look_inputs, self._round_count, self._failed_ops = None, None, 0, None
-        self._node_rows_cache = None
-        self._lit_symbols_cache = None
         owner = model._concept_owner()
         opened = model._sentence_open_fields[self.sid]
         bank = model.perceptualSpace.set_sentence_bank(model.perceptualSpace.sentence_bank(self.sid))
@@ -1745,8 +1709,6 @@ class Attends:
             lang is not None and hasattr(lang, 'enabled_tree_operators')
             and any(name in lang.FIELD_OPERATORS for name in lang.enabled_tree_operators())
         )
-        att_proj = getattr(state.chooser, 'attention_proj', None)
-        attention_proj_active = (att_proj is not None and bool(att_proj.weight.any()))
         has_remember = (
             lang is not None and hasattr(lang, 'enabled_tree_operators')
             and 'remember' in lang.enabled_tree_operators()
@@ -1782,8 +1744,6 @@ class Attends:
         mtm_store = getattr(owner, 'mtm', None)
         bind_links = getattr(mtm_store, 'bind_links', None)
         bind_slots = int(bind_links.bind_slots) if bind_links is not None else 0
-        present_any = bool(self.present.any())
-        self._attention_units_cache = None
         from types import SimpleNamespace
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
@@ -1793,12 +1753,10 @@ class Attends:
             motor_network=getattr(model, 'motor_network', None),
             motor_text_grid=motor_text_grid,
             held=held,
-            attention_proj_active=attention_proj_active,
             has_remember=has_remember,
             has_act=has_act,
             codebook_w=codebook_w,
             bind_slots=bind_slots,
-            present_any=present_any,
             stream=torch.arange(B, device=own.device),
             word_slots=torch.arange(W, device=own.device)[None],
             compiling=compiling, regions=regions, has_field_ops=has_field_ops,
@@ -1819,8 +1777,7 @@ class Attends:
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
         self.open_look = (percepts, kept, where, open_reading)
         observation.last_where = where
-        self._look_inputs = LookInputs.of(own, memory, None if primed is None else primed[0], held,
-                                          own.new_zeros(B, state.chooser.d_model), where,
+        self._look_inputs = LookInputs.of(own, memory, None if primed is None else primed[0], held, where,
                                           None if forecasts is None else forecasts.observations, self.opening_before,
                                           observation.look_history, opened=held)
         # The open look's percepts stand lit until the first look.
@@ -1837,10 +1794,10 @@ class Attends:
             self._forget(self.present)
 
     def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
-                    attention_units=None, in_place=False):
+                    encoded=None, in_place=False):
         turn = inputs.history.occurrences.turn
         rounds, inputs, result = self._read_round(
-            state, rounds, inputs, held_stack, scheduled, pushed, attended=attended, attention_units=attention_units)
+            state, rounds, inputs, held_stack, scheduled, pushed, attended=attended, encoded=encoded)
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
             entry['extent'], entry['active'], entry['surprise'], choice, costs,
@@ -1928,36 +1885,12 @@ class Attends:
         taken, carried by :meth:`_run_compose_loop`), or ``enqueue`` where the
         row's buffer holds a unit, ``pending`` ``[B]`` (``-1`` none), and
         the tree has room for its leaf."""
-        from RequestRead import lit_symbols
         s = self._walk_state
         open_rows = self.present & ~rounds.closed & (state.limit > rounds.turn)
         words_left = (s.live & ~state.accepted).any(-1)
         left = open_rows & words_left
         chooser = state.chooser
-        # Each operator's own read of the tree in prefix order (TreeRead).
-        prefix = None
         language = getattr(self.model, 'languageSpace', None)
-        if held_stack is not None and language is not None and getattr(chooser, '_menu_seats', None) is not None:
-            from TreeRead import node_rows
-            if torch.compiler.is_compiling():
-                prefix = node_rows(language, held_stack)
-            else:
-                val_args = getattr(getattr(language, 'parts_of_speech', None), '_value_arguments', None)
-                key = (
-                    id(language),
-                    id(held_stack[0]), held_stack[0]._version,
-                    id(held_stack[STMChunks.CHILDREN]), held_stack[STMChunks.CHILDREN]._version,
-                    id(held_stack[STMChunks.OPERATOR]), held_stack[STMChunks.OPERATOR]._version,
-                    id(held_stack[STMChunks.STACK]), held_stack[STMChunks.STACK]._version,
-                    id(held_stack[STMChunks.DEPTH]), held_stack[STMChunks.DEPTH]._version,
-                    id(val_args), None if val_args is None else getattr(val_args, '_version', None),
-                )
-                cached = self._node_rows_cache
-                if cached is not None and cached[0] == key:
-                    prefix = cached[3]
-                else:
-                    prefix = node_rows(language, held_stack)
-                    self._node_rows_cache = (key, held_stack, val_args, prefix)
         learned = bool(getattr(language, 'learned_legality', False))
         has_room = STMChunks.room(held_stack) if held_stack is not None else torch.ones_like(open_rows)
         can_evict = (held_stack[STMChunks.DEPTH] > 0) if held_stack is not None else torch.zeros_like(open_rows)
@@ -1994,25 +1927,9 @@ class Attends:
                 language.available_rules('generate_unary'),
             )).to(rooted.device)
             reverse_open = rooted[:, None] & has_room[:, None] & open_rows[:, None] & rev_avail[None]
-        rules = done_open = loop_context = rule_exec = None
+        rules = done_open = rule_exec = None
         if learned:
-            if held_stack is not None:
-                depth = held_stack[STMChunks.DEPTH]
-                cap = max(1, int(STMChunks.entries(held_stack)))
-                norm_depth = depth.to(torch.float32) / float(cap)
-                depth_two = (depth >= 2).to(torch.float32)
-            else:
-                depth = None
-                norm_depth = words_left.new_zeros(len(open_rows), dtype=torch.float32)
-                depth_two = norm_depth
-            loop_context = torch.stack((
-                words_left.to(torch.float32),
-                (buffer.unit >= 0).to(torch.float32),
-                has_room.to(torch.float32),
-                norm_depth,
-                depth_two,
-                rooted.to(torch.float32),
-            ), dim=-1)
+            depth = None if held_stack is None else held_stack[STMChunks.DEPTH]
             if self._rule_columns(chooser):
                 rules = self._static_rule_availability(language, left.device)[None].expand(len(open_rows), -1)
                 done_open = ~words_left
@@ -2035,43 +1952,8 @@ class Attends:
         elif self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
-        if torch.compiler.is_compiling():
-            lit = lit_symbols(s.owner, inputs.current)
-        else:
-            cb = getattr(s.owner, 'similarity_codebook', None)
-            cb_w = None if cb is None else getattr(cb, 'W', None)
-            # The state's own tensor: the base rows are a view made anew at
-            # each read, and a view's identity names nothing.
-            held_symbols = inputs.state.symbols
-            lit_key = (
-                id(s.owner),
-                id(held_symbols), getattr(held_symbols, '_version', None),
-                id(cb_w), None if cb_w is None else getattr(cb_w, '_version', None),
-            )
-            cached_lit = getattr(self, '_lit_symbols_cache', None)
-            if cached_lit is not None and cached_lit[0] == lit_key:
-                lit = cached_lit[3]
-            else:
-                lit = lit_symbols(s.owner, inputs.current)
-                self._lit_symbols_cache = (lit_key, held_symbols, cb_w, lit)
         pool_tail = _pool_tail_of(pool_carry)
-        # After a remember the attention network reads the residual in place
-        # of the open field: what the WFF has not yet accounted for. The
-        # tensor is kept until the cover changes, so a round's caches hold.
-        opened = s.held
-        if rem_carry is not None:
-            cover = rem_carry[-1]
-            kept = getattr(self, '_residual_cache', None)
-            if (not torch.compiler.is_compiling() and kept is not None
-                    and kept[0] is s.held and kept[1] is cover):
-                opened = kept[2]
-            else:
-                width = cover.shape[1]
-                opened = torch.cat((residual_field(s.held[:, :width], cover), s.held[:, width:]), dim=1)
-                if not torch.compiler.is_compiling():
-                    self._residual_cache = (s.held, cover, opened)
         cog = inputs.cognitive_state(
-            opened,
             tail_seats=pool_tail,
             bind_slots=(s.bind_slots if pool_tail is not None else 0),
         )
@@ -2088,91 +1970,31 @@ class Attends:
             cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - OWN:]))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
-        att_net = getattr(s, 'attention_network', None)
-        use_att_net = (
-            att_net is not None
-            and self.supplied is None
-            and (torch.compiler.is_compiling() or 'menu_scores' not in chooser.__dict__)
-        )
-        attention_units = None
-        if (use_att_net or s.read is not None) and self.supplied is None:
-            att_proj = getattr(chooser, 'attention_proj', None)
-            compiling = torch.compiler.is_compiling()
-            needs_units = (
-                use_att_net
-                or compiling
-                or self.model.training
-                or getattr(s, 'attention_proj_active', False)
-            )
-            if needs_units:
-                if compiling:
-                    place_state = s.observation.request_state(self.model.where_registry, inputs.where)
-                    if use_att_net:
-                        attention_units = att_net.encode_round(cog, left, place_state, held_stack)
-                    else:
-                        attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
-                elif not getattr(s, 'present_any', True):
-                    width = att_net.width if use_att_net else s.read.width
-                    attention_units = inputs.memory.new_zeros((len(open_rows), width))
-                else:
-                    att_key = (
-                        id(opened), getattr(opened, '_version', None),
-                        *((id(t), getattr(t, '_version', None)) for t in (
-                            inputs.state.symbols, inputs.state.primed, inputs.state.opened)),
-                        id(inputs.where), getattr(inputs.where, '_version', None),
-                        id(s.observation.when_code), getattr(s.observation.when_code, '_version', None),
-                        id(left), getattr(left, '_version', None),
-                        None if held_stack is None else tuple((id(t), getattr(t, '_version', None)) for t in held_stack),
-                        None if pool_tail is None else (id(pool_tail), getattr(pool_tail, '_version', None)),
-                        None if record is None else (tuple(record.flatten().tolist()),
-                                                     id(rounds.seats), getattr(rounds.seats, '_version', None)),
-                        bool(torch.is_grad_enabled()),
-                        None if att_proj is None else getattr(att_proj.weight, '_version', None),
-                        bool(use_att_net),
-                    )
-                    cached_att = getattr(self, '_attention_units_cache', None)
-                    if cached_att is not None and cached_att[0] == att_key:
-                        attention_units = cached_att[1]
-                    else:
-                        place_state = s.observation.request_state(self.model.where_registry, inputs.where)
-                        if use_att_net:
-                            attention_units = att_net.encode_round(cog, left, place_state, held_stack)
-                        else:
-                            attention_units = s.read.encode_cognitive_state(cog, left, place_state, held_stack)
-                        self._attention_units_cache = (
-                            att_key,
-                            attention_units,
-                            (opened, inputs.state.symbols, inputs.state.primed, inputs.state.opened,
-                             inputs.where, left, held_stack, pool_tail),
-                        )
-        if record is not None and attention_units is not None:
-            # Attention writes its own percepts with the choice; the next
-            # round reads them.
-            rounds = rounds._replace(seats=seated(record, s.read.own_percepts(attention_units))[..., 0].to(rounds.seats))
-        tree_key = round_key(chooser, held_stack, cog.opened, lit)
-        precomputed_menu = None
-        if use_att_net and attention_units is not None:
-            precomputed_menu = att_net.dispatch_scores(
-                attention_units,
-                tree_key,
-                prefix=prefix,
-                loop_context=loop_context,
-                delimiter_context=inputs.delimiter_context,
-            )
+        # Attention reads the cognitive state and STM and nothing else. It
+        # gives the menu's scores and its own percepts, written with the
+        # choice: the round's look and act read them, and the next round's
+        # Attention does.
+        attention = s.attention_network(cog, held_stack)
+        encoded = attention.encoded
+        if record is not None:
+            rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
+            encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         rounds, operator, rows, rule, push, tree = rounds.choose(
-            chooser, tree_key, left,
-            delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
+            chooser, attention.scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
-            reverse_open=reverse_open, loop_context=loop_context, learned_legality=learned,
-            rule_exec=rule_exec, attention_units=attention_units, precomputed_menu=precomputed_menu)
-        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], attention_units
+            reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec)
+        return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], encoded
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, attended=None,
-                    attention_units=None):
+                    encoded=None):
         """The look of one round of the loop, for the rows ``scheduled``
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
-        is the loop's own (:meth:`_choose_round`). ``pushed`` is what the
-        round's ``enqueue`` wrote of the round's record (:meth:`_enqueue`)."""
+        is the loop's own (:meth:`_choose_round`). ``look``'s own network
+        forms the request from the round's shared ``encoded``
+        (:class:`RequestRead.Encoded`) and the place of its own last look,
+        for the rows that make a look and for no other. ``pushed`` is what
+        the round's ``enqueue`` wrote of the round's record
+        (:meth:`_enqueue`)."""
         s = self._walk_state
         model = self.model
         owner, bank, concepts, W, live = s.owner, s.bank, s.concepts, s.W, s.live
@@ -2180,16 +2002,10 @@ class Attends:
         stream, word_slots = s.stream, s.word_slots
         regions = None if s.compiling else s.regions
         own, memory, observed, current = inputs.own, inputs.memory, inputs.observed, inputs.current
-        delimiter_context, where, observations, history = (
-            inputs.delimiter_context, inputs.where, inputs.observations, inputs.history)
+        where, observations, history = inputs.where, inputs.observations, inputs.history
         primed = None if observed is None else (observed, memory)
         turn = state.taken
         left, kind, rows = scheduled
-        if self.supplied is None and attention_units is not None:
-            units = attention_units
-        else:
-            x = read.given(held, memory, left)
-            units = read.units(x, observation.request_state(model.where_registry, where), held_stack)
         if regions:
             from ConceptSpread import definition_depth
             _store = owner._concept_allocator.layer(0)
@@ -2207,7 +2023,7 @@ class Attends:
             target = self._supplied(state)
             request = word_request(model, concepts, target)
         else:
-            request = attend(model, units)
+            request = read.look(encoded, observation.request_state(model.where_registry, where), rows)
         # The forecast is made by the same map as the look, at the same field.
         current = current.transpose(0, 1)[:, :, None]
         previous = None if observed is None else observed.transpose(0, 1)
@@ -2366,20 +2182,13 @@ class Attends:
         choice = dict(pushed, scores=words.detach())
         if Attends._should_record_look_requests(self.model):
             choice['request'] = request.detach()
-        slot = index.clamp_min(0)
-        is_delim = found & state.delimiters[stream, slot]
-        if model.languageSpace.delimiter_names:
-            surface = model._staged_concepts_in.reshape(len(rows), -1)
-            start = state.spans[stream, slot, 0].clamp(0, surface.shape[1] - 1)
-            delimiter_context = model.languageSpace.read_delimiter(
-                delimiter_context, surface[stream, start], is_delim)
-        next_field = torch.where((found & ~is_delim)[:, None, None], next_field, inputs.current)
+        next_field = torch.where(found[:, None, None], next_field, inputs.current)
         # The percepts stand as this look lit them: each occurrence's
         # activity on the look's ``.state``, or sought alone where the
         # model keeps no ``.state``.
         lit_state = look_state if bool(getattr(owner, 'open_state_attention', False)) else None
         after = LookInputs.of(own, memory, None if primed is None else primed[0], next_field,
-                              delimiter_context, where, observations, before, history,
+                              where, observations, before, history,
                               opened=inputs.state.base(inputs.state.opened))
         after = after._replace(state=after.state.light(
             torch.where(rows[:, None], looked, 0.), lit_state))
@@ -2509,8 +2318,6 @@ class Attends:
         if s is not None and self._look_inputs.observed is not None:
             Attends._commit(s.owner, self.final, post=self._look_inputs.current.detach())
         self.done_field = None
-        self._node_rows_cache = None
-        self._attention_units_cache = None
         if s is not None and self._stack is not None:
             self._held = STMChunks.held_percepts(self._stack())
         return self.walk.reading()
@@ -2740,15 +2547,3 @@ def beside(field, opened, start):
     return type(field)(field.concept_ids, torch.cat((field.evidence, evidence.to(field.evidence)), 2),
                        cat(field.where, opened.where), cat(field.when, opened.when), None,
                        cat(field.wires, opened.wires))
-
-
-def round_key(chooser, stack, like, symbols=None):
-    """The state one round of the compose loop reads, ``[B, D]`` at the
-    chooser's width: what the chooser reads of the STM tree and of the
-    activations over symbols ``symbols`` (:func:`RequestRead.lit_symbols`),
-    the same for every operator of its menu
-    (:meth:`Language.OperationSelectionLayer.tree_read`); zeros where there is
-    neither. ``like`` ``[B, ...]`` gives the rows and the device."""
-    if stack is None and symbols is None:
-        return like.new_zeros(len(like), int(chooser.d_model))
-    return chooser.tree_read(stack, symbols).to(like).expand(len(like), -1)

@@ -57,6 +57,9 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
 
     chooser = OperationSelectionLayer(d_model=4, fragments=(('nounFragment', 'noun'),))
     keys = torch.randn(2, chooser.d_model)
+    # The round's scores are Attention's: here one layer over the keys.
+    weight = torch.nn.Parameter(torch.randn(int(chooser._menu_rows.shape[0]), chooser.d_model))
+    scores = lambda: keys @ weight.T
     rounds = ComposeRounds.empty(keys, 2, 3)
     history = rounds.history
     # The second row closes immediately. The first takes a fragment, then
@@ -67,7 +70,7 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
 
     def step(turn, closed, *columns):
         rounds = ComposeRounds(turn, closed, RoundHistory(*columns), seats)
-        after, *_ = rounds.choose(chooser, keys, ~closed & (turn < 2),
+        after, *_ = rounds.choose(chooser, scores(), ~closed & (turn < 2),
                                   replay_action=replay.index_select(0, turn.reshape(1))[0])
         return after.turn, after.closed, *after.history
 
@@ -84,7 +87,7 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
     assert saved.choice(2)['looks'].tolist() == [False, False]
     assert saved.eligible.tolist() == [[True, True], [True, False], [False, False]]
     for t in range(3):
-        expected = chooser.choose_look(keys, saved.action[:t].ne(1).all(0) & (t < 2),
+        expected = chooser.choose_look(scores(), saved.action[:t].ne(1).all(0) & (t < 2),
                                        replay_action=replay[t])
         # The history keeps each round's own columns; what a choice derives
         # from them (a rule's kind and its place in its kind) is not kept.
@@ -93,11 +96,10 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
                 assert not bool(value.any())
                 continue
             torch.testing.assert_close(value, expected[name])
-    # A loss on round zero reaches the chooser after the terminal round.
+    # A loss on round zero reaches the scorer after the terminal round.
     from Models import _carries_with_grad
-    weight = chooser.chooser.mlp[-1].weight
     trained = torch.while_loop(running, step, _carries_with_grad(initial))
-    first = chooser.choose_look(keys, ~rounds.closed, replay_action=replay[0])
+    first = chooser.choose_look(scores(), ~rounds.closed, replay_action=replay[0])
     actual, = torch.autograd.grad(RoundHistory(*trained[2:]).probability[0].sum(), weight)
     direct, = torch.autograd.grad(first['probability'].sum(), weight)
     assert direct.abs().sum() > 0
@@ -410,14 +412,15 @@ def test_proprioception_reads_the_last_round_from_the_loops_own_history():
         assert first[:, place[name]].bool().tolist() == value.tolist()
     # Row zero takes the fragment (operator 2); row one takes done (1).
     replay = torch.tensor([2, 1])
-    after, choice, *_ = rounds.choose(chooser, keys, torch.tensor([True, True]), replay_action=replay)
+    scores = torch.randn(2, int(chooser._menu_rows.shape[0]))
+    after, choice, *_ = rounds.choose(chooser, scores, torch.tensor([True, True]), replay_action=replay)
     second = last_round(after, now=now, **state)
     assert torch.equal(second, last_round(after, now=now, **state))
     assert second[:, place['operators']].tolist() == [[0., 0., 1.], [0., 1., 0.]]
     assert second[:, place['did_not_run']].tolist() == choice['failed'].float().tolist()
     # Under learned legality a look with no word left cannot run: its own
     # row is lit, and the did-not-run row beside it.
-    failing, choice, *_ = rounds.choose(chooser, keys, torch.tensor([False, True]), learned_legality=True,
+    failing, choice, *_ = rounds.choose(chooser, scores, torch.tensor([False, True]), learned_legality=True,
                                         replay_action=torch.tensor([0, 0]))
     assert choice['failed'].tolist() == [True, False]
     third = last_round(failing, now=now, **state)

@@ -965,15 +965,15 @@ language decoder is not. Technical anchor spellings such as `partOf` and
 bootstrap aliases. Structural preference and language-quality studies remain
 the design goals in [SelectedMeaning](SelectedMeaning.md).
 
-**One menu.** At a round the one chooser scores every operator of
-`LanguageSpace.rule_names`, each by its row and each reading the same state: the
+**One menu.** At a round of the sentence loop Attention scores every operator of
+`LanguageSpace.rule_names` from the cognitive state and STM
+([Attention](Attention.md)). After the looks, the thought phase reads the
 STM tree's read, the value at the end of the vine with the mean of every held
 node's value, and the read of the activations over symbols, each lit symbol's
 code (the codebook's row, read by index) weighed by its two lanes, summed and
 projected (`symbol_projection`, drawn by its own initialiser)
-(`OperationSelectionLayer.tree_read`, `RequestRead.lit_symbols`, `menu_scores`,
-`LanguageSpace.menu`). The lit symbols are the `attendedPercepts` most active of
-the field as the last look left it; after the looks, the field's activation as
+(`OperationSelectionLayer.tree_read`, `RequestRead.lit_symbols`). The lit
+symbols are the `attendedPercepts` most active of the field's activation as
 the sentence's looks left it (`ModelState.field_activation`,
 `RequestRead.field_symbols`). An operator is on the menu where its flag in
 `rule_available` is up and what it reads exists, a comparison on the row's tree

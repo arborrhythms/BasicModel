@@ -351,6 +351,8 @@
       <xs:element name="requestReadWidth" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="requestReadStart" type="xs:double" minOccurs="0"/>
       <xs:element name="attentionPercepts" type="xs:nonNegativeInteger" minOccurs="0"/>
+      <xs:element name="attentionWidth" type="xs:positiveInteger" minOccurs="0"/>
+      <xs:element name="sharedEncodingGradient" type="xs:boolean" minOccurs="0"/>
       <xs:element name="thoughtSearchExhaustion" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Thought-step MLP capacity: defaults hidden=16, depth=1. These
            do not enable episodes, memory, or policy training. -->

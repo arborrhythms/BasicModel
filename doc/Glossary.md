@@ -508,12 +508,18 @@ of the sentence, and the first look of a sentence takes all of it at once.
 There is one act of attention, `look`; nothing forbids an act, and what was
 read is lowered, not removed.
 
-**Request.** What `look` gives: a mask over all concepts, on two lanes.
-The for lane, what is looked for, is learned. The against lane, what is
-looked away from, is fixed at nothing in the source (`RequestRead.request`);
-by design it is learned as well (see *State*). It starts at the concept "words" alone. A look carries it down the
-matrices of the way up as the *salience map*, onto what each percept is and
-onto where it is.
+**Request.** What `look` gives: a mask over all concepts, on two lanes,
+and a place. The for lane, what is looked for, and the against lane, what
+is looked away from, are both learned (`RequestRead.request`; see *State*).
+A look carries the request down the matrices of the way up as the
+*salience map*, onto what each percept is and onto where it is.
+
+**`look`.** The operator of the menu that makes a look, and the network
+that forms its request. The network has its own first layer over the
+round's shared encoding and the place of its own last look, and the
+request's layers. It runs only for the rows that chose `look` or a
+fragment operator. In the source: `RequestRead`; see
+[Attention](Attention.md).
 
 **Open attention, focussed attention.** The two kinds of round. The one
 open round reads the whole input broadly: nothing is masked, no operator is
@@ -522,11 +528,12 @@ chooses one operator from one menu; when the operator is `look`, the look
 is narrowed by the request. In animal cognition the open look uses the
 current observation alone; otherwise the delayed state takes part.
 
-**Attention network.** One network, evaluated once per round, that both
-chooses the round's operator and, for `look`, gives the request. It reads
-cognition present and primed, whether words remain, the last place, STM and
-the temporary pools, and gives one score per operator and the sensory
-request. In the source: `AttentionNetwork`; see [Attention](Attention.md).
+**Attention network.** The network that chooses the round's operator. It
+reads the cognitive state and the STM state and nothing else, and gives one
+score per operator of the menu and its own percepts, which it reads at the
+next round. `look` and `act` are networks of their own; the three share one
+encoding of the round and no hidden vector. In the source:
+`AttentionNetwork`; see [Attention](Attention.md).
 
 **State.** `.state` is the trace attention leaves on a percept. `.where` and
 `.when` are stamped when a percept is produced; `.state` is stamped when it

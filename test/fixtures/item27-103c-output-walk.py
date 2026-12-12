@@ -1,9 +1,9 @@
 # Frozen 103c66621c4c reference, used only by the exact native replay certificate.
+# Its replay of a prior walk's actions went with that design; the free walk is unchanged.
 def _output_generate_walk(self, event, budget, stamped_events=False,
                           targets=None, sample_actions=False,
                           basis=None, basis_valid=None, candidate_limit=16,
                           *, basis_priming=None, return_trace=False,
-                          exploit_actions=None, departure=None,
                           return_candidates=False, case_bank=None,
                           initial_depth=None, require_symbols=True,
                           constituents=None, constituent_valid=None, constituent_families=None,
@@ -35,14 +35,7 @@ def _output_generate_walk(self, event, budget, stamped_events=False,
         case_bank = type(case_bank)(*(own(value) for value in case_bank))
     if whole_bank is not None:
         whole_bank = type(whole_bank)(*(own(value) for value in whole_bank))
-    if exploit_actions is not None:
-        # A preceding differentiable while_loop can expose symbolic
-        # journal strides. Materialize its fixed-shape trace before it
-        # becomes an invariant input of the second compiled loop.
-        exploit_actions = exploit_actions.clone(memory_format=torch.contiguous_format)
     draws = torch.rand(B, T, device=event.device) if sample_actions else None
-    departure_draw = (torch.rand(B, 1, device=event.device, dtype=event.dtype)
-                      if exploit_actions is not None else None)
     # The first menu keeps the zero-gradient edges of rejected operators,
     # including their optimizer participation. Later menus use the same
     # catalogue and bank; only the selected inverse needs another graph.
@@ -94,14 +87,6 @@ def _output_generate_walk(self, event, budget, stamped_events=False,
         if sample_actions:
             draw = draws.gather(1, t.reshape(1, 1).expand(B, 1))
             choice = (draw >= logits.detach().softmax(-1).cumsum(-1)).sum(-1).clamp_max(stop)
-        if exploit_actions is not None:
-            prior = exploit_actions.gather(1, t.reshape(1, 1).expand(B, 1)).reshape(B)
-            excluded = F.one_hot(prior.clamp_min(0), stop + 1).bool()
-            other_logits = logits.masked_fill(excluded, -torch.inf)
-            from Language import sample_eligible_logits
-            alternate = sample_eligible_logits(other_logits, departure_draw)
-            choice = torch.where((t == departure) & legal.sum(-1).gt(1), alternate, choice)
-            choice = torch.where((t < departure) & (prior >= 0), prior, choice)
         selected = F.one_hot(choice, stop + 1).to(parent)
         left = (options * selected[..., None]).sum(1)
         right = (others * selected[..., None]).sum(1)

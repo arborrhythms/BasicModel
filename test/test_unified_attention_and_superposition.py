@@ -39,68 +39,6 @@ def _small_model(tmp_path, monkeypatch, *, batch_size=1, architecture_overrides=
     )
 
 
-def test_unified_attention_shares_single_pass_and_gradient_with_chooser(tmp_path, monkeypatch):
-    model = _small_model(tmp_path, monkeypatch, batch_size=1)
-    try:
-        op_layer = model.languageSpace.language_layer.operation_layer
-        reader = model.request_read
-        assert op_layer.attention_proj is not None
-        assert op_layer.state_proj is not None
-        assert not op_layer.attention_proj.weight.any()
-        assert not op_layer.state_proj.weight.any()
-
-        # Older checkpoints without attention_proj / state_proj load strictly.
-        legacy_sd = {
-            k: v.clone()
-            for k, v in op_layer.state_dict().items()
-            if k not in ("attention_proj.weight", "state_proj.weight")
-        }
-        op_layer.load_state_dict(legacy_sd, strict=True)
-
-        owner = model._concept_owner()
-        V = int(reader.rows)
-        opened = torch.rand(1, V, 2) * 0.25
-        memory = torch.rand(1, V, 2) * 0.25
-        found = torch.tensor([True])
-
-        calls = {"units": 0}
-        orig_units = reader.units
-
-        def _spy_units(*args, **kwargs):
-            calls["units"] += 1
-            return orig_units(*args, **kwargs)
-
-        monkeypatch.setattr(reader, "units", _spy_units)
-
-        with torch.no_grad():
-            op_layer.attention_proj.weight.fill_(0.05)
-
-        op_layer.zero_grad(set_to_none=True)
-        reader.zero_grad(set_to_none=True)
-
-        choice, units = op_layer.look_and_score(
-            reader,
-            opened=opened,
-            memory=memory,
-            found=found,
-            state=None,
-            stack=None,
-        )
-        assert calls["units"] == 1
-        assert units.shape == (1, reader.width)
-        assert "close" in choice
-
-        req = reader(units)
-        loss = choice["scores"].sum() + req.sum()
-        loss.backward()
-        assert op_layer.attention_proj.weight.grad is not None
-        assert float(op_layer.attention_proj.weight.grad.abs().sum()) > 0.0
-        assert reader.first.weight.grad is not None
-        assert float(reader.first.weight.grad.abs().sum()) > 0.0
-    finally:
-        model.End()
-
-
 def test_close_alias_and_intuit_sensory_from_sensory_cortex(tmp_path, monkeypatch):
     model = _small_model(tmp_path, monkeypatch, batch_size=1)
     try:
@@ -202,40 +140,38 @@ def test_basic_percepts_muxed_with_state_roundtrip():
     torch.testing.assert_close(BasicPercepts.state_of(full, 16), state_wires)
 
 
-def test_sentence_attends_reuses_attention_units_in_single_loop(tmp_path, monkeypatch):
+def test_the_shared_encoding_is_computed_once_a_round(tmp_path, monkeypatch):
+    """Each round the cognitive state and STM are encoded once, by
+    Attention; ``look`` reads that encoding and forms no second one."""
     model = _small_model(tmp_path, monkeypatch, batch_size=1)
     try:
         op_layer = model.languageSpace.language_layer.operation_layer
-        reader = model.request_read
-        counts = {"units": 0, "choose_look": 0}
-        orig_units = reader.units
-        orig_choose = op_layer.choose_look
+        counts = {}
 
-        def _spy_units(*args, **kwargs):
-            counts["units"] += 1
-            return orig_units(*args, **kwargs)
+        def spy(holder, name):
+            original = getattr(holder, name)
+            counts[name] = 0
 
-        def _spy_choose(*args, **kwargs):
-            counts["choose_look"] += 1
-            return orig_choose(*args, **kwargs)
+            def counted(*args, **kwargs):
+                counts[name] += 1
+                return original(*args, **kwargs)
 
-        monkeypatch.setattr(reader, "units", _spy_units)
-        monkeypatch.setattr(op_layer, "choose_look", _spy_choose)
+            monkeypatch.setattr(holder, name, counted)
 
-        # Untaught zero attention_proj skips pre-encoding in eval; _read_round runs only on look rounds.
-        model.understand(model.inputSpace.prepInput(["alpha beta"]))
-        assert counts["choose_look"] >= 1
-        assert counts["units"] <= counts["choose_look"]
-
-        # With non-zero attention_proj (or in training), encode_round runs once per open round and is reused.
-        with torch.no_grad():
-            op_layer.attention_proj.weight.fill_(0.05)
-        counts["units"] = 0
-        counts["choose_look"] = 0
-        model.understand(model.inputSpace.prepInput(["alpha beta"]))
-        assert counts["choose_look"] >= 1
-        assert counts["units"] <= counts["choose_look"]
+        spy(model.shared_encoding, "forward")
+        spy(model.shared_encoding, "stm")
+        spy(model.attention_network, "units")
+        spy(op_layer, "choose_look")
+        for training in (False, True):
+            model.train(training)
+            for name in counts:
+                counts[name] = 0
+            model.understand(model.inputSpace.prepInput(["alpha beta"]))
+            assert counts["choose_look"] >= 1
+            assert counts["forward"] == counts["stm"] == counts["choose_look"]
+            assert counts["units"] == counts["choose_look"]
     finally:
+        model.eval()
         model.End()
 
 

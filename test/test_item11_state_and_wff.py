@@ -159,8 +159,8 @@ def test_look_stamps_state_into_first_pi_and_four_use_cases():
     assert [bool(x > 0.5) for x in confirmed_absence.tolist()] == [False, False, False, True]
 
 
-def test_request_read_learns_against_lane_and_loads_legacy_state_dict():
-    """RequestRead exposes learnable ask_against parameters while loading pre-against checkpoints."""
+def test_request_read_learns_against_lane():
+    """RequestRead exposes learnable ask_against parameters."""
     for cdim in (0, 8):
         rr = RequestRead(rows=6, width=8, concept_dim=cdim, stack=(4, 4), codebook=None)
         if cdim > 0:
@@ -169,9 +169,6 @@ def test_request_read_learns_against_lane_and_loads_legacy_state_dict():
                 w.to(d, dt),
                 w.norm(dim=-1).clamp_min(1e-12).reciprocal().to(d, dt),
             )
-        legacy = {k: v.clone() for k, v in rr.state_dict().items() if "ask_against" not in k}
-        rr.load_state_dict(legacy, strict=True)
-
         h = torch.randn(2, 8)
         req = rr.request(h)
         assert req.shape == (6, 2, 2)

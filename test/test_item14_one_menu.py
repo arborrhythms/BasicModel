@@ -134,35 +134,6 @@ def test_the_language_space_gives_each_operator_its_need(built):
         language.rule_available.copy_(saved)
 
 
-def test_one_chooser_scores_every_operator_reading_the_same_tree(built):
-    language = built.languageSpace
-    ops = language.language_layer.operation_layer
-    width = ops.d_model
-    state = C.empty(1, 8, width)
-    for word in range(2):
-        state, _ = C.deposit(state, torch.randn(1, width), torch.tensor([True]), order=0)
-    menu = language.menu(state, torch.tensor([1]))
-    assert menu['scores'].shape == (1, len(language.rule_names))
-    assert torch.isfinite(menu['scores']).all()
-    assert menu['needs'][0, language.rule_names.index('look')]
-    assert menu['needs'][0, language.rule_names.index('apply')]
-    assert torch.equal(torch.isfinite(menu['logits']), menu['needs'])
-    # What every operator reads is the tree's read: the same read, the same
-    # scores; another tree, other scores.
-    read = ops.tree_read(state)
-    torch.testing.assert_close(ops.menu_scores(read), menu['scores'], rtol=0, atol=0)
-    other = C.soft_reset_rows(state, torch.tensor([True]))
-    other, _ = C.deposit(other, torch.randn(1, width) * 4, torch.tensor([True]), order=0)
-    assert not torch.equal(language.menu(other, torch.tensor([1]))['scores'], menu['scores'])
-    # The scores train the one chooser.
-    ops.zero_grad(set_to_none=True)
-    ops.menu_scores(read).sum().backward()
-    chooser = ops.chooser
-    assert chooser.mlp[0].weight.grad is not None and chooser.mlp[0].weight.grad.abs().sum() > 0
-    own = [i for i, row in enumerate(ops._menu_rows.tolist()) if row >= len(chooser.tool_embedding)]
-    assert own and chooser.menu_embedding.grad is not None
-
-
 def test_the_generate_walks_choices_are_rows_of_the_one_chooser(built):
     language = built.languageSpace
     ops = language.language_layer.operation_layer
@@ -249,32 +220,6 @@ def test_lit_symbols_reads_the_codebook_by_the_lit_symbols_indices():
     torch.testing.assert_close(codes[lit], torch.stack((W[4], W[1])))
     torch.testing.assert_close(lanes[lit], torch.tensor([[.5, 0.], [0., .25]]))
     assert not codes[~lit].any()
-
-
-def test_every_operator_reads_the_tree_and_the_activations_over_symbols(built):
-    language = built.languageSpace
-    ops = language.language_layer.operation_layer
-    width = ops.d_model
-    state = C.empty(1, 8, width)
-    state, _ = C.deposit(state, torch.randn(1, width), torch.tensor([True]), order=0)
-    # The projection is the layer's own initialiser, not a stated value.
-    assert ops.symbol_projection.weight.abs().sum() > 0
-    codes = torch.randn(1, 3, width)
-    lanes = torch.tensor([[[1., 0.], [0., 1.], [0., 0.]]])
-    plain = ops.tree_read(state)
-    read = ops.tree_read(state, (codes, lanes))
-    assert not torch.equal(read, plain)
-    # A symbol not lit adds nothing.
-    torch.testing.assert_close(ops.tree_read(state, (codes[:, :2], lanes[:, :2])), read)
-    scores = language.menu(state, torch.tensor([1]), symbols=(codes, lanes))['scores']
-    torch.testing.assert_close(ops.menu_scores(read), scores, rtol=0, atol=0)
-    assert not torch.equal(scores, language.menu(state, torch.tensor([1]))['scores'])
-    # The scores train the projection; the field and the tree are read detached.
-    codes.requires_grad_(True)
-    ops.zero_grad(set_to_none=True)
-    ops.menu_scores(ops.tree_read(state, (codes, lanes))).sum().backward()
-    assert ops.symbol_projection.weight.grad is not None and ops.symbol_projection.weight.grad.abs().sum() > 0
-    assert codes.grad is None
 
 
 def test_a_round_that_took_its_rule_leaves_the_choice_that_rule_alone(monkeypatch):

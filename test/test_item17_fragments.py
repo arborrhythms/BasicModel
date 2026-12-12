@@ -203,9 +203,9 @@ def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_
             print(f'{text!r}: fragments taken {fragments}, leaves {len(entry["program"].leaves)}')
         spans = [words for entry in seen for kind, words in FragmentRead.taken(entry['looks'], 0).values()
                  if kind == lower]
-        # Taken over the determiner and the noun, the delimiter between them
-        # riding as a delimiter does.
-        assert spans and all(words == (0, 2) for words in spans)
+        # Taken over the determiner and the noun; the delimiter between them
+        # is a unit of its own, taken at its own look.
+        assert (0, 2) in spans and all(words in ((0, 2), (1,)) for words in spans)
         assert nodes
         for node in nodes:
             assert float(node['table'][seats['lower_argout1']]) == 1.
@@ -229,8 +229,10 @@ def test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed
         print('root seats with the fragment', whole)
         assert composed and whole
         assert all(seats == ['lower_argout1'] for seats in composed + whole)
-        # The fragment's parse has one node in place of two words and an operation.
-        assert all(len(e['program'].leaves) == 1 for e in seen if FragmentRead.taken(e['looks'], 0))
+        # The fragment's parse has one node in place of two words and an
+        # operation, and one for the delimiter where it is taken as well.
+        taken = [(len(e['program'].leaves), FragmentRead.taken(e['looks'], 0)) for e in seen]
+        assert all(leaves == len(fragments) and (2, (0, 2)) in fragments.values() for leaves, fragments in taken if fragments)
     finally:
         model.End(); model.symbolSpace.soft_reset()
 
@@ -266,7 +268,8 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
         print('fragments taken', taken)
         assert any(taken)
         assert {'take', 'node_input'} <= {name for name, _ in calls} and all(same for _, same in calls)
-        assert not any(' ' in str(form) for form in alloc.word_forms)
+        # No form spans two words (the space itself is a unit, and has its own).
+        assert not any(len(str(form).split()) > 1 for form in alloc.word_forms)
     finally:
         model.End(); model.symbolSpace.soft_reset()
 

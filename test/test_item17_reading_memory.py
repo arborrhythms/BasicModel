@@ -279,13 +279,13 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
             if index[0] >= 0:
                 observed.append(tuple(state.last_where[0].tolist()))
 
-        def requested_at(x, state_values):
+        def requested_at(x, state_values=None, rows=None):
             if observed:
                 wanted = state.last_where[0].clone()
                 wanted[1] -= 1
                 torch.testing.assert_close(state_values[0, :-4], model.where_registry.band(wanted).flatten())
                 requested.append(tuple(state.last_where[0].tolist()))
-            return units(x, state_values)
+            return units(x, state_values, rows)
 
         monkeypatch.setattr(state, 'observe', selected)
         monkeypatch.setattr(model.request_read, 'units', requested_at)

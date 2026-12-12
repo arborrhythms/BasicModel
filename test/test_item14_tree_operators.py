@@ -84,6 +84,11 @@ def read(tmp_path, monkeypatch, after):
         model.End()
 
 
+# The units 'alpha gamma beta' leaves in STM: its three words and the two
+# spaces between them, each a unit of its own.
+UNITS = 5
+
+
 def leaves(tree):
     """The slots of row 0's leaves in the vine's order."""
     return [slot for slot in C.leaf_order(tree)[0].tolist() if slot >= 0]
@@ -95,7 +100,7 @@ def test_nothing_and_everything_darken_and_illuminate_field(tmp_path, monkeypatc
     from test_cs_sparse_weights import _cs
     owner = _cs(nS=16, order=1)
     field = torch.full((2, owner.nVectors, 2), 0.4)
-    inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, field, None, None, None, None)
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
     sel = torch.tensor([True, False])
     darkened, _ = Attends._field_step(looks, 'nothing', sel, None, inputs, None)
@@ -129,7 +134,7 @@ def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkey
     trees = read(tmp_path, monkeypatch, ['dequeue'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
-    assert len(order) == 3
+    assert len(order) == UNITS
     assert leaves(after) == order[1:]
     assert int(C.root(after)[0]) == order[1]
     # Drop does not use the entry (Alec, 2026-12-08: "Drop will not use
@@ -146,7 +151,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
     seen_cog = []
     orig_act = Attends._act
 
-    def wrapped_act(self, inputs, acting, painted_buf, *, buffer=None, pool_tail=None):
+    def wrapped_act(self, inputs, acting, painted_buf, *, buffer=None, pool_tail=None, encoded=None):
         s = self._walk_state
         tail_active = pool_tail is not None and s.bind_slots > 0
         cog = inputs if isinstance(inputs, CognitiveState) else inputs.cognitive_state(
@@ -155,7 +160,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
             bind_slots=s.bind_slots if tail_active else 0,
         )
         seen_cog.append(cog.symbols.detach().clone())
-        return orig_act(self, inputs, acting, painted_buf, buffer=buffer, pool_tail=pool_tail)
+        return orig_act(self, inputs, acting, painted_buf, buffer=buffer, pool_tail=pool_tail, encoded=encoded)
 
     monkeypatch.setattr(Attends, '_act', wrapped_act)
     trees = read(tmp_path, monkeypatch, ['act'])
@@ -209,7 +214,7 @@ def test_two_acts_accumulate_two_brush_strokes_leaving_stm(tmp_path, monkeypatch
 
 
 def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'act', 'act'])
+    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act', 'act'])
     assert leaves(trees[-1]) == []
     assert len(filled(painted[-1])) == 2
     length, _ = answers[-1]
@@ -217,7 +222,7 @@ def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path,
 
 
 def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'act'])
+    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act'])
     assert leaves(trees[-1]) == []
     assert len(filled(painted[-1])) == 1
 
@@ -230,7 +235,7 @@ def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypat
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
     with pytest.raises(AssertionError, match='dequeue'):
-        read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'dequeue'])
+        read(tmp_path, monkeypatch, ['dequeue'] * (UNITS + 1))
 
 
 def test_apply_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
@@ -263,7 +268,7 @@ def attended(buffer):
 def test_visualize_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkeypatch):
     trees = read(tmp_path, monkeypatch, ['visualize'])
     # The entry stays where it was: visualizing does not consume the thought.
-    assert leaves(trees[-1]) == leaves(trees[-2]) and len(leaves(trees[-1])) == 3
+    assert leaves(trees[-1]) == leaves(trees[-2]) and len(leaves(trees[-1])) == UNITS
     for field in (C.PERCEPTS, C.STACK, C.DEPTH):
         assert torch.equal(trees[-1][field], trees[-2][field])
     rows, activity = attended(buffers[-1])
@@ -437,7 +442,7 @@ def test_field_directions_and_one_pump_delay(monkeypatch):
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
     selected = torch.tensor([True, False])
     def project(name, field):
-        inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
+        inputs = LookInputs.of(None, None, None, field, None, None, None, None)
         result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         torch.testing.assert_close(result.current[1], field[1])
         return result.current
@@ -469,7 +474,7 @@ def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(mo
     percept, = [p for p, _ in sigma.entries(seat) if p < len(owner.basic_percepts.index)]
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
     current = torch.full((2, owner.nVectors, 2), .25)
-    inputs = LookInputs.of(None, None, None, current, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, current, None, None, None, None)
     selected = torch.tensor([True, False])
     from BasicPercepts import attended_capacity
     ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
@@ -510,7 +515,7 @@ def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(mo
     activity = torch.ones(2, 1)
     buf = AttendBuffer(unit.clone(), ids.clone(), activity.clone(), None)
     initial = torch.zeros(2, owner.nVectors, 2)
-    inputs = LookInputs.of(None, None, None, initial, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, initial, None, None, None, None)
 
     def pump(state):
         result, kept = Attends._field_step(looks, 'cognize', chosen, None, state, buf)
@@ -537,7 +542,7 @@ def test_apply_presents_a_named_root_with_its_two_evidence_lanes():
     owner = _cs(nS=64, order=2)
     row = _mint_row(owner, 0, 9101)
     field = torch.zeros(1, owner.nVectors, 2)
-    opened = LookInputs.of(None, None, None, field, None, None, None, None, None)
+    opened = LookInputs.of(None, None, None, field, None, None, None, None)
     gate = torch.tensor([True])
     value = owner.similarity_codebook.lookup_rows([row])
     tree, _ = C.deposit(C.empty(1, 2, value.shape[-1]), value, gate, order=0,
@@ -625,7 +630,7 @@ def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monk
     try:
         gate = torch.tensor([True])
         rows = vocabulary(looks)
-        assert len(rows) == 3
+        assert len(rows) == 4          # the three words and the space
         model.motor_network = None
         looks._walk_state.motor_network = None
         cog, _ = cognitive_with_row(looks, rows[1])
@@ -694,7 +699,7 @@ def test_wholes_and_parts_cross_every_order_and_one_level_stops_at_the_next(monk
     selected = torch.tensor([True, False])
 
     def project(name, field):
-        inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
+        inputs = LookInputs.of(None, None, None, field, None, None, None, None)
         result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         torch.testing.assert_close(result.current[1], field[1])
         return result.current
@@ -742,7 +747,7 @@ def test_imagine_falls_through_every_order_and_fills_the_sensory_buffer(monkeypa
     selected = torch.tensor([True, False])
     seed = torch.zeros(2, owner.nVectors, 2)
     seed[:, top, 0] = .7
-    inputs = LookInputs.of(None, None, None, seed, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, seed, None, None, None, None)
     ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
     activity = torch.zeros(2, attended_capacity())
     buf = AttendBuffer(torch.tensor([17, 18]), ids, activity, None)

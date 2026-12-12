@@ -31,27 +31,17 @@ def _tiny_chooser(d_model=16):
     return chooser
 
 
-def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
+def test_learned_legality_allows_unmasked_ops():
     from Attention import ComposeRounds
     chooser = _tiny_chooser(16)
-    assert tuple(chooser.loop_context_proj.weight.shape) == (16, chooser.LOOP_CONTEXT_DIM)
-    assert torch.equal(chooser.loop_context_proj.weight, torch.zeros_like(chooser.loop_context_proj.weight))
-
-    # Strict load without loop_context_proj.weight succeeds.
-    legacy = {k: v.clone() for k, v in chooser.state_dict().items() if k != "loop_context_proj.weight"}
-    chooser.load_state_dict(legacy, strict=True)
 
     B = 2
-    key = torch.zeros(B, 16)
+    key = torch.zeros(B, int(chooser._menu_rows.shape[0]))
     can_look = torch.tensor([False, False])
     open_rows = torch.tensor([True, False])
     push_open = torch.tensor([False, False])
     tree_open = torch.zeros(B, 4, dtype=torch.bool)
     rules = torch.ones(B, 2, dtype=torch.bool)
-    ctx = torch.tensor([
-        [0., 0., 1., 0.125, 0., 1.],
-        [0., 0., 0., 0., 0., 0.],
-    ])
 
     rounds = ComposeRounds.empty(key, 4, 9)
     # Force row 0 to pick illegal 'look' (0); row 1 is closed (open_rows=False -> forced done=1).
@@ -59,7 +49,7 @@ def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
     after, choice, rows, rule, push, tree = rounds.choose(
         chooser, key, can_look,
         open_rows=open_rows, push_open=push_open, tree_open=tree_open,
-        rules=rules, loop_context=ctx, learned_legality=True, replay_action=replay,
+        rules=rules, learned_legality=True, replay_action=replay,
     )
     assert torch.isfinite(choice["logits"][0]).all()
     assert bool(choice["logits"][1, 1] > float("-inf")) and bool(torch.isinf(choice["logits"][1, 0]))
@@ -73,44 +63,47 @@ def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
     assert int(after.history.action[0, 1]) == 1
 
 
-def test_loop_context_receives_grad_and_reduces_illegal_prob():
+def test_the_words_left_row_teaches_attention_what_cannot_run():
+    """Under learned legality nothing masks a look with no word left.
+    Attention reads the words-left row of proprioception, and the credit
+    of its choices teaches it there: the chance of the look that cannot
+    run falls."""
+    from AttentionNetwork import AttentionNetwork
+    from CognitiveState import CognitiveState
+    from Proprioception import rows, seated, width
+    from RequestRead import SharedEncoding
     chooser = _tiny_chooser(16)
-    opt = torch.optim.Adam(chooser.parameters(), lr=0.1)
+    operators = int(chooser._menu_rows.shape[0])
+    shared = SharedEncoding(4)
+    attention = AttentionNetwork(shared, chooser, width=16)
+    opt = torch.optim.Adam(attention.parameters(), lr=0.125)
 
-    key = torch.zeros(2, 16)
-    ctx = torch.tensor([
-        [1., 0., 1., 0.0, 0., 0.],   # look is legal
-        [0., 0., 1., 0.25, 1., 1.],  # look is illegal; done is right
-    ])
+    record = torch.zeros(2, width(operators))
+    record[0, rows(operators)['words_left']] = 1.          # row 0 has a word left; row 1 has none
+    state = CognitiveState.from_open(torch.zeros(2, 4, 2)).with_proprioception(seated(record))
     can_look = torch.tensor([True, False])
     open_rows = torch.tensor([True, True])
 
-    with torch.no_grad():
-        init_probs = chooser.choose_look(
-            key, can_look, loop_context=ctx, learned_legality=True, open_rows=open_rows,
-        )["logits"].softmax(-1)
-    init_illegal = float(init_probs[1, 0])
+    def chances():
+        scores = attention(state, None).scores
+        return chooser.choose_look(scores, can_look, learned_legality=True, open_rows=open_rows)["logits"].softmax(-1)
 
-    for _ in range(40):
+    with torch.no_grad():
+        init_illegal = float(chances()[1, 0])
+    reached = 0.
+    for _ in range(64):
         opt.zero_grad()
-        out = chooser.choose_look(
-            key, can_look, loop_context=ctx, learned_legality=True, open_rows=open_rows,
-        )
-        probs = out["logits"].softmax(-1)
-        # Encourage look when words_left (row 0), penalize illegal look when ~words_left (row 1)
+        probs = chances()
+        # Encourage look when words are left (row 0), penalize the look
+        # that cannot run (row 1), where done is right.
         loss = -probs[0, 0].log() + 4.0 * probs[1, 0] - probs[1, 1].log()
         loss.backward()
-        if chooser.loop_context_proj.weight.grad is not None:
-            grad_norm = float(chooser.loop_context_proj.weight.grad.abs().sum())
-        else:
-            grad_norm = 0.0
+        reached = max(reached, float(attention.proprio_proj.weight.grad.abs().sum()))
         opt.step()
 
-    assert grad_norm > 0.0
+    assert reached > 0.0
     with torch.no_grad():
-        final_probs = chooser.choose_look(
-            key, can_look, loop_context=ctx, learned_legality=True, open_rows=open_rows,
-        )["logits"].softmax(-1)
+        final_probs = chances()
     assert float(final_probs[1, 0]) < init_illegal * 0.25
     assert float(final_probs[0, 0]) > float(final_probs[1, 0])
 

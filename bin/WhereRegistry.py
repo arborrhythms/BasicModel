@@ -68,7 +68,6 @@ class WhereRegistry:
         self._box_table_cpu = torch.tensor(rows, dtype=torch.long).reshape(len(rows), -1)
         self._box_tables = {('cpu', 0): self._box_table_cpu}
         self.operations_origin = None
-        self._operation_where_cache = {}
 
     def __getattr__(self, name):
         # The grid has a row for every address, so a registry that only
@@ -173,7 +172,6 @@ class WhereRegistry:
         memo[id(self)] = copied
         copied.encoding = deepcopy(self.encoding, memo)
         copied.operations_origin = self.operations_origin
-        copied._operation_where_cache = {}
         if 'grid' in self.__dict__:
             # A built grid stays built in the copy: a captured reader of the
             # copied model meets a plain attribute too.
@@ -210,29 +208,6 @@ class WhereRegistry:
         places[:, 1] = int(origin[1])
         places[:, 2] = z
         return places
-
-    def operation_where_codes(self, count, *, device=None, dtype=None):
-        """Return detached ``[count, WHERE_WIRES]`` quadrature codes on ``+z``."""
-        n = max(0, int(count))
-        dev = torch.device('cpu' if device is None else device)
-        dt = torch.float32 if dtype is None else dtype
-        compiling = torch.compiler.is_compiling()
-        key = (n, dev.type, 0 if dev.index is None else dev.index, dt,
-               self.operations_origin, int(self.encoding.maxVal))
-        if not compiling:
-            cached = self._operation_where_cache.get(key)
-            if cached is not None:
-                return cached
-        if n == 0:
-            width = sum(hi - lo for lo, hi in self.axes)
-            codes = torch.zeros((0, width), device=dev, dtype=dt)
-        else:
-            places = self.operation_places(n, device=dev)
-            with torch.no_grad():
-                codes = self.encoding.encode_place(places).to(device=dev, dtype=dt).detach()
-        if not compiling:
-            self._operation_where_cache[key] = codes
-        return codes
 
 def text_extent(model):
     """How many byte addresses the text slice holds."""

@@ -55,27 +55,27 @@ Thought runs only on a closed sentence. One episode works on the sentence's ques
 
 ## Attention
 
-One network, evaluated once per round, both chooses the round's operator and, when that operator is `look`, says where to look. The full specification is in [Attention](Attention.md); the lists below summarize it.
+Three networks run in a round. **Attention** chooses the round's operator. **`look`** forms the request when the operator is `look` or a fragment. **`act`** forms the stroke when the operator is `act`. Each has its own layers, and no hidden vector passes between them; they read one shared encoding of the round, computed once. The full specification is in [Attention](Attention.md); the lists below summarize it.
 
-### Inputs
+### The shared encoding
 
-- The trunk reads the state of the round and produces one hidden state *h*.
-  - **Cognition, present** — The open activation over the concept rows, on both lanes.
-  - **Cognition, primed** — The delayed priming trace over the same rows.
-  - **Words left** — Whether unread words remain in the sentence.
-  - **Place** — The last attended `.where` start and extent, and the `.when` band.
-  - **STM** — The held tree nodes (intension, evidence, order, activity, whether each holds an operator or a child) and the depth of the vine.
-  - **Temporary pools** — The activations of the unified temporary concept links (`BindSymbolLinks`) that `bind` and novel `dequeue`/`apply` share in `CognitiveState`.
-- The operator head reads *h* and three further inputs.
-  - **Tree key** — A summary of the active STM root, with any recent delimiter context.
-  - **Loop context** — Depth, room, the pending unit, and whether there is a root.
-  - **Pending structure** — The operators and arguments waiting in STM.
+- **Cognition, present** — The activation over the concept rows, on both lanes.
+- **Cognition, primed** — The delayed priming trace over the same rows.
+- **Temporary pools** — The activations of the unified temporary concept links (`BindSymbolLinks`) that `bind` and novel `dequeue`/`apply` share in `CognitiveState`.
+- **Proprioception** — The record of the last round (which operator was drawn, whether it ran, words left, a unit in the buffer, room in motor cortex), and Attention's own percepts.
+- **Percepts** — The percept rows of the state.
+- **STM** — Each node of the tree (intension, evidence, order, activity, whether it holds an operator or a child, its `.where` and `.when`, which operator made it, its recency, whether it is remembered) and the depth of the vine.
 
-### Outputs
+### Attention
 
-- ***h***, to both heads — The shared hidden state of the round.
-- **Operator scores**, to the chooser — One score per operator on the menu. The chooser masks them for legality and takes one. An operator is selected by attending to its place on the `.where` axis.
-- **Sensory request**, to the look — Used when `look` is chosen: what to ask for, and the `.where` start, `.where` end and `.when` of the look.
+- **Reads** — The cognitive state and the STM state, and nothing else.
+- **Operator scores**, to the chooser — One score per operator on the menu, from its hidden state and each operator's read of the pending structure in STM. The chooser applies legality and takes one.
+- **Its own percepts** — Written each round from its hidden state onto the last rows of proprioception. `look` and `act` read them in the same round, and Attention reads them in the next.
+
+### `look` and `act`
+
+- **`look`** — Reads the shared encoding and the place of its own last look. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for the rows that chose `look` or a fragment.
+- **`act`** — Reads the cognitive state, the shared encoding and the place of its own last stroke. Gives the stroke's concepts and its `.where`.
 
 ## State
 
@@ -347,7 +347,7 @@ Nouns and verbs are both learned implicitly. That learning may be speeded up in 
 
 ## Further reading
 
-- [Attention](Attention.md) — The attention network in full: shapes, weights and optimizer ownership.
+- [Attention](Attention.md) — Attention, `look` and `act` in full: shapes, weights and optimizer ownership.
 - [Operator Catalogue](OperatorCatalogue.md) — Every spelling with its test, and where the code departs from this page.
 - [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) — STM as decaying activation, the temporary pools, and `.state`.
 - [Glossary](Glossary.md) — Terms.

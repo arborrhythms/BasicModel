@@ -14303,8 +14303,7 @@ class ConceptualSpace(Space):
                 percept_where=percept_where,
                 percept_when=percept_when,
                 tile_spans=ps_fwd.get('tile_spans'),
-                percept_store=ps_fwd.get('percept_store'),
-                delimiters=ps_fwd.get('unit_delimiters'))
+                percept_store=ps_fwd.get('percept_store'))
 
     def _agg_span_matches_ws_property(self, b, slots, tile_spans, ws,
                                       parts=None, percept_store=None):
@@ -14363,14 +14362,13 @@ class ConceptualSpace(Space):
     def _autobind_property_concepts(self, pid_2d, vec_tensor, word_groups,
                                     tokens, word_texts, percept_where,
                                     percept_when, tile_spans, percept_store,
-                                    ws, delimiters=None):
+                                    ws):
         """Form CS concepts from PS parts and fixed WS property references.
 
         This is the canonical replacement for the legacy WS
         ``insert_whole``/``insert_meta`` path.  Surface identity is a CS
         concept; WholeSpace contributes only one or more primitive property
         row ids.  No WS row is minted for a word, META, or class combination.
-        A delimiter (``delimiters`` ``[B, W]``, by word group) is no word.
         """
         from WordSurfaces import is_lexical_form
         if (pid_2d is None or vec_tensor is None
@@ -14400,7 +14398,6 @@ class ConceptualSpace(Space):
         # available; otherwise every overlapping analysis span is suppressed.
         rejected_spans = set()
         rejected_intervals = set()
-        stands = (delimiters.tolist() if grouped and torch.is_tensor(delimiters) else None)
         model = getattr(self, '_model', None)
         forced = (getattr(model, '_reading_word_percepts', None) is not None
                   and not (self._promotion_enabled and self._sparse_active()))
@@ -14436,8 +14433,6 @@ class ConceptualSpace(Space):
                     continue
                 groups.setdefault(g, []).append(n)
             for g, slots in groups.items():
-                if stands is not None and g < len(stands[b]) and stands[b][g]:
-                    continue
                 parts = [int(pid_host[b][n]) for n in slots]
                 key = _surface_key(b, g if grouped else None, parts)
                 if not is_lexical_form(key):
@@ -14520,15 +14515,14 @@ class ConceptualSpace(Space):
     def _maybe_autobind_words(self, pid_2d, vec_tensor, word_groups=None,
                              tokens=None, word_texts=None, percept_where=None,
                              percept_when=None, tile_spans=None,
-                             percept_store=None, delimiters=None):
+                             percept_store=None):
         """Admit native word concepts; WholeSpace supplies property references."""
         ws = getattr(self, 'wholeSpace_ref', None)
         if ws is None:
             return
         return self._autobind_property_concepts(
             pid_2d, vec_tensor, word_groups, tokens, word_texts,
-            percept_where, percept_when, tile_spans, percept_store, ws,
-            delimiters=delimiters)
+            percept_where, percept_when, tile_spans, percept_store, ws)
 
     def _populate_cs_symbols(self, pid_2d, percept_where, spans,
                              percept_when=None, word_texts=None,

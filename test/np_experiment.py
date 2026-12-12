@@ -21,7 +21,6 @@ import torch
 from np_corpus import DEST, load
 from constituent_budget import paired_updates_only
 from constituent_measurement import observe, grade, summarize
-from np_trajectory import NPTrajectory
 from identity_experiment import make_model, restore_warmup, reset, save, digest
 
 SEED, RATE, EPOCHS = 20261010, .003, 2
@@ -180,7 +179,7 @@ def run(args):
     train,lessons=[train[i] for i in selected],[lessons[i] for i in selected]
     evaluation=[row for row in evaluation if final or lesson_stage(row)==args.stage]
     training_presentations=EPOCHS*len(train)
-    paired_updates=2*EPOCHS*len(list(batches(train)))
+    sentence_updates=EPOCHS*len(list(batches(train)))
     previous=None
     if args.stage!='lower':
         previous=json.loads((args.warmup.parent/'results.json').read_text())
@@ -193,14 +192,14 @@ def run(args):
     forms = set('a the black white small large cat dog bird horse runs sleeps chases sees is on near'.split())
     protocol = dict(seed=SEED,learning_rate=RATE,epochs=EPOCHS,batch_size=4,
         stage=args.stage,lesson='final whole-quarter gate, no updates' if final else 'one unknown construction, against the passed prerequisite',
-        training_presentations=training_presentations,paired_updates=paired_updates,evaluation_presentations=len(evaluation),
+        training_presentations=training_presentations,sentence_updates=sentence_updates,evaluation_presentations=len(evaluation),
         generated_corpus=dict(sentences=56,training=42,heldout=14),
         selected_training=[row['id'] for row in train],selected_heldout=[row['id'] for row in evaluation],
         restored_artifact=str(args.warmup),restored_sha256=digest(args.warmup),
         produced_artifact=str(args.warmup if final else args.out/'trained.ckpt'),
         source_commit=source_commit,
         menu=MENU,modification_targets=('intersection','product'),family_order=[args.stage],sequence=STAGES,
-        curriculum='one unknown at a time; passed predecessor required; successful path 84 presentations / 44 paired updates, plus the discarded branch 24 / 12; final whole-quarter gate follows the last lesson',
+        curriculum='one unknown at a time; passed predecessor required; successful path 84 presentations / 22 sentence updates, plus the discarded branch 24 / 6; final whole-quarter gate follows the last lesson',
         within_family='seeded permutation; partial batch of three for each bare-NP lesson',
         rng=('all random streams reset to the declared seed after stage-3 restore' if previous is None else
              'model random states restored from the predecessor training artifact, before its held-out readings'),
@@ -219,9 +218,9 @@ def run(args):
         gates=dict(GATES),reports=dict(REPORTS),
         measurement='final stage: all 14 held-out brackets, 10 determiner NPs, 4 bare controls; otherwise the current lesson only; lowering stamps, kept operators and bare-description occurrences reported; absent families have no gate',
         deferred='the full NP→VP fixture requires all five lessons; stop the sequence at the first failure',
-        budget='paired updates only; batch-end update disabled; stop at a failed gate',
-        authorized_np_budget=dict(cumulative_presentations=108,cumulative_paired_updates=56,
-            discarded_branch_presentations=24,discarded_branch_updates=12,
+        budget='one sentence update a batch; batch-end update disabled; stop at a failed gate',
+        authorized_np_budget=dict(cumulative_presentations=108,cumulative_sentence_updates=28,
+            discarded_branch_presentations=24,discarded_branch_updates=6,
             reused_adjective_heldout=4,final_heldout=14),
         corpus_sha256={path.name:digest(path) for path in sorted(DEST.iterdir()) if path.is_file()})
     save(args.out/'protocol.json',protocol)
@@ -246,7 +245,6 @@ def run(args):
             optimizer=model.getOptimizer(lr=RATE)
             if any(group['lr']!=RATE for group in optimizer.param_groups):
                 raise ValueError('restored optimizer differs from the declared learning rate')
-            trajectory=NPTrajectory(patch)
             kept_word_ids=[]
             native_observe=parts.observe_kept
             def occupation_audit(program,*rules):
@@ -281,13 +279,9 @@ def run(args):
                             source_rows=[[b] for b in range(len(batch))],questions=requests)
                     if len(kept_word_ids)!=len(batch):
                         raise RuntimeError('NP stage requires one native sentence transaction per row')
-                    raw=model._last_sentence_field
-                    if training:
-                        if updates['paired'] != 2*(len(progress)+1):
-                            raise RuntimeError('NP stage exceeded the paired-update budget')
-                        trajectory.finish_batch(len(progress)+1,epoch,batch,captured,raw['wins'])
-                        save(args.out/'trajectory-batches.json',trajectory.batches)
-                        save(args.out/'trajectory.json',trajectory.report())
+                    # The budget's counter keeps its key; it counts sentence updates.
+                    if training and updates['paired'] != len(progress)+1:
+                        raise RuntimeError('NP stage left its budget of one sentence update a batch')
                     answers=list(getattr(getattr(model,'_last_answer_construction',None),'texts',()) or ())
                     for b,row in enumerate(batch):
                         observed=captured.get((0,b))
@@ -320,7 +314,7 @@ def run(args):
                     model.begin_presentation()
                     for indices in batches(train,rng):
                         present(train,indices,training=True,epoch=epoch)
-                assert updates['paired']==paired_updates and sum(len(row['ids']) for row in progress)==training_presentations
+                assert updates['paired']==sentence_updates and sum(len(row['ids']) for row in progress)==training_presentations
                 save(args.out/'after.json',tables(model,forms))
                 artifact_path=args.warmup if final else args.out/'trained.ckpt'
                 if not final:
@@ -330,11 +324,10 @@ def run(args):
                 model._concept_owner()._online_learning_frozen=True
                 for indices in batches(evaluation):
                     present(evaluation,indices,training=False,epoch=None)
-                assert updates['paired']==paired_updates
+                assert updates['paired']==sentence_updates
                 summary=summarize_stage(results,args.stage)
                 save(args.out/'results.json',dict(completed=True,protocol=protocol,**summary,
                     artifact=artifact,results=results,updates=dict(updates),
-                    trajectory=trajectory.report() if trajectory.batches else dict(blocks=[],overall=None),
                     elapsed_seconds=time.monotonic()-started))
                 print(json.dumps(dict(completed=True,**summary)),flush=True)
         except BaseException:

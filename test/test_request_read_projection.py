@@ -60,12 +60,11 @@ def test_given_reads_both_fields_from_native_bank_in_bf16():
     reader = RequestRead(len(book.W), 8, concept_dim=book.W.shape[1], codebook=book)
     opened = torch.rand(8, len(book.W), 2)
     memory = torch.rand_like(opened)
-    found = torch.arange(8) % 2 == 0
-    expected = reader.given(opened, memory, found)
+    expected = reader.given(opened, memory)
     for opened_grad in (True, False):
-        result = reader.given(opened.bfloat16().requires_grad_(opened_grad), memory.bfloat16(), found)
+        result = reader.given(opened.bfloat16().requires_grad_(opened_grad), memory.bfloat16())
         torch.testing.assert_close(result, expected.bfloat16())
-        bank = reader._inv_norm_cache[1]
+        bank = reader.encoding._inv_norm_cache[1]
         assert bank.dtype == book.W.dtype
         assert bank.data_ptr() != book.W.data_ptr()
 

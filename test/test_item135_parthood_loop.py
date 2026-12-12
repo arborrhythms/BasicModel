@@ -57,7 +57,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         def visualize_concept_field(row_id):
             lit, strength = looks._visualize_entry(P.entry([row_id], cap))
             current = torch.zeros(1, int(owner.nVectors), 2)
-            inputs = LookInputs.of(None, None, None, current, None, None, None, None, None)
+            inputs = LookInputs.of(None, None, None, current, None, None, None, None)
             buf = AttendBuffer(torch.tensor([-1]), lit, strength, None)
             inputs, buf = looks._field_step('conceptualize', torch.tensor([True]), None, inputs, buf)
             return lit, strength, inputs
@@ -79,7 +79,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
 
         joint_entry = P.entry([r_alpha, r_beta], cap)
         lit_ab, str_ab = looks._visualize_entry(joint_entry)
-        inputs_ab = LookInputs.of(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
+        inputs_ab = LookInputs.of(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None)
         buf_ab = AttendBuffer(torch.tensor([-1]), lit_ab, str_ab, None)
         inputs_ab, buf_ab = looks._field_step('conceptualize', torch.tensor([True]), None, inputs_ab, buf_ab)
         inputs_ab, _ = looks._field_step('cognize', torch.tensor([True]), None, inputs_ab, buf_ab)
@@ -92,7 +92,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
         vec_union = Ops.union(vec_a, vec_b)
         stm = C.empty(1, 8, width, percepts=cap)
         stm, _ = C.deposit(stm, vec_union, torch.tensor([True]), order=0)
-        inputs_apply = LookInputs.of(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
+        inputs_apply = LookInputs.of(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None)
         inputs_apply, _ = looks._field_step('apply', torch.tensor([True]), stm, inputs_apply, buf_ab)
         assert torch.isfinite(inputs_apply.current).all()
         assert float(inputs_apply.current[0, :oz_count].detach().abs().max()) > 0.0

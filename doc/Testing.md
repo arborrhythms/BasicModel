@@ -532,7 +532,6 @@ The slow set, from those timings (durations in seconds, call phase):
 | 28 | default (certificate) | `test/test_math_chain_section14.py::test_forced_ordinary_bound_declaratives_open_no_episode` |
 | 22 | weekly (slow contract) | `test/test_bounded_test_recycling.py::test_live_worker_receipt_keeps_completed_cases_when_a_later_case_times_out` |
 | 19 | default (certificate) | `test/test_math_chain.py::test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention` |
-| 19 | weekly (slow contract) | `test/test_math_chain_repair2.py::test_eight_corpus_sentences_train_at_distinct_fork_rounds` |
 | 17 | weekly (slow contract) | `test/test_arithmetic_isolation.py::test_supervised_update_cannot_use_exact_arithmetic_or_fallback_codes` |
 | 17 | weekly (slow contract) | `test/test_generation_catalog.py::test_normal_supervised_output_respects_gradient_contract[True]` |
 | 16 | weekly (slow contract) | `test/test_output_walk.py::test_output_ignores_input_derivation_on_conceptual_slots` |
@@ -595,9 +594,8 @@ The slow set, from those timings (durations in seconds, call phase):
 | 5 | weekly (slow contract) | `test/test_surface_grammar.py::test_normal_batch_trains_supplied_grammar_lessons` |
 
 The tier implementation is in `test/slow_tests.py`, keyed by exact
-parameterized node IDs. Two names in the table are retired and kept as
-provenance, not tests to resurrect:
-`test_eight_corpus_sentences_train_at_distinct_fork_rounds`, and the
+parameterized node IDs. One name in the table is retired and kept as
+provenance, not a test to resurrect: the
 bound-declarative departure-diversity certificate
 `test_forced_ordinary_bound_declaratives_open_no_episode`, which
 `test_exploration_coverage.py`'s trained-artifact certificate replaces in the
@@ -646,11 +644,8 @@ them to selection. CUDA-only cases keep their availability skips.
 
 This machine's weekly target uses the suite's CPU fixture contract; the three
 MPS-specific tests explicitly switch to MPS. Weekly ordinary cases retain an **8 GiB
-per-worker ceiling**. The production objective measurement in
-`test_objective_conflicts_slow.py`, at its unchanged batch of 28, has a
-**24 GiB per-worker ceiling**; it makes one ownership measurement. Both tiers
-run one worker at a time under a **24 GiB aggregate reservation** and the
-existing **30-minute worker deadline**.
+per-worker ceiling**. They run one worker at a time under a **24 GiB
+aggregate reservation** and the existing **30-minute worker deadline**.
 The ordinary full sweep uses the same 8 GiB worker ceiling.
 
 The same weekly target also runs `python bin/Legacy.py` and the three

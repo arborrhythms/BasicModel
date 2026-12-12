@@ -157,12 +157,12 @@ def test_at_its_start_the_read_changes_no_score(built):
     assert chooser.prefix_projection.shape == (chooser.hidden, len(chooser.seat_match) + FLAGS)
     assert not chooser.prefix_projection.any() and not chooser.flag_weight.any()
     tree = grown(language)
-    read = layer.tree_read(tree, None)
+    attention = built.attention_network
+    h = torch.randn(2, attention.width)
     with torch.no_grad():
-        without = layer.menu_scores(read)
-        with_read = layer.menu_scores(read, node_rows(language, tree))
-        menu = language.menu(tree, torch.tensor([1, 1]))
-    assert torch.equal(without, with_read) and torch.equal(menu['scores'], without)
+        without = attention.scores(h)
+        with_read = attention.scores(h, tree)
+    assert torch.equal(without, with_read)
 
 
 def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
@@ -179,9 +179,10 @@ def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
         # once with none. (An untaught model has no word on any seat, so two
         # trees that differ in their words alone are read alike.)
         first, second = grown(language), grown(language, rules=False)
-        # The same read of the chooser's own state for both.
-        read = layer.tree_read(first, None)
-        scores = [layer.menu_scores(read, node_rows(language, tree)) for tree in (first, second)]
+        # The same hidden state of Attention for both.
+        attention = built.attention_network
+        h = torch.randn(2, attention.width)
+        scores = [attention.scores(h, tree) for tree in (first, second)]
         part = names.index('part')
         change = float((scores[0][:, part] - scores[1][:, part]).abs().max())
         print('part score, the tree with its rules and without: differs by', change)
