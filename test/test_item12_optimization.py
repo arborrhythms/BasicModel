@@ -1173,7 +1173,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
     orig_mapped_look = SentenceAttends.mapped_look
 
     def tracked_mapped_look(*args, **kwargs):
-        if kwargs.get('open', False):
+        if kwargs.get('lit') is not None:
             open_mapped_calls.append(True)
         return orig_mapped_look(*args, **kwargs)
 
@@ -1207,7 +1207,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
             train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
             batch_override=(source, torch.empty(1, 0)),
         )
-        # Look zero mapped_look(open=True) runs at most once per sentence (shared via prior.open_look).
+        # Look zero (mapped_look with what everything() lit) runs at most once per sentence (shared via prior.open_look).
         assert len(open_mapped_calls) <= 1
         # Unsupervised sentence paths skip ThoughtTrialState snapshots inside WholePaths.finish.
         assert trial_state_inits_in_finish == []

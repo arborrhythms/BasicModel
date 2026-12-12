@@ -12,6 +12,11 @@ in the tree, they occupy a contiguous tail slice directly inside
 ``CognitiveState`` (``[V_base, V_base + bind_slots)``), so
 ``AttentionNetwork``, ``apply``, and ``enqueue`` read base and temporary symbols
 uniformly.
+
+The percepts of the sentence are rows of the same tensor, one for each
+occurrence of the bank, after the binding seats (``percept_slots``).
+``everything()`` and ``nothing()`` are attention fully open and closed over
+them; the open look reads what ``everything()`` lit.
 """
 
 from __future__ import annotations
@@ -37,7 +42,12 @@ class CognitiveState(NamedTuple):
             (``0`` means the whole axis is treated as base rows).
         bind_slots: Number of reserved per-stream ``Sigma`` binding seats after
             ``base_symbols``.
-        proprio_slots: Number of rows after the binding seats that hold
+        percept_slots: Number of rows after the binding seats that hold the
+            percepts of the sentence, one row an occurrence of the bank
+            (:meth:`with_percepts`). In ``opened`` a row holds the
+            occurrence's own activity on both lanes; in ``symbols`` what
+            attention has lit of it, sought and avoided.
+        proprio_slots: Number of rows after the percepts that hold
             proprioception's record (:mod:`Proprioception`).
     """
 
@@ -49,6 +59,7 @@ class CognitiveState(NamedTuple):
     base_symbols: int = 0
     bind_slots: int = 0
     proprio_slots: int = 0
+    percept_slots: int = 0
 
     @classmethod
     def from_open(
@@ -101,8 +112,62 @@ class CognitiveState(NamedTuple):
 
     @property
     def proprio_slice(self) -> torch.Tensor:
-        start = self.effective_base + int(self.bind_slots)
+        start = self.effective_base + int(self.bind_slots) + int(self.percept_slots)
         return self.symbols[:, start:start + int(self.proprio_slots), :]
+
+    @property
+    def percept_range(self) -> slice:
+        start = self.effective_base + int(self.bind_slots)
+        return slice(start, start + int(self.percept_slots))
+
+    @property
+    def percept_own(self) -> torch.Tensor:
+        """Each occurrence's own activity ``[B, O]``."""
+        return self.opened[:, self.percept_range, 0]
+
+    def with_percepts(self, own: torch.Tensor) -> "CognitiveState":
+        """The state with the sentence's percepts on rows of their own
+        after the binding seats: ``own`` ``[B, O]`` is each occurrence's own
+        activity. Attention has lit none of them yet (:meth:`nothing`)."""
+        if self.percept_slots or self.proprio_slots:
+            raise ValueError('the percepts are seated once, before proprioception')
+        rows = own.to(device=self.symbols.device, dtype=self.symbols.dtype)[..., None].expand(-1, -1, 2)
+        silent = torch.zeros_like(rows)
+        widen = lambda field, tail: None if field is None else torch.cat((field, tail.to(field)), dim=1)
+        return self._replace(
+            symbols=widen(self.symbols, silent), primed=widen(self.primed, silent),
+            observed=widen(self.observed, silent), previous=widen(self.previous, silent),
+            opened=widen(self.opened, rows), base_symbols=self.effective_base,
+            percept_slots=int(own.shape[1]))
+
+    def _lit(self, rows: torch.Tensor) -> "CognitiveState":
+        span = self.percept_range
+        return self._replace(symbols=torch.cat(
+            (self.symbols[:, :span.start], rows, self.symbols[:, span.stop:]), dim=1))
+
+    def everything(self) -> "CognitiveState":
+        """Attention fully open: every percept lit at its own activity,
+        sought and avoided alike. The concepts are what a reading of the
+        percepts so lit returns."""
+        return self._lit(self.opened[:, self.percept_range])
+
+    def nothing(self) -> "CognitiveState":
+        """Attention closed: no percept lit, and no concept."""
+        span = self.percept_range
+        dark = torch.zeros_like(self.symbols[:, :span.stop])
+        keep = torch.arange(span.stop, device=dark.device)[None, :, None]
+        seats = (keep >= self.effective_base) & (keep < span.start)
+        return self._replace(symbols=torch.cat(
+            (torch.where(seats, self.symbols[:, :span.stop], dark), self.symbols[:, span.stop:]), dim=1))
+
+    def lit_percepts(self):
+        """What attention has lit of the percepts: each occurrence's
+        activity ``[B, O]`` and its ``.state`` ``[B, O, 2]`` (sought,
+        avoided), the lanes of its row over that activity."""
+        rows = self.symbols[:, self.percept_range]
+        activity = rows.amax(-1)
+        state = torch.where(activity[..., None] > 0, rows / activity[..., None].clamp_min(1e-30), 0.)
+        return activity, state
 
     def with_proprioception(self, seats: torch.Tensor) -> "CognitiveState":
         """The state with proprioception's record ``[B, R, 2]`` on rows of
@@ -120,7 +185,11 @@ class CognitiveState(NamedTuple):
             proprio_slots=int(seats.shape[1]))
 
     def with_symbols(self, symbols: torch.Tensor) -> "CognitiveState":
-        """Return an updated ``CognitiveState`` carrying ``symbols``."""
+        """Return an updated ``CognitiveState`` carrying ``symbols``: the
+        whole axis, or the base rows alone (the rows after them stand)."""
+        base = self.effective_base
+        if int(symbols.shape[1]) == base and self.total_symbols > base:
+            symbols = torch.cat((symbols, self.symbols[:, base:].to(symbols)), dim=1)
         return self._replace(symbols=symbols)
 
     def write_bind_seats(
@@ -167,6 +236,7 @@ class CognitiveState(NamedTuple):
             base_symbols=self.base_symbols,
             bind_slots=self.bind_slots,
             proprio_slots=self.proprio_slots,
+            percept_slots=self.percept_slots,
         )
 
     def lit_symbols(self, owner) -> torch.Tensor:
@@ -178,10 +248,10 @@ class CognitiveState(NamedTuple):
 
 NON_MIGRATABLE_AUDIT: tuple[tuple[str, str], ...] = (
     (
-        "PerceptBank & LookInputs.own ([B, O])",
-        "Holds per-occurrence (what, where, when, [state]) bindings so repeated "
-        "occurrences of the same symbol remain spatially distinct for salience, "
-        "reconstruction credit, and lowering read words.",
+        "PerceptBank ([B, O] rows of what, where, when, [state])",
+        "Holds each occurrence's binding so repeated occurrences of one symbol "
+        "stay distinct. Its activity is not held apart: each occurrence has a "
+        "row of CognitiveState (percept_slots).",
     ),
     (
         "AttendBuffer.percepts / AttendBuffer.activity ([B, A])",

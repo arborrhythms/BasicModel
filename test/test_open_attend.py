@@ -193,10 +193,10 @@ def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
 
 
 def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable(tmp_path, monkeypatch):
-    """On a sentence, each path's look zero is the open look: ``attend``
-    with attention fully open, its request every concept at one and no
-    place; then the part of a look before its interpretation. It reads
-    every occurrence at its own activity, observes the extent it passed,
+    """On a sentence, each path's look zero is the open look:
+    ``CognitiveState.everything`` on the percepts, with no request; then
+    the part of a look before its interpretation. It reads every occurrence
+    at its own activity, sought and avoided alike, observes the extent it passed,
     keeps a slot of STM of its own (the sentence's opening) and leaves the
     trace with nothing masked. It interprets nothing, hands nothing to the
     grammar, marks no word read, consults no chooser and takes no round of
@@ -211,7 +211,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
     try:
         assert owner.percept_delay
         primed, holds, requests, after = [], [], [], []
-        prime, hold, attend = RequestRead.prime, STMChunks.hold, SentenceAttends.attend
+        prime, hold, look = RequestRead.prime, STMChunks.hold, SentenceAttends.mapped_look
         begin = SentenceAttends.Attends.begin
 
         def recorded_prime(model_, owner_, observed, before=None, rows=None, asked=None):
@@ -223,10 +223,9 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
             holds.append((gate, slot))
             return hold(state, percepts, activity, gate, slot)
 
-        def recorded_attend(model_, units, *, open=False):
-            request = attend(model_, units, open=open)
-            requests.append((open, request))
-            return request
+        def recorded_look(model_, bank, request, own, field=None, *, lit=None, **options):
+            requests.append((request, own, lit, options.get('opening', False)))
+            return look(model_, bank, request, own, field, lit=lit, **options)
 
         def recorded_begin(self, stack=None):
             begin(self, stack)
@@ -237,15 +236,14 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
                               observed=model.conceptualSpace.stm.model_state.last_where.tolist()))
         monkeypatch.setattr(RequestRead, 'prime', recorded_prime)
         monkeypatch.setattr(STMChunks, 'hold', staticmethod(recorded_hold))
-        monkeypatch.setattr(SentenceAttends, 'attend', recorded_attend)
+        monkeypatch.setattr(SentenceAttends, 'mapped_look', recorded_look)
         monkeypatch.setattr(SentenceAttends.Attends, 'begin', recorded_begin)
         read(model, 'delta gamma beta alpha')
-        rows = model.request_read.rows
-        print(dict(after=after, requests=[open for open, _ in requests], holds=len(holds)))
-        assert requests and requests[0][0], 'look zero is the open attend'
-        request = requests[0][1]
-        assert bool((request[:rows, :, 0] == 1).all()) and float(request[:rows, :, 1].abs().sum()) == 0.
-        assert float(request[rows:].abs().sum()) == 0.
+        request, own, lit, opening = requests[0]
+        assert request is None and opening, 'look zero is the open look'
+        activity, state = lit
+        assert bool(own.gt(0).any()) and torch.equal(activity, own)
+        assert bool((state[own > 0] == 1).all())
         assert after and all(path['taken'] == 0 and path['accepted'] == 0 and path['rounds'] == 0
                              and path['decisions'] == 0 for path in after)
         assert all(path['live'] > 0 for path in after)

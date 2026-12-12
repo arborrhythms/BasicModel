@@ -152,10 +152,8 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
         seen = observe(model, monkeypatch)
         requests, attend = [], SentenceAttends.attend
 
-        def kept_request(model_, units, *, open=False):
-            request = attend(model_, units, open=open)
-            if open:
-                return request
+        def kept_request(model_, units):
+            request = attend(model_, units)
             requests.append(request)
             return request
         monkeypatch.setattr(SentenceAttends, 'attend', kept_request)

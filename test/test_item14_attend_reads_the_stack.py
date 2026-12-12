@@ -17,7 +17,7 @@ def recorded(model, monkeypatch):
     from RequestRead import RequestRead
     from SentenceAttends import Attends
     reads, arrivals, choices, opened = [], [], [], []
-    units, run, choose, attend = RequestRead.units, Attends.run, Attends._choose_round, SentenceAttends.attend
+    units, run, choose, mapped_look = RequestRead.units, Attends.run, Attends._choose_round, SentenceAttends.mapped_look
 
     def chosen(self, state, rounds, inputs, held_stack, *slots, **kwargs):
         read_idx = len(reads)
@@ -27,10 +27,12 @@ def recorded(model, monkeypatch):
                             stack=None if held_stack is None else tuple(v.detach().clone() for v in held_stack)))
         return result
 
-    def attended(model, given, *, open=False):
-        if open:
+    def open_looked(model, bank, request, own, field=None, *, lit=None, **options):
+        if lit is not None:
+            # The open look takes no request: it reads what everything() lit.
+            assert request is None
             opened.append(dict(reads=len(reads), choices=len(choices)))
-        return attend(model, given, open=open)
+        return mapped_look(model, bank, request, own, field, lit=lit, **options)
 
     def read_units(self, x, state=None, stack=None, tail=None, proprio=None):
         result = units(self, x, state, stack, tail=tail, proprio=proprio)
@@ -63,7 +65,7 @@ def recorded(model, monkeypatch):
     monkeypatch.setattr(RequestRead, 'units', read_units)
     monkeypatch.setattr(Attends, 'run', looked)
     monkeypatch.setattr(Attends, '_choose_round', chosen)
-    monkeypatch.setattr(SentenceAttends, 'attend', attended)
+    monkeypatch.setattr(SentenceAttends, 'mapped_look', open_looked)
     return reads, arrivals, choices, opened
 
 

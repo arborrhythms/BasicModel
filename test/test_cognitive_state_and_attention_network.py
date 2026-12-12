@@ -67,8 +67,13 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     li_cog = li.cognitive_state()
     assert li_cog.symbols is opened and li_cog.opened is opened
     li2 = li.with_cognitive(cog3)
-    assert li2.current is updated and li2.memory is primed
-    assert li2.observed is obs and li2.previous is prev
+    assert torch.equal(li2.current, updated) and torch.equal(li2.memory, primed)
+    assert torch.equal(li2.observed, obs) and torch.equal(li2.previous, prev)
+    # With a bank, each occurrence's own activity is carried in the state.
+    own = torch.rand(2, 5)
+    seated = li._replace(own=own).cognitive_state()
+    assert seated.percept_slots == 5 and torch.equal(seated.percept_own, own)
+    assert torch.equal(li.with_cognitive(seated).own, own)
 
     ms = ModelState()
     ms.set_cognitive_state(cog3)
@@ -300,3 +305,42 @@ def test_proprioception_takes_rows_of_the_field_and_the_trunk_reads_them():
         assert not torch.equal(moved[0], lit[0]) and torch.equal(moved[1], lit[1])
     with pytest.raises(ValueError):
         seated(torch.zeros(B, SEATS + 1))
+
+
+def test_percepts_are_rows_of_the_state_and_everything_and_nothing_light_them():
+    """Each occurrence of the sentence has a row after the binding seats.
+    ``everything`` lights every percept at its own activity, sought and
+    avoided alike; ``nothing`` lights no percept and no concept, and leaves
+    the binding seats and the occurrences' own activity as they were."""
+    B, V, O = 2, 8, 5
+    opened = torch.rand(B, V, 2)
+    own = torch.tensor([[1., 0.5, 0., 0.25, 1.], [0., 1., 1., 0.125, 0.5]])
+    state = CognitiveState.from_open(opened, bind_slots=2).with_percepts(own)
+    assert state.percept_slots == O and state.total_symbols == V + 2 + O
+    assert state.percept_range == slice(V + 2, V + 2 + O)
+    torch.testing.assert_close(state.percept_own, own)
+    # Seated, no percept is lit.
+    activity, lanes = state.lit_percepts()
+    assert not activity.any() and not lanes.any()
+    wide = state.everything()
+    activity, lanes = wide.lit_percepts()
+    torch.testing.assert_close(activity, own)
+    assert bool((lanes[own > 0] == 1).all()) and not lanes[own == 0].any()
+    torch.testing.assert_close(wide.symbols[:, :V], opened)
+    seats = torch.rand(B, 2, 2)
+    closed = wide.write_bind_seats(seats).nothing()
+    assert not closed.symbols[:, :V].any() and not closed.lit_percepts()[0].any()
+    torch.testing.assert_close(closed.bind_slice, seats)
+    torch.testing.assert_close(closed.percept_own, own)
+    # Proprioception's rows come after the percepts, and the base rows can
+    # be replaced alone.
+    record = torch.rand(B, 3, 2)
+    full = wide.with_proprioception(record)
+    torch.testing.assert_close(full.proprio_slice, record)
+    torch.testing.assert_close(full.lit_percepts()[0], own)
+    fresh = torch.rand(B, V, 2)
+    replaced = full.with_symbols(fresh)
+    torch.testing.assert_close(replaced.symbols[:, :V], fresh)
+    torch.testing.assert_close(replaced.proprio_slice, record)
+    with pytest.raises(ValueError):
+        full.with_percepts(own)

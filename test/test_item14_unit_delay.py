@@ -451,8 +451,8 @@ def _looks_recorded(monkeypatch, model):
                           last_given=None))
         return run(self, **kwargs)
 
-    def recorded_look(model_, bank, request, own, field=None, *, open=False, **options):
-        if paths and not open:
+    def recorded_look(model_, bank, request, own, field=None, *, lit=None, **options):
+        if paths and lit is None:
             from RequestRead import prime
             path = paths[-1]
             # The loop hands the look its step back (``previous``, the field
@@ -469,7 +469,7 @@ def _looks_recorded(monkeypatch, model):
             path['made'].append(prime(model, owner, observed, before, asked=asked))
             if path['last_given'] is not None:
                 path['given'].append(path['last_given'])
-        return look(model_, bank, request, own, field, open=open, **options)
+        return look(model_, bank, request, own, field, lit=lit, **options)
 
     def recorded_given(self, opened, memory, found):
         if paths:

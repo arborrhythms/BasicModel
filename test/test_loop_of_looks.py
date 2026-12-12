@@ -110,7 +110,7 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     look = SentenceAttends.mapped_look
     def counted(*args, **kwargs):
         result = look(*args, **kwargs)
-        if not kwargs.get('open', False):
+        if kwargs.get('lit') is None:
             events.append(('look',len(events)))
             extents.append(result[1].detach().clone())
         return result

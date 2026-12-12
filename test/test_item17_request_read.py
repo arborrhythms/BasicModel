@@ -99,10 +99,8 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
         nominate(model, one + two + lesson)
         asked, scored = [], []
         original, activity = SentenceAttends.attend, SentenceAttends.word_activity
-        def requested(model, units, *, open=False):
-            request = original(model, units, open=open)
-            if open:
-                return request
+        def requested(model, units):
+            request = original(model, units)
             request.retain_grad()
             asked.append(request)
             return request

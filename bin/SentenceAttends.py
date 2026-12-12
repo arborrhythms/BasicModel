@@ -176,7 +176,11 @@ def lit_rows(perception):
 
 def _attended_state(sal_map, activity):
     """Weighted ``(sought, avoided)`` ``.state`` ``[B, 2]`` from an occurrence salience map."""
-    occ_state = getattr(sal_map, 'state', None)
+    return _lit_state(getattr(sal_map, 'state', None), activity)
+
+
+def _lit_state(occ_state, activity):
+    """The ``.state`` ``[B, 2]`` of the occurrences' ``[B, occurrences, 2]``, weighted by their activity."""
     if occ_state is None or not activity.shape[1]:
         return activity.new_zeros((len(activity), 2))
     w = activity.clamp_min(0.).to(occ_state)
@@ -185,33 +189,37 @@ def _attended_state(sal_map, activity):
     return torch.where(total > 0, avg, 0.).clamp(0., 1.)
 
 
-def mapped_look(model, bank, request, own, field=None, *, open=False, previous=None, field_caps=None,
-                return_state=False):
-    """One look of ``request`` ``[V, B, 2]`` over ``bank`` with the occurrences'
-    own activity ``own`` ``[B, occurrences]`` at the current field
-    ``field`` ``[V, B, readings, 2]``: the returned field, the look's
-    activity over the occurrences, and each row's value under its map
-    (:func:`lit_rows`). The request is carried down by the ways back over
-    every occurrence (:func:`Salience.salience`, rule 79); an occurrence's
-    activity is its salience bounded by its own activity; the bank is read
-    once under it. Its concept evidence is the result of that reading. ``open``: attention
-    is fully open (the open look, :func:`attend`), nothing is masked, and
-    every occurrence is read at its own activity and ``[1, 1]`` ``.state``.
-    The final result holds the reading at its inventory rows."""
+def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=False, previous=None,
+                field_caps=None, return_state=False):
+    """One look over ``bank`` with the occurrences' own activity ``own``
+    ``[B, occurrences]`` at the current field ``field`` ``[V, B, readings,
+    2]``: the returned field, the look's activity over the occurrences, and
+    each row's value under its map (:func:`lit_rows`). Attention lights the
+    percepts and the bank is read once under what it lit; the concept
+    evidence is the result of that reading. A ``request`` ``[V, B, 2]`` is
+    carried down by the ways back over every occurrence
+    (:func:`Salience.salience`, rule 79), and an occurrence's activity is
+    its salience bounded by its own activity. ``lit`` gives what attention
+    lit directly, the activity ``[B, occurrences]`` and ``.state`` ``[B,
+    occurrences, 2]`` of :meth:`CognitiveState.lit_percepts`, with no
+    request: nothing is masked (``CognitiveState.everything`` is the open
+    look). ``opening``: the sentence's first read. The final result holds
+    the reading at its inventory rows."""
     from Salience import salience
     owner = model._concept_owner()
     basic = getattr(owner, 'basic_percepts', None) if owner is not None else None
     open_state = bool(getattr(owner, 'open_state_attention', False)) if owner is not None else False
-    if open:
+    if lit is not None:
+        activity, state = lit
         if (open_state and basic is not None and getattr(basic, 'state_entries', None) is not None
                 and getattr(bank, 'table', None) is not None and bank.table.shape[1] > 0):
             from BasicPercepts import stamp_bank_state
-            bank = stamp_bank_state(bank, own.new_ones((len(own), bank.table.shape[1], 2)), basic=basic)
-        reading = read_look(owner, own, bank, opening=True)
+            bank = stamp_bank_state(bank, state, basic=basic)
+        reading = read_look(owner, activity, bank, opening=opening)
         if return_state:
-            open_s = own.new_ones((len(own), 2)) if open_state else own.new_zeros((len(own), 2))
-            return reading[0], own, lit_rows(reading[1]), reading, open_s
-        return reading[0], own, lit_rows(reading[1]), reading
+            attended = _lit_state(state, activity) if open_state else own.new_zeros((len(own), 2))
+            return reading[0], activity, lit_rows(reading[1]), reading, attended
+        return reading[0], activity, lit_rows(reading[1]), reading
     sal = salience(owner, bank, request, field=field, previous=previous)
     share = sal.events
     activity = bounded(share, own)
@@ -226,11 +234,11 @@ def mapped_look(model, bank, request, own, field=None, *, open=False, previous=N
     return reading[0], activity, lit_rows(reading[1]), reading
 
 
-def look(model, bank, request, own, field=None, *, open=False):
+def look(model, bank, request, own, field=None):
     """Publish a look as the current conceptual field."""
     owner = model._concept_owner()
     owner._open_read()
-    concepts, activity, lit, reading = mapped_look(model, bank, request, own, field, open=open)
+    concepts, activity, lit, reading = mapped_look(model, bank, request, own, field)
     publish_look(owner, reading)
     return concepts, activity, lit
 
@@ -347,32 +355,13 @@ def lower(own, bank, index, rows):
     return torch.where(gone, 0., own)
 
 
-def attend(model, units, *, open=False):
+def attend(model, units):
     """Predict one located concept from the open field and STM context,
-    ``units`` ``[B, ...]``. With ``open`` attention is fully open: the
-    request is the open one (:func:`open_request`) for the ``B`` streams,
-    whatever the read would ask, and the read is not run: the open look
-    (:meth:`Attends.begin`)."""
-    if open:
-        return open_request(model, units)
+    ``units`` ``[B, ...]``."""
     att_net = getattr(model, 'attention_network', None)
     if att_net is not None:
         return att_net.sensory_request(units)
     return model.request_read(units)
-
-
-def open_request(model, like):
-    """The open request ``[V + location, B, 2]`` for the ``B`` streams of
-    ``like`` ``[B, ...]``: every concept asked for at one, nothing asked
-    against and no place asked."""
-    owner = model._concept_owner()
-    read = getattr(model, 'request_read', None)
-    V = int(owner.nVectors) if read is None else read.rows
-    from BasicPercepts import WHERE_WIRES, WHEN_WIRES
-    place = 0 if read is None else 2 * WHERE_WIRES + WHEN_WIRES
-    request = torch.zeros(V + place, len(like), 2, device=like.device)
-    request[:V, :, 0] = 1.
-    return request
 
 
 def open_look(model, sid):
@@ -501,7 +490,14 @@ class LookInputs(NamedTuple):
     history: STMAttendHistory
 
     def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0):
-        """Return the unified symbolic :class:`CognitiveState` view of this round."""
+        """The :class:`CognitiveState` of this round: the symbols, the
+        binding seats where there are any, and the percepts of the
+        sentence, each occurrence at its own activity."""
+        state = self._symbolic_state(opened, tail_seats, bind_slots)
+        # A path with no bank has no percepts to seat.
+        return state if self.own is None else state.with_percepts(self.own)
+
+    def _symbolic_state(self, opened, tail_seats, bind_slots):
         from CognitiveState import CognitiveState
 
         base = self.current
@@ -529,16 +525,10 @@ class LookInputs(NamedTuple):
         )
 
     def with_cognitive(self, cog):
-        """Return an updated ``LookInputs`` reflecting ``cog``'s symbolic tensors."""
-        if cog.base_symbols == 0 and cog.bind_slots == 0:
-            return self._replace(
-                current=cog.symbols,
-                memory=cog.primed,
-                observed=cog.observed,
-                previous=cog.previous,
-            )
+        """Return an updated ``LookInputs`` reflecting ``cog``'s tensors."""
         base = cog.effective_base
         return self._replace(
+            own=cog.percept_own if cog.percept_slots else self.own,
             current=cog.symbols[:, :base],
             memory=None if cog.primed is None else cog.primed[:, :base],
             observed=None if cog.observed is None else cog.observed[:, :base],
@@ -1801,11 +1791,13 @@ class Attends:
             # Whether a fragment runs, read once for the path: where none
             # does, a look makes no read for one.
             fragments=state.chooser.fragments_running())
-        # Look zero is the open look: attend with attention fully open
-        # (:meth:`_seen`). It takes no unit, consults no chooser and takes
-        # no round; what it returned is the loop's first buffer.
-        request = attend(model, self.present, open=True)
-        _, looked, lit, open_reading = mapped_look(model, bank, request, own, open=True)
+        # Look zero is the open look: ``everything()`` on the percepts, and
+        # the concepts its reading returns (:meth:`_seen`). It takes no
+        # unit and no request, consults no chooser and takes no round; what
+        # it returned is the loop's first buffer.
+        from CognitiveState import CognitiveState
+        wide = CognitiveState.from_open(held).with_percepts(own).everything()
+        _, looked, lit, open_reading = mapped_look(model, bank, None, own, lit=wide.lit_percepts(), opening=True)
         owner._open_read()
         publish_look(owner, open_reading)
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
@@ -2372,14 +2364,14 @@ class Attends:
         return percepts, kept, where
 
     @staticmethod
-    def _trace(model, owner, observed, before, rows, request, *, open=False, previous=None, graph=None):
+    def _trace(model, owner, observed, before, rows, request, *, previous=None, graph=None):
         """What a look's cycle leaves (:func:`RequestRead.prime`): masked on
         the way down by ``request`` carried down
-        (:func:`Salience.concepts_asked`), or, ``open`` (the open look),
-        nothing masked."""
+        (:func:`Salience.concepts_asked`), or, with no request (the open
+        look, ``CognitiveState.everything``), nothing masked."""
         from RequestRead import prime
         asked = None
-        if not open:
+        if request is not None:
             from Salience import concepts_asked
             asked = concepts_asked(owner, request[:model.request_read.rows].detach(), previous).transpose(0, 1)
         if graph is None:
@@ -2486,7 +2478,7 @@ class Attends:
         owner._make_delay('concept', held.shape[1], B, held.device)
         observed = owner._concept_delay_opening.transpose(0, 1).clamp(0., 1.).clone()
         # The open look's cycle: attention fully open, nothing masked.
-        self.opening_primed = (observed, Attends._trace(model, owner, observed, None, None, None, open=True))
+        self.opening_primed = (observed, Attends._trace(model, owner, observed, None, None, None))
         # What the opening had one step back: the opening before it.
         self.opening_before = owner._concept_delay_previous.transpose(0, 1).clone()
         return self.opening_primed
