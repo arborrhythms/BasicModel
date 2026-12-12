@@ -108,6 +108,19 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         assert mnet.tail_proj.weight.grad is not None and bool(mnet.tail_proj.weight.grad.ne(0).any())
         assert mnet.emit_query.weight.grad is not None and bool(mnet.emit_query.weight.grad.ne(0).any())
         assert mnet.where_head.weight.grad is not None and bool(mnet.where_head.weight.grad.ne(0).any())
+
+        # The same nonzero learned displacement scales with the grid.
+        with torch.no_grad():
+            mnet.where_head.bias.fill_(1.)
+            steps = []
+            for spacing in (1., .25):
+                sample = grid.new_zeros((2, WHERE_WIRES))
+                sample[1, 0] = spacing
+                _, place = mnet.project_concepts(cog, encoded=model.shared_encoding(cog),
+                                                  count=count, capacity=8, text_grid=sample)
+                steps.append(place)
+                torch.testing.assert_close(place.norm(dim=-1), place.new_full((1,), spacing))
+            torch.testing.assert_close(steps[0], 4 * steps[1], rtol=0, atol=0)
     finally:
         model.End()
 

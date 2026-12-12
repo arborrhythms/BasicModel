@@ -40,12 +40,17 @@ def command_trial(model, pairs, rounds, *, probes=None):
     data = model.inputSpace.data
     data.has_supervised_outputs = True
     data.text_answers = {'train': [], 'validation': []}
-    optimizer = model.getOptimizer()
+    from SyntheticMath import ECHO_LEARNING_RATE
+    optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE)
     source = model.inputSpace
     question = What.inference(0, split='train')
     teacher = What.supervised(0)
 
     def present(text, question, train):
+        # Each request stands alone. The preceding command must not
+        # supply a cue to the bare name or leak its answer into training.
+        model.dispatch_per_row_reset([True])
+        model.dispatch_soft_reset()
         with torch.set_grad_enabled(train):
             batch, _ = model.runBatch(train=train, optimizer=optimizer, batchSize=1, split='train',
                 questions=(question,), batch_override=(source.prepInput([text]), torch.empty(1, 0)))

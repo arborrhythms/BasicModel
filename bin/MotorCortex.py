@@ -255,7 +255,13 @@ class MotorNetwork(nn.Module):
             grid_fallback = grid.index_select(0, c_idx)
         else:
             grid_fallback = torch.zeros((B, WHERE_WIRES), device=dev, dtype=net_dtype)
-        stroke_where = grid_fallback + self.where_head(h)
+        offset = self.where_head(h)
+        if grid is not None and grid.shape[0] > 1:
+            # Express a learned displacement in address steps. Ladder wire
+            # pitch varies with the capacity of the address registry.
+            pitch = (grid[1] - grid[0]).float().norm() / math.sqrt(WHERE_WIRES)
+            offset = offset.to(grid_fallback) * pitch
+        stroke_where = grid_fallback + offset
         return motor_concepts, stroke_where
 
     def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,

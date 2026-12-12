@@ -151,7 +151,11 @@ def read_once(model, index, word, *, answered, train, optimizer):
             read(model, word, training=train, optimizer=optimizer)
         return None
     finally:
+        # Each item is a new document, as in Teacher.teach_stage. Keep
+        # the learned vocabulary but end the previous observation's delay.
         model.End()
+        model.dispatch_per_row_reset([True])
+        model.dispatch_soft_reset()
 
 
 def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
@@ -172,7 +176,7 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
             monkeypatch.setattr(data, 'has_supervised_outputs', True)
             monkeypatch.setattr(data, 'text_answers', {'train': list(texts), 'validation': []})
         observed = Observed(model, monkeypatch)
-        optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE if grammar else None)
+        optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE)
         rounds = int(os.environ.get('ROUNDS', '3'))
         running, curve, echoed = 0, [], 0
         for r in range(rounds + 1):
