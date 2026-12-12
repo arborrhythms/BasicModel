@@ -848,6 +848,19 @@ the green-suite branch. They do not qualify the Item 1.1 exit.
   It exhausted one word at age 0.00. Exit 1 in 146.760 seconds, peak
   1,783,548,352 bytes. Both processes ran under 8 GiB and 1,800-second caps.
 
+- Retaining one sensory opening per stream extended this experiment to
+  novel names. In the three-epoch bounded run with the same configuration,
+  `pretrain_to_age.py` advanced from 0.00 to **0.70** after one pass.
+  Delayed recall rose from 0/8 to 8/8 and remained 8/8 after reload and
+  through all three attempts at form recognition. The runner saved
+  `age-0.70.ckpt` and exhausted recognition at 4/8. Exit 1 in 204.401
+  seconds, peak 2,175,339,520 bytes. A fresh `SyntheticMath.py` course
+  passed echo 19/19 after one round and reported `learning` at number
+  names. Exit 0 in 57.331 seconds, peak 1,563,445,408 bytes. On a separate
+  ArborStudio snapshot, all three X17 trials transferred 19/19 but finished
+  at 0/4 delayed. The age checkpoint alone does not demonstrate sustained
+  X17 recall.
+
 ### Follow-up checks before the next full sweep
 
 - Run `20261212-140928-59d1f8` repeated the free-reader result on
