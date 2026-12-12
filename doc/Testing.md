@@ -826,6 +826,28 @@ baseline. Their counts overlap the default suite.
   new parthood arms painted strokes but missed the required yes/no pair.
   The structural results alone do not qualify either lesson.
 
+### Experimental transfer and recall, 2026-12-12
+
+The experimental branch of the motor path kept unregistered native readings
+for the current sentence, decoded the prior opening separately and trained
+the spelling of painted strokes. These measurements include work outside
+the green-suite branch. They do not qualify the Item 1.1 exit.
+
+- Three unseeded X17 trials on ArborStudio and three local trials each
+  reached 4/4 practiced and 19/19 held-out words. Delayed recall after each
+  pass was 1→3→4, 1→1→4 and 1→1→4 on ArborStudio, and 0→0→0, 0→0→0
+  and 1→0→2 locally, each out of four. The snapshots differed in seven
+  modules including attention and expectation, so this comparison cannot
+  isolate a hardware effect.
+- With the experimental motor path and direct field feedback, a fresh
+  three-round CPU `SyntheticMath.py` course with four facts passed held-out
+  echo 19/19 in round one after starting at 0/19. The course reported
+  `learning` at number names. Exit 0 in 74.900 seconds, peak 1,500,104,816
+  bytes. The corresponding three-epoch `pretrain_to_age.py` run with
+  `MM_corpus_lessons.xml` and target 0.75 scored 0/8 on all four assessments.
+  It exhausted one word at age 0.00. Exit 1 in 146.760 seconds, peak
+  1,783,548,352 bytes. Both processes ran under 8 GiB and 1,800-second caps.
+
 ### Follow-up checks before the next full sweep
 
 - Run `20261212-140928-59d1f8` repeated the free-reader result on

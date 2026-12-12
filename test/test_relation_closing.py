@@ -185,7 +185,6 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
         plans.append([record['reference'] for record in closing._planned.values()
                       if not record['children']])
         return preflight(closing)
-    monkeypatch.setattr(PartClosing, 'preflight', observe)
     close = PartClosing.close
     seat_counts = []
     def observe_seats(closing, *args, **kwargs):
@@ -193,7 +192,17 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
         result = close(closing, *args, **kwargs)
         seat_counts.append((before, sum(len(layer._tensor_rows) for layer in closing.alloc._layers.values())))
         return result
-    monkeypatch.setattr(PartClosing, 'close', observe_seats)
+    # The same native writer also closes thoughts produced after the
+    # reading. Those can introduce new descriptions of their own. Measure
+    # each presented clause as it enters the writer, one per source row.
+    import Models
+    append_observed = Models._append_observed_meaning
+    def observed_clause(*args, **kwargs):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(PartClosing, 'preflight', observe)
+            scoped.setattr(PartClosing, 'close', observe_seats)
+            return append_observed(*args, **kwargs)
+    monkeypatch.setattr(Models, '_append_observed_meaning', observed_clause)
     from Comprehension import Evaluation
     finish, objects = Evaluation.finish, []
     def observe_objects(evaluation, **kwargs):
@@ -227,7 +236,8 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
             torch.testing.assert_close(objects[b][1], word_view(source, 'object_ids')[b, valid[b]], rtol=0, atol=0)
             assert bool((expected > 0).all())
         from Memory import SYMBOL
-        assert plans and all(ref is not None and ref[0] == SYMBOL for plan in plans for ref in plan)
+        assert len(plans) == len(inputs) and all(plans)
+        assert all(ref is not None and ref[0] == SYMBOL for plan in plans for ref in plan)
         assert seat_counts and all(before == after for before, after in seat_counts)
         torch.testing.assert_close(model.symbolSpace.ltm_store.relations('definition'), definitions)
     finally:
