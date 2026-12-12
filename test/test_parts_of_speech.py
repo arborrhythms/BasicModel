@@ -122,21 +122,9 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
             # occurrences of the delimiter with the same word identity.
             words = winner.word_ids.tolist()
             assert len(words) == 5
-            stack, trees = [], {}
-            for kind, op, position in winner.actions.tolist():
-                if kind == 0:
-                    span = (position,)
-                    stack.append(span); trees[span] = position
-                elif kind == 1:
-                    rule = model.languageSpace._compose_binary_rules[op]
-                    if rule.method_name == 'bind':
-                        continue  # The other operand is an off-stack field.
-                    right, left = stack.pop(), stack.pop()
-                    span = left + right
-                    trees[span] = (rule, left, right)
-                    stack.append(span)
-                elif kind == 3:
-                    stack[-2:] = reversed(stack[-2:])
+            # A captured decision can precede an operand that did not
+            # survive the final forest. Replay in decision order.
+            trees = {(i,): i for i in range(len(words))}
             for state in states:
                 def carried(span):
                     tree = trees[span]
@@ -157,6 +145,10 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
                 for i,span in enumerate(state['spans']):
                     expected_probability = carried(span)
                     torch.testing.assert_close(state['kwargs']['occupation'][b,i].cpu(),expected_probability,rtol=0,atol=0)
+                if state['kind'] == 1 and state['stack_arity'] == 2:
+                    left, right = state['spans']
+                    rule = model.languageSpace._compose_binary_rules[state['operation']]
+                    trees[left + right] = (rule, left, right)
         return result
     monkeypatch.setattr(model,'_commit_sentence',committed)
     with prompt_need(model,['what is red ?','what is blue ?']):
