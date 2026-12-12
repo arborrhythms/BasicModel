@@ -323,6 +323,12 @@ A tree rule takes its operands from nodes of the STM tree and leaves its result 
 
 `whole` is `part` with its operands exchanged. `bind`, `symbolize` and `pending` take `I1` as their head, and `surface` takes `I2`.
 
+#### Application consumes arity, recursion consumes time, and abstraction increases order.
+
+In the proposed curried reading, `helps(Alec)` still takes one argument. It can accept `Bea` on a later tick at the same conceptual order as `helps`. Here arity counts unfilled argument places. The temporal arity described under **Nouns and verbs** counts the ticks a concept reads. A further application need not raise the verb or its next operand.
+
+[Item 1.0](plans/2026-12-11-stm-roots-in-cognition.md) proposes keeping the verbal tree as the scratchpad for constructing an object tree. STM holds the roots, cognition executes the trees, and MTM manages their temporary nodes.
+
 ### Thoughts
 
 A thought takes one or two operands, each of a stated kind.
