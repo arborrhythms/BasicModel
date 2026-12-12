@@ -857,9 +857,15 @@ isolated scoring benchmark. The tests compare scores and gradients with the
 untiled formula. All seats still participate, including padding.
 
 The prepared text path avoids specializing on the length of the Python bank
-tuple. Changing text width can still recompile the pyramid match because
-`Layers.Error.pyramid_match` computes the next power of two with
-`bit_length()`. Spelling and surface buckets can also change. Measure
+tuple. The initial X18 run also specialized `Layers.Error.pyramid_match` on
+power-of-two padding. In the CPU repair at `801e902f45`, a custom operator
+computes padding and pyramid depth on the concrete inputs. Its backward
+replays those levels and preserves the gradient split at ties.
+The [dynamic-width test](../test/test_pyramid_match.py) passed locally and
+on ArborStudio. Across width pairs (4, 6), (7, 5), (8, 9) and (17, 13),
+AOTAutograd captured one forward and one backward graph. Both outputs
+and both input gradients matched the reference exactly.
+Spelling and surface buckets can still change. Measure
 first-round allocation, recompiles and throughput again on MPS at B=8
 with the original 0.60 watermark before closing X18.
 
