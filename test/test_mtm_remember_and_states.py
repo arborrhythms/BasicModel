@@ -197,11 +197,11 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         roots = [next((row for row in range(len(ltm))
                        if torch.allclose(_what(ltm, ltm.slots[row]),
                                          _what(ltm, ltm._fit(next(root for s, _, _, root in observed_records if s == k))),
-                                         atol=1e-4) and ltm.wff_of(row)), None)
+                                         atol=1e-4) and ltm.holders_of(row)), None)
                  for k in (1, 2)]
         assert None not in roots and roots[0] != roots[1]
-        wffs = model.ltm.wff_of(roots[0])
-        assert len(wffs) == 1 and set(model.ltm.clauses_of(wffs[0])) == set(roots)
+        wffs = model.ltm.holders_of(roots[0])
+        assert len(wffs) == 1 and set(model.ltm.operands_of(wffs[0])) == set(roots)
         assert not hasattr(model.ltm, "_state_codes")
         assert not hasattr(model._concept_owner().mtm, "retrieved")
         assert not hasattr(model._concept_owner().mtm, "_retrieved_meta")

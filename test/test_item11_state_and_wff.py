@@ -289,16 +289,21 @@ def test_two_clauses_write_one_wff_row_and_a_shared_part_is_one_row():
     r1, r2 = out['roots']
     wff = out['wff']
     assert wff is not None and r1 != r2
-    assert ideas.is_wff(wff) and not ideas.is_wff(r1)
-    assert set(ideas.clauses_of(wff)) == {r1, r2}
-    assert ideas.wff_of(r1) == (wff,) and ideas.wff_of(r2) == (wff,)
+    # The join is AND over the two clauses: a node like any other, with
+    # its two operands at their places and a ``.what`` of its own.
+    assert ideas.operands_of(wff) == (r1, r2)
+    assert ideas.holders_of(r1) == (wff,) and ideas.holders_of(r2) == (wff,)
+    assert bool(_what(ideas, ideas.slots[wff]).any())
+    from Layers import Ops
+    torch.testing.assert_close(_what(ideas, ideas.slots[wff]),
+        _what(ideas, Ops._conjunction_kernel(ideas.slots[r1], ideas.slots[r2])))
     # "The man" is one idea with two wholes.
     man_row = ideas.row_by_content(man)
     assert sum(bool(torch.allclose(ideas.slots[r], ideas._fit(man))) for r in range(len(ideas))) == 1
     wholes = ideas.parts.wholes(ideas.occurrence_reference(man_row))
     assert len(wholes) == 2
-    # From one clause, the relation to the WFF leads to the other.
-    assert set(ideas.clauses_of(ideas.wff_of(r1)[0])) - {r1} == {r2}
+    # From one clause, its join leads to the other.
+    assert set(ideas.operands_of(ideas.holders_of(r1)[0])) - {r1} == {r2}
 
 
 def test_one_clause_writes_no_wff_row():
@@ -308,7 +313,7 @@ def test_one_clause_writes_no_wff_row():
     out = ideas.write_wff([clause])
     assert out['wff'] is None and len(out['roots']) == 1
     assert len(ideas) == 3 and len(ideas.parts) == 2
-    assert ideas.wff_of(out['roots'][0]) == ()
+    assert ideas.holders_of(out['roots'][0]) == ()
     # Written again, it is held again: no row is reused.
     again = ideas.write_wff([clause])
     assert again['roots'] != out['roots'] and len(ideas) == 6 and len(ideas.parts) == 4
@@ -341,10 +346,22 @@ def test_equal_roots_over_exchanged_operands_are_two_ideas():
     assert ideas.operands_of(first) == tuple(reversed(ideas.operands_of(second)))
 
 
-def test_a_silent_idea_is_not_a_wff():
-    ideas = _ideas(8)
-    silent = ideas.append_idea(torch.zeros(8), trust=1.)
-    assert not ideas.is_wff(silent)
+def test_three_clauses_are_joined_left_to_right_and_forgotten_as_one():
+    from Forgetting import forget, ForgettingConfig
+    ideas = _ideas(8, capacity=16)
+    clauses = [_clause_of(_stm_tree([torch.randn(8)], [(-1, -1)], vine=[0])) for _ in range(3)]
+    out = ideas.write_wff(clauses)
+    a, b, c = out['roots']
+    inner, last = ideas.operands_of(out['wff'])
+    assert last == c and ideas.operands_of(inner) == (a, b)
+    assert len(ideas) == 5 and len(ideas.parts) == 4
+    # The sentence has one head, its last join, and goes whole.
+    assert ideas.holders_of(out['wff']) == ()
+    names = set(ideas.row_names[:5].tolist())
+    while len(ideas) < 13:
+        ideas.write_wff(clauses[:1])
+    forget(ideas, ForgettingConfig(high_water=.75, low_water=.5))
+    assert not names & set(ideas.row_names[:len(ideas)].tolist())
 
 
 def test_what_is_said_twice_is_held_twice_each_with_its_own_evidence():
@@ -452,7 +469,7 @@ def test_a_query_every_clause_answers_alike_returns_one_answer():
     assert {int(r) for r in rows} == set(out['roots'])
     # Each clause says so with its own tree, and the two are one WFF.
     assert all(None not in ideas.operands_of(int(r)) for r in rows)
-    assert ideas.wff_of(int(rows[0])) == ideas.wff_of(int(rows[1])) == (out['wff'],)
+    assert ideas.holders_of(int(rows[0])) == ideas.holders_of(int(rows[1])) == (out['wff'],)
 
 
 def test_a_query_the_clauses_answer_differently_returns_both_with_evidence():
@@ -466,7 +483,7 @@ def test_a_query_the_clauses_answer_differently_returns_both_with_evidence():
     s2['truth'][2] = torch.tensor([0.25, 0.0])
     out = ideas.write_wff([s1, s2])
     tele_row = ideas.row_by_content(tele)
-    answers = _who(ideas, ideas.clauses_of(out['wff']), helped_row=tele_row)
+    answers = _who(ideas, ideas.operands_of(out['wff']), helped_row=tele_row)
     # Each answer is this WFF's own idea of who had it: no row of the
     # earlier WFF is reused.
     earlier = {ideas.row_by_content(alec), ideas.row_by_content(bea)}
@@ -644,7 +661,7 @@ def test_loop_remember_leaves_stm_and_one_clause_writes_no_wff_row(tmp_path, mon
         rows = [row for row in range(before, len(model.ltm))
                 if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, model.ltm._fit(root_vec)), atol=1e-4)]
         assert rows and len(model.ltm) >= before + 1
-        assert all(model.ltm.wff_of(row) == () for row in rows)
+        assert all(model.ltm.holders_of(row) == () for row in rows)
         assert not hasattr(model.ltm, '_state_codes')
     finally:
         model.End()
@@ -676,12 +693,11 @@ def test_loop_repeat_fails_and_two_roots_write_one_wff(tmp_path, monkeypatch):
             # other rows of that content are other ideas (no row is reused).
             roots.append(next((row for row in range(len(model.ltm))
                                if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, vec), atol=1e-4)
-                               and model.ltm.wff_of(row)), None))
+                               and model.ltm.holders_of(row)), None))
         assert None not in roots and roots[0] != roots[1]
-        wffs = model.ltm.wff_of(roots[0])
-        assert len(wffs) == 1 and model.ltm.wff_of(roots[1]) == wffs
-        assert set(model.ltm.clauses_of(wffs[0])) == set(roots)
-        assert model.ltm.is_wff(wffs[0]) and not model.ltm.is_wff(roots[0])
+        wffs = model.ltm.holders_of(roots[0])
+        assert len(wffs) == 1 and model.ltm.holders_of(roots[1]) == wffs
+        assert set(model.ltm.operands_of(wffs[0])) == set(roots)
     finally:
         model.End()
 
@@ -1211,9 +1227,9 @@ def test_two_lane_evidence_is_forgotten_with_its_node():
     root = first['roots'][0]
     against = next(row for row in range(len(ideas)) if float(ideas.trust[row]) < 0)
     assert list(ideas.parts.wholes(ideas.occurrence_reference(against))) == [ideas.occurrence_reference(root)]
-    # The against row is no operand and makes its for row no WFF.
+    # The against row is no operand and no holder holds it.
     assert None not in ideas.operands_of(root) and against not in ideas.operands_of(root)
-    assert not ideas.is_wff(root) and ideas.wff_of(against) == ()
+    assert ideas.holders_of(against) == ()
     names = {ideas.row_name(row) for row in range(4)}
     while len(ideas) < 13:
         sentence((1., 0.))

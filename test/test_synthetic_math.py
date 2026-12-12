@@ -297,7 +297,12 @@ def test_generated_clauses_retain_ordered_operands_in_one_wff():
         assert len(rows) == len({tuple(c) for c in clauses})
         assert (written['wff'] is not None) == (len(rows) >= 2)
         if written['wff'] is not None:
-            assert set(store.clauses_of(written['wff'])) == set(rows)
+            # The joins are AND, left to right: down the first operands.
+            node, joined = written['wff'], []
+            for _ in range(len(rows) - 1):
+                node, last = store.operands_of(node)
+                joined.append(last)
+            assert set(joined + [node]) == set(rows)
         said = set()
         for row in rows:
             first, second = store.operands_of(row)

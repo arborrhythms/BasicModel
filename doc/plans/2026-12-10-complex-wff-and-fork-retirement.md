@@ -72,13 +72,13 @@ At sentence close the winning records are written to LTM, as they are now, but a
 | --- | --- |
 | Each node of each clause | One new row of `Ideas` (`append_idea`). No row the store already holds is reused |
 | Each child of each node | One row of `Relations`, part to whole, with the child's position |
-| The WFF | One row of `Ideas` with no `.what`, at the sentence's place and tick |
-| Each clause of the WFF | One row of `Relations`, the clause's root to the WFF's row, with no position |
+| The WFF | Its clauses joined by AND, left to right (Alec, 2026-12-11: "AND, OR, NOT all seem to be operations that act on sentences and return sentences"): each join a row of `Ideas` like any other node, its `.what` the conjunction of its operands' and its evidence their meet. The grammar's names are `conjunction`, `disjunction` and `not` |
+| Each clause of the WFF | An operand of a join, at its place |
 
 - **Shared parts.** STM is a tree, with one parent per node. LTM is a graph: within one WFF, a node two clauses share is one row with two wholes. "The man" in S₁ and in S₂ of one sentence is the same idea. Across sentences nothing is shared: what is said twice is held twice (Alec, 2026-12-11). If rows are ever merged, that belongs to forgetting, on the host and between sentences.
 - **Ordered operands.** "Alec helped Bea" and "Bea helped Alec" are two roots over different trees. Who helped whom is read from each clause's own relations. `append_relation(part, whole, ...)` has no argument for position today; one is needed, since two children exchanged at one node are otherwise the same pair of rows.
 - **The WFF's row replaces the event label.** Clauses are grouped now by `source_event_id`, a key held beside the store. Grouping by relation keeps the WFF in the graph, where a query can follow it.
-- **One clause.** A row with one clause writes that clause and no WFF row. "Alec typed" is stored as it is today.
+- **One clause.** A row with one clause writes that clause and no join. "Alec typed" is stored as it is today.
 
 ### Reading a WFF back
 
@@ -89,7 +89,7 @@ No operator is added. `query` matches by content against clause rows and brings 
 | "Did someone help?" | Every clause matches. They agree. |
 | "Who helped Bea?" | The clause whose tree has Bea in the helped position matches best. Its other operand is the answer. |
 | "Who had the telescope?" | Two clauses match, with different answers. Both are returned with their evidence; `measure` decides, or leaves both standing. |
-| "What else was said of this?" | From a clause, follow its relation to the WFF's row and back to the other clauses. |
+| "What else was said of this?" | From a clause, its join (`holders_of`) and that join's other operand (`operands_of`). |
 
 A read may match on `.state` only as it matches on place and time: as part of what the clause's concepts carry ([State attention](2026-12-10-open-state-attention.md)).
 
@@ -185,7 +185,7 @@ No label is kept beside the store, and no write looks for a row to reuse.
 
 ## Acceptance checks
 
-- **Two clauses, one WFF.** A row that calls `remember` on two closed roots writes two clause roots, one WFF row, and two relations from the roots to it.
+- **Two clauses, one WFF.** A row that calls `remember` on two closed roots writes two clause roots and one join over them, with two placed relations.
 - **One clause, no WFF row.** A row with one `remember` writes what it writes today.
 - **STM untouched.** After `remember`, STM holds exactly the nodes it held before.
 - **No repeat.** A second `remember` on the same root writes nothing and is charged as a failed precondition. A root rebuilt from the same parts writes a second clause.
@@ -219,7 +219,7 @@ Built 2026-12-11. The checks are in `test/test_item11_state_and_wff.py`.
 | The cover | `ValueOps.remember_clause`, `clause_field`, `cover_loss`, `residual_field` | `D(S)` is the decoded value of each concept: evidence for it where positive, against it where negative. |
 | The charge | `Models.py`, `memory.remember_reconstruction` | `ℓ_K` once for each row present, which is `ℓ_0` where nothing was remembered. |
 | The residual | `Attends._choose_round` | After a `remember` the round's cognitive state is given the residual as its open field. The [Attention specification](2026-12-10-attention-look-act.md), written later, removes the open field from that network's inputs; when it is built the residual leaves with it. |
-| The writer | `Memory.Ideas.write_wff`, with `wff_of`, `clauses_of`, `operands_of`, `places_of`, `is_wff` | A second writer beside the close path's own. The write is planned before a row is touched and writes nothing where the store has not the room. An idea given as both operands holds both places. A WFF's row has no `.what` and has unordered parts. The WFF's row holds its time and no place. |
+| The writer | `Memory.Ideas.write_wff`, with `holders_of`, `operands_of`, `places_of` | A second writer beside the close's |
 | Position | `Relations.position`; `append_relation(..., position=)` | 0 unordered, 1 the first operand, 2 the second. A checkpoint of before positions loads as unordered. |
 | The label | Removed | `state_code`, `dedup_state`, `_state_codes`, `_dedup_state_row`, `ComplexWFF`, `measure_in_state`, `query_across_states`, `remember_to_ltm`. `append_meaning(by_content=True)` finds a row by content. |
 
@@ -263,7 +263,7 @@ Codex reviewed `95c9d23a2b` and Alec ruled on the open points the same day. What
 | The correction | Correct for a drawn choice | Scaled by the chance of the draw |
 | Shared reading terms weighed two; the round credit scaled with the trials under `separateChooser` | Yes | Counted once |
 | Only the first row of a content was compared; evidence lost on reuse | Yes | Moot: no row is reused (Alec) |
-| A zero vector read as a WFF | Yes | A WFF's row must also hold unordered parts |
+| A zero vector read as a WFF | No longer arises: a join has a `.what`, and no reader tells a WFF's row from another |
 | A full store dropped the write though reuse would fit | Yes | The writer counts what it needs and writes nothing where it does not fit; the model counts refusals in `_wff_writes_refused` |
 | An unfinished cue passed the closed check | Yes | `STMChunks.closed` takes the grammar's `pending` and `compound` operators |
 | A unary operator is no part of an idea's identity | True, and as specified: `Ideas` holds no operator | Not changed |

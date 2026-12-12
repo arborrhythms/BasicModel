@@ -2375,9 +2375,9 @@ class Memory(MemoryStore, nn.Module):
             node two clauses share, the same content over the same operands,
             is one idea with two wholes. Each operand is one relation from
             it to its node, with its place, and an idea given as both
-            operands holds both places. The WFF's row has no ``.what``; each
-            clause's root is related to it, unordered. One clause writes no
-            WFF row.
+            operands holds both places. Two or more clauses are joined by
+            AND, left to right: each join is a node over its two operands.
+            One clause writes no join.
 
             A node of two-lane evidence holds two rows, its for row and its
             against row. The against row is a part of the for row, by a
@@ -2385,8 +2385,8 @@ class Memory(MemoryStore, nn.Module):
             forgotten together.
 
             The write is planned before a row is touched. Returns ``roots``
-            (a row for each clause) and ``wff`` (the WFF's row, or
-            ``None``); ``None`` and nothing written where the store has not
+            (a row for each clause) and ``wff`` (the row of the last join,
+            the sentence's head, or ``None``); ``None`` and nothing written where the store has not
             the room."""
             if self._defer_idea_op('write_wff', clauses, trust=trust):
                 return None
@@ -2422,11 +2422,28 @@ class Memory(MemoryStore, nn.Module):
                     index = planned(clause, root, {})
                     if index not in roots:
                         roots.append(index)
+            # Clauses are joined by AND, an operation on sentences that
+            # returns a sentence (Alec, 2026-12-11): each join is a node like
+            # any other, its two operands at their places, its ``.what`` the
+            # conjunction of theirs and its evidence their meet. The time and
+            # place it holds are those of its newer operand, its head.
+            top = None
+            if len(roots) >= 2:
+                from Layers import Ops
+                top = roots[0]
+                for index in roots[1:]:
+                    (left, lpair, lorder, _), (right, rpair, rorder, _) = made[top], made[index]
+                    joined = Ops._conjunction_kernel(self._fit(left), self._fit(right))
+                    if ws is not None and int(ws) >= WHERE_WIRES:
+                        band = slice(int(ws) - WHERE_WIRES, int(ws) + 4)
+                        joined = joined.clone()
+                        joined[band] = self._fit(right)[band]
+                    pair = (min(lpair[0], rpair[0]), max(lpair[1], rpair[1]))
+                    made.append((joined, pair, max(lorder, rorder), [top, index]))
+                    top = len(made) - 1
             # A node of two-lane evidence holds two rows.
             rows_needed = sum(max(1, sum(1 for v in pair if v)) for _, pair, _, _ in made)
             links_needed = sum(len(set(kids)) + int(all(pair)) for _, pair, _, kids in made)
-            if len(roots) >= 2:
-                rows_needed, links_needed = rows_needed + 1, links_needed + len(roots)
             if (len(self) + rows_needed > self.capacity
                     or len(self.parts) + links_needed >= self.parts.capacity):
                 return None
@@ -2443,50 +2460,18 @@ class Memory(MemoryStore, nn.Module):
                 for place, kid in enumerate(kids):
                     self.parts.add(self.occurrence_reference(written[kid]), whole, truth_plus=1., position=place)
                 written.append(row)
-            root_rows = tuple(written[index] for index in roots)
-            wff = None
-            if len(root_rows) >= 2:
-                wff = self.append_idea(self.slots.new_zeros(self.nDim), trust=float(trust))
-                whole = self.occurrence_reference(wff)
-                for row in root_rows:
-                    self.parts.add(self.occurrence_reference(row), whole, truth_plus=1.)
-            return dict(roots=root_rows, wff=wff)
+            return dict(roots=tuple(written[index] for index in roots),
+                        wff=None if top is None else written[top])
 
-        def is_wff(self, row):
-            """Whether the idea at ``row`` is a WFF's row: it has no ``.what``
-            (nothing but its time) and it groups clauses, which are its parts
-            without a place. A silent idea groups nothing and is not one."""
-            point = self.slots[int(row)]
-            ws = self.when_start
-            if ws is not None:
-                point = torch.cat((point[:int(ws)], point[int(ws) + 4:]))
-            if bool(point.any()):
-                return False
-            whole = self.occurrence_reference(row)
-            # A clause is held for; an against row is held against, by its for row.
-            return any(ref[0] == OCCURRENCE and not self.places_of(ref, whole)
-                       and float(self.parts.evidence(self.parts.find(ref, whole))[0]) > 0
-                       for ref in self.parts.parts(whole))
-
-        def wff_of(self, row):
-            """The rows of the WFFs that hold the clause at ``row``."""
+        def holders_of(self, row):
+            """The rows of the ideas that hold the idea at ``row`` as an
+            operand: its wholes at a place. Where clauses are joined, a
+            clause's holder is its join."""
             mine = self.occurrence_reference(row)
             out = []
             for kind, name in self.parts.wholes(mine):
-                if kind != OCCURRENCE:
-                    continue
-                index = self.index_of_row(name)
-                if (index is not None and self.is_wff(index)
-                        and self.position_of(mine, (kind, name)) is None):
-                    out.append(int(index))
-            return tuple(out)
-
-        def clauses_of(self, wff):
-            """The rows of the clauses of the WFF at ``wff``."""
-            out = []
-            for kind, name in self.parts.parts(self.occurrence_reference(wff)):
                 index = self.index_of_row(name) if kind == OCCURRENCE else None
-                if index is not None:
+                if index is not None and self.position_of(mine, (kind, name)) is not None:
                     out.append(int(index))
             return tuple(out)
 
