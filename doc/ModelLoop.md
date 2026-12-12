@@ -329,6 +329,88 @@ In the proposed curried reading, `helps(Alec)` still takes one argument. It can 
 
 [Item 1.0](plans/2026-12-11-stm-roots-in-cognition.md) proposes that both the verbal tree and the object tree live in cognition. The verbal tree serves as the scratchpad for constructing the object tree. Its unfinished phrases are themselves cognitive objects, typically around Order 1. STM holds ordered references to active roots of both trees. MTM manages their temporary nodes.
 
+#### Proposed sentence syntax for Item 1.0
+
+Working draft for [`complete.grammar`](../data/complete.grammar). The productions
+below describe the understanding that a verbal tree constructs. The operator
+tables above describe the current implementation.
+
+`S` is the start symbol. `S0` describes a perceptual event or idea. `S1` relates
+understandings or combines judgments. These are grammatical categories. Conceptual
+order depends on the operands and the abstractions used to construct them.
+An `S1` can itself be an operand of another relation, so two categories suffice
+even when cognition uses many orders.
+
+```text
+S  → S0 | S1
+
+S0 → event
+   | intersection(S0, S0)
+   | union(S0, S0)
+   | ignore(S0)
+   | add(S0, S0)
+   | subtract(S0, S0)
+   | multiply(S0, S0)
+   | divide(S0, S0)
+
+S1 → mereology(S, S)
+   | conjunction(S1, S1)
+   | disjunction(S1, S1)
+   | negate(S1)
+   | ignore(S1)
+
+mereology(A, B)
+   → part(A, B)
+   | whole(A, B)
+   | overlap(A, B)
+   | underlap(A, B)
+   | complement(A, B)
+   | connected(A, B)
+   | boundary(A, B)
+   | internalIdentity(A, B)
+   | externalIdentity(A, B)
+   | isomorphicIdentity(A, B)
+   | referentialIdentity(A, B)
+```
+
+At `S0`, `intersection` and `union` combine activity in the perceptual field.
+The only negative operation is `ignore` (`non`), which clears both evidence lanes
+and preserves the form. Ignoring a tree leaves open whether it is there.
+At `S1`, `negate` (`not`) exchanges the lanes and can express the judgment that
+the tree is absent. Arithmetic acts on each lane separately.
+
+An operand of either category may be transformed before use. In the following
+schema, `X` stands for either `S0` or `S1`. The transformation preserves the
+grammatical category. `lift` and `lower` change conceptual order by one where
+that projection exists. `measure` cancels shared evidence.
+
+```text
+X → lift(X) | lower(X) | measure(X)
+```
+
+**Parthood, typing and implication.** Read `part(A, B)` in English operand order,
+“A is part of B.” For “A is a B,” keep the token first and raise the type before
+applying `part`. Lifting the completed relation would instead take that relation
+itself as an object.
+
+```text
+part(wheel, bicycle)       the wheel is part of the bicycle
+part(Fido, lift(dog))      Fido is a dog
+part(dog, lift(animal))    being a dog implies being an animal
+```
+
+The proposed reading of `implies(A, B)` is `part(A, lift(B))` when A and B are
+generalizations. The raising belongs to the second operand. Recording the
+implication does not fire the consequent. The converse of `part(A, lift(B))`
+is written `whole(lift(B), A)`. Successor may use the same token–type construction.
+Its precise operands remain open.
+
+**Before adoption.** Check that executing the field operations reconstructs the
+event without requiring a single consolidated concept. Verify that the grammar
+distinguishes ignoring from denying, preserves operand order under reversal and
+can express a nested implication as an `S1`. A single remembered root can then
+hold a compound judgment even with `memoriesPerSentence=1`.
+
 ### Thoughts
 
 A thought takes one or two operands, each of a stated kind.
