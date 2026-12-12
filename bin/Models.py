@@ -9634,11 +9634,6 @@ class BasicModel(BaseModel):
                             for sentence_loss in deferred_losses:
                                 self._sentence_train_step(sentence_loss)
                                 self._single_sentence_steps += 1
-                            deferred_native = self.__dict__.pop('_deferred_native_commits', ())
-                            if deferred_native:
-                                from ModelAttention import NativeReading
-                                for native_paths, sel in deferred_native:
-                                    NativeReading.commit(native_paths, sel)
                             if self.__dict__.pop('_deferred_layer_candidate_promote', False):
                                 self._promote_layer_candidates(optimizer=self._sentence_optimizer)
                             self.__dict__.pop('_deferred_growth_commits', None)
@@ -9661,7 +9656,6 @@ class BasicModel(BaseModel):
                         finally:
                             self.__dict__.pop('_sentence_backward_done', None)
                             self.__dict__.pop('_deferred_sentence_losses', None)
-                            self.__dict__.pop('_deferred_native_commits', None)
                             self.__dict__.pop('_deferred_growth_commits', None)
                             self.__dict__.pop('_deferred_layer_candidate_promote', None)
                             self.__dict__.pop('_deferred_meter_requires', None)
@@ -22798,29 +22792,8 @@ class BasicModel(BaseModel):
                 # No row-wide read has admitted the other sentences. Keep
                 # their leaves closed until their own walk publishes them.
                 source_leaf_mask = torch.zeros_like(active)
-            from ModelAttention import NativeReading
-            # A sentence has one reading and one path: nothing is tried beside it.
-            speculative = False
-            shared_sources = (self.conceptualSpace.stm.reserve_word_sources(W, sub[3], sub[4])
-                              if speculative and word_sources is not None else None)
-            if shared_sources is not None:
-                banks = _carries_with_grad(tuple(bank.zero_() for bank in shared_sources))
-                shared_sources = (active.new_zeros(W, B), *banks)
-            opening_history = self.percept_expectation.history(B) if speculative else None
-            if speculative:
-                opening_expected, opening_loss = self._percept_expected, self._percept_arrival_loss
-            opening_sub, opening_sym = sub, sym
-            native_paths, native_carries = [], []
             def compose():
                 nonlocal sub, sym
-                native_path = None
-                if speculative:
-                    # The perceived payload included a forecast from the previous
-                    # walk. Recompute it from this candidate's observations.
-                    sub, sym = opening_sub, opening_sym
-                    native_path = NativeReading(self.percept_expectation, opening_history, opening_expected, opening_loss)
-                    native_path.publish(self)
-                    native_paths.append(native_path)
                 nonlocal greedy_attention
                 self.inputSpace._ar_grammar_leaf_mask = source_leaf_mask
                 self._sentence_trial = 'exploit'
@@ -23027,14 +23000,7 @@ class BasicModel(BaseModel):
                     safe = word.clamp(0, W - 1)
                     index = safe
                     forecast = forecast_percept(self, rows, history=percept[0])
-                    if shared_sources is None:
-                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
-                    else:
-                        sources, updated = cached_word_sources(word_sources, sub[-1], safe, rows,
-                                                               assume_missing=True)
-                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub[:-1],
-                                                sources=sources)
-                        sub = (*sub, updated)
+                    payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
                     payload, sym = symbolize(payload, empty_feedback, index, None, sym)
                     payload, percept, receipt = packed_percept(
                         self.percept_expectation, percept, forecast, payload, sub[1], safe, rows)
@@ -23054,12 +23020,11 @@ class BasicModel(BaseModel):
                             (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
                     losses_out = list(round_symbols.losses) if use_scratch else round_symbols.losses
                     reports_out = list(round_symbols.reports) if use_scratch else round_symbols.reports
-                    return advanced, (receipt if native_path is not None else receipt[-1],
-                                losses_out, reports_out)
+                    return advanced, (receipt[-1], losses_out, reports_out)
 
                 def open_arrivals():
                     owner = self.percept_expectation
-                    history = owner.history(B) if native_path is None else native_path.history
+                    history = owner.history(B)
                     percept = (history, self._percept_expected, self._percept_arrival_loss)
                     field_state = () if field is None else field.packed_state(sub[3:9] if native_support else ())
                     lanes = symbol_field.source_lanes
@@ -23069,27 +23034,18 @@ class BasicModel(BaseModel):
                     compound_snap = ((compound_field.codes, compound_field.valid)
                                      if not torch.compiler.is_compiling()
                                      else compound_field.snapshot())
-                    initial_sub = sub if shared_sources is None else (*sub, shared_sources)
-                    return initial_sub, sym, path, latches, percept, field_state, compound_snap, lanes
+                    return sub, sym, path, latches, percept, field_state, compound_snap, lanes
 
                 def open_compose_loop():
-                    from ModelAttention import percept_bank_rows
                     state = open_arrivals()
                     local = self._percept_arrival_loss[:, 0]
-                    percept = local
-                    if native_path is not None:
-                        observed = self._percept_expected[:, 0]
-                        percept = observed, (observed, percept_bank_rows(self._concept_owner())), local
                     costs, reports = symbol_field.receipt_columns(local)
-                    return state, (percept, costs, reports)
+                    return state, (local, costs, reports)
 
                 def close_arrivals(advanced):
-                    nonlocal sub, sym, path, latches, shared_sources
+                    nonlocal sub, sym, path, latches
                     sub, sym, path, latches, percept, field_state, compounds, symbol_state = advanced
                     symbol_field.source_lanes = symbol_state
-                    if shared_sources is not None:
-                        shared_sources = sub[-1]
-                        sub = sub[:-1]
                     if not torch.compiler.is_compiling():
                         compound_field.codes, compound_field.valid = (
                             (value.detach().clone() if value._base is not None else value.detach())
@@ -23099,25 +23055,18 @@ class BasicModel(BaseModel):
                     if field is not None:
                         field.use_packed_state(field_state)
                     updated, self._percept_expected, self._percept_arrival_loss = percept
-                    if native_path is None:
-                        with torch.no_grad():
-                            for dest, value in zip(self.percept_expectation.history(B), updated, strict=True):
-                                dest.copy_(value)
-                    else:
-                        native_path.history, native_path.expected, native_path.loss = percept
+                    with torch.no_grad():
+                        for dest, value in zip(self.percept_expectation.history(B), updated, strict=True):
+                            dest.copy_(value)
 
                 def record_arrival(turn, rows, result):
                     receipt, costs, reports = result
                     symbol_field.record_costs(costs, rows)
                     symbol_field.reports.extend(reports)
-                    if native_path is None:
-                        owner = self.percept_expectation
-                        with torch.no_grad():
-                            owner.updates.add_(rows.any().to(owner.updates))
-                        owner.last_arrival = dict(local_loss=receipt)
-                    else:
-                        observed, forecast, _ = receipt
-                        native_path.arrivals[turn, -1] = (observed, (forecast[0].detach(), forecast[1]), rows)
+                    owner = self.percept_expectation
+                    with torch.no_grad():
+                        owner.updates.add_(rows.any().to(owner.updates))
+                    owner.last_arrival = dict(local_loss=receipt)
 
                 path, latches = start_compose()
                 scratch_cache = [None, None]
@@ -23191,8 +23140,6 @@ class BasicModel(BaseModel):
                         _b_map = _lang._cs_binary_rule_ids
                     path = (path[0], self._materialize_compose_trace(
                         path[1], round_log_ref[0], _b_map, _u_map), path[2])
-                if speculative:
-                    native_carries.append((sub, sym))
                 return path
             def score(path, alternative, *, reuse=False):
                 self._sentence_field = field_trials[-1]
@@ -23260,10 +23207,6 @@ class BasicModel(BaseModel):
                     winner_indices = [max(0, index) for index in active_winners]
                 # The unit delay keeps the winning path's looks (plan §9.5).
                 Attends.keep(look_trials, selected)
-                if speculative:
-                    NativeReading.select(self, native_paths, selected)
-                    from SentenceCompose import select_paths
-                    sub, sym = select_paths(native_carries, selected)
                 if growth:
                     ForecastTrial.keep_forecasts(self, growth, selected, winner_indices)
                 wins, costs = selected.ne(0), audit['costs']
@@ -23565,13 +23508,6 @@ class BasicModel(BaseModel):
             finish_sentence(self)
             from Meaning import expire_meaning_metadata
             expire_meaning_metadata()
-            if speculative:
-                if torch.compiler.is_compiling():
-                    self.__dict__.setdefault('_deferred_native_commits', []).append((native_paths, selected.detach()))
-                else:
-                    NativeReading.commit(native_paths, selected)
-            if growth:
-                pass
             observations.clear()
             # Later reads of a retained bank must use current where/when entries.
             self.perceptualSpace.release_sentence_banks()
