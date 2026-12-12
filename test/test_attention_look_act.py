@@ -416,7 +416,8 @@ def test_the_record_holds_the_carried_state_on_rows_of_its_own():
     assert place['where'].stop - place['where'].start == 2 * WHERE_WIRES
     assert place['stroke'].stop - place['stroke'].start == WHERE_WIRES
     assert [place[name] for name in LOOK_ROWS] == [place['stroke'].stop, place['stroke'].stop + 1]
-    assert record_width(MENU) == place[LOOK_ROWS[-1]] + 1
+    assert place['motor_fill'] == place[LOOK_ROWS[-1]] + 1
+    assert record_width(MENU) == place['motor_fill'] + 1
     where = torch.tensor([[2, 5], [-1, -1]])
     code = where_code(registry, where)
     assert torch.equal(code[0], torch.cat((registry.band(torch.tensor(2)), registry.band(torch.tensor(4)))))
@@ -429,7 +430,9 @@ def test_the_record_holds_the_carried_state_on_rows_of_its_own():
     assert looked.tolist() == [[1., .5], [0., 0.]]
     bare = _record(rounds)
     assert bare.shape == (B, record_width(MENU)) and not bool(bare[:, place['where'].start:].any())
-    record = _record(rounds, where=code, stroke=stroke, looked=looked)
+    fill = torch.tensor([[0.], [.25]])
+    record = _record(rounds, where=code, stroke=stroke, looked=looked, motor_fill=fill)
+    assert torch.equal(record[:, place['motor_fill']], fill[:, 0])
     assert not record.requires_grad and float(record.min()) >= 0 and float(record.max()) <= 1
     assert torch.equal(record[:, :place['where'].start], bare[:, :place['where'].start])
     assert torch.equal(record[:, place['where']], code)

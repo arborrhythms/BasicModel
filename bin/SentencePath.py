@@ -111,7 +111,7 @@ def fields(model, observation, sid, *, trust):
                 query = phase_request(query, clause.identity['case_value'])
         when = model.when_encoding.encode(model._sentence_ticks[int(sid)]).to(meaning.roles)
         from Output import witness
-        meaning = witness(model, meaning, program)
+        meaning = witness(model, meaning, program, row=row)
         result.append(SentenceEndState(meaning, where=clause.where, when=when, query=query,
             order=clause.order, evidence=clause.evidence,
             trust=trust))

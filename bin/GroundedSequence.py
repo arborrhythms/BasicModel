@@ -161,6 +161,33 @@ def record(store, point, cue):
     return store.row_name(row)
 
 
+def motor_partners(owner, device):
+    """Native percepts linked by a unique learned word–intensity association."""
+    basic = owner.basic_percepts
+    if not basic._value_count_host():
+        return None
+    objects = owner.definitions.object_ids
+    if not objects:
+        return None
+    linked = {}
+    for percept, row in owner._concept_allocator.brought.items():
+        cid = owner.concept_id_at_row(row)
+        if cid not in objects or not basic.is_value(percept):
+            continue
+        words = owner.definitions.words(cid)
+        if len(words) != 1 or tuple(owner.definitions.objects(words[0])) != (cid,):
+            continue
+        word = basic.words.get(words[0])
+        if word is not None:
+            linked[word] = percept
+            linked[percept] = word
+    if not linked:
+        return None
+    partners = torch.full((len(basic.index) + 1,), -1, device=device, dtype=torch.long)
+    partners[list(linked)] = partners.new_tensor(list(linked.values()))
+    return partners
+
+
 def answer(model, cue, like, stream):
     """Resolve an isolated naming cue through the stored reciprocal columns."""
     if cue is None:

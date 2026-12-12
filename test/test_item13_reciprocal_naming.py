@@ -6,15 +6,13 @@ from Output import intensity
 from SymbolField import replay_transitions
 from reading_fixtures import use_eager_reading
 from test_item14_meta_concept import answered
-from test_item16_naming import naming_model, value_of, word_of
+from test_item16_naming import ECHO_ROUNDS, naming_model, said_back, value_of, word_of
 from test_item16_scene_field import known, present
 from test_item17_echo import answer_text
 
 
 @pytest.mark.parametrize('concept_rows', [96, 512])
-@torch.random.fork_rng(devices=[])
 def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concept_rows):
-    torch.manual_seed(13)
     model = naming_model(tmp_path, monkeypatch, concept_rows=concept_rows, ltm_capacity=256,
                          episodic_concepts=4)
     use_eager_reading(monkeypatch)
@@ -69,7 +67,24 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
         # happens").
         assert [(r['source'], r['word'], r['value']) for r in records] == [
             ('word', '', 0.), ('pixel', '', 0.)] * 2, records
-        optimizer = model.getOptimizer()
+        # Practice voluntary speech on the words alone. The held-out
+        # probes below are the first named responses to either intensity.
+        said_back(model, monkeypatch, names)
+        from SyntheticMath import ECHO_LEARNING_RATE
+        optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE)
+        # The visual modality also practices an act, with each pixel's
+        # own intensity as its answer. No name grades a visual cue here.
+        targets = [torch.tensor([[level / 255.]]) for level in levels]
+        for _ in range(ECHO_ROUNDS):
+            for pixel, target in zip(pixels, targets, strict=True):
+                answered(model, monkeypatch, pixel, target, train=True, optimizer=optimizer)
+            with torch.no_grad():
+                values = []
+                for pixel, target in zip(pixels, targets, strict=True):
+                    answered(model, monkeypatch, pixel, target, train=False, optimizer=optimizer)
+                    values.append(intensity(model, model._last_answer_construction).item())
+            if all(abs(value - level / 255.) <= .5 / 255. for value, level in zip(values, levels, strict=True)):
+                break
         for i, name in enumerate(names):
             assert owner.interpret.referent(ids[i]) == objects[i]
             assert owner.word_concept_of_object(objects[i]) == ids[i]

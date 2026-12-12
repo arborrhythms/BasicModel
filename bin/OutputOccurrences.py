@@ -16,6 +16,7 @@ class Generated:
     realization_field: ConceptualField | None = None
     extension: tuple = ()
     reconstruction_field: ConceptualField | None = None
+    native_field: ConceptualField | None = None
 
     def texts(self, surface):
         decoded = surface[:, 0].detach().long().cpu().tolist()
@@ -36,8 +37,8 @@ def said_at(model, field):
 def realize(model, generation):
     """Read spelling and the generated meaning through the common inverse."""
     with model.languageSpace.generation_scope(), model._synthesis_guard():
-        result = model.reverse(model.conceptualSpace.subspace.carrier_like(),
-            field=said_at(model, generation.field if generation.realization_field is None else generation.realization_field))
+        field = getattr(generation, 'native_field', None) or generation.realization_field or generation.field
+        result = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=said_at(model, field))
         if generation.reconstruction_field is not None:
             scored = model.reverse(model.conceptualSpace.subspace.carrier_like(),
                                    field=said_at(model, generation.reconstruction_field))
@@ -235,6 +236,27 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         torch.stack((presence * strength[None], torch.zeros_like(presence).to(words)), -1),
         where, when, None)
     lexical_field = realization
+    # Order-zero evidence is a charted Sigma reading. A unit lexical
+    # strength describes the presence of the word's percept, not a unit
+    # reading after the Sigma. With small learned weights the latter
+    # would invert to an arbitrarily large presence and saturate spelling.
+    if hasattr(owner, 'basic_percepts'):
+        coordinates = {int(cid): index for index, cid in enumerate(field.concept_ids.tolist())}
+        sources = []
+        for cid in sorted(set(lexical.flatten().tolist())):
+            percept = owner.basic_percepts.words.get(cid)
+            if percept is not None and cid in coordinates:
+                row = owner.concept_of_basic_percept(percept)
+                if row is not None:
+                    sources.append((cid, percept, row))
+        if sources:
+            names, inputs, rows = zip(*sources)
+            lanes = lexical[None].eq(lexical.new_tensor(names)[:, None, None]) * strength[None]
+            paired = torch.stack((lanes, torch.zeros_like(lanes)), -1)
+            read = owner.order_zero_field(paired, inputs, rows)
+            seats = lexical.new_tensor([coordinates[cid] for cid in names])
+            realization = replace(realization,
+                evidence=realization.evidence.index_copy(0, seats, read.to(realization.evidence)))
     from Extension import generated as extend_generated, stored_field
     # A spelling identifies a word; it cannot replace the generated point's
     # live meaning in the percept reconstruction cost. Both reads use the
@@ -253,15 +275,29 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         evidence = value.evidence.new_zeros(len(ids), *value.evidence.shape[1:])
         evidence[torch.searchsorted(ids, value.concept_ids)] = value.evidence
         return evidence
-    evidence = torch.where(has_spelling[None, ..., None], align(realization), align(reconstruction))
+    semantic = align(reconstruction)
+    def emitted(value):
+        return torch.where(has_spelling[None, ..., None], align(value), semantic)
+    evidence = emitted(lexical_field)
+    native = None if realization is lexical_field else emitted(realization)
     surface_spoken = spoken
     if any(named_percepts):
         count = max(map(len, named_percepts))
         named = selected.new_tensor([row + [(-1, -1)] * (count - len(row)) for row in named_percepts])
         surface_spoken = named if spoken is None else torch.cat((spoken, named), 1)
         evidence = evidence.masked_fill(anchored[None, ..., None], 0.)
+        if native is not None:
+            native = native.masked_fill(anchored[None, ..., None], 0.)
     realization = ConceptualField(ids, evidence, where, when, None, wires, surface_spoken)
-    reconstruction = replace(reconstruction, said=spoken)
+    # The projected meaning can have no claim of its own: comparing an
+    # ordinary form still lights its identity, with no meaning coordinates
+    # present. Reconstruct that terminal through the selected form's native
+    # reading. Terminals with a claim keep the live extension of the walk.
+    has_meaning = words[..., width:].ne(0).any(-1)
+    lexical_only = has_spelling & ~has_meaning
+    reconstructed = torch.where(lexical_only[None, ..., None],
+                                evidence if native is None else native, semantic)
+    reconstruction = replace(reconstruction, concept_ids=ids, evidence=reconstructed, said=spoken)
     if wires is not None:
         reconstruction = replace(reconstruction, wires=wires)
     if depths is None:
@@ -271,4 +307,5 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     extension, field = extend_generated(model,trace[0],counts,depths,field,emitted_references,
                                     lexical_field=lexical_field)
     return Generated(words, counts, truncated, bank, trace, field, tuple(map(tuple, said)),
-                     realization, extension, reconstruction)
+                     realization, extension, reconstruction,
+                     None if native is None else replace(realization, evidence=native))

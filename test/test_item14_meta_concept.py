@@ -128,7 +128,8 @@ def taught(tmp_path_factory):
             record['concepts'] = (word, intensity)
             record['alone'] = None if None in (word, intensity) else state(model, word, intensity)
             if None not in (word, intensity):
-                optimizer = model.getOptimizer()
+                from SyntheticMath import ECHO_LEARNING_RATE
+                optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE)
                 # The word, then the intensity, the intensity its answer. An
                 # answer the model cannot score is recorded, and that
                 # direction is then presented with no penalty.

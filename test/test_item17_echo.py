@@ -23,14 +23,14 @@ sentence's state has a meaning (`entry.meaning`), the answer's meanings and
 its source (`derivation`), and what the output field emitted. Taught by the
 model's own training step on the same pairs, round by round, until every
 text is echoed in two rounds running or for ``ROUNDS`` rounds (3 by
-default; the measure's patience, no bar of a gate). A start is drawn afresh
-and printed; nothing is asserted of what a start gives but the echo."""
+default; the measure's patience, no bar of a gate). The bounded worker records the run's random streams for replay."""
 import os
 
 import pytest
 import torch
 
 from Assessment import begin_echo_lesson
+from SyntheticMath import ECHO_LEARNING_RATE
 from test_item17_own_reading import COUNTING
 from test_item17_places import LESSON, model_for, nominate, words_of
 
@@ -157,10 +157,8 @@ def read_once(model, index, word, *, answered, train, optimizer):
 def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
     from reading_fixtures import use_eager_reading
     from test_item17_one_reconstruction import _grammar_free_text_model
-    start = int.from_bytes(os.urandom(6), 'little')
-    torch.manual_seed(start)
     texts = tuple(w + mark for w in WORDS)
-    print('start', start, '| cell: the word', 'with its mark' if mark else 'with no mark',
+    print('cell: the word', 'with its mark' if mark else 'with no mark',
           '| grammar' if grammar else '| no grammar (read by the reconstruction)')
     model = (echo_model(tmp_path, monkeypatch, rules=rules) if grammar else
              _grammar_free_text_model(tmp_path, monkeypatch))
@@ -174,7 +172,6 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
             monkeypatch.setattr(data, 'has_supervised_outputs', True)
             monkeypatch.setattr(data, 'text_answers', {'train': list(texts), 'validation': []})
         observed = Observed(model, monkeypatch)
-        from SyntheticMath import ECHO_LEARNING_RATE
         optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE if grammar else None)
         rounds = int(os.environ.get('ROUNDS', '3'))
         running, curve, echoed = 0, [], 0
@@ -183,6 +180,7 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
                 for index, word in enumerate(texts):
                     read_once(model, index, word, answered=grammar, train=True, optimizer=optimizer)
             echoed, R, A = 0, [], []
+            misses = []
             for index, word in enumerate(texts):
                 observed.row.clear()
                 with torch.no_grad():
@@ -191,17 +189,20 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
                     assert observed.row['emitted'] == (answer,)
                 said = answer if grammar else observed.row.get('reconstruction')
                 echoed += said == word
+                if said != word:
+                    misses.append((word, None if said is None else said[:32],
+                                   observed.row.get('strokes')))
                 if 'R, A' in observed.row:
                     R.append(observed.row['R, A'][0]); A.append(observed.row['R, A'][1])
                 print(f'   {word!r}: returned {said!r} | answer {answer!r} | '
                       + ' | '.join(f'{k} {v}' for k, v in observed.row.items()))
             mean = (round(sum(R) / len(R), 4) if R else None, round(sum(A) / len(A), 4) if A else None)
             curve.append((r, echoed, *mean))
-            print(f' round {r}, start {start}: echoed {echoed} of {len(texts)} | mean R, A {mean}', flush=True)
+            print(f' round {r}: echoed {echoed} of {len(texts)} | mean R, A {mean} | misses {misses}', flush=True)
             running = running + 1 if echoed == len(texts) else 0
             if running == 2:
                 break
-        print('curve (round, echoed, mean R, mean A):', start, curve)
+        print('curve (round, echoed, mean R, mean A):', curve)
         assert echoed == len(texts), f'{echoed} of {len(texts)} echoed; curve {curve}'
     finally:
         model.End()
@@ -209,7 +210,9 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
 
 @pytest.mark.usefixtures('taught_models')
 def test_one_look_says_only_the_word_it_read(tmp_path, monkeypatch, eager_reading):
-    model = echo_model(tmp_path, monkeypatch, architecture_overrides={'attentionBudget': 1})
+    from Attention import ComposeRounds
+    from reading_fixtures import push_action
+    model = echo_model(tmp_path, monkeypatch)
     # The units the taught cut makes: a delimiter between each two words,
     # and the closing mark, learned as the space is, a delimiter of its own.
     words = ('This', ' ', 'is', ' ', 'Felix', '.')
@@ -220,9 +223,24 @@ def test_one_look_says_only_the_word_it_read(tmp_path, monkeypatch, eager_readin
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': [sentence], 'validation': []})
+        # The sentence gets one look. Enqueue interprets its unit and act
+        # speaks it in subsequent operator rounds. The look network chooses
+        # the unit. This checks what a single look can say and interpret.
+        choose = ComposeRounds.choose
+
+        def one_look(rounds, chooser, key, left, **options):
+            push = push_action(chooser, options)
+            act = push + 1 + model.languageSpace.TREE_OPERATORS.index('act')
+            sequence = left.new_tensor([0, push, act, 1], dtype=torch.long)
+            options['replay_action'] = sequence.index_select(
+                0, rounds.turn.clamp_max(len(sequence) - 1).reshape(1)).expand_as(left)
+            return choose(rounds, chooser, key, left, **options)
+
+        monkeypatch.setattr(ComposeRounds, 'choose', one_look)
         observed = Observed(model, monkeypatch)
         answer = read_once(model, 0, sentence, answered=True, train=False, optimizer=model.getOptimizer())
-        (look,) = observed.row['looks']
+        (look,) = [index for index in observed.row['looks'] if index >= 0]
+        assert observed.row['strokes'] == [1]
         assert 0 <= look < len(words)
         assert answer == words[look]
         # A delimiter is said again but is not interpreted: a look that read
@@ -256,10 +274,8 @@ def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch):
     the supplied answer; the answer returned is read against the input."""
     from reading_fixtures import use_eager_reading
     from test_item17_places import minimal
-    start = int.from_bytes(os.urandom(6), 'little')
-    torch.manual_seed(start)
     one, two, lesson = minimal()
-    print('start', start, '| two-word sentences', two)
+    print('two-word sentences', two)
     model = echo_model(tmp_path, monkeypatch)
     use_eager_reading(monkeypatch)
     try:
@@ -269,7 +285,7 @@ def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch):
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': list(two), 'validation': []})
         observed = Observed(model, monkeypatch)
-        optimizer = model.getOptimizer()
+        optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE)
         rounds = int(os.environ.get('ROUNDS', '3'))
         running, curve, echoed = 0, [], 0
         for r in range(rounds + 1):
@@ -285,7 +301,7 @@ def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch):
                 print(f'   {sentence!r}: answer {answer!r} | '
                       + ' | '.join(f'{k} {v}' for k, v in observed.row.items()))
             curve.append((r, echoed))
-            print(f' round {r}, start {start}: echoed {echoed} of {len(two)}', flush=True)
+            print(f' round {r}: echoed {echoed} of {len(two)}', flush=True)
             running = running + 1 if echoed == len(two) else 0
             if running == 2:
                 break
@@ -308,10 +324,7 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
     from reading_fixtures import use_eager_reading
     from test_item17_places import minimal
     from test_item17_undo_measure import forest_of
-    start = int.from_bytes(os.urandom(6), 'little')
-    torch.manual_seed(start)
     one, two, lesson = minimal()
-    print('start', start)
     # The same echo fixture repeated bind and lift over its first word.
     from test_item18_expect import CANONICAL_READING
     model = echo_model(tmp_path, monkeypatch, rules=CANONICAL_READING)

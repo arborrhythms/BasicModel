@@ -5036,9 +5036,11 @@ class BaseModel(Mereology, nn.Module):
                     f"reconstructInLoop: dropped {len(_student)} detached "
                     "reverse-student keys from the checkpoint (declared "
                     "migration)")
-        # Concept values have one owner: the structural sidecar. Older
-        # checkpoints also registered copies through the module tree.
-        duplicated_parts = [key for key in state if 'concept_parts_layer.' in key]
+        # The structural sidecar owns the legacy Sigma and symbol records.
+        # The per-order coordinate products are ordinary module parameters
+        # and buffers. Only their module keys carry learned field routing.
+        duplicated_parts = [key for key in state if 'concept_parts_layer.' in key
+                            and 'concept_parts_layer.field_pi.' not in key]
         if duplicated_parts and not structural_extras:
             raise ValueError('concept part checkpoint requires its structural sidecar')
         for key in duplicated_parts:
@@ -11199,9 +11201,9 @@ class BasicModel(BaseModel):
             from OutputOccurrences import realize
             realized = realize(self, generated)
             surface = realized.materialize()
+            # Native percepts retain both the stated meaning and, for a
+            # terminal carrying only form, the amplitude of its spelling.
             percepts = realized._reconstruction_percepts
-            # Numeric heads retain their forward readout. Text synthesis owns
-            # the bytes and differentiable percepts of this same reverse.
             actual = surface
             texts = generated.texts(surface)
             activity = realized._radix_activity
@@ -18169,7 +18171,6 @@ class BasicModel(BaseModel):
         # count reported to runBatch is still the configured value.
         T = max(1, int(n_stages))
         from Memory import ShortTermMemory, MediumTermMemory, ModelState
-        from Proprioception import CarriedState
         import weakref
         self.stm = ShortTermMemory(
             batch=self.perceptualSpace.nStreams,
@@ -18386,7 +18387,6 @@ class BasicModel(BaseModel):
         for _stm_stores in self.stm._thought_stores:
             _stm_stores.each(_stm_external)
         self.stm.model_state = ModelState()
-        self.stm.proprioception = CarriedState()
 
         # §6d reference-partitioned codebook update law (GrammarOpsPass;
         # author 2026-06-11): percepts are shaped by the parallel pass,
@@ -22144,7 +22144,7 @@ class BasicModel(BaseModel):
             query = closing_question(meaning, clause, parsed, entries[b],
                                      store=store, written_rows=written_clauses[b], retained=question_root)
             from Output import witness
-            meaning = witness(self, meaning, entries[b])
+            meaning = witness(self, meaning, entries[b], row=b)
             fields.append(SentenceEndState(meaning, refs, row_addresses[b], clause.where, clause.when, query,
                 clause.order if index is None else retained['order'],
                 clause.evidence if index is None else retained['evidence'],

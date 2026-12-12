@@ -17,7 +17,8 @@ second copy of any of them. Its rows, in order (:func:`rows`):
 - the place of the last stroke, as motor cortex holds it with the stroke
   (:func:`last_stroke`), a row to each wire;
 - the rows of :data:`LOOK_ROWS`, the look history in two values
-  (:func:`looks`).
+  (:func:`looks`);
+- the fraction of the motor canvas that contains strokes.
 
 Each round replaces the last, and no row carries a gradient.
 
@@ -81,12 +82,13 @@ def rows(operators):
         places[name] = slice(start, start + wires)
         start += wires
     places.update((name, start + index) for index, name in enumerate(LOOK_ROWS))
+    places['motor_fill'] = start + len(LOOK_ROWS)
     return places
 
 
 def width(operators):
     from architecture import WHEN_WIRES, WHERE_WIRES
-    return operators + len(LOOP_ROWS) + WHEN_WIRES + 3 * WHERE_WIRES + len(LOOK_ROWS)
+    return operators + len(LOOP_ROWS) + WHEN_WIRES + 3 * WHERE_WIRES + len(LOOK_ROWS) + 1
 
 
 def where_code(registry, where):
@@ -120,13 +122,14 @@ def looks(occurrences):
     return torch.stack((latest.float(), found.float().mean(-1)), -1)
 
 
-def record(drawn, failed, *, words_left, unit_pending, motor_room, now, where=None, stroke=None, looked=None):
+def record(drawn, failed, *, words_left, unit_pending, motor_room, now, where=None, stroke=None, looked=None, motor_fill=None):
     """The record ``[B, width(operators)]`` from its parts: ``drawn``
     ``[B, operators]``, the operator each row drew (no row lit before its
     first round); ``failed`` and the loop's state now, each ``[B]``;
     ``now``, the clock's code ``[WHEN_WIRES]``, the same for every row;
     ``where`` (:func:`where_code`), ``stroke`` (:func:`last_stroke`) and
     ``looked`` (:func:`looks`), each silent where the path carries none.
+    The last row holds the fraction of the motor canvas written so far.
     Every row is detached and lies in 0 to 1."""
     from architecture import WHERE_WIRES
     dtype = now.dtype if now.is_floating_point() else torch.float32
@@ -140,10 +143,11 @@ def record(drawn, failed, *, words_left, unit_pending, motor_room, now, where=No
     loop = torch.stack((failed, words_left, unit_pending, motor_room), -1)
     return torch.cat((drawn.detach().to(**like), loop.detach().to(**like),
                       now.detach().to(**like).clamp(0, 1).expand(batch, -1),
-                      held(where, 2 * WHERE_WIRES), held(stroke, WHERE_WIRES), held(looked, len(LOOK_ROWS))), -1)
+                      held(where, 2 * WHERE_WIRES), held(stroke, WHERE_WIRES), held(looked, len(LOOK_ROWS)),
+                      held(motor_fill, 1)), -1)
 
 
-def last_round(rounds, *, words_left, unit_pending, motor_room, now, where=None, stroke=None, looked=None):
+def last_round(rounds, *, words_left, unit_pending, motor_room, now, where=None, stroke=None, looked=None, motor_fill=None):
     """The record as a round finds it: what the last round drew and whether
     it ran, from ``rounds`` (``ComposeRounds``), and the rest as
     :func:`record` takes it. Before a row's first round no operator's row
@@ -156,7 +160,8 @@ def last_round(rounds, *, words_left, unit_pending, motor_room, now, where=None,
     failed = history.failed.index_select(0, last)[0] & began
     drawn = torch.arange(operators, device=action.device)[None] == action[:, None]
     return record(drawn, failed, words_left=words_left, unit_pending=unit_pending, motor_room=motor_room,
-                  now=now.to(history.probability.dtype), where=where, stroke=stroke, looked=looked)
+                  now=now.to(history.probability.dtype), where=where, stroke=stroke, looked=looked,
+                  motor_fill=motor_fill)
 
 
 def widened(weight, own):

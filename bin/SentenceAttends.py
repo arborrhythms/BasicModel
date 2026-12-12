@@ -931,21 +931,45 @@ class Attends:
                 has_sensory = (buffer.percepts >= 0).any(-1)
                 if torch.compiler.is_compiling() or bool(has_sensory.any()):
                     all_rows = torch.arange(int(owner.nVectors), device=cog.symbols.device)
+                    percepts, activity = buffer.percepts, buffer.activity
+                    # The opening was already read without delay. Its
+                    # present field needs replacement only when adding a
+                    # grounded partner to that observation.
+                    looked = (inputs.history.occurrences.actions >= 0).any(-1)
+                    fresh = looked
+                    partners = getattr(s, 'motor_partners', None)
+                    if partners is not None:
+                        # A learned reciprocal association supplies the other
+                        # modality of what this look holds to the voluntary
+                        # stroke. Its strength comes from the attended cue.
+                        linked = partners[percepts]
+                        fresh = fresh | ((linked >= 0) & (activity > 0)).any(-1)
+                        percepts = torch.cat((percepts, linked), dim=-1)
+                        activity = torch.cat((activity, buffer.activity), dim=-1)
                     sensory = _buffer_concepts(
                         owner,
-                        AttendBuffer(None, buffer.percepts, buffer.activity, None, None),
+                        AttendBuffer(None, percepts, activity, None, None),
                         all_rows,
                         cog.symbols,
                         include_delay=False,
                     ).squeeze(2).transpose(0, 1).to(cog.symbols)
                     sw = sensory.shape[1]
                     base_sym = cog.symbols
-                    for_blended = torch.where(
-                        has_sensory[:, None],
-                        0.5 * (base_sym[:, :sw, 0] + sensory[:, :, 0]),
-                        base_sym[:, :sw, 0],
-                    )
-                    blended = torch.stack((for_blended, base_sym[:, :sw, 1]), dim=-1)
+                    # The attended field includes delay and proprioception.
+                    # The motor inverse takes a present-only field. Replace
+                    # the observation with its present-only reading, carrying
+                    # through any change cognition made since that look.
+                    current = base_sym[:, :sw]
+                    observed = inputs.observed
+                    # Before the first look, the reference for a cognitive
+                    # change is the opened field, including image readings.
+                    # The delay may contain a different field or be absent.
+                    opened = cog.opened[:, :sw] if cog.opened is not None else current
+                    observed = opened if observed is None else torch.where(
+                        looked[:, None, None], observed[:, :sw], opened)
+                    present = sensory + (current - observed)
+                    use_present = has_sensory & fresh
+                    blended = torch.where(use_present[:, None, None], present, current)
                     cog = cog._replace(symbols=torch.cat((blended, base_sym[:, sw:]), dim=1))
 
         motor_net = getattr(s, 'motor_network', None)
@@ -970,7 +994,7 @@ class Attends:
             percepts = torch.where(act_mask[:, None], percepts, -1)
             strength = torch.where(act_mask[:, None], strength, 0)
             if text_grid is not None and text_grid.shape[0] > 0:
-                grid = text_grid.to(device=sym.device, dtype=sym.dtype)
+                grid = text_grid.to(device=sym.device)
                 stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
                 c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
                     0, grid.shape[0] - 1
@@ -979,7 +1003,7 @@ class Attends:
             else:
                 stroke_where = sym.new_zeros((B, WHERE_WIRES))
             stroke_where = torch.where(act_mask[:, None], stroke_where.to(percepts.device), 0)
-            stroke = (percepts[:, None, :], strength[:, None, :].to(sym.dtype), stroke_where[:, None, :].to(sym.dtype))
+            stroke = (percepts[:, None, :], strength[:, None, :].to(sym.dtype), stroke_where[:, None, :])
         return paint_canvas(painted, stroke)
 
     def _way_back(self, readings):
@@ -1146,7 +1170,9 @@ class Attends:
             # Nothing is painted yet: readings of no node, and none counted.
             tree = grammar[2][0]
             none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
-            buffer = buffer._replace(painted=(*none, torch.zeros_like(tree[STMChunks.DEPTH])))
+            ids, activity, where = none
+            buffer = buffer._replace(painted=(ids, activity, where.to(torch.promote_types(where.dtype, torch.float32)),
+                                               torch.zeros_like(tree[STMChunks.DEPTH])))
         elif s.has_act:
             buffer = buffer._replace(
                 painted=empty_canvas(
@@ -1768,7 +1794,7 @@ class Attends:
         ranges = getattr(reg, '_ranges', None)
         if reg is not None and ranges is not None and 'text' in ranges:
             t0, t1 = ranges['text']
-            motor_text_grid = reg.grid[t0:t1].detach().to(device=own.device, dtype=own.dtype)
+            motor_text_grid = reg.grid[t0:t1].detach().to(device=own.device)
         else:
             motor_text_grid = None
         cb = getattr(owner, 'similarity_codebook', None)
@@ -1778,7 +1804,14 @@ class Attends:
         bind_links = getattr(mtm_store, 'bind_links', None)
         bind_slots = int(bind_links.bind_slots) if bind_links is not None else 0
         from types import SimpleNamespace
-        self._walk_state = SimpleNamespace(
+        # A supplied word sequence is exhausted when its last word is
+        # accepted. Otherwise replay=-1 would sample an extra delimiter.
+        if self.supplied is not None and not getattr(self.supplied, 'names_delimiters', False):
+            live = live & ~state.delimiters
+        from GroundedSequence import motor_partners
+        partners = (motor_partners(owner, own.device) if has_act and
+                    getattr(model.inputSpace, 'scene_shape', None) else None)
+        self._walk_state = SimpleNamespace(motor_partners=partners,
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
@@ -2000,6 +2033,8 @@ class Attends:
             # stroke and the look history.
             from Proprioception import SEATS, last_round, last_stroke, looks, seated, where_code
             occurrences = inputs.history.occurrences
+            motor_fill = (buffer.painted[3][:, None] / buffer.painted[0].shape[1]
+                          if buffer.painted is not None and s.has_act else None)
             record = last_round(
                 rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
                 motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
@@ -2007,7 +2042,7 @@ class Attends:
                 now=self.model.conceptualSpace.stm.model_state.when_code,
                 where=where_code(self.model.where_registry, inputs.where),
                 stroke=None if buffer.painted is None else last_stroke(buffer.painted),
-                looked=None if occurrences is None else looks(occurrences))
+                looked=None if occurrences is None else looks(occurrences), motor_fill=motor_fill)
             cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
@@ -2019,8 +2054,10 @@ class Attends:
         encoded = attention.encoded
         if record is not None:
             from Proprioception import rows as record_rows
-            stroke = encoded.proprio[:, record_rows(rounds.history.logits.shape[-1])['stroke']]
-            attention = attention._replace(scores=s.attention_network.with_stroke(attention.scores, stroke))
+            places = record_rows(rounds.history.logits.shape[-1])
+            stroke = encoded.proprio[:, places['stroke']]
+            fill = None if motor_fill is None else encoded.proprio[:, places['motor_fill']]
+            attention = attention._replace(scores=s.attention_network.with_stroke(attention.scores, stroke, fill, encoded))
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
             encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         rounds, operator, rows, rule, push, tree = rounds.choose(
