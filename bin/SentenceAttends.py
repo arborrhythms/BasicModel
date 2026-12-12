@@ -1160,11 +1160,9 @@ class Attends:
             # remember a copy of the tree at the root (the fields
             # ``STMChunks.clause`` gives, each ``[B, K, N, ...]``), the
             # root's slot and whether the record is in use, and last the
-            # row's cover of the open field. ``K`` is one; ``N`` is the
-            # nodes STM holds.
-            # One sentence is remembered in a row (Alec, 2026-12-11): a
-            # second remember finds no room and fails as any operator does.
-            rem_cap = 1
+            # row's cover of the open field. Only a successful remember
+            # advances the per-stream count, initialized on every sentence.
+            rem_cap = self.model.memories_per_sentence
             dev0 = inputs.current.device
             open0 = s.held[:, :int(s.owner.nVectors), :]
             def _record(field, fill=0):
@@ -1358,6 +1356,9 @@ class Attends:
                             novel_gate = activating & ~known_base
                             if isinstance(pool_carry, tuple):
                                 from TemporaryPools import BindSymbolLinks
+                                refused = novel_gate & pool_carry[4].all(-1)
+                                leaving = leaving & ~refused
+                                failed_ops = failed_ops + refused.long()
                                 pool_carry = BindSymbolLinks.allocate_in_carry(
                                     pool_carry, novel_gate,
                                     intension=root_vec, order=root_order, evidence=deq_ev,
@@ -1960,10 +1961,12 @@ class Attends:
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
         pool_tail = _pool_tail_of(pool_carry)
-        cog = inputs.cognitive_state(
-            tail_seats=pool_tail,
-            bind_slots=(s.bind_slots if pool_tail is not None else 0),
-        )
+        if held_stack is None:
+            cog = inputs.cognitive_state(tail_seats=pool_tail, bind_slots=s.bind_slots)
+        else:
+            cog, bank = inputs.state.with_tree(held_stack, pool_tail)
+            # The grammar reader and cognitive seats share this same bank.
+            held_stack = bank.graph
         record = None
         if getattr(chooser, 'use_proprioception', False):
             # Proprioception's record of the last round, as this round finds

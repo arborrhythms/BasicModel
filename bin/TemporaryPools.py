@@ -17,7 +17,7 @@ Implements MTM's narrow temporary concept & pass-through symbol table:
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Optional, NamedTuple
 
 import torch
 from torch import nn
@@ -34,12 +34,112 @@ def _as_vec(val: Any, length: int, *, device, dtype, fill: float = 0.0) -> torch
     return out
 
 
+class TreeSymbols(NamedTuple):
+    """One round's temporary pass-through symbols, following identity slots.
+
+    Children and roots are offsets into this bank. Only the interface to
+    CognitiveState translates them to absolute indices. The node values are
+    the live differentiable graph storage, never a snapshot of the tree.
+    """
+    base: int
+    graph: tuple
+    evidence: torch.Tensor
+
+    @property
+    def roots(self):
+        from Memory import STMChunks
+        return STMChunks.vine(self.graph)
+
+    @property
+    def children(self):
+        from Memory import STMChunks
+        return self.graph[STMChunks.CHILDREN]
+
+    @property
+    def values(self):
+        from Memory import STMChunks
+        return self.graph[STMChunks.BUFFER]
+
+    def order(self, symbols):
+        from Memory import STMChunks
+        local = symbols - self.base
+        seat = local.clamp(0, self.values.shape[1] - 1)
+        ranks = STMChunks.orders(self.graph).gather(1, seat[:, None])[:, 0]
+        return torch.where(local == seat, ranks, -1)
+
+    def symbols(self, offsets):
+        return torch.where(offsets >= 0, offsets + self.base, -1)
+
+    def read(self, symbols):
+        """Gather a symbol per stream without wrapping an absent seat."""
+        local = symbols - self.base
+        live = (local >= 0) & (local < self.values.shape[1])
+        idx = local.clamp(0, self.values.shape[1] - 1)
+        value = self.values.gather(1, idx[:, None, None].expand(-1, 1, self.values.shape[-1]))
+        return torch.where(live[:, None], value[:, 0], 0.)
+
+    def resume(self, symbols, gate):
+        """Bring an existing fragment to the application end of the root array."""
+        from Memory import STMChunks
+        return STMChunks.resume(self.graph, symbols - self.base, gate)
+
+
 class BindSymbolLinks(nn.Module):
     """Per-stream temporary concepts, pass-through symbol activations, refcounts, and scheduled deletion."""
 
     KIND_EMPTY = 0
     KIND_BIND = 1
     KIND_IDEA = 2
+
+    @staticmethod
+    def tree_symbols(state, base):
+        """Functional MTM tree bank beside the longer-lived bind slots.
+
+        A node participates in cognition while referenced by a root or
+        parent. A fragment does not add a member to an identity class.
+        """
+        from Memory import STMChunks as C
+        held = C.held(state)
+        truth = state[C.TRUTH]
+        positive = state[C.ACTIVATIONS]
+        presence = torch.stack((torch.where(positive > 0, positive, 1.), torch.zeros_like(positive)), -1)
+        evidence = torch.where(truth.abs().sum(-1, keepdim=True) > 0, truth, presence)
+        return TreeSymbols(base, state, torch.where(held[..., None], evidence, 0.))
+
+    @staticmethod
+    def tree_references(roots, children):
+        """Count every incoming operand and root edge, including (x,x)."""
+        B, N = children.shape[:2]
+        edges = torch.cat((roots, children.flatten(1)), 1)
+        refs = children.new_zeros(B, N + 1)
+        return refs.scatter_add(1, torch.where(edges >= 0, edges, N), torch.ones_like(edges))[:, :N]
+
+    @staticmethod
+    def reserve_tree(held, reads, gate):
+        free = ~held
+        oldest = reads.masked_fill(held, torch.iinfo(torch.long).max).argmin(-1)
+        return torch.where(gate.reshape(-1).bool() & free.any(-1), oldest, -1)
+
+    @staticmethod
+    def reachable(children, starts):
+        """Follow ordered edges downwards, even when a child has many parents."""
+        B, N = starts.shape
+        edges = children.flatten(1)
+        target = torch.where(edges >= 0, edges, N)
+
+        def step(seen, frontier):
+            take = frontier[..., None].expand(-1, -1, 2).reshape(B, -1)
+            hits = seen.new_zeros(B, N + 1).scatter_reduce(1, target, take, reduce='amax')[:, :N]
+            fresh = hits & ~seen
+            return seen | fresh, fresh
+
+        if torch.compiler.is_compiling():
+            return torch.while_loop(lambda seen, frontier: frontier.any(), step,
+                                    (starts.contiguous(), starts.clone().contiguous()))[0]
+        seen = frontier = starts
+        while bool(frontier.any()):
+            seen, frontier = step(seen, frontier)
+        return seen
 
     def __init__(
         self,
@@ -79,6 +179,7 @@ class BindSymbolLinks(nn.Module):
         self.register_buffer("sigma_active", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_order", torch.full((B, Kb), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_kind", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
+        self.register_buffer("sigma_presented", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_refcount", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_scheduled_delete", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
 
@@ -138,6 +239,7 @@ class BindSymbolLinks(nn.Module):
         self.sigma_tick[s, slot].fill_(-1)
         self.sigma_predicates[s, slot].zero_()
         self.sigma_active[s, slot] = False
+        self.sigma_presented[s, slot] = False
         self.sigma_order[s, slot] = -1
         self.sigma_kind[s, slot] = self.KIND_EMPTY
         self.sigma_refcount[s, slot] = 0
@@ -334,7 +436,7 @@ class BindSymbolLinks(nn.Module):
         pool_intension = torch.zeros((B, Kb, D), device=device, dtype=dtype)
         pool_order = torch.full((B, Kb), -1, device=device, dtype=torch.long)
         pool_written = torch.zeros((B, Kb), device=device, dtype=torch.bool)
-        pool_cursor = torch.zeros((B,), device=device, dtype=torch.long)
+        reserved = torch.zeros((B, Kb), device=device, dtype=torch.bool)
         keep = min(B, self.batch_size)
         if keep > 0:
             w_copy = min(D, self.width)
@@ -342,11 +444,13 @@ class BindSymbolLinks(nn.Module):
                 self.sigma_intension[:keep, :, 0, :w_copy].to(device=device, dtype=dtype)
             )
             pool_order[:keep].copy_(self.sigma_order[:keep].to(device=device))
-            inactive = ~self.sigma_active[:keep].to(device=device)
-            has_free = inactive.any(dim=-1)
-            first_free = torch.where(has_free, inactive.long().argmax(dim=-1), 0)
-            pool_cursor[:keep].copy_(first_free)
-        return (pool_tail, pool_intension, pool_order, pool_written, pool_cursor)
+            # A previous sentence's presentation may be replaced unless
+            # another owner retained it. Explicit bindings and manually
+            # allocated temporary concepts keep their own lifetimes.
+            reusable = (self.sigma_presented[:keep] & (self.sigma_refcount[:keep] == 1)
+                        & (self.sigma_kind[:keep] == self.KIND_IDEA))
+            reserved[:keep].copy_((self.sigma_active[:keep] & ~reusable).to(device=device))
+        return (pool_tail, pool_intension, pool_order, pool_written, reserved)
 
     @staticmethod
     def allocate_in_carry(
@@ -358,11 +462,13 @@ class BindSymbolLinks(nn.Module):
         evidence: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Branchless fullgraph-safe allocation of a temporary concept + pass-through symbol inside ``while_loop``."""
-        pool_tail, pool_intension, pool_order, pool_written, pool_cursor = pool_carry
+        pool_tail, pool_intension, pool_order, pool_written, reserved = pool_carry
         B, Kb, D = pool_intension.shape
         dev = pool_tail.device
         fire = gate.reshape(B).to(device=dev, dtype=torch.bool)
-        slot = pool_cursor % Kb
+        # A sequential cursor can walk into an identity, or wrap onto
+        # a live node. Reserve only a genuinely unused slot per stream.
+        slot = BindSymbolLinks.reserve_tree(reserved, torch.zeros_like(pool_order), fire)
         slot_mask = fire[:, None] & (torch.arange(Kb, device=dev)[None, :] == slot[:, None])
         ev = evidence.to(device=dev, dtype=pool_tail.dtype)
         fallback = ev.new_tensor((1.0, 0.0)).expand_as(ev)
@@ -377,8 +483,7 @@ class BindSymbolLinks(nn.Module):
         next_int = torch.where(slot_mask[..., None], vec[:, None, :], pool_intension)
         next_ord = torch.where(slot_mask, ord_v[:, None], pool_order)
         next_written = pool_written | slot_mask
-        next_cursor = torch.where(fire, (slot + 1) % Kb, pool_cursor)
-        return (next_tail, next_int, next_ord, next_written, next_cursor)
+        return (next_tail, next_int, next_ord, next_written, reserved | slot_mask)
 
     @torch.no_grad()
     def sync_from_carry(
@@ -402,6 +507,7 @@ class BindSymbolLinks(nn.Module):
                 k = int(slot)
                 self._clear_slot(s, k)
                 self.sigma_active[s, k] = True
+                self.sigma_presented[s, k] = True
                 self.sigma_kind[s, k] = self.KIND_IDEA
                 self.sigma_order[s, k] = int(pool_order[s, k])
                 self.sigma_refcount[s, k] = 1
