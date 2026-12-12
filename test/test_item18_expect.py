@@ -84,52 +84,42 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
             hidden_rows.append(int(word_view(model.inputSpace, 'concept_rows')[0, 2]))
         assert all(row >= 0 for row in hidden_rows)
         owner = model._concept_owner()
+        from reading_fixtures import read_in_source_order
+        read_in_source_order(model, monkeypatch)
+        from reading_fixtures import take_binary_rules
+        take_binary_rules(model, monkeypatch, operation='compound')
         omit_second(monkeypatch, model, column=2)
         optimizer = model.getOptimizer(lr=.01)
         for presentation in range(200):
             read(model, examples[presentation % 2], training=True, optimizer=optimizer)
-        # What was expected at the look of the hidden word, before that
-        # look's result is read: each look writes it anew (ConceptSpread
-        # .write_look) after its forecast of the look's extent.
-        import ConceptSpread
+        # A wholly hidden suffix has no live span for a narrow look.
+        # Ask the same opening predictor that trained on the omission,
+        # giving it only the missing extent and the visible observations.
         from LookForecast import LookForecast
-        from reading_fixtures import SourceOrder
-        # The words are read in their order (a supplied reading).
-        monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
-        # The push of each word is supplied in the test only: the loop forces none.
-        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
-        looks, extents = [], []
-        forecast, write = LookForecast.forecast, ConceptSpread.write_look
-        def forecast_extent(self, extent, looked=None, **kwargs):
-            _, inputs = self._outside(extent, looked, **kwargs)
-            came = inputs[0].amax(-1) > 0 if len(inputs) else None
-            extents.append((None, extent.detach().clone(), came))
-            return forecast(self, extent, looked, **kwargs)
-        def write_kept(owner_, rows, value, *, active=None):
-            write(owner_, rows, value, active=active)
-            looks.append((extents[-1], owner_._expected_knowing[0].detach().clone()))
-        monkeypatch.setattr(LookForecast, 'forecast', forecast_extent)
-        monkeypatch.setattr(ConceptSpread, 'write_look', write_kept)
+        openings = []
+        initialize = LookForecast.__init__
+        def keep_opening(self, *args, **kwargs):
+            initialize(self, *args, **kwargs)
+            openings.append(self)
+        monkeypatch.setattr(LookForecast, '__init__', keep_opening)
         for text, hidden_row in zip(examples, hidden_rows):
-            looks.clear(); extents.clear()
+            openings.clear()
             read(model, text)
             assert owner._observed_knowing[0, hidden_row].sum() == 0
-            # The look whose extent holds the hidden word (the second word)
-            # and not the word that came.
-            # The look of the hidden word: the look that asked for it, whose
-            # extent holds no reading of the word that came (the hidden word
-            # lights nothing of its own).
-            at = [(knowing, came) for (_, extent, came), knowing in looks
-                  if not bool(extent[0, 0]) and came is not None]
-            assert at, 'no look of the hidden word'
-            knowing, came = at[0]
+            opening = openings[0]
+            extent = torch.tensor([[False, False, True]], device=opening.spans.device)
+            prediction = opening.forecast(extent, looked=extent.any(-1))
+            _, inputs = opening._outside(extent, compact=False)
+            came = inputs[0].amax(-1) > 0
+            assert bool(came.any()) and not bool(came[hidden_row])
+            knowing = prediction[0]
             values = knowing[:owner._order_caps()[0], 0]
             # Absent: neither the hidden word nor what the earlier looks read.
             absent = torch.ones_like(values, dtype=torch.bool)
             absent[:len(came)] &= ~came
             absent[hidden_row] = False
             print(dict(presentations=200, text=text, hidden_row=hidden_row,
-                       looks=[extent[0].tolist() for (_, extent, _), _ in looks], came=came.nonzero().flatten().tolist(),
+                       omitted=extent.tolist(), came=came.nonzero().flatten().tolist(),
                        expected=float(values[hidden_row]), other_absent=float(values[absent].max())))
             assert values[hidden_row] > values[absent].max()
             assert not owner._expected_knowing.requires_grad

@@ -211,9 +211,11 @@ class LookForecast:
         width = self.observations.shape[1]
         if draw is None or width == 0:
             return None
-        hidden_w = self._align_mask(draw.forms.any(-1), width, self.observations.device)
+        # A fully hidden suffix has no observed span. Keep the draw's
+        # original locations for targets, and crop only the visible context.
+        omitted = draw.forms.any(-1).to(self.observations.device)
+        hidden_w = self._align_mask(omitted, width, self.observations.device)
         live_w = self._align_mask(live, width, self.observations.device)
-        omitted = live_w & hidden_w
         has_omitted = omitted.any(-1)
         if not torch.compiler.is_compiling() and not bool(has_omitted.any()):
             return None
