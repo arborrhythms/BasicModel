@@ -20864,21 +20864,34 @@ class WholeSpace(Space):
             a_ = atom_on.clone()
             a_[local] = True
             candidates.append((("atom", column), _predicate_unit_spans(slab, a_, discard_on)))
+        # A column missing from a batch would have left its tiling
+        # unchanged. Count those presentations too, including the ones
+        # before a candidate's first occurrence. Otherwise the learner
+        # compares a small, selected subset with the whole window.
+        baseline = tab.setdefault(("current",), dict(surfaces={}, units=0, presentations=0))
+        fresh = {}
         for key, spans in candidates:
-            rec = tab.setdefault(key, {"surfaces": {}, "units": 0, "presentations": 0})
+            if key not in tab:
+                tab[key] = dict(baseline, surfaces=baseline["surfaces"].copy())
+            counts = {}
             for b, row_spans in enumerate(spans.tolist()):
-                rec["presentations"] += 1
                 for a0, z0 in row_spans:
                     if z0 > a0:
                         sk = bytes(vals[b][a0:z0])
-                        rec["surfaces"][sk] = rec["surfaces"].get(sk, 0) + 1
-                        rec["units"] += 1
+                        counts[sk] = counts.get(sk, 0) + 1
+            fresh[key] = counts
+        for key, rec in tab.items():
+            rec["presentations"] += len(vals)
+            counts = fresh.get(key, fresh[("current",)])
+            rec["units"] += sum(counts.values())
+            for surface, count in counts.items():
+                rec["surfaces"][surface] = rec["surfaces"].get(surface, 0) + count
 
     def _update_boundary_predicates(self):
         """Score update of the boundary weights (contract 3): a tiling's
-        score is the share of the bytes read that lie in wholes of two
-        bytes or more whose surface was read at least ``boundary_recurrence``
-        times in the window; a candidate move's weight moves toward on when
+        score measures the bytes saved through reuse, charging one address
+        per resulting unit. The first occurrence supplies the definition
+        and only subsequent occurrences save bytes. A weight moves up when
         its score beats the current tiling's, clipped.  A move that changes
         nothing (its tiling equals the current one) earns nothing.  Runs at
         the boundary, outside autograd."""
@@ -20898,8 +20911,15 @@ class WholeSpace(Space):
             read = sum(len(sk) * c for sk, c in rec["surfaces"].items())
             if read <= 0:
                 return None
-            return sum(len(sk) * c for sk, c in rec["surfaces"].items()
-                       if len(sk) >= 2 and c >= least) / float(read)
+            reused = sum(len(sk) * (c - 1) for sk, c in rec["surfaces"].items()
+                         if len(sk) >= 2 and c >= least)
+            # A recurring suffix can come at the cost of a fresh split
+            # inside every word. Compare the savings after addressing
+            # those additional pieces, on the same presentation window.
+            # Each boundary stores the start position in this byte window.
+            address_bits = (read - 1).bit_length()
+            savings = 8 * reused - address_bits * rec["units"]
+            return savings, reused / float(read)
         base = tab.get(("current",))
         baseline = score(base) if base else None
         if baseline is None:
@@ -20913,15 +20933,21 @@ class WholeSpace(Space):
                 continue                                     # no new cut
             sc = score(rec)
             if sc is not None:
-                scored.append((sc, key))
+                # Require a net saving before reinforcing any new cut.
+                # Weight its coverage by the fraction of occurrences
+                # that reused a definition, so isolated pairs carry less
+                # evidence than a recurring boundary throughout the window.
+                gain = sc[1] - baseline[1]
+                if gain < 0 or sc[0] > baseline[0]:
+                    scored.append((gain, key))
         if not scored:
             return
         # Every candidate at the best score moves toward on; a tie is not broken.
         best = max(sc for sc, _ in scored)
         with torch.no_grad():
             for sc, (_move, c) in scored:
-                if (sc == best and sc > baseline) or sc < baseline:
-                    w[int(c)] += rate * (sc - baseline)
+                if sc == best or sc < 0:
+                    w[int(c)] += rate * sc
             w.clamp_(-8.0, 8.0)
 
 

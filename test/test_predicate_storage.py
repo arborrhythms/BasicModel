@@ -67,3 +67,31 @@ def test_compact_predicates_preserve_boundary_learning_evidence(tmp_path, mode):
     actual, packet = owner._unit_tiling_from_predicates(idx)
     owner._observe_candidate_tilings(idx, packet, actual)
     assert owner._boundary_evidence == expected
+
+
+def test_candidate_evidence_is_independent_of_batch_partition(tmp_path):
+    owner, idx, *_ = fixture(tmp_path, 'normal')
+    def observe(rows):
+        spans, packet = owner._unit_tiling_from_predicates(rows)
+        owner._observe_candidate_tilings(rows, packet, spans)
+
+    observe(idx)
+    expected = owner.__dict__.pop('_boundary_evidence')
+    for row in idx.split(1):
+        observe(row)
+    assert owner._boundary_evidence == expected
+
+
+def test_incidental_suffix_does_not_pay_for_fragmenting_two_words(tmp_path):
+    """The new addresses cost more than reusing the suffix once."""
+    owner, *_ = fixture(tmp_path, 'cold')
+    owner.boundary_update_every = 2
+    owner.boundary_recurrence = 2
+    owner.boundary_learning_rate = 1.
+    before = owner.atom_level.detach().clone()
+    for surface in (b'abcxxop', b'defxxop'):
+        owner.observe_boundaries(torch.tensor([list(surface)]))
+    owner._update_boundary_predicates()
+    # Each pair of x atoms adds three addresses. In a fourteen-byte
+    # window six addresses cost 24 bits and the shared tail saves 16.
+    assert owner.atom_level[ord('x')] <= before[ord('x')]
