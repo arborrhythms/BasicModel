@@ -299,7 +299,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
-    accepted_thought = set(("ask query part whole not non bind exist define is-a has-a infer "
+    accepted_thought = set(("ask recall part whole not non bind exist define is-a has-a infer "
                             "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
                             "isomorphicIdentity referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
@@ -375,7 +375,7 @@ LINKED_BEHAVIOR = {
     'bind': 'test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents',
     'measure': 'test_measure_cancels_shared_evidence_in_scope',
     'pending': 'test_pending_preserves_the_operator_cue',
-    'query': 'test_content_query_keeps_all_roles_and_conflicting_fact_sources',
+    'recall': 'test_content_query_keeps_all_roles_and_conflicting_fact_sources',
     'exist': 'test_40_signed_existence_is_maximum_and_analogy_is_separate',
     'define': 'test_74_define_writes_two_parts_and_counts_their_witnesses',
     'infer inferBackward': 'test_backward_writes_unknown_question_then_forward_uses_filled_premise',

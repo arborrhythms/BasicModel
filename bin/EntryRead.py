@@ -100,10 +100,12 @@ class EntryRead:
                     where = self.slots[row,self.when_start-WHERE_WIRES:self.when_start] if self.when_start is not None and self.when_start >= WHERE_WIRES else None
                     native = kind if kind in owner.components.individual_ids else None
                     pool = owner.mtm
-                    existing = next((key for key, entry in pool.entries.items()
-                                     if native is not None and entry.native == native
-                                     and entry.refinement.get('member_kind', 'reference') == 'reference'
-                                     and entry.refinement.get('member_order', row_order) == row_order), None)
+                    existing = pool.token_of(identity) if identity is not None and identity[0] == 'ltm' else None
+                    if existing is None and native is not None:
+                        existing = next((key for key, entry in pool.entries.items()
+                                         if entry.native == native
+                                         and entry.refinement.get('member_kind', 'reference') == 'reference'
+                                         and entry.refinement.get('member_order', row_order) == row_order), None)
                     if existing is None:
                         existing = pool.open(reference, kind=kind, when=tick, where=where,
                             native=native, value=self.slots[row], reading=kind,
@@ -120,10 +122,10 @@ class EntryRead:
                         order=None if 'member_order' in entry_ref else row_order)
         return tuple(dict.fromkeys(missing))
 
-    def push_recalled(self, frame, *, work, stream=0):
+    def push_recalled(self, frame, *, work, stream=0, cache=True):
         """Push one returned row at the end of the STM tree's vine, retaining
         its time. A row a node of the tree holds is not pushed again."""
-        missing = list(self.recall_identities((frame,),work=work,stream=stream))
+        missing = []
         owner_ref = getattr(self,'_concept_owner',None)
         owner = owner_ref() if callable(owner_ref) else None
         stm = getattr(owner,'stm',None)
@@ -158,6 +160,10 @@ class EntryRead:
             when = frame['time'].to(point)
         if self.when_start is not None:
             point[self.when_start:self.when_start+4] = when
+        if not bool(chunks.room(state)[stream]):
+            return ('stm_tree_full',)
+        if cache:
+            missing.extend(self.recall_identities((frame,), work=work, stream=stream))
         token = owner.mtm.token_of(occurrence)
         entry = None if token is None else owner.mtm.entries[token]
         identity = -1 if entry is None else entry.symbol if entry.symbol is not None else entry.transient

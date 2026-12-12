@@ -48,7 +48,7 @@ def test_all_shipped_grammars_load_with_rules():
 def test_thought_ops_derive_from_structural_families():
     G = _fresh('complete.grammar')
     ids = {operation.semantic_id for operation in G.thought_operations}
-    assert {'part', 'define', 'ask', 'query', 'measure', 'exist', 'infer', 'intuit', 'implies', 'not', 'non'} <= ids
+    assert {'part', 'define', 'ask', 'recall', 'measure', 'exist', 'infer', 'intuit', 'implies', 'not', 'non'} <= ids
     part = next(operation for operation in G.thought_operations
                 if operation.semantic_id == 'part')
     whole = next(form for form in part.forms if form.structural_id == 'whole')

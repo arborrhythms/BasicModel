@@ -561,7 +561,9 @@ def test_complete_grammar_exposes_its_declared_canonical_thought_operations():
     registry = GrammaticalThoughtRegistry.install(_cs(), grammar)
     # whole and inferBackward declare reversed arguments in the part and infer families.
     assert set(registry.executable_operation_ids) == {
-        "ask", "query", "part", "not", "non", "bind", "exist",
+        "ask", "recall", "part", "not", "non", "bind", "exist",
+        "is-a", "has-a", "boundary", "internalIdentity", "externalIdentity",
+        "isomorphicIdentity", "referentialIdentity",
         "define", "infer", "intuit", "implies", "act", "measure",
     }
     assert {"true", "arma", "quantize", "lookup"}.isdisjoint(registry.executable_operation_ids)
@@ -829,7 +831,7 @@ def test_canonical_thought_executors_use_only_their_named_capability_views():
         def bind_reference(self, meaning, role, **limits):
             return dict(value=meaning, meaning=meaning, binding_role=role,
                         support_true=0., support_false=0.)
-        def query(self, meaning, **limits):
+        def recall(self, meaning, **limits):
             return dict(value=None, frames=(), witnesses=(), support_true=0., support_false=0.)
         def best_match(self, meaning, **limits):
             return dict(value=None, frames=(), witnesses=(), support_true=0., support_false=0.)
@@ -845,8 +847,10 @@ def test_canonical_thought_executors_use_only_their_named_capability_views():
         continuation=None, boundary=lambda row:None, row=0)
     value = torch.ones(4)
     arguments = {name: {'argin1': ('sym',1), 'argin2': ('sym',2)} for name in ('isPart','isEqual')}
-    arguments.update({name: {'argin1':value, 'argin2':value} for name in ('part','equal','implies','define')})
-    arguments.update({name: {'argin1':meaning} for name in ('isTrue','ask','query','not','non','act','measure')})
+    arguments.update({name: {'argin1':value, 'argin2':value} for name in (
+        'part', 'equal', 'implies', 'define', 'is-a', 'has-a', 'boundary',
+        'internalIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity')})
+    arguments.update({name: {'argin1':meaning} for name in ('isTrue','ask','recall','not','non','act','measure')})
     arguments.update({name: {'argin1':value} for name in ('exist','gain')})
     from dataclasses import replace
     arguments['bind'] = {'argin1': replace(meaning, bindings={'_bind_role': 0})}
@@ -950,7 +954,7 @@ def test_description_thought_preparation_uses_only_its_declared_ltm_view():
             assert reference == occurrence
             return description, 1
 
-        def query(self, value, **limits):
+        def recall(self, value, **limits):
             self.calls.append(("ask", value, limits))
             assert value is not description
             assert not value.roles.requires_grad

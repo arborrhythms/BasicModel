@@ -1049,6 +1049,17 @@ class ReferenceLedger(nn.Module):
         del self.entries[source]
         return target
 
+    def retained_references(self, namespace):
+        """Live indices for Sleep, including events on alternative timelines."""
+        held = set(self.pending)
+        for key, entry in self.entries.items():
+            held.add(key)
+            held.update(entry.occurrences)
+            held.update(address for address, _ in entry.refinement.get('members', ()))
+            held.update(event.occurrence for branch in entry.timelines for event in branch.events)
+        return {ref for ref in held if isinstance(ref, tuple)
+                and (ref[:2] == ('ltm', namespace) or ref[:1] == ('sym',))}
+
     def close(self, store, *, stream=None, references=()):
         """Advance once after a kept sentence; staging and reads never call this."""
         self.pending_step += 1

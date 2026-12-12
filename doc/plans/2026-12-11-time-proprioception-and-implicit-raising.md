@@ -100,7 +100,7 @@ The code does this (verified 2026-12-11). The conceptual space keeps the field a
 13. **The operation is `recall`, not `query`.** "Its use in psych literature is established, and it contrasts with the recognition that happens in cognition."
 14. **MTM and recall.** "MTM should continue to cache LTM references, but they probably need only be added to MTM when recalled."
 
-As built, an entry of MTM gains an occurrence when a referent is linked during reading (`ReferenceLedger`), not only at a recall. Neither ruling is built. The rename is wide: code, tests and documents.
+MTM refers to LTM and CognitiveState by index. Reading an indexed value makes no further choice of referent. MTM need not know the layout of either structure. A successful `recall` that pushes a row caches its LTM reference. Indices survive sentence close. Sleep retains LTM entries while MTM holds their indices, including explicit bindings and events on alternative timelines. Once MTM releases the last reference, ordinary forgetting can reclaim the entry. A lookup by itself concludes nothing.
 
 ### Raising is implicit
 

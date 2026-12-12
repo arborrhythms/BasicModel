@@ -106,7 +106,7 @@ priming. Thought operands, reads and writes detach.
 | `infer` | Derives a held rule's consequent from a held premise (identity, membership, equality or instantiation), the pair the minimum along the path and the maximum across alternatives, or opens the antecedent as a subgoal at `(0, 0)`; operands and results are STM chunks addressed by their `.when` stamp (2026-10-29). It also takes the firing of a stored implication over the knowing as one firing of a rule. `inferBackward` is its converse spelling (permutation `(I2, I1)`), the face that opens the antecedent as a subgoal. |
 | `bind` | Fills a selected reference site with its pair, evidence kind `reference`; the only binder, once per site, in compose at a mention and in thought at an open site. |
 | `intuit` | States what `intuit`'s learned map gave when the sentence was observed, with evidence kind `intuition`; the map ran once, before thought, and what it gave joined the sentence's knowing. |
-| `query` | The best matching row, recalled by the pattern's extension and retained as a serial result with its pair and occurrence. |
+| `recall` | The best matching row, recalled by the pattern's extension and retained as a serial result with its pair and occurrence. |
 | `ask` | Attempt to fill an open reference; a nested attempt shares the same history and meter. |
 | `not` | Exchanges a pair's poles, retaining its meaning; the closing records a large omission in its expectation image as `not X` (`ThoughtClosing.absence`). |
 | `non` | Withholds both of a pair's lanes. |
@@ -143,7 +143,7 @@ committed to STM is metered (`effect_node`).
 ## What can enter the chooser
 
 The chooser attends live STM slots, its ordinary thought history, the row's
-bounded discourse chain and frames retained by `query`. It reads no slice of
+bounded discourse chain and frames retained by `recall`. It reads no slice of
 the most recently written LTM rows: merely writing a fact does not expose it to
 the chooser. Each retrieved frame owns detached values, so later store mutation
 or compaction cannot alter the held content. Its occurrence address remains
@@ -183,7 +183,7 @@ The answer is read from a recalled row by walking its idea
 ([Extend](Extend.md#what-the-field-of-understanding-is-for)). The read uses no
 lexical membership index.
 
-`query` retains at most the best row. `isTrue` retains the ended pair and trust
+`recall` retains at most the best row. `isTrue` retains the ended pair and trust
 separately; `exist` is the conceptual presence face and reads no row. Row-to-concept identity remains the
 allocator's index, independent of semantic vectors. Store compaction preserves
 occurrence IDs, and reset clears the rows. [Reader](../bin/EntryRead.py),

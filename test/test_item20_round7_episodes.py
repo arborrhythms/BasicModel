@@ -37,7 +37,7 @@ def test_query_place_ranks_all_retained_rows_with_one_record_read_and_scores_no_
     alike whatever time they hold, the newest first, and no band of time
     is taken as an address."""
     import inspect
-    from EpisodicMemory import query
+    from EpisodicMemory import recall
     width = 4 + WHERE_WIRES + WHEN_WIRES
     store = LTM0(width, capacity=4, percept_width=width, read_capacity=1, episodic_concepts=1)
     where = torch.eye(WHERE_WIRES)[:2]
@@ -48,16 +48,16 @@ def test_query_place_ranks_all_retained_rows_with_one_record_read_and_scores_no_
         idea[store.when_start:] = when[tick]
         row = store.append_idea(idea)
         assert torch.equal(store.slots[row], idea)
-    assert 'when' not in inspect.signature(query).parameters
+    assert 'when' not in inspect.signature(recall).parameters
     for place in range(2):
-        result = query(store, (), where=where[place], max_records=1)
+        result = recall(store, (), where=where[place], max_records=1)
         assert result['records_scanned'] == 1
         assert result['value'][0]['index'] == 2 * place + 1
     from Extension import ConceptSet, Node
     store.episodic_concepts[0, 0] = 7
     store.episodic_values[0, 0] = 1.
     cue = (Node(ConceptSet(torch.tensor([7]), torch.tensor([[1., 0.]]))),)
-    result = query(store, cue, where=where[0], max_records=1)
+    result = recall(store, cue, where=where[0], max_records=1)
     assert result['value'][0]['index'] == 0
 
 
@@ -177,7 +177,7 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         from dataclasses import replace
         put(owner.stm, replace(store.meaning_of(row), extension=(Node(entry_set(store, row)),)), row=0)
         query = ThoughtLTMCapability(store=weakref.ref(store), equal=lambda *args: 0., tau_id=.9, row=0)
-        found = query.query(model._last_sentence_understanding.understanding_field,
+        found = query.recall(model._last_sentence_understanding.understanding_field,
             max_records=store.capacity, work=QueryWorkBudget(2048))
         assert found['frames'] and found['value'] is None
         recalled = owner._percept_field

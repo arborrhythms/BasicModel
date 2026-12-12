@@ -975,7 +975,7 @@ class ThoughtLTMCapability:
         from Memory import IdeaRows
         if not isinstance(store, IdeaRows):
             return {'value': (), 'records_scanned': 0, 'incomplete': ('unavailable_ltm',)}
-        from EpisodicMemory import query, stm_key, held_rows, stm_address
+        from EpisodicMemory import recall, stm_key, held_rows, stm_address
         owner_ref = getattr(store, '_concept_owner', None)
         owner = None if owner_ref is None else owner_ref()
         scoped = tuple(dict.fromkeys((*references, *(ref for ref in description.role_refs if ref is not None))))
@@ -987,7 +987,7 @@ class ThoughtLTMCapability:
             row = object.__getattribute__(self, '_ThoughtLTMCapability__row')
             stm = getattr(owner, 'stm', None)
             cue = stm_key(store, stm, row, work=work)
-            found = query(store,cue,stream=row,max_records=max_records,work=work,references=scoped,
+            found = recall(store,cue,stream=row,max_records=max_records,work=work,references=scoped,
                           excluded=held_rows(store, stm, row), **stm_address(stm, row))
         result = store.cued_rows(description,
             primed=object.__getattribute__(self, '_ThoughtLTMCapability__primed'),
@@ -1462,7 +1462,7 @@ class ThoughtLTMCapability:
         raise ValueError('description occurrence is unavailable within the query read limit')
 
     @_read_stream(attribute='_ThoughtLTMCapability__row')
-    def query(self, pattern, *, max_records, work, references=(), where=None):
+    def recall(self, pattern, *, max_records, work, references=(), where=None, cache=True):
         """Read semantic content with its scope, and recall matching episodes.
 
         A field cues episodic readings. A proposition takes the operated
@@ -1470,7 +1470,7 @@ class ThoughtLTMCapability:
         distinct. Rows share one history.
         """
         from Understanding import ConceptualField
-        from EpisodicMemory import query, stm_key, held_rows, stm_address
+        from EpisodicMemory import recall, stm_key, held_rows, stm_address
         store = object.__getattribute__(self, '_ThoughtLTMCapability__store')()
         stream = object.__getattribute__(self, '_ThoughtLTMCapability__row')
         owner_ref = getattr(store, '_concept_owner', None)
@@ -1485,7 +1485,14 @@ class ThoughtLTMCapability:
         # requested location can initiate an address-only search; a time
         # is matched as content, through the whole intension.
         address = dict(where=where) if located else (stm_address(stm, stream) if cue else {})
-        matched = query(store, cue, stream=stream,
+        if (not cue and not located and store is not None and hasattr(stm, 'state')
+                and 0 <= stream < stm.state[0].shape[0]):
+            from Memory import STMChunks
+            state = stm.state
+            top = int(STMChunks.at(state)[stream])
+            if top >= 0:
+                cue = state[STMChunks.BUFFER][stream, top]
+        matched = recall(store, cue, stream=stream,
                         max_records=min(1, max_records), work=work, references=references,
                         excluded=held, **address)
         if located or isinstance(pattern, ConceptualField):
@@ -1505,7 +1512,7 @@ class ThoughtLTMCapability:
         frames = tuple(frame for frame in frames if store.location(frame['occurrence']) not in held)
         ranked = sorted(range(len(frames)), key=lambda i: -float(frames[i].get('match', 0.)))
         frames = tuple(frames[i] for i in ranked[:1])
-        missing = store.push_recalled(frames[0], work=work, stream=stream) if frames else ()
+        missing = store.push_recalled(frames[0], work=work, stream=stream, cache=cache) if frames else ()
         # The metadata records the read; no semantic result is manufactured.
         result = {name: value for name, value in found.items() if name not in
                   ('value', 'meaning', 'answer_operand', 'answer_candidates', 'binding_value', 'reference')}
@@ -1514,10 +1521,10 @@ class ThoughtLTMCapability:
             incomplete=tuple(dict.fromkeys((*found.get('incomplete', ()), *missing))))
 
     def lookup(self, *args, **kwargs):
-        raise ValueError('lookup is retired; use query')
+        raise ValueError('lookup is retired; use recall')
 
     def what(self, *args, **kwargs):
-        raise ValueError('LTM what is retired; use query')
+        raise ValueError('LTM what is retired; use recall')
 
     def expectation(self, row, *, work):
         return None  # Sentence prediction is retired; no replacement prior.
@@ -1765,7 +1772,7 @@ class ThoughtExecutorDescriptor:
 from ThoughtFaces import (act as _act, part as _conceptual_part, has_a as _has_a, is_part as _symbolic_part,
     equal as _conceptual_equal, is_equal as _symbolic_equal, implies as _implies,
     infer as _infer, intuit as _intuit, is_true as _is_true, exist as _exist,
-    query as _query, ask as _ask, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
+    recall as _recall, ask as _ask, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
     reverse_bind as _reverse_bind, define as _define, withhold as _withhold,
     boundary as _boundary, internal_identity as _internal_identity,
     external_identity as _external_identity,
@@ -1852,13 +1859,13 @@ _thought_executors = (
     ThoughtExecutorDescriptor('exist', 'conceptual-presence', ('concept',), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,), 'presence', _exist,
         evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),)),
-    ThoughtExecutorDescriptor('query', 'conceptual-lookup', ('description',), Mind.SERIAL,
-        (Mind.SERIAL, Mind.LTM, Mind.PRIMING, Mind.BUDGET), (Mind.SERIAL,), 'retrieval', _query,
-        evidence_pair=True, content_kind='set', effect_kind='recall', method_grants=(('ltm', ('query', 'resolve_description')),)),
+    ThoughtExecutorDescriptor('recall', 'conceptual-lookup', ('description',), Mind.SERIAL,
+        (Mind.SERIAL, Mind.LTM, Mind.PRIMING, Mind.BUDGET), (Mind.SERIAL,), 'retrieval', _recall,
+        evidence_pair=True, content_kind='set', effect_kind='recall', method_grants=(('ltm', ('recall', 'resolve_description')),)),
     ThoughtExecutorDescriptor('ask', 'conceptual-subgoal', ('description',), Mind.SERIAL,
         (Mind.SERIAL, Mind.LTM, Mind.PRIMING, Mind.BUDGET), (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC),
         'subgoal', _ask, evidence_pair=True, content_kind='subgoal', effect_kind='recall', continues=True,
-        method_grants=(('ltm', ('query', 'resolve_description')),)),
+        method_grants=(('ltm', ('recall', 'resolve_description')),)),
     ThoughtExecutorDescriptor('gain', 'expectation-gain', ('concept',), Mind.EXPECTATION,
         (Mind.SERIAL, Mind.EXPECTATION, Mind.BUDGET), (Mind.EXPECTATION,), 'gain', _gain,
         evidence_pair=True, effect_kind='gain', method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),)),
@@ -1881,7 +1888,7 @@ def _descriptor_context(context, descriptor):
     check_access('thought', descriptor.read_scope, descriptor.write_scope)
     fallback = {'conceptual_space': set(), 'ltm': set(), 'taxonomy': set()}
     methods = {
-        Mind.SERIAL: ('ltm', ('query', 'resolve_held_description')),
+        Mind.SERIAL: ('ltm', ('recall', 'resolve_held_description')),
         Mind.LTM: ('ltm', ('retrieve', 'resolve_description', 'best_match', 'end_evidence', 'truth_evidence', 'relation_evidence', 'premise_evidence', 'bind_reference', 'implication_rules')),
         Mind.EXPECTATION: ('ltm', ('expectation',)),
         Mind.KNOWING: ('conceptual_space', ('payload', 'equal', 'extent', 'negate', 'order', 'intuition', 'implication', 'intuition_selection', 'boundary_whole', 'raw_space')),
@@ -2034,8 +2041,8 @@ for name in ('isEqual', 'equal', 'queryEqual'):
 _signatures += [
     _signature('ask', 'ask', 'conceptual-subgoal', (0,), ('description',),
                'subgoal', 'subgoal', _ask, result_roles=(2,)),
-    _signature('query', 'query', 'conceptual-lookup', (0,), ('description',),
-               'set', 'retrieval', _query, result_roles=(2,)),
+    _signature('recall', 'recall', 'conceptual-lookup', (0,), ('description',),
+               'set', 'retrieval', _recall, result_roles=(2,)),
 ]
 BUILTIN_QUERIES = MappingProxyType({item.name: item for item in _signatures})
 
@@ -2397,7 +2404,7 @@ class GrammaticalThoughtRegistry:
         ``part`` call with ``open_roles=('argin1',)`` is the former ``parts``
         behavior, but it retains the same semantic identity and VP.
         """
-        retired = {'what': 'ask (thought) or query (LTM)', 'lookup': 'query',
+        retired = {'what': 'ask (thought) or recall (LTM)', 'lookup': 'recall',
             'chunk': 'synthesize / analyze', 'quantize': 'future symbolization',
             'arma': 'sentenceExpectation / gain', 'expect': 'sentenceExpectation / gain', 'true': 'measure'}
         if semantic_id in retired:

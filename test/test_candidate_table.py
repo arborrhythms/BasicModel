@@ -21,7 +21,7 @@ def test_candidate_table_probe(held):
         _payload=lambda reference: torch.full((8,), .5),
         _slot_for_operand=lambda role: 0,
         _is_description_reference=lambda reference: reference == ('ltm', 'probe', 1))
-    operation = SimpleNamespace(semantic_id='query', operand_roles=('argin1',))
+    operation = SimpleNamespace(semantic_id='recall', operand_roles=('argin1',))
     descriptor = SimpleNamespace(domain='ltm', open_operands=False,
                                 kinds_for=lambda roles: ('description',))
     formed = GrammaticalThoughtRegistry._form_candidate(owner, operation, descriptor,
@@ -34,7 +34,7 @@ def test_candidate_table_probe(held):
     # An empty read supplies neither its request nor an unrelated child.
     from ThoughtStream import materialize
     from Queries import ThoughtResult
-    result = materialize(ThoughtResult('query', 'ltm', 'set', 'retrieval',
+    result = materialize(ThoughtResult('recall', 'ltm', 'set', 'retrieval',
                                      formed, MappingProxyType({})))
     assert result.evidence.get('meaning') is None
 

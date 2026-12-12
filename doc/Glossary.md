@@ -381,7 +381,7 @@ of the sentence. Its chooser is `OperationSelectionLayer`.
 **Think grammar.** The grammar of thought, also called the thought grammar.
 Its operators work on what is already known: the ideas held in STM and what a
 query brings from LTM. They change knowing into knowing between the reading of
-a sentence and any answer. Among them are `query`, `ask` and `exist`.
+a sentence and any answer. Among them are `recall`, `ask` and `exist`.
 
 **Generate grammar.** The grammar of speaking, the inverse of compose. Its
 operators take an idea apart, step by step, into words in their order
@@ -458,7 +458,7 @@ and `apply()` / `dequeue()` on novel STM ideas (single pass-through symbol +
 concept activation at the idea's order without forced base quantization),
 reference-counting active slots and scheduling unreferenced ones for deletion
 (`sweep_deleted`). Legacy host-side reference/candidate/pending bookkeeping is
-quarantined in `ReferenceLedger`; `query()` places LTM results into STM, and
+quarantined in `ReferenceLedger`; `recall()` places LTM results into STM, and
 implicit `Pi`/`Sigma` candidate rows live directly on each `Layer` (`Layers.Layer`).
 In the source: `MediumTermMemory`.
 

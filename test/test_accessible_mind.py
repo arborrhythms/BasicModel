@@ -170,7 +170,7 @@ def test_thought_retrieval_keeps_history_and_restores_episode_knowing(monkeypatc
     with model._query_boundary_scope((0,)):
         meter = QueryWorkBudget(256)
         context = model._thought_grammar_context(cue, row=0, work=meter, continuation=None)
-        question = registry.form('query', store.occurrence_of(cue_row), context=context)
+        question = registry.form('recall', store.occurrence_of(cue_row), context=context)
     # This tests the retained-frame effect after retrieval. Its old
     # role-matching reader is retired by §17.7–10; supply the explicit
     # frame read, while keeping the selected thought and effect path live.
@@ -185,7 +185,7 @@ def test_thought_retrieval_keeps_history_and_restores_episode_knowing(monkeypatc
     def choose(root, active, actions, **kw):
         if kw.get('evidence') is not None:
             return None
-        return next(action for action in actions if action and action.semantic_id == 'query')
+        return next(action for action in actions if action and action.semantic_id == 'recall')
     monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
     prior_knowing = getattr(model.conceptualSpace.subspace, '_concept_activations', None)
     with model._query_boundary_scope((0,)):
@@ -193,7 +193,7 @@ def test_thought_retrieval_keeps_history_and_restores_episode_knowing(monkeypatc
         result = model.run_selected_thought(question, work_budget=256)
         after = model._selected_thought_memory(question, row=0, work=QueryWorkBudget(128))
     assert not bool(before[1].any()) and bool(after[1].any())
-    assert result.result.semantic_id == 'query' and result.result.result_kind == 'set'
+    assert result.result.semantic_id == 'recall' and result.result.result_kind == 'set'
     frame, = memory.retrieved_frames()
     assert frame['occurrence'] == store.occurrence_of(oldest)
     assert frame['occurrence'] in memory.retained_ltm_occurrences(frame['occurrence'][1])

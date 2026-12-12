@@ -93,13 +93,13 @@ def test_one_empty_region_query_permits_conclude_and_only_source_mints(monkeypat
         if None in actions:
             chosen.append('conclude')
             return None
-        action = next(action for action in actions if action.semantic_id == 'query')
-        chosen.append('query')
+        action = next(action for action in actions if action.semantic_id == 'recall')
+        chosen.append('recall')
         return action
     monkeypatch.setattr(model, '_choose_selected_thought_action', choose)
     model.thought_search_exhaustion = 1
     result = run(model, root, work_budget=32)
-    assert chosen == ['query', 'conclude']
+    assert chosen == ['recall', 'conclude']
     assert bool(open_slots(result.meaning)) is not supported
     assert len(store.parts) == 1
     retained = store.part_row(int(store.parts.indices()[-1]))
@@ -300,7 +300,7 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         admit(model, word, object_order=1 if word in ('x', 'what') else 0)
     from dataclasses import replace
     from Queries import ThoughtLTMCapability
-    content_query = ThoughtLTMCapability.query
+    content_query = ThoughtLTMCapability.recall
     empty_scopes = []
     def empty_query_scope(capability, pattern, **options):
         # This exercise supplies an empty eligible scope, including the
@@ -315,7 +315,7 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         assert not result['witnesses']
         empty_scopes.append(dict(excluded=len(excluded), records_scanned=result['records_scanned']))
         return result
-    monkeypatch.setattr(ThoughtLTMCapability, 'query', empty_query_scope)
+    monkeypatch.setattr(ThoughtLTMCapability, 'recall', empty_query_scope)
     chooser = model._selected_thought_chooser(None)
     logits = chooser.thought_logits
     offered = []
@@ -330,7 +330,7 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         # The fixture supplies an operation, not a logit preference that a
         # sampled departure can replace. Conclude becomes available only
         # after the real search rule permits it; all closing assertions stay.
-        chosen = 'conclude' if None in requests else 'query'
+        chosen = 'conclude' if None in requests else 'recall'
         allowed = torch.tensor([operation(candidate) == chosen for candidate in requests],
                                device=value.device)
         assert allowed.any()
@@ -394,8 +394,8 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
                 continue
             # This structural exercise selects query before conclude; a
             # sampled preference alone cannot guarantee an empty search.
-            assert 'query' in item['offered_operations']
-            assert 'query' in item['operations']
+            assert 'recall' in item['offered_operations']
+            assert 'recall' in item['operations']
             assert item['history'][-1] == 'finish'
             assert item['work'] <= item['allowance']
             index = store.location(item['occurrence'])

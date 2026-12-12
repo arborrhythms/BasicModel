@@ -307,13 +307,15 @@ def test_kept_thought_writes_identity_value_and_inference_without_rewriting_chai
     value = torch.eye(16)[8]
     meaning = ConceptualMeaning(torch.stack((store.slots[rows[0]], torch.zeros(16), value)),
         torch.ones(3, dtype=torch.bool), role_refs=(identity, ('sym', 42), store.occurrence_of(rows[1])),
-        bindings={'_equality': True, '_producing_operation': 'query', '_bound_roles': (('referent', 2),)},
+        bindings={'_equality': True, '_producing_operation': 'recall', '_bound_roles': (('referent', 2),)},
         sentence_kind='relation')
     meaning = with_slots(meaning, (), pair=(1., 0.))
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store))
     row = write(model, meaning, row=0)
     assert store.row(row)['trust'] == 1.
-    # §50: a kept thought is one more reference until this identity has an event.
+    assert owner.mtm.token_of(store.occurrence_of(row)) is None
+    from QueryWork import QueryWorkBudget
+    assert store.recall_identities((store.row(row),), work=QueryWorkBudget(8)) == ()
     torch.testing.assert_close(owner.mtm.value_of(identity),
         torch.maximum(store.point_of_row(identity), store.point_of_row(store.occurrence_of(row))))
     assert store.referent_of(row) == identity

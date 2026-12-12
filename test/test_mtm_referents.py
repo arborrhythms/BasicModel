@@ -117,7 +117,7 @@ def test_alternative_reads_its_first_event_member():
     torch.testing.assert_close(owner.mtm.value_of(key, timeline=branch), alternative, rtol=0, atol=0)
 
 
-def test_kept_thought_adds_its_written_occurrence_reference():
+def test_kept_thought_adds_its_written_occurrence_only_when_recalled():
     from Meaning import ConceptualMeaning
     from ThoughtStream import write
     from ThoughtReferences import with_slots
@@ -130,11 +130,15 @@ def test_kept_thought_adds_its_written_occurrence_reference():
     before = owner.mtm.value_of(key).clone()
     meaning = ConceptualMeaning(torch.stack((before, torch.zeros_like(point), point)),
         torch.ones(3, dtype=torch.bool), role_refs=(key, ('sym', 42), occurrences[1]),
-        bindings={'_equality': True, '_producing_operation': 'query', '_bound_roles': (('referent', 2),)},
+        bindings={'_equality': True, '_producing_operation': 'recall', '_bound_roles': (('referent', 2),)},
         sentence_kind='relation')
     result = write(SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=store)),
                    with_slots(meaning, (), pair=(1., 0.)), row=0)
     written = store.occurrence_of(result)
+    assert owner.mtm.token_of(written) is None
+    torch.testing.assert_close(owner.mtm.value_of(key), before, rtol=0, atol=0)
+    from QueryWork import QueryWorkBudget
+    assert store.recall_identities((store.row(result),), work=QueryWorkBudget(8)) == ()
     assert owner.mtm.token_of(written) == key and owner.mtm.reading_of(written) is None
     torch.testing.assert_close(owner.mtm.value_of(key)[start:],
                                torch.maximum(before, point)[start:], rtol=0, atol=0)

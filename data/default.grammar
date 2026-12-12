@@ -64,7 +64,7 @@
          operators after composition; its other structural rules stay pure. -->
     <thought>
       <rule>O1 = ask(I1)</rule>
-      <rule>O1 = query(I1)</rule>
+      <rule>O1 = recall(I1)</rule>
       <rule>O1 = part(I1, I2)</rule>
       <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
       <rule>O1 = equal(I1, I2)</rule>

@@ -554,8 +554,8 @@ implementation's declarations, not their spelling. One round permits one
 writer per affected subsystem (`EffectRound`). `sum` averages, `synthesize`
 adds, `not` swaps the two evidence lanes, and `non` removes both and has no
 faithful inverse. Retired names raise at load with their replacement: `chunk`
-(`synthesize`, inverse `analyze`), `what` (`ask` or `query`), `lookup`
-(`query`), `true` (`isTrue`), `quantize`, `arma` and `symbolize`; `exist`
+(`synthesize`, inverse `analyze`), `what` (`ask` or `recall`), `lookup`
+(`recall`), `true` (`isTrue`), `quantize`, `arma` and `symbolize`; `exist`
 keeps only its thought face. Compound
 operators select eligible primed cases before applying their ordinary
 algebra. No operator leaves a scalar: what it leaves is conceptual content, and
@@ -980,7 +980,7 @@ the sentence's looks left it (`ModelState.field_activation`,
 and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `look` and a fragment a word left, a
-thought operator the nodes it reads (one for a unary operator and `query`, two
+thought operator the nodes it reads (one for a unary operator and `recall`, two
 for a binary one), a generate rule and `next` a node in
 the tree, `act`, `think`, `dequeue` and `imagine` an entry on the vine, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two

@@ -267,7 +267,7 @@ def test_what_subgoal_descends_executes_returns_and_causally_carries_evidence(mo
     assert latest[7].support_true == 1
     assert any(ref[0] == "thought" for ref in latest[7].sources)
     assert [record.operation for record in latest if record.kind == "thought"] == [
-        "ask", "query", "query", "infer", "conclude", "conclude"]
+        "ask", "recall", "recall", "infer", "conclude", "conclude"]
     memory.end_what_episode()
 
 

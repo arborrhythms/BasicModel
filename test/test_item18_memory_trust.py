@@ -6,7 +6,7 @@ import torch
 
 def test_episode_query_uses_signed_references_and_survives_compaction():
     from Memory import LTM0
-    from EpisodicMemory import write,query
+    from EpisodicMemory import write,recall
     from Understanding import ConceptualField
     from architecture import WHERE_WIRES,WHEN_WIRES
     # Four wires of what and the percept band.
@@ -17,14 +17,14 @@ def test_episode_query_uses_signed_references_and_survives_compaction():
         write(store,row,(torch.tensor(ids),torch.tensor(values)))
     def cue(pairs):
         return ConceptualField(torch.tensor([10,20]),torch.tensor(pairs)[:,None,None,:],None,None,None)
-    found=query(store,cue([[1.,0.],[1.,0.]]),max_records=8)
+    found=recall(store,cue([[1.,0.],[1.,0.]]),max_records=8)
     assert [frame['index'] for frame in found['value']] == [0,1]
     assert [frame['match'] for frame in found['value']] == [.75,.25]
-    found=query(store,cue([[0.,0.],[0.,1.]]),max_records=8)
+    found=recall(store,cue([[0.,0.],[0.,1.]]),max_records=8)
     assert [frame['index'] for frame in found['value']] == [1]
     store.compact_rows([1,2])
     assert 10 in store.episodic_concepts[0]
-    assert [frame['index'] for frame in query(store,cue([[0.,0.],[0.,1.]]),max_records=8)['value']] == [0]
+    assert [frame['index'] for frame in recall(store,cue([[0.,0.],[0.,1.]]),max_records=8)['value']] == [0]
 
 
 def test_ltm1_drops_named_legacy_column_on_checkpoint():

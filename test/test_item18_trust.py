@@ -295,7 +295,7 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     # This question specifies content alone, without a spatial or temporal cue.
     monkeypatch.setattr('EpisodicMemory.stm_address', lambda stm, row: {})
     put(owner.stm, question, row=0)
-    opened = reader.query(question, max_records=8, work=QueryWorkBudget(128))
+    opened = reader.recall(question, max_records=8, work=QueryWorkBudget(128))
     assert opened['value'] is None and opened['pushed'], opened
     from ThoughtChunks import read
     chunk = read(owner.stm, tuple(store.entry_time(row).tolist()), 0)

@@ -442,7 +442,7 @@ The ten lessons of `data/lessons/parts-of-speech.json`:
 | 6 determiners | `lower`, `modifier` | determiners | the determiner class is definite |
 | 7 adverb | `modifier` | adverbs | the adverb class is definite |
 | 8 prepositions | `preposition`, `surface`, `compound` | prepositions and the remaining function words | the class is definite |
-| 9 relations | `part`, `whole`, `implies`, `query`, `infer`, `isTrue` | none: a clause has no word occupant | the relation groups |
+| 9 relations | `part`, `whole`, `implies`, `recall`, `infer`, `isTrue` | none: a clause has no word occupant | the relation groups |
 
 The verb lessons use names and bare plurals as subjects and objects, so that no untaught operation is needed; an article met before its lesson is a form that occupies no argument yet. A class is definite when its members fit it strictly better than the other populated arguments and it has enough views: definiteness is separability times view evidence, and an operation's definiteness, the minimum definiteness of its inputs, is reported and gates nothing ([Architecture](Architecture.md), "Argument fit, separability and boundary conditioning").
 
