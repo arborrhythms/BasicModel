@@ -131,15 +131,15 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
         assert owner.mtm.__dict__.get("_candidate_relations") is None
 
         store = owner.concept_parts_layer
-        sym_pi = store.symbol_table.pi
-        before_nnz = sym_pi.nnz
+        sym_pi = store.field_pi[0]
+        before_nnz = (sym_pi.coordinates >= 0).sum()
         with torch.no_grad():
             sym_pi.candidate_weight.zero_()
             sym_pi.candidate_weight[0, 1] = 0.9
             sym_pi.candidate_weight[0, 2] = 0.6
         promoted = model._promote_layer_candidates(optimizer=opt)
-        assert any(tag == "symbol_pi" for tag, _ in promoted)
-        assert sym_pi.nnz > before_nnz
+        assert any(tag == "field_pi_0" for tag, _ in promoted)
+        assert (sym_pi.coordinates >= 0).sum() > before_nnz
     finally:
         model.End()
 

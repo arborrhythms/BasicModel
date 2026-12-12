@@ -12630,6 +12630,8 @@ def _concept_alloc_of(host):
         alloc.reference_order = getattr(host, '_concept_source_order', None)
         alloc.order_from_row = getattr(host, '_seated_concept_order', None)
         alloc.order_blocks = getattr(host, '_order_caps', None)
+        if alloc.order_blocks and int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
+            alloc.field_width = int(host.outputShape[1])
         object.__setattr__(host, "_concept_allocator", alloc)
         object.__setattr__(host, "_concept_parts",
                            _ConceptRoleView(host, "part"))
@@ -16881,6 +16883,38 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
+    def _field_pi_columns(self, store, field, addresses, delayed, target_order):
+        """Pool selected seats per source order, independently for each stream.
+
+        Temporary products feed back through their coordinate weights and
+        the same codes. The bias and delayed columns bypass the field.
+        """
+        from Symbols import FieldPi
+        ids = torch.arange(store.nInput, device=field.device)
+        columns = store.column_lanes_at(ids, field, addresses, delayed)
+        codes = self._field_codes(rows=addresses).transpose(0, 1).to(field).clamp(0, 1)
+        results = []
+        lo = 0
+        for order, layer in enumerate(store.field_pi):
+            hi = lo + layer.nOutput
+            if target_order is not None and order >= target_order:
+                break
+            if hi == lo:
+                continue
+            valid = (addresses >= lo) & (addresses < hi)
+            lanes = field * valid[..., None, None]
+            pooled = FieldPi.field(codes, lanes)
+            symbols, dense = layer(pooled, columns[lo:hi])
+            if dense is not None:
+                weights = layer.candidate_weight.to(field).clamp_min(0)
+                routes = (codes @ weights.T) * valid[..., None]
+                feedback = torch.einsum('sbk,kblp->sblp', routes, dense * layer.candidate_gain.to(field)[:, None, None, None])
+                symbols = symbols + store._gather_field_rows(feedback, addresses - lo,
+                                                            ids[:hi-lo], hi-lo)
+            results.append(symbols)
+            lo = hi
+        return torch.cat((*results, columns[lo:])), ids
+
     def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
@@ -16924,11 +16958,18 @@ class ConceptualSpace(Space):
                 return delayed_holder[0]
 
             delayed = _get_delayed() if (has_delayed and has_delayed_cols) else previous
-            values_sub = store.column_lanes_at(cols, field, addresses, delayed)
             # Dense rows see every seated concept, even when no sparse row
             # has yet acquired its delayed column. Keep their rows transient.
             pi = store.symbol_table.pi
             candidate_options = {}
+            field_columns = None
+            if hasattr(store, 'field_pi'):
+                field_columns, candidate_ids = self._field_pi_columns(
+                    store, field, addresses, _get_delayed(), target_order)
+                values_sub = field_columns.index_select(0, cols)
+                candidate_options['candidate_inputs'] = (field_columns, candidate_ids)
+            else:
+                values_sub = store.column_lanes_at(cols, field, addresses, delayed)
             if pi.n_candidates:
                 ids = torch.arange(store._room, device=field.device)
                 concepts = store._gather_field_rows(field, addresses, ids, store._room)
@@ -16946,7 +16987,13 @@ class ConceptualSpace(Space):
                 def _fn():
                     if key not in obs_cache:
                         d = _get_delayed() if has_delayed else None
-                        obs_cache[key] = store.column_magnitudes(field, addresses, d, reduce_lanes=key)
+                        if field_columns is None:
+                            obs_cache[key] = store.column_magnitudes(field, addresses, d, reduce_lanes=key)
+                        else:
+                            observed = field_columns.detach()
+                            if key:
+                                observed = store.negation.difference(observed)
+                            obs_cache[key] = observed.abs().flatten(2).sum(-1)
                     return obs_cache[key]
 
                 return _fn

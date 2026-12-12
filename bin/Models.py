@@ -2761,7 +2761,7 @@ class BaseModel(Mereology, nn.Module):
         order_zero = getattr(owner, 'order_zero', None)
         orders = () if store is None else tuple(getattr(store, 'orders', ()))
         candidates = []
-        for layer in (basic_pi, order_zero, sym_pi, *orders):
+        for layer in (basic_pi, order_zero, sym_pi, *getattr(store, 'field_pi', ()), *orders):
             if (
                 layer is not None
                 and getattr(layer, 'n_candidates', 0) > 0
@@ -2791,6 +2791,17 @@ class BaseModel(Mereology, nn.Module):
 
         tbl = None if store is None else getattr(store, 'symbol_table', None)
         sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
+        for order, layer in enumerate(getattr(store, 'field_pi', ())):
+            if not layer.n_candidates:
+                continue
+            lo = sum(store._blocks[:order])
+            # Preserve stated principals. Coordinate numbers must never
+            # be admitted as concept addresses in the membership table.
+            free = (r for r in (layer.coordinates[:, 0] < 0).nonzero().flatten().tolist()
+                    if not tbl.is_made(lo + r))
+            res = layer.promote_candidates(free, optimizer=optimizer)
+            if res:
+                promoted.append(('field_pi_' + str(order), res))
         if sym_pi is not None and getattr(sym_pi, 'n_candidates', 0) > 0:
             def _free_sym_rows():
                 cap = min(int(tbl.capacity), int(sym_pi.nOutput))

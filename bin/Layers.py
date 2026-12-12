@@ -9588,6 +9588,59 @@ def _zero_frozen_rows(sigma, grad):
     return torch.where(held.reshape(-1, *([1] * (grad.ndim - 1))), torch.zeros_like(grad), grad)
 
 
+class OrderFieldPi(Layer):
+    """One source order. Only promoted rows supersede stated symbol reads.
+
+    Candidate and permanent entries both index coordinates. Permanent rows
+    are fixed-size sparse products, so no room-by-space matrix is stored.
+    """
+    def __init__(self, width, room, candidates, device=None):
+        super().__init__(width, room)
+        shape = (room, min(4, width))
+        self.register_buffer('coordinates', torch.full(shape, -1, dtype=torch.long, device=device))
+        self.exponents = nn.Parameter(torch.zeros(shape, device=device))
+        if candidates:
+            self.enable_candidates(candidates)
+
+    def _existing_candidate_inputs(self, row):
+        return set(self.coordinates[row].tolist()) - {-1}
+
+    def _admit_candidate_entry(self, row, inp, val, *, optimizer=None):
+        free = (self.coordinates[row] < 0).nonzero()
+        if not len(free):
+            return None
+        k = int(free[0, 0])
+        self.coordinates[row, k] = inp
+        self.exponents[row, k] = val
+        if optimizer is not None:
+            for state in optimizer.state.get(self.exponents, {}).values():
+                if torch.is_tensor(state) and state.shape == self.exponents.shape:
+                    state[row, k] = 0
+        return row, k
+
+    def forward(self, field, stated):
+        """Return permanent symbols and temporary products separately."""
+        from Symbols import FieldPi
+        indices = self.coordinates
+        values = field[..., indices.clamp_min(0)]
+        weights = self.exponents.to(field).clamp_min(0) * (indices >= 0)
+        logs = values.clamp_min(torch.finfo(field.dtype).tiny).log()
+        product = (logs * weights).sum(-1).exp()
+        missing = ((values == 0) & (weights > 0)).any(-1) | ~weights.any(-1)
+        permanent = product.masked_fill(missing, 0).movedim(-1, 0)
+        active = (indices[:, 0] >= 0).view(-1, *([1] * (stated.ndim - 1)))
+        dense = FieldPi.product(field, self.candidate_weight) if self.n_candidates else None
+        return torch.where(active, permanent, stated), dense
+
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        # Pre-field checkpoints contain no coordinate weights. Start with
+        # stated reads intact and zero feedback, even at coincident widths.
+        if not any(key.startswith(prefix) for key in state_dict):
+            state_dict = dict(state_dict)
+            state_dict.update(self.state_dict(prefix=prefix))
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+
 class ConceptStore(Layer):
     """The concepts above order zero: one :class:`SelectedSigma` for each
     order, its outputs the concept rows of that order's block; the columns
@@ -10471,7 +10524,7 @@ class ConceptStore(Layer):
         return (self,)
 
     @classmethod
-    def square(cls, n_concepts, device=None, *, symbols=None, delayed=False, blocks=None):
+    def square(cls, n_concepts, device=None, *, symbols=None, delayed=False, blocks=None, field_width=0):
         """``n_concepts`` concept rows read things: the rows of the symbols'
         Pi (room for ``symbols``, by default one for each concept row) and
         the bias (EVERYTHING, whose value is one), one column each; neither
@@ -10495,7 +10548,12 @@ class ConceptStore(Layer):
         # (:meth:`_hold_row`), and made again from the rows on a restore. Its Pi
         # is a module of the store, so its weights are parameters.
         from Symbols import SymbolTable
-        table = layer.__dict__['_symbol_table'] = SymbolTable(symbols)
+        table = layer.__dict__['_symbol_table'] = SymbolTable(symbols, field_rows=bool(field_width))
+        if field_width:
+            count = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+            layer.field_pi = nn.ModuleList(
+                OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0, device)
+                for order, room in enumerate(layer._blocks))
         # The structural sidecar saves it with the table (its record).
         table.pi._sidecar_owned = True
         layer.add_module('symbol_pi', table.pi.to(device) if device is not None else table.pi)
@@ -11368,13 +11426,16 @@ def sigma_transpose(matrix, request, *, observed=None, start=0, end=None):
         chosen = live
     else:
         size = torch.where(live, weights.amax((-1, -2)), -1.)
-        row_target = torch.where(live, safe_rows, matrix.nOutput)
-        strongest = size.new_full((matrix.nOutput + 1,), -1.).scatter_reduce(
+        # Invalid requests share one discard bucket after the output rows.
+        discard = matrix.nOutput
+        buckets = (discard + 1,)
+        row_target = torch.where(live, safe_rows, discard)
+        strongest = size.new_full(buckets, -1.).scatter_reduce(
             0, row_target, size, reduce='amax', include_self=True)[:matrix.nOutput]
         first = torch.arange(len(rows), device=rows.device)
         top = live & (size == strongest.index_select(0, safe_rows))
-        top_row = torch.where(top, safe_rows, matrix.nOutput)
-        chosen_at = torch.full((matrix.nOutput + 1,), len(rows), dtype=torch.long, device=rows.device)
+        top_row = torch.where(top, safe_rows, discard)
+        chosen_at = torch.full(buckets, len(rows), dtype=torch.long, device=rows.device)
         chosen_at = chosen_at.scatter_reduce(
             0, top_row, first, reduce='amin', include_self=True)[:matrix.nOutput]
         chosen = live & (chosen_at.index_select(0, safe_rows) == first)
@@ -11551,10 +11612,10 @@ class ConceptAllocator:
                                        else (1, 1, None, None))
             blocks = None if self.order_blocks is None else tuple(self.order_blocks())
             if roles is None and int(n_in) == int(n_out) + 1:
-                got = ConceptStore.square(int(n_out), device=dev, blocks=blocks)
+                got = ConceptStore.square(int(n_out), device=dev, blocks=blocks, field_width=getattr(self, "field_width", 0))
             elif roles is None and int(n_in) == 2 * int(n_out) + 1:
                 # The unit delay (item 1.4): each row one step back as well.
-                got = ConceptStore.square(int(n_out), device=dev, delayed=True, blocks=blocks)
+                got = ConceptStore.square(int(n_out), device=dev, delayed=True, blocks=blocks, field_width=getattr(self, "field_width", 0))
             else:
                 got = ConceptStore(max(1, int(n_in)), max(1, int(n_out)), device=dev)
             self._layers[0] = got

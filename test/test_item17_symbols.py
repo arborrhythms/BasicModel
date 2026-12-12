@@ -330,10 +330,10 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
     reading of the other sentence, whose letters it shares (the concept of
     ``alpha`` reads zero on "beta delta"). (d) With the second word omitted,
     what arrives at a look, which the concepts' stage of expectation is
-    compared with (``ConceptSpread.look_cost``), gives the words of the
+    compared with (``ConceptExpectation.loss_concepts``), gives the words of the
     sentence read, to the degree of the look's request, and zero to the
     words of the other."""
-    import ConceptSpread
+    from LookForecast import inventory
     from Spaces import ConceptualSpace
     from test_item18_expect import lesson, read
     from Omission import Draw
@@ -382,12 +382,18 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
             assert float(y[other].abs().max()) == 0.
         monkeypatch.setattr(ConceptualSpace, 'cs_read_percept_field', original)
         taught = {}
-        cost = ConceptSpread.look_cost
+        teacher = owner.concept_expectation
+        cost = teacher.loss_concepts
 
-        def kept_cost(owner, before, arrived, **kwargs):
-            taught.setdefault(model._reading_text, []).append(arrived[0, concepts, 0].tolist())
-            return cost(owner, before, arrived, **kwargs)
-        monkeypatch.setattr(ConceptSpread, 'look_cost', kept_cost)
+        def kept_cost(keys, before, arrived, **kwargs):
+            # The expectation network reads allocated rows in inventory
+            # order. Its target has no padding for unallocated concepts.
+            rows = list(inventory(owner))
+            assert arrived.shape[1] == len(rows)
+            columns = [rows.index(c) for c in concepts]
+            taught.setdefault(model._reading_text, []).append(arrived[0, columns, 0].tolist())
+            return cost(keys, before, arrived, **kwargs)
+        monkeypatch.setattr(teacher, 'loss_concepts', kept_cost)
         def draw(valid, *, training):
             # The second word, unit 2, is omitted.
             hidden = torch.zeros_like(valid)

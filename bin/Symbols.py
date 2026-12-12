@@ -45,7 +45,7 @@ class SymbolTable:
 
     ENTRIES_PER_ROW = 8
 
-    def __init__(self, capacity):
+    def __init__(self, capacity, *, field_rows=False):
         capacity = int(capacity)
         if capacity < 1:
             raise ValueError('the symbol table needs room for a symbol')
@@ -61,7 +61,7 @@ class SymbolTable:
             self.pi = SparsePi4(
                 capacity, capacity, capacity * self.ENTRIES_PER_ROW,
                 naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
-                n_candidates=int(TheXMLConfig.get('architecture.candidateNodes', default=8)))
+                n_candidates=0 if field_rows else int(TheXMLConfig.get('architecture.candidateNodes', default=8)))
         else:
             self.pi = SparsePiLDU(capacity, capacity, capacity * self.ENTRIES_PER_ROW)
 
@@ -274,14 +274,11 @@ class SymbolTable:
 
 
 class FieldPi(torch.nn.Module):
-    """Experimental Π over one order's field. Rows are coordinate exponents.
+    """Π over one order's field. Rows are coordinate exponents.
 
-    Checkpoint migration: retain the legacy SymbolTable for row-addressed
-    checkpoints. Build a separate FieldPi from the conceptual width, fit
-    its rows on replayed concept codes and legacy readings, then validate
-    on held-out scenes before switching readers. Distinct scenes can give
-    the same field, so exact conversion is impossible in general. Keep
-    field_exponents under a distinct key even when widths coincide.
+    Structural membership stays row-addressed. Coordinate products are
+    checkpointed separately by Layers.OrderFieldPi because equal fields
+    need not have equal membership and the conversion is not invertible.
     """
 
     def __init__(self, exponents):
@@ -292,16 +289,25 @@ class FieldPi(torch.nn.Module):
 
     @staticmethod
     def field(codes, lanes):
-        """Pool [concept, width] and [concept, ..., 2] into [..., 2, width]."""
-        if codes.ndim != 2 or lanes.ndim < 2 or lanes.size(-1) != 2 or codes.size(0) != lanes.size(0):
+        """Pool shared or per-stream coordinates into [..., 2, width]."""
+        if (codes.ndim not in (2, 3) or lanes.ndim < codes.ndim or lanes.size(-1) != 2
+                or codes.shape[:-1] != lanes.shape[:codes.ndim-1]):
             raise ValueError("expected matching concept rows and two activity lanes")
-        coordinates = codes.to(lanes).clamp(0, 1).view(len(codes), *([1] * (lanes.ndim - 1)), codes.size(1))
-        evidence = lanes.clamp(0, 1).unsqueeze(-1) * coordinates
-        return 1 - (1 - evidence).prod(dim=0)
+        coordinates = codes.to(lanes).clamp(0, 1).reshape(
+            *codes.shape[:-1], *([1] * (lanes.ndim - codes.ndim + 1)), codes.size(-1))
+        activity = lanes.clamp(0, 1).unsqueeze(-1)
+        # Avoid a full [seats, batch, places, lanes, width] temporary.
+        # Each tile reduces independently, including exact saturation at 1.
+        tile = max(1, 2**20 // max(1, lanes.numel()))
+        return torch.cat([1 - (1 - activity * part).prod(dim=0)
+                          for part in coordinates.split(tile, dim=-1)], dim=-1)
 
     def forward(self, codes, lanes):
-        field = self.field(codes, lanes)
-        weights = self.field_exponents.to(field).clamp_min(0)
+        return self.product(self.field(codes, lanes), self.field_exponents)
+
+    @staticmethod
+    def product(field, exponents):
+        weights = exponents.to(field).clamp_min(0)
         log_field = field.clamp_min(torch.finfo(field.dtype).tiny).log()
         product = (log_field @ weights.T).exp()
         missing = (field == 0).to(field) @ (weights > 0).to(field).T
