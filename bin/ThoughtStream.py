@@ -157,8 +157,14 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
     if 'bind' in registry.executable_operation_ids:
         attempted = {result.evidence.get('binding_role') for result in results
                      if result.semantic_id == 'bind'}
+        # Execution refreshes a chunk operand from STM. A working view
+        # can still name a site that has since been filled or evicted.
+        # Offer only sites shared by the request and its live operand.
+        when = bindings(current).get('_chunk_when')
+        live = current if when is None else dict(premises).get(when)
+        sites = () if live is None else open_slots(live)
         for kind, role in open_slots(current):
-            if kind != 'referent' or role in attempted:
+            if kind != 'referent' or role in attempted or (kind, role) not in sites:
                 continue
             operand = replace(current, bindings=dict(bindings(current), _bind_role=role))
             requests.append(ThoughtOperationCandidate(registry.operation_spec('bind'),

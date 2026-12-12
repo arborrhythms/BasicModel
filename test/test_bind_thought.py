@@ -430,3 +430,27 @@ def test_pending_name_stays_the_word_after_an_object_is_admitted(monkeypatch):
                            registry=f.registry)
     assert bindings(clause.meaning)['_forward_references'] == ((0, word),)
     assert ('referent', 0) in open_slots(clause.meaning)
+
+
+def test_bind_menu_rechecks_a_retained_site_without_reading_the_chunk(monkeypatch):
+    import ThoughtChunks
+    from ThoughtStream import candidates
+
+    when = (1, 2)
+    value = ConceptualMeaning.from_description(torch.ones(4))
+    request = replace(value, bindings={'_chunk_when': when, '_open_references': (('referent', 0),)})
+    filled = replace(request, role_refs=(('sym', 7), None, None))
+    assert ('referent', 0) in open_slots(request) and not open_slots(filled)
+    registry = SimpleNamespace(executable_operation_ids=('bind',),
+        controller_candidates=lambda *args, **kwargs: (),
+        operation_spec=lambda name: SimpleNamespace(semantic_id=name),
+        form=lambda name, operand: operand)
+    stm = SimpleNamespace(state=())
+    def menu(resident):
+        monkeypatch.setattr(ThoughtChunks, 'held', lambda stm, row: resident)
+        return candidates(registry, request, (), request, (), stm=stm)
+
+    choice, = menu(((when, request),))
+    assert choice.open_roles == (0,)
+    assert menu(((when, filled),)) == ()
+    assert menu(()) == ()
