@@ -96,6 +96,15 @@ The historical X11 sweep below measured `8169936876`. X15 will measure the recon
   filtered recall and promotion. The WFF writer also used to remove the time
   band and ignore expression order when sharing operands. It now compares the
   whole intension and the order of the unseated expression.
+- **CPU comparison with untouched `6a84898ab0`.** Six failures reproduced on
+  both trees. The content swap searches only vine roots (`STMChunks.binary_roots`)
+  while `test_item14_stm_tree` requests an interior node. Three assertions in
+  `test_item11_state_and_wff` concern salience, the open-state table and the
+  avoided-lane gradient. `test_item20_round7_episodes` expects populated episodic
+  slots after a native close. `test_retire_mode` fails in the grammar lesson
+  because the captured leaves and supplied positions differ. Recheck these in
+  X15. The stale delimiter link in the operator catalogue now points to the
+  positional checkpoint test.
 
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). A line leaves when its regression test passes on `main`.
 

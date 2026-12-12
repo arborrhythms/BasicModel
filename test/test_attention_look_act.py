@@ -183,6 +183,9 @@ def test_6_attentions_percepts_are_read_the_next_round_and_by_look_and_act_in_th
         attention, reader = model.attention_network, model.request_read
         with torch.no_grad():
             attention.write.weight.normal_()
+            # Exercise the look path even if the untrained menu would spend
+            # every round on tree operations. The chooser still gates look.
+            attention.op_bias[model._stm_reducer()._look_menu_columns[0]] = 20.
         calls = []
         forward, look = attention.forward, reader.look
 
