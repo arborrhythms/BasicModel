@@ -232,17 +232,22 @@ def reading_forest(language, program, positions):
     return stack
 
 
-def named_tree(tree, words):
+def named_tree(tree, words, forms=None):
     """Compact successive unary uses without losing their count or opening."""
     if isinstance(tree, int):
-        return dict(position=tree, word=next(word['form'] for word in words if word['position'] == tree))
+        label = next((word['form'] for word in words if word['position'] == tree), None)
+        if label is None and forms is not None and 0 <= tree < len(forms):
+            label = forms[tree]
+        if label is None:
+            raise StopIteration(tree)
+        return dict(position=tree, word=label)
     name, *children = tree
     count = 1
     while len(children) == 1 and isinstance(children[0], list) and children[0][0] == name:
         count += 1
         children = children[0][1:]
     return dict(operator=name, count=count, open=name == 'bind.open',
-                children=[named_tree(child, words) for child in children])
+                children=[named_tree(child, words, forms=forms) for child in children])
 
 
 def tree_text(tree):
@@ -453,7 +458,7 @@ def read_sentence(model, text, *, scalar=None, context=(), answer=False, trace=F
             def leaves(node):
                 return [node] if isinstance(node, int) else [i for child in node[1:] for i in leaves(child)]
             present = [i for tree in forest for i in leaves(tree)]
-            trees = [named_tree(tree, words) for tree in forest]
+            trees = [named_tree(tree, words, forms=forms) for tree in forest]
             result = dict(text=text, words=words, forest=forest, trees=trees,
                 missing=[word['position'] for word in words if word['position'] not in present],
                 meaning=meaning, context_meanings=context_meanings, context_subjects=context_subjects,
