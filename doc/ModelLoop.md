@@ -361,16 +361,19 @@ S1 → mereology(S, S)
 
 mereology(A, B)
    → part(A, B)
-   | whole(A, B)
+   | convenience(A, B)
+   | boundary(A, B)
+   | referentialIdentity(A, B)
+
+convenience(A, B)
+   → whole(A, B)
    | overlap(A, B)
    | underlap(A, B)
    | complement(A, B)
    | connected(A, B)
-   | boundary(A, B)
    | internalIdentity(A, B)
    | externalIdentity(A, B)
    | isomorphicIdentity(A, B)
-   | referentialIdentity(A, B)
 ```
 
 At `S0`, `intersection` and `union` combine activity in the perceptual field.
@@ -387,6 +390,30 @@ that projection exists. `measure` cancels shared evidence.
 ```text
 X → lift(X) | lower(X) | measure(X)
 ```
+
+**Primitive and convenience operations.** Take `part(A, B)` as the primitive
+mereological relation. The grammar can keep short names for recurring expressions.
+`convenience` groups these names in the draft. It adds no operator to the model.
+
+For each represented candidate X, read `parts(A)` as the evidence for
+`part(X, A)` and `wholes(A)` as the evidence for `part(A, X)`. Keep the witnesses
+and both evidence lanes when combining or comparing these fields.
+
+| Convenience operation | Definition |
+| --- | --- |
+| `whole(A, B)` | `part(B, A)` |
+| `overlap(A, B)` | Common witnesses of `part(X, A)` and `part(X, B)`. |
+| `underlap(A, B)` | Common witnesses of `part(A, X)` and `part(B, X)`. |
+| `complement(A, B)` | Given `part(A, B)`, the parts of B left after removing A. The second operand is the whole. |
+| `internalIdentity(A, B)` | The parts of A and B agree in both directions. |
+| `externalIdentity(A, B)` | The wholes of A and B agree in both directions. |
+| `isomorphicIdentity(A, B)` | `conjunction(internalIdentity(A, B), externalIdentity(A, B))` |
+| `connected(A, B)` | A and B overlap or share a boundary. This also uses the boundary test. |
+
+Two cases need more information. Selecting a `boundary` among common wholes
+requires the test for nothing lying between the operands. `referentialIdentity`
+follows references. Two objects can agree in all represented parts and wholes
+without sharing a referent. Both operations remain in the mereology family.
 
 **Parthood, typing and implication.** Read `part(A, B)` in English operand order,
 “A is part of B.” For “A is a B,” keep the token first and raise the type before
