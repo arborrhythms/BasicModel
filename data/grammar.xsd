@@ -186,7 +186,9 @@
     <xs:simpleContent>
       <xs:extension base="forwardText">
         <xs:attributeGroup ref="structuralRuleAttributes"/>
-        <!-- Only a binary compose field operator joins the STM menu. -->
+        <!-- The compiler checks operand categories against the arity. -->
+        <xs:attribute name="sentence" type="xs:token"/>
+        <!-- Unary or binary field operations can join the STM menu. -->
         <xs:attribute name="stm">
           <xs:simpleType>
             <xs:restriction base="xs:token">

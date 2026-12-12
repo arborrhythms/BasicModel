@@ -682,9 +682,9 @@ class Grammar:
          'operand_kinds', 'effect_writes', 'relation_kind', 'scope_transparent',
          'polarity_effect', 'same_reference_idempotent',
          'effect_reads', 'field_eligible', 'case_head_role',
-         'footprint_reads', 'footprint_writes', 'determiner_mode', 'substrate', 'mandatory', 'semantic_operand', 'order_delta', 'kernel_index', 'stm_field'],
+         'footprint_reads', 'footprint_writes', 'determiner_mode', 'substrate', 'mandatory', 'semantic_operand', 'order_delta', 'kernel_index', 'stm_field', 'sentence'],
     )
-    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, 0, (), (), None, False, False, None, 0, None, False)
+    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, 0, (), (), None, False, False, None, 0, None, False, None)
 
     @staticmethod
     def _declared_rule(rule):
@@ -1539,6 +1539,15 @@ class Grammar:
                     raise ValueError(f'field operator {implementation} is retired; use {replacement}')
                 self._check_operator_availability(implementation, face=face)
                 contract = GRAMMAR_LAYER_CLASSES.get(implementation)
+                if 'sentence' in attributes:
+                    args, _, result = attributes['sentence'].partition(':')
+                    inputs = tuple(args.split())
+                    outputs = ('IDEA', 'REL', 'I1') + (('I2',) if rule.arity == 2 else ())
+                    if (target is not self.rules_upward or len(inputs) != rule.arity
+                            or any(x not in ('S', 'IDEA', 'REL') for x in inputs)
+                            or result not in outputs):
+                        raise ValueError(f"invalid sentence signature for {implementation}: {attributes['sentence']}")
+                    rule = rule._replace(sentence=(*inputs, result))
                 if 'stm' in attributes:
                     if (attributes['stm'] != 'field' or target is not self.rules_upward or rule.arity not in (1, 2)
                             or not getattr(contract, 'field_only', False)):
@@ -2271,7 +2280,9 @@ class Grammar:
         for i, r in enumerate(self.rules):
             lhs = getattr(r, 'lhs', None)
             relation = getattr(r, 'relation_kind', None)
-            if (lhs in rel_starts) or (relation in self._RELATIVE_RELATION_KINDS):
+            signature = getattr(r, 'sentence', None)
+            if (lhs in rel_starts or (signature and signature[-1] in rel_starts)
+                    or relation in self._RELATIVE_RELATION_KINDS):
                 ids.add(i)
         self._relative_rule_ids_cache = ids
         return ids
@@ -4588,10 +4599,6 @@ class ExternalIdentityLayer(WitnessFieldLayer):
     rule_name = 'externalIdentity'
 
 
-class IsomorphicIdentityLayer(WitnessFieldLayer):
-    rule_name = 'isomorphicIdentity'
-
-
 class ReferentialIdentityLayer(WitnessFieldLayer):
     rule_name = 'referentialIdentity'
 
@@ -5019,7 +5026,6 @@ GRAMMAR_LAYER_CLASSES = {
     'complement': ComplementLayer, 'connected': ConnectedLayer,
     'internalIdentity': InternalIdentityLayer,
     'externalIdentity': ExternalIdentityLayer,
-    'isomorphicIdentity': IsomorphicIdentityLayer,
     'referentialIdentity': ReferentialIdentityLayer,
     'assertPart':   AssertPartLayer,
     'ask':          AskLayer,
@@ -7002,11 +7008,8 @@ STORE_STM, STORE_ACTIVATION, STORE_CONCEPTS, STORE_LTM, STORE_DISCOURSE, STORE_P
 # What each kind of operator declares. A rule of the grammar rewrites the end
 # of the vine and the activation it reads; a look sets the activation and
 # keeps its place in the tree; ``enqueue`` puts the unit the last look took on
-# the tree as a leaf and lowers it in the activation; ``act``, ``think`` and
-# ``dequeue`` take the oldest entry off the tree (``act`` emits it, ``think``
-# presents it to the activation, ``dequeue`` drops it); ``next`` moves the
-# row's place; ``done`` writes
-# nothing; a generate rule and ``name`` walk the tree. A thought
+# the tree as a leaf. Dequeue returns a root to cognitive activation.
+# Act reads live symbols and writes motor cortex. A thought
 # operator declares the subsystems it writes (``Queries.THOUGHT_EXECUTORS``,
 # ``write_scope``), each read here as its store.
 RULE_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
@@ -12147,13 +12150,9 @@ class LanguageSpace(nn.Module):
     @classmethod
     def _canonical_op(cls, name):
         return cls.OPERATOR_ALIASES.get(name, name)
-    # The operators of the STM tree that are not rules: ``act``, ``apply`` and
-    # ``dequeue`` take the root, the oldest entry, off the tree
-    # (:meth:`Memory.STMChunks.dequeue`): ``act`` takes it down the way back to
-    # the motor field and emits it (:meth:`SentenceAttends.Attends._generate`),
-    # ``apply`` presents it to cognition, ``dequeue`` compiles the head treelet
-    # in cognition into the temporary Pi pool and removes it from STM (with
-    # ``1/8`` STM recency decay on ``look``/``cognize`` replacing ``next``).
+    # Apply and dequeue remove the root. Dequeue reactivates a known
+    # symbol or compiles a novel treelet in the temporary Pi pool.
+    # Act reads live symbols without consuming the root.
     # ``visualize`` projects either the active symbolic field or the focused STM
     # root top-down into the attended sensory buffer without consuming the tree;
     # ``extend`` illuminates parts (``.reverse()``) and wholes (``.forward()``);
@@ -12342,7 +12341,7 @@ class LanguageSpace(nn.Module):
                 declare(i, LOOK_WRITES)
             elif name in self.FIELD_OPERATORS:
                 declare(i, (STORE_ACTIVATION,))
-            if name == 'act':
+            if name in ('act', 'dequeue', 'apply'):
                 declare(i, (STORE_ACTIVATION,))
             if name in generate or name in self.generate_operators:
                 declare(i, GENERATE_WRITES)
@@ -13124,6 +13123,9 @@ class LanguageSpace(nn.Module):
         choice = choice._replace(held_refresh=torch.stack((first,second),1),
             held_bind=torch.where((binding & (bound_place >= 0))[:,None],bind_read,-1))
         if reference_scope is not None and reference_scope.shape[-1] > 2:
+            # Keep the attempted action and its probability for credit. Only
+            # a well-typed reduction can change the stack or write a clause.
+            choice = self.clause_scope.check_sentence(reference_scope, choice)
             choice = self.chunk_journal.choice(reference_scope,choice)
         # Column zero of the journal's rule tables is each rule's head role.
         bheads, uheads = self.chunk_journal.binary[:, 0], self.chunk_journal.unary[:, 0]

@@ -1,76 +1,9 @@
 <?xml version="1.0"?>
-<!--
-  complete.grammar: the complete live operator inventory (2026-06-20, refined).
-
-  Declares every structural grammar operation (compose/generate). A role-labelled
-  structural family with a registered descriptor also supplies one checked
-  thought operator at a completed boundary; it is never executed while parsing
-  or generating. Refined per owner notes:
-    - bind chooses an accessible identity during composition; thought also resolves open sites.
-    - symbolize / interpret: symbolize finds the symbol that holds a concept;
-      interpret, above it, finds the other concept the symbol holds. The
-      same two take a word to its object and an object to its word.
-    - exist: the thought face looks up evidence in LTM at a completed
-      boundary and preserves the conceptual description.
-    - Thought-capable VPs have one grammar-derived relation/domain identity,
-      pure structural faces, and checked boundary executors. Thought is inactive
-      during parse, reconstruction and generation; this does not erase its
-      representation. `part` is canonical and `whole` declares its converse
-      argument order. World facts and perceptual mereonomy are distinct.
-      Surface transformations preserve their supplied witnesses.
-
-
-  Naming: I1, I2 = an operator's inputs, O1 = its output; the compiler renames
-  them per operator (op_argin1, op_argout1, ...). The list a rule sits in says
-  which face runs: compose forward, thought the thought face, generate reverse.
-  POS membership is LEARNED from participation.
-
-  Historical POS-to-operator design (the uncommented rules below govern execution):
-    NP   = noun = a RESTRICTION of U ("everything"): proper -> POINT (type e);
-           abstract -> REGION (type e->t) via pi (intension) / sigma (extension);
-           nouns intersect like ADJ (Boolean meet).
-    VP   = verb = LIFT: a sparse, non-destructive, INVERTIBLE eigen-edit in the
-           NP's frame, sparse-coded over a shared primitive dictionary.
-    DET  = LOWER: count-noun REGION -> individual POINT (4->3).
-    ADJ  = INTERSECTION (order-1 mask / Boolean meet on NP).
-    ADV  = EIGENMODIFIER on the VP (1-D edit of the verb's eigenvalues).
-    copula ("is" of definition) = the equality relation. `equal` composes its
-    grammatical structure and, when selected at a boundary, reads its checked
-    identity evidence through the same canonical family.
-    and / or / not / non = conjunction / disjunction / negation / non-affirming.
-    MODALITY (possibly / necessarily) = a SECOND lift adding a 5th modal
-           dimension - PLANNED, NOT YET BUILT.
-
-  Builtins NOT grammar-dispatched: sigma / pi (the invertible LDU natural folds
-    under lift/lower).
-  Dormant/legacy (registered, not in this algebra): true, false, copy,
-    area, luminosity, isaPart.
-
-  Invertibility (measured, test/_faithfulness_*.py): exact -> lift, not,
-    sigma, pi, sum (the arithmetic mean; product
-    is its lossy multiplicative dual), chunk (the structural PartSpace sum,
-    2026-07-05: exact residual), + intersection/union/conjunction/disjunction
-    WITH a codebook basis (recommender); content-exact / marker-lossy ->
-    preposition; NO faithful inverse (fail-loud, Gate-S1 inventory) -> the
-    no-basis lattice tails; marker-headed operators have unary faces. `equal` and `part` are
-    pure grammatical relation faces with separately checked thought execution.
-    non requires its operand witness for generation. measure collapses the
-    two evidence lanes and has compose and thought faces only.
--->
 <grammar name="complete">
-
   <PartSpace>
-    <!-- U = "everything"; a noun is a restriction of U (a point or a region).
-         Marker-free structural cover (tier P, the PS analyzer). compose =
-         parts->whole (synthesis); generate = whole->parts (analysis). -->
     <start name="everything">U</start>
-    <!-- Mereological SYNTHESIS (parts -> whole) and ANALYSIS (whole -> parts)
-         of the structural cover. Synthesize runs forward; Analyze runs reverse. -->
     <Synthesize>
       <rule>U = boundary(U, U)</rule>
-      <!-- chunk = additive left+right (ex-"union", not a grammatical op);
-           the residual-bearing structural sum that may someday replace the
-           radix trie's token chunking. -->
       <rule>U = synthesize(U, U)</rule>
     </Synthesize>
     <Analyze>
@@ -78,27 +11,24 @@
       <rule>U, U = synthesize(U)</rule>
     </Analyze>
   </PartSpace>
-
   <Symbolic>
-    <!-- The dimensional start states, in operator-role form (no POS tokens):
-         absolute_truth = exist.O1, the EXISTS no-op output (a thing exists,
-         the minimal event); relative_truth = the relation family part / whole
-         / equal, each a Relation(RI_1, RI_2) output over two ideas. -->
-    <start name="absolute_truth">S</start>
-    <start name="relative_truth">part.O1</start>
-    <start name="relative_truth">whole.O1</start>
-    <!-- §27.1: <start name="relative_truth">equal.O1</start> -->
-    <start name="relative_truth">implies.O1</start>
-
+    <!-- S accepts either IDEA (event) or REL (judgment) at any conceptual order.
+         sentence="inputs:result" uses I1 or I2 to inherit an input category.
+         A leaf starts as IDEA. Swap permutes existing nodes. Generate reverses
+         the declared subset. Thought runs only at a completed boundary. -->
+    <start name="absolute_truth">IDEA</start>
+    <start name="relative_truth">REL</start>
     <compose>
-      <!-- Loop controls. Each choice takes one round. The act terminal is also
-           available during generation. -->
+      <!-- Graph controls. Enqueue reads a symbol, dequeue activates cognition.
+           Parts and wholes traverse the graph. Intersection and union combine fields.
+           Only the first successful remember is kept. Repeats cost a failed action. -->
       <operator>look</operator>
       <operator>enqueue</operator>
       <operator>dequeue</operator>
       <operator>apply</operator>
       <operator>conceptualize</operator>
       <operator>visualize</operator>
+      <operator>parts</operator>
       <operator>wholes</operator>
       <operator>cognize</operator>
       <operator>extend</operator>
@@ -129,108 +59,50 @@
       <operator>Delimiter14</operator>
       <operator>Delimiter15</operator>
       <operator>Delimiter16</operator>
-      <rule head="I1">O1 = symbolize(I1)</rule>
-      <rule>O1 = interpret(I1)</rule>
-      <rule>O1 = sign(I1)</rule>
-      <!-- Relations R (the relation family): part / whole / equal are
-           COMPOSITIONAL operators, i.e. Relation(RI_1, RI_2) over two ideas,
-           that head the relative-truth start. Their checked thought faces are
-           selected explicitly in the `<thought>` allow-list and execute only
-           at a completed boundary. whole is the converse structural form of
-           part; composition itself never establishes a fact. -->
-      <rule>O1 = part(I1, I2)</rule>
-      <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
-      <!-- §27.1: <rule>O1 = equal(I1, I2)</rule> -->
-      <rule clause="implies">O1 = implies(I1, I2)</rule>
-
-      <!-- Pure existence composition. The numerical wrapper roots the
-           grammatical unary relation without an LTM read. Its selected thought
-           face checks the full description's referent against accepted facts;
-           merely composing it cannot establish truth. -->
-
-      <!-- §27.1: <rule reference="I1" head="I1">O1 = generic(I1)</rule> -->
-
-
-      <!-- Boundary-capable thought operations still have ordinary structural
-           faces.  These carriers are pure: they preserve the completed
-           full-width idea and record the grammar operation, while their
-           selected thought executors receive the bounded LTM/taxonomy views
-           only after a completed-row boundary.  lookup has no faithful
-           inverse, so it is compose-only. -->
-
-
-      <rule>O1 = ask(I1)</rule>
-
-      <!-- Negation: not = pole swap; non = non-affirming complement. -->
-      <rule stm="field">O1 = not(I1)</rule>
-      <rule>O1 = non(I1)</rule>
-
-      <!-- Boolean / lattice connectives:
-           conjunction / disjunction operate on ideas / intensions in STM
-           (producing a new intension); intersection / union operate directly on
-           live graph node extensions as loop controls above. -->
-      <rule>O1 = conjunction(I1, I2)</rule>
-      <rule>O1 = disjunction(I1, I2)</rule>
-
-      <!-- Arithmetic concept ops: sum is the mean (a+b)/2 and the additive
-           composition control; product is a*b. Structural chunk still adds.
-           Difference is retired (sum of a negated operand). -->
-      <!-- §27.1: <rule>O1 = sum(I1, I2)</rule> -->
-      <!-- §27.1: <rule>O1 = product(I1, I2)</rule> -->
-
-      <!-- Composition / projection. A pending VP conditions its operand;
-           lift composes the sentence at its subject order;
-           lower = DET: mint, bind an address, or retain the kind. -->
-      <!-- Mark the operator subtree. Its next completed STM sibling supplies the operand. -->
-      <rule head="I1">O1 = pending(I1)</rule>
-      <rule>O1 = lift(I1)</rule>
-      <rule>O1 = add(I1, I2)</rule>
-      <rule>O1 = subtract(I1, I2)</rule>
-      <rule>O1 = multiply(I1, I2)</rule>
-      <rule>O1 = divide(I1, I2)</rule>
-      <rule>O1 = compound(I1, I2)</rule>
-      <!-- §27.1: <rule reference="I2" head="I2">O1 = lower(I1, I2)</rule> -->
-      <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = definite(I1, I2)</rule> -->
-      <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = universal(I1, I2)</rule> -->
-      <!-- §27.1: <rule implementation="lower" reference="I2" head="I2">O1 = some(I1, I2)</rule> -->
-
-      <!-- A selected surface attachment preserves its complete right-hand
-           meaning while retaining both operands in the numerical carrier.
-           Which spans are markers is learned by the ordinary grammar MLP. -->
-      <rule head="I2">O1 = surface(I1, I2)</rule>
+      <!-- Structural rules. Part covers material inclusion and membership.
+           Lift the type only when needed. Implies records temporal following.
+           Isomorphism is the conjunction of internal and external identity. -->
+      <rule head="I1" sentence="S:I1">O1 = symbolize(I1)</rule>
+      <rule sentence="S:I1">O1 = interpret(I1)</rule>
+      <rule sentence="S:I1">O1 = sign(I1)</rule>
+      <rule sentence="S S:REL">O1 = part(I1, I2)</rule>
+      <rule family="part" permutation="I2,I1" sentence="S S:REL">O1 = whole(I1, I2)</rule>
+      <rule clause="implies" sentence="S S:REL">O1 = implies(I1, I2)</rule>
+      <rule sentence="S:I1">O1 = ask(I1)</rule>
+      <rule stm="field" sentence="REL:REL">O1 = not(I1)</rule>
+      <rule sentence="S:I1">O1 = non(I1)</rule>
+      <rule sentence="REL REL:REL">O1 = conjunction(I1, I2)</rule>
+      <rule sentence="REL REL:REL">O1 = disjunction(I1, I2)</rule>
+      <rule head="I1" sentence="IDEA:IDEA">O1 = pending(I1)</rule>
+      <rule sentence="S:I1">O1 = lift(I1)</rule>
+      <rule sentence="IDEA IDEA:IDEA">O1 = add(I1, I2)</rule>
+      <rule sentence="IDEA IDEA:IDEA">O1 = subtract(I1, I2)</rule>
+      <rule sentence="IDEA IDEA:IDEA">O1 = multiply(I1, I2)</rule>
+      <rule sentence="IDEA IDEA:IDEA">O1 = divide(I1, I2)</rule>
+      <rule sentence="S S:IDEA">O1 = compound(I1, I2)</rule>
+      <rule head="I2" sentence="S S:I2">O1 = surface(I1, I2)</rule>
       <rule>O1, O2 = swap(I1, I2)</rule>
-      <rule implementation="lower_unary">O1 = lower(I1)</rule>
-      <!-- §27.1: <rule>O1 = definite_unary(I1)</rule> -->
-      <!-- §27.1: <rule>O1 = preposition_unary(I1)</rule> -->
-      <!-- §27.1: <rule>O1 = surface_unary(I1)</rule> -->
-      <rule>O1 = marker(I1)</rule>
-      <rule head="I1">O1 = bind(I1, I2)</rule>
-      <rule>O1 = measure(I1)</rule>
-      <rule stm="field">O1 = overlap(I1, I2)</rule>
-      <rule stm="field">O1 = underlap(I1, I2)</rule>
-      <rule stm="field">O1 = complement(I1, I2)</rule>
-      <rule stm="field">O1 = connected(I1, I2)</rule>
-      <rule stm="field">O1 = internalIdentity(I1, I2)</rule>
-      <rule stm="field">O1 = externalIdentity(I1, I2)</rule>
-      <rule stm="field">O1 = isomorphicIdentity(I1, I2)</rule>
-      <rule stm="field">O1 = referentialIdentity(I1, I2)</rule>
+      <rule implementation="lower_unary" sentence="S:I1">O1 = lower(I1)</rule>
+      <rule sentence="S:I1">O1 = marker(I1)</rule>
+      <rule head="I1" sentence="S S:I1">O1 = bind(I1, I2)</rule>
+      <rule sentence="S:I1">O1 = measure(I1)</rule>
+      <rule stm="field" sentence="S S:REL">O1 = overlap(I1, I2)</rule>
+      <rule stm="field" sentence="S S:REL">O1 = underlap(I1, I2)</rule>
+      <rule stm="field" sentence="S S:REL">O1 = complement(I1, I2)</rule>
+      <rule stm="field" sentence="S S:REL">O1 = connected(I1, I2)</rule>
+      <rule stm="field" sentence="S S:REL">O1 = internalIdentity(I1, I2)</rule>
+      <rule stm="field" sentence="S S:REL">O1 = externalIdentity(I1, I2)</rule>
+      <rule stm="field" sentence="S S:REL">O1 = referentialIdentity(I1, I2)</rule>
     </compose>
-
-    <!-- The thought list: the thought rules and loop operators this model
-         lists for thinking. Structural declarations alone never authorize
-         thought. parts(x) returns no intension, so it is listed here. -->
     <thought>
-      <operator>parts</operator>
       <rule>O1 = ask(I1)</rule>
       <rule>O1 = recall(I1)</rule>
       <rule>O1 = part(I1, I2)</rule>
       <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
-      <!-- §27.1: <rule>O1 = equal(I1, I2)</rule> -->
       <rule>O1 = not(I1)</rule>
       <rule>O1 = non(I1)</rule>
       <rule>O1 = bind(I1)</rule>
       <rule>O1 = exist(I1)</rule>
-      <!-- For a parthood judgment, imagine the entry and read the attended sensory field with conceptualize. -->
       <rule predicate="operation:is-a">O1 = is-a(I1, I2)</rule>
       <rule predicate="operation:has-a">O1 = has-a(I1, I2)</rule>
       <rule predicate="operation:define">O1 = define(I1, I2)</rule>
@@ -238,40 +110,25 @@
       <rule family="infer" permutation="I2,I1">O1 = inferBackward(I1, I2)</rule>
       <rule>O1 = intuit(I1)</rule>
       <rule>O1 = implies(I1, I2)</rule>
-      <!-- §27.1: <rule>O1 = gain(I1)</rule> -->
       <rule>O1 = act(I1)</rule>
       <rule>O1 = measure(I1)</rule>
       <rule>O1 = boundary(I1, I2)</rule>
       <rule>O1 = internalIdentity(I1, I2)</rule>
       <rule>O1 = externalIdentity(I1, I2)</rule>
-      <rule>O1 = isomorphicIdentity(I1, I2)</rule>
       <rule>O1 = referentialIdentity(I1, I2)</rule>
     </thought>
-
     <generate>
       <operator>act</operator>
       <rule>I1 = interpret(O1)</rule>
       <rule>I1 = symbolize(O1)</rule>
-      <!-- §27.1: <rule>I1 = sign(O1)</rule> -->
-      <!-- Reverse rules: output -> inputs. -->
       <rule>I1, I2 = part(O1)</rule>
       <rule family="part" permutation="I2,I1">I1, I2 = whole(O1)</rule>
-      <!-- §27.1: <rule>I1, I2 = equal(O1)</rule> -->
       <rule>I1, I2 = implies(O1)</rule>
-      <!-- §27.1: <rule>I1 = generic(O1)</rule> -->
-
-
       <rule>I1 = ask(O1)</rule>
-
       <rule>I1 = not(O1)</rule>
       <rule>I1 = non(O1)</rule>
-
       <rule>I1, I2 = conjunction(O1)</rule>
       <rule>I1, I2 = disjunction(O1)</rule>
-
-      <!-- §27.1: <rule>I1, I2 = sum(O1)</rule> -->
-      <!-- §27.1: <rule>I1, I2 = product(O1)</rule> -->
-
       <rule>I1 = lift(O1)</rule>
       <rule>I1, I2 = add(O1)</rule>
       <rule>I1, I2 = subtract(O1)</rule>
@@ -279,26 +136,13 @@
       <rule>I1, I2 = divide(O1)</rule>
       <rule>I1, I2 = compound(O1)</rule>
       <rule>I1 = marker(O1)</rule>
-      <!-- §27.1: <rule>I1, I2 = lower(O1)</rule> -->
-      <!-- §27.1: <rule implementation="lower">I1, I2 = definite(O1)</rule> -->
-      <!-- §27.1: <rule implementation="lower">I1, I2 = universal(O1)</rule> -->
-      <!-- §27.1: <rule implementation="lower">I1, I2 = some(O1)</rule> -->
-
       <rule>I1, I2 = surface(O1)</rule>
       <rule>I1, I2 = swap(O1, O2)</rule>
       <rule implementation="lower_unary">I1 = lower(O1)</rule>
-      <!-- §27.1: <rule>I1 = definite_unary(O1)</rule> -->
-      <!-- §27.1: <rule>I1 = preposition_unary(O1)</rule> -->
-      <!-- §27.1: <rule>I1 = surface_unary(O1)</rule> -->
     </generate>
   </Symbolic>
-
-  <!-- Explicit technical operator spellings only. Natural relation words
-       (including "equals") acquire their use through the grammar learner;
-       adding vocabulary must not extend this table into an interpreter. -->
   <Anchors>
     <part>partOf, partof, part-of</part>
     <whole>wholeOf, wholeof, whole-of</whole>
   </Anchors>
-
 </grammar>

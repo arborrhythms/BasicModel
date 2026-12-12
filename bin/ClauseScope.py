@@ -18,6 +18,9 @@ class ClauseScope(nn.Module):
     INTERPRETED_LEAF = 64
     UNINTERPRETED_LEAF = 128
     SYMBOLIZED_LEAF = 256
+    # RELATIVE denotes a journal reference. A grammatical REL can also
+    # be an evaluated field (e.g. a comparison) with no journal address.
+    JUDGMENT = 512
 
     def __init__(self, binary, unary):
         super().__init__()
@@ -35,8 +38,14 @@ class ClauseScope(nn.Module):
                 generic = any(mode in ('generic', 'kind') for mode in modes.values())
                 particular = any(mode in ('particular', 'name', 'pronoun')
                                  for mode in modes.values())
-                rows.append((relative, sentence, predicate, head, generic, particular))
-            return torch.tensor(rows or [(0,) * 6], dtype=torch.long)
+                signature = getattr(rule, 'sentence', None)
+                inputs = signature[:-1] if signature else ()
+                result = signature[-1] if signature else 'S'
+                codes = {'S': 0, 'IDEA': 1, 'REL': 2, 'I1': 3, 'I2': 4}
+                first, second = (inputs + ('S', 'S'))[:2]
+                rows.append((relative, sentence, predicate, head, generic, particular,
+                             codes[first], codes[second], codes[result]))
+            return torch.tensor(rows or [(0,) * 9], dtype=torch.long)
         self.register_buffer('binary', table(binary), persistent=False)
         self.register_buffer('unary', table(unary), persistent=False)
         self.register_buffer('binary_same_reference', torch.tensor(
@@ -102,7 +111,7 @@ class ClauseScope(nn.Module):
             used &= ~field_bind | (role == 0)
             selected = used[:, None] & (positions == position[:, None])
             flags = updated[..., 0] | torch.where(
-                relative[:, role, None], cls.RELATIVE | cls.SENTENCE, 0)
+                relative[:, role, None], cls.RELATIVE | cls.SENTENCE | cls.JUDGMENT, 0)
             ids = references[:, role, None].expand(B, K)
             # A selected durable operand replaces any old journal-local tag.
             flags = torch.where(ids == updated[..., 1], flags,
@@ -143,6 +152,10 @@ class ClauseScope(nn.Module):
         generic = (headed & (head[:, 0].bitwise_and(cls.GENERIC) != 0)) | rule[:, 4].bool()
         generic &= ~rule[:, 5].bool()
         flags = relative.long() + cls.GENERIC * generic.long()
+        result = rule[:, 8]
+        source = torch.where(result == 4, right[:, 0], left[:, 0])
+        judgment = (result == 2) | ((result >= 3) & ((source & cls.JUDGMENT) != 0))
+        flags |= judgment.long() * cls.JUDGMENT
         flags += cls.SENTENCE * sentence.long() + cls.PREDICATE * predicate.long()
         preserved = headed | unary
         flags = torch.where(preserved & ~sentence & ~predicate,
@@ -186,6 +199,21 @@ class ClauseScope(nn.Module):
             result = torch.where(transpose[:,None,None], swapped, result)
         closing &= ~transpose
         return result, torch.where(closing, torch.where(relative, 3, 1), 0)
+
+    def check_sentence(self, state, choice):
+        """Check the selected reduction, without masking the chooser."""
+        binary = choice.kind == 1
+        b = self._table(self.binary, state.device)
+        u = self._table(self.unary, state.device)
+        signature = torch.where(binary[:, None],
+            b[choice.local_op.clamp(0, len(b)-1)], u[choice.local_op.clamp(0, len(u)-1)])
+        category = 1 + ((state[..., 0] & self.JUDGMENT) != 0).long()
+        at = choice.position.clamp(0, state.shape[1]-1)
+        first = torch.where(binary, category[:, min(1, state.shape[1]-1)],
+                            category.gather(1, at[:, None])[:, 0])
+        ok = ((signature[:, 6] == 0) | (signature[:, 6] == first))
+        ok &= (signature[:, 7] == 0) | (signature[:, 7] == category[:, 0])
+        return choice._replace(applied=choice.applied & (ok | (~binary & (choice.kind != 2))))
 
     def apply(self, state, choice, slot):
         device = state.device

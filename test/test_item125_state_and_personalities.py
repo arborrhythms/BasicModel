@@ -65,7 +65,8 @@ def test_identity_equations_compare_external_isomorphic_and_referential_identity
     from Extension import ConceptSet, restrict
     from Queries import THOUGHT_EXECUTORS
 
-    for name in ('internalIdentity', 'externalIdentity', 'isomorphicIdentity', 'referentialIdentity'):
+    assert 'isomorphicIdentity' not in THOUGHT_EXECUTORS
+    for name in ('internalIdentity', 'externalIdentity', 'referentialIdentity'):
         assert name in THOUGHT_EXECUTORS
 
     cs = _cs(nS=64, order=2)
@@ -102,9 +103,20 @@ def test_identity_equations_compare_external_isomorphic_and_referential_identity
     assert float(int_same.values[:, 1].amax().detach()) < 0.1
     assert float(int_diff.values[:, 1].amax().detach()) > float(int_diff.values[:, 0].amax().detach())
 
-    iso_self = restrict(cs, cset(a), cset(a), 'isomorphicIdentity')
-    iso_same_whole = restrict(cs, cset(a), cset(b), 'isomorphicIdentity')
-    iso_diff_whole = restrict(cs, cset(a), cset(c), 'isomorphicIdentity')
+    def isomorphic(x, y):
+        from FieldLogic import reduce
+        from Language import ConjunctionLayer
+        import torch
+        inside = restrict(cs, cset(x), cset(y), 'internalIdentity')
+        outside = restrict(cs, cset(x), cset(y), 'externalIdentity')
+        paired = torch.stack((inside.values, outside.aligned(inside.ids)), 1)
+        joined = ConjunctionLayer.poles(*paired.unbind(1))
+        assert torch.equal(joined, reduce(paired, operation='intersection', dim=1))
+        return ConceptSet(inside.ids, joined)
+
+    iso_self = isomorphic(a, a)
+    iso_same_whole = isomorphic(a, b)
+    iso_diff_whole = isomorphic(a, c)
     assert float(iso_self.values[:, 0].amax().detach()) > 0.9
     assert float(iso_diff_whole.values[:, 1].amax().detach()) > 0.9
     assert float(iso_same_whole.values[:, 1].amax().detach()) > 0.9  # distinct basic atoms a != b internally
@@ -124,8 +136,6 @@ def test_identity_equations_compare_external_isomorphic_and_referential_identity
     assert res_int['support_true'] > 0.9
     res_int_diff = _signature('internalIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', w1), ('sym', w3))
     assert res_int_diff['support_false'] > res_int_diff['support_true']
-    res_iso = _signature('isomorphicIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', a), ('sym', a))
-    assert res_iso['support_true'] > 0.9
     res_ref = _signature('referentialIdentity', 'argin1', 'argin2').invoke(_context(cs), ('sym', p), ('sym', b))
     assert res_ref['support_true'] > 0.9
 

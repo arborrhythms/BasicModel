@@ -10,8 +10,8 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | --- | --- |
 | Percept synthesis and analysis | `boundary`, `synthesize` |
 | Compose and generate | `conjunction`, `disjunction`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
-| Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
-| Thought at a completed boundary | `ask`, `recall`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` |
+| Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
+| Thought at a completed boundary | `ask`, `recall`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
 | Loop controls | `look`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on a closed sentence.
@@ -28,14 +28,14 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `conjunction`, `disjunction`, `not`, `non` | T2: idea/intension (min for, max against); (max for, min against). T1 and S2: exchange the lanes; clear them. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
 | `add`, `subtract`, `multiply`, `divide` | T2. Arithmetic in the chart, on each lane alone. | [test_71_arithmetic_is_in_the_chart_on_each_lane](../test/test_item18_operators_a.py) |
 | `part`, `whole` | T2 and S2. Ordered parthood, and its converse; in thought, graded containment. | [test_geometric_part_and_whole_restrict_the_first_operands_domain](../test/test_item13_stm_prediction.py) |
-| `implies` | T2 and S2. Ordered antecedent and consequent; in thought, containment. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
+| `implies` | T2 and S2. Ordered antecedent and consequent. Thought checks LTM conditional evidence and the chronology of occurrence endpoints. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
 | `compound` | T2. Two constituents as one, headed by the second. | [test_compound_inverse_search_is_bounded_by_the_supplied_primed_symbols](../test/test_compound_cases.py) |
 | `surface` | T2. A surface form attached to its content. | [test_surface_content_chart_and_witness_inverse](../test/test_identity_cube.py) |
 | `swap` | T2. Exchange the children of a held binary node. | [test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps](../test/test_stm_parse.py) |
 | `bind` | T2 and S2. Fill an open reference with a chosen referent. | [test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents](../test/test_trust_round2.py) |
 | `overlap`, `underlap`, `complement`, `connected` | T2. Common parts; common wholes; the second less the first; overlap or shared boundary. | [test_book_relations_return_their_witness_fields](../test/test_item13_stm_prediction.py) |
 | `internalIdentity` (internal identity) | T2 and S2. Agreement of the two operands' parts. | [test_internal_identity_compares_all_represented_parts_in_both_directions](../test/test_item13_stm_prediction.py) |
-| `externalIdentity`, `isomorphicIdentity`, `referentialIdentity` | T2 and S2. Agreement of wholes; of parts and wholes; of referents. | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
+| `externalIdentity`, `referentialIdentity` | T2 and S2. Agreement of wholes or of referents. Intersect internal and external agreement for isomorphism. | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
 | `look` | P. One look replaces the attended buffer. | [test_each_look_records_its_request_and_the_where_and_code_of_its_word](../test/test_item17_tree_attend_trial.py) |
 | `enqueue` | P. The buffer's unit becomes a leaf at the end of the vine. | [test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts](../test/test_item14_single_output.py) |
 | `conceptualize`, `visualize` | P. Buffer to field through one Σ; field or rooted STM entry back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
@@ -47,8 +47,8 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
 | `imagine` | C and P. The field down through every order, and what it lights into the buffer. | [test_imagine_falls_through_every_order_and_fills_the_sensory_buffer](../test/test_item14_tree_operators.py) |
 | `noun`, `verb` | C. Keep the one strongest active concept that reads one time, or two; darken the rest. | [test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs](../test/test_item115_stm_cognition_bind.py) |
-| `remember` | C. Snapshot the STM root as it stands, neither writing nor stripping `.state`, clear STM, charge conceptual-field reconstruction loss, and commit directly to `LongTermMemory` (`Ideas`) on close. | [test_remember_writes_directly_to_ltm_with_recon_loss](../test/test_mtm_remember_and_states.py) |
-| `dequeue` | C. Transfer the head entry's symbol back into cognition (`CognitiveState`) and remove it from STM; inverse of `enqueue`. | [test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing](../test/test_item14_tree_operators.py) |
+| `remember` | C. Stage one closed root, preserving STM and `.state`. Charge reconstruction loss and commit on close. Drop and penalize repeats. | [test_remember_writes_directly_to_ltm_with_recon_loss](../test/test_mtm_remember_and_states.py) |
+| `dequeue` | C. Transfer the head entry's symbol back into cognition (`CognitiveState`) and remove it from STM; inverse of `enqueue`. | [test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail](../test/test_item115_stm_cognition_bind.py) |
 | `act` | A and S2. Map live symbols (`CognitiveState`) via `MotorNetwork` into a `MotorCortex` brush stroke accumulating until close; in thought, record an emission. | [test_act_reads_live_symbols_without_popping_stm](../test/test_item14_tree_operators.py) |
 | `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
 | `recall` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
@@ -68,7 +68,7 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 
 1. **Resolved (2026-12-10).** The compose grammar declares `not` as a unary STM field operation. Its menu entry follows the existing unary rules.
 2. **`swap` has no generate operator.** The generate catalogue drops rules that keep their pair.
-3. **The `<operator>` lists do nothing**, apart from counting the Delimiters. The loop's operators are fixed in `LanguageSpace`. So `parts` under `<thought>` and `wholes` under `<compose>` are the same kind of thing: both are loop field operators, and `parts` is not a thought.
+3. **Control declarations** are checked against the loop inventory. Both `parts` and `wholes` are graph controls under `compose`. The runtime still fixes their dispatch in `LanguageSpace`.
 4. **The Delimiters are not choices** and take no round, though they are listed as loop controls. All sixteen are one learned mixture; none has an effect of its own.
 5. **Resolved (2026-12-10):** `intersection` and `union` on graph activations (`CognitiveState`) moved to canonical loop controls in [complete.grammar](../data/complete.grammar) alongside `extend` and `intend`, while idea-level lattice rules on intensions use `conjunction` and `disjunction`.
 6. **The `PartSpace` rules are parsed and read by nothing**; `boundary` there has no layer.
@@ -77,7 +77,7 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 
 7. **Resolved (2026-12-10).** Both evidence scoring and consolidation read *bicycle has wheel* as wheel-in-bicycle.
 8. **`exist` reads no memory.** The grammar says it looks up evidence in LTM. It returns the size of the description's own lanes. An LTM reader for existence is written and granted to no thought.
-9. **`part`, `is-a`, `has-a` and `implies` in thought never give evidence against**, and read neither LTM nor the taxonomy. The reader of stored part rows belongs to the retired `isPart`.
+9. **`part`, `is-a` and `has-a` in thought never give evidence against**, and read neither LTM nor the taxonomy. The reader of stored part rows belongs to the retired `isPart`.
 10. **Root transposition (2026-12-10).** The execution and legality checks both look for a binary root on the STM vine. The chosen root exchanges its children and recomputes its value when its operator has a child-only kernel. Context-dependent values follow the same retained-value convention as tree evaluation.
 11. **`whole` is the converse of `part` only in flat mode.** Laid out, both are headed by I1 with separate learned maps, and `permutation` reaches neither compose nor generate.
 12. **The eight mereological relations are one operation on the tree** (the mean). `stm="field"` only admits them to the menu; no layer reads a field because of it.

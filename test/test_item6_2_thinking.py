@@ -174,7 +174,7 @@ def test_operations_all_declare_pairs_and_ast_never_returns_scalar():
     _, registry, _, _ = world()
     active = {'ask', 'bind', 'recall', 'not', 'exist', 'part', 'infer', 'intuit', 'implies',
               'non', 'define', 'act', 'measure', 'is-a', 'has-a', 'boundary', 'internalIdentity',
-              'externalIdentity', 'isomorphicIdentity', 'referentialIdentity'}
+              'externalIdentity', 'referentialIdentity'}
     assert set(registry.executable_operation_ids) == active
     assert {name for name, item in THOUGHT_EXECUTORS.items() if not item.evidence_pair} == {'act'}
     source=Path('bin/ThoughtFaces.py').read_text()
@@ -384,6 +384,21 @@ def event_world(positions):
         events[index]=store.occurrence_of(sentence)
     store.append_relation((OCCURRENCE,events[0][-1]),(OCCURRENCE,events[1][-1]),truth_plus=1.)
     return model,registry,store,events,registry.form('part',a,b)
+
+
+@pytest.mark.parametrize('positions,known', [((1, 2), True), ((2, 1), False)])
+def test_implies_thought_requires_ordered_occurrences(positions, known):
+    model, registry, store, events, base = event_world(positions)
+    from test_thought_infer import invoke
+    from ThoughtChunks import attach
+    attach(model._what_memory(), model.conceptualSpace.stm)
+    pattern = registry.form('implies', base.role_refs[0], base.role_refs[2])
+    goal = replace(pattern, role_refs=(events[0], pattern.role_refs[1], events[1]))
+    model._what_memory().begin_thought_episode(goal, work_budget=128, opened_by_chooser=True)
+    result = invoke(model, registry, goal)
+    assert bool(result.evidence.get('frames')) is known
+    if known:
+        assert result.evidence['frames'][0]['temporal_witnesses'] == tuple(events)
 
 
 @pytest.mark.parametrize('positions,known', [((1,2),True),((2,1),False)])

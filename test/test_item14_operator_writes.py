@@ -120,6 +120,7 @@ def test_every_operator_of_the_menu_declares_what_it_writes(built):
     assert declared['nothing'] == {STORE_ACTIVATION}
     assert declared['everything'] == {STORE_ACTIVATION}
     assert declared['look'] == {STORE_STM, STORE_ACTIVATION}
+    assert declared['dequeue'] == declared['enqueue'] == {STORE_STM, STORE_ACTIVATION}
     rules = [rule.method_name for group in (language._compose_binary_rules, language._compose_unary_rules)
              for rule in group]
     thoughts = {operation.semantic_id for operation in Language.TheGrammar.thought_operations}

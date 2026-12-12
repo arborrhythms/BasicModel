@@ -11,12 +11,12 @@ def test_complete_grammar_declares_sentence_predicate_lowering_and_implication()
     assert rules['pending'].arity == 1 and rules['compound'].arity == 2
     assert {'change', 'verb'}.isdisjoint(rules)
     assert 'exist' not in rules
-    assert grammar.ws_absolute_starts == frozenset({'S'})
+    assert grammar.ws_absolute_starts == frozenset({'IDEA'})
     assert 'generic' not in rules
     assert rules['lower_unary'].head_role == 1 and rules['lower_unary'].order_delta == -1
     assert rules['implies'].clause_form == 'implies'
     assert 'operator_argout1' not in grammar.ws_relative_starts
-    assert 'implies_argout1' in grammar.ws_relative_starts
+    assert grammar.ws_relative_starts == {'REL'}
 
 
 def test_clause_facets_preserve_operator_input_roles():
@@ -30,3 +30,41 @@ def test_clause_facets_preserve_operator_input_roles():
     assert rules['change'].arity == rules['verb'].arity == 2
     assert rules['change'].clause_form == 'S' and rules['verb'].clause_form == 'VP'
     assert rules['lower'].head_role == 2
+
+
+def test_sentence_categories_are_independent_of_order_and_checked_after_selection():
+    from collections import namedtuple
+    from ClauseScope import ClauseScope
+    g = Grammar()
+    g.load_from_grammar_file('complete.grammar')
+    rules = {r.method_name: r for r in g.rules_upward if r.method_name}
+    assert rules['lift'].order_delta == 1 and rules['lower_unary'].order_delta == -1
+    assert rules['part'].sentence == ('S', 'S', 'REL')
+    assert rules['implies'].sentence == ('S', 'S', 'REL')
+    binary = ['part', 'conjunction', 'add', 'implies']
+    unary = ['not', 'non', 'lift', 'lower_unary']
+    scope = ClauseScope([rules[n] for n in binary], [rules[n] for n in unary])
+    Choice = namedtuple('Choice', 'applied valid kind local_op position stack_arity')
+    def run(state, name, accepted=True):
+        pair = name in binary
+        index = (binary if pair else unary).index(name)
+        choice = Choice(*(torch.tensor([v]) for v in
+                          (True, True, 1 if pair else 2, index, 0, 2 if pair else 1)))
+        selected = scope.check_sentence(state, choice)
+        assert selected.valid.item() and selected.applied.item() == accepted
+        result, _ = scope.apply(state, selected, 0)
+        if not accepted:
+            assert torch.equal(state, result)
+        return result
+
+    ideas = scope.empty(torch.zeros(1, 3))
+    run(ideas, 'not', False)
+    run(ideas, 'conjunction', False)
+    run(run(ideas, 'non'), 'add')
+    relation = run(run(ideas, 'lift'), 'part')
+    run(relation, 'add', False)
+    run(relation, 'conjunction', False)
+    run(run(run(relation, 'lift'), 'lower_unary'), 'not')
+    nested = run(relation, 'implies')
+    both = torch.cat((nested[:, :1], relation[:, :1]), dim=1)
+    run(run(both, 'conjunction'), 'not')

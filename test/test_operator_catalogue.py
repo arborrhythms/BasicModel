@@ -272,6 +272,39 @@ def test_definition_question_uses_a_declared_formula_identity_without_an_invento
     assert not any('conceptual-definition:define' in name for name in cs._frozen_named)
 
 
+def test_model_loop_sentence_productions_follow_complete_grammar():
+    import re
+    from pathlib import Path
+    from xml.etree import ElementTree
+
+    root = Path(__file__).resolve().parents[1]
+    symbolic = ElementTree.parse(root / 'data/complete.grammar').find('Symbolic')
+    expected = {}
+    for rule in symbolic.findall('compose/rule'):
+        name = rule.text.partition('=')[2].strip().partition('(')[0]
+        if name == 'swap':
+            continue  # A permutation has two outputs.
+        args, result = rule.attrib['sentence'].split(':')
+        inputs = args.split()
+        if result in ('I1', 'I2'):
+            inputs[int(result[1]) - 1] = 'X'
+            result = 'X'
+        expected[name] = (inputs, result)
+
+    doc = (root / 'doc/ModelLoop.md').read_text().split('#### Sentence syntax', 1)[1]
+    productions = doc.split('```text', 1)[1].split('```', 1)[0].strip().splitlines()
+    starts = productions[0].split('→')[1].strip().split(' | ')
+    assert starts == [node.text for node in symbolic.findall('start')]
+    actual = {}
+    for line in productions[1:]:
+        if '→' in line:
+            result, line = (part.strip() for part in line.split('→'))
+        for name, args in re.findall(r'(\w+)\(([^)]+)\)', line):
+            assert name not in actual
+            actual[name] = (args.split(', '), result)
+    assert actual == expected
+
+
 def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     import re
     from pathlib import Path
@@ -295,13 +328,13 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
     accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies ask not non "
                              "lift lower add subtract multiply divide compound surface swap marker").split())
-    accepted_compose = accepted_generate | set("overlap underlap complement connected internalIdentity externalIdentity isomorphicIdentity referentialIdentity sign bind measure pending".split())
+    accepted_compose = accepted_generate | set("overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
     accepted_thought = set(("ask recall part whole not non bind exist define is-a has-a infer "
                             "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
-                            "isomorphicIdentity referentialIdentity").split())
+                            "referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
@@ -309,7 +342,8 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     listed = [op.text for op in grammar.findall('.//compose/operator')]
     listed += [op.text for op in grammar.findall('.//thought/operator')]
     assert sorted(listed) == sorted(controls | delimiters)
-    assert [op.text for op in grammar.findall('.//thought/operator')] == ['parts']
+    assert not grammar.findall('.//thought/operator')
+    assert 'parts' in [op.text for op in grammar.findall('.//compose/operator')]
     assert [op.text for op in grammar.findall('.//generate/operator')] == ['act']
 
 
@@ -361,7 +395,7 @@ LINKED_BEHAVIOR = {
     'conjunction disjunction not non': 'test_35_operator_sets_use_the_common_two_lane_logic',
     'part whole': 'test_geometric_part_and_whole_restrict_the_first_operands_domain',
     'internalIdentity': 'test_internal_identity_compares_all_represented_parts_in_both_directions',
-    'externalIdentity isomorphicIdentity referentialIdentity': 'test_identity_equations_compare_external_isomorphic_and_referential_identity',
+    'externalIdentity referentialIdentity': 'test_identity_equations_compare_external_isomorphic_and_referential_identity',
     'overlap underlap complement connected': 'test_book_relations_return_their_witness_fields',
     'implies': 'test_closing_part_and_implies_never_ask_thought_authorization',
     'ask': 'test_ask_preserves_the_complete_open_question_and_schedules_same_controller',
@@ -382,7 +416,7 @@ LINKED_BEHAVIOR = {
     'intuit': 'test_intuit_deposits_its_intuited_basic_block_then_closes',
     'look': 'test_each_look_records_its_request_and_the_where_and_code_of_its_word',
     'enqueue': 'test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts',
-    'dequeue': 'test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing',
+    'dequeue': 'test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail',
     'apply': 'test_apply_presents_the_oldest_entry_and_removes_it',
     'conceptualize visualize': 'test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows',
     'parts wholes cognize': 'test_field_directions_and_one_pump_delay',

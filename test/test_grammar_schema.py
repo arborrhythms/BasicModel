@@ -226,11 +226,18 @@ def test_stop_and_uniform_are_no_operations():
         assert not names & {'stop', 'uniform'}, path.name
 
 
-def test_parts_is_listed_for_thought():
+@pytest.mark.parametrize("signature", ["S:REL", "S S:I3", "S1 S:REL", "S S:0"])
+def test_sentence_signature_requires_categories_and_existing_operands(signature):
+    with pytest.raises(ValueError, match="invalid sentence signature"):
+        Grammar().configure({"Symbolic": {"compose": {"rule": [
+            {"_": "O1 = part(I1, I2)", "sentence": signature}]}}})
+
+
+def test_parts_and_wholes_are_graph_controls():
     grammar = Grammar()
     grammar.load_from_grammar_file('complete.grammar')
-    assert grammar.thought_operators == ('parts',)
-    assert 'parts' not in grammar.compose_operators
+    assert 'parts' not in grammar.thought_operators
+    assert {'parts', 'wholes'} <= set(grammar.compose_operators)
 
 
 # A grammar written inside a model XML is a grammar as a file is: the same
