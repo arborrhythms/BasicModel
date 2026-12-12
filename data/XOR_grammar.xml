@@ -101,7 +101,9 @@
   </OutputSpace>
 
   <SymbolSpace>
-    <ltmCapacity>1024</ltmCapacity>
+    <!-- The ten reading-order passes contain 3,400 word and delimiter
+         occurrences before held-out assessment and its checkpoint. -->
+    <ltmCapacity>8192</ltmCapacity>
     <!-- Stage 3 cleanup: chartTau and routerKind retired alongside
          the chart. The signal router (LanguageLayer) is the canonical
          parser; no routing-kind dispatch is needed. -->
