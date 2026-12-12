@@ -1,0 +1,890 @@
+{
+ "test/test_chooser_architecture.py::test_default_grammar_head_preserves_legacy_weights_rng_and_outputs[4]": {
+  "outcome": "failed",
+  "message": "     [0.2130],\\n         [0.1528]],\\n\\n        [[0.1391],\\n         [0.1340],\\n         [0.2536]]], grad_fn=<SqueezeBackward1>) = <built-in method squeeze of Tensor object at 0x140743340>(-1)\nE    +      where <built-in method squeeze of Tensor object at 0x140743340> = tensor([[[[0.2555]],\\n\\n         [[0.2130]],\\n\\n         [[0.1528]]],\\n\\n\\n        [[[0.1391]],\\n\\n         [[0.1340]],\\n\\n         [[0.2536]]]], grad_fn=<UnsafeViewBackward0>).squeeze\nE    +        where tensor([[[[0.2555]],\\n\\n         [[0.2130]],\\n\\n         [[0.1528]]],\\n\\n\\n        [[[0.1391]],\\n\\n         [[0.1340]],\\n\\n         [[0.2536]]]], grad_fn=<UnsafeViewBackward0>) = Sequential(\\n  (0): Linear(in_features=24, out_features=8, bias=True)\\n  (1): GELU(approximate='none')\\n  (2): Linear(in_features=8, out_features=1, bias=True)\\n)(tensor([[[[-1.9780e+00,  5.4822e-01,  1.0923e+00, -7.2247e-01, -1.9780e+00,\\n            5.4822e-01,  1.0923e+00, -7.22...999e-02,  2.0000e-03,\\n           -4.1615e-01,  9.8007e-01,  9.9980e-01,  1.0000e+00]]]],\\n       grad_fn=<CatBackward0>))\nE    +          where Sequential(\\n  (0): Linear(in_features=24, out_features=8, bias=True)\\n  (1): GELU(approximate='none')\\n  (2): Linear(in_features=8, out_features=1, bias=True)\\n) = Module(\\n  (mlp): Sequential(\\n    (0): Linear(in_features=24, out_features=8, bias=True)\\n    (1): GELU(approximate='non...ias=True)\\n  )\\n  (what_projection): Linear(in_features=41, out_features=3, bias=False)\\n  (budget_projection): Module()\\n).mlp"
+ },
+ "test/test_chooser_architecture.py::test_default_grammar_head_preserves_legacy_weights_rng_and_outputs[12]": {
+  "outcome": "failed",
+  "message": "83e-01],\\n         [-2.0444e-01]]], grad_fn=<SqueezeBackward1>) = <built-in method squeeze of Tensor object at 0x1407402d0>(-1)\nE    +      where <built-in method squeeze of Tensor object at 0x1407402d0> = tensor([[[[-1.3500e-04]],\\n\\n         [[-6.1208e-01]],\\n\\n         [[ 4.4521e-02]]],\\n\\n\\n        [[[-5.0711e-01]],\\n\\n         [[-4.1483e-01]],\\n\\n         [[-2.0444e-01]]]], grad_fn=<UnsafeViewBackward0>).squeeze\nE    +        where tensor([[[[-1.3500e-04]],\\n\\n         [[-6.1208e-01]],\\n\\n         [[ 4.4521e-02]]],\\n\\n\\n        [[[-5.0711e-01]],\\n\\n         [[-4.1483e-01]],\\n\\n         [[-2.0444e-01]]]], grad_fn=<UnsafeViewBackward0>) = Sequential(\\n  (0): Linear(in_features=40, out_features=12, bias=True)\\n  (1): GELU(approximate='none')\\n  (2): Linear(in_features=12, out_features=1, bias=True)\\n)(tensor([[[[-1.4628e+00,  1.3649e+00,  1.9010e+00, -2.6578e-01,  8.3476e-01,\\n           -2.5511e-01,  7.8175e-01, -1.65...999e-02,\\n            2.0000e-03, -4.1615e-01,  9.8007e-01,  9.9980e-01,  1.0000e+00]]]],\\n       grad_fn=<CatBackward0>))\nE    +          where Sequential(\\n  (0): Linear(in_features=40, out_features=12, bias=True)\\n  (1): GELU(approximate='none')\\n  (2): Linear(in_features=12, out_features=1, bias=True)\\n) = Module(\\n  (mlp): Sequential(\\n    (0): Linear(in_features=40, out_features=12, bias=True)\\n    (1): GELU(approximate='no...ias=True)\\n  )\\n  (what_projection): Linear(in_features=41, out_features=3, bias=False)\\n  (budget_projection): Module()\\n).mlp"
+ },
+ "test/test_chooser_architecture.py::test_legacy_step_checkpoint_is_discarded_without_replacing_grammar": {
+  "outcome": "failed",
+  "message": "test/test_chooser_architecture.py:260: in test_legacy_step_checkpoint_is_discarded_without_replacing_grammar\n    model.load_state_dict(state,strict=True)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2627: in load_state_dict\n    load(self, state_dict)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2597: in load\n    module._load_from_state_dict(\nbin/Models.py:15320: in _load_from_state_dict\n    self.conceptualSpace.stm.proprioception.last_where = None\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1976: in __getattr__\n    raise AttributeError(\nE   AttributeError: 'ShortTermMemory' object has no attribute 'proprioception'"
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[None]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[True]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[False]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[0]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[-7]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[reference]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[1.5]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[value7]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[value8]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[value9]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[value10]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_preserves_values_and_types[value11]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_retains_rejections[nan]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_retains_rejections[inf]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_retains_rejections[-inf]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_retains_rejections[value3]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_retains_rejections[value4]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_freeze_retains_rejections[value5]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_scalar_subclass_keeps_mapping_precedence": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_mutable_metadata_is_still_owned": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:32: in original_freeze\n    return original_function('Meaning', '_freeze_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/Meaning.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding0-scope0-dtype0]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding0-scope0-dtype1]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding0-scope0-dtype2]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding0-scope0-dtype3]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding1-scope1-dtype0]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding1-scope1-dtype1]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding1-scope1-dtype2]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding1-scope1-dtype3]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding2-scope2-dtype0]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding2-scope2-dtype1]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding2-scope2-dtype2]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding2-scope2-dtype3]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding3-scope3-dtype0]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding3-scope3-dtype1]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding3-scope3-dtype2]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding3-scope3-dtype3]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding4-scope4-dtype0]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding4-scope4-dtype1]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding4-scope4-dtype2]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_attention_host_work.py::test_metadata_features_match_original_bytes_and_aliases[binding4-scope4-dtype3]": {
+  "outcome": "failed",
+  "message": "test/test_attention_host_work.py:98: in original_features\n    return original_function('ThoughtFeatures', 'semantic_metadata',\ntest/test_attention_host_work.py:20: in original_function\n    source = subprocess.check_output(\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:466: in check_output\n    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '3926005f12:bin/ThoughtFeatures.py']' returned non-zero exit status 128."
+ },
+ "test/test_clause_storage.py::test_equality_is_one_singleton_membership_and_never_merges_native_content": {
+  "outcome": "failed",
+  "message": "test/test_clause_storage.py:152: in test_equality_is_one_singleton_membership_and_never_merges_native_content\n    assert len(store.parts) == 1 and store.row(row)['refs'].tolist() == [1,2]\nE   assert (2 == 1)\nE    +  where 2 = len(Relations())\nE    +    where Relations() = Ideas().parts"
+ },
+ "test/test_concept_output.py::test_native_cli_curriculum_learns_output_and_keeps_located_inverse[0]": {
+  "outcome": "failed",
+  "message": "test/test_concept_output.py:104: in test_native_cli_curriculum_learns_output_and_keeps_located_inverse\n    model, prediction, error = certificate('data/XOR_exact.xml')\n                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_concept_output.py::test_native_cli_curriculum_learns_output_and_keeps_located_inverse[1]": {
+  "outcome": "failed",
+  "message": "test/test_concept_output.py:104: in test_native_cli_curriculum_learns_output_and_keeps_located_inverse\n    model, prediction, error = certificate('data/XOR_exact.xml')\n                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_concept_output.py::test_native_cli_curriculum_learns_output_and_keeps_located_inverse[2]": {
+  "outcome": "failed",
+  "message": "test/test_concept_output.py:104: in test_native_cli_curriculum_learns_output_and_keeps_located_inverse\n    model, prediction, error = certificate('data/XOR_exact.xml')\n                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_conceptual_match.py::test_menu_values_the_staged_object_and_keeps_the_word_operand[False]": {
+  "outcome": "failed",
+  "message": "test/test_conceptual_match.py:125: in test_menu_values_the_staged_object_and_keeps_the_word_operand\n    menu = word_menu(state, word, inputs, interpreter)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_conceptual_match.py:102: in word_menu\n    return prepare_operands(word[None, None].expand(1, 2, -1), integers+11, integers, integers,\nbin/ReferenceContext.py:770: in prepare_operands\n    held = reachable(word_inputs, bank, mention)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/PrependedSymbols.py:67: in reachable\n    orders = (torch.full_like(ids, -1) if bank.denoted_orders is None\n                                          ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'denoted_orders'"
+ },
+ "test/test_conceptual_match.py::test_menu_values_the_staged_object_and_keeps_the_word_operand[True]": {
+  "outcome": "failed",
+  "message": "test/test_conceptual_match.py:125: in test_menu_values_the_staged_object_and_keeps_the_word_operand\n    menu = word_menu(state, word, inputs, interpreter)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_conceptual_match.py:102: in word_menu\n    return prepare_operands(word[None, None].expand(1, 2, -1), integers+11, integers, integers,\nbin/ReferenceContext.py:770: in prepare_operands\n    held = reachable(word_inputs, bank, mention)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/PrependedSymbols.py:67: in reachable\n    orders = (torch.full_like(ids, -1) if bank.denoted_orders is None\n                                          ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'denoted_orders'"
+ },
+ "test/test_conceptual_match.py::test_unstaged_word_has_no_content_offer": {
+  "outcome": "failed",
+  "message": "test/test_conceptual_match.py:163: in test_unstaged_word_has_no_content_offer\n    menu = word_menu(state, word, inputs, interpreter)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_conceptual_match.py:102: in word_menu\n    return prepare_operands(word[None, None].expand(1, 2, -1), integers+11, integers, integers,\nbin/ReferenceContext.py:770: in prepare_operands\n    held = reachable(word_inputs, bank, mention)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/PrependedSymbols.py:67: in reachable\n    orders = (torch.full_like(ids, -1) if bank.denoted_orders is None\n                                          ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'denoted_orders'"
+ },
+ "test/test_doc_links.py::test_relative_links_resolve[doc/Params.md]": {
+  "outcome": "failed",
+  "message": "test/test_doc_links.py:63: in test_relative_links_resolve\n    assert not missing, f\"{path.relative_to(_ROOT)}: unresolved {missing}\"\nE   AssertionError: doc/Params.md: unresolved ['../../doc/Ethics.md']\nE   assert not ['../../doc/Ethics.md']"
+ },
+ "test/test_doc_links.py::test_relative_links_resolve[doc/Personalities.md]": {
+  "outcome": "failed",
+  "message": "test/test_doc_links.py:63: in test_relative_links_resolve\n    assert not missing, f\"{path.relative_to(_ROOT)}: unresolved {missing}\"\nE   AssertionError: doc/Personalities.md: unresolved ['../../doc/Ethics.md', '../../doc/Ethics.md']\nE   assert not ['../../doc/Ethics.md', '../../doc/Ethics.md']"
+ },
+ "test/test_doc_links.py::test_relative_links_resolve[doc/Philosophy.md]": {
+  "outcome": "failed",
+  "message": "test/test_doc_links.py:63: in test_relative_links_resolve\n    assert not missing, f\"{path.relative_to(_ROOT)}: unresolved {missing}\"\nE   AssertionError: doc/Philosophy.md: unresolved ['../../doc/Ethics.md', '../../doc/Ethics.md']\nE   assert not ['../../doc/Ethics.md', '../../doc/Ethics.md']"
+ },
+ "test/test_episodic_concepts.py::test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar": {
+  "outcome": "failed",
+  "message": "test/test_episodic_concepts.py:71: in test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar\n    row = int(entries.nonzero()[0])\n              ^^^^^^^^^^^^^^^^^^^^\nE   IndexError: index 0 is out of bounds for dimension 0 with size 0"
+ },
+ "test/test_cs_symbol_table.py::test_prune_drops_constituents_of_linked_raised_symbol": {
+  "outcome": "failed",
+  "message": "test/test_cs_symbol_table.py:302: in test_prune_drops_constituents_of_linked_raised_symbol\n    assert (c, \"part\", 7) in dropped\nE   AssertionError: assert (2, 'part', 7) in []"
+ },
+ "test/test_definition_rows.py::test_31_read_forms_wait_for_object_testimony_without_changing_the_configuration[MM_text.xml]": {
+  "outcome": "failed",
+  "message": "stage\n    body_result = self._forward_body(\nbin/Models.py:19125: in _forward_body\n    return self._forward_body_per_word(\nbin/Models.py:24959: in _forward_body_per_word\n    self._run_tensor_peer_word_pipeline(N_words, incoming_trust=incoming_trust))\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:24531: in _run_tensor_peer_word_pipeline\n    feedback, trip_count) = self._run_sentence_word_bricks(\nbin/Models.py:23209: in _run_sentence_word_bricks\n    chosen = self._commit_sentence(chosen, sid, present, observation)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/FamiliarTier.py:21: in boundary\n    result = method(model, state, sid, active, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:21915: in _commit_sentence\n    kept_field = self.languageSpace.parts_of_speech.observe_kept(program,\nbin/PartsOfSpeech.py:402: in observe_kept\n    self.observe_use(name, word_operands)\nbin/PartsOfSpeech.py:311: in observe_use\n    self.add(word, argument)\nbin/PartsOfSpeech.py:245: in add\n    observe_member(self.owner, self.concepts[argument], int(word))\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/ConceptHierarchy.py:66: in observe_member\n    raise ValueError('a class must be one order above its member')\nE   ValueError: a class must be one order above its member"
+ },
+ "test/test_definition_rows.py::test_31_read_forms_wait_for_object_testimony_without_changing_the_configuration[MM_grammar.xml]": {
+  "outcome": "failed",
+  "message": "^^^^^^^^^^^^^^\nbin/FamiliarTier.py:21: in boundary\n    result = method(model, state, sid, active, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:22007: in _commit_sentence\n    resolver.commit(reference_plan, row, written_clauses[b],\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1876: in commit\n    token = bind(reference, occurrence, kind=kind, value=value, reading=reading, when=when, where=where, order=order)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1713: in bind\n    return self._bind_with_capture(antecedent, occurrence, stream=stream,\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1656: in _bind_with_capture\n    return owner.link(site, {}, value=value, where=kwargs.pop('where', None),\nbin/Spaces.py:12904: in link\n    return link(self, occurrence, candidates, value=value, where=where, when=when, stream=stream)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/MemoryLink.py:247: in link\n    raise ValueError('a link cannot mix collection kinds or orders')\nE   ValueError: a link cannot mix collection kinds or orders"
+ },
+ "test/test_event_storage.py::test_consolidated_working_idea_moves_to_ltm_with_order_and_time": {
+  "outcome": "failed",
+  "message": "test/test_event_storage.py:121: in test_consolidated_working_idea_moves_to_ltm_with_order_and_time\n    assert torch.equal(durable.slots[row][-4:], encoder().encode(10))\nE   assert False\nE    +  where False = <built-in method equal of type object at 0x10a9b1f28>(tensor([0.8000, 0.8667, 0.9333, 1.0000]), tensor([0.5000, 1.0000, 0.5040, 1.0000]))\nE    +    where <built-in method equal of type object at 0x10a9b1f28> = torch.equal\nE    +    and   tensor([0.5000, 1.0000, 0.5040, 1.0000]) = encode(10)\nE    +      where encode = DocumentWhenEncoding().encode\nE    +        where DocumentWhenEncoding() = <function encoder at 0x11fcbb9c0>()"
+ },
+ "test/test_expectation_defaults.py::test_expectation_off_keeps_every_sentence_closing_in_ltm": {
+  "outcome": "failed",
+  "message": "test/test_expectation_defaults.py:207: in test_expectation_off_keeps_every_sentence_closing_in_ltm\n    assert len(written) == len(set(written)) == 2\nE   assert 0 == 2\nE    +  where 0 = len(set())\nE    +    where set() = set([])"
+ },
+ "test/test_forward_discard.py::test_forward_discard_is_absent_from_the_loop": {
+  "outcome": "failed",
+  "message": "test/test_forward_discard.py:93: in test_forward_discard_is_absent_from_the_loop\n    assert read['multisets'] == 4\nE   assert 0 == 4"
+ },
+ "test/test_generate_occupation_bucket.py::test_generate_occupation_forecast_matches_full_capacity_bank": {
+  "outcome": "failed",
+  "message": "test/test_generate_occupation_bucket.py:118: in test_generate_occupation_forecast_matches_full_capacity_bank\n    out_bucket = GenerateOccupation.forecast(language, emitted, count, orders=orders, bank=bucket_bank)\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/GenerateOccupation.py:74: in forecast\n    logits = owner._inter_predictor(*owner._prediction_inputs((keys, context, source), orders=key_orders))\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1787: in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1798: in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: ActivationPredictor.forward() takes from 3 to 5 positional arguments but 6 were given"
+ },
+ "test/test_grammar_binary_ops.py::TestArityContract::test_unary_accepts_one_operand": {
+  "outcome": "failed",
+  "message": "test/test_grammar_binary_ops.py:254: in test_unary_accepts_one_operand\n    layer.compose(torch.zeros(1, 1, 6), torch.zeros(1, 1, 6))\nE   TypeError: UnaryOperation.compose() takes 2 positional arguments but 3 were given"
+ },
+ "test/test_grammar_object_leaves.py::test_grammar_deposits_each_word_with_its_own_code[XOR_grammar.xml]": {
+  "outcome": "failed",
+  "message": "test/test_grammar_object_leaves.py:76: in test_grammar_deposits_each_word_with_its_own_code\n    assert len(seen) == 8, f'every real word must be deposited once; observed {len(seen)} word leaves'\nE   AssertionError: every real word must be deposited once; observed 12 word leaves\nE   assert 12 == 8\nE    +  where 12 = len([2, 2, 5, 5, 3, 4, ...])"
+ },
+ "test/test_grammar_object_leaves.py::test_grammar_deposits_each_word_with_its_own_code[MM_grammar.xml]": {
+  "outcome": "failed",
+  "message": "test/test_grammar_object_leaves.py:76: in test_grammar_deposits_each_word_with_its_own_code\n    assert len(seen) == 8, f'every real word must be deposited once; observed {len(seen)} word leaves'\nE   AssertionError: every real word must be deposited once; observed 12 word leaves\nE   assert 12 == 8\nE    +  where 12 = len([15, 15, 18, 18, 16, 17, ...])"
+ },
+ "test/test_grammar_object_leaves.py::test_grammar_deposits_each_word_with_its_own_code[aligned]": {
+  "outcome": "failed",
+  "message": "test/test_grammar_object_leaves.py:76: in test_grammar_deposits_each_word_with_its_own_code\n    assert len(seen) == 8, f'every real word must be deposited once; observed {len(seen)} word leaves'\nE   AssertionError: every real word must be deposited once; observed 12 word leaves\nE   assert 12 == 8\nE    +  where 12 = len([18, 18, 21, 21, 19, 20, ...])"
+ },
+ "test/test_explicit_dimensions.py::TestXorExactCliReconstruction::test_output_mse_is_crisp": {
+  "outcome": "failed",
+  "message": "test/test_explicit_dimensions.py:188: in test_output_mse_is_crisp\n    self.assertLess(\nE   AssertionError: 0.25016641 not less than 0.05 : XOR_exact output MSE=0.2502 over 4 rows (expected <0.05; crisp basin ~0.004). Predictions near 0.5 => the readout under-converged (regression of the OutputSpace lrScale=0.5 two-timescale fix)."
+ },
+ "test/test_final_generation.py::test_training_output_keeps_lexical_text_and_output_gradients": {
+  "outcome": "failed",
+  "message": "test/test_final_generation.py:237: in test_training_output_keeps_lexical_text_and_output_gradients\n    assert any(bool(g.abs().any()) for g in actual)\nE   assert False\nE    +  where False = any(<generator object test_training_output_keeps_lexical_text_and_output_gradients.<locals>.<genexpr> at 0x14699d9a0>)"
+ },
+ "test/test_interleave_lifecycle.py::test_open_read_covers_exact_native_input": {
+  "outcome": "failed",
+  "message": "test/test_interleave_lifecycle.py:31: in test_open_read_covers_exact_native_input\n    assert int(model._attention_words.accepted.sum())==6\nE   assert 10 == 6\nE    +  where 10 = int(tensor(10))\nE    +    where tensor(10) = <built-in method sum of Tensor object at 0x142c6c870>()\nE    +      where <built-in method sum of Tensor object at 0x142c6c870> = tensor([[True, True, True, True, True],\\n        [True, True, True, True, True]]).sum\nE    +        where tensor([[True, True, True, True, True],\\n        [True, True, True, True, True]]) = Reading(values=tensor([[[0.0000, 0.0000, 1.0000,  ..., 1.0000, 0.5002, 1.0000],\\n         [0.0000, 0.0000, 0.0000,  ......        [[1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.]]]), looks=tensor([5, 5])).accepted\nE    +          where Reading(values=tensor([[[0.0000, 0.0000, 1.0000,  ..., 1.0000, 0.5002, 1.0000],\\n         [0.0000, 0.0000, 0.0000,  ......        [[1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.]]]), looks=tensor([5, 5])) = BasicModel(\\n  (omission): Omission()\\n  (loss): ModelLoss(\\n    (output_criterion): MSELoss()\\n  )\\n  (inputSpace): InputS...=41, out_features=144, bias=False)\\n  )\\n  (question_conditioner): Linear(in_features=41, out_features=144, bias=False)\\n)._attention_words"
+ },
+ "test/test_interleave_lifecycle.py::test_checkpoint_has_no_pending_attention_queue": {
+  "outcome": "failed",
+  "message": "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/MemoryActivity.py:199: in run\n    result = function(*args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/SentencePath.py:320: in finish\n    _, rebuilt, observation = model._sentence_path_cost(state, sid, active, incoming_trust=trust)\n                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:21580: in _sentence_path_cost\n    observation = self._sentence_observation(state, sid, active, record=record, incoming_trust=incoming_trust)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:21437: in _sentence_observation\n    extension, understanding_field, comprehensions = understand(self, record, entries, trust=incoming_trust)\n                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Extension.py:599: in understand\n    forest.append(reading(model, program, record.open_field, row,\nbin/Extension.py:565: in reading\n    value = operator.compose_extend(*(child.field for child in children),context=context)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Layers.py:3163: in compose_extend\n    return compose(self, operands, context)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Extension.py:416: in compose\n    raise ValueError(f'{name} has no extension contract')\nE   ValueError: modifier has no extension contract"
+ },
+ "test/test_interleave_lifecycle.py::test_failed_open_read_leaves_the_input_and_teacher_address": {
+  "outcome": "failed",
+  "message": "test/test_interleave_lifecycle.py:89: in test_failed_open_read_leaves_the_input_and_teacher_address\n    assert model._attention_words.accepted.sum()==3\nE   assert tensor(5) == 3\nE    +  where tensor(5) = <built-in method sum of Tensor object at 0x142fac6e0>()\nE    +    where <built-in method sum of Tensor object at 0x142fac6e0> = tensor([[True, True, True, True, True]]).sum\nE    +      where tensor([[True, True, True, True, True]]) = Reading(values=tensor([[[0.0000, 0.0000, 1.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,\\n          0.0000, 0.0000, 0.0...es=tensor([[[1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.]]]), looks=tensor([5])).accepted\nE    +        where Reading(values=tensor([[[0.0000, 0.0000, 1.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,\\n          0.0000, 0.0000, 0.0...es=tensor([[[1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.],\\n         [1., 0.]]]), looks=tensor([5])) = BasicModel(\\n  (omission): Omission()\\n  (loss): ModelLoss(\\n    (output_criterion): MSELoss()\\n  )\\n  (inputSpace): InputS...=41, out_features=144, bias=False)\\n  )\\n  (question_conditioner): Linear(in_features=41, out_features=144, bias=False)\\n)._attention_words"
+ },
+ "test/test_interleave_lifecycle.py::test_input_encoder_bytes_and_sentence_boundaries": {
+  "outcome": "failed",
+  "message": "test/test_interleave_lifecycle.py:108: in test_input_encoder_bytes_and_sentence_boundaries\n    assert int(accepted.sum())==4\nE   assert 6 == 4\nE    +  where 6 = int(tensor(6))\nE    +    where tensor(6) = <built-in method sum of Tensor object at 0x144da6e90>()\nE    +      where <built-in method sum of Tensor object at 0x144da6e90> = tensor([[True, True, True],\\n        [True, True, True]]).sum"
+ },
+ "test/test_grounded_xor.py::test_native_unseeded_xor[0-4]": {
+  "outcome": "failed",
+  "message": "test/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_grounded_xor.py::test_native_unseeded_xor[0-8]": {
+  "outcome": "failed",
+  "message": "test/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_grounded_xor.py::test_native_unseeded_xor[1-4]": {
+  "outcome": "failed",
+  "message": "test/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_grounded_xor.py::test_native_unseeded_xor[1-8]": {
+  "outcome": "failed",
+  "message": "test/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_grounded_xor.py::test_native_unseeded_xor[2-4]": {
+  "outcome": "failed",
+  "message": "test/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_grounded_xor.py::test_native_unseeded_xor[2-8]": {
+  "outcome": "failed",
+  "message": "test/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_hash_order_producers.py::test_symbolic_hosts_follow_grammar_declaration_order": {
+  "outcome": "failed",
+  "message": "test/test_hash_order_producers.py:29: in test_symbolic_hosts_follow_grammar_declaration_order\n    with pytest.raises(ValueError, match='no unique declared execution interface'):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE ValueError"
+ },
+ "test/test_identification_evidence.py::test_native_sentence_carries_paired_identification_to_its_row": {
+  "outcome": "failed",
+  "message": "test/test_identification_evidence.py:194: in test_native_sentence_carries_paired_identification_to_its_row\n    field = model._recall_sentence_history()[0][-1]\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   KeyError: 0"
+ },
+ "test/test_item125_state_and_personalities.py::test_four_personalities_validate_xsd_and_exhibit_distinct_behavior[Heraclitus]": {
+  "outcome": "failed",
+  "message": "test/test_item125_state_and_personalities.py:260: in test_four_personalities_validate_xsd_and_exhibit_distinct_behavior\n    stm.set_state(STMChunks.empty(1, stm._init_capacity, stm._init_concept_dim,\nbin/Memory.py:3641: in set_state\n    raise ValueError('STM chunk shape exceeds its construction')\nE   ValueError: STM chunk shape exceeds its construction"
+ },
+ "test/test_item12_optimization.py::test_tensor_record_operands_direct_matches_stack_view": {
+  "outcome": "failed",
+  "message": "test/test_item12_optimization.py:446: in test_tensor_record_operands_direct_matches_stack_view\n    l2, r2 = ref_record_operands(l0, r0, idx, state, valid)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_item12_optimization.py:407: in ref_record_operands\n    rows = STMChunks.stack_view(state)[4]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Memory.py:802: in stack_view\n    return STMChunks.stack_view_with_indices(state)[0]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Memory.py:780: in stack_view_with_indices\n    orders = STMChunks.orders(state)\n             ^^^^^^^^^^^^^^^^^^^^^^^\nbin/Memory.py:207: in orders\n    return torch.where(rows >= 0, seated, state[STMChunks.EXPRESSION])\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   RuntimeError: The size of tensor a (4) must match the size of tensor b (8) at non-singleton dimension 1"
+ },
+ "test/test_item135_assessed_operators.py::test_assessed_operators_open_at_their_earned_age": {
+  "outcome": "failed",
+  "message": "test/test_item135_assessed_operators.py:28: in test_assessed_operators_open_at_their_earned_age\n    assert held - set(names) == {'look', 'done'}\nE   AssertionError: assert {'done', 'ima...call', 'verb'} == {'done', 'look'}\nE     \nE     Extra items in the left set:\nE     'verb'\nE     'imagine'\nE     'noun'\nE     'recall'\nE     Use -v to get more diff"
+ },
+ "test/test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop": {
+  "outcome": "failed",
+  "message": "or(..., size=(64, 8), requires_grad=True)), Parameter(FakeTensor(..., size=(16,), requires_grad=True)), Parameter(FakeTensor(..., size=(16, 64), requires_grad=True)), Parameter(FakeTensor(..., size=(22,), requires_grad=True)), Parameter(FakeTensor(..., size=(22, 64), requires_grad=True)), FakeTensor(..., size=(4,)), FakeTensor(..., size=(1, 10, 12)), FakeTensor(..., size=(1, 10, 12)), FakeTensor(..., size=(4,), dtype=torch.int64), FakeTensor(..., size=(1, 10, 4)), 21, s34, 21, s67)), **{}): got RuntimeError('expected scalar type torch.bfloat16 but found torch.float32')\nE     Hint: Your code may result in an error when running in eager. Please double check that your code doesn't contain a similar error when actually running eager/uncompiled. You can do this by removing the `torch.compile` call, or by using `torch.compiler.set_stance(\"force_eager\")`. \nE   \nE     Developer debug context: \nE   \nE    For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb4315.html\nE   \nE   from user code:\nE      File \"/Users/arogers/WikiOracle/basicmodel/.venv/lib/python3.12/site-packages/torch/_higher_order_ops/while_loop.py\", line 250, in _while_loop_op_wrapper\nE       return while_loop_op(*args, **kwargs)\nE              ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\nE   \nE   Set TORCHDYNAMO_VERBOSE=1 for the internal stack trace (please do this especially if you're reporting a bug to PyTorch). For even more developer context, set TORCH_LOGS=\"+dynamo\""
+ },
+ "test/test_item135_sentence_loop.py::test_native_sentence_carries_grammar_through_done": {
+  "outcome": "failed",
+  "message": "y:9378: in _execute_input_sentence\n    return (executor or self.forward)(input_data)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:192: in masked\n    return method(self, *args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:9162: in forward\n    return self._forward_per_stage(inputData, incoming_trust=incoming_trust)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:26085: in _forward_per_stage\n    body_result = self._forward_body(\nbin/Models.py:19125: in _forward_body\n    return self._forward_body_per_word(\nbin/Models.py:24959: in _forward_body_per_word\n    self._run_tensor_peer_word_pipeline(N_words, incoming_trust=incoming_trust))\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:24531: in _run_tensor_peer_word_pipeline\n    feedback, trip_count) = self._run_sentence_word_bricks(\nbin/Models.py:23032: in _run_sentence_word_bricks\n    state, sentence_field, looks, reading = compose()\n                                            ^^^^^^^^^\nbin/Models.py:22938: in compose\n    reading = looks.run(stack=lambda: path[0])\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_item135_sentence_loop.py:35: in capture\n    assert any(g is not None and g.isfinite().all() and g.abs().sum() > 0 for g in grads)\nE   assert False\nE    +  where False = any(<generator object test_native_sentence_carries_grammar_through_done.<locals>.capture.<locals>.<genexpr> at 0x12af19e50>)"
+ },
+ "test/test_item135_sentence_loop.py::test_native_training_keeps_one_topology_until_sentence_close": {
+  "outcome": "failed",
+  "message": "test/test_item135_sentence_loop.py:119: in test_native_training_keeps_one_topology_until_sentence_close\n    assert paths[0] == (0, ([0, 1],)) or paths[0] == (0, ([0, 2],))\nE   assert ((0, ([0, 2, 1],)) == (0, ([0, 1],))\nE     \nE     At index 1 diff: ([0, 2, 1],) != ([0, 1],)\nE     Use -v to get more diff or (0, ([0, 2, 1],)) == (0, ([0, 2],))\nE     \nE     At index 1 diff: ([0, 2, 1],) != ([0, 2],)\nE     Use -v to get more diff)"
+ },
+ "test/test_item135_sentence_loop.py::test_captured_compose_graph_contains_the_complete_reading": {
+  "outcome": "failed",
+  "message": "d_739, child_740, child_741, child_742, child_743, child_744, child_745, child_746, child_747, child_748, child_749, child_750, child_751, child_752, child_753, child_754, child_755, child_756, child_757, child_758, child_759, child_760, child_761, child_762, child_763, child_764, child_765, child_766, child_767, child_768, child_769, child_770, child_771, child_772)\nE   \nE    For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0040.html\nE   \nE   from user code:\nE      File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/SentenceAttends.py\", line 1103, in _run_compose_loop\nE       return self._run_compose_loop_body()\nE              ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\nE     File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/SentenceAttends.py\", line 1464, in _run_compose_loop_body\nE       result = torch.while_loop(condition, body, result)\nE                ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^\nE     File \"/Users/arogers/WikiOracle/basicmodel/.venv/lib/python3.12/site-packages/torch/_higher_order_ops/while_loop.py\", line 227, in while_loop\nE       return while_loop_op(flat_cond_fn, flat_body_fn, tuple(flat_inputs), tuple())\nE              ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   \nE   Set TORCHDYNAMO_VERBOSE=1 for the internal stack trace (please do this especially if you're reporting a bug to PyTorch). For even more developer context, set TORCH_LOGS=\"+dynamo\""
+ },
+ "test/test_item13_opening_transitions.py::test_word_and_intensity_predict_their_partners_observed_fields": {
+  "outcome": "failed",
+  "message": "test/test_item13_opening_transitions.py:51: in test_word_and_intensity_predict_their_partners_observed_fields\n    assert distance[i, i] < distance[i, alternatives].min()\nE   assert tensor(0.1492) < tensor(0.1487)\nE    +  where tensor(0.1487) = <built-in method min of Tensor object at 0x12b2ad630>()\nE    +    where <built-in method min of Tensor object at 0x12b2ad630> = tensor([0.1487, 0.1510, 0.1489]).min"
+ },
+ "test/test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay[96]": {
+  "outcome": "failed",
+  "message": "test/test_item13_reciprocal_naming.py:79: in test_two_names_survive_stream_reset_and_replay\n    assert answer_text(pred) == name\nE   AssertionError: assert '' == 'two'\nE     \nE     - two"
+ },
+ "test/test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay[512]": {
+  "outcome": "failed",
+  "message": "test/test_item13_reciprocal_naming.py:79: in test_two_names_survive_stream_reset_and_replay\n    assert answer_text(pred) == name\nE   AssertionError: assert '' == 'two'\nE     \nE     - two"
+ },
+ "test/test_item13_sequence_exchange.py::test_exchange_order_one_after_b_swaps_the_exit_from_a": {
+  "outcome": "failed",
+  "message": "test/test_item13_sequence_exchange.py:191: in test_exchange_order_one_after_b_swaps_the_exit_from_a\n    assert p > 0 > q and swapped_p < 0 < swapped_q, f'C minus D for P/Q, intact and exchanged: {results}'\nE   AssertionError: C minus D for P/Q, intact and exchanged: [[0.9771360942104366, -0.9770635417953599], [0.9970187494745915, -0.9971897665891447]]\nE   assert (0 > -0.9770635417953599 and 0.9970187494745915 < 0)"
+ },
+ "test/test_item14_full_matrices.py::test_3_the_xor_lesson_is_learned_with_the_setting_on": {
+  "outcome": "failed",
+  "message": "test/test_item14_full_matrices.py:87: in test_3_the_xor_lesson_is_learned_with_the_setting_on\n    model, prediction, error = certificate()\n                               ^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other": {
+  "outcome": "failed",
+  "message": "test/test_item14_meta_concept.py:184: in test_b_alternation_makes_the_word_and_the_intensity_read_each_other\n    assert taught['answer_to_intensity'] == WORD\nE   AssertionError: assert '' == 'two'\nE     \nE     - two"
+ },
+ "test/test_item14_one_menu.py::test_swap_needs_a_node_a_binary_rule_made": {
+  "outcome": "failed",
+  "message": "test/test_item14_one_menu.py:59: in test_swap_needs_a_node_a_binary_rule_made\n    assert not need(NEED_BINARY_NODE, tree(2, (1, 2)))\nE   assert not True\nE    +  where True = need(4, (tensor([[[1., 1., 1., 1.],\\n         [2., 2., 2., 2.],\\n         [1., 1., 1., 1.],\\n         [1., 1., 1., 1.],\\n         ...-1, -1, -1, -1, -1, -1, -1, -1, -1]]), tensor([[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]]), ...))\nE    +    where (tensor([[[1., 1., 1., 1.],\\n         [2., 2., 2., 2.],\\n         [1., 1., 1., 1.],\\n         [1., 1., 1., 1.],\\n         ...-1, -1, -1, -1, -1, -1, -1, -1, -1]]), tensor([[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]]), ...) = tree(2, (1, 2))"
+ },
+ "test/test_item14_positive_evidence.py::test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other": {
+  "outcome": "failed",
+  "message": "test/test_item14_positive_evidence.py:91: in test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other\n    assert basic.full and list(basic.conjunctions.values()) == [tuple(places)]\nE   assert (True and [] == [(1, 2)]\nE    +  where True = BasicPercepts(\\n  (pi): SparsePositivePi()\\n  (value_pi): SparsePositivePi()\\n  (place_rows): PlaceRows()\\n).full\nE     \nE     Right contains one more item: (1, 2)\nE     Use -v to get more diff)"
+ },
+ "test/test_item14_positive_evidence.py::test_the_other_gate_reads_no_basic_percept": {
+  "outcome": "failed",
+  "message": "test/test_item14_positive_evidence.py:321: in test_the_other_gate_reads_no_basic_percept\n    from test_item25_completion import test_a_previously_named_shared_concept_denotes_its_raised_class as gate\nE   ImportError: cannot import name 'test_a_previously_named_shared_concept_denotes_its_raised_class' from 'test_item25_completion' (/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/test/test_item25_completion.py)"
+ },
+ "test/test_item14_tree_read.py::test_clause_reads_modified_verb_then_object_then_subject": {
+  "outcome": "failed",
+  "message": "test/test_item14_tree_read.py:48: in clause_built\n    assert declared == 6\nE   assert 0 == 6"
+ },
+ "test/test_item14_unmuxed_read.py::test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above": {
+  "outcome": "failed",
+  "message": "test/test_item14_unmuxed_read.py:193: in test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above\n    torch.testing.assert_close(together, apart)\nE   AssertionError: Tensor-likes are not close!\nE   \nE   Mismatched elements: 18 / 18 (100.0%)\nE   Greatest absolute difference: 0.5 at index (0, 17) (up to 1e-05 allowed)\nE   Greatest relative difference: 0.5 at index (0, 17) (up to 1.3e-06 allowed)"
+ },
+ "test/test_item14_unmuxed_read.py::test_7_the_answers_charge_reaches_the_request_of_a_look": {
+  "outcome": "failed",
+  "message": "test/test_item14_unmuxed_read.py:384: in test_7_the_answers_charge_reaches_the_request_of_a_look\n    assert norms and any(value > 0 for row in norms for value in row)\nE   assert ([[0.0, 0.0, 0.0, 0.0, 0.0]] and False)\nE    +  where False = any(<generator object test_7_the_answers_charge_reaches_the_request_of_a_look.<locals>.<genexpr> at 0x1426ac900>)"
+ },
+ "test/test_item16_alphabet.py::test_a5_xor": {
+  "outcome": "failed",
+  "message": "test/test_item16_alphabet.py:252: in test_a5_xor\n    model, prediction, error = certificate()\n                               ^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_item16_grid.py::test_g1_the_width": {
+  "outcome": "failed",
+  "message": "test/test_item16_grid.py:114: in test_g1_the_width\n    assert sorted(before[\"declared\"]) == sorted(set(configs) - set(added))\nE   AssertionError: assert ['BasicModel....erb.xml', ...] == ['BasicModel....xor.xml', ...]\nE     \nE     At index 3 diff: 'MM_20M_xor.xml' != 'Cloud.xml'\nE     Right contains 3 more items, first extra item: 'model.xml'\nE     Use -v to get more diff"
+ },
+ "test/test_item16_scene.py::test_s1_the_key": {
+  "outcome": "failed",
+  "message": "test/test_item16_scene.py:156: in test_s1_the_key\n    assert sorted(declaring) == sorted(_DECLARING)\nE   AssertionError: assert ['Animus.xml'...tus.xml', ...] == ['Animus.xml'...ion.xml', ...]\nE     \nE     At index 3 diff: 'Cloud.xml' != 'Erasmus.xml'\nE     Left contains 3 more items, first extra item: 'MM_education.xml'\nE     Use -v to get more diff"
+ },
+ "test/test_item16_scene.py::test_s1_the_configurations_are_those_of_before": {
+  "outcome": "failed",
+  "message": "test/test_item16_scene.py:173: in test_s1_the_configurations_are_those_of_before\n    assert sorted(set(now) - added) == sorted(before), sorted(set(now) ^ set(before))\nE   AssertionError: ['Animus.xml', 'Basho.xml', 'Basic.xml', 'Cloud.xml', 'Erasmus.xml', 'Heraclitus.xml', ...]\nE   assert ['BasicModel....xor.xml', ...] == ['BasicModel....erb.xml', ...]\nE     \nE     At index 3 diff: 'Cloud.xml' != 'MM_20M_xor.xml'\nE     Left contains 3 more items, first extra item: 'mnist.xml'\nE     Use -v to get more diff"
+ },
+ "test/test_item16_scene.py::test_s1_every_range_is_where_it_was[MM_text.xml]": {
+  "outcome": "failed",
+  "message": "test/test_item16_scene.py:204: in test_s1_every_range_is_where_it_was\n    assert list(ranges)[-1] == \"symbols\", name\nE   AssertionError: MM_text.xml\nE   assert 'proprioception' == 'symbols'\nE     \nE     - symbols\nE     + proprioception"
+ },
+ "test/test_item16_scene.py::test_s1_every_range_is_where_it_was[MM_xor.xml]": {
+  "outcome": "failed",
+  "message": "test/test_item16_scene.py:204: in test_s1_every_range_is_where_it_was\n    assert list(ranges)[-1] == \"symbols\", name\nE   AssertionError: MM_xor.xml\nE   assert 'proprioception' == 'symbols'\nE     \nE     - symbols\nE     + proprioception"
+ },
+ "test/test_item16_scene.py::test_s1_every_range_is_where_it_was[MM_image.xml]": {
+  "outcome": "failed",
+  "message": "test/test_item16_scene.py:204: in test_s1_every_range_is_where_it_was\n    assert list(ranges)[-1] == \"symbols\", name\nE   AssertionError: MM_image.xml\nE   assert 'proprioception' == 'symbols'\nE     \nE     - symbols\nE     + proprioception"
+ },
+ "test/test_item16_scene.py::test_s1_the_scene_has_its_box": {
+  "outcome": "failed",
+  "message": "test/test_item16_scene.py:243: in test_s1_the_scene_has_its_box\n    assert list(plain.slices) == [*body, *stores]\nE   AssertionError: assert ['text', 'num...symbols', ...] == ['text', 'num...ception', ...]\nE     \nE     At index 5 diff: 'symbols' != 'proprioception'\nE     Use -v to get more diff"
+ },
+ "test/test_item16_things.py::test_e7_put_back_on_the_numeric_stem": {
+  "outcome": "failed",
+  "message": "test/test_item16_things.py:272: in test_e7_put_back_on_the_numeric_stem\n    assert torch.equal(both, at_levels)\nE   assert False\nE    +  where False = <built-in method equal of type object at 0x10c9e1f28>(tensor([[[0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,\\n          0.0000, 0.0000, 0.0000, 0.0000, 0...., 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,\\n          0.0000, 0.0000, 0.0000, 0.0000]]], grad_fn=<ViewBackward0>), tensor([[[0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,\\n          0.0000, 0.0000, 0.0000, 0.0000, 0....\\n          0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,\\n          0.0000, 0.0000, 0.0000, 0.0000]]]))\nE    +    where <built-in method equal of type object at 0x10c9e1f28> = torch.equal"
+ },
+ "test/test_item16_values.py::test_v5_xor_from_input_to_output": {
+  "outcome": "failed",
+  "message": "test/test_item16_values.py:296: in test_v5_xor_from_input_to_output\n    model, prediction, error = certificate()\n                               ^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_item16_values.py::test_v6_one_not": {
+  "outcome": "failed",
+  "message": "test/test_item16_values.py:332: in test_v6_one_not\n    assert kinds[0]['values'] and kinds[0]['places'] == 2 and kinds[0]['conjunctions'] == 1\nE   assert (1 and 2 == 2 and 0 == 1)"
+ },
+ "test/test_item16_values.py::test_v10_atomic_over_digits": {
+  "outcome": "failed",
+  "message": "test/test_item16_values.py:472: in test_v10_atomic_over_digits\n    assert [n for kind, n in spans.values() if kind == 'conjunction'] == [2]\nE   assert [] == [2]\nE     \nE     Right contains one more item: 2\nE     Use -v to get more diff"
+ },
+ "test/test_item17_code.py::test_49_the_numeric_certificate_keeps_its_bar": {
+  "outcome": "failed",
+  "message": "test/test_item17_code.py:425: in test_49_the_numeric_certificate_keeps_its_bar\n    model, prediction, error = certificate()\n                               ^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_item17_corpus_parthood.py::test_corpus_candidate_matches_follow_the_two_coverages": {
+  "outcome": "failed",
+  "message": "test/test_item17_corpus_parthood.py:51: in test_corpus_candidate_matches_follow_the_two_coverages\n    assert comparisons > 45 and refused and exact, (comparisons, refused, exact)\nE   AssertionError: (0, 0, 0)\nE   assert (0 > 45)"
+ },
+ "test/test_item17_echo.py::test_one_look_says_only_the_word_it_read": {
+  "outcome": "failed",
+  "message": "test/test_item17_echo.py:221: in test_one_look_says_only_the_word_it_read\n    assert answer == words[look]\nE   AssertionError: assert '' == 'Felix'\nE     \nE     - Felix"
+ },
+ "test/test_item17_echo.py::test_echo_a_word_with_its_own_look": {
+  "outcome": "failed",
+  "message": "test/test_item17_echo.py:231: in test_echo_a_word_with_its_own_look\n    cell(tmp_path, monkeypatch, mark='', grammar=True)\ntest/test_item17_echo.py:186: in cell\n    assert observed.row['walk emitted'][-1][1] == (answer,)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   KeyError: 'walk emitted'"
+ },
+ "test/test_item17_echo.py::test_echo_a_word_and_its_mark_with_its_own_looks": {
+  "outcome": "failed",
+  "message": "test/test_item17_echo.py:237: in test_echo_a_word_and_its_mark_with_its_own_looks\n    cell(tmp_path, monkeypatch, mark='.', grammar=True, rules=CANONICAL_READING)\ntest/test_item17_echo.py:186: in cell\n    assert observed.row['walk emitted'][-1][1] == (answer,)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   KeyError: 'walk emitted'"
+ },
+ "test/test_item17_echo.py::test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads": {
+  "outcome": "failed",
+  "message": "test/test_item17_echo.py:245: in test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads\n    cell(tmp_path, monkeypatch, mark='.', grammar=False)\ntest/test_item17_echo.py:200: in cell\n    assert echoed == len(texts), f'{echoed} of {len(texts)} echoed; curve {curve}'\nE   AssertionError: 16 of 19 echoed; curve [(0, 19, None, None), (1, 18, None, None), (2, 16, None, None), (3, 16, None, None)]\nE   assert 16 == 19\nE    +  where 19 = len(('This.', 'is.', 'Felix.', 'What.', 'this.', 'That.', ...))"
+ },
+ "test/test_item17_echo.py::test_echo_a_sentence_of_two_words": {
+  "outcome": "failed",
+  "message": "test/test_item17_echo.py:285: in test_echo_a_sentence_of_two_words\n    assert echoed == len(two), f'{echoed} of {len(two)} echoed; curve {curve}'\nE   AssertionError: 0 of 6 echoed; curve [(0, 0), (1, 0), (2, 0), (3, 0)]\nE   assert 0 == 6\nE    +  where 6 = len(('This is.', 'What is.', 'That is.', 'Here is.', 'Who is.', 'There is.'))"
+ },
+ "test/test_item17_echo.py::test_the_state_is_enough_for_two_words": {
+  "outcome": "failed",
+  "message": "test/test_item17_echo.py:395: in test_the_state_is_enough_for_two_words\n    assert not short, f'short of two words (value, needed): {short}; counts {counts}'\nE   AssertionError: short of two words (value, needed): {\"output walk's slots\": (0, 2), \"output buffer's places\": (1, 8)}; counts {'looks taken': 4, \"open field's slots\": 4, 'rows held in STM': 2, 'stmCapacity': 8, 'leaves under the idea': 4, \"answer's meanings\": 4, \"answer's roles\": 4, \"output walk's slots\": 0, \"output walk's budget\": 32, \"output buffer's places\": 1}\nE   assert not {\"output walk's slots\": (0, 2), \"output buffer's places\": (1, 8)}"
+ },
+ "test/test_item17_fragments.py::test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun": {
+  "outcome": "failed",
+  "message": "test/test_item17_fragments.py:208: in test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun\n    assert (0, 2) in spans and all(words in ((0, 2), (1,)) for words in spans)\nE   assert ((0, 2) in [(0, 1, 2), (0, 2), (1,), (0, 1, 2), (0, 2), (1,)] and False)\nE    +  where False = all(<generator object test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun.<locals>.<genexpr> at 0x142af17d0>)"
+ },
+ "test/test_item17_fragments.py::test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed": {
+  "outcome": "failed",
+  "message": "test/test_item17_fragments.py:235: in test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed\n    assert all(leaves == len(fragments) and (2, (0, 2)) in fragments.values() for leaves, fragments in taken if fragments)\nE   assert False\nE    +  where False = all(<generator object test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed.<locals>.<genexpr> at 0x148e10660>)"
+ },
+ "test/test_item17_in_order.py::test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_not": {
+  "outcome": "failed",
+  "message": "test/test_item17_in_order.py:76: in test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_not\n    assert scored['in order'][0] == [True] and scored['in order'][1] == slots\nE   assert ([False] == [True]\nE     \nE     At index 0 diff: False != True\nE     Use -v to get more diff)"
+ },
+ "test/test_item17_layers.py::test_the_old_classes_have_the_same_source": {
+  "outcome": "failed",
+  "message": "test/test_item17_layers.py:27: in before\n    text = subprocess.run(['git', 'show', f'{BEFORE}:bin/Layers.py'], cwd=ROOT,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '1598a9bd46:bin/Layers.py']' returned non-zero exit status 128."
+ },
+ "test/test_item17_layers.py::test_the_old_classes_give_the_same_values[SigmaLayer-<lambda>-_signed_range0]": {
+  "outcome": "failed",
+  "message": "test/test_item17_layers.py:27: in before\n    text = subprocess.run(['git', 'show', f'{BEFORE}:bin/Layers.py'], cwd=ROOT,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '1598a9bd46:bin/Layers.py']' returned non-zero exit status 128."
+ },
+ "test/test_item17_layers.py::test_the_old_classes_give_the_same_values[SigmaLayer-<lambda>-_signed_range1]": {
+  "outcome": "failed",
+  "message": "test/test_item17_layers.py:27: in before\n    text = subprocess.run(['git', 'show', f'{BEFORE}:bin/Layers.py'], cwd=ROOT,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '1598a9bd46:bin/Layers.py']' returned non-zero exit status 128."
+ },
+ "test/test_item17_layers.py::test_the_old_classes_give_the_same_values[PiLayer-<lambda>-_signed_range]": {
+  "outcome": "failed",
+  "message": "test/test_item17_layers.py:27: in before\n    text = subprocess.run(['git', 'show', f'{BEFORE}:bin/Layers.py'], cwd=ROOT,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '1598a9bd46:bin/Layers.py']' returned non-zero exit status 128."
+ },
+ "test/test_item17_layers.py::test_the_old_classes_give_the_same_values[PiLayer2-<lambda>-_unit_range]": {
+  "outcome": "failed",
+  "message": "test/test_item17_layers.py:27: in before\n    text = subprocess.run(['git', 'show', f'{BEFORE}:bin/Layers.py'], cwd=ROOT,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '1598a9bd46:bin/Layers.py']' returned non-zero exit status 128."
+ },
+ "test/test_item17_layers.py::test_the_old_classes_give_the_same_values[SigmaLayer2-<lambda>-_unit_range]": {
+  "outcome": "failed",
+  "message": "test/test_item17_layers.py:27: in before\n    text = subprocess.run(['git', 'show', f'{BEFORE}:bin/Layers.py'], cwd=ROOT,\n/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py:571: in run\n    raise CalledProcessError(retcode, process.args,\nE   subprocess.CalledProcessError: Command '['git', 'show', '1598a9bd46:bin/Layers.py']' returned non-zero exit status 128."
+ },
+ "test/test_item17_look_network.py::test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read": {
+  "outcome": "failed",
+  "message": "test/test_item17_look_network.py:62: in test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read\n    assert request.shape == (6, 2, 2) and not request[..., 1].any()\nE   assert (torch.Size([6, 2, 2]) == (6, 2, 2)\nE     \nE     Use -v to get more diff and not tensor(True))\nE    +  where tensor(True) = <built-in method any of Tensor object at 0x126edbd40>()\nE    +    where <built-in method any of Tensor object at 0x126edbd40> = tensor([[0.5000, 0.5000],\\n        [0.5000, 0.5000],\\n        [0.5000, 0.5000],\\n        [0.5000, 0.5000],\\n        [0.5000, 0.5000],\\n        [0.5000, 0.5000]], grad_fn=<SelectBackward0>).any"
+ },
+ "test/test_item17_order_zero.py::test_the_order_zero_sigma_is_wired_and_not_penalized": {
+  "outcome": "failed",
+  "message": "test/test_item17_order_zero.py:293: in test_the_order_zero_sigma_is_wired_and_not_penalized\n    assert keys == expected_keys\nE   AssertionError: assert {'order_zero....o.table', ...} == {'order_zero....r_zero.value'}\nE     \nE     Extra items in the left set:\nE     'order_zero.candidate_gain'\nE     Use -v to get more diff"
+ },
+ "test/test_item17_places.py::test_the_request_for_a_place_at_an_untaught_start": {
+  "outcome": "failed",
+  "message": "test/test_item17_places.py:265: in test_the_request_for_a_place_at_an_untaught_start\n    original = SentenceAttends.attend\n               ^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'SentenceAttends' has no attribute 'attend'. Did you mean: 'Attends'?"
+ },
+ "test/test_item18_extend.py::test_39_recalled_generation_obeys_the_shared_allowance_before_walking[1]": {
+  "outcome": "failed",
+  "message": "test/test_item18_extend.py:585: in test_39_recalled_generation_obeys_the_shared_allowance_before_walking\n    assert budgets == ([] if allowance==0 else [allowance])\nE   assert [] == [1]\nE     \nE     Right contains one more item: 1\nE     Use -v to get more diff"
+ },
+ "test/test_item18_extend.py::test_39_recalled_generation_obeys_the_shared_allowance_before_walking[8]": {
+  "outcome": "failed",
+  "message": "test/test_item18_extend.py:585: in test_39_recalled_generation_obeys_the_shared_allowance_before_walking\n    assert budgets == ([] if allowance==0 else [allowance])\nE   assert [] == [8]\nE     \nE     Right contains one more item: 8\nE     Use -v to get more diff"
+ },
+ "test/test_item18_extend.py::test_39_recalled_generation_obeys_the_shared_allowance_before_walking[9]": {
+  "outcome": "failed",
+  "message": "test/test_item18_extend.py:585: in test_39_recalled_generation_obeys_the_shared_allowance_before_walking\n    assert budgets == ([] if allowance==0 else [allowance])\nE   assert [] == [9]\nE     \nE     Right contains one more item: 9\nE     Use -v to get more diff"
+ },
+ "test/test_item18_lexical_form.py::test_91_reading_and_free_generation_take_the_mapped_words_form[mixing]": {
+  "outcome": "failed",
+  "message": "test/test_item18_lexical_form.py:58: in test_91_reading_and_free_generation_take_the_mapped_words_form\n    torch.testing.assert_close(atoms[rows == row][..., :width],\nE   AssertionError: Tensor-likes are not equal!\nE   \nE   Mismatched elements: 4 / 288 (1.4%)\nE   Greatest absolute difference: 1.0 at index (0, 64)\nE   Greatest relative difference: inf at index (0, 65)"
+ },
+ "test/test_item18_operators_a.py::test_74_define_writes_two_parts_and_counts_their_witnesses": {
+  "outcome": "failed",
+  "message": "test/test_item18_operators_a.py:189: in test_74_define_writes_two_parts_and_counts_their_witnesses\n    assert alloc.order_of(parent) == 2 and alloc.order_of(shared) == 1\nE   assert (1 == 2)\nE    +  where 1 = order_of(2)\nE    +    where order_of = <Layers.ConceptAllocator object at 0x127cf0b30>.order_of"
+ },
+ "test/test_item18_operators_a.py::test_directed_definition_queues_one_bridge": {
+  "outcome": "failed",
+  "message": "test/test_item18_operators_a.py:282: in test_directed_definition_queues_one_bridge\n    relation, = owner.pending_relations()\n    ^^^^^^^^^\nE   ValueError: not enough values to unpack (expected 1, got 0)"
+ },
+ "test/test_item18_perceptual_scalar.py::test_percept_reference_promotes_without_an_event_row": {
+  "outcome": "failed",
+  "message": "^^^^^^^^^^^^^^\nbin/FamiliarTier.py:21: in boundary\n    result = method(model, state, sid, active, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:22007: in _commit_sentence\n    resolver.commit(reference_plan, row, written_clauses[b],\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1876: in commit\n    token = bind(reference, occurrence, kind=kind, value=value, reading=reading, when=when, where=where, order=order)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1713: in bind\n    return self._bind_with_capture(antecedent, occurrence, stream=stream,\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1656: in _bind_with_capture\n    return owner.link(site, {}, value=value, where=kwargs.pop('where', None),\nbin/Spaces.py:12904: in link\n    return link(self, occurrence, candidates, value=value, where=where, when=when, stream=stream)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/MemoryLink.py:247: in link\n    raise ValueError('a link cannot mix collection kinds or orders')\nE   ValueError: a link cannot mix collection kinds or orders"
+ },
+ "test/test_item18_places.py::test_66_numeric_certificate_on_level_percepts": {
+  "outcome": "failed",
+  "message": "test/test_item18_places.py:79: in test_66_numeric_certificate_on_level_percepts\n    certificate()\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_item20_round5_memory.py::test_shared_definition_witness_resolves_a_null_token_only_once": {
+  "outcome": "failed",
+  "message": "test/test_item20_round5_memory.py:506: in test_shared_definition_witness_resolves_a_null_token_only_once\n    assert entry.symbol is not None and entry.kind == entry.symbol\nE   AssertionError: assert (None is not None)\nE    +  where None = Token(occurrences=(('ltm', 'stm-v1', 0),), kind=9223372036854775807, count=1, when=0, timelines=(Timeline(events=()),)...tensor([0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]), order=None, support={}, mass=0.0, readings=(), refinement={}).symbol"
+ },
+ "test/test_item20_round5_memory.py::test_native_kept_close_uses_all_three_link_callers": {
+  "outcome": "failed",
+  "message": "test/test_item20_round5_memory.py:937: in test_native_kept_close_uses_all_three_link_callers\n    assert {item['kind'] for item in current}=={'reference','event','state'}, current\nE   AssertionError: [{'kind': 'reference', 'member': ('ltm', 'stm-v1', 0), 'key': ('ltm', 'stm-v1', 0), 'close': 1, ...}, {'kind': 'event', 'member': ('ltm', 'stm-v1', 1), 'key': ('collection', 'event', ('ltm', 'stm-v1', 1), None), 'close': 1, ...}]\nE   assert {'event', 'reference'} == {'event', 're...nce', 'state'}\nE     \nE     Extra items in the right set:\nE     'state'\nE     Use -v to get more diff"
+ },
+ "test/test_item20_round5_repair.py::test_default_pinned_banks_use_the_declared_word_bound": {
+  "outcome": "failed",
+  "message": "test/test_item20_round5_repair.py:27: in test_default_pinned_banks_use_the_declared_word_bound\n    assert len(strata._traces) == 3 * default_model._concept_owner().nStreams\nE   assert 128 == (3 * 64)\nE    +  where 128 = len([None, None, None, None, None, None, ...])\nE    +    where [None, None, None, None, None, None, ...] = SentenceStrata(\\n  (idea_stores): ModuleList(\\n    (0-127): 128 x IdeaStack()\\n  )\\n  (recent_stores): ModuleList(\\n    (0-63): 64 x Ideas()\\n  )\\n)._traces\nE    +  and   64 = ConceptualSpace(\\n  (subspace): SubSpace()\\n  (_owned_bases): ModuleDict(\\n    (event): Tensor()\\n    (what): Tensor()\\n   ...er()\\n      )\\n    )\\n    (field_pi): ModuleList(\\n      (0-2): 3 x OrderFieldPi()\\n    )\\n    (symbol_pi): SparsePi4()\\n  )\\n).nStreams\nE    +    where ConceptualSpace(\\n  (subspace): SubSpace()\\n  (_owned_bases): ModuleDict(\\n    (event): Tensor()\\n    (what): Tensor()\\n   ...er()\\n      )\\n    )\\n    (field_pi): ModuleList(\\n      (0-2): 3 x OrderFieldPi()\\n    )\\n    (symbol_pi): SparsePi4()\\n  )\\n) = _concept_owner()\nE    +      where _concept_owner = BasicModel(\\n  (omission): Omission()\\n  (loss): ModelLoss(\\n    (output_criterion): MSELoss()\\n  )\\n  (inputSpace): InputS...in_features=64, out_features=17, bias=False)\\n    (where_head): Linear(in_features=64, out_features=12, bias=True)\\n  )\\n)._concept_owner"
+ },
+ "test/test_item18_reduction.py::test_41_44_52_ideas_keep_flat_entries_and_immutable_signed_trust": {
+  "outcome": "failed",
+  "message": "test/test_item18_reduction.py:242: in test_41_44_52_ideas_keep_flat_entries_and_immutable_signed_trust\n    assert set(store.columns) == {'slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names', 'order'}\nE   AssertionError: assert {'activity', ... 'slots', ...} == {'activity', ...w_names', ...}\nE     \nE     Extra items in the right set:\nE     'order'\nE     Use -v to get more diff"
+ },
+ "test/test_item18_stack.py::test_80_numeric_certificate_keeps_its_bar_with_the_stack_built": {
+  "outcome": "failed",
+  "message": "test/test_item18_stack.py:93: in test_80_numeric_certificate_keeps_its_bar_with_the_stack_built\n    model, prediction, error = certificate()\n                               ^^^^^^^^^^^^^\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_item18_trust.py::test_51_training_and_serving_keep_the_same_open_answer_and_different_authority[False]": {
+  "outcome": "failed",
+  "message": "test/test_item18_trust.py:279: in test_51_training_and_serving_keep_the_same_open_answer_and_different_authority\n    assert (complete['support_true'], complete['support_false']) == pytest.approx(\nE   assert (0.0, 0.0) == approx((0.8 \u00b1....0 \u00b1 1.0e-12))\nE     \nE     comparison failed. Mismatched elements: 1 / 2:\nE     Max absolute difference: 0.8\nE     Max relative difference: inf\nE     Index | Obtained | Expected     \nE     0     | 0.0      | 0.8 \u00b1 8.0e-07"
+ },
+ "test/test_item20_round1.py::test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient[3]": {
+  "outcome": "failed",
+  "message": "test/test_item20_round1.py:117: in test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient\n    entry, = BasicModel._program_entries(owner, program, torch.ones(1, 2, 8),\nbin/Models.py:14466: in _program_entries\n    action_index = ReadingIndex(acts[:L], n, self.languageSpace,\nbin/ReadingIndex.py:38: in __init__\n    raise ValueError('transposition requires a node a binary rule made')\nE   ValueError: transposition requires a node a binary rule made"
+ },
+ "test/test_layer_implicit_candidates.py::test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates": {
+  "outcome": "failed",
+  "message": ".py:24531: in _run_tensor_peer_word_pipeline\n    feedback, trip_count) = self._run_sentence_word_bricks(\nbin/Models.py:23034: in _run_sentence_word_bricks\n    path, attention_work = score(state, sentence_field, looks)\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:23012: in score\n    result = finish_path(self, path, sid, present, trust=trust)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/MemoryActivity.py:199: in run\n    result = function(*args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/SentencePath.py:354: in finish\n    cost, construction, output_trace = output(model, state, observation, sid, active, registry)\n                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/SentencePath.py:154: in output\n    cost = answer_cost(model, construction, observation['thoughts'], questions, active, registry, supplied=bool(supplied))\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/SentencePath.py:170: in answer_cost\n    cost = model._output_target_cost(construction, values)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:11311: in _output_target_cost\n    if pred is None:raise RuntimeError('output trial and supplied answer do not align')\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   RuntimeError: output trial and supplied answer do not align"
+ },
+ "test/test_learning_readiness.py::test_native_progress_and_trained_artifact_evaluation_path": {
+  "outcome": "failed",
+  "message": "test/test_learning_readiness.py:164: in test_native_progress_and_trained_artifact_evaluation_path\n    assert model._fineweb_training_progress['sentences'] == 3\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1976: in __getattr__\n    raise AttributeError(\nE   AttributeError: 'BasicModel' object has no attribute '_fineweb_training_progress'"
+ },
+ "test/test_item25_completion.py::test_compose_leaf_decisions_match_eager_and_compiled": {
+  "outcome": "failed",
+  "message": "test/test_item25_completion.py:805: in test_compose_leaf_decisions_match_eager_and_compiled\n    choice, refs, _, _ = choose(state, scope)\n                         ^^^^^^^^^^^^^^^^^^^^\ntest/test_item25_completion.py:795: in choose\n    return LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=1, reference_scope=scope)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Language.py:13130: in choose_operation\n    choice = self.clause_scope.check_sentence(reference_scope, choice)\n             ^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'clause_scope'"
+ },
+ "test/test_live_concepts_from_percepts.py::test_pre_readout_checkpoint_initializes_only_new_modules_with_strict_loading": {
+  "outcome": "failed",
+  "message": "test/test_live_concepts_from_percepts.py:214: in test_pre_readout_checkpoint_initializes_only_new_modules_with_strict_loading\n    target.load_state_dict(checkpoint, strict=True)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2627: in load_state_dict\n    load(self, state_dict)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2597: in load\n    module._load_from_state_dict(\nbin/Spaces.py:13402: in _load_from_state_dict\n    if self.concept_expectation is None:\n       ^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1976: in __getattr__\n    raise AttributeError(\nE   AttributeError: 'ConceptualSpace' object has no attribute 'concept_expectation'"
+ },
+ "test/test_live_concepts_from_percepts.py::test_conceptual_checkpoint_metadata_and_tensor_state_roundtrip_together": {
+  "outcome": "failed",
+  "message": "test/test_live_concepts_from_percepts.py:229: in test_conceptual_checkpoint_metadata_and_tensor_state_roundtrip_together\n    target.load_state_dict(source.state_dict(), strict=True)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2627: in load_state_dict\n    load(self, state_dict)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2597: in load\n    module._load_from_state_dict(\nbin/Spaces.py:13402: in _load_from_state_dict\n    if self.concept_expectation is None:\n       ^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1976: in __getattr__\n    raise AttributeError(\nE   AttributeError: 'ConceptualSpace' object has no attribute 'concept_expectation'"
+ },
+ "test/test_ltm_consolidation.py::TestProvisioning::test_provisioned_rows_are_real_encodings": {
+  "outcome": "failed",
+  "message": "test/test_ltm_consolidation.py:226: in test_provisioned_rows_are_real_encodings\n    self.assertGreater(float(store.row(i)['meaning'].roles[0].norm()), 0.0)\nE   AssertionError: 0.0 not greater than 0.0"
+ },
+ "test/test_ltm_consolidation.py::TestRuntimeUserIngestion::test_user_rows_land_alongside_provisioned": {
+  "outcome": "failed",
+  "message": "test/test_ltm_consolidation.py:694: in test_user_rows_land_alongside_provisioned\n    self.assertGreater(float(r0['meaning'].roles[0].norm()), 0.0,\nE   AssertionError: 0.0 not greater than 0.0 : real parse, not a placeholder"
+ },
+ "test/test_item17_sparse_growth.py::test_58_the_sparse_sigma_is_the_full_one_on_the_lessons_readings": {
+  "outcome": "failed",
+  "message": "test/test_item17_sparse_growth.py:91: in test_58_the_sparse_sigma_is_the_full_one_on_the_lessons_readings\n    _certify('lesson', compare(full, sparse, S, small=SMALL, effect=EFFECT), lam)\ntest/test_item17_sparse_growth.py:30: in _certify\n    assert result['difference'] <= TOLERANCE\nE   assert 0.0021697306627858313 <= 1e-09"
+ },
+ "test/test_item17_word_said_back.py::test_the_answer_depends_on_the_spoken_request": {
+  "outcome": "failed",
+  "message": "test/test_item17_word_said_back.py:81: in test_the_answer_depends_on_the_spoken_request\n    assert command_trial(model, PAIRS, 6) == [target for _, target in PAIRS]\nE   AssertionError: assert ['', '', '', ''] == ['Felix', '', '', 'Ciao']\nE     \nE     At index 0 diff: '' != 'Felix'\nE     Use -v to get more diff"
+ },
+ "test/test_item18_completion.py::test_thought_faces_have_exact_ltm_method_grants": {
+  "outcome": "failed",
+  "message": "test/test_item18_completion.py:122: in test_thought_faces_have_exact_ltm_method_grants\n    assert dict(descriptor.method_grants).get('ltm', ()) == expected.get(name, ())\nE   AssertionError: assert ('relation_evidence',) == ()\nE     \nE     Left contains one more item: 'relation_evidence'\nE     Use -v to get more diff"
+ },
+ "test/test_item18_expect.py::test_81_expectation_restores_the_omitted_native_word": {
+  "outcome": "failed",
+  "message": "test/test_item18_expect.py:134: in test_81_expectation_restores_the_omitted_native_word\n    assert values[hidden_row] > values[absent].max()\nE   assert tensor(0.) > tensor(0.)\nE    +  where tensor(0.) = <built-in method max of Tensor object at 0x128371ae0>()\nE    +    where <built-in method max of Tensor object at 0x128371ae0> = tensor([0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\\n        0., 0....., 0., 0., 0., 0., 0.,\\n        0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]).max"
+ },
+ "test/test_meronomy_ladder.py::test_ladder_stem_units_are_the_staged_wholes_and_atoms_are_bytes": {
+  "outcome": "failed",
+  "message": "test/test_meronomy_ladder.py:235: in test_ladder_stem_units_are_the_staged_wholes_and_atoms_are_bytes\n    assert units[1] == [\"hi\", \",\", \" \", \"a\"]\nE   AssertionError: assert ['hi,', ' ', 'a'] == ['hi', ',', ' ', 'a']\nE     \nE     At index 0 diff: 'hi,' != 'hi'\nE     Right contains one more item: 'a'\nE     Use -v to get more diff"
+ },
+ "test/test_modal_timelines.py::test_fixed_query_reads_event_order_and_never_asserts_the_question[False]": {
+  "outcome": "failed",
+  "message": "test/test_modal_timelines.py:340: in test_fixed_query_reads_event_order_and_never_asserts_the_question\n    assert found['witnesses']==(f.store.occurrence_of(expected),)\nE   AssertionError: assert (('ltm', 'stm-v1', 3),) == (('ltm', 'stm-v1', 1),)\nE     \nE     At index 0 diff: ('ltm', 'stm-v1', 3) != ('ltm', 'stm-v1', 1)\nE     Use -v to get more diff"
+ },
+ "test/test_modal_timelines.py::test_fixed_query_reads_event_order_and_never_asserts_the_question[True]": {
+  "outcome": "failed",
+  "message": "test/test_modal_timelines.py:340: in test_fixed_query_reads_event_order_and_never_asserts_the_question\n    assert found['witnesses']==(f.store.occurrence_of(expected),)\nE   AssertionError: assert (('ltm', 'stm-v1', 3),) == (('ltm', 'stm-v1', 1),)\nE     \nE     At index 0 diff: ('ltm', 'stm-v1', 3) != ('ltm', 'stm-v1', 1)\nE     Use -v to get more diff"
+ },
+ "test/test_modal_timelines.py::test_bound_idea_has_both_value_and_retained_identity_reference[False]": {
+  "outcome": "failed",
+  "message": "test/test_modal_timelines.py:500: in test_bound_idea_has_both_value_and_retained_identity_reference\n    assert (clause.order > 0) == modal\nE   AssertionError: assert (1 > 0) == False\nE    +  where 1 = Clause(meaning=ConceptualMeaning(polarity=True, role_refs=(None, None, None), bindings=(), scope=(), sentence_kind='id...companions=(), subject_word_id=127, factored_refs=(('clause', 0), 130, -1), order=1, evidence=(1.0, 0.0), minted=False).order"
+ },
+ "test/test_normal_thought_controller.py::test_normal_controller_checkpoint_rebuilds_its_width_owned_policy": {
+  "outcome": "failed",
+  "message": "test/test_normal_thought_controller.py:432: in test_normal_controller_checkpoint_rebuilds_its_width_owned_policy\n    restored.load_state_dict(state, strict=True)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2627: in load_state_dict\n    load(self, state_dict)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2597: in load\n    module._load_from_state_dict(\nbin/Models.py:15320: in _load_from_state_dict\n    self.conceptualSpace.stm.proprioception.last_where = None\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1976: in __getattr__\n    raise AttributeError(\nE   AttributeError: 'ShortTermMemory' object has no attribute 'proprioception'"
+ },
+ "test/test_objective_ownership.py::test_linear_field_reader_and_definitions_have_their_declared_writers": {
+  "outcome": "failed",
+  "message": "test/test_objective_ownership.py:54: in test_linear_field_reader_and_definitions_have_their_declared_writers\n    assert any(p is coefficients for p in groups['reconstruction'])\nE   assert False\nE    +  where False = any(<generator object test_linear_field_reader_and_definitions_have_their_declared_writers.<locals>.<genexpr> at 0x126cdaf60>)"
+ },
+ "test/test_occurrence_coordinates.py::test_native_program_captures_the_symbol_band_and_one_field_time": {
+  "outcome": "failed",
+  "message": "test/test_occurrence_coordinates.py:46: in test_native_program_captures_the_symbol_band_and_one_field_time\n    torch.testing.assert_close(addresses, expected)\nE   AssertionError: Tensor-likes are not equal!\nE   \nE   Mismatched elements: 4 / 5 (80.0%)\nE   Greatest absolute difference: 9 at index (4,)\nE   Greatest relative difference: 1.1428571939468384 at index (3,)"
+ },
+ "test/test_occurrence_coordinates.py::test_input_symbols_keep_their_word_starts_even_when_the_word_repeats": {
+  "outcome": "failed",
+  "message": "test/test_occurrence_coordinates.py:172: in test_input_symbols_keep_their_word_starts_even_when_the_word_repeats\n    assert len(program.rows) == 3\nE   assert 5 == 3\nE    +  where 5 = len(tensor([13, 13, 14, -1, -1]))\nE    +    where tensor([13, 13, 14, -1, -1]) = Reading(rows=tensor([13, 13, 14, -1, -1]), word_rows=tensor([13, 13, 14, -1, -1]), activations=tensor([0.0193, 0.0193,..., -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,\\n        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1])).rows"
+ },
+ "test/test_one_attention.py::test_native_attention_keeps_every_complete_letter_run": {
+  "outcome": "failed",
+  "message": "test/test_one_attention.py:179: in test_native_attention_keeps_every_complete_letter_run\n    assert reading.accepted.sum(-1).tolist() == [4,5], {\nE   AssertionError: {'forms': <WordConceptPool.WordLabels object at 0x126a89c10>, 'accepted': tensor([[ True,  True,  True,  True,  True, ...1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,\nE              -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]]), ...}\nE   assert [7, 9] == [4, 5]\nE     \nE     At index 0 diff: 7 != 4\nE     Use -v to get more diff"
+ },
+ "test/test_math_chain.py::test_prior_statement_is_a_reference_candidate_before_noun_columns_exist[True]": {
+  "outcome": "failed",
+  "message": "test/test_math_chain.py:302: in test_prior_statement_is_a_reference_candidate_before_noun_columns_exist\n    bank = BasicModel._sentence_reference_bank(model, torch.tensor([True]), torch.zeros(1, 4))\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:22423: in _sentence_reference_bank\n    concept_rows = owner._concept_allocator.layer(0).concept_rows(ids)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute '_concept_allocator'"
+ },
+ "test/test_math_chain.py::test_prior_statement_is_a_reference_candidate_before_noun_columns_exist[False]": {
+  "outcome": "failed",
+  "message": "test/test_math_chain.py:302: in test_prior_statement_is_a_reference_candidate_before_noun_columns_exist\n    bank = BasicModel._sentence_reference_bank(model, torch.tensor([True]), torch.zeros(1, 4))\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:22423: in _sentence_reference_bank\n    concept_rows = owner._concept_allocator.layer(0).concept_rows(ids)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute '_concept_allocator'"
+ },
+ "test/test_math_chain_section14.py::test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage": {
+  "outcome": "failed",
+  "message": "test/test_math_chain_section14.py:383: in test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage\n    rows = train_documents(model, documents, tmp_path, episode=episode)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/math_chain_ordinary.py:81: in train_documents\n    present(model, split='train', optimizer=optimizer, batch_size=8, after_batch=record)\nbin/MathChainTraining.py:56: in present\n    after_batch(model, split, rows, result)\ntest/math_chain_ordinary.py:69: in record\n    index = store.location(field.row_id)\n                           ^^^^^^^^^^^^\nE   AttributeError: 'NoneType' object has no attribute 'row_id'"
+ },
+ "test/test_mental_model.py::TestBasicModelGrammarConfiguration::test_configured_grammar_matches_xml": {
+  "outcome": "failed",
+  "message": "test/test_mental_model.py:136: in test_configured_grammar_matches_xml\n    self.assertEqual(missing, set(),\nE   AssertionError: Items in the first set but not the second:\nE   'intersection'\nE   'union' : cfg-loaded grammar missing required ops: {'intersection', 'union'}"
+ },
+ "test/test_operators_round3a.py::test_fixed_atoms_survive_optimizer_and_composition_uses_the_native_cube": {
+  "outcome": "failed",
+  "message": "test/test_operators_round3a.py:83: in test_fixed_atoms_survive_optimizer_and_composition_uses_the_native_cube\n    assert {name for name, _ in bank.named_parameters()} == {\nE   AssertionError: assert {'basic.pi.ca...i.raw_values'} == {'basic.pi.ca...i.raw_values'}\nE     \nE     Extra items in the left set:\nE     'basic.value_pi.candidate_gain'\nE     'basic.pi.candidate_gain'\nE     Use -v to get more diff"
+ },
+ "test/test_operators_round3a.py::test_live_grammar_uses_sparse_index_dense_nonzero_roots_and_exact_rung0": {
+  "outcome": "failed",
+  "message": "test/test_operators_round3a.py:176: in test_live_grammar_uses_sparse_index_dense_nonzero_roots_and_exact_rung0\n    torch.testing.assert_close(sparse[:identity.width],identity.form(word),rtol=0,atol=0)\nE   AssertionError: Tensor-likes are not equal!\nE   \nE   Mismatched elements: 9 / 64 (14.1%)\nE   Greatest absolute difference: 0.002374589443206787 at index (38,)\nE   Greatest relative difference: 0.002374589443206787 at index (38,)"
+ },
+ "test/test_operators_round4a0.py::test_when_reader_inventory_covers_current_attribute_and_dynamic_readers": {
+  "outcome": "failed",
+  "message": "test/test_operators_round4a0.py:120: in test_when_reader_inventory_covers_current_attribute_and_dynamic_readers\n    assert actual == {(row['file'], row['function']) for row in fixture['readers']}\nE   AssertionError: assert {('bin/BasicP...erated'), ...} == {('bin/BasicP...erated'), ...}\nE     \nE     Extra items in the right set:\nE     ('bin/Memory.py', 'MTMTrialOverlay.lookup')\nE     ('bin/Memory.py', 'MTMTrialOverlay.commit')\nE     Use -v to get more diff"
+ },
+ "test/test_output_percept_pyramid.py::test_emitted_percepts_charge_content_place_and_silence": {
+  "outcome": "failed",
+  "message": "test/test_output_percept_pyramid.py:120: in test_emitted_percepts_charge_content_place_and_silence\n    assert any(bool((extent[:, 0] >= 0).any()) for extent in requests)\nE   assert False\nE    +  where False = any(<generator object test_emitted_percepts_charge_content_place_and_silence.<locals>.<genexpr> at 0x127885fc0>)"
+ },
+ "test/test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts": {
+  "outcome": "failed",
+  "message": "test/test_output_percept_pyramid.py:178: in test_returned_words_pay_for_a_transposition_with_the_same_byte_counts\n    assert answer_text(batch.outputPred) == said(text)\nE   AssertionError: assert 'ThisThis' == 'ThatThis'\nE     \nE     - ThatThis\nE     + ThisThis"
+ },
+ "test/test_operators_final_b.py::test_forced_not_and_or_descend_and_snapshot_certificate": {
+  "outcome": "failed",
+  "message": "test/test_operators_final_b.py:196: in test_forced_not_and_or_descend_and_snapshot_certificate\n    assert read['multisets'] == 4 and max(read['residual']) < 1e-12\nE   assert (0 == 4)"
+ },
+ "test/test_operators_round1.py::test_look_gives_a_request_over_concepts_on_two_lanes": {
+  "outcome": "failed",
+  "message": "test/test_operators_round1.py:27: in test_look_gives_a_request_over_concepts_on_two_lanes\n    assert not request[..., 1].any()\nE   assert not tensor(True)\nE    +  where tensor(True) = <built-in method any of Tensor object at 0x12a0fc500>()\nE    +    where <built-in method any of Tensor object at 0x12a0fc500> = tensor([[0.5000, 0.5000],\\n        [0.5000, 0.5000],\\n        [0.5000, 0.5000],\\n        [0.0000, 0.0000],\\n        [0.000...000, 0.0000],\\n        [0.0000, 0.0000],\\n        [0.0000, 0.0000],\\n        [0.0000, 0.0000]], grad_fn=<SelectBackward0>).any"
+ },
+ "test/test_part_closing.py::test_lower_word_alias_does_not_double_count_kept_occupations": {
+  "outcome": "failed",
+  "message": "test/test_part_closing.py:203: in test_lower_word_alias_does_not_double_count_kept_occupations\n    (0, -1, 2), (1, operations['intersection'], 0)]))\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   KeyError: 'intersection'"
+ },
+ "test/test_partition_reconstruction_stack.py::test_activation_predictor_parameter_width_does_not_scale_with_bank": {
+  "outcome": "failed",
+  "message": "test/test_partition_reconstruction_stack.py:128: in test_activation_predictor_parameter_width_does_not_scale_with_bank\n    assert small._inter_predictor.context[0].in_features==4*12+4\nE   assert 48 == ((4 * 12) + 4)\nE    +  where 48 = Linear(in_features=48, out_features=64, bias=True).in_features"
+ },
+ "test/test_peer_pipeline.py::test_language_chooses_and_conceptual_space_alone_applies_stm_update": {
+  "outcome": "failed",
+  "message": "test/test_peer_pipeline.py:85: in test_language_chooses_and_conceptual_space_alone_applies_stm_update\n    torch.testing.assert_close(next_view[2][0, :3], torch.tensor([2, 0, -1]))\nE   AssertionError: Tensor-likes are not equal!\nE   \nE   Mismatched elements: 2 / 3 (66.7%)\nE   Greatest absolute difference: 3 at index (0,)\nE   Greatest relative difference: inf at index (1,)"
+ },
+ "test/test_postmerge_observers.py::test_stepped_trace_and_provenance_preserve_read_and_state": {
+  "outcome": "failed",
+  "message": "test/test_postmerge_observers.py:48: in test_stepped_trace_and_provenance_preserve_read_and_state\n    assert trace and trace['requests'] and trace['turns']\nE   AssertionError: assert ({'requests': [], 'limit': [64], 'spans': [[[0, 5], [5, 6], [6, 11]]], 'actions': [[0, -1, 2, -1, 1, -1, ...]], ...} and [])"
+ },
+ "test/test_priming_diffusion.py::test_membership_cache_follows_native_addresses_evidence_forgetting_and_load": {
+  "outcome": "failed",
+  "message": "test/test_priming_diffusion.py:42: in test_membership_cache_follows_native_addresses_evidence_forgetting_and_load\n    source, target, weight = part_edges(native)\n                             ^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/Priming.py:11: in part_edges\n    classes = hierarchy_classes(owner)\n              ^^^^^^^^^^^^^^^^^^^^^^^^\nbin/ConceptHierarchy.py:14: in classes\n    return {cid for cid in owner._concept_allocator.concepts if is_class(owner, cid)}\n                                                                ^^^^^^^^^^^^^^^^^^^^\nbin/ConceptHierarchy.py:10: in is_class\n    or ((alloc.seated_order(cid) or 0) > 0 and bool(members(owner, cid))))\n         ^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'seated_order'"
+ },
+ "test/test_primitive_properties.py::test_grounded_read_has_one_owner_and_checkpoint_keeps_native_events": {
+  "outcome": "failed",
+  "message": "    return reverse_lanes(owner, _at_concepts(owner, request), rows, charted=True, previous=previous)[:, :, 0, :]\nE              ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE     File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/Salience.py\", line 282, in reverse_lanes\nE       concepts = above(owner, concepts, charted=charted, previous=previous)\nE                  ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE     File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/Salience.py\", line 119, in above\nE       layout = sigma._compact_layout(device)\nE                ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^\nE     File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/Layers.py\", line 8603, in _compact_layout\nE       cached = self._compact = self._build_compact_layout()\nE                                ~~~~~~~~~~~~~~~~~~~~~~~~~~^^\nE     File \"/Users/arogers/WikiOracle/basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py\", line 158, in no_grad\nE       return func(*args, **kwargs)\nE              ~~~~^^^^^^^^^^^^^^^^^\nE     File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/Layers.py\", line 8396, in _build_compact_layout\nE       if kind_places.shape[0]:\nE          ~~~~~~~~~~~~~~~~~^^^\nE   \nE   Set TORCHDYNAMO_VERBOSE=1 for the internal stack trace (please do this especially if you're reporting a bug to PyTorch). For even more developer context, set TORCH_LOGS=\"+dynamo\""
+ },
+ "test/test_prior_stm_symbol_peer.py::test_word_push_then_object_reference_replacement_is_cs_owned_and_masked": {
+  "outcome": "failed",
+  "message": "test/test_prior_stm_symbol_peer.py:239: in test_word_push_then_object_reference_replacement_is_cs_owned_and_masked\n    assert int(resolved[2][0, 0]) == 2\nE   assert -1 == 2\nE    +  where -1 = int(tensor(-1))"
+ },
+ "test/test_percept_expectation_final.py::test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_word_bricks": {
+  "outcome": "failed",
+  "message": "test/test_percept_expectation_final.py:257: in test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_word_bricks\n    assert graphs and checks and costs\nE   assert ([GraphModule(\\n  (fwd_body_0): GraphModule()\\n  (bwd_body_0): GraphModule()\\n), GraphModule()] and [])"
+ },
+ "test/test_refine_raise.py::test_context_observer_cannot_bypass_refinement_before_assigning_a_kind": {
+  "outcome": "failed",
+  "message": "test/test_refine_raise.py:150: in test_context_observer_cannot_bypass_refinement_before_assigning_a_kind\n    assert len(assigned) == (1 if step == 2 else 0)\nE   assert 0 == 1\nE    +  where 0 = len([])"
+ },
+ "test/test_relation_closing.py::test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats[first-encounter]": {
+  "outcome": "failed",
+  "message": "test/test_relation_closing.py:225: in test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats\n    torch.testing.assert_close(program.concept_ids, word_ids[b, valid[b]], rtol=0, atol=0)\nE   AssertionError: Tensor-likes are not equal!\nE   \nE   Mismatched elements: 2 / 3 (66.7%)\nE   Greatest absolute difference: 71 at index (1,)\nE   Greatest relative difference: 71.0 at index (1,)"
+ },
+ "test/test_relation_closing.py::test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats[admitted]": {
+  "outcome": "failed",
+  "message": "test/test_relation_closing.py:225: in test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats\n    torch.testing.assert_close(program.concept_ids, word_ids[b, valid[b]], rtol=0, atol=0)\nE   AssertionError: Tensor-likes are not equal!\nE   \nE   Mismatched elements: 2 / 3 (66.7%)\nE   Greatest absolute difference: 76 at index (1,)\nE   Greatest relative difference: 76.0 at index (1,)"
+ },
+ "test/test_review11_contracts.py::test_supported_compound_cannot_stop_even_with_a_chunk_code[True-True]": {
+  "outcome": "failed",
+  "message": "the compiled region.\nE     Hint: Your code may result in an error when running in eager. Please double check that your code doesn't contain a similar error when actually running eager/uncompiled. You can do this by removing the `torch.compile` call, or by using `torch.compiler.set_stance(\"force_eager\")`. \nE     Hint: It may be possible to write Dynamo tracing rules for this code. Please report an issue to PyTorch if you encounter this graph break often and it is causing performance issues.\nE   \nE     Developer debug context: raised exception RuntimeError('no grad anchor for cpu torch.float32: call _ensure_grad_anchors before compiling')\nE   \nE    For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0088.html\nE   \nE   from user code:\nE      File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/Models.py\", line 14893, in _output_generate_walk\nE       result_state = _reconstruction_while_loop(cond, body, _carries_with_grad((*initial, *history, *reference_state)))\nE                                                             ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE     File \"/Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/bin/Models.py\", line 542, in _carries_with_grad\nE       raise RuntimeError(\nE   \nE   Set TORCHDYNAMO_VERBOSE=1 for the internal stack trace (please do this especially if you're reporting a bug to PyTorch). For even more developer context, set TORCH_LOGS=\"+dynamo\""
+ },
+ "test/test_review14_addendum.py::test_small_inventory_pairs_words_without_allocating_letter_rows[MM_grammar-20]": {
+  "outcome": "failed",
+  "message": "^^^^^^^^^^^^^^\nbin/FamiliarTier.py:21: in boundary\n    result = method(model, state, sid, active, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:22007: in _commit_sentence\n    resolver.commit(reference_plan, row, written_clauses[b],\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1876: in commit\n    token = bind(reference, occurrence, kind=kind, value=value, reading=reading, when=when, where=where, order=order)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1713: in bind\n    return self._bind_with_capture(antecedent, occurrence, stream=stream,\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/ReferenceClose.py:1656: in _bind_with_capture\n    return owner.link(site, {}, value=value, where=kwargs.pop('where', None),\nbin/Spaces.py:12904: in link\n    return link(self, occurrence, candidates, value=value, where=where, when=when, stream=stream)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/MemoryLink.py:247: in link\n    raise ValueError('a link cannot mix collection kinds or orders')\nE   ValueError: a link cannot mix collection kinds or orders"
+ },
+ "test/test_sentence_compose.py::test_real_sentence_bricks_train_and_carry_context[False]": {
+  "outcome": "failed",
+  "message": "ta, executor)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:192: in masked\n    return method(self, *args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:9378: in _execute_input_sentence\n    return (executor or self.forward)(input_data)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:192: in masked\n    return method(self, *args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:9162: in forward\n    return self._forward_per_stage(inputData, incoming_trust=incoming_trust)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:26085: in _forward_per_stage\n    body_result = self._forward_body(\nbin/Models.py:19125: in _forward_body\n    return self._forward_body_per_word(\nbin/Models.py:24959: in _forward_body_per_word\n    self._run_tensor_peer_word_pipeline(N_words, incoming_trust=incoming_trust))\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/Models.py:24531: in _run_tensor_peer_word_pipeline\n    feedback, trip_count) = self._run_sentence_word_bricks(\nbin/Models.py:23209: in _run_sentence_word_bricks\n    chosen = self._commit_sentence(chosen, sid, present, observation)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_sentence_compose.py:94: in observe\n    assert [len(row) for row in context] == [b_idx + 1] * 2\nE   assert [1, 0] == [1, 1]\nE     \nE     At index 1 diff: 0 != 1\nE     Use -v to get more diff"
+ },
+ "test/test_sentence_gradients.py::test_first_and_later_words_keep_the_same_grad_carry_contract": {
+  "outcome": "failed",
+  "message": "test/test_sentence_gradients.py:47: in test_first_and_later_words_keep_the_same_grad_carry_contract\n    assert set(seen) == {0, 2}\nE   assert {0, 1, 2} == {0, 2}\nE     \nE     Extra items in the left set:\nE     1\nE     Use -v to get more diff"
+ },
+ "test/test_sentence_priming.py::test_part_graph_uses_the_constructed_relation_capacity": {
+  "outcome": "failed",
+  "message": "test/test_sentence_priming.py:61: in test_part_graph_uses_the_constructed_relation_capacity\n    src, dst, weight = part_edges(cs)\n                       ^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py:158: in no_grad\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/Priming.py:11: in part_edges\n    classes = hierarchy_classes(owner)\n              ^^^^^^^^^^^^^^^^^^^^^^^^\nbin/ConceptHierarchy.py:14: in classes\n    return {cid for cid in owner._concept_allocator.concepts if is_class(owner, cid)}\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'concepts'"
+ },
+ "test/test_sentence_protocol.py::test_repeated_word_is_not_reminted": {
+  "outcome": "failed",
+  "message": "test/test_sentence_protocol.py:76: in test_repeated_word_is_not_reminted\n    assert not model._attention_words.descended.any()\nE   assert not tensor(True)\nE    +  where tensor(True) = <built-in method any of Tensor object at 0x121d73e30>()\nE    +    where <built-in method any of Tensor object at 0x121d73e30> = tensor([[False,  True, False, False, False, False, False, False]]).any\nE    +      where tensor([[False,  True, False, False, False, False, False, False]]) = Reading(values=tensor([[[0., 0., 0.,  ..., 0., 0., 0.],\\n         [0., 0., 0.,  ..., 0., 0., 0.],\\n         [0., 0., 0.,....0000, 0.0000],\\n         [0.0000, 0.0000],\\n         [0.0000, 0.0000],\\n         [0.0000, 0.0000]]]), looks=tensor([64])).descended\nE    +        where Reading(values=tensor([[[0., 0., 0.,  ..., 0., 0., 0.],\\n         [0., 0., 0.,  ..., 0., 0., 0.],\\n         [0., 0., 0.,....0000, 0.0000],\\n         [0.0000, 0.0000],\\n         [0.0000, 0.0000],\\n         [0.0000, 0.0000]]]), looks=tensor([64])) = BasicModel(\\n  (omission): Omission()\\n  (loss): ModelLoss(\\n    (output_criterion): MSELoss()\\n  )\\n  (inputSpace): InputS...\\n    (activation): Tensor()\\n    (event): Tensor()\\n    (what): Tensor()\\n    (where): Tensor()\\n    (when): Tensor()\\n  )\\n)._attention_words"
+ },
+ "test/test_sparse_concept_e2e.py::test_getparameters_byte_identical_when_inactive": {
+  "outcome": "failed",
+  "message": "test/test_sparse_concept_e2e.py:226: in test_getparameters_byte_identical_when_inactive\n    assert [id(p) for p in cs.getParameters()] == list(dict.fromkeys(map(id, expected)))\nE   assert [4963186192, ...63416848, ...] == [4963186192, ...63416848, ...]\nE     \nE     At index 8 diff: 4963402368 != 4963416608\nE     Left contains 6 more items, first extra item: 4963408688\nE     Use -v to get more diff"
+ },
+ "test/test_space_carrier_bridge.py::test_legacy_duplicate_checkpoint_keys_migrate_to_single_owners": {
+  "outcome": "failed",
+  "message": "test/test_space_carrier_bridge.py:220: in test_legacy_duplicate_checkpoint_keys_migrate_to_single_owners\n    compare(actual, value)\ntest/test_space_carrier_bridge.py:201: in compare\n    torch.testing.assert_close(actual, expected)\nE   AssertionError: Tensor-likes are not close!\nE   \nE   Mismatched elements: 1152 / 1152 (100.0%)\nE   Greatest absolute difference: 0.08559367060661316 at index (1, 16) (up to 1e-05 allowed)\nE   Greatest relative difference: 713.4124145507812 at index (5, 24) (up to 1.3e-06 allowed)"
+ },
+ "test/test_stm_reference_grammar.py::test_unary_invalidates_only_its_operand_reference[0]": {
+  "outcome": "failed",
+  "message": "test/test_stm_reference_grammar.py:29: in test_unary_invalidates_only_its_operand_reference\n    assert after[3][0, position] == before[3][0, position] + 1\nE   assert tensor(-1) == (tensor(-1) + 1)"
+ },
+ "test/test_stm_reference_grammar.py::test_unary_invalidates_only_its_operand_reference[1]": {
+  "outcome": "failed",
+  "message": "test/test_stm_reference_grammar.py:29: in test_unary_invalidates_only_its_operand_reference\n    assert after[3][0, position] == before[3][0, position] + 1\nE   assert tensor(-1) == (tensor(-1) + 1)"
+ },
+ "test/test_stm_reference_grammar.py::test_binary_shifts_surviving_reference_and_updates_orders": {
+  "outcome": "failed",
+  "message": "test/test_stm_reference_grammar.py:51: in test_binary_shifts_surviving_reference_and_updates_orders\n    assert after[2].tolist() == [[2, 4, -1, -1]]\nE   assert [[2, -1, -1, -1]] == [[2, 4, -1, -1]]\nE     \nE     At index 0 diff: [2, -1, -1, -1] != [2, 4, -1, -1]\nE     Use -v to get more diff"
+ },
+ "test/test_stm_relative_sentence_end_state.py::test_grammar_marks_relative_rules": {
+  "outcome": "failed",
+  "message": "test/test_stm_relative_sentence_end_state.py:183: in test_grammar_marks_relative_rules\n    assert (r.lhs in rel_starts\nE   AssertionError: rule 8 in relative set without a relative signal: 'not_argout1 -> not.forward(not_argin1)'\nE   assert ('not_argout1' in {'REL'} or None in frozenset({'equal', 'implies', 'part', 'whole'}))\nE    +  where 'not_argout1' = RuleDef(space_role='CS', canonical='not_argout1 -> not.forward(not_argin1)', arity=1, method_name='not', lhs='not_argo...lse, mandatory=False, semantic_operand=None, order_delta=0, kernel_index=None, stm_field=True, sentence=('REL', 'REL')).lhs\nE    +  and   None = RuleDef(space_role='CS', canonical='not_argout1 -> not.forward(not_argin1)', arity=1, method_name='not', lhs='not_argo...lse, mandatory=False, semantic_operand=None, order_delta=0, kernel_index=None, stm_field=True, sentence=('REL', 'REL')).relation_kind\nE    +  and   frozenset({'equal', 'implies', 'part', 'whole'}) = <Language.Grammar object at 0x11fb9efc0>._RELATIVE_RELATION_KINDS"
+ },
+ "test/test_thought_review.py::test_old_context_checkpoint_resets_policy_and_its_optimizer_moments": {
+  "outcome": "failed",
+  "message": "test/test_thought_review.py:63: in test_old_context_checkpoint_resets_policy_and_its_optimizer_moments\n    new.load_state_dict(state, strict=True)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2627: in load_state_dict\n    load(self, state_dict)\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:2597: in load\n    module._load_from_state_dict(\nbin/Models.py:15320: in _load_from_state_dict\n    self.conceptualSpace.stm.proprioception.last_where = None\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n../../basicmodel/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py:1976: in __getattr__\n    raise AttributeError(\nE   AttributeError: 'ShortTermMemory' object has no attribute 'proprioception'"
+ },
+ "test/test_trust_round1.py::test_sign_closes_name_one_object_and_later_signs_join_it_at_once[True]": {
+  "outcome": "failed",
+  "message": "test/test_trust_round1.py:664: in test_sign_closes_name_one_object_and_later_signs_join_it_at_once\n    target, = owner.interpret.denotations(label)\n    ^^^^^^^\nE   ValueError: not enough values to unpack (expected 1, got 0)"
+ },
+ "test/test_trust_round1.py::test_sign_closes_name_one_object_and_later_signs_join_it_at_once[False]": {
+  "outcome": "failed",
+  "message": "test/test_trust_round1.py:664: in test_sign_closes_name_one_object_and_later_signs_join_it_at_once\n    target, = owner.interpret.denotations(label)\n    ^^^^^^^\nE   ValueError: not enough values to unpack (expected 1, got 0)"
+ },
+ "test/test_trust_round1.py::test_sign_sentence_observes_a_remembered_endpoint_before_joining": {
+  "outcome": "failed",
+  "message": "test/test_trust_round1.py:694: in test_sign_sentence_observes_a_remembered_endpoint_before_joining\n    target, = owner.interpret.denotations(label)\n    ^^^^^^^\nE   ValueError: not enough values to unpack (expected 1, got 0)"
+ },
+ "test/test_unified_attention_and_superposition.py::test_parallel_state_superposition_preserves_colocated_readings_and_ltm": {
+  "outcome": "failed",
+  "message": "test/test_unified_attention_and_superposition.py:117: in test_parallel_state_superposition_preserves_colocated_readings_and_ltm\n    assert res_repeat[\"ltm_rows\"] == res[\"ltm_rows\"]\nE   assert (3, 4, 5) == (0, 1, 2)\nE     \nE     At index 0 diff: 3 != 0\nE     Use -v to get more diff"
+ },
+ "test/test_unified_attention_and_superposition.py::test_parallel_state_default_off_and_enabled_modal_disambiguation": {
+  "outcome": "failed",
+  "message": "test/test_unified_attention_and_superposition.py:186: in test_parallel_state_default_off_and_enabled_modal_disambiguation\n    assert basic.state_entries is None\nE   assert Parameter containing:\\ntensor([[0., 0., 0., 0.],\\n        [0., 0., 0., 0.],\\n        [0., 0., 0., 0.],\\n        ...,\\n        [0., 0., 0., 0.],\\n        [0., 0., 0., 0.],\\n        [0., 0., 0., 0.]], requires_grad=True) is None\nE    +  where Parameter containing:\\ntensor([[0., 0., 0., 0.],\\n        [0., 0., 0., 0.],\\n        [0., 0., 0., 0.],\\n        ...,\\n        [0., 0., 0., 0.],\\n        [0., 0., 0., 0.],\\n        [0., 0., 0., 0.]], requires_grad=True) = BasicPercepts(\\n  (pi): SparsePositivePi()\\n  (value_pi): SparsePositivePi()\\n  (place_rows): PlaceRows()\\n).state_entries"
+ },
+ "test/test_union_difference_ops.py::test_grammar_config_declares_sum_product": {
+  "outcome": "failed",
+  "message": "test/test_union_difference_ops.py:219: in test_grammar_config_declares_sum_product\n    init_config(path=str(cfg),\nbin/util.py:2461: in init_config\n    TheXMLConfig.overlay(path)\nbin/util.py:1882: in overlay\n    over = self._parse_xml(path)\n           ^^^^^^^^^^^^^^^^^^^^^\nbin/util.py:2309: in _parse_xml\n    XMLConfig._validate_against_schema(path)\nbin/util.py:2365: in _validate_against_schema\n    raise ValueError(\nE   ValueError: XML schema validation failed for /private/var/folders/_y/q6ybzrpx39jd0fzf9g671z280000gn/T/pytest-of-arogers/pytest-5900/test_grammar_config_declares_s0/arith_grammar.xml\nE     (schema: /Users/arogers/WikiOracle/item14-runs/sweep-a19bdf1653/data/model.xsd)\nE     line 95: Element 'C': This element is not expected.\nE   Fix the config, or update data/model.xsd if this is a new config element."
+ },
+ "test/test_unsigned_coordinates.py::test_single_word_bind_is_independent_of_occurrence_coordinates[False]": {
+  "outcome": "failed",
+  "message": "test/test_unsigned_coordinates.py:119: in test_single_word_bind_is_independent_of_occurrence_coordinates\n    menus.append(word_menu(state, mention, inputs, interpreter))\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_conceptual_match.py:102: in word_menu\n    return prepare_operands(word[None, None].expand(1, 2, -1), integers+11, integers, integers,\nbin/ReferenceContext.py:770: in prepare_operands\n    held = reachable(word_inputs, bank, mention)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/PrependedSymbols.py:67: in reachable\n    orders = (torch.full_like(ids, -1) if bank.denoted_orders is None\n                                          ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'denoted_orders'"
+ },
+ "test/test_unsigned_coordinates.py::test_single_word_bind_is_independent_of_occurrence_coordinates[True]": {
+  "outcome": "failed",
+  "message": "test/test_unsigned_coordinates.py:119: in test_single_word_bind_is_independent_of_occurrence_coordinates\n    menus.append(word_menu(state, mention, inputs, interpreter))\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/test_conceptual_match.py:102: in word_menu\n    return prepare_operands(word[None, None].expand(1, 2, -1), integers+11, integers, integers,\nbin/ReferenceContext.py:770: in prepare_operands\n    held = reachable(word_inputs, bank, mention)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/PrependedSymbols.py:67: in reachable\n    orders = (torch.full_like(ids, -1) if bank.denoted_orders is None\n                                          ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'denoted_orders'"
+ },
+ "test/test_unsigned_coordinates.py::test_bind_bank_with_form_only_interpreter_offers_only_dummy": {
+  "outcome": "failed",
+  "message": "test/test_unsigned_coordinates.py:157: in test_bind_bank_with_form_only_interpreter_offers_only_dummy\n    menu = prepare_operands(value.expand(1, 2, width), integers, integers, integers,\nbin/ReferenceContext.py:770: in prepare_operands\n    held = reachable(word_inputs, bank, mention)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbin/PrependedSymbols.py:67: in reachable\n    orders = (torch.full_like(ids, -1) if bank.denoted_orders is None\n                                          ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'types.SimpleNamespace' object has no attribute 'denoted_orders'"
+ },
+ "test/test_word_admission.py::test_33_grounded_xor_with_word_boundary[4-0]": {
+  "outcome": "failed",
+  "message": "test/test_word_admission.py:242: in test_33_grounded_xor_with_word_boundary\n    test_native_unseeded_xor(tmp_path,pool,trial)\ntest/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_word_admission.py::test_33_grounded_xor_with_word_boundary[4-1]": {
+  "outcome": "failed",
+  "message": "test/test_word_admission.py:242: in test_33_grounded_xor_with_word_boundary\n    test_native_unseeded_xor(tmp_path,pool,trial)\ntest/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_word_admission.py::test_33_grounded_xor_with_word_boundary[4-2]": {
+  "outcome": "failed",
+  "message": "test/test_word_admission.py:242: in test_33_grounded_xor_with_word_boundary\n    test_native_unseeded_xor(tmp_path,pool,trial)\ntest/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_word_admission.py::test_33_grounded_xor_with_word_boundary[8-0]": {
+  "outcome": "failed",
+  "message": "test/test_word_admission.py:242: in test_33_grounded_xor_with_word_boundary\n    test_native_unseeded_xor(tmp_path,pool,trial)\ntest/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_word_admission.py::test_33_grounded_xor_with_word_boundary[8-1]": {
+  "outcome": "failed",
+  "message": "test/test_word_admission.py:242: in test_33_grounded_xor_with_word_boundary\n    test_native_unseeded_xor(tmp_path,pool,trial)\ntest/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_word_admission.py::test_33_grounded_xor_with_word_boundary[8-2]": {
+  "outcome": "failed",
+  "message": "test/test_word_admission.py:242: in test_33_grounded_xor_with_word_boundary\n    test_native_unseeded_xor(tmp_path,pool,trial)\ntest/test_grounded_xor.py:83: in test_native_unseeded_xor\n    certificate(path)\ntest/numeric_xor.py:79: in certificate\n    return full_certificate(model, prediction, error)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntest/numeric_xor.py:111: in full_certificate\n    assert list(basic.conjunctions.values()) == [tuple(places)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError"
+ },
+ "test/test_testpoint.py::TestBlindSpot::test_blind_spot": {
+  "outcome": "failed",
+  "message": "test/test_testpoint.py:559: in test_blind_spot\n    selected, strength = next((r, st) for r, st in seen if len(r) >= len(text))\n                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   StopIteration"
+ },
+ "test/test_reading_curriculum.py::test_native_training_keeps_one_word_per_read": {
+  "outcome": "failed",
+  "message": "test/test_reading_curriculum.py:74: in test_native_training_keeps_one_word_per_read\n    assert field['iterations'].tolist() == [2,2]\nE   assert [3, 3] == [2, 2]\nE     \nE     At index 0 diff: 3 != 2\nE     Use -v to get more diff"
+ },
+ "test/test_reading_curriculum.py::test_native_four_word_inverse_follows_composed_children_without_free_decoder[objectless-words]": {
+  "outcome": "failed",
+  "message": "test/test_reading_curriculum.py:171: in test_native_four_word_inverse_follows_composed_children_without_free_decoder\n    assert result==texts\nE   AssertionError: assert ['red green <...<unresolved>'] == ['red blue gr...een blue red']\nE     \nE     At index 0 diff: 'red green <unresolved> <unresolved>' != 'red blue green gold'\nE     Use -v to get more diff"
+ },
+ "test/test_reading_curriculum.py::test_native_four_word_inverse_follows_composed_children_without_free_decoder[admitted-objects]": {
+  "outcome": "failed",
+  "message": "test/test_reading_curriculum.py:171: in test_native_four_word_inverse_follows_composed_children_without_free_decoder\n    assert result==texts\nE   AssertionError: assert ['red green <...<unresolved>'] == ['red blue gr...een blue red']\nE     \nE     At index 0 diff: 'red green <unresolved> <unresolved>' != 'red blue green gold'\nE     Use -v to get more diff"
+ },
+ "test/test_reading_curriculum.py::test_curriculum_gate_counts_one_word_only_for_active_rows": {
+  "outcome": "failed",
+  "message": "test/test_reading_curriculum.py:227: in test_curriculum_gate_counts_one_word_only_for_active_rows\n    assert result['readbacks'] == ['red','blue green']\nE   AssertionError: assert ['red', 'blue green  '] == ['red', 'blue green']\nE     \nE     At index 1 diff: 'blue green  ' != 'blue green'\nE     Use -v to get more diff"
+ },
+ "test/test_reading_curriculum.py::test_order_lesson_gate_reports_list_inverse_separately": {
+  "outcome": "failed",
+  "message": "test/test_reading_curriculum.py:251: in test_order_lesson_gate_reports_list_inverse_separately\n    assert result['orders']==[[0,2],[0,2]]\nE   assert [[0, 2, 1], [0, 2, 1]] == [[0, 2], [0, 2]]\nE     \nE     At index 0 diff: [0, 2, 1] != [0, 2]\nE     Use -v to get more diff"
+ },
+ "test/test_reading_pretraining.py::test_checkpoint_certifies_sampled_and_evaluation_reading": {
+  "outcome": "failed",
+  "message": "test/test_reading_pretraining.py:77: in test_checkpoint_certifies_sampled_and_evaluation_reading\n    assert report['passed'], report['test']\nE   AssertionError: {'sampled': {'correct': 11, 'total': 122, 'failures': ['hello hello', 'hello world', 'hello loving', 'hello there', 'h...otal': 122, 'failures': ['hello hello', 'hello world', 'hello loving', 'hello there', 'hello red', 'hello blue', ...]}}\nE   assert False"
+ }
+}
