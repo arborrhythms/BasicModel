@@ -1,5 +1,4 @@
 """Repair certificates: polarity, one forward snapshot, bounded affine reads."""
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -74,12 +73,11 @@ def test_prediction_has_neutral_one_and_desire_is_a_separate_channel():
 
 
 def forced_prefix_certificate():
-    """No training: the frozen 2c fixture, two readings, B and C enabled."""
+    """Two untrained readings of the XOR grammar with B and C enabled."""
     from Models import BasicModel
     from Language import OperationSelectionLayer, LanguageSpace
     from test_mm_xor import _fresh_model
     from MereologicalCodes import MereologicalCodes
-    path = Path(__file__).resolve().parents[1] / 'test/fixtures/2026-10-06-operators-round2c/disjunction-initial-rng.pt'
     original_forward = OperationSelectionLayer.forward
     commit, begin = BasicModel._commit_sentence, MereologicalCodes.begin_forward
     snapshot_codes = BasicModel._snapshot_sentence_codes
@@ -141,11 +139,10 @@ def forced_prefix_certificate():
     # model is not the certificate's.
     from taught_cut import install, taught_cut
     cut = taught_cut()
-    with torch.random.fork_rng(), patch.object(OperationSelectionLayer,'forward',disjunction), \
+    with patch.object(OperationSelectionLayer,'forward',disjunction), \
          pytest.MonkeyPatch.context() as rules, \
          patch.object(BasicModel,'_commit_sentence',capture), \
          patch.object(BasicModel,'_snapshot_sentence_codes',snapshot):
-        torch.set_rng_state(torch.load(path, weights_only=True))
         model,_,data=_fresh_model('data/XOR_grammar.xml')
         try:
             from reading_fixtures import UnitOrder, take_binary_rules

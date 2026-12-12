@@ -406,28 +406,42 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
     gradient."""
     import SentenceAttends
     from test_item18_expect import read
-    model = nominated_lesson(tmp_path, monkeypatch)
+    from symbol_fixtures import centre_only
+    from taught_cut import taught_cut
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     try:
         banks = held_banks(monkeypatch)
         read(model, 'alpha gamma')
         owner, bank = model._concept_owner(), banks[-1]
-        model.perceptualSpace.set_sentence_bank(bank)   # the look reads the bank it is given
-        perception = owner.basic_percepts.read_bank(bank)
-        concepts = model._attention_word_concepts[:, :2]
-        # The request is taken as a leaf.
+        model.perceptualSpace.set_sentence_bank(bank)
+        # Measure the cap on the two named words. The untaught cut may keep
+        # the whole sentence together, and the taught cut has a delimiter seat.
+        stem = model.perceptualSpace._forward_input
+        units = stem['unit_spans'][0]
+        columns = ((units[:, 1] > units[:, 0]) & ~stem['unit_delimiters'][0]).nonzero().flatten()
+        assert columns.tolist() == [0, 2]
+        width = int(columns[-1]) + 1
+        concepts = model._attention_word_concepts[:, :width]
+        # Unit reads give the request and each occurrence the same scale,
+        # so the start is below the cap regardless of random Sigma weights.
+        centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
         request = start_request(model).detach().requires_grad_()
-        field, activity, _ = SentenceAttends.look(model, bank, request, bank.activity)
-        extent = SentenceAttends.extent_of(bank, activity, 2)
-        value = SentenceAttends.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, bank.activity, bank)
-        value[torch.isfinite(value)].sum().backward()
+
+        def returned(request, own):
+            field, activity, _ = SentenceAttends.look(model, bank, request, own)
+            extent = SentenceAttends.extent_of(bank, activity, width)
+            known = concepts >= 0
+            return SentenceAttends.word_activity(field, concepts, known, extent, own, bank)[0, columns]
+
+        value = returned(request, bank.activity)
+        assert torch.isfinite(value).all()
+        value.sum().backward()
         through_cap = float(request.grad.abs().sum())
         weak = bank.activity.clone()
-        weak[bank.token == 1] *= .3
-        field, activity, _ = SentenceAttends.look(model, bank, request.detach(), weak)
-        extent = SentenceAttends.extent_of(bank, activity, 2)
-        degree = SentenceAttends.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, weak, bank)
-        print(dict(gradient_on_the_request=through_cap, words_at_full=value.detach()[0].tolist(),
-                   second_word_at_point_three=degree[0].tolist()))
+        weak[bank.token == columns[-1]] *= .3
+        degree = returned(request.detach(), weak)
+        print(dict(gradient_on_the_request=through_cap, words_at_full=value.detach().tolist(),
+                   second_word_at_point_three=degree.tolist()))
         assert through_cap > 0.
     finally:
         model.End()
