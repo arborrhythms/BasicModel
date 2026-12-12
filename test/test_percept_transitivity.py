@@ -15,8 +15,8 @@ def test_native_kept_readings_have_transitive_percept_codes(tmp_path, monkeypatc
     certificates = []
     commit = BasicModel._commit_sentence
 
-    def committed(model, state, sid, active, observations, wins):
-        result = commit(model, state, sid, active, observations, wins)
+    def committed(model, state, sid, active, observation):
+        result = commit(model, state, sid, active, observation)
         derived = model._concept_owner().similarity_codebook.mereology
         towers = (derived._native(0), derived._native(1))
         identity = model.perceptualSpace.percept_store.identity
@@ -42,7 +42,7 @@ def test_native_kept_readings_have_transitive_percept_codes(tmp_path, monkeypatc
             return record
 
         for b in active.nonzero().flatten().tolist():
-            reading = observations[int(bool(wins[b]))]['entries'][b]
+            reading = observation['entries'][b]
             assert reading is not None and reading.word_ids.numel()
             kept = torch.isin(staged[b], reading.word_ids.to(staged.device))
             word_records, entropy = [], []

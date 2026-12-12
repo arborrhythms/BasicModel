@@ -48,19 +48,17 @@ def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, m
                        batch_override=(inputs, torch.empty(2, 0)))
         assert not interval_reads
         report = model._last_sentence_field
-        assert len(interval_reads) == len(report['trials'])
+        assert len(interval_reads) == 1
         assert model._last_sentence_field is report
-        assert len(report['trials']) == 2
-        for trial in report['trials']:
-            # The two words are admitted and read in order; the delimiter
-            # between them (unit 1 under the taught cut) is not admitted.
-            admitted = trial['admission'].bool()
-            assert admitted.tolist() == [[True, False, True]] * 2
-            assert (trial['when'][:, 0, 1] <= trial['when'][:, 2, 0]).all()
-            # Rows can push on different rounds. The report groups by
-            # round and unit, while source order is a per-stream property.
-            for row in range(len(admitted)):
-                assert [int(entry['index']) for entry in trial['reads'] if entry['rows'][row]] == [0, 2]
+        # The two words are admitted and read in order; the delimiter
+        # between them (unit 1 under the taught cut) is not admitted.
+        admitted = report['admission'].bool()
+        assert admitted.tolist() == [[True, False, True]] * 2
+        assert (report['when'][:, 0, 1] <= report['when'][:, 2, 0]).all()
+        # Rows can push on different rounds. The report groups by
+        # round and unit, while source order is a per-stream property.
+        for row in range(len(admitted)):
+            assert [int(entry['index']) for entry in report['reads'] if entry['rows'][row]] == [0, 2]
         assert report['iterations'].tolist() == [2, 2]
         assert all(m.counts['look'] > 0 for m in model._attention_meters)
         assert all('serial-word-loop' not in m.counts for m in model._attention_meters)
@@ -162,6 +160,6 @@ def test_reversed_candidate_reads_keep_native_field_order_without_teacher(tmp_pa
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=2,
                        batch_override=(inputs, torch.empty(2, 0)))
         # The last word, unit 2 after the delimiter, is read first.
-        assert int(model._last_sentence_field['trials'][0]['reads'][0]['index']) == 2
+        assert int(model._last_sentence_field['reads'][0]['index']) == 2
     finally:
         model.End()

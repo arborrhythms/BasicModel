@@ -36,9 +36,9 @@ def case(omitted=False, relation=False):
         host.reconstruct_in_loop = False
         captured = []
         commit = BasicModel._commit_sentence
-        def capture(owner, state, sid, active, observations, *args, **kwargs):
-            captured.append(owner._sentence_closing_images(observations[0], active))
-            return commit(owner, state, sid, active, observations, *args, **kwargs)
+        def capture(owner, state, sid, active, observation):
+            captured.append(owner._sentence_closing_images(observation, active))
+            return commit(owner, state, sid, active, observation)
         patch.setattr(BasicModel, '_commit_sentence', capture)
         for sid in (0, 1):
             commit_reading(fixture.language, fixture.registry, entry, fixture.store,

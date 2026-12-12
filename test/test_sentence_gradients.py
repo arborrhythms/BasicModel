@@ -31,7 +31,7 @@ def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monke
                 'restored and later word carries must all require grad')
             # ``index`` is each row's word, ``[B]``: the rows' loops are
             # their own (item 1.4).
-            seen.extend((model._sentence_trial, int(i)) for i in torch.as_tensor(index).reshape(-1).tolist())
+            seen.extend(int(i) for i in torch.as_tensor(index).reshape(-1).tolist())
             return compose(payload, index, unused, lang, stm, at_close=at_close, **kwargs)
 
         return original(*args[:-1], checked, **kwargs)
@@ -44,7 +44,7 @@ def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monke
         # Under the taught cut each row is a word, a delimiter and a word:
         # the words, units 0 and 2, have their bricks; the delimiter none.
         # Each row is read once.
-        assert set(seen) == {('exploit', 0), ('exploit', 2)}
+        assert set(seen) == {0, 2}
     finally:
         model.End()
         model.symbolSpace.soft_reset()

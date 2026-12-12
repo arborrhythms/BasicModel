@@ -34,16 +34,12 @@ chooser features remain detached. A separate output residual band was
 considered and not adopted; the conceptual residual split remains
 [future work](FutureWork.md#the-residual-split-a-stopped-subtraction-or-the-correction-alec-2026-10-29).
 
-Both settings compare completed paths by detached `R + A` in
-`SentenceCredit.comparison`: each stream keeps its strictly cheapest path, a
-tie keeps the greedy one, and the difference supplies chooser credit
+Both settings cost the sentence's one completed path by detached `R + A`
+(`SentenceCredit.path_costs`); there is no second path to compare it with
 ([whole paths](#whole-path-credit-and-concept-episodes)).
-Expectation's error enters neither the keep nor the credit: a departure judged
+Expectation's error does not enter that cost: a path judged
 by its own surprise would teach the chooser to make the input predictable
-rather than to explain or answer it. Even with disjoint parameter owners,
-rescaling a cost can change which path is kept. This makes the units of those
-costs consequential without establishing a need for automatic balancing or any
-particular normalization formula.
+rather than to explain or answer it.
 
 ### The normalization contract and the generation exception
 
@@ -1050,8 +1046,6 @@ expectation source/routing cuts, perception pullback ownership, a common path
 record and the answer cut. [Priming tests](../test/test_sentence_priming.py)
 check that batch rows never prime each other, that serial reading keeps its
 prediction apart from placed rows, and the part graph's constructed capacity.
-[Selection tests](../test/test_reconstruction_precedence.py) retain reconstruction
-precedence.
 
 Superseded mechanisms and their measurements are recorded in
 [DevelopmentHistory](DevelopmentHistory.md).

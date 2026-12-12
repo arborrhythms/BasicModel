@@ -117,8 +117,6 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
             torch.testing.assert_close(committed[b, :depth][..., kept], chosen[b, :depth][..., kept])
         assert (m._reconstruction_stack()._choice_actions == -1).all()
         assert not m._reconstruction_stack()._choice_mask.any()
-        # Nothing is tried beside the one path.
-        assert m._last_sentence_credit['departure'] is None
         assert m._exploration_trial is False
     finally:
         m.End()

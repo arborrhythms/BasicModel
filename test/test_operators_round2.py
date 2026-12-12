@@ -4,25 +4,21 @@ import pytest
 import torch
 
 
-def test_reconstruction_keeps_total_credits_and_supplied_answer_only():
+def test_path_costs_total_reconstruction_and_supplied_answer_only():
     from Layers import Error
-    from SentenceCredit import components, comparison
+    from SentenceCredit import components, path_costs
     active=torch.tensor([True,True,True])
-    def trial(r,e,a=None):
+    def path(r,e,a=None):
         registry=Error(row_mask=active)
         registry.error('bytes',torch.tensor(r),1.,category='reconstruction')
         if a is not None:
             registry.error('answer',torch.tensor(a),1.,category='output')
         return components(registry,torch.tensor(e),torch.zeros(3),answer=registry.total(objective='output'))
-    greedy=trial([1.,1.,1.],[0.,0.,0.],[1.,1.,1.])
-    explore=trial([1.,2.,.5],[0.,0.,0.],[0.,0.,3.])
-    audit=comparison(torch.stack((greedy,explore),1),active)
-    assert audit['wins'].tolist()==[True,False,False]
-    assert audit['keep_decision']==['explore','greedy','greedy']
-    assert audit['advantage_sign'].tolist()==[-1.,0.,1.]
-    assert audit['policy_against_keep'].tolist()==[False,False,False]
-    assert audit['answer_against_keep'].tolist()==[False,False,False]
-    assert trial([1.,1.,1.],[0.,0.,0.])[:,2].eq(0).all()
+    parts=path([1.,2.,.5],[4.,4.,4.],[0.,0.,3.])
+    record=path_costs(parts)
+    torch.testing.assert_close(record['components'],parts,rtol=0,atol=0)
+    torch.testing.assert_close(record['costs'],parts[:,0]+parts[:,2],rtol=0,atol=0)
+    assert path([1.,1.,1.],[0.,0.,0.])[:,2].eq(0).all()
 
 
 @pytest.mark.parametrize('gain',[0.,.5,1.])
@@ -111,21 +107,13 @@ def test_not_handoff_changes_pole_and_meaning_but_never_form(monkeypatch):
 
 def test_presented_answer_uses_kept_field_and_shares_its_gradient():
     from Models import BasicModel
-    from SentenceCompose import select_rows
-    from SentenceCredit import comparison
     from test_supplied_answer_training import _sentence
     model,state,_=_sentence(True)
     root=state[1][6][:,0]
-    greedy=(root,torch.cat((root[:,None],torch.zeros(2,2,2)),1),torch.ones(2,dtype=torch.long))
-    explore=(root+7,torch.cat(((root+7)[:,None],torch.zeros(2,2,2)),1),greedy[2])
-    active=torch.ones(2,dtype=torch.bool)
-    parts = torch.tensor([[[1.,0.,0.],[0.,0.,0.]], [[0.,0.,0.],[1.,0.,0.]]])
-    wins = comparison(parts, active)['wins']
-    kept = select_rows(greedy, explore, wins)
+    kept=torch.cat((root[:,None],torch.zeros(2,2,2)),1)
     from Understanding import ConceptualField
-    field = ConceptualField(torch.arange(3), kept[1].permute(1, 0, 2)[:, :, None], None, None, None)
+    field = ConceptualField(torch.arange(3), kept.permute(1, 0, 2)[:, :, None], None, None, None)
     answer=BasicModel._forward_head(model,None,field=field).materialize()
-    expected=torch.stack((explore[0][0].sum(),greedy[0][1].sum()))[:,None]
+    expected=torch.stack((root[0].sum(),root[1].sum()))[:,None]
     torch.testing.assert_close(answer,expected)
-    assert wins.tolist()==[True,False]
     assert torch.autograd.grad(answer.sum(),root,allow_unused=True)[0] is not None, 'the default shares the answer trunk'

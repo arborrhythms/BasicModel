@@ -424,7 +424,7 @@ def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
 
         # Both concepts have support at “cats”. Each has a separate against
         # lane. The reader must narrow across the two word occurrences.
-        opening, *looks = model._sentence_look_fields[0][0]
+        opening, *looks = model._sentence_look_fields[0]
         field = opening['field']
         for concept in concepts:
             row, = (field.concept_ids == concept).nonzero(as_tuple=True)[0]

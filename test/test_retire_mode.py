@@ -295,9 +295,9 @@ def test_thought_reader_exposure_keeps_priority_and_baselines(exposures, target)
     assert all(registry._terms['answer.what']['weight'] == .7 for registry in registries)
 
 
-def test_silent_premise_keeps_full_trial_and_still_trains_output():
+def test_silent_premise_still_trains_output():
     from Layers import Error
-    from SentenceCredit import components, comparison, reader_weights
+    from SentenceCredit import components
     from test_supplied_answer_training import _sentence
     model, full, parameters = _sentence(True)
     questions = tuple(What.supervised(row) for row in range(2))
@@ -335,19 +335,13 @@ def test_silent_premise_keeps_full_trial_and_still_trains_output():
         assert model._answer_silence_mask.data_ptr() == held
     assert raw[0][0] > raw[1][0] > 0  # The full reading speaks; the lossy one is quieter.
     values = torch.stack(parts, 1)
-    kept = comparison(values, active)
-    assert kept['keep_decision'][0] == 'explore' and kept['wins'][0]
     assert values[0,0,2] > values[0,1,2] > 0
-    assert not kept['answer_against_keep'][0]
-    weights = reader_weights(values, active, dict(output_round=torch.tensor([-1,-1])))
-    assert weights[0].tolist() == [0., 1.]
     assert all(term['trained'] for term in registries[0]._terms.values()
                if term['objective'] == 'output')
-    # The ordinary output-owner path still receives the kept silence error.
+    # The ordinary output-owner path still receives the silence error.
     from ObjectiveOwnership import registry_costs
-    training = [registry_costs(registry, reader_rows=rows)
-                for registry, rows in zip(registries, weights.unbind(-1), strict=True)]
-    assert sum(value.sum() for costs in training for name, value in costs.items()
+    training = registry_costs(registries[0], reader_rows=active.to(values))
+    assert sum(value.sum() for name, value in training.items()
                if name in ('output', 'penalty.output')) > 0
     ordinary = BasicModel._sentence_numeric_error(model, full, 0, active, {'record': None})
     assert ordinary[0] == raw[0][0]  # The thought scorer's shared reader is unchanged.
@@ -357,5 +351,5 @@ def test_silent_premise_keeps_full_trial_and_still_trains_output():
     assert bool(gradient.abs().any())
     print('SILENT_PREMISE_COMPARISON', json.dumps(dict(
         raw_answer=[float(value[0].detach()) for value in raw],
-        comparison_answer=values[0, :, 2].tolist(), keep=kept['keep_decision'][0],
+        answer_parts=values[0, :, 2].tolist(),
         training_silence=float(raw[0][0].detach()), training_gradient=True)))

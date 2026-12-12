@@ -183,17 +183,17 @@ def taken(walked, b):
     return found
 
 
-def leaf_positions(model, looks, selected):
-    """For each row, the leaf positions of its kept program that stand for
-    a fragment taken: the positions in the row's read order of the words
-    taken. Empty where the reading has no looks or no read order."""
+def leaf_positions(model, looks, batch):
+    """For each of the ``batch`` rows, the leaf positions of its program
+    that stand for a fragment taken by the path's ``looks``: the positions
+    in the row's read order of the words taken. Empty where the reading has
+    no looks or no read order."""
     orders = getattr(model, '_sentence_read_order', None)
-    if torch.compiler.is_compiling() or orders is None or not looks:
+    if torch.compiler.is_compiling() or orders is None:
         return None
     rows = []
-    for b, path in enumerate(selected.tolist()):
-        walked = looks[path] if path < len(looks) else None
-        slots = taken(walked, b)
+    for b in range(batch):
+        slots = taken(looks, b)
         rows.append(frozenset(p for p, slot in enumerate(orders[b]) if slot in slots)
                     if b < len(orders) else frozenset())
     return tuple(rows)

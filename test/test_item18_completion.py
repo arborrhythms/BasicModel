@@ -213,51 +213,6 @@ def test_percept_definition_uses_the_same_conjunction_lanes_as_the_field():
 
 
 
-def test_mixed_thought_trials_keep_the_selected_history_frontier():
-    from collections import deque
-    from types import SimpleNamespace as NS
-    from WalkTrials import ThoughtTrialState
-    memory = NS(_what_slots=[deque([NS(id=8)]), deque([NS(id=9)])], _thought_next_id=10)
-    model = NS(_what_memory=lambda: memory, when_time=torch.tensor(7),
-        when_encoding=NS(t=7), present=lambda: 7)
-    __import__('clock_fixtures').install(model, 7)
-    first = ThoughtTrialState(model)
-    memory._what_slots = [deque([NS(id=18)]), deque([NS(id=19)])]
-    memory._thought_next_id = 20
-    second = ThoughtTrialState(model)
-    ThoughtTrialState.keep((first, second), torch.tensor([0, 1]))
-    assert [row[-1].id for row in memory._what_slots] == [8, 19]
-    assert memory._thought_next_id == 20
-
-
-def test_mixed_thought_trials_select_active_rows_of_reserved_stm():
-    from collections import deque
-    from types import SimpleNamespace as NS
-    from Memory import ShortTermMemory, STMChunks
-    from WalkTrials import ThoughtTrialState
-    stm = ShortTermMemory(batch=4, capacity=2, concept_dim=3)
-    stm.ensure_batch(2)
-    memory = NS(_what_slots=[deque([1]), deque([2]), deque(), deque()], _thought_next_id=3)
-    owner = NS(stm=stm)
-    model = NS(_what_memory=lambda: memory, conceptualSpace=owner, when_time=torch.tensor(7),
-        when_encoding=NS(t=7), present=lambda: 7)
-    __import__('clock_fixtures').install(model, 7)
-    state = list(stm.state)
-    state[STMChunks.WHEN] = torch.ones_like(state[STMChunks.WHEN])
-    stm.set_state(tuple(state))
-    first = ThoughtTrialState(model)
-    state = list(stm.state)
-    state[STMChunks.WHEN] = torch.full_like(state[STMChunks.WHEN], 2.)
-    stm.set_state(tuple(state))
-    memory._what_slots = [deque([11]), deque([12]), deque(), deque()]
-    second = ThoughtTrialState(model)
-    ThoughtTrialState.keep((first, second), torch.tensor([0, 1]))
-    assert stm.state[STMChunks.WHEN][0].eq(1.).all()
-    assert stm.state[STMChunks.WHEN][1].eq(2.).all()
-    assert list(memory._what_slots[0]) == [1]
-    assert list(memory._what_slots[1]) == [12]
-
-
 def test_a_completed_reference_answer_realizes_its_binding():
     from dataclasses import replace
     from types import SimpleNamespace

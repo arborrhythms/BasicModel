@@ -321,7 +321,7 @@ def test_glance_forecast_reads_only_live_word_extents(tmp_path, monkeypatch):
     model = lesson(tmp_path, monkeypatch)
     try:
         read(model, 'hello world')
-        opened = model._sentence_look_fields[0][0][0]['field']
+        opened = model._sentence_look_fields[0][0]['field']
         owner = model._concept_owner()
         from unittest.mock import patch
         calls = []

@@ -74,9 +74,9 @@ def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
         assert field['iterations'].tolist() == [2,2]
         for b in range(2):
             # The words are units 0 and 2: the delimiter between them is unit 1.
-            assert sorted(int(read['index']) for read in field['trials'][0]['reads'] if bool(read['rows'][b])) == [0, 2]
+            assert sorted(int(read['index']) for read in field['reads'] if bool(read['rows'][b])) == [0, 2]
         # Each read is of the rows that took that word at that look.
-        assert all(read['rows'].any() for read in field['trials'][0]['reads'])
+        assert all(read['rows'].any() for read in field['reads'])
         owned = model._last_understanding.input_reconstruction
         assert torch.isfinite(owned.percepts).all()
         print('readings put back whole:', int((~owned.truncated).sum()), 'of', len(owned.truncated))
@@ -226,7 +226,7 @@ def test_curriculum_gate_counts_one_word_only_for_active_rows(tmp_path,monkeypat
         result = present(model,dict(fields=['red','blue green']))
         assert result['readbacks'] == ['red','blue green']
         assert result['iterations'] == [1,2]
-        assert result['trials'][0]['reads'][-1]['supported_words'] == [0,1]
+        assert result['reads'][-1]['supported_words'] == [0,1]
         assert result['passed']
     finally:model.End()
 

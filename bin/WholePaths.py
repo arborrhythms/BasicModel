@@ -46,9 +46,7 @@ class Path:
     before_output: object
     construction: object = None
     output_trace: object = None
-    draw: object = None
     attention_words: object = None
-    trial: object = None
 
 
 def fields(model, observation, sid, *, trust):
@@ -303,7 +301,6 @@ def load_cost(model, observation, like):
 def finish(model, state, sid, active, *, trust):
     """Cost the sentence's path: its reading, its thought and its output,
     ending before a write."""
-    from WalkTrials import PathTrial
     from SentenceField import publish
     from WalkTrials import ThoughtTrialState
     from SentenceCredit import components
@@ -379,11 +376,8 @@ def finish(model, state, sid, active, *, trust):
         parts = components(registry, expectation, observation['record'].root.sum(-1)*0,
                            answer=answer_part(model.languageSpace, cost))
         attention = getattr(model, '_attention_words', None)
-        trial = PathTrial.capture(model)
-        trial.cost_registry = registry
-        trial.attention_words = attention
         return Path(state, rebuilt, observation, registry, parts, thinking, effects, before_output,
-                    construction, output_trace, None, attention, trial=trial)
+                    construction, output_trace, attention)
     finally:
         if before is not None:
             before.restore()
@@ -398,150 +392,101 @@ def finish(model, state, sid, active, *, trust):
         model._path_thinking = old_thinking
 
 
-def objectives(paths, parts, active, draws, *, selected=None, active_winners=None):
-    """Train the sentence inverse on its admitted reading in each stream."""
-    from SentenceCredit import costs_and_winner, reader_weights
+def objectives(path, active):
+    """Train the sentence inverse on the path's reading in each stream."""
     from ObjectiveOwnership import registry_costs
     from SentenceTraining import combine
     compiling = torch.compiler.is_compiling()
-    if selected is None:
-        _, selected = costs_and_winner(parts, active)
-    if active_winners is None and not compiling:
-        active_winners = torch.where(active, selected, -1).tolist()
-    weights = reader_weights(parts, active, draws, winner=selected)
-    reader_counts = None if compiling else weights.count_nonzero(dim=0).tolist()
-    result = {}
-    scale = 2. / len(paths)
-    reading = paths[0].registry._terms
-
-    def shared(name, term):
-        """Whether a trial's term is the reading's own, copied with it."""
-        first = reading.get(name)
-        if first is None or first is term:
-            return first is term
-        return any(key in term and key in first and len(term[key]) == len(first[key])
-                   and all(x is y for x, y in zip(term[key], first[key]))
-                   for key in ('values', 'numerators'))
-
-    for index, path in enumerate(paths):
-        registry = Error(row_mask=path.registry.row_mask)
-        # A trial reuses the reading and copies its terms. The reading's
-        # costs are charged once, with the reading, whatever the number of
-        # trials after it.
-        registry._terms = {name: term for name, term in path.registry._terms.items()
-                           if not (index and shared(name, term))}
-        final = Error(row_mask=path.registry.row_mask)
-        final._disabled = set(path.registry._disabled)
-        registry._disabled = set(path.registry._disabled)
-        kept = active & (selected == index)
-        for name, term in tuple(registry._terms.items()):
-            if term['category'] == 'reconstruction' and term['side'] == 'R':
+    rows = active.to(path.parts)
+    count = None if compiling else int(active.count_nonzero())
+    registry = Error(row_mask=path.registry.row_mask)
+    registry._terms = dict(path.registry._terms)
+    final = Error(row_mask=path.registry.row_mask)
+    final._disabled = set(path.registry._disabled)
+    registry._disabled = set(path.registry._disabled)
+    for name, term in tuple(registry._terms.items()):
+        if term['category'] == 'reconstruction' and term['side'] == 'R':
+            del registry._terms[name]
+            if compiling or count:
+                final._terms[name] = dict(term, multiplier=term.get('multiplier', 1.) * active)
+        elif name.startswith('output.walk_residual.'):
+            if count is not None and not count:
                 del registry._terms[name]
-                if compiling or index in active_winners:
-                    final._terms[name] = dict(term, multiplier=term.get('multiplier', 1.) * kept)
-            elif name.startswith('output.walk_residual.'):
-                if reader_counts is not None and not reader_counts[index]:
-                    del registry._terms[name]
-                else:
-                    registry._terms[name] = dict(term,
-                        multiplier=term.get('multiplier', 1.) * weights[:, index])
-        combine(result, registry_costs(final))
-        costs = registry_costs(registry, reader_rows=weights[:, index],
-                               reader_count=None if reader_counts is None else reader_counts[index])
-        # Answer costs already carry reader rows; answer-side departure
-        # credits, and the credit of the reading's own rounds, occur once.
-        # The reading's own costs count once (its trials do not repeat them).
-        # A trial's other ordinary costs keep the exposure of a path among
-        # ``len(paths)``.
-        combine(result, {name: value * (1. if not index
-                                       or name in ('output', 'chooser', 'penalty.output',
-                                                   'compose_policy', 'generate_policy')
-                                       or name.endswith('.A') else scale)
-                         for name, value in costs.items()})
-    return result, weights
+            else:
+                registry._terms[name] = dict(term, multiplier=term.get('multiplier', 1.) * rows)
+    result = {}
+    combine(result, registry_costs(final))
+    # Answer costs carry the rows of the sentence's streams.
+    combine(result, registry_costs(registry, reader_rows=rows, reader_count=count))
+    return result
 
 
-def think_kept(model, paths, selected, sid, active, *, active_winners=None):
-    """Without an answer target, only the reconstruction-kept path thinks."""
+def think(model, path, sid, active):
+    """Without an answer target the path thinks in its sentence's streams."""
     from ThoughtClosing import close
-    if torch.compiler.is_compiling() and all(
-            entry is None for path in paths for entry in path.observation['entries']):
+    if torch.compiler.is_compiling() and all(entry is None for entry in path.observation['entries']):
         return
-    if active_winners is None:
-        active_winners = torch.where(active, selected, -1).tolist()
-    for index, path in enumerate(paths):
-        if index not in active_winners:
-            continue
-        preview = fields(model, path.observation, sid, trust=path.observation['incoming_trust'])
-        inputs = {row: field.query if field.query is not None else field.meaning
-                  for row, field in enumerate(preview) if field is not None}
-        ready = tuple(row for row, field in enumerate(preview) if field is not None and active_winners[row] == index)
-        model._sentence_fields[sid] = tuple(preview)
-        model._path_thinking = path.thinking
-        try:
-            with model._committed_thought_scope(sid, ready):
-                results = close(model, preview, sentence=sid, ready=ready,
-                    images=model._sentence_closing_images(path.observation, active), readings=path.observation['entries'])
-            path.observation.update(thoughts=results, thought_fields=tuple(preview),
-                                    thought_absences=path.thinking.absences, thought_inputs=inputs)
-        finally:
-            model._path_thinking = None
+    here = active.tolist()
+    if not any(here):
+        return
+    preview = fields(model, path.observation, sid, trust=path.observation['incoming_trust'])
+    inputs = {row: field.query if field.query is not None else field.meaning
+              for row, field in enumerate(preview) if field is not None}
+    ready = tuple(row for row, field in enumerate(preview) if field is not None and here[row])
+    model._sentence_fields[sid] = tuple(preview)
+    model._path_thinking = path.thinking
+    try:
+        with model._committed_thought_scope(sid, ready):
+            results = close(model, preview, sentence=sid, ready=ready,
+                images=model._sentence_closing_images(path.observation, active), readings=path.observation['entries'])
+        path.observation.update(thoughts=results, thought_fields=tuple(preview),
+                                thought_absences=path.thinking.absences, thought_inputs=inputs)
+    finally:
+        model._path_thinking = None
 
 
-def keep_output(model, paths, selected, sid, *, active_winners=None):
-    """Retain the already realized per-stream output for the public handoff."""
+def keep_output(model, path, present=None):
+    """Retain the path's realized output for the public handoff. A stream
+    absent from the sentence (``present`` ``[B]``; every stream is present
+    where none is given) keeps the output it already holds."""
     from SentenceBoundary import detached
     from Output import AnswerConstruction
     from SentenceCompose import select_padded
     previous = getattr(model, '_kept_path_output', None)
+    own = path.construction
     if torch.compiler.is_compiling():
-        if all(path.construction is None for path in paths) and previous is None:
+        if own is None and previous is None:
             model._kept_path_output = None
             return
-        outputs = [path.construction for path in paths] + [previous]
-        used = range(len(outputs) if previous is not None else len(paths))
-        owners = selected
-        if previous is not None and sid is not None:
-            mask = model.inputSpace._sentence_present_mask.to(device=owners.device, dtype=torch.bool)
-            owners = torch.where(mask, owners, len(paths))
+        used = (own,) if previous is None else (own, previous)
+        owners = torch.zeros(len(own.actual), dtype=torch.long, device=own.actual.device)
+        if previous is not None and present is not None:
+            owners = (~present.to(owners.device)).long()
         def stack(name):
-            return select_padded([getattr(outputs[i], name) for i in used], owners)
-        base_out = next(out for out in outputs if out is not None)
+            return select_padded([getattr(output, name) for output in used], owners)
         result = AnswerConstruction(actual=stack('actual'), derivation=None,
             concepts=stack('concepts'), percepts=stack('percepts'), surface=stack('surface'),
-            byte_amounts=stack('byte_amounts') if base_out.byte_amounts is not None else None,
-            trace=base_out.trace, texts=base_out.texts)
+            byte_amounts=stack('byte_amounts') if own.byte_amounts is not None else None,
+            trace=own.trace, texts=own.texts)
         model._kept_path_output = detached(result)
         return
-    if active_winners is None:
-        indices = selected.tolist() if torch.is_tensor(selected) else list(selected)
-        if previous is not None and sid is not None:
-            present = model.inputSpace._sentence_present_mask.tolist()
-            indices = [index if here else -1 for index, here in zip(indices, present)]
+    if previous is None or present is None:
+        rows = () if own is None else (own,) * len(own.actual)
     else:
-        indices = active_winners
-    choices = [len(paths) if previous is not None and index < 0 else max(0, index) for index in indices]
-    outputs = [path.construction for path in paths] + [previous]
-    used = sorted(set(choices))
-    rows = [outputs[i] for i in choices]
+        rows = tuple(own if here else previous for here in present.tolist())
     if not rows or all(row is None for row in rows):
         model._kept_path_output = None
         return
     if any(row is None for row in rows):
         raise RuntimeError('one output modality must serve every stream of a sentence')
-    if torch.is_tensor(selected):
-        owners = selected
-        if previous is not None and sid is not None:
-            mask = model.inputSpace._sentence_present_mask.to(device=owners.device, dtype=torch.bool)
-            owners = torch.where(mask, owners, len(paths))
-    else:
-        owners = rows[0].actual.new_tensor(choices, dtype=torch.long)
-    ranks = {index: rank for rank, index in enumerate(used)}
-    owners = owners.new_tensor([ranks.get(index, 0) for index in range(len(outputs))])[owners]
+    used = tuple(output for output in (own, previous) if any(row is output for row in rows))
+    owners = torch.zeros(len(rows), dtype=torch.long, device=rows[0].actual.device)
+    if len(used) == 2:
+        owners = (~present.to(owners.device)).long()
     def stack(name):
         # A part an answer does not hold (an answer of values alone has no
         # bytes, concepts or percepts) is absent from the kept answer.
-        values = [getattr(outputs[i], name) for i in used]
+        values = [getattr(output, name) for output in used]
         return None if any(value is None for value in values) else select_padded(values, owners)
     derivation = rows[0].derivation
     if derivation is not None:
@@ -555,11 +500,11 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
         for name in ('conceptual_answer', 'conditioning_context', 'answer_symbol'):
             values = [getattr(item, name) for item in derivations]
             if all(torch.is_tensor(value) for value in values):
-                fields[name] = select_padded([getattr(outputs[i].derivation, name) for i in used], owners)
+                fields[name] = select_padded([getattr(output.derivation, name) for output in used], owners)
         derivation = replace(derivation, **fields, selected_thoughts=thoughts)
     # The field each stream's answer was made from, where every kept output
     # carries one (an answer of values is read from it, Output.intensity).
-    answer_fields = [outputs[i].answer_field for i in used]
+    answer_fields = [output.answer_field for output in used]
     from SentenceField import select_fields
     result = AnswerConstruction(actual=stack('actual'), derivation=derivation,
         concepts=stack('concepts'), percepts=stack('percepts'), surface=stack('surface'),
@@ -572,10 +517,9 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
     # An answer made as one output (Output.single_output) took no walk and
     # has no walk's actions.
     none = torch.full((len(owners), 0), -1, dtype=torch.long, device=owners.device)
-    actions = [(none if old_actions is None else old_actions) if i == len(paths) else
-               none if paths[i].output_trace is None else paths[i].output_trace[0] for i in used]
+    actions = [(none if path.output_trace is None else path.output_trace[0]) if output is own else
+               none if old_actions is None else old_actions for output in used]
     model._kept_path_output_actions = select_padded(actions, owners, fill=-1).detach()
-
 
 
 @trial_activity(commit=True)
@@ -599,9 +543,7 @@ def output_only(model, understanding, questions, *, score=None):
         if score is not None:
             model.errors.add('answer', score(first), category='prediction', objective='output')
         from types import SimpleNamespace
-        winner = torch.zeros(len(first.actual), dtype=torch.long, device=first.actual.device)
-        keep_output(model, [SimpleNamespace(construction=first, output_trace=model._last_output_walk_trace)],
-                    winner, None)
+        keep_output(model, SimpleNamespace(construction=first, output_trace=model._last_output_walk_trace))
         return model._kept_path_output
     finally:
         before.restore(effects_only=True)

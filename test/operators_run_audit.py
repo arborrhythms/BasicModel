@@ -132,22 +132,18 @@ def observe_run():
             result['sentence_trials'].append(dict(epoch=result.get('_active_epoch',0),
                 training=model._sentence_training, **audit))
             if model._sentence_training:
-                winner = audit['winner']
-                rows = torch.arange(len(winner), device=winner.device)
-                selected = audit['components'][rows, winner, 2]
+                selected = audit['components'][:, 2]
                 result['reader_mse'].append(dict(epoch=result.get('_active_epoch',0),sentence=sid,
-                    timing='before the sentence update, selected by whole R + A',
+                    timing='before the sentence update',
                     reader=dict(mse=float(selected[active].mean()), rows=selected.tolist())))
                 from derivation_probe import compose_derivations
                 final=[]
                 for row in compose_derivations(model,state,sid,active):
-                    b=row['batch_row']; kept=int(audit['winner'][b])
+                    b=row['batch_row']
                     row.update(epoch=result.get('_active_epoch',0),
-                        trial='explore' if kept else 'greedy',
                         cost_components=dict(zip(('reconstruction','expectation','answer'),
-                            audit['components'][b,kept].tolist())),
-                        trial_components=audit['components'][b].tolist(),
-                        selected_cost=float(audit['keep_costs'][b,kept]), credit_total=float(audit['costs'][b,kept]), decision=audit['keep_decision'][b], advantage_sign=audit['advantage_sign'][b].tolist(), answer_against_keep=bool(audit['answer_against_keep'][b]))
+                            audit['components'][b].tolist())),
+                        credit_total=float(audit['costs'][b]))
                     final.append(row)
                 result['final_committed_training_operators']=final
         value=commit(model,state,sid,active,*args)
@@ -200,9 +196,6 @@ def observe_run():
         return value
     def observed_backward(model,total,*args,**kwargs):
         if getattr(model,'_sentence_backward',False):
-            if model._single_sentence_objectives is not None:
-                result['reader_training_rows'].append(dict(epoch=result.get('_active_epoch',0),
-                    weights=model._sentence_reader_weights.detach().tolist()))
             named=native_parameters(model)
             parameters=[p for _,p in named]
             grads=torch.autograd.grad(total,parameters,retain_graph=True,allow_unused=True)
@@ -219,7 +212,7 @@ def observe_run():
             output = model.objective_parameter_groups(optimizer)['output']
             registry = model._sentence_cost_registry if sentence else model.errors
             result.setdefault('output_backward_calls', []).append(dict(
-                sentence=sentence, trial=getattr(model, '_sentence_trial', None),
+                sentence=sentence,
                 present=[names[id(p)] for p in output if p.grad is not None],
                 trained=[name for name, term in registry._terms.items()
                          if term.get('trained', True)]))

@@ -65,27 +65,6 @@ def test_rejected_inverse_cannot_write_one_conditioner_lane(dtype, monkeypatch):
 
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
-def test_losing_output_residual_has_no_answer_exposure(dtype):
-    from Layers import Error
-    from WholePaths import objectives
-    weight, root = conditioned_root(dtype)
-    registries = []
-    for departed in (False, True):
-        registry = Error(row_mask=torch.ones(1,dtype=torch.bool))
-        lane = root[:,360:].sqrt().mean(-1) if departed else root[:,360:].mean(-1)
-        registry.add('output.walk_residual.against', lane, objective='reconstruction', side='A')
-        registry.add('answer', root[:,0] + departed, objective='output')
-        registries.append(SimpleNamespace(registry=registry))
-    parts = torch.tensor([[[0.,0.,0.],[0.,0.,1.]]],dtype=dtype)
-    costs, weights = objectives(registries, parts, torch.ones(1,dtype=torch.bool),
-        [dict(output_round=torch.tensor([-1]))])
-    assert weights.tolist() == [[1.,0.]]
-    sum(costs.values()).backward()
-    assert torch.isfinite(weight.grad).all()
-    torch.testing.assert_close(weight.grad[360:], torch.full_like(weight.grad[360:],1/32))
-
-
-@pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
 def test_unary_chosen_by_another_stream_does_not_differentiate_a_rejected_operand(dtype):
     from Generative import selected_inverse
     from Language import LanguageSpace
@@ -130,42 +109,17 @@ def test_native_sum_inverse_has_finite_pullback_on_nearly_collinear_codes(dtype)
 
 
 @pytest.mark.parametrize('streams', [1, 2])
-def test_report_keeps_only_the_selected_whole_path_realization(streams):
+def test_report_keeps_the_whole_paths_realization_detached(streams):
     from Output import AnswerConstruction
     from WholePaths import keep_output
     values = torch.nn.Parameter(torch.arange(1., streams+1))
     def output(x):
         return AnswerConstruction(x[:,None], None, x[:,None], x[:,None], x[:,None], (), tuple(map(str,x.tolist())))
-    paths = [SimpleNamespace(construction=output(values), output_trace=(torch.zeros(streams,1,dtype=torch.long),)),
-             SimpleNamespace(construction=output(values*2), output_trace=(torch.ones(streams,1,dtype=torch.long),))]
-    model = SimpleNamespace(inputSpace=SimpleNamespace(
-        _sentence_present_mask=torch.ones(streams, dtype=torch.bool)))
-    keep_output(model, paths, torch.tensor([1,0])[:streams], 0)
-    torch.testing.assert_close(model._kept_path_output.actual[:,0], torch.tensor([2.,2.])[:streams])
-    assert model._kept_path_output_actions[:,0].tolist() == [1,0][:streams]
+    path = SimpleNamespace(construction=output(values*2), output_trace=(torch.ones(streams,1,dtype=torch.long),))
+    model = SimpleNamespace()
+    keep_output(model, path, torch.ones(streams, dtype=torch.bool))
+    torch.testing.assert_close(model._kept_path_output.actual[:,0], torch.tensor([2.,4.])[:streams])
+    assert model._kept_path_output_actions[:,0].tolist() == [1,1][:streams]
     assert not model._kept_path_output.actual.requires_grad
-
-
-@pytest.mark.parametrize('streams', [1, 2])
-def test_only_the_kept_sentence_understanding_has_a_pullback(streams):
-    from SentenceUnderstanding import SentenceUnderstanding
-    values = torch.nn.Parameter(torch.arange(1., streams + 1))
-    loser = torch.nn.Parameter(torch.zeros(streams))
-    snapshot = object()
-    def record(field):
-        x = field[:, None]
-        rows = torch.arange(streams)[:, None]
-        return SentenceUnderstanding(x, x[:, None], rows[:, 0], x[:, None], rows,
-            x[:, None], rows, rows >= 0, snapshot, torch.tensor(0))
-    greedy = record(torch.cat((loser[:1].sqrt(), values[1:])))
-    explore = record(2 * values if streams == 1 else torch.cat((2 * values[:1], loser[1:].sqrt())))
-    wins = torch.arange(streams) == 0
-    def replay():
-        assert streams == 2
-        return record(torch.stack((2 * values[0], values[1])))
-    kept = SentenceUnderstanding.select(greedy, explore, wins, live=True, replay=replay)
-    kept.root.sum().backward()
-    assert loser.grad is None
-    torch.testing.assert_close(values.grad, torch.tensor([2., 1.])[:streams])
 
 

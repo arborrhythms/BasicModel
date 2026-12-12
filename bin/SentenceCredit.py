@@ -12,42 +12,11 @@ def components(registry, expectation, like, *, answer=None):
         value(expectation), value(answer)), -1)
 
 
-def costs_and_winner(parts, active):
-    """Select a complete path per stream. The exploit wins a tie."""
-    costs = (parts[..., 0] + parts[..., 2]).detach()
-    return costs, torch.where(active, costs.argmin(-1), 0)
-
-
-def path_comparison(parts, active):
-    """Retain the numerical comparison used by the sentence and its report."""
-    costs, winner = costs_and_winner(parts, active)
-    delta = parts[:, 1:] - parts[:, :1]
-    advantage = costs[:, 1:] - costs[:, :1]
-    direction = advantage.sign()
-    pair = costs.shape[1] == 2
-    return dict(costs=costs, keep_costs=costs, components=parts.detach(), winner=winner,
-        wins=winner.ne(0), delta=delta[:, 0].detach() if pair else delta.detach(),
-        advantage=advantage[:, 0] if pair else advantage,
-        advantage_sign=direction[:, 0] if pair else direction,
-        policy_against_keep=torch.zeros_like(active), answer_against_keep=torch.zeros_like(active))
-
-
-def describe_comparison(audit):
-    """Materialize human-readable reasons only when the audit is inspected."""
-    if 'deciding' not in audit:
-        direction = audit['advantage_sign'].reshape(-1)
-        supports = audit['delta'].reshape(-1, 3) * direction[:, None] > 0
-        supports[:, 1] = False
-        names = ('reconstruction', 'expectation', 'answer')
-        audit['deciding'] = [('+'.join(name for name, yes in zip(names, row) if yes)
-                             if sign else 'tie:greedy') for row, sign in
-                             zip(supports.tolist(), direction.tolist(), strict=True)]
-        audit['keep_decision'] = ['greedy' if i == 0 else 'explore' for i in audit['winner'].tolist()]
-    return audit
-
-
-def comparison(parts, active):
-    return describe_comparison(path_comparison(parts, active))
+def path_costs(parts):
+    """The record of the path's costs: ``components`` ``[B, 3]`` its
+    reconstruction, expectation and answer parts, and ``costs`` ``[B]`` the
+    reconstruction and the answer together."""
+    return dict(costs=(parts[:, 0] + parts[:, 2]).detach(), components=parts.detach())
 
 
 def segment_score_function(probabilities, scale, mask, difference):
@@ -65,19 +34,5 @@ def segment_score_function(probabilities, scale, mask, difference):
     result = (probability * correction * torch.where(trained, difference, 0.)).sum(-1)
     return result, dict(difference=difference, mask=trained.detach(),
                         probabilities=probabilities.detach(), scale=scale)
-
-
-def reader_weights(parts, active, draw, *, winner=None):
-    """One answer exposure: the trial kept in each stream."""
-    if draw is None:
-        raise ValueError('answer exposure requires the whole-path departure draw')
-    draws = (draw,) if isinstance(draw, dict) else tuple(draw)
-    if len(draws) != parts.shape[1] - 1:
-        raise ValueError('one departure draw is required for every explore path')
-    if winner is None:
-        _, winner = costs_and_winner(parts, active)
-    exposure = torch.nn.functional.one_hot(winner, parts.shape[1]).bool()
-    exposure &= active[:, None]
-    return exposure.to(parts) / exposure.sum(-1, keepdim=True).clamp_min(1)
 
 

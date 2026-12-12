@@ -2432,8 +2432,8 @@ cycle, not a step of its own. Beside the trace the field as it was observed
 is kept unchanged; it is what the layers' delayed inputs read, so that a
 change stays a comparison of two observations. An opening has the last
 opening's field one step back, and a look has the field observed at the look
-before. Each path of a sentence keeps its own, the winning path's is kept at
-the sentence's end, and it carries into the next sentence. A hard reset
+before. The sentence's path keeps its own, which is kept at
+the sentence's end and carries into the next sentence. A hard reset
 clears it, and a checkpoint saves it. The delay's kept activations are the
 one state held outside STM, MTM and LTM ([STM](STM.md)).
 
@@ -3430,7 +3430,7 @@ Each sentence has one path, with no local keep for compose, generation or though
 
 *At each look the request reads the opening field, the preceding trace and the STM stack. The next word is shifted and reduced. Text output unfolds the thought's answer. Numeric output reads the composed state. The path is costed R + A.*
 
-**Silence is supervised.** On data that supervises output, every row contributes an answer cost: the supplied answer where a question was asked, and silence otherwise (`WhatAnswer.silence`), so an answer to a statement is penalized and the model learns both to answer questions and not to speak unasked. Silence is an empty operand, not a walk taught to stop: reconstruction trains the same generate walk to unfold the state that a stopping penalty would teach it to leave folded. A numeric head's silence is a zero vector. On data with no supervised output, only the reconstruction-kept path thinks (`WholePaths.think_kept`), and nothing is scored against an answer.
+**Silence is supervised.** On data that supervises output, every row contributes an answer cost: the supplied answer where a question was asked, and silence otherwise (`WhatAnswer.silence`), so an answer to a statement is penalized and the model learns both to answer questions and not to speak unasked. Silence is an empty operand, not a walk taught to stop: reconstruction trains the same generate walk to unfold the state that a stopping penalty would teach it to leave folded. A numeric head's silence is a zero vector. On data with no supervised output, the path thinks in its sentence's streams (`WholePaths.think`), and nothing is scored against an answer.
 
 **Why the numeric head reads the composed state.** The order-zero field of a two-word sentence holds its two words' concepts at amplitude one, so for first words $h$, $l$ and second words $w$, $t$ the four XOR sentences are $x_1 = h + w$, $x_2 = h + t$, $x_3 = l + w$, $x_4 = l + t$, and every affine read $f$ has $f(x_1) - f(x_2) - f(x_3) + f(x_4) = 0$, where the classes $0, 1, 1, 0$ need $-2$. Only the composed root carries the combination.
 

@@ -7161,15 +7161,11 @@ class BasicModel(BaseModel):
         if isinstance(TheXMLConfig.data, dict) and 'architecture' in TheXMLConfig.data:
             TheXMLConfig.data['architecture']['training']['batchSize'] = batch
 
-    # What a batch-size calibration marks on the model and puts back, and what
-    # a path's trial publishes: the model writes its own records.
+    # What a batch-size calibration marks on the model and puts back: the
+    # model writes its own records.
     RUN_MARKS = ('preflight_active', 'batch_calibrating', 'batch_size_calibrated', 'batch_calibration',
                  'train_batches_seen', 'epoch_batches_seen', 'checkpoint_batch_size',
                  'resume_corpus_cursor', 'checkpoint_corpus_cursor', 'word_observation_serial')
-    PATH_TRIAL_RECORDS = dict(departure='_sentence_departure', cost_registry='_sentence_cost_registry',
-        attention_words='_attention_words',
-        field='_sentence_field', done_field='_sentence_done_field', read_order='_sentence_read_order',
-        trial='_sentence_trial')
 
     def set_run_marks(self, **marks):
         """Write the named run marks (:attr:`RUN_MARKS`), each at ``_name``."""
@@ -7254,7 +7250,7 @@ class BasicModel(BaseModel):
                         if torch.is_tensor(value) and value.grad_fn is not None:
                             setattr(trace, attr, value.detach())
         for name in ('_sentence_symbol_field', '_reading_symbol_result', '_sentence_target',
-                     '_last_sentence_field', '_wordline_states', '_pending_direct_remembers'):
+                     '_last_sentence_field', '_pending_direct_remembers'):
             if name in self.__dict__:
                 self.__dict__[name] = None
         rr = self.__dict__.get('request_read') or getattr(self, 'request_read', None)
@@ -11292,20 +11288,15 @@ class BasicModel(BaseModel):
         return opened
 
     def _kept_field_at_done(self, sentence):
-        """The conceptual field each stream kept when ``done`` was taken in
-        sentence ``sentence``: the field at done of the path kept for that
-        stream (``_sentence_done_fields``, one for each stream;
-        :meth:`SentenceAttends.Attends.field_at_done`), its row taken from that
-        path's field (:func:`SentenceField.select_fields`); the opening's
-        field where the sentence had no looks."""
+        """The conceptual field kept when ``done`` was taken in sentence
+        ``sentence``: the field at done of the sentence's path
+        (``_sentence_done_fields``; :meth:`SentenceAttends.Attends.field_at_done`);
+        the opening's field where the sentence had no looks."""
         sid = int(sentence)
-        streams = getattr(self, '_sentence_done_fields', {}).get(sid)
-        if not streams:
+        fields = getattr(self, '_sentence_done_fields', {})
+        if sid not in fields:
             return self._unread_output_field(sid)
-        from SentenceField import select_fields
-        if all(field is streams[0] for field in streams):
-            return streams[0]
-        return select_fields(streams, torch.arange(len(streams), device=streams[0].evidence.device))
+        return fields[sid]
 
     def _output_target_cost(self, construction, values):
         """Answer error on already realized outputs; targets never enter a walk.
@@ -15811,7 +15802,6 @@ class BasicModel(BaseModel):
         self._sentence_training = bool(training)
         self._sentence_supplied_answers = None
         self.__dict__.pop("_path_comparisons", None)
-        self._sentence_departure = None
         self._sentence_answer_questions = ()
         self._explicit_past_answer_questions = False
         self._sentence_run_active = True
@@ -15829,8 +15819,7 @@ class BasicModel(BaseModel):
         keep_ideas = self._recon_keep_ideas
         self._recon_keep_ideas = keep_ideas or self._sentence_reconstruction
         self._sentence_optimizer = optimizer if training else None
-        self._sentence_trial_costs = []
-        self._sentence_winners = []
+        self._sentence_path_costs = []
         self._sentence_fields = {}
         self._kept_path_output = None
         self._sentence_understandings = {}
@@ -16787,7 +16776,7 @@ class BasicModel(BaseModel):
             if not totalLoss.requires_grad:
                 # An input-only batch already trained at its sentence endings.
                 # With no batch-end teacher term there is no third backward.
-                _fineweb_step_performed = bool(self._sentence_trial_costs)
+                _fineweb_step_performed = bool(self._sentence_path_costs)
             elif getattr(self, '_single_sentence_steps', 0):
                 late = [name for name,term in self.errors._terms.items()
                         if term.get('trained',True) and self.errors._value(term).requires_grad]
@@ -17044,12 +17033,12 @@ class BasicModel(BaseModel):
                 "_sentence_opening_costs",
                 "_sentence_episodes", "_input_reconstructions",
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
-                "_sentence_departure", "_sentence_trial_costs", "_sentence_winners",
+                "_sentence_path_costs",
                 "_omission_targets", "_sentence_gradient_objectives",
                 "_projection_writers", "_objective_gradient_writers",
                 "_reading_lesson_reports", "_path_comparisons", "_last_open_attention",
                 "_sentence_field_report", "_last_field_cost", "_last_sentence_understanding",
-                "_last_sentence_field", "_wordline_states", "_reference_close_audit",
+                "_last_sentence_field", "_reference_close_audit",
                 "_pending_direct_remembers",
                 "_last_output_walk_trace", "_last_output_comparison", "_last_thought_comparison",
                 "_last_answer_target",
@@ -17070,7 +17059,7 @@ class BasicModel(BaseModel):
                 "_definition_fold_field",
                 "_idea_observation", "_recon_sentence_costs", "_recon_idea_cost",
                 "_recon_truncated", "_last_answer_mask", "_sentence_silence",
-                "_sentence_reader_weights", "_last_decoder_byte_identity",
+                "_last_decoder_byte_identity",
             ):
                 if _tensor_key in self.__dict__:
                     self.__dict__[_tensor_key] = None
@@ -17089,9 +17078,9 @@ class BasicModel(BaseModel):
                 "_sentence_fields", "_sentence_understandings", "_sentence_open_fields",
                 "_sentence_opening_costs", "_sentence_episodes", "_input_reconstructions",
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
-                "_sentence_departure", "_sentence_trial_costs", "_sentence_winners",
+                "_sentence_path_costs",
                 "_reading_lesson_reports", "_path_comparisons", "_reference_close_audit",
-                "_last_sentence_field", "_wordline_states", "_pending_direct_remembers",
+                "_last_sentence_field", "_pending_direct_remembers",
             ):
                 self.__dict__.pop(_scratch_key, None)
             if getattr(self, "request_read", None) is not None and hasattr(self.request_read, "clear_caches"):
@@ -21478,7 +21467,7 @@ class BasicModel(BaseModel):
                 evidence=reference_evidence(self, lang[0], 'commit_word_reference_slab:per_word'))
 
     def _sentence_observation(self, state, sid, active, *, admit=False, record=None, incoming_trust=1.,
-                              kept_rows=None):
+                              kept=None):
         current_stm, lang, _feedback = state
         B, _K, D = current_stm[0].shape
         if torch.compiler.is_compiling():
@@ -21513,8 +21502,7 @@ class BasicModel(BaseModel):
                     meaning_root=semantic_root, meaning_slots=semantic_slots,
                     meaning_depth=semantic_depth)
             return result
-        kept_entries = (None if kept_rows is None else
-                        tuple(source['entries'][b] for b, source in enumerate(kept_rows)))
+        kept_entries = None if kept is None else tuple(kept['entries'][b] for b in range(B))
         _current, programs = self._capture_reading_programs(sentence_slot=sid, admit=admit,
                                                           kept_entries=kept_entries)
         # A word left uninterpreted that no rule took (rule of the literal):
@@ -21549,17 +21537,15 @@ class BasicModel(BaseModel):
         # A row whose trees did not reduce to one has no program to read.
         entries = tuple(entry if row_depths[b] > 0 else None
                         for b, entry in enumerate(programs.get(sid, (None,) * B)))
-        if kept_rows is not None:
-            # Admission assigns durable references. The candidate already
+        if kept is not None:
+            # Admission assigns durable references. The path already
             # interpreted these operands and scored its reference choices.
             keys = ('payloads', 'depths', 'meanings', 'observed', 'observed_depths',
                     'symbol_ids', 'clauses', 'partial')
-            view = {key: [source[key][row] for row, source in enumerate(kept_rows)]
-                    for key in keys}
-            infix = any(source['roles'] is not None for source in kept_rows)
-            roles = ([None if source['roles'] is None else source['roles'][row]
-                      for row, source in enumerate(kept_rows)] if infix else None)
-            plans = ([source['reference_plans'][row] for row, source in enumerate(kept_rows)]
+            view = {key: [kept[key][row] for row in range(B)] for key in keys}
+            infix = kept['roles'] is not None
+            roles = [kept['roles'][row] for row in range(B)] if infix else None
+            plans = ([kept['reference_plans'][row] for row in range(B)]
                      if getattr(self, '_component_reading', False) else ())
             return dict(view, entries=entries, mask=mask, roles=roles,
                         layout='infix' if infix else 'stm', reference_plans=plans, **parse_costs)
@@ -22001,31 +21987,31 @@ class BasicModel(BaseModel):
                 if meaning is not None and bool(active[b])}
 
     @kept_close
-    def _commit_sentence(self, state, sid, active, observations, wins):
-        """Publish only the chosen rows before the next sentence's perception."""
+    def _commit_sentence(self, state, sid, active, observation):
+        """Publish the sentence's path (its ``observation``) before the next
+        sentence's perception."""
         self._publish_sentence_scratch(state)
+        from SentenceField import kept_field as keep_field
         if torch.compiler.is_compiling():
-            from SentenceField import select_fields, publish
+            from SentenceField import publish
             from Interpret import SilenceLayer
-            kept_field = select_fields([item['record'].understanding_field for item in observations], wins)
+            kept_field = keep_field(observation['record'].understanding_field)
             publish(self, kept_field)
             self._last_sentence_understanding = replace(self._last_sentence_understanding,
                                                        understanding_field=kept_field)
             self._sentence_silence = SilenceLayer.silent(state[1][11][:, sid], active)
             return state
-        rows = wins.detach().cpu().tolist()
-        chosen = [observations[index] for index in rows]
-        view = self._sentence_observation(state, sid, active, admit=True, kept_rows=chosen)
+        streams = range(len(active))
+        view = self._sentence_observation(state, sid, active, admit=True, kept=observation)
         # Admission may allocate native addresses, but it must not re-read
         # their dictionary values in place of the scored path's values or
         # change the discrete identity choice that was scored.
-        from SentenceField import select_fields
         from EpisodicMemory import stage
-        kept_field = select_fields([item['record'].understanding_field for item in observations], wins, indices=rows)
+        kept_field = keep_field(observation['record'].understanding_field)
         admitted = view['entries']
         entries = []
-        for b, source in enumerate(chosen):
-            program, native = source['entries'][b], admitted[b]
+        for b in streams:
+            program, native = observation['entries'][b], admitted[b]
             # Admission already omitted every absent or incomplete stream.
             if native is None or program is None:
                 if native is None and program is not None and bool(view['mask'][b]):
@@ -22041,10 +22027,10 @@ class BasicModel(BaseModel):
                 reference_values=(program.leaves if program.reference_values is None
                                   and references is not None else program.reference_values)))
         view['entries'] = tuple(entries)
-        comprehensions = [None if source.get('comprehensions') is None or admitted[b] is None
-            or source['comprehensions'][b] is None
-            else source['comprehensions'][b].admitted(admitted[b])
-            for b, source in enumerate(chosen)]
+        comprehensions = [None if observation.get('comprehensions') is None or admitted[b] is None
+            or observation['comprehensions'][b] is None
+            else observation['comprehensions'][b].admitted(admitted[b])
+            for b in streams]
         view['comprehensions'] = tuple(comprehensions)
         from HeldConcepts import install as install_held_concepts
         state = (install_held_concepts(state[0],comprehensions),*state[1:])
@@ -22069,7 +22055,7 @@ class BasicModel(BaseModel):
         view['clauses'] = [None if value is None else value.clause for value in comprehensions]
         disc = getattr(self.symbolSpace, 'expectation', None)
         store = getattr(self.symbolSpace, 'ltm_store', None)
-        row_addresses = [-1] * len(rows)
+        row_addresses = [-1] * len(streams)
         silent_roots = {}
         from Interpret import SilenceLayer
         silent = SilenceLayer.silent(state[1][11][:, sid], active)
@@ -22077,7 +22063,7 @@ class BasicModel(BaseModel):
         transitions = isinstance(store, LTM0) and self.idea_transitions
         if store is not None:
             for b in _keeping_transitions(store, silent.nonzero().flatten().tolist(), transitions):
-                partial = chosen[b]['partial'][b]
+                partial = observation['partial'][b]
                 if partial is None:
                     from Occurrence import operand_name
                     row = SilenceLayer.write(store, store.slots[0])
@@ -22097,7 +22083,7 @@ class BasicModel(BaseModel):
                 row_addresses[b] = operand_name(head[1]) if head[0] == OCCURRENCE else head[1]
                 self._concept_owner().mtm.close(store, stream=b)
         observe_sides = getattr(self, '_observe_lesson_sides', False)
-        written_clauses = [dict(observe_sides=True) if observe_sides else {} for _ in rows]
+        written_clauses = [dict(observe_sides=True) if observe_sides else {} for _ in streams]
         if store is not None and getattr(self.conceptualSpace, '_ltm_consolidation', False):
             retain = _keeps_recent_situation(disc)
             for b, payload in _keeping_transitions(store, enumerate(view['payloads']), transitions):
@@ -22112,7 +22098,7 @@ class BasicModel(BaseModel):
                     resolver = self._concept_owner().components.reference_close
                     # Reattach the scored decisions to the admitted copies of
                     # those same kept constituents. No post-update re-choice.
-                    scored = chosen[b]['reference_plans'][b]
+                    scored = observation['reference_plans'][b]
                     sites = resolver.sites(clause, pending_names=scored.get('pending_names', ()))
                     if len(sites) != len(scored['items']):
                         raise RuntimeError('admission changed reference constituents')
@@ -22130,7 +22116,7 @@ class BasicModel(BaseModel):
                     view.get('clauses', [None]*len(view['meanings']))[b] = clause
                 episode = self._sentence_episodes.get(int(sid))
                 row = _append_observed_meaning(store, clause,
-                    trust=chosen[b]['incoming_trust'],
+                    trust=observation['incoming_trust'],
                     expectation=comparison, stream=b, written_rows=written_clauses[b], stm_head=stm_head,
                     episode=None if episode is None else tuple(value[b] for value in episode))
                 from FamiliarTier import commit_read_words
@@ -22182,7 +22168,7 @@ class BasicModel(BaseModel):
                     continue
                 # The writer plans before it writes, and writes nothing
                 # where the store has not the room.
-                if (store.write_wff(clauses, trust=chosen[b]['incoming_trust']) is None
+                if (store.write_wff(clauses, trust=observation['incoming_trust']) is None
                         and not store.__dict__.get('_writes_deferred', False)):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
         if store is not None:
@@ -22241,7 +22227,7 @@ class BasicModel(BaseModel):
             fields.append(SentenceEndState(meaning, refs, row_addresses[b], clause.where, clause.when, query,
                 clause.order if index is None else retained['order'],
                 clause.evidence if index is None else retained['evidence'],
-                chosen[b]['incoming_trust'] if index is None else retained['trust']))
+                observation['incoming_trust'] if index is None else retained['trust']))
         self._sentence_fields[sid] = tuple(fields)
         if observe_sides:
             self._lesson_side_refs = tuple(record.get('sides', ()) for record in written_clauses)
@@ -22255,17 +22241,17 @@ class BasicModel(BaseModel):
         from ThoughtAnswer import bound_view, accepted
         view['record'] = self._last_sentence_understanding
         closed_thoughts = []
-        for row, source in enumerate(chosen):
-            for absence in source.get('thought_absences', {}).get(row, ()):
+        for row in streams:
+            for absence in observation.get('thought_absences', {}).get(row, ()):
                 write_thought(self, absence, row=row)
-            result = dict(source.get('thoughts', ())).get(row)
+            result = dict(observation.get('thoughts', ())).get(row)
             if result is None:
                 continue
             # The thought ran before this address existed. Install its source
             # address after the input write, without repeating any decision.
             from ThoughtReferences import bindings
             query = fields[row].query if fields[row] is not None else None
-            prior = source.get('thought_inputs', {}).get(row)
+            prior = observation.get('thought_inputs', {}).get(row)
             if prior is not None:
                 from ThoughtReferences import evidence_pair, open_slots
                 value = result.meaning
@@ -22579,16 +22565,12 @@ class BasicModel(BaseModel):
 
     @property
     def _last_sentence_credit(self):
-        from SentenceCredit import describe_comparison
-        return describe_comparison(self._last_path_comparison)
+        """The record of the last sentence's path costs (SentenceCredit.path_costs)."""
+        return self._last_path_comparison
 
     @property
     def _sentence_credit_audits(self):
-        from SentenceCredit import describe_comparison
-        audits = self.__dict__.get('_path_comparisons', ())
-        for audit in audits:
-            describe_comparison(audit)
-        return audits
+        return self.__dict__.get('_path_comparisons', ())
 
     @property
     def _last_sentence_field(self):
@@ -22605,7 +22587,7 @@ class BasicModel(BaseModel):
     def _run_sentence_word_bricks(self, words, active, sentence_ids, stm, sub, sym,
                                 lang, empty_feedback, perceive, symbolize, native_support, compose_word,
                                 *, incoming_trust, word_sources=None):
-        from SentenceCompose import cached_word_sources, select_rows
+        from SentenceCompose import cached_word_sources
         from WholePaths import finish as finish_path, objectives as path_objectives
         trust = incoming_trust
         # Raw forward enters here without runBatch's eager setup. Compiled
@@ -22727,15 +22709,7 @@ class BasicModel(BaseModel):
             self._sentence_reconstruction_strength = (strength(self, words)
                 if self._sentence_training and torch.is_grad_enabled() else words.new_ones(()))
             single_costs = {}
-            observations, paths = [], []
-            paired_costs, cost_parts, attention_trials = [], [], []
-            complete_paths, draws = [], []
-            attention_work_trials = []
-            field_trials, look_trials = [], []
-            compound_trials = []
             field_enabled = getattr(self, 'attention_budget', 0) > 0 and native_support
-            reader_registries = []
-            reader_observations = []
             greedy_attention = getattr(self, '_attention_greedy', None)
             attention_base = getattr(self, '_attention_words', None)
             sentence_meters = getattr(self, '_attention_meters', ())
@@ -22758,7 +22732,6 @@ class BasicModel(BaseModel):
                     if cost:
                         meter.require('look', cost)
                 return meters
-            self._sentence_departure = None
             from ModelAttention import forecast_percept, observe_percept, packed_percept, percept_bank_rows, read_poles
             from SentenceAttention import masked_payload
             from FragmentRead import node_input
@@ -22796,14 +22769,13 @@ class BasicModel(BaseModel):
                 nonlocal sub, sym
                 nonlocal greedy_attention
                 self.inputSpace._ar_grammar_leaf_mask = source_leaf_mask
-                self._sentence_trial = 'exploit'
                 from ModelAttention import handoff
                 reading = greedy_attention
                 reading_walk = greedy_walk
                 field = symbol_field = compound_field = None
                 def start_compose():
                     nonlocal field, symbol_field, compound_field
-                    # Every trial begins with restored history. Give its first
+                    # The path begins with restored history. Give its first
                     # word the same grad contract as subsequent word carries,
                     # without connecting it to a previous optimizer version.
                     restored = tuple(_carries_with_grad(bank) for bank in before)
@@ -22820,11 +22792,9 @@ class BasicModel(BaseModel):
                         saturation=self.expectation_saturation,
                         _regions=getattr(self, '_compiled_sentence_regions', None))
                     self._sentence_symbol_field = symbol_field
-                    field_trials.append(field)
                     from Generative import LiveConstituents
                     compound_field = LiveConstituents(self._sentence_primed_bank.codes,
                         self._sentence_primed_bank.terminal_valid, self.conceptualSpace.stm.capacity)
-                    compound_trials.append(compound_field)
                     self._sentence_inverse_candidates = compound_field
                     return restored, (empty_feedback, empty_feedback)
 
@@ -23080,8 +23050,8 @@ class BasicModel(BaseModel):
                         nonlocal path
                         path = STMChunks.forget_percepts(path[0], rows), path[1], path[2]
                     looks = Attends(self,reading_walk,sid,present,forget=forget)
-                    # Each path reads its own parse: the STM its trial restored
-                    # and its own words have shifted and reduced since.
+                    # The path reads its own parse: the STM it restored and
+                    # its own words have shifted and reduced since.
                     # The one loop takes the grammar's rounds, for every
                     # model: an arrival deposits its word, a rule the round
                     # took runs one round, and the close below runs none.
@@ -23099,7 +23069,6 @@ class BasicModel(BaseModel):
                     self._attention_meters = meters_for(reading)
                 # With no walk (``attentionBudget`` 0) no operation is chosen:
                 # no word is looked at, so none arrives and none is composed.
-                look_trials.append(looks)
                 # The field as it stands at done, which the single output
                 # reverses (Output.single_output) and an answer of values
                 # reads: what this path's STM holds of its looks, made where
@@ -23110,7 +23079,6 @@ class BasicModel(BaseModel):
                                              if done_field is None else done_field)
                 # This path's compose loop as its cost reads it.
                 self._sentence_operators = None if looks is None else looks.operators()
-                attention_trials.append(reading)
                 closing_round_log = (None if (round_log_ref is None or (reading_walk is not None and round_log_ref[0] is None))
                                      else round_log_ref)
                 if separate_closing:
@@ -23140,82 +23108,70 @@ class BasicModel(BaseModel):
                         _b_map = _lang._cs_binary_rule_ids
                     path = (path[0], self._materialize_compose_trace(
                         path[1], round_log_ref[0], _b_map, _u_map), path[2])
-                return path
-            def score(path, alternative, *, reuse=False):
-                self._sentence_field = field_trials[-1]
-                if not torch.compiler.is_compiling() and self._sentence_field is None and look_trials[-1] is not None:
-                    self._sentence_read_order = look_trials[-1].source_orders()
-                paths.append(path[1][15].detach().clone())
-                if field_trials[-1] is not None:
-                    self.inputSpace._ar_grammar_leaf_mask = field_trials[-1].grammar_leaves(source_leaf_mask)
+                return path, field, looks, reading
+            def score(path, field, looks):
+                """Cost the path; with it, the work its meters were charged
+                (``None`` where the sentence has no reading)."""
+                self._sentence_field = field
+                if not torch.compiler.is_compiling() and field is None and looks is not None:
+                    self._sentence_read_order = looks.source_orders()
+                if field is not None:
+                    self.inputSpace._ar_grammar_leaf_mask = field.grammar_leaves(source_leaf_mask)
                 meters = sentence_meters if greedy_attention is not None else None
+                work = None
                 if torch.compiler.is_compiling():
                     if greedy_attention is not None:
-                        trial_looks = self._attention_meters
-                        if not torch.is_tensor(trial_looks):
-                            trial_looks = meters_for(self._attention_words)
-                        attention_work_trials.append(trial_looks)
+                        work = self._attention_meters
+                        if not torch.is_tensor(work):
+                            work = meters_for(self._attention_words)
                     result = finish_path(self, path, sid, present, trust=trust)
                     if greedy_attention is not None:
                         self._attention_meters = sentence_meters
                 else:
                     if meters is not None:
-                        trial_meters = self._attention_meters
-                        # A thought/output-only departure reuses composition;
-                        # open its own charged meter without rerunning the walk.
-                        if trial_meters is meters:
-                            trial_meters = meters_for(self._attention_words)
-                        self._attention_meters = trial_meters
+                        path_meters = self._attention_meters
+                        # Where no walk charged a meter of the path's own,
+                        # open its charged meter without running one.
+                        if path_meters is meters:
+                            path_meters = meters_for(self._attention_words)
+                        self._attention_meters = path_meters
                     try:
                         result = finish_path(self, path, sid, present, trust=trust)
                         if meters is not None:
-                            attention_work_trials.append(tuple({kind: count - original.counts.get(kind, 0)
-                                for kind, count in trial.counts.items()} for original, trial in zip(meters, trial_meters)))
+                            work = tuple({kind: count - original.counts.get(kind, 0)
+                                for kind, count in charged.counts.items()} for original, charged in zip(meters, path_meters))
                     finally:
                         if meters is not None:
                             self._attention_meters = meters
-                complete_paths.append(result)
-                observations.append(result.observation)
-                cost_parts.append(result.parts)
-                paired_costs.append(result.parts[:, 0] + result.parts[:, 2])
-                return result
+                return result, work
 
             from LookForecast import ForecastTrial
-            growth = []
-            def trial_scope(*, reuse=False):
+            forecast = None
+            def trial_scope():
+                nonlocal forecast
                 if not self._sentence_training or not self.training:
                     return nullcontext()
-                trial = growth[0].from_reading() if reuse else ForecastTrial(self._concept_owner())
-                growth.append(trial)
-                return trial.active(self, B)
+                forecast = ForecastTrial(self._concept_owner())
+                return forecast.active(self, B)
 
             try:
                 with trial_scope():
-                    first = compose()
-                    score(first, False)
-                from SentenceCredit import path_comparison
-                parts = torch.stack(cost_parts, 1)
-                audit = path_comparison(parts, present)
-                selected = audit['winner']
-                # The host readers of retained trees share one publication.
+                    state, sentence_field, looks, reading = compose()
+                    actions = state[1][15].detach().clone()
+                    path, attention_work = score(state, sentence_field, looks)
+                observation, parts = path.observation, path.parts
                 # An absent page has no objective or thought and carries the
-                # exploit state through the existing stream interfaces.
-                if torch.compiler.is_compiling():
-                    active_winners = winner_indices = None
-                else:
-                    active_winners = torch.where(present, selected, -1).tolist()
-                    winner_indices = [max(0, index) for index in active_winners]
-                # The unit delay keeps the winning path's looks (plan §9.5).
-                Attends.keep(look_trials, selected)
-                if growth:
-                    ForecastTrial.keep_forecasts(self, growth, selected, winner_indices)
-                wins, costs = selected.ne(0), audit['costs']
-                if (self._sentence_training and self.training
-                        and look_trials and look_trials[0] is not None):
-                    # One reading has no departure to compare its choices
-                    # with: each is credited by the clause its rounds led to.
+                # path's state through the existing stream interfaces.
+                # The unit delay keeps the path's looks (plan §9.5).
+                if looks is not None:
+                    looks.keep()
+                if forecast is not None:
+                    forecast.keep(self, B)
+                if self._sentence_training and self.training and looks is not None:
+                    # The reading's choices are each credited by the clause
+                    # its rounds led to.
                     from Language import round_cost
-                    credited = look_trials[0].clause_credit(round_cost())
+                    credited = looks.clause_credit(round_cost())
                     if credited is not None:
                         from SentenceCredit import segment_score_function
                         from ObjectiveOwnership import policy_objective
@@ -23223,41 +23179,27 @@ class BasicModel(BaseModel):
                         # draw gave what it took, kept with the round. A round
                         # that drew nothing (temperature zero, or a supplied
                         # choice) is no sample and is not credited.
-                        chance = look_trials[0].round_column('probability')
+                        chance = looks.round_column('probability')
                         taken = chance.detach()
-                        drawn = look_trials[0].round_column('proposal').to(taken)
+                        drawn = looks.round_column('proposal').to(taken)
                         correction = torch.where(drawn > 0, drawn, torch.zeros_like(drawn))
                         policy, details = segment_score_function(
                             chance, correction, credited[1], credited[0])
                         self._last_clause_score_function = details
                         if policy.requires_grad:
-                            complete_paths[0].registry.add(
+                            path.registry.add(
                                 'output.clause_score_function', policy, category='output',
                                 objective=policy_objective(self, 'compose', 'chooser'), side='A')
                 if single:
-                    single_costs, weights = path_objectives(complete_paths, parts, present, draws,
-                        selected=selected, active_winners=active_winners)
-                    self._sentence_reader_weights = weights
-                    self._sentence_reader_updates += int(any(p.construction is not None or
-                        p.registry.total(objective='output') is not None for p in complete_paths))
-                from SentenceCompose import select_paths
+                    single_costs = path_objectives(path, present)
+                    self._sentence_reader_updates += int(path.construction is not None or
+                        path.registry.total(objective='output') is not None)
+                # The one path's STM carries the one state there is.
                 from Spaces import StateEncoding, state_ordinates
-                _state_enc = StateEncoding()
-                _ordinates = state_ordinates(len(complete_paths), device=words.device, dtype=words.dtype)
-                _stamped_states = []
-                for _w_idx, _w_path in enumerate(complete_paths):
-                    _sc = _state_enc.encode(_ordinates[_w_idx])
-                    _stamped = STMChunks.set_state(_w_path.state[0], _sc)
-                    _stamped_states.append((_stamped, _w_path.state[1], _w_path.state[2]))
-                if not torch.compiler.is_compiling():
-                    self._wordline_states = tuple(
-                        dict(state=float(_ordinates[_w_idx]),
-                             cost=float(cost_parts[_w_idx].mean().item()),
-                             stm_state=tuple(t.detach() if torch.is_tensor(t) else t
-                                             for t in _stamped_states[_w_idx][0]))
-                        for _w_idx in range(len(complete_paths)))
-                chosen = select_paths(_stamped_states, selected)
-                reconstruction = select_paths([path.reconstruction for path in complete_paths], selected)
+                _ordinate = state_ordinates(1, device=words.device, dtype=words.dtype)[0]
+                chosen = (STMChunks.set_state(path.state[0], StateEncoding().encode(_ordinate)),
+                          path.state[1], path.state[2])
+                reconstruction = path.reconstruction
             finally:
                 self._attention_meters = sentence_meters
                 self.languageSpace.__dict__.pop('_legality_prep_cache', None)
@@ -23267,11 +23209,8 @@ class BasicModel(BaseModel):
                 self._sentence_field = None
                 self._sentence_read_order = None
                 self.inputSpace._ar_grammar_leaf_mask = source_leaf_mask
-            def choose_tensors(values):
-                return select_paths(values, selected)
             if greedy_attention is not None:
-                combined = choose_tensors(attention_trials)
-                kept = type(greedy_attention)(*combined)
+                kept = reading
                 from ModelAttention import handoff
                 here = active
                 if attention_base is not None:
@@ -23279,66 +23218,53 @@ class BasicModel(BaseModel):
                         here[..., None] if getattr(kept, name).ndim == 3 else here,
                         getattr(kept, name), getattr(attention_base, name))
                         for name in ('values', 'accepted', 'descended', 'poles')})
-                if field_trials[0] is not None:
-                    admitted = choose_tensors([field.full_admission() for field in field_trials]).detach() > 0
+                if sentence_field is not None:
+                    admitted = sentence_field.full_admission().detach() > 0
                     kept = kept._replace(accepted=kept.accepted & (~here | admitted))
                 handoff(self, kept)
+                # The sentence's meters are charged the path's work in the
+                # streams it is present in.
                 if torch.compiler.is_compiling():
-                    if attention_work_trials:
-                        won_looks = torch.stack(attention_work_trials, dim=1)[
-                            torch.arange(B, device=selected.device), selected]
+                    if attention_work is not None:
                         self.__dict__.setdefault('_deferred_meter_requires', []).append(
-                            (self._attention_meters, won_looks.detach()))
+                            (self._attention_meters, attention_work.detach()))
                         if self.__dict__.get('_compiled_attention_spent') is not None:
-                            self._compiled_attention_spent = self._compiled_attention_spent + won_looks.detach()
+                            self._compiled_attention_spent = self._compiled_attention_spent + attention_work.detach()
                 else:
-                    for b, meter in enumerate(self._attention_meters):
-                        winner = active_winners[b]
-                        if winner >= 0:
-                            for kind, units in attention_work_trials[winner][b].items():
+                    for meter, charged, work in zip(self._attention_meters, present.tolist(), attention_work):
+                        if charged:
+                            for kind, units in work.items():
                                 meter.require(kind, units)
-            if field_trials[0] is not None:
-                iterations = choose_tensors([field.iterations for field in field_trials])
-                from functools import partial
-                from SentenceAttention import report_trials
-                self._last_sentence_field = partial(report_trials,
-                    [field.report_snapshot() for field in field_trials],
-                    wins.detach(), selected.detach(), iterations.detach())
-            if look_trials[0] is not None:
+            if sentence_field is not None:
+                self._last_sentence_field = sentence_field.report_snapshot()
+            if looks is not None:
                 self._sentence_look_fields = dict(getattr(self,'_sentence_look_fields',{}))
-                self._sentence_look_fields[sid] = (tuple(look.fields for look in look_trials)
-                    if winner_indices is None else tuple(look_trials[index].fields for index in winner_indices))
-                # Each stream's kept path's field at done (Attends.field_at_done).
+                self._sentence_look_fields[sid] = looks.fields
+                # The path's field at done (Attends.field_at_done), where it is read.
                 self._sentence_done_fields = dict(getattr(self,'_sentence_done_fields',{}))
-                self._sentence_done_fields[sid] = (() if not self._reads_done_field() else
-                    tuple(look.field_at_done() for look in look_trials)
-                    if winner_indices is None else tuple(look_trials[index].field_at_done() for index in winner_indices))
-            audit.update(sentence=sid, departure=draws[0] if draws else None, departures=tuple(draws))
+                if self._reads_done_field():
+                    self._sentence_done_fields[sid] = looks.field_at_done()
+                else:
+                    self._sentence_done_fields.pop(sid, None)
+            from SentenceCredit import path_costs
+            audit = dict(path_costs(parts), sentence=sid)
             if getattr(self, '_diagnostics_enabled', True):
                 audit.update(
-                    actions=tuple(paths), readers=tuple(dict(mse=p.parts[:, 2],
-                        predictions=p.observation.get('answer_predictions')) for p in complete_paths),
-                    narrowing_actions=tuple(None if r is None else r.actions.detach() for r in attention_trials),
-                    bind_choices=tuple(tuple(tuple({key: value.detach() if torch.is_tensor(value) else value
+                    actions=actions, reader=dict(mse=parts[:, 2],
+                        predictions=observation.get('answer_predictions')),
+                    narrowing_actions=None if reading is None else reading.actions.detach(),
+                    bind_choices=tuple(tuple({key: value.detach() if torch.is_tensor(value) else value
                         for key, value in decision.items()} for decision in plan['decisions'])
-                        for plan in observation.get('reference_plans', ())) for observation in observations))
+                        for plan in observation.get('reference_plans', ())))
                 self.__dict__.setdefault('_path_comparisons', []).append(audit)
             self._last_path_comparison = audit
-            from SentenceUnderstanding import SentenceUnderstanding
-            records = [observation['record'] for observation in observations]
-            if len(records) == 2:
-                record = SentenceUnderstanding.select(*records, wins, live=single, indices=winner_indices)
-            else:
-                record = SentenceUnderstanding.select_records(records, selected, winner_indices, live=single)
+            record = observation['record']
             self._last_sentence_understanding = record
             self._sentence_understandings[sid] = record
             if self._sentence_reconstruction:
-                from SentenceField import select_reconstructions
-                self._input_reconstructions[int(sid)] = select_reconstructions(
-                    [observation['input_reconstruction'] for observation in observations], selected)
-            self._sentence_trial = None
-            self._sentence_trial_costs.append(costs)
-            self._sentence_winners.append(wins)
+                from SentenceField import kept_reconstruction
+                self._input_reconstructions[int(sid)] = kept_reconstruction(observation['input_reconstruction'])
+            self._sentence_path_costs.append(audit['costs'])
             if not self._sentence_training and torch.is_grad_enabled():
                 # Raw forward has not backpropagated. Expose its current
                 # numerical root to callers, while the committed history and
@@ -23358,72 +23284,57 @@ class BasicModel(BaseModel):
                           tuple(v.detach() for v in chosen[2]))
             activations = admitted_activations
             chosen = (chosen[0], (activations, *chosen[1][1:]), chosen[2])
-            if field_trials[0] is not None:
-                self.inputSpace._ar_grammar_leaf_mask = choose_tensors([
-                    field.grammar_leaves(source_leaf_mask) for field in field_trials])
-                if winner_indices is not None:
-                    self._sentence_read_order = tuple(field_trials[index].source_order(b) for b, index in enumerate(winner_indices))
-            elif look_trials[0] is not None and not torch.compiler.is_compiling():
-                orders = [looks.source_orders() for looks in look_trials]
-                self._sentence_read_order = tuple(orders[path][b] for b, path in enumerate(winner_indices))
-            # The sentence walk owns admission. Close may use trial scratch,
-            # but its exit must retain the selected leaves, not the old prefix.
+            if sentence_field is not None:
+                self.inputSpace._ar_grammar_leaf_mask = sentence_field.grammar_leaves(source_leaf_mask)
+                if not torch.compiler.is_compiling():
+                    self._sentence_read_order = tuple(sentence_field.source_order(b) for b in range(B))
+            elif looks is not None and not torch.compiler.is_compiling():
+                orders = looks.source_orders()
+                self._sentence_read_order = tuple(orders[b] for b in range(B))
+            # The sentence walk owns admission. Close may use the path's scratch,
+            # but its exit must retain the path's leaves, not the old prefix.
             kept_leaf_mask = self.inputSpace._ar_grammar_leaf_mask
             batch_errors = self.errors
             close_errors = Error(row_mask=present) if single else batch_errors
             previous_close_errors = getattr(self, '_sentence_close_errors', None)
             self._sentence_close_errors = close_errors
             try:
-                from SentenceField import publish, select_fields
-                field = select_fields([observation['record'].understanding_field
-                                       for observation in observations], selected, indices=winner_indices)
-                if any(path.effects is not None for path in complete_paths):
-                    from WalkTrials import ThoughtTrialState
-                    ThoughtTrialState.keep([path.effects for path in complete_paths], selected, indices=winner_indices)
+                from SentenceField import publish, kept_field
+                field = kept_field(observation['record'].understanding_field)
+                if path.effects is not None:
+                    path.effects.restore()
                 self._sentence_order_zero_field = None
-                from WholePaths import keep_output, think_kept
+                from WholePaths import keep_output, think
                 if not self._has_answer_supervision():
                     publish(self, field)
-                    think_kept(self, complete_paths, selected, sid, present, active_winners=active_winners)
-                keep_output(self, complete_paths, selected, sid, active_winners=active_winners)
+                    think(self, path, sid, present)
+                keep_output(self, path, present)
                 from Omission import observe as observe_omission
-                for index, path in enumerate(complete_paths):
-                    if 'order_zero_reverse' in path.observation:
-                        observe_omission(self, sid, path.observation['order_zero_reverse'], active=selected == index)
+                if 'order_zero_reverse' in observation:
+                    observe_omission(self, sid, observation['order_zero_reverse'])
                 from FragmentRead import leaf_positions
-                self._sentence_fragment_leaves = leaf_positions(self, look_trials, selected)
+                self._sentence_fragment_leaves = leaf_positions(self, looks, B)
                 self._pending_direct_remembers = None
-                if look_trials:
-                    rem_recs = [getattr(t, '_remember_records', None) for t in look_trials]
-                    if any(r is not None for r in rem_recs):
-                        if len(rem_recs) == 1:
-                            win_rem = rem_recs[0]
-                        else:
-                            first_r = next(r for r in rem_recs if r is not None)
-                            def _empty_like_rem():
-                                return tuple(torch.zeros_like(t) for t in first_r)
-                            win_rem = tuple(select_paths(
-                                [r if r is not None else _empty_like_rem() for r in rem_recs],
-                                selected,
-                            ))
-                        # The record by its named places: the nine fields of
-                        # each clause's tree, which records hold a clause, and
-                        # last the row's charge.
-                        from SentenceAttends import REM_VALID
-                        r_valid, r_charge = win_rem[REM_VALID], win_rem[-1]
-                        # ``ℓ_K`` once for the row's whole WFF, and ``ℓ_0``
-                        # for a row that remembered nothing.
-                        close_errors.error(
-                            'memory.remember_reconstruction',
-                            r_charge,
-                            1.0,
-                            mask=present,
-                            category='reconstruction',
-                        )
-                        if not torch.compiler.is_compiling() and bool(r_valid.any()):
-                            self._pending_direct_remembers = tuple(
-                                t.detach() for t in win_rem[:REM_VALID + 1])
-                chosen = self._commit_sentence(chosen, sid, present, observations, selected)
+                remembered = getattr(looks, '_remember_records', None)
+                if remembered is not None:
+                    # The record by its named places: the nine fields of
+                    # each clause's tree, which records hold a clause, and
+                    # last the row's charge.
+                    from SentenceAttends import REM_VALID
+                    r_valid, r_charge = remembered[REM_VALID], remembered[-1]
+                    # ``ℓ_K`` once for the row's whole WFF, and ``ℓ_0``
+                    # for a row that remembered nothing.
+                    close_errors.error(
+                        'memory.remember_reconstruction',
+                        r_charge,
+                        1.0,
+                        mask=present,
+                        category='reconstruction',
+                    )
+                    if not torch.compiler.is_compiling() and bool(r_valid.any()):
+                        self._pending_direct_remembers = tuple(
+                            t.detach() for t in remembered[:REM_VALID + 1])
+                chosen = self._commit_sentence(chosen, sid, present, observation)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:
                     loss, observed = opening_cost
@@ -23432,14 +23343,8 @@ class BasicModel(BaseModel):
                                        category='expectation')
                 from ConceptSpread import complete
                 complete(self, present, close_errors)
-                for look in dict.fromkeys(look_trials):
-                    if look is not None and look.look_credit is not None:
-                        mask = torch.zeros_like(present)
-                        for index, trial in enumerate(look_trials):
-                            if trial is look:
-                                mask |= selected == index
-                        if torch.compiler.is_compiling() or bool(mask.any()):
-                            look.look_credit.for_rows(mask).register(close_errors)
+                if looks is not None and looks.look_credit is not None:
+                    looks.look_credit.register(close_errors)
                 from IntuitionField import complete as complete_intuition
                 complete_intuition(self, present, close_errors)
                 from IdeaRead import complete as complete_idea
@@ -23463,9 +23368,8 @@ class BasicModel(BaseModel):
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
                         self._promote_layer_candidates(optimizer=self._sentence_optimizer)
-                        for look in dict.fromkeys(look_trials):
-                            if look is not None and look.look_credit is not None:
-                                look.look_credit.terms.clear()
+                        if looks is not None and looks.look_credit is not None:
+                            looks.look_credit.terms.clear()
                     self._single_sentence_objectives = None
                     # The next sentence sees state, never a previous step's graph.
                     self._percept_arrival_loss = self._percept_arrival_loss.detach()
@@ -23499,16 +23403,14 @@ class BasicModel(BaseModel):
                 if single:
                     batch_errors.merge(close_errors, detach=True, trained=False)
                 if not torch.compiler.is_compiling():
-                    for look in dict.fromkeys(look_trials):
-                        if look is not None and look.look_credit is not None:
-                            look.look_credit.terms.clear()
+                    if looks is not None and looks.look_credit is not None:
+                        looks.look_credit.terms.clear()
                 self.inputSpace._ar_grammar_leaf_mask = kept_leaf_mask
                 self._sentence_read_order = self._sentence_fragment_leaves = None
             from SentenceTraining import finish_sentence
             finish_sentence(self)
             from Meaning import expire_meaning_metadata
             expire_meaning_metadata()
-            observations.clear()
             # Later reads of a retained bank must use current where/when entries.
             self.perceptualSpace.release_sentence_banks()
             self._open_sentence_slot = None

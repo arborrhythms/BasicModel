@@ -12,95 +12,26 @@ def device(request):
     return torch.device(request.param)
 
 
-@pytest.mark.parametrize('batch_dim', [0, 1])
-def test_stream_selection_preserves_values_and_gradients_with_flat_graph(device, batch_dim):
+def test_stream_selection_preserves_values_and_gradients_with_flat_graph(device):
     from SentenceCompose import select_streams
     operations = []
     def backend(graph, inputs):
         operations.append(sum(node.op == 'call_function' for node in graph.graph.nodes))
         return graph.forward
     for batch in (4, 16):
-        values = [torch.randn(batch, 5, 3, device=device).movedim(0, batch_dim).requires_grad_()
+        values = [torch.randn(batch, 5, 3, device=device).requires_grad_()
                   for _ in range(3)]
         winners = torch.arange(batch, device=device) % 3
-        function = torch.compile(lambda values, winners: select_streams(values, winners, batch_dim=batch_dim),
+        function = torch.compile(lambda values, winners: select_streams(values, winners),
                                  backend=backend, fullgraph=True, dynamic=False)
         selected = function(values, winners)
-        expected = torch.stack([values[int(winners[row])].movedim(batch_dim, 0)[row]
-                                for row in range(batch)]).movedim(0, batch_dim)
+        expected = torch.stack([values[int(winners[row])][row] for row in range(batch)])
         torch.testing.assert_close(selected, expected, rtol=0, atol=0)
         actual_grad = torch.autograd.grad(selected.square().sum(), values, retain_graph=True)
         expected_grad = torch.autograd.grad(expected.square().sum(), values)
         for actual, wanted in zip(actual_grad, expected_grad, strict=True):
             torch.testing.assert_close(actual, wanted, rtol=0, atol=0)
     assert len(operations) == 2 and operations[0] == operations[1]
-
-
-def test_thought_retention_aligns_percept_keys_extents_and_gradients(device):
-    from Memory import ShortTermMemory
-    from PerceptField import PerceptField
-    from WalkTrials import ThoughtTrialState
-    from clock_fixtures import for_stm
-    model = for_stm(ShortTermMemory(batch=4, capacity=3, concept_dim=2))
-    fields, states = [], []
-    for keys, readings, events in [((('ps', 1), ('ps', 3)), 2, 3),
-                                   ((('ps', 2), ('ps', 3)), 3, 2),
-                                   ((('ps', 1),), 1, 4)]:
-        values = torch.randn(len(keys), 4, readings, 2, device=device, requires_grad=True)
-        locations = torch.randn(4, readings, 2, device=device)
-        field = PerceptField(keys, values, torch.randn(len(keys), 4, events, 2, device=device),
-            torch.randn(4, events, 2, device=device), locations, locations + 1,
-            when_band=torch.randn(4, readings, 4, device=device),
-            reading=torch.zeros(4, events, dtype=torch.long, device=device),
-            index=torch.arange(events, device=device)[None].expand(4, -1))
-        model.conceptualSpace._percept_field = field
-        fields.append(field)
-        states.append(ThoughtTrialState(model))
-    winners = torch.tensor([2, 0, 1, 2], device=device)
-    ThoughtTrialState.keep(states, winners)
-    kept = model.conceptualSpace._percept_field
-    assert kept.keys == (('ps', 1), ('ps', 2), ('ps', 3))
-    expected = kept.values.new_zeros(3, 4, 3, 2)
-    for row, selected in enumerate(winners.tolist()):
-        field = fields[selected]
-        for index, key in enumerate(field.keys):
-            expected[kept.keys.index(key), row, :field.values.shape[2]] = field.values[index, row]
-        torch.testing.assert_close(kept.where[row, :field.where.shape[1]], field.where[row], rtol=0, atol=0)
-        assert (kept.reading[row, field.reading.shape[1]:] == -1).all()
-    torch.testing.assert_close(kept.values, expected, rtol=0, atol=0)
-    inputs = [field.values for field in fields]
-    actual = torch.autograd.grad(kept.values.square().sum(), inputs, retain_graph=True)
-    wanted = torch.autograd.grad(expected.square().sum(), inputs)
-    for left, right in zip(actual, wanted, strict=True):
-        torch.testing.assert_close(left, right, rtol=0, atol=0)
-
-
-def test_nested_carry_and_padded_reconstruction_keep_three_paths(device):
-    from SentenceCompose import select_paths, select_rows
-    from SentenceField import select_reconstructions, selected
-    from Understanding import InputReconstruction
-    values = [torch.randn(4, 3, device=device, requires_grad=True) for _ in range(3)]
-    paths = [(value, {'nested': (value.square(), value > 0)}) for value in values]
-    winners = torch.tensor([2, 0, 1, 2], device=device)
-    compiled = torch.compile(select_paths, backend='eager', fullgraph=True)
-    actual = compiled(paths, winners)
-    expected = paths[0]
-    for index, path in enumerate(paths[1:], 1):
-        expected = select_rows(expected, path, winners == index)
-    assert torch.equal(actual[0], expected[0])
-    assert torch.equal(actual[1]['nested'][0], expected[1]['nested'][0])
-    assert torch.equal(actual[1]['nested'][1], expected[1]['nested'][1])
-    readings = [InputReconstruction(value[:, 0], value[:, :width], value[:, 1], value[:, 2],
-        value[:, 0] > 0, value[:, :width], None) for value, width in zip(values, (1, 3, 2))]
-    actual = torch.compile(select_reconstructions, backend='eager', fullgraph=True)(readings, winners)
-    expected = readings[0]
-    for index, reading in enumerate(readings[1:], 1):
-        expected = selected(expected, reading, winners == index)
-    for name in ('ideas', 'event', 'idea_cost', 'byte_cost', 'truncated', 'sentence_costs'):
-        assert torch.equal(getattr(actual, name), getattr(expected, name))
-    a = torch.autograd.grad(actual.event.square().sum(), values, retain_graph=True)
-    b = torch.autograd.grad(expected.event.square().sum(), values)
-    assert all(torch.equal(left, right) for left, right in zip(a, b))
 
 
 def test_temporal_head_publication_uses_each_stream_tick_and_restores(device):
@@ -253,24 +184,21 @@ def test_sequential_pair_publication_matches_ordinary_writer(device):
     assert result.find((SYMBOL, 23), (RELATION, 3)) == 4
 
 
-def test_kept_output_uses_each_streams_path_and_retains_prior_packed_output(device):
+def test_kept_output_is_the_paths_and_retains_prior_packed_output_where_absent(device):
     from Output import AnswerConstruction
     from WholePaths import keep_output
     def path(name, width):
         values = torch.arange(3 * width, device=device).reshape(3, width) + 10 * name
         answer = AnswerConstruction(values, None, values, values, values, (), tuple(str(name) for _ in values))
         return SimpleNamespace(construction=answer, output_trace=(values,))
-    paths = [path(i, width) for i, width in enumerate([2, 4, 7])]
     previous = path(5, 3)
-    selected = torch.tensor([1, 0, 0], device=device)
     slots = torch.tensor([True, False, True], device=device)
-    model = SimpleNamespace(inputSpace=SimpleNamespace(_sentence_present_mask=slots),
-                            _kept_path_output=previous.construction,
+    model = SimpleNamespace(_kept_path_output=previous.construction,
                             _kept_path_output_actions=previous.output_trace[0])
-    keep_output(model, paths, selected, 0, active_winners=[1, -1, 0])
-    assert model._kept_path_output.texts == ('1', '5', '0')
-    assert model._kept_path_output.surface.tolist() == [[10, 11, 12, 13], [53, 54, 55, 0], [4, 5, 0, 0]]
-    assert model._kept_path_output_actions.tolist() == [[10, 11, 12, 13], [53, 54, 55, -1], [4, 5, -1, -1]]
+    keep_output(model, path(1, 4), slots)
+    assert model._kept_path_output.texts == ('1', '5', '1')
+    assert model._kept_path_output.surface.tolist() == [[10, 11, 12, 13], [53, 54, 55, 0], [18, 19, 20, 21]]
+    assert model._kept_path_output_actions.tolist() == [[10, 11, 12, 13], [53, 54, 55, -1], [18, 19, 20, 21]]
 
 
 def test_retained_rows_keep_stream_names_local_and_translate_referent_chains(device):

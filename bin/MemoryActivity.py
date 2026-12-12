@@ -109,26 +109,6 @@ def restore(saved):
         journal.update({stream: dict(reads) for stream, reads in saved.items()})
 
 
-def select(states, winners):
-    if all(state is None for state in states):
-        return None
-    selected = {}
-    choices = winners.tolist() if torch.is_tensor(winners) else winners
-    for stream, choice in enumerate(choices):
-        state = states[choice] or {}
-        if stream in state:
-            selected[stream] = dict(state[stream])
-    # A batch-wide read is performed once if any selected path used it.
-    common = {}
-    for choice in set(choices):
-        for key, effect in (states[choice] or {}).get(None, {}).items():
-            previous = common.get(key,ReadEffect())
-            common[key] = ReadEffect(max(previous.count,effect.count), previous.written or effect.written)
-    if common:
-        selected[None] = common
-    return selected
-
-
 @torch.no_grad()
 def _apply_store_effects(store, counts, *, encounters=None, promotions=None):
     from Memory import LTM0

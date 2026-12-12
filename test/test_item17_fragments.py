@@ -20,16 +20,14 @@ def closes(monkeypatch):
     leaf_positions = FragmentRead.leaf_positions
     commit_sentence = BasicModel._commit_sentence
 
-    def capture_leaves(host, look_trials, selected):
-        latest_looks[0] = tuple(look_trials)
-        return leaf_positions(host, look_trials, selected)
+    def capture_leaves(host, looks, batch):
+        latest_looks[0] = looks
+        return leaf_positions(host, looks, batch)
 
-    def capture_commit(host, state, sid, active, observations, wins):
-        path = int(wins[0])
-        out = commit_sentence(host, state, sid, active, observations, wins)
-        looks = latest_looks[0]
-        seen.append(dict(program=observations[path]['entries'][0], slots=list(host._sentence_read_order[0]),
-                         looks=looks[path] if path < len(looks) else None))
+    def capture_commit(host, state, sid, active, observation):
+        out = commit_sentence(host, state, sid, active, observation)
+        seen.append(dict(program=observation['entries'][0], slots=list(host._sentence_read_order[0]),
+                         looks=latest_looks[0]))
         return out
 
     monkeypatch.setattr(FragmentRead, 'leaf_positions', capture_leaves)

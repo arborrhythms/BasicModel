@@ -259,11 +259,11 @@ def test_real_runbatch_steps_sentence_trials_then_batch_only_objectives(monkeypa
 
     def inspect_backward(total, *args, **kwargs):
         assert total.requires_grad
-        calls.append((model._sentence_trial or 'single') if getattr(model, '_sentence_backward', False) else 'batch')
+        calls.append('single' if getattr(model, '_sentence_backward', False) else 'batch')
         return original_backward(total, *args, **kwargs)
 
     def inspect_step(*args, **kwargs):
-        steps.append(getattr(model, '_sentence_trial', None) or ('single' if model._single_sentence_objectives is not None else 'batch'))
+        steps.append('single' if model._single_sentence_objectives is not None else 'batch')
         return original_step(*args, **kwargs)
 
     monkeypatch.setattr(model, "_backward_training_loss", inspect_backward)

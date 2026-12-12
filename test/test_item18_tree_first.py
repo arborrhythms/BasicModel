@@ -316,8 +316,9 @@ def test_comprehension_stages_native_values_without_mutating_words_or_mtm(tmp_pa
     observe = model._sentence_observation
     def completed(*args, **kwargs):
         result = observe(*args, **kwargs)
-        if kwargs.get('kept_rows') is not None:
-            for row, source in enumerate(kwargs['kept_rows']):
+        if kwargs.get('kept') is not None:
+            source = kwargs['kept']
+            for row in range(len(result['entries'])):
                 if result['entries'][row] is not None:
                     assert result['entries'][row].action_index is source['entries'][row].action_index
                     assert result['clauses'][row] is source['clauses'][row]

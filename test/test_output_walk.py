@@ -404,10 +404,6 @@ def _policy_training_probe(m, opt, questions):
         m._sentence_path_cost=path_cost
     observed['changed']=[not torch.equal(p,old) for p,old in zip(params,before)]
     observed['mask']=m._last_answer_mask.tolist()
-    audit = m._last_sentence_credit
-    observed['departure_won'] = any(bool(((audit['winner'] == index) &
-        (draw['output_round'] >= 0)).any())
-        for index, draw in enumerate(audit['departures'], 1))
     assert not hasattr(m,'_output_policy_cost')
     assert all(g is None or not bool(g.abs().any()) for row in observed['reconstruction'] for g in row)
     return observed
@@ -421,9 +417,6 @@ def test_runbatch_trains_generate_policy_from_output(supplied,eager_reading):
     opt=m.getOptimizer(lr=1e-3)
     try:
         got=_policy_training_probe(m,opt,(What.supervised(0),What.supervised(1)))
-        if got['departure_won']:
-            assert any(g is not None and bool(g.abs().sum()>0) for row in got['output'] for g in row)
-            assert any(got['changed'])
         owned=[id(p) for group in opt.param_groups for p in group['params']]
         assert all(owned.count(id(p))==1 for p in m.languageSpace.generate_parameters())
         groups=m.objective_parameter_groups(opt)
@@ -440,16 +433,13 @@ def test_runbatch_answer_availability_never_reassigns_the_decoder(eager_reading)
         for supplied in (True,False):
             m.inputSpace.data.has_supervised_outputs=supplied
             got=_policy_training_probe(m,opt,(What.supervised(0),What.supervised(1)))
-            if got['departure_won']:
-                assert any(got['changed'])
             groups=m.objective_parameter_groups(opt)
             assert not any(any(p is q for q in groups['reconstruction']) for p in m.languageSpace.generate_parameters())
         m.answer_synthesis=False
         m.inputSpace.data.has_supervised_outputs=False
         got=_policy_training_probe(m,opt,(What.inference(0, split='train'),What.inference(1, split='train')))
-        assert got['mask'] == [False, False] and not got['departure_won']
+        assert got['mask'] == [False, False]
         assert got['walk_routes'] == []
-        assert all('reconstruction_round' not in draw for draw in m._last_sentence_credit['departures'])
         groups = m.objective_parameter_groups(opt)
         assert not any(any(p is q for q in groups['reconstruction'])
                        for p in m.languageSpace.generate_parameters())
@@ -467,8 +457,6 @@ def test_runbatch_output_masks_rows_without_reassigning_decoder_credit(eager_rea
     try:
         got=_policy_training_probe(m,opt,(What.supervised(0),What.inference(1,split='train')))
         assert got['mask']==[True,False]
-        if got['departure_won']:
-            assert any(got['changed'])
     finally:
         m.End();m.symbolSpace.soft_reset()
 

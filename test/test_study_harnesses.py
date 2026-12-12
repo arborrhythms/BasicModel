@@ -126,7 +126,7 @@ def test_referent_observer_copies_pinned_words_and_ignores_stale_audits():
             return 'unchanged'
     model=Model()
     with observe_referents(model) as pending:
-        result=model._commit_sentence(None,0,torch.tensor([True]),[dict(entries=[program])],None,torch.tensor([0]))
+        result=model._commit_sentence(None,0,torch.tensor([True]),dict(entries=[program]))
         assert result=='unchanged'
     assert pending[0]['word_ids']==[3,7,4,7]
     assert pending[0]['audit'][0]['new_reference']
@@ -135,6 +135,6 @@ def test_referent_observer_copies_pinned_words_and_ignores_stale_audits():
     original=lambda *args:'unchanged'
     model._commit_sentence=original
     with observe_referents(model) as pending:
-        model._commit_sentence(None,0,torch.tensor([True]),[dict(entries=[program])],None,torch.tensor([0]))
+        model._commit_sentence(None,0,torch.tensor([True]),dict(entries=[program]))
     assert pending[0]['audit']==[]
     assert model._commit_sentence is original

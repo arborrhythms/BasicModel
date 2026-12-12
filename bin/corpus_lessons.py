@@ -319,7 +319,7 @@ def measure(config, lessons, output, *, eager=False, presentations=None, curricu
                             available=False if produced is None else produced.available,
                             bound_correct=False if meaning is None else bool(matches(model, meaning, answer)),
                             binding_cost=None if meaning is None else float(cost(model, meaning, answer)),
-                            answer_trial_costs=model._last_sentence_credit['components'][batch, :, 2].tolist()))
+                            answer_cost=float(model._last_sentence_credit['components'][batch, 2])))
                     last_diagnostic = getattr(model, '_gradient_diagnostic_seconds', 0.)
                     last_step = time.monotonic()
                 summary = present(model, split='train', optimizer=optimizer, batch_size=1,

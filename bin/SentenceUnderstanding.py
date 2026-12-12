@@ -242,65 +242,6 @@ class SentenceUnderstanding:
                             if name in ('open_field', 'extension', 'understanding_field') or torch.is_tensor(getattr(self, name))
                             else getattr(self, name) for name in self._FIELD_NAMES})
 
-    @classmethod
-    def select_records(cls, paths, winners, indices, *, live):
-        """Gather the winning sentence tensors and keep each stream's own tree."""
-        from SentenceCompose import select_streams
-        from SentenceField import select_fields
-        first = paths[0]
-        if len(paths) == 1:
-            return first
-        if any(path.open_field is not first.open_field or path.primed is not first.primed for path in paths):
-            raise RuntimeError('sentence trials must share their opening field and priming')
-        if torch.compiler.is_compiling() or indices is None:
-            choices = paths
-            selection = winners
-            owners = None
-        else:
-            used = sorted(set(indices))
-            if len(used) <= 1:
-                result = paths[used[0]] if used else first
-                return result if live else result.detached()
-            # Exclude unused paths from the backward graph, as with a uniform
-            # winner. The close has already published the tree owners for all rows.
-            choices = [paths[i] for i in used]
-            ranks = {original: new for new, original in enumerate(used)}
-            owners = [ranks[i] for i in indices]
-            selection = winners.new_tensor([ranks.get(i, 0) for i in range(len(paths))])[winners]
-        values = {}
-        with torch.set_grad_enabled(live and torch.is_grad_enabled()):
-            for name in cls._FIELD_NAMES:
-                columns = [getattr(path, name) for path in choices]
-                value = columns[0]
-                if name == 'extension' and value:
-                    value = None if owners is None else tuple(columns[i][row] for row, i in enumerate(owners))
-                elif name == 'understanding_field' and value is not None:
-                    value = select_fields(columns, selection, indices=owners)
-                elif torch.is_tensor(value) and value.ndim:
-                    value = select_streams(columns, selection)
-                values[name] = value
-        return cls(**values)
-
-    @classmethod
-    def select(cls, greedy, explore, wins, *, live=False, replay=None, indices=None):
-        """Keep a complete record. A live mixed record comes from one replay."""
-        winners = wins.long()
-        if torch.compiler.is_compiling():
-            return cls.select_records((greedy, explore), winners, None, live=live)
-        indices = winners.tolist() if indices is None else indices
-        if replay is None or not live or len(set(indices)) <= 1:
-            return cls.select_records((greedy, explore), winners, indices, live=live)
-        expected = cls.select_records((greedy, explore), winners, indices, live=False)
-        selected = replay()
-        if selected.primed is not expected.primed:
-            raise RuntimeError('kept sentence replay changed its priming snapshot')
-        with torch.no_grad():
-            for name in cls._FIELD_NAMES:
-                value, target = getattr(selected, name), getattr(expected, name)
-                if torch.is_tensor(target):
-                    torch._assert_async((value == target).all(), 'kept sentence replay changed ' + name)
-        return selected
-
 
 class SentenceRecordReader(nn.Module):
     """Answer-owned affine reading of the rest of a concluded record."""

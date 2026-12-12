@@ -269,15 +269,15 @@ def observe_referents(model):
     """Copy native occurrence audits; never infer a referent from operator use."""
     absent=object();local=model.__dict__.get('_commit_sentence',absent)
     original=model._commit_sentence;pending=[]
-    def observed(state,sid,active,observations,predictions,wins):
+    def observed(state,sid,active,observation):
         owner=model._concept_owner();before=set(owner.mtm.entries);selected=[]
         old=getattr(model,'_reference_close_audit',{})
         for batch in range(len(active)):
             if not bool(active[batch]):continue
-            program=observations[int(wins[batch])]['entries'][batch]
+            program=observation['entries'][batch]
             words=None if program is None or program.word_ids is None else program.word_ids.detach().cpu().tolist()
             selected.append((batch,words,old.get((int(sid),batch))))
-        result=original(state,sid,active,observations,predictions,wins)
+        result=original(state,sid,active,observation)
         for batch,words,previous in selected:
             audit=getattr(model,'_reference_close_audit',{}).get((int(sid),batch),())
             values=[]

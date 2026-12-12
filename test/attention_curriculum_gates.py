@@ -60,12 +60,10 @@ def present(model, stage, *, train=False, optimizer=None):
         result=observation(model)
         raw=model._last_sentence_field
         record=model._last_sentence_understanding
-        trials=raw['trials']
         owned = model._last_understanding.input_reconstruction
         orders, counts = [], []
         for b in range(B):
-            selected = trials[int(raw['selected'][b])]
-            order = [int(read['index']) for read in selected['reads'] if bool(read['rows'][b])]
+            order = [int(read['index']) for read in raw['reads'] if bool(read['rows'][b])]
             orders.append(order); counts.append(len(order))
         readbacks = [' '.join(row) for row in words_from_field(owned.event, record.open_field.where, orders)]
         bad = owned.truncated
@@ -74,7 +72,7 @@ def present(model, stage, *, train=False, optimizer=None):
             free_readbacks=free_text,free_exact=sum(a==b for a,b in zip(free_text,fields)),
             inverse_unavailable=serial(bad),orders=orders,
             word_rows=serial(record.word_rows),word_ids=serial(model.inputSpace._ar_word_concept_ids))
-        single_reads=all(n==int(active) for trial in result['trials'] for read in trial['reads']
+        single_reads=all(n==int(active) for read in result['reads']
                     for n,active in zip(read['supported_words'],read['active'],strict=True))
         complete=counts==[len(text.split()) for text in fields]
         result['read_gate_passed']=single_reads and complete and all(

@@ -459,7 +459,7 @@ def main():
                                    for step in walk.decisions]
                         shared_arrivals = methods['tolist'](predictor.context_count[:len(counts)] - counts)
                         shared_updates = methods['tolist'](predictor.updates - updates)
-                        trial_audit.append(dict(kind=model._sentence_trial, shared_tables_changed=previous != after,
+                        trial_audit.append(dict(shared_tables_changed=previous != after,
                                                 before=previous, after=after, interpreted_by_look=indices,
                                                 shared_native_arrivals=shared_arrivals,
                                                 shared_native_updates=shared_updates))
@@ -479,7 +479,6 @@ def main():
                 Codebook.lookup_rows, SentenceAttends.Attends.run = lookup, looks
             if args.path_audit:
                 record['trial_growth'] = trial_audit
-                record['selected_paths'] = model._last_sentence_credit['winner'].tolist()
             record['percept_addresses'] = dict(total=percept_addresses.total(),
                 distinct=len(percept_addresses), repeated=percept_addresses.total() - len(percept_addresses))
             record['host_census'] = dict(update=dict(host), sentence=dict(in_sentence), looks=dict(at_look),

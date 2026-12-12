@@ -702,12 +702,11 @@ def test_openings_are_compared_with_openings(tmp_path, monkeypatch):
 
 @pytest.mark.usefixtures('taught_models')
 def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back(tmp_path, monkeypatch):
-    """(c) A sentence read in training: every trial shares the one reading.
+    """(c) A sentence read in training has one reading.
     The reading's first look has the opening one step back and reads the
     opening's trace; at the sentence's end the unit delay holds the last
-    look of the reading the winning trial kept, for each stream. The same
-    choice made by hand over two paths with different kept fields writes
-    the chosen one's and nothing of the other's."""
+    look of the reading, for each stream. Keeping a path by hand writes
+    its kept fields."""
     from types import SimpleNamespace
     from test_item18_expect import read
     import SentenceAttends
@@ -715,15 +714,15 @@ def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back
     owner = model._concept_owner()
     kept, keep = [], SentenceAttends.Attends.keep
 
-    def recorded_keep(paths, winners):
-        kept.append((list(paths), winners.clone()))
-        return keep(paths, winners)
-    monkeypatch.setattr(SentenceAttends.Attends, 'keep', staticmethod(recorded_keep))
+    def recorded_keep(path):
+        kept.append(path)
+        return keep(path)
+    monkeypatch.setattr(SentenceAttends.Attends, 'keep', recorded_keep)
     try:
         paths = _looks_recorded(monkeypatch, model)
         model.train()
         read(model, 'delta gamma beta alpha', training=True)
-        measured = dict(paths=len(paths), winners=[w.tolist() for _, w in kept],
+        measured = dict(paths=len(paths),
                         first_previous=[float(p['previous'][0].sum()) if p['previous'] and p['previous'][0] is not None
                                         else None for p in paths],
                         opening=[None if p['opening'] is None else float(p['opening'].sum()) for p in paths])
@@ -735,26 +734,23 @@ def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back
         assert path['previous']
         assert _same(path['previous'][0], opening)
         assert _same(path['given'][0], trace)
-        trials, winners = kept[-1]
-        assert len(trials) == 1 and all(trial is path['path'] for trial in trials)
-        winner = trials[int(winners[0])]
+        winner = kept[-1]
+        assert winner is path['path']
         held = owner._concept_trace.transpose(0, 1)
         assert winner.final is not None and _same(held, winner.final[2])
         assert _same(owner._concept_delay_current.transpose(0, 1), winner.final[1])
     finally:
         model.End()
-    # By hand: two paths whose kept fields differ, stream 0 keeps path 1
-    # and stream 1 keeps path 0.
+    # By hand: a path's kept fields are written for each stream.
     V, B = 5, 2
     owner = SimpleNamespace(**{name: torch.zeros(V, B, 2) for name in (
         '_concept_delay_previous', '_concept_delay_current', '_concept_trace')})
-    finals = [tuple(torch.full((B, V, 2), float(10 * p + part)) for part in range(3)) for p in range(2)]
-    paths = [SimpleNamespace(final=final, model=SimpleNamespace(_concept_owner=lambda: owner)) for final in finals]
-    keep(paths, torch.tensor([1, 0]))
+    final = tuple(torch.full((B, V, 2), float(10 + part)) for part in range(3))
+    keep(SimpleNamespace(final=final, model=SimpleNamespace(_concept_owner=lambda: owner)))
     written = [owner._concept_delay_previous[0, :, 0].tolist(), owner._concept_delay_current[0, :, 0].tolist(),
                owner._concept_trace[0, :, 0].tolist()]
     print(written)
-    assert written == [[10., 0.], [11., 1.], [12., 2.]]
+    assert written == [[10., 10.], [11., 11.], [12., 12.]]
 
 
 def test_a_hard_reset_clears_the_opening_and_the_trace(tmp_path, monkeypatch):

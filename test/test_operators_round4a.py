@@ -120,23 +120,19 @@ def test_small_width_false_membership_certificate_matches_literal_all_pairs():
     assert errors['disjunction']>0 and errors['not_against']>0
 
 
-def test_predictor_trains_once_on_both_paths_with_detached_targets():
+def test_predictor_trains_once_on_the_path_with_detached_targets():
     from Layers import Error
     from WholePaths import objectives
     from ObjectiveOwnership import backward_owned
     parameter=torch.nn.Parameter(torch.tensor(1.))
-    targets=[torch.tensor([2.,3.,4.],requires_grad=True),torch.tensor([8.,9.,10.],requires_grad=True)]
-    registries=[]
-    for target in targets:
-        registry=Error(row_mask=torch.tensor([True,True,False]))
-        registry.error('expectation.roles',(parameter-target.detach()).square(),1.,category='expectation')
-        registries.append(registry)
-    parts=torch.zeros(3,2,3);parts[1,0,0]=1.
-    costs, weights=objectives([SimpleNamespace(registry=r) for r in registries],
-        parts,torch.tensor([True,True,False]),[dict(output_round=torch.full((3,),-1))])
+    target=torch.tensor([2.,3.,4.],requires_grad=True)
+    registry=Error(row_mask=torch.tensor([True,True,False]))
+    registry.error('expectation.roles',(parameter-target.detach()).square(),1.,category='expectation')
+    parts=torch.zeros(3,3);parts[1,0]=1.
+    costs=objectives(SimpleNamespace(registry=registry,parts=parts),torch.tensor([True,True,False]))
     backward_owned(costs,{'expectation':(parameter,)})
-    torch.testing.assert_close(parameter.grad,torch.tensor(-18.)) # targets 2, 3 and 8, 9; inactive row excluded
-    assert all(t.grad is None for t in targets)
+    torch.testing.assert_close(parameter.grad,torch.tensor(-3.)) # targets 2 and 3; inactive row excluded
+    assert target.grad is None
     optimizer=torch.optim.Adam([parameter],lr=.01);optimizer.step()
     assert optimizer.state[parameter]['step']==1
 

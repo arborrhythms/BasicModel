@@ -144,10 +144,10 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         assert all(taken[turn - 1] == 0 for turn, push in enumerate(pushes) if push)
         assert path.source_orders() == ([0, 2, 4],)
         assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[-1]
-        readings = model._sentence_look_fields[0][0]
+        readings = model._sentence_look_fields[0]
         # One entry for the open look and one for each round of the turn.
         assert len(readings) == len(taken)
-        placed = model._last_sentence_field['trials'][0]['admission'].bool()
+        placed = model._last_sentence_field['admission'].bool()
         assert int(placed.sum()) == len(words)
     finally:
         model.End()
@@ -203,7 +203,7 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
     assert int(reading.looks.sum()) == 0
 
 
-def test_explorations_keep_the_winning_fields_and_both_forecast_gradients():
+def test_the_path_keeps_its_forecast_field_and_look_cost_gradient():
     from types import SimpleNamespace
     from LookForecast import ForecastTrial
     from Memory import ModelState
@@ -213,23 +213,15 @@ def test_explorations_keep_the_winning_fields_and_both_forecast_gradients():
     owner = SimpleNamespace(_expected_knowing=torch.zeros(streams, concepts, 2))
     stm = ModelState()
     model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
-    trials, losses = [], []
-    for _ in range(3):
-        trial = object.__new__(ForecastTrial)
-        trial.owner = owner
-        trial.expected = torch.rand_like(owner._expected_knowing)
-        loss = torch.rand(2, streams, requires_grad=True)
-        trial.costs = loss, active
-        trials.append(trial)
-        losses.append(loss)
-    winners = torch.tensor([2, 0])
-    ForecastTrial.keep_forecasts(model, trials, winners)
-    expected = torch.stack((trials[2].expected[0], trials[0].expected[1]))
-    torch.testing.assert_close(owner._expected_knowing, expected, rtol=0, atol=0)
+    trial = object.__new__(ForecastTrial)
+    trial.owner = owner
+    trial.expected = torch.rand_like(owner._expected_knowing)
+    loss = torch.rand(2, streams, requires_grad=True)
+    trial.costs = loss, active
+    trial.keep(model, streams)
+    torch.testing.assert_close(owner._expected_knowing, trial.expected, rtol=0, atol=0)
     cost, seen = stm.look_costs
     assert seen.all()
-    torch.testing.assert_close(cost, torch.stack((losses[2][:, 0], losses[0][:, 1]), 1))
+    torch.testing.assert_close(cost, loss)
     cost.sum().backward()
-    assert losses[1].grad is None
-    torch.testing.assert_close(losses[2].grad, torch.tensor([[1., 0.], [1., 0.]]))
-    torch.testing.assert_close(losses[0].grad, torch.tensor([[0., 1.], [0., 1.]]))
+    torch.testing.assert_close(loss.grad, torch.ones(2, streams))

@@ -426,12 +426,6 @@ class OccurrenceCredit:
         width = 1 << max(0, (int(self.bank.surface_width) - 1).bit_length())
         return fn(self.observed, self.bank.span, self.bank.activity, width, anticipated, span)
 
-    def for_rows(self, rows):
-        from copy import copy
-        selected = copy(self)
-        selected.terms = [(error, mass, live & rows) for error, mass, live in self.terms]
-        return selected
-
     def register(self, registry):
         for error, mass, live in self.terms:
             registry.error('attention.next_observation', error, mass, mask=live,
@@ -442,19 +436,13 @@ _current_forecast_trial = None
 
 
 class ForecastTrial:
-    """Isolated per-path forecast buffers and look costs across explore/exploit paths."""
+    """The sentence path's forecast buffer and look costs, held apart from
+    the owner's until the path is kept."""
 
     def __init__(self, owner):
         self.owner = owner
         self.expected = None
         self.costs = None
-
-    def from_reading(self):
-        """An output-only departure inherits the completed reading's forecast by value."""
-        other = ForecastTrial(self.owner)
-        other.expected = self.expected
-        other.costs = self.costs
-        return other
 
     @classmethod
     def is_active(cls, owner) -> bool:
@@ -488,30 +476,10 @@ class ForecastTrial:
             stm.look_costs = prior
             _current_forecast_trial = previous
 
-    @staticmethod
-    def keep_forecasts(model, trials, selected, indices=None):
-        """Retain the winning path's expected-knowing slice and differentiable look costs."""
-        streams = torch.arange(len(selected), device=selected.device)
-        owner = trials[0].owner
-        owner._expected_knowing[:len(selected)].copy_(
-            torch.stack([trial.expected for trial in trials], 1)[streams, selected])
-        if torch.compiler.is_compiling():
-            retained = None
-        else:
-            indices = selected.tolist() if indices is None else indices
-            retained = {trials[index] for index in indices}
-        kept = None
-        for trial in dict.fromkeys(trials):
-            if trial.costs is None or (retained is not None and trial not in retained):
-                continue
-            winners = torch.zeros_like(selected, dtype=torch.bool)
-            for index, candidate in enumerate(trials):
-                if candidate is trial:
-                    winners |= selected == index
-            total, active = trial.costs
-            total, active = torch.where(winners, total, 0.), active & winners
-            kept = (total, active) if kept is None else (kept[0] + total, kept[1] | active)
-        model.conceptualSpace.stm.model_state.look_costs = kept
+    def keep(self, model, batch):
+        """Retain the path's expected-knowing slice and its differentiable look costs."""
+        self.owner._expected_knowing[:batch].copy_(self.expected)
+        model.conceptualSpace.stm.model_state.look_costs = self.costs
 
 
 def withheld_names(owner, targets, extent):

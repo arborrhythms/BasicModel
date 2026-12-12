@@ -59,21 +59,21 @@ def observation(model):
     report['identity_audit']=serial(model._sentence_reconstructions[-1][2]/math.log(256))
     staged=getattr(model,'_attention_forms',None)
     forms=None if staged is None else staged[0]
-    for source, trial in zip(model._last_sentence_field['trials'],report['trials']):
-        for read, item in zip(source['reads'],trial['reads']):
-            live = read['rows']
-            position = int(read['index'])
-            column = int((source['positions'] == position).nonzero().item())
-            item['candidate'] = [forms[b][position] if active and forms else None
-                                 for b, active in enumerate(live.tolist())]
-            item['support_size'] = [int(source['support'][b,column].ne(0).any(-1).sum()) if active else 0
-                                    for b, active in enumerate(live.tolist())]
-            item['supported_words'] = live.long().tolist()
-            item['active'] = live.tolist()
-            if 'decoded' in read:
-                item['decoded_word']=words_from_leaves(read['decoded'][:,None],live.long(),bank)
-            item.pop('decoded',None)
-        trial.pop('support',None)
+    source=model._last_sentence_field
+    for read, item in zip(source['reads'],report['reads']):
+        live = read['rows']
+        position = int(read['index'])
+        column = int((source['positions'] == position).nonzero().item())
+        item['candidate'] = [forms[b][position] if active and forms else None
+                             for b, active in enumerate(live.tolist())]
+        item['support_size'] = [int(source['support'][b,column].ne(0).any(-1).sum()) if active else 0
+                                for b, active in enumerate(live.tolist())]
+        item['supported_words'] = live.long().tolist()
+        item['active'] = live.tolist()
+        if 'decoded' in read:
+            item['decoded_word']=words_from_leaves(read['decoded'][:,None],live.long(),bank)
+        item.pop('decoded',None)
+    report.pop('support',None)
     return report
 
 
@@ -100,7 +100,7 @@ def measure(model,stage):
     report['passed']=report['exact_readbacks']==4
     if stage['name']=='two_words_in_turn':
         report['passed'] &= report['iterations']==[2]*4 and all(
-            all(n==1 for n in read['supported_words']) for read in report['trials'][0]['reads'])
+            all(n==1 for n in read['supported_words']) for read in report['reads'])
     model.flush_word_buffers();model.dispatch_soft_reset()
     return report
 

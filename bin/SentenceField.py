@@ -465,22 +465,23 @@ def read_runs(model, field):
     return runs if any(row is not None for row in runs) else None
 
 
-def selected_field(first, second, wins):
-    """Publish each stream's kept generated field, with one union of its rows."""
-    return select_fields((first, second), wins.long())
+def kept_field(field):
+    """The path's field as its sentence keeps it: its readings, places and
+    wires alone, each identity at one row (a repeated identity's last), the
+    rows in the order of their identities."""
+    return select_fields((field,), torch.zeros(field.where.shape[0], dtype=torch.long, device=field.where.device))
 
 
-def select_fields(fields, winners, *, indices=None):
-    """Align candidate identities once, then gather all retained streams."""
+def select_fields(fields, winners):
+    """Align the fields' identities once, then gather each stream from the
+    field that holds it (``winners`` ``[B]``, an index into ``fields``)."""
     from SentenceCompose import select_streams
     if not torch.is_tensor(winners):
         winners = torch.as_tensor(winners, device=fields[0].evidence.device, dtype=torch.long)
     compiling = torch.compiler.is_compiling()
-    # These two host schema choices preserve the compact public field shape.
+    # This host schema choice preserves the compact public field shape.
     # All numerical retention below is independent of the number of streams.
-    if indices is None and not compiling:
-        indices = winners.tolist()
-    checked = range(len(fields)) if compiling or indices is None else indices
+    checked = range(len(fields)) if compiling else winners.tolist()
     # The selected field is of the kind of those it is selected from.
     kind = type(fields[0]) if all(type(field) is type(fields[0]) for field in fields) else ConceptualField
     width = max(fields[index].evidence.shape[2] for index in checked)
@@ -883,31 +884,9 @@ def completed(model):
 _RECONSTRUCTION_FIELDS = ('ideas', 'event', 'idea_cost', 'byte_cost', 'truncated', 'sentence_costs', 'percepts')
 
 
-def select_reconstructions(readings, winners):
-    """Gather all retained reconstructions, padding their public byte extents."""
-    from SentenceCompose import select_padded
-    values = {}
-    for name in _RECONSTRUCTION_FIELDS:
-        columns = [getattr(reading, name) for reading in readings]
-        if all(column is None for column in columns):
-            values[name] = None
-            continue
-        if any(column is None for column in columns):
-            raise ValueError('sentence reconstructions must share their tensor fields')
-        values[name] = select_padded(columns, winners)
-    return InputReconstruction(**values)
-
-
-def selected(first, second, wins):
-    """Keep each stream's input result from its selected sentence trial."""
-    def choose(a, b):
-        if a is None and b is None:
-            return None
-        if a.shape != b.shape:
-            # Two trials may paste over buffers of different extents.
-            shape = [max(x, y) for x, y in zip(a.shape, b.shape)]
-            pad = lambda t: F.pad(t, [n for d in reversed(range(t.ndim)) for n in (0, shape[d] - t.shape[d])])
-            a, b = pad(a), pad(b)
-        return torch.where(wins.reshape((-1,) + (1,) * (a.ndim - 1)), b, a)
-    return InputReconstruction(**{name: choose(getattr(first, name), getattr(second, name))
-                                 for name in _RECONSTRUCTION_FIELDS})
+def kept_reconstruction(reading):
+    """The path's reconstruction as its sentence keeps it: its own copy of
+    each tensor, with its gradient, which a later staging does not overwrite."""
+    values = {name: getattr(reading, name) for name in _RECONSTRUCTION_FIELDS}
+    return InputReconstruction(**{name: None if value is None else value.clone()
+                                 for name, value in values.items()})

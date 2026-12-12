@@ -182,6 +182,6 @@ def test_live_grammar_uses_sparse_index_dense_nonzero_roots_and_exact_rung0(monk
         assert record is not None
         assert record.primed.forms is not None
         assert identity.audit()['reconstruction_errors'] == 0
-        assert model._last_sentence_credit['components'][:,:,0].isfinite().all()
+        assert model._last_sentence_credit['components'][:,0].isfinite().all()
     finally:
         model.End(); model.symbolSpace.soft_reset()

@@ -114,21 +114,21 @@ def count_program(program, language):
 
 @contextmanager
 def observe_kept_programs(model):
-    """Read only winning, active programs at the existing commit boundary."""
+    """Read only the active streams' programs at the existing commit boundary."""
     absent = object()
     local = model.__dict__.get('_commit_sentence', absent)
     original = model._commit_sentence
     reading = dict(counts=Counter(), sentences=0)
-    def observed(state, sid, active, observations, wins):
-        # Native sentence references expire during commit. Read the selected
+    def observed(state, sid, active, observation):
+        # Native sentence references expire during commit. Read the path's
         # journal while pinned, then publish counts only if commit succeeds.
         counts, sentences = Counter(), 0
         for batch in range(len(active)):
             if bool(active[batch]):
-                program = observations[int(wins[batch])]['entries'][batch]
+                program = observation['entries'][batch]
                 counts.update(count_program(program, model.languageSpace))
                 sentences += 1
-        result = original(state, sid, active, observations, wins)
+        result = original(state, sid, active, observation)
         reading['counts'].update(counts)
         reading['sentences'] += sentences
         return result

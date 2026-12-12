@@ -1034,12 +1034,9 @@ gives the owners, the sides and the complete term inventory.
 Meronomy is the only retained text mode. Every retained serial grammar reading
 reconstructs through its understanding. Grammar-free configurations retain
 perceptual reconstruction. A sentence with no admitted surface candidate has
-no reconstruction term and is counted. Keep and credit read $R + A$ over whole
-paths: each stream keeps its strictly cheapest complete path, ties keeping the
-greedy one, and expectation is excluded from the comparison and trains only
-its own maps. The answer cost has one exposure per sentence, given to the
-kept path and shared with the paths whose departure is in compose and their
-greedy path.
+no reconstruction term and is counted. A sentence has one complete path,
+costed $R + A$; expectation is excluded from that cost and trains only
+its own maps. The answer cost has one exposure per sentence, on that path.
 
 ### Why MSE over Embeddings (not Cross-Entropy)
 

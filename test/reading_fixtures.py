@@ -400,10 +400,7 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     view['meanings'] = [None if value is None else value.meaning for value in view['clauses']]
     if discourse is not None:
         discourse._prepare_expectation_documents([document], active, 1)
-    # The winner is the index of the kept path, as the sentence close passes
-    # it: item 1.5 gathers the retained streams by that index.
-    BasicModel._commit_sentence(owner, state, sid, active, [view],
-                               torch.zeros(1, dtype=torch.long))
+    BasicModel._commit_sentence(owner, state, sid, active, view)
     return owner, view, None
 
 

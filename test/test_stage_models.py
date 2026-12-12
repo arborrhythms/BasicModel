@@ -92,16 +92,15 @@ def test_operator_observer_counts_only_kept_active_program_and_restores_method()
     class Model:
         languageSpace=language
         calls=0
-        def _commit_sentence(self, state, sid, active, observations, wins):
+        def _commit_sentence(self, state, sid, active, observation):
             self.calls+=1
             # The native journal is no longer readable after commit.
             program.leaves=None
             return token
     model=Model()
-    observations=[dict(entries=[None,None]),dict(entries=[program,None])]
+    observation=dict(entries=[program,None])
     with observe_kept_programs(model) as reading:
-        assert model._commit_sentence(None,0,torch.tensor([True,False]),observations,
-            torch.tensor([1,0])) is token
+        assert model._commit_sentence(None,0,torch.tensor([True,False]),observation) is token
     assert reading==dict(counts={'definite':1},sentences=1)
     assert model.calls==1 and '_commit_sentence' not in model.__dict__
 

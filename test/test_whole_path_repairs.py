@@ -9,16 +9,15 @@ def test_output_retains_last_active_sentence_per_stream():
     from Output import AnswerConstruction
     from WholePaths import keep_output
 
-    model = NS(inputSpace=NS(_sentence_present_mask=torch.tensor([True, True])))
+    model = NS()
     def path(values, texts, actions):
         x = torch.tensor(values, dtype=torch.float32)[:, None, :]
         return NS(construction=AnswerConstruction(x, None, x, x, x, (), texts),
                   output_trace=(torch.tensor(actions),))
     first = path([[1., 2.], [3., 4.]], ('first', 'earlier'), [[1, 2], [3, 4]])
     second = path([[0., 0., 0.], [5., 6., 7.]], ('', 'last'), [[-1, -1, -1], [5, 6, 7]])
-    keep_output(model, [first], torch.zeros(2, dtype=torch.long), 0)
-    model.inputSpace._sentence_present_mask = torch.tensor([False, True])
-    keep_output(model, [second], torch.zeros(2, dtype=torch.long), 0)
+    keep_output(model, first, torch.tensor([True, True]))
+    keep_output(model, second, torch.tensor([False, True]))
     assert model._kept_path_output.texts == ('first', 'last')
     for name in ('actual', 'concepts', 'percepts', 'surface'):
         torch.testing.assert_close(getattr(model._kept_path_output, name)[:, 0],
@@ -31,49 +30,33 @@ def test_only_the_admitted_reconstruction_trains_at_sentence_exit():
     from WholePaths import objectives
     active = torch.ones(1, dtype=torch.bool)
     parameter = torch.nn.Parameter(torch.tensor(1.))
-    paths = []
-    for _ in range(3):
-        errors = Error(row_mask=active)
-        for name, category, owner in (
-            ('reconstruction', 'reconstruction', 'reconstruction'),
-            ('expectation', 'expectation', 'expectation'),
-            ('compose.lesson', 'grammar', 'compose_lesson'),
-            ('generate.lesson', 'grammar', 'generate_lesson'),
-            ('attention', 'other', 'attention'),
-            ('regularizer', 'reg', 'reconstruction')):
-            errors.add(name, parameter[None], category=category, objective=owner)
-        errors.add('answer', parameter[None], category='prediction', objective='output')
-        paths.append(NS(registry=errors))
-    parts = torch.tensor([[[1., 1., 1.], [2., 1., 1.], [3., 1., 1.]]])
-    draws = [dict(output_round=torch.tensor([-1])) for _ in range(2)]
-    costs, weights = objectives(paths, parts, active, draws)
-    torch.testing.assert_close(costs['reconstruction'], parameter)
-    for name in ('expectation', 'compose_lesson', 'generate_lesson',
-                 'attention', 'penalty.reconstruction', 'penalty.expectation', 'penalty.attention'):
-        torch.testing.assert_close(costs[name], 2 * parameter)
-    torch.testing.assert_close(costs['output'], parameter)
-    torch.testing.assert_close(costs['penalty.output'], parameter)
-    assert weights.tolist() == [[1., 0., 0.]]
+    errors = Error(row_mask=active)
+    for name, category, owner in (
+        ('reconstruction', 'reconstruction', 'reconstruction'),
+        ('expectation', 'expectation', 'expectation'),
+        ('compose.lesson', 'grammar', 'compose_lesson'),
+        ('generate.lesson', 'grammar', 'generate_lesson'),
+        ('attention', 'other', 'attention'),
+        ('regularizer', 'reg', 'reconstruction')):
+        errors.add(name, parameter[None], category=category, objective=owner)
+    errors.add('answer', parameter[None], category='prediction', objective='output')
+    costs = objectives(NS(registry=errors, parts=torch.tensor([[1., 1., 1.]])), active)
+    for name in ('reconstruction', 'expectation', 'compose_lesson', 'generate_lesson',
+                 'attention', 'penalty.reconstruction', 'penalty.expectation', 'penalty.attention',
+                 'output', 'penalty.output'):
+        torch.testing.assert_close(costs[name], parameter)
 
 
-def test_reconstruction_gradient_follows_each_streams_selected_path():
+def test_reconstruction_gradient_follows_the_sentences_present_streams():
     from Layers import Error
     from WholePaths import objectives
     active = torch.tensor([True, True, False])
-    values = [torch.ones(3, requires_grad=True) for _ in range(3)]
-    paths = []
-    for value in values:
-        errors = Error(row_mask=active)
-        errors.add('reconstruction_order_zero', value, category='reconstruction')
-        paths.append(NS(registry=errors))
-    parts = torch.zeros(3, 3, 3)
-    parts[:, :, 0] = torch.tensor([[3., 2., 1.], [1., 2., 3.], [2., 1., 3.]])
-    draws = [dict(output_round=torch.full((3,), -1)) for _ in range(2)]
-    costs, _ = objectives(paths, parts, active, draws)
+    value = torch.ones(3, requires_grad=True)
+    errors = Error(row_mask=active)
+    errors.add('reconstruction_order_zero', value, category='reconstruction')
+    costs = objectives(NS(registry=errors, parts=torch.zeros(3, 3)), active)
     costs['reconstruction'].backward()
-    torch.testing.assert_close(values[0].grad, torch.tensor([0., .5, 0.]))
-    assert values[1].grad is None
-    torch.testing.assert_close(values[2].grad, torch.tensor([.5, 0., 0.]))
+    torch.testing.assert_close(value.grad, torch.tensor([.5, .5, 0.]))
 
 
 def test_free_percept_reconstruction_excludes_omitted_places(monkeypatch):
@@ -193,7 +176,6 @@ def test_extension_attachment_keeps_reference_plans_on_the_scored_clause(tmp_pat
     record = SentenceUnderstanding(root,root[:,None].expand(-1,3,-1),depth,root[:,None],
         depth[:,None],root[:,None].expand(-1,4,-1),torch.full((1,4),-1),
         torch.ones(1,4,dtype=torch.bool),None,torch.tensor(0),open_field=field)
-    model._sentence_trial = 'base'
     model._component_reading = True
     checked = []
     try:
@@ -246,17 +228,16 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
             events.append('look')
             return look(path, **kwargs)
 
-        def measured(paths, parts, active, draws, **kwargs):
-            costs, weights = objectives(paths, parts, active, draws, **kwargs)
+        def measured(path, active):
+            costs = objectives(path, active)
             # The reconstruction goes down from the open field's values after
             # priming (ConceptualField.primed); its evidence is gathered from them.
             grad, = torch.autograd.grad(costs['reconstruction'], opened[0].primed,
                                         retain_graph=True)
             assert torch.isfinite(grad).all() and grad.abs().sum() > 0
-            for path in paths:
-                torch.testing.assert_close(path.observation['input_reconstruction'].event, returned[0])
+            torch.testing.assert_close(path.observation['input_reconstruction'].event, returned[0])
             events.append('cost')
-            return costs, weights
+            return costs
 
         monkeypatch.setattr(SentenceField, 'reconstruction', inverted)
         monkeypatch.setattr(Attends, 'run', observed)

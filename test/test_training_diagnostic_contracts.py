@@ -58,7 +58,7 @@ def test_diagnostic_failure_does_not_abort_real_training(monkeypatch):
     calls = []
     original = optimizer.step
     def step(*a, **kw):
-        calls.append(getattr(model, '_sentence_trial', None))
+        calls.append(None)
         return original(*a, **kw)
     optimizer.step = step
     def unavailable(*a, **kw):

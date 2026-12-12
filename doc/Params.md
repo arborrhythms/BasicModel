@@ -969,7 +969,7 @@ concepts (no mask at the opening, attention fully open). With `primingDecay`
 zero, `symbolExpectationGain` zero and attention open it is the field spread
 once. The request of `attend` reads the trace in place of the last look's
 field spread once, and the trace carries on into the next sentence's opening.
-Each path of a sentence keeps its own, and the winning path's is kept at the
+The sentence's path keeps its own, which is kept at the
 sentence's end. A hard reset clears what is kept, the opening's field and the
 trace, so nothing is one step back across a document's boundary. On by
 default (Alec, 2026-11-27).

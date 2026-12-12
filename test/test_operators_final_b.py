@@ -135,7 +135,7 @@ def forced_prefix_certificate():
         percept=charge('reconstruction.free_percept')
         reads.append(dict(texts=texts, unavailable=unavailable.tolist(),
             residual=(op.compose(left,right)-root).square().sum(-1).tolist(),
-            R=m._last_sentence_credit['components'][:,0,0].tolist(),
+            R=m._last_sentence_credit['components'][:,0].tolist(),
             content_cost=content.detach().tolist(),
             percept_cost=percept.detach().tolist(),
             leaf_cost=(content+percept).detach().tolist(),

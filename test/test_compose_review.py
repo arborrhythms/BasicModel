@@ -86,12 +86,3 @@ def test_sampling_temperature_is_read_from_the_shared_xml_element():
     finally:
         model.End()
         model.symbolSpace.soft_reset()
-
-
-@pytest.mark.parametrize('explore_loss, expected', [(1., True), (2., False), (3., False)])
-def test_only_a_strictly_lower_loss_commits_the_alternative(explore_loss, expected):
-    from SentenceCredit import comparison
-    parts = torch.tensor([[[2., 0., 0.], [explore_loss, 0., 0.]]])
-    audit = comparison(parts, torch.tensor([True]))
-    assert audit['wins'].item() is expected
-    assert audit['winner'].item() == int(expected)

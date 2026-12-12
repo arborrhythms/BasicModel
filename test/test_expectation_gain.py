@@ -92,13 +92,10 @@ def test_unlabelled_admitted_word_has_no_prior_and_passes_whole():
     assert not result.loss.any()
 
 
-def test_trial_keep_and_credit_use_same_r_plus_a_judge():
-    from SentenceCredit import comparison
-    parts = torch.tensor([[[1., 0., 3.], [2., 999., 0.]]])
-    result = comparison(parts, torch.tensor([True]))
-    assert result['wins'].item()
-    assert not result['policy_against_keep'].item()
-    torch.testing.assert_close(result['costs'], torch.tensor([[4.,2.]]))
+def test_path_cost_is_r_plus_a_without_the_expectation():
+    from SentenceCredit import path_costs
+    parts = torch.tensor([[1., 0., 3.], [2., 999., 0.]])
+    torch.testing.assert_close(path_costs(parts)['costs'], torch.tensor([4., 2.]))
 
 
 

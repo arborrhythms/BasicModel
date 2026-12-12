@@ -179,17 +179,15 @@ def test_parallel_input_without_composed_sentences_books_only_field_reconstructi
         model.End(); model.symbolSpace.soft_reset()
 
 
-def test_kept_input_reconstruction_selects_each_stream_and_its_graph():
+def test_kept_input_reconstruction_is_a_copy_on_the_readings_graph():
     from Understanding import InputReconstruction
-    from SentenceField import selected
+    from SentenceField import kept_reconstruction
     first = torch.arange(2., requires_grad=True)
-    second = (torch.arange(2.) + 4).requires_grad_()
-    def product(value):
-        return InputReconstruction(value[:, None, None], value[:, None, None], value, value,
-            value > 2, value[:, None], value[:, None, None])
-    kept = selected(product(first), product(second), torch.tensor([False, True]))
-    torch.testing.assert_close(kept.byte_cost, torch.tensor([0., 5.]))
+    reading = InputReconstruction(first[:, None, None], first[:, None, None], first, first,
+        first > 2, first[:, None], first[:, None, None])
+    kept = kept_reconstruction(reading)
+    torch.testing.assert_close(kept.byte_cost, torch.tensor([0., 1.]))
     torch.testing.assert_close(kept.percepts[:, 0, 0], kept.byte_cost)
-    a, b = torch.autograd.grad(kept.byte_cost.sum(), (first, second))
-    torch.testing.assert_close(a, torch.tensor([1., 0.]))
-    torch.testing.assert_close(b, torch.tensor([0., 1.]))
+    assert kept.byte_cost is not reading.byte_cost
+    a, = torch.autograd.grad(kept.byte_cost.sum(), (first,))
+    torch.testing.assert_close(a, torch.tensor([1., 1.]))

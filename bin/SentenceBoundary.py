@@ -79,7 +79,7 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
             '_path_comparisons', '_sentence_walk_residuals',
             '_sentence_output_walk_credits', '_sentence_order_zero_field', '_last_answer_construction',
             '_last_closing_thoughts', '_intuition_bracket',
-            '_concept_prediction', '_wordline_states', '_last_mtm_flushed_rows'))):
+            '_concept_prediction', '_last_mtm_flushed_rows'))):
         for name in names:
             if hasattr(owner, name):
                 setattr(owner, name, detached(getattr(owner, name)))

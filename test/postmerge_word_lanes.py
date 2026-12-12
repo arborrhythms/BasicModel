@@ -275,13 +275,12 @@ def main():
         result=commit(model,*a,**kw)
         if model.training:
             count+=1
-            state,sid,active,observations,wins=a
+            state,sid,active,selected=a
             owner=model._concept_owner()
             orders=defaultdict(int)
             for row in owner._row_to_concept():orders[owner._row_order(row)]+=1
             comparisons=[]
             for b in active.nonzero().flatten().tolist():
-                selected=observations[int(wins[b])]
                 comprehension = selected['comprehensions'][b]
                 selected_choices = () if comprehension is None else choices.get(id(comprehension))
                 with (args.output/'objects.jsonl').open('a') as f:

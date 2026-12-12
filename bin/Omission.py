@@ -291,15 +291,13 @@ def correct_spans(raw, decoded, spans):
     return equal.reshape(spans.shape[:-1])
 
 
-def observe(model, sid, reverse, *, active=None):
+def observe(model, sid, reverse):
     targets = target(model)
     if targets is None or not model.training:
         return
     raw = targets['raw'][:, 0]
     decoded = reverse.materialize()[:, 0]
     valid = targets['counted'] & (targets['sentences'] == sid)[..., None]
-    if active is not None:
-        valid = valid & active[:, None, None]
     correct = valid & correct_spans(raw, decoded, targets['spans'])
     draw = targets['draw']
     model.omission.observe(correct, valid, Draw(draw.words, draw.forms, draw.protected[sid], draw.drawn))

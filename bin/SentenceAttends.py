@@ -2531,24 +2531,14 @@ class Attends:
             src = observed if post is None else post
             post_buf.copy_(src.transpose(0, 1))
 
-    @staticmethod
-    def keep(paths, winners):
-        """At a sentence's end the kept field of each stream's winning path
-        (``winners`` ``[B]``, an index into ``paths``) is what the unit delay
-        holds; a discarded path leaves nothing in it."""
-        held = [getattr(path, 'final', None) for path in paths]
-        first = next((value for value in held if value is not None), None)
-        if first is None:
+    def keep(self):
+        """At a sentence's end the field its path kept is what the unit
+        delay holds; a path that looked at nothing leaves it as it was."""
+        final = getattr(self, 'final', None)
+        if final is None:
             return
-        owner = next(path for path in paths if getattr(path, 'final', None) is not None).model._concept_owner()
-        held = [first if value is None else value for value in held]
-        posts = [getattr(getattr(path, '_look_inputs', None), 'current', None) for path in paths]
-        first_post = next((p for p in posts if p is not None), None)
-        posts = [first_post if p is None else p for p in posts]
-        streams = torch.arange(len(winners), device=winners.device)
-        post = None if first_post is None else torch.stack(posts, 1)[streams, winners]
-        Attends._commit(owner, tuple(torch.stack([value[part] for value in held], 1)[streams, winners]
-                                   for part in range(3)), post=post)
+        post = getattr(getattr(self, '_look_inputs', None), 'current', None)
+        Attends._commit(self.model._concept_owner(), tuple(final[part] for part in range(3)), post=post)
 
 
 def aligned(to, ids, evidence):

@@ -3,9 +3,8 @@ import pytest
 import torch
 
 
-@pytest.mark.parametrize('trial', ['exploit', 'explore'])
 @pytest.mark.parametrize('compiled', [False, True])
-def test_trial_and_batch_answer_leave_the_decoder_to_reconstruction(monkeypatch, trial, compiled):
+def test_sentence_and_batch_answer_leave_the_decoder_to_reconstruction(monkeypatch, compiled):
     import util
     from Meaning import ConceptualMeaning
     from Output import AnswerDerivation
@@ -39,7 +38,6 @@ def test_trial_and_batch_answer_leave_the_decoder_to_reconstruction(monkeypatch,
     from dataclasses import replace
     understanding = replace(understanding, conceptual_state=idea, sentence_states=fields)
     model._sentence_training = True
-    model._sentence_trial = trial
     model._output_policy_cost = None
     try:
         result = model.reverseOutput(understanding, held)
@@ -55,7 +53,7 @@ def test_trial_and_batch_answer_leave_the_decoder_to_reconstruction(monkeypatch,
         backward_owned({'output': result.percepts.square().mean()}, owners)
         assert all(p.grad is None for p in params)
         assert any(p.grad is not None and p.grad.norm() > 0 for p in owners['output'])
-        model._sentence_trial = None
+        model._sentence_training = False
         optimizer.zero_grad(set_to_none=True)
         result = model.reverseOutput(understanding, held)
         assert model._output_policy_cost is None

@@ -330,7 +330,7 @@ def test_basicmodel_diagnostics_opt_out_keeps_credit():
         assert "_path_comparisons" not in model.__dict__
         assert "_last_open_attention" not in model.__dict__
         credit = model._last_sentence_credit
-        assert credit["winner"].shape[0] == len(texts)
+        assert credit["costs"].shape[0] == len(texts)
     finally:
         default_dev, dev_str, backend, mode = saved
         torch.set_default_device(default_dev)

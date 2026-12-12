@@ -129,18 +129,6 @@ def test_pending_query_shape_keeps_its_missing_operand_open():
     assert open_slots(value) == (('referent', 2),)
 
 
-def test_expectation_cannot_change_departure_or_keep():
-    from SentenceCredit import comparison
-    parts = torch.tensor([[[2., 100., 0.], [2., 0., 0.]],
-                          [[2., 100., 0.], [3., 0., 0.]],
-                          [[2., 0., 2.], [2., 100., 0.]]])
-    audit = comparison(parts, torch.ones(3, dtype=torch.bool))
-    assert audit['costs'].tolist() == [[2., 2.], [2., 3.], [4., 2.]]
-    assert audit['wins'].tolist() == [False, False, True]
-    assert not audit['delta'][:, 1].eq(0).any()
-    assert audit['deciding'] == ['tie:greedy', 'reconstruction', 'answer']
-
-
 def test_determiner_scope_cannot_reopen_at_an_enclosing_bare_operation():
     from Interpret import InterpretLayer
     from ClauseScope import ClauseScope

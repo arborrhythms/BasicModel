@@ -130,20 +130,16 @@ def test_latest_verb_replaces_state_and_two_aliases_share_description_join():
 
 
 
-@pytest.mark.parametrize('keep_second', (False, True))
-def test_trial_values_are_isolated_and_only_selected_values_commit(keep_second):
-    from SentenceCompose import select_rows
+def test_an_events_value_leaves_its_start_and_commits():
     walk,original = start(torch.tensor([[.2,.3]]))
-    first = event(walk,original,torch.tensor([[.8,.1]]),index=1,column=1)
-    second = event(walk,original,torch.tensor([[.1,.9]]),index=1,column=1)
-    kept = select_rows(first,second,torch.tensor([keep_second]))
+    kept = event(walk,original,torch.tensor([[.8,.1]]),index=1,column=1)
     torch.testing.assert_close(working_value(original,512),torch.tensor([[.2,.3]]))
     original_value = working_value(original,512)[0]
     pool, owner = reference_pool({address(1): original_value})
     pool.open(address(1),kind=None,when=1,value=original_value)
     pool.event(address(1), address(2), verb=202, role=0, when=2, before=original_value)
     owner._test_member_values[address(2)] = working_value(kept,512)[0].detach().clone()
-    torch.testing.assert_close(pool.value_of(address(1)),working_value(second if keep_second else first,512)[0])
+    torch.testing.assert_close(pool.value_of(address(1)),working_value(kept,512)[0])
     assert not pool.value_of(address(1)).requires_grad
 
 

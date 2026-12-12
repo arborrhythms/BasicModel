@@ -51,8 +51,8 @@ surprise. The interpretation decision records the request, scores and choice
 probabilities used to inspect or train the grammar. The occurrence columns in the same STM record identify the
 selected word, whether it had alternatives, and the probabilities of its
 selection and proposal. Its place and code are read from the sentence bank. The chunk for the look holds the returned percepts and their
-activity. Each trial carries its own history. The concept and percept forecast
-errors accumulate in two totals per stream, and the winning path supplies the
+activity. The concept and percept forecast
+errors accumulate in two totals per stream, and the sentence's path supplies the
 totals charged at sentence close.
 
 A temporal sequence has one head. A single look can leave one idea.

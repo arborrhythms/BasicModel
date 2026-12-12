@@ -57,7 +57,7 @@ def test_every_entry_writes_once_with_one_trial_and_no_optimizer(tmp_path, monke
                 model.post_tick_compact()
         assert len(writes) == 2
         assert set(model._sentence_fields) == {0}
-        assert all(cost.shape == (1, 1) for cost in model._sentence_trial_costs)
+        assert all(cost.shape == (1,) for cost in model._sentence_path_costs)
         assert model._open_sentence_slot is None
         assert not model._reconstruction_stack()._choice_mask.any()
         for name, value in model.languageSpace._tree_layer(2).chooser.named_parameters():

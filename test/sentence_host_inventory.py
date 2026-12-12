@@ -257,7 +257,7 @@ class ProfileObserver:
         def measured_path(path, *args, **kwargs):
             result = path_run(path, *args, **kwargs)
             self.walks.append(dict(owner='sentence', rounds=path.walk.state.steps_taken,
-                                  looks=len(path.fields), departure=path.draw is not None))
+                                  looks=len(path.fields)))
             return result
         patch.setattr(Attends, 'run', measured_path)
 

@@ -63,7 +63,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         # Input staging also builds a detached reporting slab. Count the
         # live word perception of the one reading.
         if torch.is_grad_enabled() and not torch.compiler.is_compiling():
-            perceived.append((brick_index[0], model._sentence_trial))
+            perceived.append(brick_index[0])
             if brick_index[0] == 1:
                 disc = model.symbolSpace.expectation
                 assert tuple(tuple(row) for row in disc._inter_context_occurrences) == prior_context[0]
@@ -136,10 +136,8 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         assert model._training_step_count == 2
         assert set(scored) == {0, 1}
         if not compiled:
-            assert perceived and [count for count, _ in perceived] == sorted(count for count, _ in perceived)
-            assert {count for count, _ in perceived} == {0, 1}
-            # A trial after the first reuses the reading and perceives no word.
-            assert {trial for _, trial in perceived} == {'exploit'}
+            assert perceived and perceived == sorted(perceived)
+            assert set(perceived) == {0, 1}
     finally:
         model.End()
         model.symbolSpace.soft_reset()

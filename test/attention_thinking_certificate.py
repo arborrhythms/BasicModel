@@ -126,8 +126,7 @@ class Observer:
                     known_against=sum(1 for _, (f, a) in known if a > f),
                     known_both=sum(1 for _, (f, a) in known if f > 0 and a > 0)))
             self.walk_steps.append(self.attend_count - before)
-            self.calls.append(dict(actions=result.actions.tolist(), looks=result.looks.tolist(),
-                                   departure=None if path.draw is None else frozen(path.draw)))
+            self.calls.append(dict(actions=result.actions.tolist(), looks=result.looks.tolist()))
             self.word_driven.append(dict(looks=len(path.fields), attend_calls=self.attend_count - before,
                                          words=arrivals, streams=streams))
             return result
@@ -168,7 +167,7 @@ class Observer:
             record['optimizer'] = frozen(optimizer.state_dict())
         (self.output/f'batch-{index:03}.json').write_text(json.dumps(record) + '\n')
         self.records.append(dict(batch=index, label=label, seconds=seconds,
-            attention_calls=len(self.calls), departure_calls=sum(c['departure'] is not None for c in self.calls),
+            attention_calls=len(self.calls),
             parameter_count=len(record['parameters']), costs=len(self.costs), walk_steps=self.walk_steps,
             word_driven=self.word_driven))
         self.calls, self.actions, self.costs = [], [], []

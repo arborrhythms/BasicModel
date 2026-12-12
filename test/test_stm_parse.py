@@ -99,20 +99,6 @@ def test_chooser_heads_match_replay_for_unequal_partial_rows(device, compiled):
         assert int((pairs[row, 1::2, 0, 0] == SYMBOL).sum()) == sum(kind in (1, 2) for kind, _, _ in steps)
 
 
-def test_mixed_winners_keep_whole_parse(device):
-    from SentenceCompose import select_rows
-    state, pairs, order = batch(device)
-    saved = (tuple(value.detach().clone() for value in state), (pairs.detach().clone(), order.detach().clone()))
-    replaced = (tuple(value.clone() for value in state), (pairs.clone(), order.clone()))
-    replaced[0][STMChunks.HEADS].zero_()
-    replaced[1][0].zero_()
-    mask = torch.arange(len(READINGS), device=device) % 2 == 0
-    kept = select_rows(replaced, saved, mask)
-    for field in (STMChunks.HEADS, STMChunks.STACK):
-        torch.testing.assert_close(kept[0][field][mask], saved[0][field][mask], rtol=0, atol=0)
-    torch.testing.assert_close(kept[1][0][mask], saved[1][0][mask], rtol=0, atol=0)
-
-
 def test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps():
     state = STMChunks.empty(1, 8, 3)
     pairs = torch.zeros(1, 8, 2, 2, dtype=torch.long)

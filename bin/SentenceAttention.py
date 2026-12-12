@@ -260,7 +260,7 @@ class SentenceField:
         return compact, self.iterations
 
     def report_snapshot(self):
-        """Hold the trial's detached witnesses for inspection after close."""
+        """Hold the field's detached witnesses for inspection after close."""
         evidence = dict(iterations=self.iterations.detach(), admission=self.admission.detach(),
             eligible=self.valid.detach(), where=self.where.detach(), support=self.support.detach(),
             positions=self.positions.detach(), identities=self.identities.detach(),
@@ -309,11 +309,6 @@ def trial_report(evidence, time_intervals):
         for col in at.any(0).nonzero().flatten():
             reads.append(dict(index=evidence['positions'][col], rows=at[:, col]))
     return dict(report, when=when, slot_stamps=stamps, reads=reads)
-
-
-def report_trials(snapshots, wins, selected, iterations):
-    return dict(trials=[snapshot() for snapshot in snapshots], wins=wins,
-                selected=selected, iterations=iterations)
 
 
 def masked_payload(payload, rows, *, closing=False):

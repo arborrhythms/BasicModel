@@ -1,13 +1,5 @@
-"""Whole paths share one answer reader, exposed to the trial kept in each stream."""
+"""The sentence's path and the optimizer share one answer reader."""
 import pytest
-import torch
-
-
-def test_answer_exposure_requires_its_departure_draw():
-    import pytest
-    from SentenceCredit import reader_weights
-    with pytest.raises(ValueError, match='departure draw'):
-        reader_weights(torch.zeros(1, 2, 3), torch.ones(1, dtype=torch.bool), None)
 
 
 @pytest.mark.usefixtures('taught_models')

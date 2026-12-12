@@ -332,7 +332,7 @@ def test_42_activity_promotes_a_row_once_and_keeps_its_native_order():
 
 def test_42_discarded_trial_reads_leave_activity_unchanged_and_selected_reads_apply_once():
     from Memory import LTM0
-    from MemoryActivity import accessed, trial_activity, snapshot, restore, select, read_stream
+    from MemoryActivity import accessed, trial_activity, snapshot, restore, read_stream
     store = LTM0(16, capacity=4)
     rows = [store.append_idea(torch.eye(16)[i]) for i in range(2)]
     before = store.activity.clone()
@@ -348,11 +348,9 @@ def test_42_discarded_trial_reads_leave_activity_unchanged_and_selected_reads_ap
     def kept():
         empty = snapshot()
         read(stream=0, row=0)
-        first = snapshot()
         restore(empty)
         read(stream=0, row=1)
-        second = snapshot()
-        restore(select([first, second], torch.tensor([1])))
+        restore(snapshot())
     kept()
     assert float(store.activity[0]) == .5
     assert float(store.activity[1]) == pytest.approx(.6)

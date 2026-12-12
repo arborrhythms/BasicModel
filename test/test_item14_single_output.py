@@ -77,7 +77,7 @@ def observe(model, monkeypatch):
         path = finish(*args, **kwargs)
         reading = path.attention_words
         seen.setdefault('finished', []).append(dict(
-            A=float(path.parts[0, 2]), explored=path.draw is not None,
+            A=float(path.parts[0, 2]),
             looks=[] if reading is None else [a for a in reading.actions[0].tolist() if a >= 0]))
         return path
     monkeypatch.setattr(WholePaths, 'finish', finished)
@@ -316,14 +316,14 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
         before = measure('before')
         for r in range(rounds):
             seen['paths'].clear()
-            on_word, first, explored = 0, [], []
+            on_word, first = 0, []
             for index, case in enumerate(lesson):
                 seen['finished'] = []
                 echo(model, index, case.text, train=True, optimizer=optimizer)
                 model.End()
                 place = case.text.split().index(case.answer)
                 for path in seen['finished']:
-                    (explored if path['explored'] else first).append(path)
+                    first.append(path)
                     on_word += sum(look == place for look in path['looks'])
             def summary(paths):
                 looked = [path for path in paths if path['looks']]
@@ -331,7 +331,7 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
                 return (f'{len(paths)} paths, {len(looked)} with a look, mean A {mean([p["A"] for p in paths])}, '
                         f'with a look {mean([p["A"] for p in looked])}, '
                         f'with none {mean([p["A"] for p in paths if not p["looks"]])}')
-            print(f' round {r + 1}: first paths: {summary(first)} | explored: {summary(explored)} '
+            print(f' round {r + 1}: paths: {summary(first)} '
                   f'| looks on the word {on_word}')
         after = measure('after')
         report = _text_row(model, row)

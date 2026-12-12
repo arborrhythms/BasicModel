@@ -12,7 +12,7 @@ def test_inside_changes_the_read_but_not_the_forecast(tmp_path, monkeypatch):
         from nomination_fixtures import readings_before_nomination
         readings_before_nomination(model, lambda: read(model, 'alpha gamma'))
         read(model, 'alpha gamma')
-        recorded = model._sentence_look_fields[0][0]
+        recorded = model._sentence_look_fields[0]
         assert all('surprise' in entry for entry in recorded)
         from LookForecast import LookForecast
         owner = model._concept_owner()
