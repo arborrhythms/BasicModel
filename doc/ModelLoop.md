@@ -20,11 +20,10 @@ Other terms are in the [Glossary](Glossary.md).
 
 ## The loop
 
-After an input is presented the model runs three phases in order.
-
-- **Open attention** (one round) — Reads the whole input broadly. No operator is chosen.
-- **Focussed attention** (many rounds) — Chooses one operator per round until the row closes.
-- **Thought** (a fixed budget) — Works on the closed sentence's question.
+One open-attention round reads the input broadly. Focused attention then
+chooses one operation per round. Reading, composing, thinking and acting can
+interleave until `done` or the round limit. Closing the row commits its staged
+memory, if any, and delivers the accumulated motor output.
 
 ### One Open Attention Round
 
@@ -47,11 +46,25 @@ There are no separate explore and exploit passes. On each round one operator loo
 
 #### Expected STM traversal for comprehension
 
-Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` keeps the constructed clause without clearing the fragments that later clauses share, and `act` writes what is active to motor cortex.
+Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` stages the completed WFF without clearing STM, and `act` writes what is active to motor cortex.
 
-### System2 Operations
+### Thought within focused attention
 
-Thought runs only on a closed sentence. One episode works on the sentence's question, that is its meaning with the open references left open, under a fixed budget. The same chooser picks each thought, and may conclude. A thought reads conceptual space and LTM; LTM is written only when the episode is kept. The thought operators are defined under [Thought operators](#thought-operators).
+Attention can work on a partial understanding as soon as the operands of a
+[thought operator](#thought-operators) are available. For example, while reading
+“Then I moved it”, attention can use the current fragment to `recall` a prior
+event, inspect the candidate, and choose whether to `bind` the pronoun before
+finishing the sentence. Recall leaves the question open. The next round can
+read another word, revise the tree, reason further or `act`.
+
+A **closed root** is a complete expression eligible for `remember`. The row
+remains open after that operation. Thought neither requires a remembered
+root nor begins a new round budget when the row ends.
+
+**Implementation gap.** [ThoughtClosing](../bin/ThoughtClosing.py) and
+[`_run_selected_sentence_thoughts`](../bin/Models.py) still have paths that
+dispatch bounded thought on completed fields. Moving those choices into
+focused attention must also prevent a second execution at close.
 
 ## Attention
 
@@ -275,7 +288,7 @@ Some operations must return a value, such as a truth value, and a graph has no l
 
 ### Thought operators
 
-These run in the thought phase, on a closed sentence.
+The `<thought>` section declares operations on meanings and references. Its grouping specifies operand contracts, not a schedule.
 
 | Operator | Definition |
 | --- | --- |
@@ -286,7 +299,7 @@ These run in the thought phase, on a closed sentence.
 | `define` | How nearly two operands are equal. When kept, a membership each way. |
 | `infer` | Apply a held rule to a premise that matches its antecedent. The conclusion is no stronger than the premise, the match, or the rule. |
 | `inferBackward` | Match a rule's consequent and return its antecedent as a new question. |
-| `act` | Offer a meaning as the answer. |
+| `act` | Write a motor stroke from live cognitive activation. Further rounds may follow. |
 
 ## Operator arguments in the code
 

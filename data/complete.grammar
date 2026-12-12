@@ -15,7 +15,7 @@
     <!-- S accepts either IDEA (event) or REL (judgment) at any conceptual order.
          sentence="inputs:result" uses I1 or I2 to inherit an input category.
          A leaf starts as IDEA. Swap permutes existing nodes. Generate reverses
-         the declared subset. Thought runs only at a completed boundary. -->
+         the declared subset. Thought declares operand contracts within the loop. -->
     <start name="absolute_truth">IDEA</start>
     <start name="relative_truth">REL</start>
     <compose>

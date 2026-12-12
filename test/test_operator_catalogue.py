@@ -335,7 +335,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     accepted_thought = set(("ask recall part whole not non bind exist define is-a has-a infer "
                             "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
                             "referentialIdentity").split())
-    assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
+    assert rules('thought') == accepted_thought == table['Thought operators']
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
     assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
