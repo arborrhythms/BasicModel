@@ -462,7 +462,13 @@ def spelling_scores(held, kept, inventory):
     dtype = torch.promote_types(torch.float32, torch.promote_types(held.dtype, kept.dtype))
     with torch.autocast(device_type=held.device.type, enabled=False):
         kept = kept.to(dtype)
-        mixture = torch.einsum('rbe,rw->bew', held.to(dtype), kept)
+        # The inverse solves for unbounded signed coefficients. Match
+        # the spelling at the scale of a single observed presence, so a
+        # saturated letter cannot erase the other parts of a whole. Its
+        # original strength still controls the graded amount emitted.
+        from Layers import clamp_activation
+        present = clamp_activation(held.to(dtype), -1., 1.)
+        mixture = torch.einsum('rbe,rw->bew', present, kept)
         what = F.normalize(mixture, dim=-1, eps=1e-8)
         codes = kept.index_select(0, spelled)
         complete = codes.index_add(0, wholes, kept.index_select(0, parts))
@@ -476,19 +482,22 @@ def spelling_scores(held, kept, inventory):
         # longer spelling's complete code even when its row has no evidence.
         # Equally supported forms compete on the code match alone. When
         # none has positive evidence the mixture still supplies the match.
-        support = held.index_select(0, spelled).permute(1, 2, 0).to(dtype).clamp_min(0.)
+        support = present.index_select(0, spelled).permute(1, 2, 0).clamp_min(0.)
         # Match the same two hypotheses in the native row basis too.
         # Correlated learned codes can conceal which rows were active. The
         # row-space cosine counts each constituent once, regardless of its
         # code norm, and normalizes wholes by the size of their support.
         magnitude = support.norm(dim=-1, keepdim=True)
-        part_support = held.index_select(0, parts).permute(1, 2, 0).to(dtype).clamp_min(0.)
+        part_support = present.index_select(0, parts).permute(1, 2, 0).clamp_min(0.)
         pooled = support.index_add(-1, wholes, part_support)
         size = codes.new_ones(len(codes)).index_add(0, wholes, codes.new_ones(len(wholes)))
         norm = magnitude.clamp_min(1e-8)
         single = (isolated + support / norm) / 2
         combined = (nested + pooled / (norm * size.sqrt())) / 2
-        return torch.where(magnitude > 0, torch.maximum(single, combined),
+        # Matching the components of a longer spelling does not by
+        # itself support its own row (e.g. a word and its marked form).
+        deficit = support.amax(-1, keepdim=True) - support
+        return torch.where(magnitude > 0, torch.maximum(single, combined) - deficit,
                            torch.maximum(isolated, nested))
 
 

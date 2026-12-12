@@ -187,12 +187,15 @@ class MotorNetwork(nn.Module):
         phase = frac * math.pi
         return torch.stack((frac, torch.sin(phase), torch.cos(phase), (c > 0).to(dtype)), dim=-1)
 
-    def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None):
+    def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
+                         native_unit=None):
         """Map live symbols into weighted concept activations ``[B, V, 2]``
         and ``.where``. ``encoded``: the round's shared encoding
         (:class:`LookNetwork.Encoded`), of which the fields' summaries, the
         binding seats, proprioception's rows and the STM embedding are
-        read. ``cognitive_state`` gives the symbols the stroke weighs."""
+        read. ``cognitive_state`` gives the symbols the stroke weighs.
+        With ``native_unit``, express proposed order-zero presence in the
+        learned Sigma coordinates, and emit novel upper proposals separately."""
         if torch.is_tensor(cognitive_state):
             symbols = cognitive_state
             base = int(symbols.shape[1])
@@ -242,9 +245,26 @@ class MotorNetwork(nn.Module):
             previous_gain = torch.tanh(F.linear(h, self.previous_gain[None])).to(logits)
             evidence = current_gain[..., None] * evidence + previous_gain[..., None] * previous[:, :V].to(logits)
         sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
-        motor_for = (sym_for * select_w + emit_w).clamp(0.0, 1.0)
-        motor_against = (sym_against * select_w).clamp(0.0, 1.0)
-        motor_concepts = torch.stack((motor_for, motor_against), dim=-1)
+        selected = torch.stack((sym_for * select_w, sym_against * select_w), dim=-1)
+        proposed = torch.stack((emit_w, torch.zeros_like(emit_w)), dim=-1)
+        if native_unit is None:
+            motor_concepts = (selected + proposed).clamp(0., 1.)
+        else:
+            # A unit of proposed percept presence is the Sigma's learned
+            # response to that presence. Treating a probability as a raw
+            # conceptual amplitude can invert a half-present word to hundreds.
+            K = min(V, len(native_unit))
+            proposed = torch.cat((native_unit[None, :K].to(selected) * emit_w[:, :K, None],
+                                  proposed[:, K:]), 1)
+            # Selection and emission at an observed concept are drives to
+            # the same reading. A newly proposed upper concept needs its own
+            # reading: its inverse constraint would otherwise retract lower
+            # evidence that it did not select.
+            upper = torch.arange(V, device=selected.device) >= K
+            new_upper = upper[None] & ~selected.ne(0).any(-1)
+            current = (selected + proposed.masked_fill(new_upper[..., None], 0.)).clamp(0., 1.)
+            novel = proposed.masked_fill(~new_upper[..., None], 0.)
+            motor_concepts = torch.stack((current, novel), dim=2)
 
         if grid is not None:
             if count is None:
@@ -272,22 +292,30 @@ class MotorNetwork(nn.Module):
         from Salience import reverse
         from SentenceAttends import strongest
 
+        rows = range(len(owner.basic_percepts.index))
+        sigma = owner.install_order_zero()
+        if len(rows):
+            unit = self.first.weight.new_ones((len(rows), 1, 1))
+            unit_lanes = torch.stack((unit, torch.zeros_like(unit)), dim=-1)
+            native_unit = owner.order_zero_field(unit_lanes, rows, range(sigma.nOutput))[:, 0, 0]
+        else:
+            native_unit = self.first.weight.new_zeros((sigma.nOutput, 2))
         motor_concepts, stroke_where = self.project_concepts(
             cognitive_state,
             encoded=encoded,
             count=count,
             capacity=capacity,
             text_grid=text_grid,
+            native_unit=native_unit,
         )
         n_vectors = int(owner.nVectors)
         V = int(motor_concepts.shape[1])
         if V < n_vectors:
-            motor_concepts = F.pad(motor_concepts, (0, 0, 0, n_vectors - V))
+            motor_concepts = F.pad(motor_concepts, (0, 0, 0, 0, 0, n_vectors - V))
         elif V > n_vectors:
             motor_concepts = motor_concepts[:, :n_vectors]
-        rows = range(len(owner.basic_percepts.index))
-        lit = reverse(owner, motor_concepts.transpose(0, 1).unsqueeze(2), rows, charted=True, present_only=True)  # [R, B, 1]
-        percepts, strength = strongest(rows, lit.squeeze(2))                                   # [B, A]
+        lit = reverse(owner, motor_concepts.transpose(0, 1), rows, charted=True, present_only=True)
+        percepts, strength = strongest(rows, lit.amax(2))
         if acting is not None:
             act_mask = acting.reshape(-1).bool().to(percepts.device)
             percepts = torch.where(act_mask[:, None], percepts, -1)

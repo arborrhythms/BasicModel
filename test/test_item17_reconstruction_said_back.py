@@ -278,3 +278,18 @@ def test_an_unlit_word_does_not_win_on_its_code_alone():
     empty = torch.empty(0, dtype=torch.long)
     scores = spelling_scores(held, kept, (torch.tensor([0, 1]), (empty, empty)))
     assert scores.argmax(-1).item() == 0
+
+
+def test_saturated_part_cannot_replace_a_complete_spelling():
+    from FieldReverse import spelling_scores
+
+    # A whole and its part are both present. The inverse has strongly
+    # overestimated the second coefficient. The third candidate contains
+    # both but lacks independent evidence for its own row.
+    codes = torch.eye(3)
+    held = torch.tensor([1., 12., 0.]).view(3, 1, 1)
+    parts = torch.tensor([1, 0, 1])
+    wholes = torch.tensor([0, 2, 2])
+    scores = spelling_scores(held, codes, (torch.arange(3), (wholes, parts)))
+    assert scores.argmax(-1).item() == 0
+    assert scores[0, 0, 0] > scores[0, 0, 1] > scores[0, 0, 2]
