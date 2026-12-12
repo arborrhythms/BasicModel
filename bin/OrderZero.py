@@ -54,13 +54,12 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         self._columns_stale = True
 
     def _save_to_state_dict(self, destination, prefix, keep_vars):
-        # BasicPercepts rebuilds pi / value_pi on load; buffers are runtime-only.
-        return
+        self.save_candidate_rows(destination, prefix, keep_vars)
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
         self._row_member_keys = []
-        return
+        self.load_candidate_rows(state_dict, prefix)
 
     @property
     def nnz(self):
@@ -200,6 +199,11 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         local_t = torch.tensor(local, dtype=torch.long, device=device)
         member_t = torch.tensor(member, dtype=torch.long, device=device)
         weight_t = torch.stack(weights).to(memberships).reshape(-1, *([1] * (memberships.ndim - 1)))
+        if self.n_candidates:
+            columns = [self.members.get(key, -1) for key in keys]
+            dense = self.candidate_rows(memberships, columns)
+            feedback = self.candidate_feedback(dense, columns)
+            memberships = (memberships * (1 + feedback.tanh())).clamp(0, 1)
         gathered = memberships.index_select(0, member_t)
         logs = membership_log(gathered) * weight_t
         summed = memberships.new_zeros(shape).index_add(0, local_t, logs)

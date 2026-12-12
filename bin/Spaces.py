@@ -15628,7 +15628,8 @@ class ConceptualSpace(Space):
         """
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
-        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, presence=True)
+        options = dict(candidate_inputs=(lanes, inputs)) if sigma.n_candidates else {}
+        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, presence=True, **options)
 
     def add_concept_feature(self, row, tower, feature, *, negated=False):
         """A declared member of an order-zero concept. A literal on a basic
@@ -16492,7 +16493,8 @@ class ConceptualSpace(Space):
         """Return both lanes of filtered ``order_zero`` concepts using ``[min(s_0, x), min(s_1, x)]``."""
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
-        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
+        options = dict(candidate_inputs=(lanes, inputs)) if sigma.n_candidates else {}
+        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True, **options)
 
     def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None,
                            proprio=None):
@@ -16923,6 +16925,19 @@ class ConceptualSpace(Space):
 
             delayed = _get_delayed() if (has_delayed and has_delayed_cols) else previous
             values_sub = store.column_lanes_at(cols, field, addresses, delayed)
+            # Dense rows see every seated concept, even when no sparse row
+            # has yet acquired its delayed column. Keep their rows transient.
+            pi = store.symbol_table.pi
+            candidate_options = {}
+            if pi.n_candidates:
+                ids = torch.arange(store._room, device=field.device)
+                concepts = store._gather_field_rows(field, addresses, ids, store._room)
+                symbols = pi(concepts, ids, (), include_candidates=True)
+                candidate_ids = torch.arange(store.nInput, device=field.device)
+                columns = store.column_lanes_at(candidate_ids, field, addresses, _get_delayed())
+                present = columns[:store._room] + pi.candidate_feedback(symbols, ids)
+                candidate_values = torch.cat((present, columns[store._room:]))
+                candidate_options['candidate_inputs'] = (candidate_values, candidate_ids)
             obs_cache = {}
 
             def _obs_for(sigma_layer):
@@ -16940,7 +16955,7 @@ class ConceptualSpace(Space):
             total = field.new_zeros(width, *field.shape[1:])
             for sigma, local in per_order:
                 total = total + sigma(values_sub, cols, local, stream_rows=True, paired=True,
-                                      observer_values=_obs_for(sigma))
+                                      observer_values=_obs_for(sigma), **candidate_options)
             return total
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
