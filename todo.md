@@ -35,6 +35,7 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 - **Integration review** — X15 checkpoint, profiling and delimiter fixes (`a38d739e7`), X16 working roots (`eb7d47ad8`) and X17 voluntary motor credit (`88f5498a0`) are combined for testing. See [ModelLoop](doc/ModelLoop.md) and [learning measurements](doc/Testing.md#x17-learning-gates-on-cpu-2026-12-12).
 
+- **Item 1.1 CPU repairs in progress**, 2026-12-12. The [focused results](doc/Testing.md#follow-up-checks-before-the-next-full-sweep) include two 122/122 reader checks and a passing omitted-word rerun. Conditional speech, reliable marked echo, transfer, delayed recall and the held-out clause and parthood exams remain open. A clean default sweep is still required.
 - **Item 1.1 full-checkout baseline** at `4d6648fec9` on CPU, 2026-12-12. [All 8,597 cases completed](doc/plans/2026-12-12-cpu-sweep-4d6648fec9.md) with 8,117 passed, 129 failed, 340 skipped, 7 xfailed and 4 xpassed. Peak aggregate memory was 9,726,978,176 bytes. All 49 archive errors cleared, with two distinct numerical failures in the layer comparisons.
 - **X18 — Results of T1 on `a19bdf1653` / `a38d739e76` (Claude, 2026-12-12): MPS memory, recompiles and CPU sweep failures:**
   - [Integrated CPU checks and measurements](doc/Testing.md#x18-integrated-cpu-checks). The training boundary now releases completed graphs, prepared reads avoid several changing guards, and seat scoring uses bounded tiles.

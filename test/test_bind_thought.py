@@ -443,7 +443,7 @@ def test_bind_menu_rechecks_a_retained_site_without_reading_the_chunk(monkeypatc
     assert ('referent', 0) in open_slots(request) and not open_slots(filled)
     registry = SimpleNamespace(executable_operation_ids=('bind',),
         controller_candidates=lambda *args, **kwargs: (),
-        operation_spec=lambda name: SimpleNamespace(semantic_id=name),
+        operation_spec=lambda name: SimpleNamespace(semantic_id=name, operand_roles=('argin1',)),
         form=lambda name, operand: operand)
     stm = SimpleNamespace(state=())
     def menu(resident):

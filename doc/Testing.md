@@ -817,6 +817,23 @@ baseline. Their counts overlap the default suite.
   new parthood arms painted strokes but missed the required yes/no pair.
   The structural results alone do not qualify either lesson.
 
+### Follow-up checks before the next full sweep
+
+- Run `20261212-140928-59d1f8` repeated the free-reader result on
+  ArborStudio. Both modes scored 122/122 on the held-out sequences.
+- In `20261212-142108-462a4b`, the omission, percept expectation, XOR and
+  marked reconstruction checks passed 28/28. Omission practice used
+  separate documents and the actual activation mass for each nonempty
+  context centroid. After 200 presentations, the omitted gamma and delta
+  rows scored 0.9980 and 0.9992. The strongest other absent rows scored
+  0.0012 and 0.0007.
+- Experimental Item 1.1 run `20261212-141736-bdf3c0` completed 59 cases
+  in 430.707 seconds with peak aggregate memory of 3,357,838,912 bytes.
+  It passed 58, failed one and skipped none. Both stronger structural
+  checks passed, including the new Sleep admission check. The one failure
+  was the held-out clause exam (0/10) even with a separate presentation
+  for each prompt. This experimental work remains outside the suite branch.
+
 ### Proper parthood and spoken answers
 
 The native learner learned to repeat “yes” and “no” after one pass over the two words. In a separate relational lesson with familiar words, before practice it returned “part” on all six practice and all three held-out questions. After each of four passes every answer on both splits was empty. The post-Sleep held-out score was 0/3. The narrower three-arm exam also missed the positive and its converse whether `imagine` was withheld, available from the start, or introduced halfway through. Each arm selected `act` on both held-out inputs.
