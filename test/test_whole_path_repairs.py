@@ -26,38 +26,6 @@ def test_output_retains_last_active_sentence_per_stream():
     assert model._kept_path_output_actions.tolist() == [[1, 2, -1], [5, 6, 7]]
 
 
-def test_thought_departure_preserves_the_other_streams_reading():
-    from Memory import ShortTermMemory
-    from Models import BasicModel
-    from WalkTrials import ThoughtTrialState
-    stm = ShortTermMemory(batch=2, capacity=2, concept_dim=4)
-    memory = NS(_what_slots=[{'value': 2}, {'value': 3}], _address_sources={0: 'first', 1: 'second'})
-    owner = NS(stm=stm, subspace=NS(), _cs_field_where=torch.tensor([[[2., 3.]], [[3., 4.]]]),
-               _cs_field_when=torch.tensor([[[7., 7.]], [[7., 7.]]]))
-    model = NS(when_time=torch.tensor(7), when_encoding=NS(t=7),
-               conceptualSpace=owner, _what_memory=lambda: memory,
-               _assert_query_boundary=lambda row: None)
-    __import__('clock_fixtures').install(model, 7)
-    model.present = lambda: int(model.when_time)
-    model.run_selected_thought = MethodType(BasicModel.run_selected_thought, model)
-    fork = dict(state=ThoughtTrialState(model), work=object())
-    # Row 1's trial is already complete when row 0 rethinks.
-    memory._what_slots = [{'value': 20}, {'value': 30}]
-    owner._cs_field_where = torch.tensor([[[20., 21.]], [[30., 31.]]])
-    model.when_time.fill_(11)
-    model._path_thinking = NS(thought_trace=lambda row: ({}, fork if row == 0 else None))
-    observed = []
-    def run(meaning, *, row, **kwargs):
-        observed.append((row, memory._what_slots[row]['value']))
-        return NS(records=())
-    model._run_selected_thought_once = run
-    model.run_selected_thought(None, row=0)
-    model.run_selected_thought(None, row=1)
-    assert observed == [(0, 2), (1, 30)]
-    torch.testing.assert_close(owner._cs_field_where, torch.tensor([[[2., 3.]], [[30., 31.]]]))
-    assert model.present() == 11
-
-
 def test_only_the_admitted_reconstruction_trains_at_sentence_exit():
     from Layers import Error
     from WholePaths import objectives

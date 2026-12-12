@@ -6441,7 +6441,9 @@ class BasicModel(BaseModel):
         viewed = (replace(active, roles=active.roles+image.image.to(active.roles))
                   if image is not None and image.image.shape == active.roles.shape else active)
         walk = getattr(self, '_thought_walk', None)
-        policy_grad = walk is None or len(walk['actions']) == walk.get('departure', -1)
+        # A thought of the sentence's path is not credited: its choice
+        # carries no policy graph.
+        policy_grad = walk is None
         from RowTime import compared
         requests = tuple(None if a is None else replace(a.request,
             roles=compared(self, a.request.roles)) for a in actions)
@@ -6455,30 +6457,8 @@ class BasicModel(BaseModel):
                 else chooser.tree_read(stm.state, field_symbols(self))[min(int(row), stm.state[0].shape[0] - 1)])
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
             logits = chooser.thought_logits(viewed, requests, operators=operators, tree=tree)
-        replay = masked = None
-        if walk is not None:
-            step = len(walk['actions'])
-            if step == walk.get('departure', -1) and walk.get('excluded') is not None:
-                masked = torch.tensor([walk['excluded']], device=logits.device)
-            # Anticipatory predictor comparisons have their own held forecast
-            # protocol. Ordinary thought episodes use only the fork above.
-            elif walk.get('exploit') is not None and step < len(walk['exploit']):
-                if step < walk['departure']:
-                    replay = torch.tensor([walk['exploit'][step]], device=logits.device)
-                elif step == walk['departure']:
-                    masked = torch.tensor([walk['exploit'][step]], device=logits.device)
-        # The alternative sees the whole raw observation and no expected prime.
-        free_logits = chooser.thought_logits(replace(active, roles=compared(self, active.roles)), requests,
-                                             operators=operators, tree=tree)
-        chosen, probability, valid, proposal_inverse = chooser.select_logits(logits,
-            structural=(True,)*len(actions), masked_action=masked, replay_action=replay,
-            departure_eligible=torch.isfinite(logits), alternative_logits=free_logits, return_proposal=True)
-        if masked is not None:
-            _dt = torch.float64 if chosen.device.type != 'mps' else torch.float32
-            index_f, valid_f, inv_f = torch.stack((
-                chosen[0].to(_dt), valid[0].to(_dt), proposal_inverse[0].to(_dt))).tolist()
-            index, is_valid, alt_val = int(index_f), bool(valid_f), float(inv_f)
-        elif len(actions) == 1 and replay is None:
+        chosen, probability, valid = chooser.select_logits(logits, structural=(True,)*len(actions))
+        if len(actions) == 1:
             from Meaning import require_sentence_tensor
             require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
             index, is_valid, alt_val = 0, True, 0
@@ -6509,16 +6489,11 @@ class BasicModel(BaseModel):
         before = ThoughtTrialState(self)
         path = getattr(self, '_path_thinking', None)
         previous = getattr(self, '_thought_walk', None)
-        fork = None
         if path is not None:
-            trace, fork = path.thought_trace(row)
-            self._thought_walk = trace
-            if fork is not None:
-                fork['state'].restore(row=row)
-                work = fork['work']
+            self._thought_walk = path.thought_trace(row)
         try:
             result = self._run_selected_thought_once(meaning, row=row,
-                work_budget=work_budget, registry=registry, work=work, fork=fork, operands=operands)
+                work_budget=work_budget, registry=registry, work=work, operands=operands)
         except Exception:
             before.restore()
             raise
@@ -6531,7 +6506,7 @@ class BasicModel(BaseModel):
         return result
 
     def _run_selected_thought_once(self, meaning, *, row=0, work_budget=32,
-                                  registry=None, work=None, fork=None, operands=()):
+                                  registry=None, work=None, operands=()):
         """Execute one completed grammatical question as an ordinary episode.
 
         Composition only supplies ``meaning``.  This method is deliberately
@@ -6571,18 +6546,12 @@ class BasicModel(BaseModel):
         meter = QueryWorkBudget(work_budget) if work is None else work
         reading_options = {'operands': operands} if operands else {}
         opening_choice = None
-        if not has_open_slots(meaning) and (fork is None or fork.get('opening')):
+        if not has_open_slots(meaning):
             # A closed field's first decision precedes all episode effects.
-            # The ordinary walk can fork here just as at any later decision.
             actions = tuple(stream_candidates(registry, meaning, meaning, meaning, (),
                 stm=self.conceptualSpace.stm, **reading_options)) + (None,)
             action = self._choose_selected_thought_action(meaning, meaning, actions,
                 row=row, level=0, pressure=0., work=meter)
-            walk = getattr(self, '_thought_walk', None)
-            if walk is not None and walk.get('collect_fork') and walk.get('eligible', ()):
-                from WalkTrials import capture_thought_fork
-                capture_thought_fork(self, walk, meter, opening=True,
-                    continuation=(meaning, None, ()), clock=(meter.spent, None, meter.spent))
             if action is None:
                 return SelectedThoughtResult(meaning, dict(support_true=0., support_false=0.,
                     evidence_kind='bound', incomplete=()), meter, (), None)
@@ -6594,25 +6563,15 @@ class BasicModel(BaseModel):
                 if reference is not None and reference[0] == 'chunk':
                     read_chunk(self.conceptualSpace.stm, reference[1], row)
             opening_choice = actions, action
-            fork = None
-        if fork is None:
-            initial_spend = meter.spent
-            from ThoughtChunks import attach
-            attach(memory, self.conceptualSpace.stm)
-            root = memory.begin_thought_episode(meaning, b=row, work_budget=meter.remaining,
-                opened_by_chooser=opening_choice is not None)
-            episode = root.episode
-            recorded_spend = initial_spend
-        else:
-            initial_spend, episode, recorded_spend = fork['clock']
+        initial_spend = meter.spent
+        from ThoughtChunks import attach
+        attach(memory, self.conceptualSpace.stm)
+        root = memory.begin_thought_episode(meaning, b=row, work_budget=meter.remaining,
+            opened_by_chooser=opening_choice is not None)
+        episode = root.episode
+        recorded_spend = initial_spend
 
         def reference(record):
-            if fork is not None:
-                # The continuation and the restored history are detached
-                # values of the same owned occurrence, not the same Python
-                # object. Resolve its address in that restored owner.
-                record = next((owned for owned in memory.thought_history(b=row)
-                    if owned.id == record.id and owned.episode == record.episode), record)
             return memory.thought_reference(record, b=row)
 
         def support(value):
@@ -6861,15 +6820,8 @@ class BasicModel(BaseModel):
                     if reference_decisions and walk is not None:
                         if len(reference_decisions) != 1:
                             raise RuntimeError('one bind operation must have one reference decision')
-                        from WalkTrials import record_thought_bind, capture_thought_fork
-                        plan = reference_decisions[0]
-                        record_thought_bind(walk, plan)
-                        if walk.get('collect_fork'):
-                            capture_thought_fork(self, walk, meter,
-                                continuation=continuation,
-                                clock=(initial_spend, episode, recorded_spend),
-                                bind_resume=dict(goal=goal, request=current,
-                                    semantic_id=selected.semantic_id, plan=plan, template=raw))
+                        from WholePaths import record_thought_bind
+                        record_thought_bind(walk, reference_decisions[0])
                     from ThoughtStream import materialize
                     raw = materialize(raw)
                     if child_pending is None:
@@ -6967,35 +6919,9 @@ class BasicModel(BaseModel):
                         applied=asking or resolved is not goal)
 
         def run_context(current):
-            """An explicit continuation stack makes every nested departure forkable."""
+            """An explicit continuation stack carries every nested context."""
             nonlocal opening_choice
             outcome, parents = None, []
-            if fork is not None:
-                current, outcome, parents = fork['continuation']
-                parents = list(parents)
-                if fork.get('bind_resume') is not None:
-                    # The checked VP and its frame reads were paid before
-                    # this fork. Resume only the choice, with no prefix reads.
-                    held = fork['bind_resume']
-                    resolver = self._concept_owner().components.reference_close
-                    evidence = resolver.finish_thought_bind(held['plan'], departure=True)
-                    template = held['template']
-                    metadata = {key: template.evidence[key] for key in (
-                        'semantic_id', 'domain', 'result_kind', 'evidence_kind',
-                        'records_scanned', 'resolution_records_scanned') if key in template.evidence}
-                    if not held['request'].polarity:
-                        evidence['support_true'], evidence['support_false'] = (
-                            evidence['support_false'], evidence['support_true'])
-                    from Queries import _freeze_boundary_value
-                    from ThoughtStream import materialize
-                    from WalkTrials import record_thought_bind
-                    from AccessibleMind import apply_thought_effect
-                    raw = materialize(replace(template,
-                        evidence=_freeze_boundary_value(dict(metadata, **evidence))))
-                    record_thought_bind(self._thought_walk, held['plan'])
-                    apply_thought_effect(self, raw, row=row, work=meter)
-                    outcome = accept_result(held['goal'], held['request'], held['semantic_id'], raw)
-                    current = outcome['meaning']
             while True:
                 state = memory.thought_state(b=row)
                 complete = state is None or state.forced or (outcome is not None and outcome['record'] is None)
@@ -7028,12 +6954,6 @@ class BasicModel(BaseModel):
                             meaning, state.contexts[-1].meaning, actions, row=row,
                             level=state.level, pressure=state.pressure,
                             evidence=evidence_context, work=meter)
-                        walk = getattr(self, '_thought_walk', None)
-                        if walk is not None and walk.get('collect_fork') and walk.get('eligible', ()):
-                            from WalkTrials import capture_thought_fork
-                            capture_thought_fork(self, walk, meter,
-                                continuation=(current, outcome, tuple(parents)),
-                                clock=(initial_spend, episode, recorded_spend))
                     if action is None and outcome is not None:
                         if not can_conclude(value, actions):
                             raise ValueError('cannot conclude with open references and work remaining')

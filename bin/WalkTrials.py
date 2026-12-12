@@ -28,34 +28,6 @@ def _detached(value):
     return value
 
 
-def capture_thought_fork(model, trace, meter, **continuation):
-    """Replace the episode reservoir with probability 1/k, before execution."""
-    if not trace['eligible'][-1]:
-        return
-    from copy import copy
-    work = copy(meter)
-    work._counts = meter._counts.copy()
-    step = len(trace['actions']) - 1
-    trace.setdefault('forks', {})[step] = dict(_copy_containers(continuation),
-        state=ThoughtTrialState(model), work=work,
-        departure=step, excluded=trace['actions'][-1])
-
-
-def record_thought_bind(trace, plan):
-    """A bind is one more eligible decision in the episode's single fork."""
-    decision = plan['decision']
-    selected = decision['selected']
-    trace['actions'].append(selected)
-    trace['eligible'].append(len(decision['candidates']) > 1)
-    trace['choices'].append(dict(probability=decision['probabilities'][selected],
-        alternatives=1, category='expectation', bind=dict(
-            candidates=decision['candidates'], selected=selected,
-            greedy=decision['greedy'], departed=decision['departed'],
-            features=decision['features'].detach().cpu().tolist(),
-            logits=decision['logits'].detach().cpu().tolist(),
-            probabilities=decision['probabilities'].detach().cpu().tolist())))
-
-
 @dataclass
 class PathTrial:
     """Per-path mutable trial records, isolated from shared model state."""

@@ -16,7 +16,22 @@ class Thinking:
     def thought_trace(self, row):
         trace = dict(actions=[], eligible=[], choices=[])
         self.traces[row] = trace
-        return trace, None
+        return trace
+
+
+def record_thought_bind(trace, plan):
+    """A bind is one more decision of the episode."""
+    decision = plan['decision']
+    selected = decision['selected']
+    trace['actions'].append(selected)
+    trace['eligible'].append(len(decision['candidates']) > 1)
+    trace['choices'].append(dict(probability=decision['probabilities'][selected],
+        alternatives=1, category='expectation', bind=dict(
+            candidates=decision['candidates'], selected=selected,
+            greedy=decision['greedy'], departed=decision['departed'],
+            features=decision['features'].detach().cpu().tolist(),
+            logits=decision['logits'].detach().cpu().tolist(),
+            probabilities=decision['probabilities'].detach().cpu().tolist())))
 
 
 @dataclass
