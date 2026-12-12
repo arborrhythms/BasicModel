@@ -45,8 +45,8 @@ One sentence of the `.state` design changes with the name: `.state` is the two l
 | Network | Reads | State of its own | Produces | Runs |
 | --- | --- | --- | --- | --- |
 | Attention | Cognition, STM | None beyond its own percepts, which are part of cognition | One score per operator on the menu; the values of its own percepts | Every round |
-| `look` | Cognition, STM | The place of its last look | The request: `.what` on each lane, `.where` start and end, `.when` | On rows that chose `look` |
-| `act` | Cognition, STM | The place of its last stroke | The stroke: which concepts to emit, and `.where` | On rows that chose `act` |
+| `look` | Cognition, STM | The place of its last look, held by proprioception and read on its rows | The request: `.what` on each lane, `.where` start and end, `.when` | On rows that chose `look` |
+| `act` | Cognition, STM | The place of its last stroke, held by motor cortex and read on proprioception's rows | The stroke: which concepts to emit, and `.where` | On rows that chose `act` |
 
 No hidden vector passes from one network to another. They communicate only through cognition and STM, which all three read. Cognition here includes the proprioceptive percepts.
 
@@ -96,6 +96,10 @@ Proprioception is a set of rows of the first Π that no input feeds. Each holds 
 | | 1 | The sensory cortex | Words are left unread |
 | | 1 | The sensory buffer | A unit was looked at and is not yet enqueued |
 | | 1 | Motor cortex | There is room for a stroke |
+| | `WHEN_WIRES` | The clock | The now, in the encoder's code |
+| | `2 × WHERE_WIRES` | The loop, from the place last attended | The place of the last look: the where code of its two occupied endpoints |
+| | `WHERE_WIRES` | Motor cortex | The place of the last stroke |
+| | 2 | The loop, from the look history | The last look found an occurrence; the share of the sentence's looks that have found one |
 | Attention's own percepts | `architecture.attentionPercepts` | Attention, with its choice | Learned |
 
 What holds for both kinds:
@@ -167,7 +171,7 @@ percepts = sigmoid(write · h + write_bias)
 
 `look` is the present request reader, owned by the operator.
 
-- **Reads**: the shared encoding, and the place of its own last look ([`ObservationState.request_state`](../../bin/Memory.py): the `.where` start and extent and the `.when` band).
+- **Reads**: the shared encoding. The place of its own last look (the `.where` code of the two occupied endpoints) and the `.when` band of the present are rows of proprioception's record ([`Proprioception.rows`](../../bin/Proprioception.py): `where`, `now`), which it reads through its projection of those rows; it has no input of its own for the place. It alone reads the percept rows of the state.
 - **Layers**: its own first layer, and the request layers that exist now: `ask` and `ask_against` with their biases, `where`, `where_end`, `when`. The rule that turns the request into a selection of percepts is that of [State attention](2026-12-10-open-state-attention.md), unchanged.
 - **Runs**: only on rows that chose `look`, or a fragment operator, which also makes a look.
 
@@ -176,7 +180,8 @@ percepts = sigmoid(write · h + write_bias)
 `act` is the present [`MotorNetwork`](../../bin/MotorCortex.py), with two changes.
 
 - **It reads STM.** It gains a projection of the shared STM embedding, starting at zero so that the stroke is unchanged until the projection is trained.
-- **It no longer reads the place of the last look** (`where_in_proj`). It reads the place of its own last stroke, which motor cortex holds with each stroke, beside the cursor it reads now. The places of what was read reach it through the STM nodes.
+- **It has no input of its own for a place** (`where_in_proj` is gone). The place of its own last stroke, which motor cortex holds with each stroke, and the place of the last look are rows of proprioception's record (`stroke`, `where`), read through `act`'s projection of those rows beside the cursor. The places of what was read reach it through the STM nodes.
+- **It reads the shared encoding and has no encoder of its own**: its first layer stands over the fields' summaries, the tail seats, proprioception's rows and the STM embedding.
 
 ## Every other operator
 
@@ -251,7 +256,7 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 7. Each row for the state of the loop matches its source in every round: words left, a unit in the buffer, room in motor cortex.
 8. The request is computed only for rows that chose `look` or a fragment operator. Built: `test_8_the_request_is_formed_only_for_the_rows_that_look` in [test_attention_look_act.py](../../test/test_attention_look_act.py).
 9. `act`'s stroke is unchanged by STM while its STM projection is zero, and changes with STM once the projection is not zero. Built: `test_9_acts_stroke_reads_stm_once_its_projection_is_not_zero` in [test_attention_look_act.py](../../test/test_attention_look_act.py).
-10. `act`'s stroke does not change when only the place of the last look changes. Built: `test_10_acts_stroke_does_not_change_with_the_place_of_the_last_look` in [test_attention_look_act.py](../../test/test_attention_look_act.py).
+10. `act`'s stroke reads the place of the last look, and the place of its own last stroke, only on proprioception's rows: equal records give equal strokes; a record that differs on the `where` rows alone changes the stroke once `act`'s projection of the rows is not zero, and cannot while it is at its zero start. Built: `test_10_acts_stroke_reads_the_last_place_only_on_proprioceptions_rows` in [test_attention_look_act.py](../../test/test_attention_look_act.py).
 11. No source file, configuration file or schema names `separateChooser`, `tree_key`, `loop_context`, `place_state`, `delimiter_context` or `read_delimiter`. Built: `test_11_no_source_configuration_or_schema_names_what_was_removed` in [test_attention_look_act.py](../../test/test_attention_look_act.py).
 12. A loss on one round's scores gives a gradient on the write head through the percepts written the round before, and a loss on a look's request gives one through the percepts written in the same round. Built: `test_12_a_loss_on_the_scores_and_on_the_request_reaches_the_write_head` in [test_attention_look_act.py](../../test/test_attention_look_act.py).
 13. Withdrawn with step 2's first plan: a full conceptual request need not light the whole perceptual field. Measured again on 2026-12-11 over three sentences, a request of `[1, 1]` and one of `[1, 0]` on every concept each lit only the occurrences a nominated row reads (2 of 23, 2 of 11, 2 of 18).
@@ -289,8 +294,8 @@ None at this date. Three were raised and settled on 2026-12-11: the delimiter co
 
 Code review of `6277bc299a`–`6a84898ab0` surfaced five concrete items queued under **C1–C2** in [todo](../../todo.md):
 
-1. **R1 (`bin/Proprioception.py:39`):** `OWN = int(TheXMLConfig.get('architecture.attentionPercepts'))` is evaluated at module import time, freezing `OWN` if a run or test swaps XML configuration later. Make it dynamic or model-bound.
+1. **R1 (built):** the count of Attention's own percepts is the width of its write head (`AttentionNetwork.own`), read from `architecture.attentionPercepts` when the network is built; `Proprioception` reads no configuration at import, and `seated` takes the count from the percepts it is handed.
 2. **R2 (`bin/Salience.py:266,431`):** **Settled (Alec, 2026-12-12):** change `events` admission from `occ_state.amax(-1)` to the unclamped **mean** of the two lanes (`occ_state.mean(-1)`), update [State attention](2026-12-10-open-state-attention.md) / [ModelLoop](../ModelLoop.md#state) and pinned tests, and verify `against`-lane signs in `sigma.back_rows`.
-3. **R3 (`SharedEncoding` asymmetry):** `SharedEncoding.forward` packs `percepts` (`PERCEPT_SEATS=256`, silently truncating past 256), which only `RequestRead` reads; `AttentionNetwork` ignores `encoded.percepts`, and `MotorNetwork` ignores `encoded.percepts`, `encoded.fields`, and `encoded.tail` while re-encoding `symbols` itself. Also check `Models.py:2725`, where `shared_encoding` is owned solely by the `attention` optimizer group while `AttentionNetwork` (`compose_lesson`) and `MotorNetwork` (`output`) depend on it.
-4. **R4 (Check 10 vs Stage 2a proprioception):** When `Memory.ModelState.last_where` (and private `request_state` / `last_stroke`) moves into proprioception, `act` will read `encoded.proprio`, creating a conflict with `test_attention_look_act.py` Check 10 (*"`act`'s stroke does not change when only the place of the last look changes"*) that must be updated alongside Stage 2a.
+3. **R3 (built):** `act` reads the shared `Encoded` (fields, tail seats, proprioception, STM) and has no encoder of its own; `Encoded` names who reads each part, and the percept rows are read by `look` alone; a state with more occurrences than `SharedEncoding.percept_seats` is refused, not cut short. `shared_encoding` is stepped by the `attention` optimizer group alone, and since the backward takes every objective's gradient on every parameter, the compose lesson through Attention and the output loss through `act` train its STM embedding under `sharedEncodingGradient` ([Attention](../Attention.md#optimizer-ownership)).
+4. **R4 (built):** the place of the last look, the place of the last stroke and the look history are rows of proprioception's record, which `act` reads through `encoded.proprio`; acceptance check 10 states that contract.
 5. **R5 (Delimiter-as-STM-leaf ripple):** **Settled (Alec, 2026-12-12):** confirmed as built in `6a84898ab0` (`BaseModel._stage_mixing_grammar_leaf_mask` treats native byte delimiters as STM stack leaves in addition to returning delimiter percepts); update the four old delimiter/surface tests that assumed delimiters stay off STM.

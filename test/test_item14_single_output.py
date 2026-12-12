@@ -152,8 +152,8 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
         seen = observe(model, monkeypatch)
         requests, look = [], model.request_read.look
 
-        def kept_request(encoded, state=None, rows=None):
-            request = look(encoded, state, rows)
+        def kept_request(encoded, rows=None):
+            request = look(encoded, rows)
             requests.append(request)
             return request
         monkeypatch.setattr(model.request_read, 'look', kept_request)

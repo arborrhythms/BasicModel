@@ -59,8 +59,8 @@ class ThoughtSnapshot:
                             '_sentence_answer_cost', '_sentence_answer_predictions',
                             '_sentence_answer_raw_cost'))]
         if stm is not None:
-            if hasattr(stm, 'model_state'):
-                owners.append((stm.model_state, ('last_where',)))
+            if hasattr(stm, 'proprioception'):
+                owners.append((stm.proprioception, ('last_where',)))
             owners.append((stm, tuple('_live_' + name for name in STMChunks.FIELDS) +
                            ('_thought_contents', '_active_batch', '_live_max_depth_host')))
         conceptual = (model._concept_owner() if hasattr(model, '_concept_owner') else

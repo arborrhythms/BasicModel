@@ -62,8 +62,8 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 - **Cognition, present** — The activation over the concept rows, on both lanes.
 - **Cognition, primed** — The delayed priming trace over the same rows.
 - **Temporary pools** — The activations of the unified temporary concept links (`BindSymbolLinks`) that `bind` and novel `dequeue`/`apply` share in `CognitiveState`.
-- **Proprioception** — The record of the last round (which operator was drawn, whether it ran, words left, a unit in the buffer, room in motor cortex), and Attention's own percepts.
-- **Percepts** — The percept rows of the state.
+- **Proprioception** — The record of the previous mental state (which operator was drawn, whether it ran, words left, a unit in the buffer, room in motor cortex, the now, the place of the last look, the place of the last stroke, and the look history in two values), and Attention's own percepts.
+- **Percepts** — The percept rows of the state, which `look` alone reads.
 - **STM** — Each node of the tree (intension, evidence, order, activity, whether it holds an operator or a child, its `.where` and `.when`, which operator made it, its recency, whether it is remembered) and the depth of the vine.
 
 ### Attention
@@ -74,8 +74,8 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 
 ### `look` and `act`
 
-- **`look`** — Reads the shared encoding and the place of its own last look. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for the rows that chose `look` or a fragment.
-- **`act`** — Reads the cognitive state, the shared encoding and the place of its own last stroke. Gives the stroke's concepts and its `.where`.
+- **`look`** — Reads the shared encoding; the place of its own last look reaches it on proprioception's rows. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for the rows that chose `look` or a fragment.
+- **`act`** — Reads the shared encoding, where the place of its own last stroke lies on proprioception's rows, and weighs the symbols of the cognitive state. Gives the stroke's concepts and its `.where`.
 
 ## State
 

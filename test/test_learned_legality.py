@@ -80,7 +80,7 @@ def test_the_words_left_row_teaches_attention_what_cannot_run():
 
     record = torch.zeros(2, width(operators))
     record[0, rows(operators)['words_left']] = 1.          # row 0 has a word left; row 1 has none
-    state = CognitiveState.from_open(torch.zeros(2, 4, 2)).with_proprioception(seated(record))
+    state = CognitiveState.from_open(torch.zeros(2, 4, 2)).with_proprioception(seated(record, torch.zeros(2, attention.own)))
     can_look = torch.tensor([True, False])
     open_rows = torch.tensor([True, True])
 

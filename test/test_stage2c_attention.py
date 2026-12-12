@@ -37,18 +37,17 @@ def test_request_read_flat_stm_and_geometry_param_budget():
 
     opened = torch.rand(B, V, 2)
     memory = torch.rand(B, V, 2)
-    loc_state = torch.randn(B, 2 * WHERE_WIRES + WHEN_WIRES)
     tail = torch.randn(B, reader.tail_proj.in_features)
 
     # First exercise compiled fullgraph parity before mutating parameters/grad.
     if hasattr(torch, 'compile'):
-        def fn(o, m, st, tl, *stm_t):
-            u = reader.units(reader.encoding.of(reader.given(o, m), stm_t, tail=tl), st)
+        def fn(o, m, tl, *stm_t):
+            u = reader.units(reader.encoding.of(reader.given(o, m), stm_t, tail=tl))
             return reader(u)
 
         compiled = torch.compile(fn, fullgraph=True, backend='eager')
-        eager_out = fn(opened, memory, loc_state, tail, *s)
-        comp_out = compiled(opened, memory, loc_state, tail, *s)
+        eager_out = fn(opened, memory, tail, *s)
+        comp_out = compiled(opened, memory, tail, *s)
         torch.testing.assert_close(comp_out, eager_out, atol=0, rtol=0)
 
     # Make stm_proj non-zero so gradients flow into stm_node too.
@@ -61,9 +60,8 @@ def test_request_read_flat_stm_and_geometry_param_budget():
     with torch.no_grad():
         reader.proprio_proj.weight.fill_(0.05)
         reader.percept_proj.weight.fill_(0.05)
-    from RequestRead import PERCEPT_SEATS
     u = reader.units(reader.encoding.of(x, s, tail=tail, proprio=torch.rand(B, SEATS),
-                                        percepts=torch.rand(B, 3 * PERCEPT_SEATS)), loc_state)
+                                        percepts=torch.rand(B, reader.encoding.percept_width)))
     out = reader(u)
     assert out.shape == (V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2)
     assert torch.isfinite(out).all()
@@ -76,10 +74,10 @@ def test_request_read_flat_stm_and_geometry_param_budget():
 
     # Cache invalidates when codebook.W changes in place.
     with torch.no_grad():
-        out_before = reader.request(reader.units(reader.encoding.of(reader.given(opened, memory), s), loc_state)).clone()
+        out_before = reader.request(reader.units(reader.encoding.of(reader.given(opened, memory), s))).clone()
         codebook.W.mul_(2.0)
         codebook.W[:16].add_(5.0)
-        out_after = reader.request(reader.units(reader.encoding.of(reader.given(opened, memory), s), loc_state))
+        out_after = reader.request(reader.units(reader.encoding.of(reader.given(opened, memory), s)))
         assert not torch.allclose(out_before, out_after)
 
 

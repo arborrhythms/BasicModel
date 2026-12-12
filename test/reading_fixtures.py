@@ -274,9 +274,11 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
         language.program_meaning = MethodType(LanguageSpace.program_meaning, language)
     from SentenceStrata import SentenceStrata
     from Memory import ModelState, ShortTermMemory
+    from Proprioception import CarriedState
     previous = getattr(getattr(owner, 'conceptualSpace', None), 'stm', None)
     short_term = ShortTermMemory(batch=1, capacity=8, concept_dim=width)
     short_term.model_state = getattr(previous, 'model_state', None) or ModelState()
+    short_term.proprioception = getattr(previous, 'proprioception', None) or CarriedState()
     short_term.strata = SentenceStrata(1, len(entry.leaves), 8, width)
     owner.conceptualSpace = SimpleNamespace(_ltm_consolidation=store is not None,
         _incoming_trust_multiplier=lambda: trust, stm=short_term, subspace=SimpleNamespace())

@@ -35,8 +35,8 @@ def test_stream_selection_preserves_values_and_gradients_with_flat_graph(device)
 
 
 def test_temporal_head_publication_uses_each_stream_tick_and_restores(device):
-    from Memory import ModelState
-    state = ModelState().to(device)
+    from Proprioception import CarriedState
+    state = CarriedState().to(device)
     state.reserve_heads(4, 20)
     def publication(ticks, heads):
         state.publish_heads(ticks, heads)
@@ -56,7 +56,7 @@ def test_temporal_head_publication_uses_each_stream_tick_and_restores(device):
         probes = [(stream, tick) for stream in range(-1, 6) for tick in range(-1, 10)]
         stream, tick = torch.tensor(probes, device=device).T
         assert state.root_at(stream, tick).tolist() == [oracle.get(pair, -1) for pair in probes]
-    restored = ModelState().to(device)
+    restored = CarriedState().to(device)
     restored.load_state_dict(state.state_dict(), strict=True)
     assert restored.root_at(stream, tick).tolist() == state.root_at(stream, tick).tolist()
     restored.forget_heads(torch.tensor([31, 42], device=device), relations=True)

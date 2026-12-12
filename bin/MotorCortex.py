@@ -1,12 +1,13 @@
 """Motor cortex buffer and ``act``'s own network.
 
 ``act`` reads cognition and STM and forms the stroke: what to write and
-where. Each ``act()`` runs :class:`MotorNetwork` over the live symbolic
-activation state (:class:`CognitiveState`: both base symbols and reserved
-``bind`` / ``dequeue`` tail seats), the round's shared encoding of STM and
-proprioception (:class:`RequestRead.Encoded`) and the place of its own last
-stroke, and paints one brush stroke into the accumulating motor-cortex
-canvas. At sentence close, that accumulated
+where. Each ``act()`` runs :class:`MotorNetwork` over the round's shared
+encoding (:class:`RequestRead.Encoded`: the fields' summaries, the binding
+seats, proprioception's rows and the STM embedding) and the live symbolic
+activation state (:class:`CognitiveState`), whose symbols it weighs, and
+paints one brush stroke into the accumulating motor-cortex canvas. The
+place of its own last stroke reaches it on proprioception's rows
+(``Proprioception.last_stroke``). At sentence close, that accumulated
 :class:`Understanding.MotorCortex` buffer writes to output and earns credit
 independently via the ``output`` objective.
 """
@@ -24,7 +25,6 @@ from BasicPercepts import WHERE_WIRES
 from RequestRead import (
     _CodebookNormalizedLinear,
     _PROJECTION_TILE_ELEMENTS,
-    _centroid,
     _normalized_linear,
 )
 
@@ -41,14 +41,6 @@ def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, de
         torch.zeros((B, C, W), dtype=dtype, device=device),
         torch.zeros((B,), dtype=torch.long, device=device),
     )
-
-
-def last_stroke(canvas):
-    """The place of the last stroke on ``canvas`` ``[B, W]``, which motor
-    cortex holds with each stroke: zero for a row that has painted none."""
-    _, _, where, count = canvas
-    index = (count - 1).clamp_min(0)[:, None, None].expand(-1, 1, where.shape[-1])
-    return where.gather(1, index)[:, 0] * (count > 0)[:, None].to(where)
 
 
 def paint_canvas(canvas, stroke):
@@ -76,16 +68,19 @@ def paint_canvas(canvas, stroke):
 
 
 class MotorNetwork(nn.Module):
-    """``act``'s own network: from live :class:`CognitiveState` symbols, the
-    shared encoding of STM and proprioception, the place of its own last
-    stroke and the canvas cursor, the stroke. The projections of the STM
-    embedding (``stm_proj``) and of proprioception's rows (``proprio_proj``)
+    """``act``'s own network: from the round's shared encoding
+    (:class:`RequestRead.Encoded`), the canvas cursor and the live symbols
+    it weighs, the stroke. Its first layer is its own: ``first`` over the
+    fields' summaries and a projection of each other part of the encoding.
+    The projections of the binding seats (``tail_proj``), of the STM
+    embedding (``stm_proj``) and of proprioception's rows
+    (``proprio_proj``), on which the place of its own last stroke lies,
     start at zero, so the stroke is that of a network without them until
-    they are trained."""
+    they are trained. ``encoding`` is the shared encoding
+    (:class:`RequestRead.SharedEncoding`) whose widths size that layer."""
 
-    def __init__(self, rows, width, *, concept_dim=0, codebook=None, stm_width=0, device=None, dtype=None):
+    def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None):
         super().__init__()
-        from Proprioception import SEATS
         from util import TheXMLConfig
         #: Whether ``act``'s losses train the shared STM embedding.
         self.shared_gradient = bool(TheXMLConfig.get('architecture.sharedEncodingGradient', default=True))
@@ -95,17 +90,17 @@ class MotorNetwork(nn.Module):
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
         self._codebook_cache = None
 
-        symbol_in = (2 * self.concept_dim + 2) if self.concept_dim > 0 else (2 * max(1, self.rows))
-        self.first = nn.Linear(symbol_in, self.width, device=device, dtype=dtype)
+        self.first = nn.Linear(encoding.fields_width, self.width, device=device, dtype=dtype)
         self.tail_proj = nn.Linear(8, self.width, bias=False, device=device, dtype=dtype)
         nn.init.zeros_(self.tail_proj.weight)
-        # The place of the network's own last stroke.
-        self.stroke_proj = nn.Linear(WHERE_WIRES, self.width, bias=False, device=device, dtype=dtype)
         self.stm_proj = None
-        if int(stm_width) > 0:
-            self.stm_proj = nn.Linear(int(stm_width), self.width, bias=False, device=device, dtype=dtype)
+        if int(encoding.stm_width) > 0:
+            self.stm_proj = nn.Linear(int(encoding.stm_width), self.width, bias=False, device=device, dtype=dtype)
             nn.init.zeros_(self.stm_proj.weight)
-        self.proprio_proj = nn.Linear(SEATS, self.width, bias=False, device=device, dtype=dtype)
+        # Proprioception's rows, one value each: the record of the last
+        # round, with the place of the network's own last stroke, and what
+        # Attention wrote this round.
+        self.proprio_proj = nn.Linear(encoding.proprio_width, self.width, bias=False, device=device, dtype=dtype)
         nn.init.zeros_(self.proprio_proj.weight)
         self.cursor_proj = nn.Linear(4, self.width, bias=False, device=device, dtype=dtype)
         self.second = nn.Linear(self.width, self.width, device=device, dtype=dtype)
@@ -160,37 +155,20 @@ class MotorNetwork(nn.Module):
                 state_dict[key] = target.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
-    def encode_symbols(self, symbols):
-        """Encode ``[B, V, 2]`` live symbol activations without detaching."""
-        if self.concept_dim > 0:
-            W, inv_norm = self._codebook_weights_and_inv_norm(symbols.device, symbols.dtype)
-            B = int(symbols.shape[0])
-            V = min(int(symbols.shape[1]), int(W.shape[0]))
-            w = symbols[:, :V].permute(2, 0, 1)                                # [2, B, V]
-            mass = w.sum(-1)                                                   # [2, B]
-            scaled = (w / mass.clamp_min(1.0)[..., None]) * inv_norm[:V][None, None, :]
-            centroids = _centroid(scaled.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
-            return torch.cat((centroids.permute(1, 0, 2).flatten(1), torch.log1p(mass.clamp_min(0.0).T)), dim=-1)
-        B = int(symbols.shape[0])
-        target_rows = max(1, self.rows)
-        sym = symbols[:, :target_rows]
-        if sym.shape[1] < target_rows:
-            sym = F.pad(sym, (0, 0, 0, target_rows - sym.shape[1]))
-        return sym.reshape(B, 2 * target_rows)
-
-    @staticmethod
-    def _tail_features(cognitive_state, device, dtype):
-        """Non-detached ``[B, 8]`` summary over reserved ``bind_slice`` temporary ``Sigma`` seats."""
-        B = int(cognitive_state.symbols.shape[0])
-        slice_t = cognitive_state.bind_slice
-        if int(slice_t.shape[1]) > 0:
-            s = slice_t.to(device=device, dtype=dtype)
-            mean_v = s.mean(dim=1)
-            max_v = s.amax(dim=1)
-            active_frac = (s > 0).to(dtype).mean(dim=1)
-            rms = s.square().mean(dim=1).clamp_min(0).sqrt()
-            return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
-        return torch.zeros((B, 8), device=device, dtype=dtype)
+    def adopt_checkpoint(self, state, prefix):
+        """Bring a saved ``first`` layer, which read the symbols' own
+        summary, to the shared encoding's fields in ``state`` (changed in
+        place): the symbols' centroids and masses keep their weights, and
+        the trace's start at zero."""
+        key = prefix + 'first.weight'
+        saved, D = state.get(key), self.concept_dim
+        if (not torch.is_tensor(saved) or D <= 0 or saved.shape != (self.width, 2 * D + 2)
+                or self.first.in_features != 4 * D + 4):
+            return
+        wide = saved.new_zeros((self.width, 4 * D + 4))
+        wide[:, :2 * D] = saved[:, :2 * D]
+        wide[:, 4 * D:4 * D + 2] = saved[:, 2 * D:]
+        state[key] = wide
 
     @staticmethod
     def _cursor_features(count, capacity, batch, device, dtype):
@@ -204,44 +182,34 @@ class MotorNetwork(nn.Module):
         phase = frac * math.pi
         return torch.stack((frac, torch.sin(phase), torch.cos(phase), (c > 0).to(dtype)), dim=-1)
 
-    def project_concepts(self, cognitive_state, *, encoded=None, last=None, count=None, capacity=1,
-                         text_grid=None):
+    def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None):
         """Map live symbols into weighted concept activations ``[B, V, 2]``
         and ``.where``. ``encoded``: the round's shared encoding
-        (:class:`RequestRead.Encoded`), of which the STM embedding and
-        proprioception's rows are read. ``last`` ``[B, WHERE_WIRES]``: the
-        place of the network's own last stroke (:func:`last_stroke`)."""
+        (:class:`RequestRead.Encoded`), of which the fields' summaries, the
+        binding seats, proprioception's rows and the STM embedding are
+        read. ``cognitive_state`` gives the symbols the stroke weighs."""
         if torch.is_tensor(cognitive_state):
             symbols = cognitive_state
             base = int(symbols.shape[1])
-            has_tail = False
-            tail_feats = None
         else:
             symbols = cognitive_state.symbols
             base = cognitive_state.effective_base
-            has_tail = int(cognitive_state.bind_slots) > 0
-            tail_feats = None
 
         w_ref = self.first.weight
         dev, net_dtype = w_ref.device, w_ref.dtype
-        sym_base = symbols[:, :base].to(device=dev, dtype=net_dtype)
+        like = dict(device=dev, dtype=net_dtype)
+        sym_base = symbols[:, :base].to(**like)
         B = int(sym_base.shape[0])
 
-        sym_feats = self.encode_symbols(sym_base).to(device=dev, dtype=net_dtype)
-        hidden = self.first(sym_feats)
-        if has_tail:
-            tail_feats = self._tail_features(cognitive_state, dev, net_dtype)
-            hidden = hidden + self.tail_proj(tail_feats)
+        hidden = self.first(encoded.fields.to(**like))
+        hidden = hidden + self.tail_proj(encoded.tail.to(**like))
         grid = None
         if text_grid is not None and text_grid.shape[0] > 0:
-            grid = text_grid.to(device=dev, dtype=net_dtype)
-        if last is not None:
-            hidden = hidden + self.stroke_proj(last.to(device=dev, dtype=net_dtype))
-        if encoded is not None:
-            hidden = hidden + self.proprio_proj(encoded.proprio.to(device=dev, dtype=net_dtype))
-            if self.stm_proj is not None:
-                stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
-                hidden = hidden + self.stm_proj(stm.to(device=dev, dtype=net_dtype))
+            grid = text_grid.to(**like)
+        hidden = hidden + self.proprio_proj(encoded.proprio.to(**like))
+        if self.stm_proj is not None:
+            stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
+            hidden = hidden + self.stm_proj(stm.to(**like))
         hidden = hidden + self.cursor_proj(self._cursor_features(count, capacity, B, dev, net_dtype))
         h = F.relu(self.second(F.relu(hidden)))
 
@@ -278,7 +246,7 @@ class MotorNetwork(nn.Module):
         stroke_where = grid_fallback + self.where_head(h)
         return motor_concepts, stroke_where
 
-    def stroke(self, owner, cognitive_state, *, encoded=None, last=None, count=None, capacity=1, acting=None,
+    def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
                text_grid=None):
         """Render one motor brush stroke ``(percepts [B,1,A], activity
         [B,1,A], where [B,1,W])``, for the rows ``acting`` and for no
@@ -289,7 +257,6 @@ class MotorNetwork(nn.Module):
         motor_concepts, stroke_where = self.project_concepts(
             cognitive_state,
             encoded=encoded,
-            last=last,
             count=count,
             capacity=capacity,
             text_grid=text_grid,
@@ -319,14 +286,17 @@ def install(model):
     owner = model._concept_owner() if hasattr(model, '_concept_owner') else None
     if owner is None or not hasattr(owner, 'similarity_codebook') or not model.attention_budget:
         return
+    encoding = getattr(model, 'shared_encoding', None)
+    if encoding is None:
+        return
     width = int(TheXMLConfig.get('architecture.requestReadWidth'))
     device = owner.similarity_codebook.W.device
     with torch.random.fork_rng(devices=[]):
         model.motor_network = MotorNetwork(
             int(owner.nVectors),
             width,
+            encoding=encoding,
             concept_dim=int(owner.concept_dim),
             codebook=owner.similarity_codebook,
-            stm_width=int(getattr(getattr(model, 'shared_encoding', None), 'stm_width', 0)),
             device='cpu',
         ).to(device)

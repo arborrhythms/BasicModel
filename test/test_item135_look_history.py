@@ -315,15 +315,15 @@ def test_packed_word_arrivals_carry_their_own_places_and_stack_support(monkeypat
 
 def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
     from types import SimpleNamespace
-    from Memory import ModelState
+    from Proprioception import CarriedState
 
     spans = torch.tensor([[[0, 1]], [[2, 3]]])
     live = torch.tensor([True, True])
-    stm = ModelState()
+    stm = CarriedState()
     budget = 3
     cells = torch.zeros(len(live), budget)
     stm.begin_looks(spans, live, LookHistory(torch.tensor(0), cells.long() - 1,
-                                            cells.bool(), cells.clone()))
+                                            cells.bool(), cells.clone()), like=cells)
     weight = torch.rand(2, requires_grad=True)
     ids = torch.tensor([[7, 8], [3, 9]])
     evidence = torch.rand(2, 2, 1, 2)

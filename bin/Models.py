@@ -1653,8 +1653,8 @@ class BaseModel(Mereology, nn.Module):
                     elif isinstance(v, (dict, list, tuple)) or (hasattr(v, '__dict__') and not torch.is_tensor(v)):
                         stack.append(v)
         if getattr(result, 'ltm', None) is not None:
-            if getattr(result, 'stm', None) is not None and getattr(result.stm, 'model_state', None) is not None:
-                result.ltm._temporal_owner = weakref.ref(result.stm.model_state)
+            if getattr(result, 'stm', None) is not None and getattr(result.stm, 'proprioception', None) is not None:
+                result.ltm._temporal_owner = weakref.ref(result.stm.proprioception)
             if getattr(result.ltm, 'parts', None) is not None:
                 result.ltm.parts._ltm_write_owner = weakref.ref(result.ltm)
         if getattr(result, 'stm', None) is not None and getattr(result, 'conceptualSpaces', None):
@@ -2719,9 +2719,17 @@ class BaseModel(Mereology, nn.Module):
         # and their features' projection are the walk's, the rest compose's.
         walk = getattr(language, 'generate_parameters', None)
         generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
-        # ``look``'s network and the encoding the three networks share
-        # learn from the losses that flow through the request; Attention
-        # learns from the credit of its sampled choice, with the chooser.
+        # ``look``'s network learns from the losses that flow through the
+        # request; Attention learns from the credit of its sampled choice,
+        # with the chooser. The encoding the three networks share is
+        # stepped by this one group and by no other. The backward takes
+        # every objective's gradient on every parameter
+        # (``GradientProjection.backward``), so with
+        # ``architecture.sharedEncodingGradient`` the request's losses, the
+        # compose lesson through Attention and the output loss through
+        # ``act`` all reach its STM embedding; without it ``look`` and
+        # ``act`` read the embedding detached and Attention's credit alone
+        # trains it.
         attention = parameters([getattr(self, 'request_read', None), getattr(self, 'shared_encoding', None)])
         compose = ((parameters([getattr(operation, 'chooser', None)]) - generate)
                    | parameters([getattr(self, 'attention_network', None)]))
@@ -4802,6 +4810,20 @@ class BaseModel(Mereology, nn.Module):
         if hasattr(self, 'omission'):
             for key, value in self.omission.state_dict().items():
                 state.setdefault('omission.' + key, value.clone())
+        if getattr(self, 'attention_network', None) is not None:
+            # Proprioception holds the place of the last look and of the
+            # last stroke, which ``look`` and ``act`` read on its rows.
+            from Proprioception import adopt_checkpoint, adopt_inputs
+            for key in adopt_checkpoint(state, int(self._stm_reducer()._menu_rows.shape[0]),
+                                        self.attention_network.own):
+                TheMessage(f"[{self.name}] Moved checkpoint key {key} onto proprioception's rows")
+            for name, module in self.named_modules(remove_duplicate=False):
+                sigma = module.__dict__.get('_modules', {}).get('order_zero')
+                if sigma is not None and getattr(module, 'proprioceptive_rows', 0):
+                    if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), self.attention_network.own):
+                        TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
+            if getattr(self, 'motor_network', None) is not None:
+                self.motor_network.adopt_checkpoint(state, 'motor_network.')
         if getattr(self, 'request_read', None) is not None:
             for name, value in self.request_read.state_dict().items():
                 state.setdefault('request_read.' + name, value.clone())
@@ -4998,13 +5020,18 @@ class BaseModel(Mereology, nn.Module):
         from MeaningKernels import VerbGroups
         from IntuitionLayer import IntuitionLayer
         from BasicPercepts import BasicPercepts
-        from Memory import ModelState
+        from Proprioception import CarriedState
         component_metadata = set()
         for name, module in self.named_modules(remove_duplicate=False):
-            if isinstance(module, ModelState):
+            if isinstance(module, CarriedState):
                 key = name + '._extra_state'
                 component_metadata.add(key)
-                state.setdefault(key, module.when_time.new_empty(0, 1))
+                # The sentence roots were saved under STM's clock before
+                # proprioception held the carried state.
+                saved = name.rpartition('.')[0] + '.model_state._extra_state'
+                if saved in state:
+                    state.setdefault(key, state.pop(saved))
+                state.setdefault(key, module._heads.new_empty(0, 1))
             if isinstance(module, (ColumnDictionary, VerbGroups)):
                 module.prepare_checkpoint(state, name + '.')
             if isinstance(module, IntuitionLayer) and name + '._extra_state' in state:
@@ -9379,6 +9406,8 @@ class BasicModel(BaseModel):
                 _oz._products_at(device)
                 _oz.entry_pairs()
                 _oz._compact_layout(device)
+                # The piles' grouping of the table's terms, likewise.
+                _oz._pile_layout()
                 _space._oz_keyed_rows(device)
             _alloc = getattr(_space, '_concept_allocator', None)
             if _alloc is not None and hasattr(_space, 'nVectors'):
@@ -9491,7 +9520,7 @@ class BasicModel(BaseModel):
                             _pe = getattr(self, 'percept_expectation', None)
                             if _pe is not None:
                                 _pe.last_arrival = None
-                            self.conceptualSpace.stm.model_state.look_history = None
+                            self.conceptualSpace.stm.proprioception.look_history = None
                             self.conceptualSpace.stm.model_state.look_costs = None
                             self.conceptualSpace.stm.model_state.opening_concept_cost = None
                             for _space in getattr(self, 'conceptualSpaces', ()):
@@ -9508,7 +9537,7 @@ class BasicModel(BaseModel):
                                 if _stm is not None:
                                     if getattr(_stm, '_scope_columns', 2) != 2:
                                         _stm._scope_columns = 2
-                                    _ms = getattr(_stm, 'model_state', None)
+                                    _ms = getattr(_stm, 'proprioception', None)
                                     if _ms is not None and getattr(_ms, 'last_where', None) is None:
                                         _ms.last_where = torch.full(
                                             (len(input_data), 2), -1, dtype=torch.long, device=input_data.device)
@@ -15262,7 +15291,7 @@ class BasicModel(BaseModel):
             raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         key = prefix + 'when_time'
         if getattr(self, 'when_time', None) is not None:
-            self.conceptualSpace.stm.model_state.last_where = None
+            self.conceptualSpace.stm.proprioception.last_where = None
             tick = state_dict.pop(key, None)
             if tick is None:
                 self.set_present(0)
@@ -18069,6 +18098,7 @@ class BasicModel(BaseModel):
         # count reported to runBatch is still the configured value.
         T = max(1, int(n_stages))
         from Memory import ShortTermMemory, MediumTermMemory, ModelState
+        from Proprioception import CarriedState
         import weakref
         self.stm = ShortTermMemory(
             batch=self.perceptualSpace.nStreams,
@@ -18285,6 +18315,7 @@ class BasicModel(BaseModel):
         for _stm_stores in self.stm._thought_stores:
             _stm_stores.each(_stm_external)
         self.stm.model_state = ModelState()
+        self.stm.proprioception = CarriedState()
 
         # §6d reference-partitioned codebook update law (GrammarOpsPass;
         # author 2026-06-11): percepts are shaped by the parallel pass,
@@ -18495,7 +18526,7 @@ class BasicModel(BaseModel):
             stm=self.stm,
         )
         import weakref
-        self.ltm._temporal_owner = weakref.ref(self.stm.model_state)
+        self.ltm._temporal_owner = weakref.ref(self.stm.proprioception)
         self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
         # Scheduling ownership is separate from SymbolSpace's parameter/state
         # ownership. Keep a non-registering model reference so state_dict does
@@ -21997,7 +22028,7 @@ class BasicModel(BaseModel):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
-            self.conceptualSpace.stm.model_state.publish_heads(self._sentence_ticks[int(sid)], roots)
+            self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], roots)
         # All selected links consume the geometry on which their menus were
         # scored. Move word/argument positions only after those writes finish.
         for words, occupied in placements:

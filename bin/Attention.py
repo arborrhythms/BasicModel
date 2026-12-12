@@ -86,8 +86,8 @@ class ComposeRounds(NamedTuple):
     history: RoundHistory
     #: Proprioception's rows ``[B, Proprioception.SEATS]`` as the round's
     #: operator finds them: the record of the last round and, on the last
-    #: ``OWN`` rows, Attention's own percepts as it last wrote them. Silent
-    #: before a row's first round.
+    #: rows (``AttentionNetwork.own`` of them), Attention's own percepts as
+    #: it last wrote them. Silent before a row's first round.
     seats: torch.Tensor
 
     @classmethod

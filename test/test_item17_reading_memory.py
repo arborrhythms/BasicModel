@@ -175,7 +175,7 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
                     batch_override=(model.inputSpace.prepInput(batch), torch.empty(len(batch), 0)))
             assert surfaces[-len(batch):] == [text.strip() for text in batch]
             from Occurrence import operand_name
-            state = model.conceptualSpace.stm.model_state
+            state = model.conceptualSpace.stm.proprioception
             assert durable._temporal_owner() is state
             for stream, ((head, _, names), wanted) in enumerate(zip(retained[-len(batch):], words, strict=True)):
                 # The named leaves are words of the sentence, each at most as
@@ -270,7 +270,9 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
     _supply_source_reading(model, monkeypatch)
     try:
         nominate(model, ('Felix', 'Felix Felix.'))
-        state = model.conceptualSpace.stm.model_state
+        from Proprioception import rows as record_rows
+        state = model.conceptualSpace.stm.proprioception
+        place = record_rows(int(model._stm_reducer()._menu_rows.shape[0]))['where']
         observed, requested = [], []
         observe, units = state.observe, model.request_read.units
 
@@ -279,13 +281,14 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
             if index[0] >= 0:
                 observed.append(tuple(state.last_where[0].tolist()))
 
-        def requested_at(x, state_values=None, rows=None):
+        def requested_at(x, rows=None):
+            # The place of the last look reaches ``look`` on proprioception's rows.
             if observed:
                 wanted = state.last_where[0].clone()
                 wanted[1] -= 1
-                torch.testing.assert_close(state_values[0, :-4], model.where_registry.band(wanted).flatten())
+                torch.testing.assert_close(x.proprio[0, place], model.where_registry.band(wanted).flatten().to(x.proprio))
                 requested.append(tuple(state.last_where[0].tolist()))
-            return units(x, state_values, rows)
+            return units(x, rows)
 
         monkeypatch.setattr(state, 'observe', selected)
         monkeypatch.setattr(model.request_read, 'units', requested_at)
@@ -310,7 +313,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
         draw = Attention.select_occurrence
         commit = ReadingMemory.commit
         selected, wanted = [], []
-        state = model.conceptualSpace.stm.model_state
+        state = model.conceptualSpace.stm.proprioception
 
         def request_at_letter(model, bank, request, own, eligible, field=None):
             if len(selected) < 2:
@@ -500,10 +503,11 @@ def test_completed_idea_uses_the_winning_value_and_the_closing_clock():
 
 def test_per_stream_roots_survive_restore_and_forget_reused_handles():
     import weakref
-    from Memory import LTM0, ModelState, SYMBOL
+    from Memory import LTM0, SYMBOL
+    from Proprioception import CarriedState
     from Occurrence import operand_name
     memory = LTM0(16, capacity=4, percept_width=16, relation_capacity=8)
-    state = ModelState()
+    state = CarriedState()
     memory._temporal_owner = weakref.ref(state)
     idea = memory.append_idea(torch.zeros(16))
     name = operand_name(memory.row_name(idea))
@@ -516,7 +520,7 @@ def test_per_stream_roots_survive_restore_and_forget_reused_handles():
     ticks = torch.tensor([16, 16, 17, 17, 14, 16, 20])
     expected = torch.tensor([name, relation, relation, -1, relation, -1, -1])
     torch.testing.assert_close(state.root_at(streams, ticks), expected)
-    restored = ModelState()
+    restored = CarriedState()
     restored.load_state_dict(state.state_dict(), strict=True)
     torch.testing.assert_close(torch.compile(restored.root_at, fullgraph=True, backend='eager')(streams, ticks),
                                expected)

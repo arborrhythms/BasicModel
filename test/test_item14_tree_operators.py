@@ -650,8 +650,9 @@ def test_direct_act_accumulates_sequential_strokes_and_keeps_gradients(tmp_path,
         cog, sym_leaf = cognitive_with_row(looks, rows[0], requires_grad=True)
         canvas = unpainted(tree)
         capacity = canvas[0].shape[1]
-        canvas = looks._act(cog, gate, canvas)
-        canvas = looks._act(cog, gate, canvas)
+        encoded = model.shared_encoding(cog)
+        canvas = looks._act(cog, gate, canvas, encoded=encoded)
+        canvas = looks._act(cog, gate, canvas, encoded=encoded)
         assert int(canvas[3][0]) == 2 and canvas[0].shape[1] == capacity
         assert len(filled(canvas)) == 2
         canvas[1].sum().backward()
@@ -666,7 +667,7 @@ def test_direct_act_respects_inactive_stream_mask(tmp_path, monkeypatch):
     try:
         rows = vocabulary(looks)
         cog, _ = cognitive_with_row(looks, rows[0])
-        canvas = looks._act(cog, torch.tensor([False]), unpainted(tree))
+        canvas = looks._act(cog, torch.tensor([False]), unpainted(tree), encoded=model.shared_encoding(cog))
         assert filled(canvas) == []
         assert int(canvas[3][0]) == 0
     finally:

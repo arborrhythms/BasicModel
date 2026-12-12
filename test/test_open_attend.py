@@ -233,7 +233,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
             live = (walk.spans[..., 1] > walk.spans[..., 0]) & self.present[:, None]
             after.append(dict(taken=int(walk.taken), accepted=int(walk.accepted.sum()), live=int(live.sum()),
                               rounds=len(self.rounds), decisions=len(self.decisions),
-                              observed=model.conceptualSpace.stm.model_state.last_where.tolist()))
+                              observed=model.conceptualSpace.stm.proprioception.last_where.tolist()))
         monkeypatch.setattr(RequestRead, 'prime', recorded_prime)
         monkeypatch.setattr(STMChunks, 'hold', staticmethod(recorded_hold))
         monkeypatch.setattr(SentenceAttends, 'mapped_look', recorded_look)

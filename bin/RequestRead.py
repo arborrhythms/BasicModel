@@ -5,9 +5,9 @@ Each round the cognitive state and STM are encoded once
 (:class:`SharedEncoding`): the summaries of the current field and of the
 trace, proprioception's rows, and the embedding of the STM nodes. With
 the unit delay (``architecture.perceptDelay``) the trace is what the cycle
-of each look leaves (:func:`prime`; plan §9.5). ``look`` reads the encoding
-and the place of its own last look, and forms the whole request
-(:class:`RequestRead`)."""
+of each look leaves (:func:`prime`; plan §9.5). ``look`` reads the encoding,
+in which proprioception's rows hold the place of its own last look, and
+forms the whole request (:class:`RequestRead`)."""
 import weakref
 from typing import NamedTuple
 import torch
@@ -151,8 +151,10 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
         return grad_q, None, None, None
 
 
-#: The occurrences of a sentence the read takes in: those past it are not
-#: read (their rows stand in the state all the same).
+#: The occurrences of a sentence the percepts' rows have seats for. A
+#: sentence's bank sets its own count of occurrences, so no bound on it can
+#: be read from the model; a state that holds more than the seats is
+#: refused (:meth:`SharedEncoding.forward`), and none is dropped.
 PERCEPT_SEATS = 256
 
 
@@ -194,16 +196,25 @@ class Encoded(NamedTuple):
     """One round's shared encoding, what Attention, ``look`` and ``act``
     each read through a first layer of their own
     (:class:`SharedEncoding`). Every part is a tensor of a fixed width, at
-    zero where the round holds nothing of it."""
+    zero where the round holds nothing of it. Attention, ``look`` and
+    ``act`` each read ``fields``, ``tail``, ``proprio`` and ``stm``;
+    ``percepts`` is read by ``look`` alone, which selects among them."""
     #: The summaries of ``symbols`` and ``primed`` ``[B, fields_width]``.
+    #: Read by all three.
     fields: torch.Tensor
-    #: The binding seats' summary ``[B, 8]``.
+    #: The binding seats' summary ``[B, 8]``, with the seats' gradient.
+    #: Read by all three: Attention and ``look`` detached, ``act`` with
+    #: the gradient, which its stroke's loss returns to the seats.
     tail: torch.Tensor
-    #: Proprioception's rows ``[B, Proprioception.SEATS]``, one value each.
+    #: Proprioception's rows ``[B, Proprioception.SEATS]``, one value each:
+    #: the record, which holds the place of the last look and of the last
+    #: stroke, and Attention's own percepts. Read by all three.
     proprio: torch.Tensor
-    #: The percepts' rows ``[B, 3 * PERCEPT_SEATS]``.
+    #: The percepts' rows ``[B, 3 * percept_seats]``. Read by ``look`` only.
     percepts: torch.Tensor
     #: The embedding of the STM nodes and the depth ``[B, stm_width]``.
+    #: Read by all three; its node embedding is the encoding's one learned
+    #: part (``architecture.sharedEncodingGradient``).
     stm: torch.Tensor
 
 
@@ -215,7 +226,9 @@ class SharedEncoding(_CodebookBank, nn.Module):
       ``primed``: for each lane the centroid of the lit rows against the
       codebook and the log of their mass (:meth:`given`);
     - the binding seats' summary, proprioception's rows and the percepts'
-      rows, as the state holds them;
+      rows, as the state holds them. The percepts have ``percept_seats``
+      seats (:data:`PERCEPT_SEATS` where none is given); a state that
+      holds more occurrences is refused, and none is dropped;
     - the embedding of the STM nodes (:meth:`stm`), its one learned part
       (``stm_node``). A node gives its intension, evidence, order, activity,
       whether it holds an operator and which one made it, whether it has a
@@ -226,7 +239,8 @@ class SharedEncoding(_CodebookBank, nn.Module):
     the fields are read flat and the stack through
     :meth:`Memory.STMChunks.request_view`, with no learned part."""
 
-    def __init__(self, rows, device=None, stack=(0, 0), concept_dim=0, codebook=None, language=None):
+    def __init__(self, rows, device=None, stack=(0, 0), concept_dim=0, codebook=None, language=None,
+                 percept_seats=PERCEPT_SEATS):
         super().__init__()
         from Memory import STMChunks
         from BasicPercepts import WHERE_WIRES, WHEN_WIRES
@@ -242,7 +256,9 @@ class SharedEncoding(_CodebookBank, nn.Module):
         #: The grammar's operators: a node's maker is one of them.
         self.operators = len(getattr(speech, 'operations', ()))
         self.proprio_width = SEATS
-        self.percept_width = 3 * PERCEPT_SEATS
+        #: The occurrences of a sentence the percepts' rows have seats for.
+        self.percept_seats = int(percept_seats)
+        self.percept_width = 3 * self.percept_seats
         self.stm_node = None
         if self.concept_dim > 0:
             self.fields_width = 4 * self.concept_dim + 4
@@ -332,11 +348,12 @@ class SharedEncoding(_CodebookBank, nn.Module):
 
     @staticmethod
     def _tail_features(cognitive_state, device, dtype):
-        """Compact ``[B, 8]`` summary over reserved ``bind_slice`` temporary ``Sigma`` seats."""
+        """Compact ``[B, 8]`` summary over reserved ``bind_slice`` temporary
+        ``Sigma`` seats, not detached."""
         B = int(cognitive_state.symbols.shape[0])
         slice_t = cognitive_state.bind_slice
         if int(slice_t.shape[1]) > 0:
-            s = slice_t.detach().to(device=device, dtype=dtype)
+            s = slice_t.to(device=device, dtype=dtype)
             mean_v = s.mean(dim=1)
             max_v = s.amax(dim=1)
             active_frac = (s > 0).to(dtype).mean(dim=1)
@@ -368,21 +385,25 @@ class SharedEncoding(_CodebookBank, nn.Module):
         if int(cognitive_state.percept_slots):
             span = cognitive_state.percept_range
             rows = torch.cat((cognitive_state.opened[:, span, :1], cognitive_state.symbols[:, span]), -1)
-            rows = rows[:, :PERCEPT_SEATS]
-            percepts = F.pad(rows, (0, 0, 0, PERCEPT_SEATS - rows.shape[1])).flatten(1)
+            if rows.shape[1] > self.percept_seats:
+                raise ValueError(f'the shared encoding seats {self.percept_seats} occurrences of a sentence '
+                                 f'(SharedEncoding.percept_seats); the state holds {rows.shape[1]}')
+            percepts = F.pad(rows, (0, 0, 0, self.percept_seats - rows.shape[1])).flatten(1)
         return self.of(fields, stack, tail=tail, proprio=proprio, percepts=percepts)
 
 
 class RequestRead(_CodebookBank, nn.Module):
     """``look``'s own network: it forms the whole request, what to look
     for on each lane and where and when, from the round's shared encoding
-    (:class:`Encoded`) and the place of its own last look. Where the
-    reading ends is not read here: it is Attention's choice of ``done``.
+    (:class:`Encoded`). The place of its own last look and the present
+    reach it on proprioception's rows (``Proprioception.rows``: ``where``
+    and ``now``). Where the reading ends is not read here: it is
+    Attention's choice of ``done``.
 
     Its first layer is its own: ``first`` over the fields' summaries, and a
     projection of each other part of the encoding (the binding seats,
-    proprioception's rows, the percepts' rows, the STM embedding) and of
-    the place, each starting at zero. Above it stand the request layers:
+    proprioception's rows, the percepts' rows, the STM embedding), each
+    starting at zero. Above it stand the request layers:
     ``ask`` and ``ask_against``, ``where``, ``where_end`` and ``when``.
 
     In codebook-geometry mode (``concept_dim > 0``) ``ask`` projects into
@@ -425,16 +446,13 @@ class RequestRead(_CodebookBank, nn.Module):
             layer = nn.Linear(inputs, self.width, bias=False, device=device)
             nn.init.zeros_(layer.weight)
             return layer
-        # The place of the reader's own last look: two native place codes
-        # and the present.
-        self.state_weight = nn.Parameter(self.first.weight.new_zeros(self.width, 2 * WHERE_WIRES + WHEN_WIRES))
         self.tail_proj = silent(8)
         # Proprioception's rows, one value each: the record of the last
-        # round, and what Attention wrote this round.
+        # round, with the place of the reader's own last look and the
+        # present, and what Attention wrote this round.
         self.proprio_proj = silent(encoding.proprio_width)
-        # The percepts' rows of the state: for each of the first
-        # ``PERCEPT_SEATS`` occurrences its own activity and what the last
-        # look lit of it, sought and avoided.
+        # The percepts' rows of the state: for each occurrence its own
+        # activity and what the last look lit of it, sought and avoided.
         self.percept_proj = silent(encoding.percept_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
@@ -497,17 +515,13 @@ class RequestRead(_CodebookBank, nn.Module):
                     state_dict[key] = target.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
-    def units(self, encoded, state=None, rows=None):
-        """``look``'s units from the round's ``encoded`` (:class:`Encoded`)
-        and the place of its own last look ``state``
-        (:meth:`Memory.ObservationState.request_state`). ``rows`` ``[B]``
-        bool: the rows that make a look; the units of every other row are
-        zero, whatever it holds."""
+    def units(self, encoded, rows=None):
+        """``look``'s units from the round's ``encoded`` (:class:`Encoded`).
+        ``rows`` ``[B]`` bool: the rows that make a look; the units of
+        every other row are zero, whatever it holds."""
         hidden = self.first(encoded.fields)
         like = dict(device=hidden.device, dtype=hidden.dtype)
-        if state is not None:
-            hidden = hidden + F.linear(state.to(hidden), self.state_weight)
-        hidden = hidden + self.tail_proj(encoded.tail.to(**like))
+        hidden = hidden + self.tail_proj(encoded.tail.detach().to(**like))
         hidden = hidden + self.proprio_proj(encoded.proprio.to(**like))
         hidden = hidden + self.percept_proj(encoded.percepts.to(**like))
         if self.stm_proj is not None:
@@ -549,11 +563,11 @@ class RequestRead(_CodebookBank, nn.Module):
             request = torch.where(rows[None, :, None], request, torch.zeros_like(request))
         return request
 
-    def look(self, encoded, state=None, rows=None):
+    def look(self, encoded, rows=None):
         """The whole request of one round (:meth:`forward`), formed for the
         rows that make a look (``rows`` ``[B]`` bool; every row where not
         given) and zero for every other."""
-        return self(self.units(encoded, state, rows), rows)
+        return self(self.units(encoded, rows), rows)
 
 
 def install(model):
@@ -677,7 +691,7 @@ def lit_symbols(owner, field):
 def field_symbols(model):
     """:func:`lit_symbols` of the field's activation as the sentence's looks
     left it (``Attends.end``), None where no look has set it."""
-    observation = getattr(getattr(getattr(model, 'conceptualSpace', None), 'stm', None), 'model_state', None)
+    observation = getattr(getattr(getattr(model, 'conceptualSpace', None), 'stm', None), 'proprioception', None)
     field = getattr(observation, 'field_activation', None)
     return None if field is None else lit_symbols(model._concept_owner(), field)
 

@@ -44,7 +44,7 @@ STM before it is used. The one exception is the unit delay
 stay on the conceptual space as a delay on the wires and not as a memory.
 In each memory tier 0 holds ideas and tier 1 the relations over them.
 
-During a sentence, STM's `model_state.look_history` holds the active path's
+During a sentence, STM's `proprioception.look_history` holds the active path's
 look records in tensor columns indexed by turn. A narrowed look records its
 concept IDs and evidence, its extent, the streams that looked, and its forecast
 surprise. The interpretation decision records the request, scores and choice
@@ -86,14 +86,20 @@ and FineWeb data.
 
 ---
 
-The terminal conceptual STM owns one `ModelState`. It holds the model's
-present tick and its encoded value, shared by reading, thought and production.
-During a reading it also holds the last selected native interval per stream.
-The next request reads the location values at the first and last occupied
-addresses of that interval, together with the present and the existing
-concept activity. A fresh reading starts with an empty interval. Alternative
-readings restore and select this state with their STM. Only the tick is
-saved in a checkpoint, under its existing name `when_time`.
+The terminal conceptual STM owns one `ModelState` (`stm.model_state`). It
+holds the model's present tick and its encoded value, shared by reading,
+thought and production. Only the tick is saved in a checkpoint, under its
+existing name `when_time`.
+
+Beside it STM owns proprioception's `CarriedState` (`stm.proprioception`,
+[Proprioception.py](../bin/Proprioception.py)): the state carried from step to
+step. During a reading it holds the last selected native interval per stream.
+Proprioception's record gives the location values at the first and last
+occupied addresses of that interval on rows of its own, beside the present,
+and the next request reads them there with the existing concept activity. A
+fresh reading starts with an empty interval. Alternative readings restore and
+select this state with their STM. The sentence roots each tick names are
+saved in a checkpoint as its extra state.
 
 ## 1. STM data model
 

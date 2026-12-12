@@ -181,7 +181,7 @@ def test_teacher_curriculum_and_deepcopy_ownership(tmp_path, monkeypatch, eager_
         assert cloned.mtm is not model.mtm
         assert cloned.conceptualSpace.stm is cloned.stm
         assert cloned.conceptualSpace.mtm is cloned.mtm
-        assert cloned.ltm._temporal_owner() is cloned.stm.model_state
+        assert cloned.ltm._temporal_owner() is cloned.stm.proprioception
         assert cloned.ltm.parts._ltm_write_owner() is cloned.ltm
         cloned.End()
 

@@ -75,11 +75,10 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         cog = cog._replace(symbols=torch.cat((opened, tail), dim=1), primed=torch.cat((opened, tail), dim=1))
 
         count = torch.zeros(1, dtype=torch.long)
-        where = torch.zeros(1, WHERE_WIRES)
         stroke = mnet.stroke(
             owner,
             cog,
-            last=where,
+            encoded=model.shared_encoding(cog),
             count=count,
             capacity=8,
             acting=torch.tensor([True]),
@@ -230,7 +229,7 @@ def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
         def step(symbols, percepts, activity, where, count):
             c_state = cog.with_symbols(symbols)
             motor_concepts, stroke_where = mnet.project_concepts(
-                c_state, count=count, capacity=4, text_grid=text_grid
+                c_state, encoded=model.shared_encoding(c_state), count=count, capacity=4, text_grid=text_grid
             )
             # Compile-safe direct canvas update check using project_concepts + paint_canvas.
             rows = torch.arange(len(owner.basic_percepts.index), device=symbols.device)

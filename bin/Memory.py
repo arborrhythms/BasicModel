@@ -1403,7 +1403,9 @@ class STMAttendHistory(NamedTuple):
 
 
 class ModelState(torch.nn.Module):
-    """STM's clock, the last attended extent, and the active sentence's look history."""
+    """STM's clock, and what the active sentence's looks cost. The state
+    carried from step to step is proprioception's
+    (:class:`Proprioception.CarriedState`, ``stm.proprioception``)."""
     def __init__(self):
         super().__init__()
         from RowTime import encoder
@@ -1411,136 +1413,8 @@ class ModelState(torch.nn.Module):
         # BasicModel serializes the tick under the existing checkpoint key.
         self.register_buffer('when_time', tick, persistent=False)
         self.register_buffer('when_code', encoder().encode(tick).float(), persistent=False)
-        self.last_where = None
-        self.look_history = None
         self.look_costs = None
         self.opening_concept_cost = None
-        # The field's activation over symbols as the last sentence's looks
-        # left it, ``[B, V, 2]`` detached (``Attends.end``), plus the unified
-        # symbolic ``CognitiveState`` mirror.
-        self.field_activation = None
-        self.cognitive_state = None
-        # A tick names one durable head per stream. Signed names use the
-        # same occurrence/relation convention as the sentence-close result.
-        self.register_buffer('_heads', tick.new_empty(0, 1), persistent=False)
-
-    def set_cognitive_state(self, state):
-        """Record the symbolic ``CognitiveState`` and mirror ``field_activation``."""
-        if state is None:
-            self.cognitive_state = None
-            self.field_activation = None
-            return
-        detached = state.detached()
-        self.cognitive_state = detached
-        self.field_activation = detached.symbols
-
-    @property
-    def _used_ticks(self):
-        # Host reservation/checkpoint metadata; tensor publication and lookup
-        # read the whole fixed-capacity index without asking for its count.
-        return int((self._heads[:, 0] >= 0).sum())
-
-    def reserve_heads(self, streams, additional):
-        """Reserve room before a captured publication, without assigning a tick."""
-        used = self._used_ticks
-        width = max(self._heads.shape[1], int(streams) + 1)
-        needed = used + int(additional)
-        if needed > len(self._heads) or width != self._heads.shape[1]:
-            capacity = max(16, 2 * used, needed) if needed > len(self._heads) else len(self._heads)
-            grown = self._heads.new_full((capacity, width), -1)
-            grown[:used, :self._heads.shape[1]].copy_(self._heads[:used])
-            self._heads = grown
-
-    def publish_heads(self, tick, heads):
-        """Record each retained native address at its stream's tick in one merge.
-
-        The host close may pass its list of heads and reserve here. A captured
-        caller passes tensors into storage reserved at its opening boundary.
-        """
-        if not torch.is_tensor(heads):
-            if not heads or all(head in (0, -1) for head in heads):
-                return
-            additional = len(heads) if torch.is_tensor(tick) and tick.ndim else 1
-            self.reserve_heads(len(heads), additional)
-            heads = self._heads.new_tensor(heads)
-        if heads.ndim != 1:
-            raise ValueError('sentence heads require one name per stream')
-        from TemporalHeads import publish
-        tick = torch.as_tensor(tick, dtype=self._heads.dtype, device=self._heads.device)
-        self._heads.copy_(publish(self._heads, tick, heads.to(self._heads)))
-
-    def root_at(self, stream, tick):
-        """Look up stream/tick coordinates; a missing root has address -1."""
-        streams, ticks = torch.broadcast_tensors(torch.as_tensor(stream, device=self._heads.device),
-                                                 torch.as_tensor(tick, device=self._heads.device))
-        rows = self._heads
-        if not len(rows) or rows.shape[1] == 1:
-            return torch.full_like(ticks, -1, dtype=torch.long)
-        keys = torch.where(rows[:, 0] >= 0, rows[:, 0], torch.iinfo(rows.dtype).max)
-        at = torch.searchsorted(keys, ticks.contiguous()).clamp_max(len(rows) - 1)
-        valid = (rows[at, 0] == ticks) & (ticks >= 0) & (streams >= 0) & (streams < rows.shape[1] - 1)
-        value = rows[at, (streams + 1).clamp(1, rows.shape[1] - 1)]
-        return torch.where(valid, value, -1)
-
-    def forget_heads(self, kept, *, relations):
-        """Release temporal references before a forgotten seat can be reused."""
-        if not self._used_ticks:
-            return
-        rows = self._heads[:self._used_ticks]
-        heads = rows[:, 1:]
-        relevant = heads > 0 if relations else heads < -1
-        addresses = heads if relations else -heads - 2
-        heads.masked_fill_(relevant & ~torch.isin(addresses, kept.to(heads)), -1)
-        remaining = rows[(heads != -1).any(1)]
-        self._heads.fill_(-1)
-        self._heads[:len(remaining)].copy_(remaining)
-
-    def get_extra_state(self):
-        return self._heads[:self._used_ticks].detach().clone()
-
-    def set_extra_state(self, rows):
-        if (not torch.is_tensor(rows) or rows.dtype != torch.long or rows.ndim != 2 or not rows.shape[1]
-                or (len(rows) and (rows.shape[1] < 2 or bool((rows[:, 0] < 0).any())
-                    or bool((rows[1:, 0] <= rows[:-1, 0]).any()) or bool((rows[:, 1:] == 0).any())))):
-            raise ValueError('invalid per-stream sentence root index')
-        self._heads = rows.detach().to(self.when_time.device, copy=True)
-
-    def _load_from_state_dict(self, state, prefix, *args, **kwargs):
-        state.setdefault(prefix + '_extra_state', self._heads.new_empty(0, 1))
-        super()._load_from_state_dict(state, prefix, *args, **kwargs)
-
-    def begin_looks(self, spans, present, occurrences=None):
-        self.look_history = STMAttendHistory.empty(self.when_code, present, occurrences)
-        self.look_costs = None
-        empty = spans.new_full((len(spans), 2), -1)
-        if self.last_where is None or self.last_where.shape != empty.shape:
-            self.last_where = empty
-        else:
-            self.last_where = torch.where(present[:, None], empty, self.last_where.to(empty))
-
-    @staticmethod
-    def where_after(spans, index, previous):
-        stream = torch.arange(len(index), device=index.device)
-        selected = spans[stream, index.clamp_min(0)]
-        return torch.where(index[:, None] >= 0, selected, previous)
-
-    def observe(self, spans, index):
-        self.last_where = self.where_after(spans, index, self.last_where)
-
-    def observe_look(self, spans, index, previous):
-        """Advance the look's location, carried explicitly in a tensor loop."""
-        if torch.compiler.is_compiling():
-            return self.where_after(spans, index, previous)
-        self.last_where = previous
-        self.observe(spans, index)
-        return self.last_where
-
-    def request_state(self, registry, where=None):
-        # The two occupied endpoints locate even a multi-byte percept.
-        start, end = (self.last_where if where is None else where).unbind(-1)
-        endpoints = torch.stack((start, end - 1), -1)
-        location = registry.band(endpoints).detach().flatten(1)
-        return torch.cat((location, self.when_code.expand(len(start), -1).to(location)), -1)
 
 
 class _CountedRows:

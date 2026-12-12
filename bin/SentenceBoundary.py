@@ -104,7 +104,7 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
             for field in STMChunks.FIELDS:
                 name = '_live_' + field
                 stm._assign_live(stm, name, getattr(stm, name).detach())
-            ms = getattr(stm, 'model_state', None)
+            ms = getattr(stm, 'proprioception', None)
             if ms is not None and getattr(ms, 'cognitive_state', None) is not None:
                 ms.set_cognitive_state(ms.cognitive_state)
     if getattr(model, 'training', False) and '_last_sentence_field' in model.__dict__:

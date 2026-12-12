@@ -34,7 +34,7 @@ class AttentionRound(NamedTuple):
     """What Attention gives at one round."""
     #: One score for each operator on the menu ``[B, R]``.
     scores: torch.Tensor
-    #: The values of its own percepts ``[B, Proprioception.OWN]``.
+    #: The values of its own percepts ``[B, AttentionNetwork.own]``.
     percepts: torch.Tensor
     #: The round's shared encoding (:class:`RequestRead.Encoded`), as
     #: Attention read it: ``look`` and ``act`` read the same.
@@ -46,7 +46,9 @@ class AttentionNetwork(nn.Module):
 
     ``first``, ``tail_proj``, ``proprio_proj`` and ``stm_proj`` are its first
     layer, ``op_head`` and ``op_bias`` score the menu, and ``write`` gives
-    its own percepts. The projections of the binding seats, of
+    its own percepts, ``own`` of them: the width of that head, read from
+    ``architecture.attentionPercepts`` when the network is built (or given
+    as ``own``). The projections of the binding seats, of
     proprioception's rows and of the STM embedding start at zero, and so
     does ``op_head``; ``write`` starts with its weights at zero and its
     bias at ``architecture.requestReadStart``, so the percepts are silent
@@ -57,9 +59,8 @@ class AttentionNetwork(nn.Module):
     structure (:func:`TreeRead.read_scores`) it adds.
     """
 
-    def __init__(self, encoding, operation_layer, width=None):
+    def __init__(self, encoding, operation_layer, width=None, own=None):
         super().__init__()
-        from Proprioception import OWN
         from util import TheXMLConfig
         self.__dict__['_encoding_ref'] = weakref.ref(encoding)
         self.__dict__['_operation_layer_ref'] = weakref.ref(operation_layer)
@@ -78,9 +79,18 @@ class AttentionNetwork(nn.Module):
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
-        self.write = nn.Linear(self.width, OWN)
+        own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
+        if not 0 < own <= encoding.proprio_width:
+            raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
+        self.write = nn.Linear(self.width, own)
         nn.init.zeros_(self.write.weight)
         nn.init.constant_(self.write.bias, float(TheXMLConfig.get('architecture.requestReadStart')))
+
+    @property
+    def own(self):
+        """How many percepts Attention writes: the last rows of
+        proprioception's seats."""
+        return self.write.out_features
 
     @property
     def encoding(self):
@@ -145,14 +155,14 @@ class AttentionNetwork(nn.Module):
         shared encoding."""
         like = dict(device=self.first.weight.device, dtype=self.first.weight.dtype)
         hidden = self.first(encoded.fields.to(**like))
-        hidden = hidden + self.tail_proj(encoded.tail.to(**like))
+        hidden = hidden + self.tail_proj(encoded.tail.detach().to(**like))
         hidden = hidden + self.proprio_proj(encoded.proprio.to(**like))
         if self.stm_proj is not None:
             hidden = hidden + self.stm_proj(encoded.stm.to(**like))
         return F.relu(hidden)
 
     def percepts(self, h):
-        """Attention's own percepts ``[B, OWN]`` for this round. The write
+        """Attention's own percepts ``[B, own]`` for this round. The write
         is not detached."""
         return torch.sigmoid(self.write(h))
 

@@ -4,25 +4,44 @@ A round of the sentence loop runs three networks. Attention chooses the round's 
 
 | Network | Class | Reads | Gives |
 | --- | --- | --- | --- |
-| Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` and its own percepts `[B, OWN]` |
-| `look` | [RequestRead](../bin/RequestRead.py) | the shared encoding and the place of its own last look | the request `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` |
-| `act` | [MotorNetwork](../bin/MotorCortex.py) | the cognitive state, the shared encoding and the place of its own last stroke | concept activations `[B, V, 2]` and the stroke's `.where` |
+| Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` and its own percepts `[B, own]` |
+| `look` | [RequestRead](../bin/RequestRead.py) | the shared encoding, on whose proprioceptive rows the place of its own last look lies | the request `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` |
+| `act` | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
 
 ## The shared encoding
 
 [SharedEncoding](../bin/RequestRead.py) (`model.shared_encoding`) turns the cognitive state and the STM state into one [Encoded](../bin/RequestRead.py) tuple each round. Its only trained layer is `stm_node`, the embedding of one STM node.
 
-| Part | Shape | What it is |
+| Part | Shape | What it is | Read by |
+| --- | --- | --- | --- |
+| `fields` | `[B, 4*concept_dim + 4]` | The symbols and the primed trace, each lane summarized as a normalized codebook centroid and a `log1p` mass. | Attention, `look`, `act` |
+| `tail` | `[B, 8]` | The reserved tail seats (`bind_slice`, `compile_slice`), mean and max of each, with the seats' gradient. | Attention and `look` detached; `act` with the gradient |
+| `proprio` | `[B, SEATS]` | The proprioceptive rows ([Proprioception](../bin/Proprioception.py)): the record, and in the last `own` rows Attention's own percepts. | Attention, `look`, `act` |
+| `percepts` | `[B, 3*percept_seats]` | The percept rows of the state: each occurrence's own activity and what the last look lit of it on each lane. | `look` only |
+| `stm` | `[B, stm_width]` | Every node of the STM tree through `stm_node`, and the depth of the vine. | Attention, `look`, `act` |
+
+The percepts have `SharedEncoding.percept_seats` seats (256). A sentence's bank sets its own count of occurrences, so a state that holds more than the seats is refused with an error; no occurrence is dropped.
+
+### Proprioception's rows
+
+The subjective state is one modality: a record of the previous mental state, written each round and replacing the last ([Proprioception](../bin/Proprioception.py)). `Proprioception.rows(operators)` gives where each row lies, for a menu of `operators`:
+
+| Rows | Count | What they hold |
 | --- | --- | --- |
-| `fields` | `[B, 4*concept_dim + 4]` | The symbols and the primed trace, each lane summarized as a normalized codebook centroid and a `log1p` mass. |
-| `tail` | `[B, 8]` | The reserved tail seats (`bind_slice`, `compile_slice`), mean and max of each. |
-| `proprio` | `[B, SEATS]` | The proprioceptive rows ([Proprioception](../bin/Proprioception.py)): the record of the last round, and in the last `OWN` rows Attention's own percepts. |
-| `percepts` | `[B, 3*PERCEPT_SEATS]` | The percept rows of the state. |
-| `stm` | `[B, stm_width]` | Every node of the STM tree through `stm_node`, and the depth of the vine. |
+| `operators` | the menu | The operator the last round drew. |
+| `did_not_run`, `words_left`, `unit_pending`, `motor_room` | 4 | The chosen operator did not run; words are left unread; a unit was looked at and is not yet enqueued; there is room for a stroke. |
+| `now` | `WHEN_WIRES` | The present of the clock, in the encoder's code. |
+| `where` | `2*WHERE_WIRES` | The place last attended (`CarriedState.last_where`), as the where code of its two occupied endpoints (`Proprioception.where_code`). |
+| `stroke` | `WHERE_WIRES` | The place of the last stroke, as motor cortex holds it with the stroke (`Proprioception.last_stroke`), clamped to 0 to 1. |
+| `look_found`, `looks_found` | 2 | The look history in two values (`Proprioception.looks`): the last look found an occurrence, and the share of the sentence's looks that have found one. |
+
+Every row lies in 0 to 1 and none carries a gradient. The record takes the first rows of `SEATS` (256) and Attention's own percepts the last; `Proprioception.seated` raises when a record does not fit the rows before the percepts. The place of the last look and the present, which `look` reads, are the `where` and `now` rows; no network has an input of its own for a place. With `architecture.useProprioception` false the rows are silent and no network reads a place.
+
+[CarriedState](../bin/Proprioception.py) (`stm.proprioception`) owns the state carried from step to step that the record exposes: the place last attended, the active sentence's look history, the cognitive state as the last sentence's looks left it, and the sentence roots each tick names. The clock stays on `Memory.ModelState` (`stm.model_state`), with the looks' costs.
 
 A node of STM is read as its intension, validity, evidence, order, activity, whether it has an operator and children, its `.where` and `.when`, which operator made it, its recency and whether it is remembered ([STMChunks.flat_view](../bin/Memory.py)).
 
-`architecture.sharedEncodingGradient` (default true) says whether the losses of `look` and `act` train `stm_node`. When it is false they read the STM embedding detached, and Attention alone trains it.
+`architecture.sharedEncodingGradient` (default true) says whether the losses of `look` and `act` train `stm_node`. When it is true the request's losses, Attention's credit and the output loss through `act` all reach it. When it is false `look` and `act` read the STM embedding detached, and Attention alone trains it.
 
 ## Attention
 
@@ -36,23 +55,23 @@ percepts = sigmoid(write · h + write_bias)
 
 - The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality nothing is masked, and Attention learns what cannot run from the proprioceptive rows.
 - `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
-- The percepts are Attention's working memory. The loop seats them in the last `OWN` proprioceptive rows. `look` and `act` read them in the same round, and Attention reads them in the next. The write is not detached: a loss on the next round's scores, or on the same round's request, reaches `write`. The head starts silent: weights zero, bias `architecture.requestReadStart`.
+- The percepts are Attention's working memory. The loop seats them in the last proprioceptive rows, `AttentionNetwork.own` of them: the width of the write head, read from `architecture.attentionPercepts` when the network is built. `look` and `act` read them in the same round, and Attention reads them in the next. The write is not detached: a loss on the next round's scores, or on the same round's request, reaches `write`. The head starts silent: weights zero, bias `architecture.requestReadStart`.
 
 ## `look`
 
-`look` is the request network, owned by the operator. `RequestRead.look(encoded, state, rows)` runs its own first layer over the shared encoding and the place of its own last look ([ObservationState.request_state](../bin/Memory.py)), then the request layers: `ask` and `ask_against` (the sought and avoided lanes over concepts, a sigmoid of normalized codebook inner products), and `where`, `where_end` and `when` (the place).
+`look` is the request network, owned by the operator. `RequestRead.look(encoded, rows)` runs its own first layer over the shared encoding, then the request layers: `ask` and `ask_against` (the sought and avoided lanes over concepts, a sigmoid of normalized codebook inner products), and `where`, `where_end` and `when` (the place).
 
 The request is formed only for the rows that chose `look` or a fragment operator (`rows`). The units and the request of every other row are zero, and nothing those rows hold reaches the request.
 
-`look` also reads the percept rows of the state (`percept_proj`). Its projections of the tail, the proprioceptive rows, the percept rows and STM start at zero.
+`look` alone reads the percept rows of the state (`percept_proj`). The place of its own last look and the present reach it on proprioception's `where` and `now` rows. Its projections of the tail, the proprioceptive rows, the percept rows and STM start at zero.
 
 ## `act`
 
-`act` is the motor network. `MotorNetwork.stroke` maps the live cognitive state to concept activations, and from those to percepts on the motor canvas. It reads the shared encoding's STM embedding through `stm_proj` and its proprioceptive rows through `proprio_proj`, both starting at zero, and the place of its own last stroke (`MotorCortex.last_stroke`, through `stroke_proj`). It reads nothing of the place of the last look.
+`act` is the motor network. `MotorNetwork.stroke` weighs the symbols of the live cognitive state into concept activations, and from those gives percepts on the motor canvas. Its hidden state reads the shared encoding and has no encoder of its own: `first` over the fields' summaries, `tail_proj` over the tail seats (with their gradient), `stm_proj` over the STM embedding and `proprio_proj` over the proprioceptive rows, the three projections starting at zero, and the canvas cursor. The place of its own last stroke and the place of the last look reach it on proprioception's `stroke` and `where` rows and by no other way, so at the zero start of `proprio_proj` neither changes the stroke.
 
 ## Optimizer ownership
 
-In [BaseModel.objective_parameter_groups](../bin/Models.py), `request_read` and `shared_encoding` are in the `attention` group, and `attention_network` is in the compose group with the chooser's pending-structure read.
+In [BaseModel.objective_parameter_groups](../bin/Models.py), `request_read` and `shared_encoding` are in the `attention` group, `attention_network` is in the compose group with the chooser's pending-structure read, and `motor_network` is in the `output` group. A group names the one optimizer that steps a parameter; it does not limit which losses reach it. The backward takes the gradient of every objective on every optimizer parameter ([GradientProjection.backward](../bin/GradientProjection.py)), so the compose lesson through Attention and the output loss through `act` reach `shared_encoding.stm_node` beside the request's losses, and the `attention` optimizer alone steps it.
 
 ## Configuration
 
@@ -61,7 +80,8 @@ In [BaseModel.objective_parameter_groups](../bin/Models.py), `request_read` and 
 | `architecture.attentionWidth` | Width of Attention's hidden state. |
 | `architecture.requestReadWidth` | Width of `look`'s hidden state. |
 | `architecture.requestReadStart` | Start bias of the request's ask and of Attention's write head. |
-| `architecture.attentionPercepts` | The number of Attention's own percepts, the last rows of proprioception (`Proprioception.OWN`). |
+| `architecture.attentionPercepts` | The number of Attention's own percepts, the last rows of proprioception (`AttentionNetwork.own`). |
+| `architecture.useProprioception` | Whether the loop keeps proprioception's record. |
 | `architecture.sharedEncodingGradient` | Whether `look` and `act` train the shared STM embedding. |
 
 See [Params](Params.md) for defaults.

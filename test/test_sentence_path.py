@@ -396,12 +396,14 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             return choose(key, can_look, **options)
         monkeypatch.setattr(chooser, 'choose_look', read_and_speak)
 
+        # What the stroke reads of the field: the symbols it weighs and
+        # the shared encoding's summaries of them.
         symbols = []
-        encode = model.motor_network.encode_symbols
-        def capture_symbols(value):
-            symbols.append(value)
-            return encode(value)
-        monkeypatch.setattr(model.motor_network, 'encode_symbols', capture_symbols)
+        project = model.motor_network.project_concepts
+        def capture_symbols(cognitive_state, *, encoded, **given):
+            symbols.extend((cognitive_state.symbols, encoded.fields))
+            return project(cognitive_state, encoded=encoded, **given)
+        monkeypatch.setattr(model.motor_network, 'project_concepts', capture_symbols)
         output = SentencePath.output
         weight = model.motor_network.first.weight
         gradients = []

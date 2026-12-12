@@ -25,9 +25,9 @@ def recorded(model, monkeypatch):
         rounds[-1].update(stm=stm, encoded=out.encoded, again=model.shared_encoding.stm(stm, out.encoded.stm))
         return out
 
-    def looked(encoded, state=None, rows=None):
-        request = look(encoded, state, rows)
-        looks.append(dict(encoded=encoded, state=state, rows=rows, request=request.detach().clone(),
+    def looked(encoded, rows=None):
+        request = look(encoded, rows)
+        looks.append(dict(encoded=encoded, rows=rows, request=request.detach().clone(),
                           amp=torch.is_autocast_enabled(request.device.type),
                           dtype=torch.get_autocast_dtype(request.device.type)))
         return request
@@ -130,7 +130,7 @@ def test_c_at_its_start_the_request_is_the_same_whatever_the_stack_holds(tmp_pat
                     encoded = entry['encoded']
                     bare = encoded._replace(stm=torch.rand_like(encoded.stm))
                     with torch.autocast(encoded.stm.device.type, dtype=entry['dtype'], enabled=entry['amp']):
-                        without = type(reader).look(reader, bare, entry['state'], entry['rows'])
+                        without = type(reader).look(reader, bare, entry['rows'])
                     assert torch.equal(entry['request'], without)
             print(text, 'looks', len(looks), 'requests with the stack equal the requests with any other')
     finally:

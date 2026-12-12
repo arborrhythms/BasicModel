@@ -510,7 +510,7 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
             read(model, "alpha beta")
 
         assert len(seen_recency) >= 1
-        cog = model.conceptualSpace.stm.model_state.cognitive_state
+        cog = model.conceptualSpace.stm.proprioception.cognitive_state
         # dequeue() restored STM's symbol activation directly into base CognitiveState after nothing() darkened it.
         assert float(cog.symbols[0, :cog.effective_base].abs().sum()) > 0.0
 
@@ -649,7 +649,7 @@ def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantizat
         with torch.no_grad():
             read(model, "alpha")
 
-        cog = model.conceptualSpace.stm.model_state.cognitive_state
+        cog = model.conceptualSpace.stm.proprioception.cognitive_state
         # Base concepts remain darkened (no soft quantization); only the pass-through symbol is lit.
         assert float(cog.symbols[0, :cog.effective_base].abs().sum()) == 0.0
         assert float(cog.bind_slice[0, 0, 0]) == pytest.approx(0.8, abs=1e-4)

@@ -42,7 +42,9 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     walk_gradients = []
     sigma_gradients = []
     requests = []
-    state = model.conceptualSpace.stm.model_state
+    from Proprioception import rows as record_rows
+    state = model.conceptualSpace.stm.proprioception
+    place = record_rows(int(model._stm_reducer()._menu_rows.shape[0]))
     observe = state.observe
     units = model.request_read.units
 
@@ -51,15 +53,18 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         for row in (index >= 0).nonzero().flatten():
             torch.testing.assert_close(state.last_where[row], spans[row, index[row]])
 
-    def read_state(x, previous, stack=None):
+    def read_state(x, rows=None):
+        # The place of the last look and the present reach ``look`` on
+        # proprioception's rows of the round's encoding.
         location = state.last_where.clone()
         endpoints = location.clone()
         endpoints[:, 1] -= 1
         expected = model.where_registry.band(endpoints).flatten(1)
-        torch.testing.assert_close(previous[:, :-4], expected)
-        torch.testing.assert_close(previous[:, -4:], model.present_code().expand(len(x), -1))
+        torch.testing.assert_close(x.proprio[:, place['where']], expected.to(x.proprio))
+        torch.testing.assert_close(x.proprio[:, place['now']],
+                                   model.present_code().expand(len(location), -1).to(x.proprio))
         requests.append(location)
-        return units(x, previous, stack)
+        return units(x, rows)
 
     def scored(output, targets):
         result = score(output, targets)

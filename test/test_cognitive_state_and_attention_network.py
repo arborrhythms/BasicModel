@@ -20,7 +20,8 @@ if str(_BIN) not in sys.path:
 
 from AttentionNetwork import AttentionNetwork  # noqa: E402
 from CognitiveState import CognitiveState, NON_MIGRATABLE_AUDIT  # noqa: E402
-from Memory import ModelState, STMChunks, ShortTermMemory  # noqa: E402
+from Memory import STMChunks, ShortTermMemory  # noqa: E402
+from Proprioception import CarriedState  # noqa: E402
 from SentenceAttends import LookInputs  # noqa: E402
 from TreeRead import node_rows  # noqa: E402
 from reading_fixtures import use_eager_reading  # noqa: E402
@@ -87,7 +88,7 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     torch.testing.assert_close(activity, lowered)
     assert not lanes[0, :, 1].any() and bool((lanes[1][lowered[1] > 0] == 1).all())
 
-    ms = ModelState()
+    ms = CarriedState()
     ms.set_cognitive_state(cog3)
     assert ms.cognitive_state is not None
     assert torch.equal(ms.field_activation, updated)
@@ -182,7 +183,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
 
         def fn(symbols, primed, chose, *tree):
             scores, percepts, encoded = att_net(CognitiveState.from_open(symbols, primed=primed), tree)
-            return scores, percepts, rr.look(encoded, None, chose)
+            return scores, percepts, rr.look(encoded, chose)
 
         compiled = torch.compile(fn, fullgraph=True, backend="eager")
         eager = fn(cog.symbols, cog.primed, rows, *s)
@@ -230,9 +231,9 @@ def test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_st
         model.understand(model.inputSpace.prepInput(["alpha beta"]))
         assert counts["rr_units"] >= 1
         assert counts["chooser_score_menu"] == 0
-        cog = model.conceptualSpace.stm.model_state.cognitive_state
+        cog = model.conceptualSpace.stm.proprioception.cognitive_state
         assert isinstance(cog, CognitiveState)
-        assert torch.equal(model.conceptualSpace.stm.model_state.field_activation, cog.symbols)
+        assert torch.equal(model.conceptualSpace.stm.proprioception.field_activation, cog.symbols)
     finally:
         model.End()
 
@@ -273,14 +274,15 @@ def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
     once it is not, lighting one row changes the units, and a row past the
     record does not exist to be lit."""
     from RequestRead import RequestRead
-    from Proprioception import OWN, SEATS, seated
-    B, V = 2, 6
+    from Proprioception import SEATS, seated
+    B, V, OWN = 2, 6, 16
+    silent = torch.zeros(B, OWN)
     opened = torch.rand(B, V, 2)
     for bind in (0, 3):
         cog = CognitiveState.from_open(opened, primed=torch.rand(B, V, 2), bind_slots=bind)
         record = torch.zeros(B, 9)
         record[0, 2] = record[1, 5] = 1.
-        with_record = cog.with_proprioception(seated(record))
+        with_record = cog.with_proprioception(seated(record, silent))
         assert with_record.effective_base == V and with_record.bind_slots == bind
         assert with_record.symbols.shape[1] == V + bind + SEATS
         assert torch.equal(with_record.symbols[:, :V + bind], cog.symbols)
@@ -291,7 +293,7 @@ def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
         assert torch.equal(with_record.bind_slice, cog.bind_slice)
         assert torch.equal(with_record.detached().proprio_slice, with_record.proprio_slice)
         with pytest.raises(ValueError):
-            with_record.with_proprioception(seated(record))
+            with_record.with_proprioception(seated(record, silent))
         rr = RequestRead(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None)
         units = lambda state: rr.units(rr.encoding(state))
         plain = units(cog)
@@ -304,10 +306,13 @@ def test_proprioception_takes_rows_of_the_field_and_look_reads_them():
         assert bool((lit - base).abs().gt(0).any(-1).all())
         other = torch.zeros(B, 9)
         other[0, 3] = other[1, 5] = 1.
-        moved = units(cog.with_proprioception(seated(other)))
+        moved = units(cog.with_proprioception(seated(other, silent)))
         assert not torch.equal(moved[0], lit[0]) and torch.equal(moved[1], lit[1])
     with pytest.raises(ValueError):
-        seated(torch.zeros(B, SEATS - OWN + 1))
+        seated(torch.zeros(B, SEATS - OWN + 1), silent)
+    # The record has the rows that Attention's own percepts leave it.
+    assert seated(torch.zeros(B, SEATS - OWN), silent).shape == (B, SEATS, 2)
+    assert seated(torch.zeros(B, SEATS - OWN + 1), silent[:, 1:]).shape == (B, SEATS, 2)
 
 
 def test_percepts_are_rows_of_the_state_and_everything_and_nothing_light_them():

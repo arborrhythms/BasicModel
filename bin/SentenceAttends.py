@@ -51,7 +51,7 @@ import torch
 from torch.nn import functional as F
 
 from BasicPercepts import WHERE_WIRES, attended_capacity, reading_scope
-from MotorCortex import empty_canvas, last_stroke, paint_canvas
+from MotorCortex import empty_canvas, paint_canvas
 from RequestRead import at_rows, spread_once
 
 
@@ -736,7 +736,7 @@ class Attends:
         its closing choice."""
         model = self.model
         self._stack = stack
-        stm = model.conceptualSpace.stm.model_state
+        stm = model.conceptualSpace.stm.proprioception
         previous = stm.look_history
         try:
             self.begin(stack)
@@ -885,13 +885,13 @@ class Attends:
         """``act()``: its own network (:class:`MotorCortex.MotorNetwork`)
         maps live ``CognitiveState`` (both base symbols and reserved
         ``bind``/``dequeue`` tail seats), the round's shared ``encoded``
-        (:class:`RequestRead.Encoded`: STM and proprioception) and the
-        place of its own last stroke into one motor brush stroke, and
+        (:class:`RequestRead.Encoded`) into one motor brush stroke, and
         accumulates it onto the ``MotorCortex`` canvas ``painted``. Never
         pops or requires STM entries, so details understood in live
         cognition are spoken even when omitted from STM / saved WFFs. The
-        place of the last look is not read: the places of what was read
-        reach ``act`` through the STM nodes."""
+        place of its own last stroke and the place of the last look reach
+        it on proprioception's rows of ``encoded``, and the places of what
+        was read through the STM nodes."""
         from CognitiveState import CognitiveState
         from Salience import reverse
 
@@ -933,7 +933,6 @@ class Attends:
                 owner,
                 cog,
                 encoded=encoded,
-                last=last_stroke(painted),
                 count=painted[3],
                 capacity=painted[0].shape[1],
                 acting=acting,
@@ -1670,9 +1669,11 @@ class Attends:
             self.open_forecast = LookForecast(owner, opened, state.spans)
         forecasts = self.open_forecast
         own = bank.activity.clone() if bank is not None else None
-        observation = model.conceptualSpace.stm.model_state
-        observation.begin_looks(state.spans, self.present, state.history)
-        observation.opening_concept_cost = (
+        clock = model.conceptualSpace.stm.model_state
+        observation = model.conceptualSpace.stm.proprioception
+        observation.begin_looks(state.spans, self.present, state.history, like=clock.when_code)
+        clock.look_costs = None
+        clock.opening_concept_cost = (
             forecasts.opening_omission_cost(live) if (model.training and forecasts is not None) else None)
         field, rows = opened, self.present
         extent = live
@@ -1960,14 +1961,20 @@ class Attends:
         record = None
         if getattr(chooser, 'use_proprioception', False):
             # Proprioception's record of the last round, as this round finds
-            # it: rows of the field Attention reads.
-            from Proprioception import OWN, SEATS, last_round, seated
+            # it: rows of the field Attention reads. It holds the carried
+            # state too: the place of the last look, the place of the last
+            # stroke and the look history.
+            from Proprioception import SEATS, last_round, last_stroke, looks, seated, where_code
+            occurrences = inputs.history.occurrences
             record = last_round(
                 rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
                 motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
                 else torch.ones_like(words_left),
-                now=self.model.conceptualSpace.stm.model_state.when_code)
-            cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - OWN:]))
+                now=self.model.conceptualSpace.stm.model_state.when_code,
+                where=where_code(self.model.where_registry, inputs.where),
+                stroke=None if buffer.painted is None else last_stroke(buffer.painted),
+                looked=None if occurrences is None else looks(occurrences))
+            cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - s.attention_network.own:]))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
         # Attention reads the cognitive state and STM and nothing else. It
@@ -1991,8 +1998,9 @@ class Attends:
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``look``'s own network
         forms the request from the round's shared ``encoded``
-        (:class:`RequestRead.Encoded`) and the place of its own last look,
-        for the rows that make a look and for no other. ``pushed`` is what
+        (:class:`RequestRead.Encoded`), on whose proprioceptive rows the
+        place of its own last look lies, for the rows that make a look and
+        for no other. ``pushed`` is what
         the round's ``enqueue`` wrote of the round's record
         (:meth:`_enqueue`)."""
         s = self._walk_state
@@ -2023,7 +2031,7 @@ class Attends:
             target = self._supplied(state)
             request = word_request(model, concepts, target)
         else:
-            request = read.look(encoded, observation.request_state(model.where_registry, where), rows)
+            request = read.look(encoded, rows)
         # The forecast is made by the same map as the look, at the same field.
         current = current.transpose(0, 1)[:, :, None]
         previous = None if observed is None else observed.transpose(0, 1)
@@ -2299,7 +2307,7 @@ class Attends:
         returned."""
         s = self._walk_state
         if s is None:
-            self.model.conceptualSpace.stm.model_state.look_history = None
+            self.model.conceptualSpace.stm.proprioception.look_history = None
         else:
             s.observation.last_where = self._look_inputs.where
             # The field's activation as the looks left it: what every chooser
@@ -2313,7 +2321,7 @@ class Attends:
             ))
             history = self._look_inputs.history
             if self._field_count and self.model.training and s.forecasts is not None:
-                s.observation.look_costs = history.errors, history.active
+                self.model.conceptualSpace.stm.model_state.look_costs = history.errors, history.active
             s.observation.look_history = None
         if s is not None and self._look_inputs.observed is not None:
             Attends._commit(s.owner, self.final, post=self._look_inputs.current.detach())

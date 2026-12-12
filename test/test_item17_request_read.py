@@ -97,8 +97,8 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
         nominate(model, one + two + lesson)
         asked, scored = [], []
         original, activity = model.request_read.look, SentenceAttends.word_activity
-        def requested(encoded, state=None, rows=None):
-            request = original(encoded, state, rows)
+        def requested(encoded, rows=None):
+            request = original(encoded, rows)
             request.retain_grad()
             asked.append(request)
             return request

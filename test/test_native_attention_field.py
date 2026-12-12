@@ -65,8 +65,15 @@ def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, m
         assert model._last_field_cost is None  # the compose-forest reconstruction is retired
         assert model._sentence_field is None and model._sentence_read_order is None
         # The NULL closing must not erase the final read's symbol activation.
+        # The delimiter is pushed as a leaf like the words (Alec, 2026-12-12),
+        # so it is a valid unit of the record; it names no word and so
+        # carries no symbol activation, which each word does.
         record = model._last_sentence_understanding
-        assert record.word_values[record.word_valid].abs().sum(-1).gt(0).all()
+        assert record.word_valid.tolist() == [[True, True, True]] * 2
+        delimiters = model.perceptualSpace._forward_input['unit_delimiters']
+        assert delimiters.tolist() == [[False, True, False]] * 2
+        activated = record.word_values.abs().sum(-1).gt(0)
+        assert activated.tolist() == [[True, False, True]] * 2
         terms = registries[-1]._terms
         assert not terms['reconstruction.free_bytes']['trained']
         assert 'reconstruction_reverse.pyramid' not in terms  # one reconstruction

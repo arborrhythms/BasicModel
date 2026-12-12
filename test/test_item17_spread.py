@@ -310,10 +310,12 @@ def test_57d_the_percepts_stage_is_registered_beside_the_concepts():
     registry = SimpleNamespace(error=lambda name, value, baseline, **kw: terms.__setitem__(name, (value, kw)))
     mask = torch.tensor([True])
     from Memory import ModelState
-    stm = ModelState()
-    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
-    stm.begin_looks(torch.zeros(1, 1, 2, dtype=torch.long), mask)
-    history = stm.look_history
+    from Proprioception import CarriedState
+    stm, carried = ModelState(), CarriedState()
+    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm,
+                                                                              proprioception=carried)))
+    carried.begin_looks(torch.zeros(1, 1, 2, dtype=torch.long), mask, like=stm.when_code)
+    history = carried.look_history
     field = SimpleNamespace(concept_ids=torch.tensor([5]), evidence=torch.ones(1, 1, 1, 2))
     for turn, costs in enumerate(((.3, .2), (0., .1))):
         history = history.record(torch.tensor(turn), 2, field, mask[:, None], mask, None, None,
