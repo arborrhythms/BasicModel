@@ -209,7 +209,7 @@ def test_frame_access_does_not_leak_a_native_individuals_other_stream_value():
 def test_compose_bind_locations_share_the_operation_chooser_and_zero_dummy(compiled):
     from Language import BindLayer,OperationSelectionLayer
     from Expectation import OrderPrime
-    from ReferenceContext import prepare_operands
+    from ReferenceContext import ReferenceBank, prepare_operands
     rule=SimpleNamespace(method_name='bind',head_role=1)
     layer=OperationSelectionLayer(d_model=2,ops=[BindLayer()],unary_ops=[])
     stand_in(layer)
@@ -220,8 +220,8 @@ def test_compose_bind_locations_share_the_operation_chooser_and_zero_dummy(compi
     antecedent=torch.tensor([[[.8,.7],[.3,.4]]],requires_grad=True)
     # bind reads what MTM reaches through the bank: no recent LTM and no
     # resolved concepts here.
-    bank=SimpleNamespace(valid=torch.zeros(1,0,dtype=torch.bool),ids=torch.zeros(1,0,dtype=torch.long),
-        values=torch.zeros(1,0,2),orders=None,types=None)
+    bank=ReferenceBank(valid=torch.zeros(1,0,dtype=torch.bool),ids=torch.zeros(1,0,dtype=torch.long),
+        values=torch.zeros(1,0,2),relations=None,query=None,predicted=None)
     def run(mention,antecedent):
         state=chunks.empty(1,8,2)
         for index in range(2):

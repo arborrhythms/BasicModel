@@ -262,6 +262,10 @@ def test_canonical_form_derives_closed_and_open_roles_without_alias_methods():
 
     closed = registry.form("isPart", part, whole)
     open_part = registry.form("isPart", whole, open_roles=("argin1",))
+    from Queries import BinaryThought, UnaryThought
+    assert isinstance(registry.signature_for(closed), BinaryThought)
+    assert isinstance(registry.signature_for(open_part), UnaryThought)
+    assert registry.signature_for(open_part).occupied_roles == ("argin2",)
     assert not __import__("ThoughtReferences").open_slots(closed)
     assert closed.role_mask.tolist() == [True, True, True]
     assert closed.role_refs[0] == part and closed.role_refs[2] == whole

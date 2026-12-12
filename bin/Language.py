@@ -47,7 +47,7 @@ from collections import namedtuple as _namedtuple
 # LowerLayer, ConjunctionLayer, DisjunctionLayer,
 # IsEqualLayer, PartLayer) physically live in this module
 # below, after the Grammar singleton.
-from Layers import GrammarLayer
+from Layers import GrammarLayer, OperationSignature, UnaryOperation, BinaryOperation, PairOperation
 from Interpret import InterpretLayer, SignLayer, SilenceLayer, SymbolizeLayer
 from Layers import EqualLayer
 # true/false/swap/copy/area/luminosity/isaPart were parked in bin/Legacy.py
@@ -263,13 +263,14 @@ def _compile_grammar_rule(text, face, attributes):
                 f"{', '.join(expected)}")
     implementation = attributes.get('implementation', name)
     layer = GRAMMAR_LAYER_CLASSES.get(implementation)
-    arity = getattr(layer, 'arity', None)
+    signature = getattr(layer, 'signature', None)
+    arity = signature.inputs if signature else getattr(layer, 'arity', None)
     if face != 'thought' and arity is not None:
         if len(inputs) != arity:
             raise ValueError(
                 f'grammar rule {text!r}: {implementation} takes {arity} inputs, '
                 f'the rule writes {len(inputs)}')
-        results = 2 if getattr(layer, 'preserves_pair', False) else 1
+        results = signature.outputs if signature else (2 if getattr(layer, 'preserves_pair', False) else 1)
         if len(outputs) != results:
             raise ValueError(
                 f'grammar rule {text!r}: {implementation} gives {results} outputs, '
@@ -932,6 +933,27 @@ class Grammar:
         """Return the space_role tag ('subsymbolic' / 'CS' / 'SS') of rule ``rule_id``."""
         return self.rules[rule_id].space_role
 
+
+    def operation_signatures(self):
+        """Yield (section, spelling, signature) for every declared operation.
+
+        Read the grammar in the direction of execution. A control has no
+        explicit operands or return values. Rules can share a spelling across
+        sections and even overload it within a section.
+        """
+        self._ensure_configured()
+        for section, controls, rules in (
+                ('Synthesize', (), self.ps_rules_upward),
+                ('Analyze', (), self.ps_rules_downward),
+                ('compose', self.compose_operators, self.rules_upward),
+                ('thought', self.thought_operators, self.thought_rules),
+                ('generate', self.generate_operators, self.rules_downward)):
+            for name in controls:
+                yield section, name, OperationSignature(0, 0)
+            for rule in rules:
+                if rule.method_name:
+                    yield (section, rule.surface_name or rule.method_name,
+                           OperationSignature(rule.arity, len(rule.lhs.split(','))))
 
     def binary_rules(self):
         """Return the list of rule_ids that have arity 2."""
@@ -2347,7 +2369,7 @@ TheGrammar = Grammar()
 # grammar layers).
 # =====================================================================
 
-class NotLayer(GrammarLayer):
+class NotLayer(UnaryOperation):
     footprint_reads = footprint_writes = ('meaning', 'poles')
     field_only = True
     """Exchange evidence poles, including every pair on the meaning face."""
@@ -2360,7 +2382,6 @@ class NotLayer(GrammarLayer):
     predicate_identity = 'not'
     operation_identity = 'negation'
     inverse_identity = 'negation'
-    arity      = 1
     invertible = True
     space_role       = 'CS'
 
@@ -2386,13 +2407,12 @@ class NotLayer(GrammarLayer):
         """Both representations are their own inverse."""
         return self.forward(y)
 
-class MeasureLayer(GrammarLayer):
+class MeasureLayer(UnaryOperation):
     """Collapse each evidence pair of the scoped operand in its chart."""
     footprint_reads = footprint_writes = ('meaning', 'poles')
     scope_transparent = True
     field_eligible = True
     rule_name = meaning_rule = predicate_identity = 'measure'
-    arity = 1
     invertible = False
     lossy = True
     reverse_dispatchable = False
@@ -2417,7 +2437,7 @@ class MeasureLayer(GrammarLayer):
     generate = reverse
 
 
-class NonLayer(GrammarLayer):
+class NonLayer(UnaryOperation):
     """Withhold both evidence poles, retaining the operand as a marked witness."""
     footprint_reads = footprint_writes = ('meaning', 'poles')
     scope_transparent = True
@@ -2427,7 +2447,6 @@ class NonLayer(GrammarLayer):
     rule_name  = "non"
     meaning_rule = 'non'
     predicate_identity = 'non'
-    arity      = 1
     invertible = False
     lossy = True
     reverse_dispatchable = False
@@ -2455,7 +2474,7 @@ class NonLayer(GrammarLayer):
     def generate(self, parent):
         return self.reverse(parent)
 
-class IntersectionLayer(GrammarLayer):
+class IntersectionLayer(BinaryOperation):
     field_only = True
     """Lossy ``intersection(C, C)`` over bivectors via ``Ops.intersection``."""
     inverse_kind = 'search'
@@ -2463,7 +2482,6 @@ class IntersectionLayer(GrammarLayer):
     rule_name        = "intersection"
     meaning_rule = 'intersection'
     predicate_identity = 'intersection'
-    arity            = 2
     invertible       = False
     lossy            = True
     space_role             = 'CS'
@@ -2630,7 +2648,7 @@ class IntersectionLayer(GrammarLayer):
                             left_rows=left_rows, right_rows=right_rows,
                             left_priming=left_priming, right_priming=right_priming)
 
-class UnionLayer(GrammarLayer):
+class UnionLayer(BinaryOperation):
     field_only = True
     field_eligible = True
     """Lossy lattice UNION ``union(C, C)`` (RadMax radial / lattice max) via
@@ -2643,7 +2661,6 @@ class UnionLayer(GrammarLayer):
     rule_name        = "union"
     meaning_rule = 'union'
     predicate_identity = 'union'
-    arity            = 2
     invertible       = False
     lossy            = True
     space_role             = 'CS'
@@ -2780,7 +2797,7 @@ class UnionLayer(GrammarLayer):
 PEEL_SUPPORT_EPS = 1e-2
 
 
-class SynthesizeLayer(GrammarLayer):
+class SynthesizeLayer(BinaryOperation):
     """Additive synthesis in the operand domain's coordinates.
 
     Native identity values add in the cube chart and return through its
@@ -2806,7 +2823,6 @@ class SynthesizeLayer(GrammarLayer):
     residual_scale = 1
     rule_name        = "synthesize"
     predicate_identity = 'synthesize'
-    arity            = 2
     invertible       = True
     lossy            = False
     space_role       = 'CS'
@@ -2977,7 +2993,7 @@ class SynthesizeLayer(GrammarLayer):
                             right_priming=right_priming)
 
 
-class SumLayer(GrammarLayer):
+class SumLayer(BinaryOperation):
     """Arithmetic mean of two concepts; a known operand gives an exact inverse.
 
     Free decoding searches the candidate bank for both children. The direct
@@ -2989,7 +3005,6 @@ class SumLayer(GrammarLayer):
     rule_name        = "sum"
     meaning_rule = 'sum'
     predicate_identity = 'sum'
-    arity            = 2
     invertible       = True
     lossy            = False
     space_role       = 'CS'
@@ -3020,7 +3035,7 @@ class SumLayer(GrammarLayer):
         return self.reverse(parent)
 
 
-class ProductLayer(GrammarLayer):
+class ProductLayer(BinaryOperation):
     """``product(C, C) = left * right`` — the element-wise arithmetic PRODUCT
     over two concepts (CS-space_role), the multiplicative dual of ``sum``
     (added 2026-07-05, Alec; semantic validity over concepts is exploratory).
@@ -3031,7 +3046,6 @@ class ProductLayer(GrammarLayer):
     inverse_kind = 'product'
     rule_name        = "product"
     predicate_identity = 'product'
-    arity            = 2
     invertible       = False
     lossy            = True
     space_role       = 'CS'
@@ -3153,7 +3167,7 @@ def _make_lex_gate(n_in, rank, seed, bias=1.4722):
 
 
 
-class ChangeLayer(GrammarLayer):
+class ChangeLayer(BinaryOperation):
     """Binary CS grammar op backed by an internal invertible ``SigmaLayer``.
 
     ``gate`` optionally selects a lexical low-rank slice; grammar theory lives
@@ -3164,7 +3178,6 @@ class ChangeLayer(GrammarLayer):
     inverse_kind = 'fold'
     rule_name  = "change"
     predicate_identity = 'change'
-    arity      = 2
     invertible = True
     space_role       = 'CS'
     event_aware = True          # operates on the muxed event (extends .when)
@@ -3549,11 +3562,10 @@ class ChangeLayer(GrammarLayer):
         return self.reverse(parent, gate=gate, **kwargs)
 
 
-class CompoundLayer(GrammarLayer):
+class CompoundLayer(BinaryOperation):
     """Select the right head's native sigma cases with the left modifier."""
     rule_name = 'compound'
     predicate_identity = 'compound'
-    arity = 2
     head_role = 2
     meaning_head_role = 1
     case_head_role = 2
@@ -3640,7 +3652,6 @@ class VerbLayer(ChangeLayer):
     clause_form = 'VP'
     rule_name = "verb"
     predicate_identity = 'verb'
-    arity = 2
     invertible = True
     space_role = 'CS'
     event_aware = True
@@ -3698,7 +3709,6 @@ class ModifierLayer(ChangeLayer):
     head_role = 1  # apply_modifier(vp_content, modifier_what)
     rule_name = "modifier"
     predicate_identity = 'modifier'
-    arity = 2
     invertible = True
     lossy = False
     space_role = 'CS'
@@ -3733,7 +3743,7 @@ class ModifierLayer(ChangeLayer):
         return self.unapply_modifier(parent, modifier_what), modifier_what
 
 
-class LowerLayer(GrammarLayer):
+class LowerLayer(BinaryOperation):
     """A determiner selects a member; its marker contributes no content.
 
     Reference proposal selects an earlier address for bind, or leaves a fresh
@@ -3746,7 +3756,6 @@ class LowerLayer(GrammarLayer):
     reference_modes = (('argin2', 'particular'),)
     rule_name = 'lower'
     predicate_identity = 'lower'
-    arity = 2
     invertible = False
     lossy = True
     space_role = 'CS'
@@ -3775,7 +3784,7 @@ class LowerLayer(GrammarLayer):
         return self.reverse(parent, **kwargs)
 
 
-class SurfaceLayer(GrammarLayer):
+class SurfaceLayer(BinaryOperation):
     """Attach a surface marker to a complete content constituent.
 
     The grammar chooser, never a word table, decides whether a word/span is
@@ -3790,7 +3799,6 @@ class SurfaceLayer(GrammarLayer):
     head_role = 2
     rule_name = "surface"
     predicate_identity = 'surface'
-    arity = 2
     space_role = 'CS'
     invertible = False
     lossy = True
@@ -3912,11 +3920,11 @@ class SurfaceLayer(GrammarLayer):
         return cube_unchart(marker_chart), reference
 
 
-class PrepositionLayer(GrammarLayer):
+class PrepositionLayer(BinaryOperation):
     """Package a phrase whose object is its semantic head."""
     inverse_kind = 'right'
     head_role = 2
-    rule_name = "preposition"; arity = 2
+    rule_name = "preposition"
     predicate_identity = 'preposition'
     invertible = True; lossy = False; space_role = 'CS'; reads_activation = False
     event_aware = True          # operates on the muxed event (modifies .where)
@@ -3948,13 +3956,12 @@ class PrepositionLayer(GrammarLayer):
     def generate(self, parent, **kwargs):
         return self.reverse(parent, **kwargs)
 
-class MarkerUnaryLayer(GrammarLayer):
+class MarkerUnaryLayer(UnaryOperation):
     """The binary kernel with its left identity, when it has one.
 
     Surface's learned affine marker map has no fixed raw-input identity, so
     its absent marker remains learned. Projection faces use constant zero.
     """
-    arity = 1
     head_role = 1
     inverse_kind = 'unary'
     invertible = True
@@ -4049,10 +4056,9 @@ class SurfaceUnaryLayer(MarkerUnaryLayer):
     semantic_operand = 0
 
 
-class MarkerLayer(GrammarLayer):
+class MarkerLayer(UnaryOperation):
     """One grammatical identity, with a fixed family of learned candidates."""
     rule_name = predicate_identity = 'marker'
-    arity = 1
     head_role = 1
     inverse_kind = 'unary'
     invertible = True
@@ -4078,10 +4084,9 @@ class MarkerLayer(GrammarLayer):
     forward = reverse = generate = compose
 
 
-class _MarkerKernel(GrammarLayer):
+class _MarkerKernel(UnaryOperation):
     """The selected member; its unchanged form supplies its inverse's shift."""
     rule_name = predicate_identity = 'marker'
-    arity = 1
     head_role = 1
     inverse_kind = 'unary'
     invertible = True
@@ -4140,12 +4145,10 @@ class _MarkerKernel(GrammarLayer):
         return self.generate(result)
 
 
-class SwapLayer(GrammarLayer):
+class SwapLayer(PairOperation):
     """Exact 2 -> 2 rewrite of the two newest constituents."""
     rule_name = 'swap'
     predicate_identity = 'swap'
-    arity = 2
-    preserves_pair = True
     operation_identity = inverse_identity = 'swap'
     inverse_kind = 'swap'
     invertible = True
@@ -4161,10 +4164,9 @@ class SwapLayer(GrammarLayer):
     forward = reverse = generate = compose
 
 
-class _SearchedBinaryLayer(GrammarLayer):
+class _SearchedBinaryLayer(BinaryOperation):
     """Three faces of a commutative code operation with a searched inverse."""
     inverse_kind = 'search'
-    arity = 2
     invertible = False
     lossy = True
     space_role = 'SS'
@@ -4375,7 +4377,7 @@ def _parthood_geometric(left, right):
     nb = b_biv.norm(dim=-1)
     return (dot.clamp(min=0.0) / (na * nb + 1e-9))               # [B]
 
-class IsEqualLayer(GrammarLayer):
+class IsEqualLayer(BinaryOperation):
     """``S -> isEqual(S, S)`` -- symbolic identity assertion.
 
     SS-space_role identity: ``isEqual(A, B)`` asserts that A and B name the
@@ -4403,7 +4405,6 @@ class IsEqualLayer(GrammarLayer):
     """
     rule_name        = "isEqual"
     predicate_identity = 'isEqual'
-    arity            = 2
     invertible       = False
     lossy            = True
     space_role             = 'SS'
@@ -4443,7 +4444,7 @@ class IsEqualLayer(GrammarLayer):
         return self.reverse(parent)
 
 
-class IsPartLayer(GrammarLayer):
+class IsPartLayer(BinaryOperation):
     """``S -> isPart(S, S)`` -- symbolic parthood assertion.
 
     The mereological analogue of :class:`IsEqualLayer`: an SS-space_role
@@ -4464,7 +4465,6 @@ class IsPartLayer(GrammarLayer):
     inverse_kind = 'right'
     rule_name        = "isPart"
     predicate_identity = 'isPart'
-    arity            = 2
     invertible       = False
     lossy            = True
     space_role             = 'SS'
@@ -4497,7 +4497,7 @@ class IsPartLayer(GrammarLayer):
         return self.reverse(parent)
 
 
-class PartLayer(GrammarLayer):
+class PartLayer(BinaryOperation):
     """``S -> part(S, S)`` -- mereological part-of on the bivector
     codebook.
 
@@ -4522,7 +4522,6 @@ class PartLayer(GrammarLayer):
     predicate_identity = 'part'
     thought_predicate_identity = 'part'
     rule_name        = "part"
-    arity            = 2
     invertible       = False
     lossy            = True
     space_role             = 'CS'
@@ -4574,9 +4573,8 @@ class AssertPartLayer(PartLayer):
     predicate_identity = 'assertPart'
 
 
-class WitnessFieldLayer(GrammarLayer):
+class WitnessFieldLayer(BinaryOperation):
     """A structural chart key with two child links. Extension reads the witnesses."""
-    arity = 2
     space_role = 'CS'
     field_only = field_eligible = True
     lossy = True
@@ -4782,7 +4780,7 @@ class NameReference:
         return operand
 
 
-class NullLayer(GrammarLayer):
+class NullLayer(UnaryOperation):
     """The null grammatical operation (fold-ladder plan, contract 3): the
     unary identity a unit contributes when it carries no meaning of its
     own, e.g. a whitespace unit presented to the loop. Composing it folds
@@ -4790,7 +4788,6 @@ class NullLayer(GrammarLayer):
     inverse_kind = 'identity'
     rule_name        = "null"
     predicate_identity = 'null'
-    arity            = 1
     invertible       = True
     lossy            = False
     space_role       = 'CS'
@@ -4865,14 +4862,16 @@ class GenericLayer(NullLayer):
     space_role = 'CS'
 
 
-class BindLayer(NullLayer):
+class BindLayer(BinaryOperation):
     """Read the chosen off-stack field entry, or keep the dummy's own content."""
     rule_name = 'bind'
     predicate_identity = 'bind'
     head_role = 1
-    arity = 2
     field_operand = 2
     scope_transparent = True
+
+    def __init__(self):
+        super().__init__(0, 0)
 
     def forward(self, left, right, *, dummy=None):
         if dummy is None:
@@ -5356,6 +5355,9 @@ def _structural_face_phase(layer, operands, *, context, phase=None):
         if type(expected) is int and len(operands) != expected:
             raise ValueError(
                 f'structural compose expects {expected} operands, got {len(operands)}')
+    elif isinstance(layer, PairOperation):
+        if len(operands) != layer.signature.outputs:
+            raise ValueError('pair generation takes exactly two result concepts')
     elif len(operands) != 1:
         raise ValueError('structural generate takes exactly one result concept')
     return resolved_phase, operands
@@ -5392,7 +5394,7 @@ def invoke_structural_face(layer, operands, *, context, phase=None):
             'compose, or a unary forward kernel')
     call = getattr(layer, 'generate_from_grammar_context', None)
     if callable(call):
-        value = call(operands[0], context=context)
+        value = call(*operands, context=context)
     else:
         generate = getattr(layer, 'generate', None)
         if callable(generate):

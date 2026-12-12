@@ -2017,6 +2017,20 @@ class ThoughtSignature:
         return result
 
 
+class UnaryThought(ThoughtSignature):
+    """One bound role, including a binary question with one side open."""
+
+    def invoke(self, context, value):
+        return super().invoke(context, value)
+
+
+class BinaryThought(ThoughtSignature):
+    """Two bound roles in canonical operand order."""
+
+    def invoke(self, context, left, right):
+        return super().invoke(context, left, right)
+
+
 def _signature(name, semantic_id, domain, roles, kinds, result_kind,
                evidence_kind, executor, *, open_roles=(), result_roles=(),
                compose_faces=()):
@@ -2822,7 +2836,10 @@ class GrammaticalThoughtRegistry:
         if any(mask_flags[index] and index not in allowed_slots
                for index in range(len(mask_flags))):
             raise ValueError('thought meaning has occupancy outside its structural role contract')
-        signature = ThoughtSignature(operation, self.descriptors[semantic_id], occupied)
+        # A permitted open side is a question. Only the occupied roles
+        # supply arguments, in the order declared by the canonical form.
+        signature_type = {1: UnaryThought, 2: BinaryThought}.get(len(occupied), ThoughtSignature)
+        signature = signature_type(operation, self.descriptors[semantic_id], occupied)
         open_reference_kind = 'chunk' if semantic_id == 'infer' else 'sym'
         if signature.open_roles and any(
                 not (isinstance(meaning.role_refs[self._slot_for_operand(role)], tuple)

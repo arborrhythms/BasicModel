@@ -10,10 +10,10 @@ This document defines the loop the model runs on an input, the attention network
 - **Idea** — The intension of a concept.
 - **Field** — The extension of a concept: the space of symbolic activations. An activation has two lanes, written (for, against).
 - **Order** — The level of a concept in the graph. Order rises by one every time step, so one order up is one tick later.
-- **STM** — Short-term memory: up to eight chunks, each a small tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)).
+- **STM** — Short-term memory holds up to eight chunks. Each is a well-formed formula (WFF) represented as a tree. The chunk most recently attended is the head ([STM spec](plans/2026-12-09-stm-cognition-and-bind.md)).
 - **MTM, LTM** — Medium-term memory, where things are tried before they are kept, and which manages temporary nodes; long-term memory, which keeps what is remembered.
 - **Round** — One choice of one operator.
-- **Row** — One sentence of the batch, from its first round to `done`.
+- **Sentence** — One input in a batch. Each sentence has its own operator budget.
 - **`.state`** — The pair attention writes on a percept: how open the look was to its counting for, and to its counting against ([State](#state)).
 
 Other terms are in the [Glossary](Glossary.md).
@@ -22,8 +22,9 @@ Other terms are in the [Glossary](Glossary.md).
 
 One open-attention round reads the input broadly. Focused attention then
 chooses one operation per round. Reading, composing, thinking and acting can
-interleave until `done` or the round limit. Closing the row commits its staged
-memory, if any, and delivers the accumulated motor output.
+interleave until `done` or the round limit. When the operator loop ends for a
+sentence, the model writes any staged WFF to LTM and delivers the motor output
+accumulated for that sentence.
 
 ### One Open Attention Round
 
@@ -37,16 +38,16 @@ The model takes one broad reading of the input before it chooses a focus.
 
 ### Multiple Focussed Attention Rounds
 
-There are no separate explore and exploit passes. On each round one operator loop chooses one operator from one menu, reading cognition, the field and STM. From one open-attention observation it can build one complex WFF, `S₁ AND S₂ AND S₃`, reusing shared fragments and calling `remember` once on the completed root ([One loop and complex WFFs](#one-loop-and-complex-wffs)).
+There are no separate explore and exploit passes. On each round one operator loop chooses one operator from one menu, reading cognition, the field and STM. From one open-attention observation it can build one complex WFF, `S₁ AND S₂ AND S₃`, reusing shared fragments and calling `remember` on the WFF attention selects ([One loop and complex WFFs](#one-loop-and-complex-wffs)).
 
 - **Legality** — Learned. Any operator may be chosen; one whose precondition fails does nothing and is charged.
 - **Availability** — Grows with age. Reading and composing come first; `enqueue` and `act` open at age 1, the remaining operators on perception and cognition later.
-- **Ending** — A row ends by `done`, or at the round limit. The answer is what `act` produced, and may be empty.
-- **Cost** — Each operator, that is each round, has a small cost. A row also pays for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for a WFF that is not valid or does not reconstruct the open-attention conceptual field.
+- **Ending** — The operator loop ends for the current sentence when attention chooses `done` or reaches the round limit. The answer is what `act` produced, and may be empty.
+- **Cost** — Each operator, that is each round, has a small cost. The cost for each sentence also accounts for illegal choices, for the length of its answer, for doing nothing at all, for the load it puts on memory, and for a WFF that does not reconstruct the open-attention conceptual field.
 
 #### Expected STM traversal for comprehension
 
-Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` stages the completed WFF without clearing STM, and `act` writes what is active to motor cortex.
+Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns the selected root to cognition and removes it from STM, `remember` stages the selected WFF without clearing STM, and `act` writes what is active to motor cortex.
 
 ### Thought within focused attention
 
@@ -57,9 +58,11 @@ event, inspect the candidate, and choose whether to `bind` the pronoun before
 finishing the sentence. Recall leaves the question open. The next round can
 read another word, revise the tree, reason further or `act`.
 
-A **closed root** is a complete expression eligible for `remember`. The row
-remains open after that operation. Thought neither requires a remembered
-root nor begins a new round budget when the row ends.
+Every WFF in STM is eligible for `remember` as soon as it enters STM.
+Attention selects which WFF to remember and when. For example, it can
+remember “the box” while still reading “the box was empty”. Closing the
+sentence has no bearing on eligibility. The operator loop continues after
+`remember`, with the same round budget for reading, thinking and acting.
 
 **Implementation gap.** [ThoughtClosing](../bin/ThoughtClosing.py) and
 [`_run_selected_sentence_thoughts`](../bin/Models.py) still have paths that
@@ -87,7 +90,7 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 
 ### `look` and `act`
 
-- **`look`** — Reads the shared encoding and the place of its own last look. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for the rows that chose `look` or a fragment.
+- **`look`** — Reads the shared encoding and the place of its own last look. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for sentences for which attention chose `look` or a fragment.
 - **`act`** — Reads the cognitive state, the shared encoding and the place of its own last stroke. Gives the stroke's concepts and its `.where`.
 
 ## State
@@ -102,7 +105,7 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
   - `[0, 1]` — open only to its counting against.
   - `[1, 1]` — open to how it is.
 - **Request** — `look` gives two learned lanes on every concept: openness to evidence for it, and to evidence against it.
-- **The way back** — A lane travels only its own routes. A percept's first value is the greatest request for support among the concepts it supports, and its second the greatest request for opposition among the concepts it opposes, each scaled by the strength of the route relative to the row's strongest on that lane. Nothing is netted.
+- **The way back** — A lane travels only its own routes. A percept's first value is the greatest request for support among the concepts it supports, and its second the greatest request for opposition among the concepts it opposes, each scaled by the strength of the route relative to the strongest route from that concept on that lane. Nothing is netted.
 - **Filter** — The percept's presence reaches a concept's for pile capped by the first value (`min(s₀, x)`) and its against pile capped by the second (`min(s₁, x)`). Attention adds no evidence and reweighs none: it selects which percepts enter and, for each, which way of counting may pass.
 - **Admission** — A percept enters the sensory cortex by the sum of its two values.
 - **Open attention** — The open round is the unfiltered case, `[1, 1]` everywhere, and a request of `1` on everything reproduces it. A focussed look is charged for failing to reconstruct the open-attention field, so a one-sided look is possible and costs something.
@@ -115,16 +118,21 @@ Determinacy arises only where an expectation meets evidence. Evidence alone does
 
 ### One loop and complex WFFs
 
-One operator loop constructs a single WFF from one open-attention observation.
+One operator loop can build several WFFs from one open-attention observation.
 It can reuse fragments and consider alternative attachments before it calls
 `remember`. For “I saw the man with the telescope”, the two attachments can
 appear under a disjunction. Use conjunction for jointly asserted judgments.
-The first successful `remember` stages the root. Later attempts in that row
+The first successful `remember` stages the selected WFF. Later attempts for the same sentence
 are dropped and charged as failed actions, even if the root has changed.
 
-A relation is kept whole, with its ordered operands. If the field supports both "Alec helped Bea" and "Bea helped Alec", pooling the people and the verb loses who helped whom; two whole clauses under AND do not. Each clause carries the `.state` its own looks wrote, because that is already part of its concepts. The row is scored for the validity of the WFF and for how well it reconstructs the open-attention conceptual field.
+A relation is kept whole, with its ordered operands. If the field supports both "Alec helped Bea" and "Bea helped Alec", pooling the people and the verb loses who helped whom; two whole clauses under AND do not. Each clause carries the `.state` its own looks wrote, because that is already part of its concepts. The model scores how well the remembered WFF reconstructs the open-attention conceptual field.
 
-A row remembers one sentence ([Complex WFFs](plans/2026-12-10-complex-wff-and-fork-retirement.md)): `remember` records the tree at the root and leaves STM as it was, and the sentence close writes that tree to LTM, which joins nothing. Each row is read once, with no second path beside it: the choices of the reading are credited by the sentence remembered against the empty WFF.
+The model reads each sentence once and stages at most one WFF, which may be a
+[complex WFF](plans/2026-12-10-complex-wff-and-fork-retirement.md).
+`remember` records the tree at the root and leaves STM intact. When the
+operator loop ends, LTM stores that tree without joining any further clauses.
+The model assigns credit to the choices made during reading by comparing
+the remembered WFF with the empty WFF.
 
 ## Operators
 
@@ -272,8 +280,8 @@ STM is an adjunct to cognition, and operates it.
 | Operator | Definition |
 | --- | --- |
 | `act` | Write the activation on the graph to motor cortex, as one stroke. Strokes accumulate over the rounds, and motor cortex writes to the output when the sentence closes. STM is left untouched. |
-| `remember` | Stage one closed root with its existing `.state` for LTM at close. Score its reconstruction of the opening conceptual field. Repeated calls fail and leave the staged root unchanged. |
-| `done` | Close the row. |
+| `remember` | Stage the selected WFF for LTM with its existing `.state`. Score its reconstruction of the opening conceptual field. Repeated calls fail and leave the staged root unchanged. |
+| `done` | End the operator loop for the current sentence. |
 
 ### Value operations
 
@@ -303,11 +311,31 @@ The `<thought>` section declares operations on meanings and references. Its grou
 
 ## Operator arguments in the code
 
-An operator exists in the code in one of three forms, and each form takes its arguments differently. `I1` and `I2` are inputs and `O1` is the output, as [the grammar](../data/complete.grammar) writes them.
+[`complete.grammar`](../data/complete.grammar) declares each operation in the
+direction it runs. A signature counts explicit operands and results. The
+round supplies access to stores, activation and any inverse witness separately.
+[`Grammar.operation_signatures()`](../bin/Language.py) lists each declaration
+by section and spelling, including controls and percept operations.
+
+| Inputs → outputs | Call | Examples |
+| --- | --- | --- |
+| 0 → 0 | `f()` | `look`, `enqueue`, `dequeue`, `remember`, `act`, `done` act on the current state |
+| 1 → 1 | `O1 = f(I1)` | `lift`, `not`, `recall` |
+| 2 → 1 | `O1 = f(I1, I2)` | `part`, `compound`, `synthesize` |
+| 1 → 2 | `I1, I2 = f(O1)` | Generate the operands of `part` or analyze a synthesized percept |
+| 2 → 2 | `O1, O2 = f(I1, I2)` | `swap` in either direction |
+
+The structural subclasses are `UnaryOperation`, `BinaryOperation` and
+`PairOperation`. A declared inverse exchanges the input and output counts.
+The same spelling can have several forms. For example, composing `bind` takes
+the mention and a candidate, while its thought form takes one meaning.
+`UnaryThought` and `BinaryThought` count the bound arguments. An explicitly
+open role keeps its position in the question. For example, asking which part
+belongs to a given whole supplies only the second operand.
 
 ### Loop operators
 
-A loop operator takes no operands. It acts on the rows of the batch that chose it, and reads its arguments from the state of the round. The names are those of `LanguageSpace` in [Language.py](../bin/Language.py); the stores are those each operator declares it writes.
+A loop operator takes no operands. It acts on the sentences in the batch for which attention chose it, and reads its arguments from the state of the round. The names are those of `LanguageSpace` in [Language.py](../bin/Language.py); the stores are those each operator declares it writes.
 
 | Operator | Reads | Requires | Writes |
 | --- | --- | --- | --- |
@@ -316,7 +344,7 @@ A loop operator takes no operands. It acts on the rows of the batch that chose i
 | `dequeue` | The root | A root | STM and cognitive activation |
 | `apply` | The root | A root | STM, activation |
 | `act` | The live symbols | Room in motor cortex | Motor cortex |
-| `remember` | The root | A closed root and an unused slot | Staged WFF and STM remembered flag |
+| `remember` | The selected WFF | Nonempty STM and an unused memory slot for this sentence | Staged WFF and STM remembered flag |
 | `conceptualize` | The buffer | Percepts in the buffer | Activation |
 | `visualize` | The field, or the root | Nothing | STM, activation |
 | `imagine` | The field | Nothing | STM, activation |

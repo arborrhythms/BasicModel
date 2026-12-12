@@ -47,10 +47,10 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
 | `imagine` | C and P. The field down through every order, and what it lights into the buffer. | [test_imagine_falls_through_every_order_and_fills_the_sensory_buffer](../test/test_item14_tree_operators.py) |
 | `noun`, `verb` | C. Keep the one strongest active concept that reads one time, or two; darken the rest. | [test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs](../test/test_item115_stm_cognition_bind.py) |
-| `remember` | C. Stage one closed root, preserving STM and `.state`. Charge reconstruction loss and commit on close. Drop and penalize repeats. | [test_remember_writes_directly_to_ltm_with_recon_loss](../test/test_mtm_remember_and_states.py) |
+| `remember` | C. Stage any WFF in STM, preserving STM and `.state`. Charge reconstruction loss. Drop and penalize repeats. | [test_remember_writes_directly_to_ltm_with_recon_loss](../test/test_mtm_remember_and_states.py) |
 | `dequeue` | C. Transfer the head entry's symbol back into cognition (`CognitiveState`) and remove it from STM; inverse of `enqueue`. | [test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail](../test/test_item115_stm_cognition_bind.py) |
 | `act` | A and S2. Map live symbols (`CognitiveState`) via `MotorNetwork` into a `MotorCortex` brush stroke accumulating until close; in thought, record an emission. | [test_act_reads_live_symbols_without_popping_stm](../test/test_item14_tree_operators.py) |
-| `done` | A. Close the row. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
+| `done` | A. End the operator loop for the current sentence. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
 | `recall` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
 | `exist` | S2. The evidence the description itself carries. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
 | `is-a`, `has-a` | S2. Graded containment; written as a Π or a Σ relation. | [test_directed_definition_queues_one_bridge](../test/test_item18_operators_a.py) |
@@ -90,7 +90,7 @@ Found by reading the code at `ab7adc88c9`. The changes from there to `b54af185ff
 16. `visualize`, `parts`, `wholes` and `cognize` have no precondition and no cost: a chooser can spend the whole budget on them unpenalised.
 17. `act` removes the root even when nothing is painted (no column left, or the way back lights nothing; under a captured loop, an entry held only by value).
 18. `look` and `visualize` overwrite a unit that was not enqueued; the word stays unread and nothing reports it.
-19. `apply` removes its entry for good, while what it added to the field lasts only until the row's next look replaces the field.
+19. `apply` removes its entry for good, while what it added to the field lasts only until the next look for that sentence replaces the field.
 
 **Naming**
 
