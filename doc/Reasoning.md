@@ -171,12 +171,11 @@ one absence: when the closing expectation image's omission of a predicted
 symbol exceeds `expectationOmissionThreshold` (0.5), it writes `not X`, an
 absence inference with that confidence against (`ThoughtClosing.absence`).
 
-The grammar's chooser makes the choices. Thinking is part of each whole path
-([Architecture](Architecture.md#whole-paths-and-concept-episodes)):
-a departure at a thought decision is credited by the proposal-corrected score
-function $p(a)\,\Delta C$ on its complete path's change in reconstruction plus
-supplied-answer cost (R + A); exact ties move no policy weight. Work bounds the
-walk but is not a cost in the comparison. The presented answer is the filled
+The grammar's chooser makes the choices. Thinking is part of the sentence's one path
+([Architecture](Architecture.md#whole-paths-and-concept-episodes)),
+costed on reconstruction plus
+supplied-answer cost (R + A). Work bounds the
+walk but is not a cost. The presented answer is the filled
 row; there is no separate comparison reader.
 
 Boundary admission, typed capability views, work limits and the retired

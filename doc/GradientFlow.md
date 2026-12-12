@@ -18,7 +18,7 @@ for each loss; the choice of owners neither requires nor removes it.
 |---|---|---|
 | Understanding parameters: codes, grammar operators and their inverses, conceptual definitions, the compose chooser | Reached by reconstruction R and by the answer side A; A loses only its component that opposes R in each unit | Written only by R-owned costs; the owner-restricted backward excludes supplied-answer gradients |
 | Expectation maps: `expect`'s stack, the read from a field to one point (`idea_stack`), the word predictor (`ActivationPredictor`) and the percept predictor | Their own local objectives; sources, targets and consumed forecasts are detached | Same |
-| Looks and word choices | The reading lesson teaches the request. A look's error reaches the request and the weights that read the where, and nothing else ([A look's gradient](#a-looks-gradient-and-the-where-pathway)). Sampled departures receive whole-path credit. | The context projection has the attention owner. The grammar's scorer of `interpret` uses the compose policy. |
+| Looks and word choices | The reading lesson teaches the request. A look's error reaches the request and the weights that read the where, and nothing else ([A look's gradient](#a-looks-gradient-and-the-where-pathway)). | The context projection has the attention owner. The grammar's scorer of `interpret` uses the compose policy. |
 
 `separateChooser` defaults to `false` (`data/model.xml`): each sentence takes
 the gradients $g_R$ of R and $g_A$ of A over every optimizer parameter,
@@ -71,7 +71,7 @@ each with baseline one and the active-stream mask
 **Numerical failures are repaired at their producer.** A non-finite value is a
 producer's bug and is repaired where it is made. A choice's menu is an
 observation: it is built without autograd, and only the selected inverse is
-differentiated as an operand, per stream; a losing trial or a rejected proposal
+differentiated as an operand, per stream; a rejected proposal
 contributes no edge, so a rejected operator receives no gradient and keeps its
 momentum. A quotient whose derivative can overflow, such as the boundary
 solution of the mean inverse in `MeaningCodes.recover_lanes`, keeps its exact
@@ -109,18 +109,13 @@ separate over the weights"). Either way each sentence makes one optimizer step.
 | output | output space, answer attention and record reader, the conceptual space's `IntuitionLayer` and the generate policy; named output concepts also own their sparse coefficients | supplied-answer costs; the generate policy also takes the generate lessons (owner `generate_lesson`) |
 | attention | `attend`'s map, from the understood prefix to the request over all concepts | The reading lesson teaches the request. With separate ownership its `reading_policy` term reaches the shared chooser. |
 
-**Sides.** Compose and thought rewards are
-`output.compose_score_function` and `output.thought_score_function`, owner
+**Sides.** The reading's clause credit is
+`output.clause_score_function`, owner
 chooser, side A; the chooser's parameter set is the reconstruction set. The
-output walk's departure credit is owner chooser, side A; its residual lanes
+output walk's residual lanes
 are side A and, since their objective is reconstruction, owner
-reconstruction. The reconstruction walk keeps its residual and departure
-credit under owner reconstruction, side R. The bind
-departure's reward is expectation/A (`expectation.bind_score_function`); a
-departure at a round of the loop (a look, an `enqueue`, a rule or `done` taken
-in place of the round's choice) is credited as
-`output.close_score_function`, owner chooser (`compose_policy` with a
-separate chooser), side A.
+reconstruction. The reconstruction walk keeps its residual
+under owner reconstruction, side R.
 
 **Where reconstruction is a loss and where it is an audit.** The input's
 live parallel field trains `reconstruction_reverse.what/where/when` through
@@ -206,7 +201,7 @@ and makes one optimizer step. The separate-owner path remains available with
 
 | Side | Owner in the optional separate path | Costs |
 |---|---|---|
-| R | reconstruction | Input and order-zero reconstruction (`reconstruction_reverse`, `reconstruction_order_zero`), `reconstruction.part`, `reconstruction.free_percept`, the reconstruction walk's residual and departure credit, memory link coverage and state errors, definition folds. |
+| R | reconstruction | Input and order-zero reconstruction (`reconstruction_reverse`, `reconstruction_order_zero`), `reconstruction.part`, `reconstruction.free_percept`, the reconstruction walk's residual, memory link coverage and state errors, definition folds. |
 | R | compose_lesson | Compose lessons. |
 | R | expectation | Predictor terms. |
 | R | attention | Reading lessons. |
@@ -214,9 +209,7 @@ and makes one optimizer step. The separate-owner path remains available with
 | A | output | Answers, prediction and readers. |
 | A | generate_lesson | Generate lessons. |
 | A | reconstruction | The output walk's residual lanes (their objective is reconstruction), whole. |
-| A | chooser | Output-walk credit, compose rewards and reconstruction-category thought rewards, whole. |
-| A | expectation | Bind and expectation-category thought rewards, whole. |
-| A | attention | Candidate-departure rewards, whole. |
+| A | chooser | The reading's clause credit (`output.clause_score_function`), whole. |
 
 `Error.add` and `Error.error` retain owner and side separately. Registry keys use
 the owner alone for its default side, or append `.A`/`.R` for the other side.
@@ -287,33 +280,20 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
   input-attention walk shares the compose chooser's parameters. Its
   straight-through value, the cached perception and the perception pullback
   would otherwise give those parameters a second, pathwise writer beside the
-  score-function term, even when the compared costs tie. The handoff is
-  therefore detached, and an attention choice learns by the score-function
-  term of its own departure.
+  score-function term. The handoff is
+  therefore detached.
 - **A chooser's gradient is the score-function estimator.** The chooser's
-  parameters enter the path only through which operation is chosen, so the
-  exact gradient of the expected cost with respect to them is the
-  score-function term at the sampled departure, with the exploit path's cost
-  as the paired baseline (self-critical sequence training): the surrogate is
-  $p_\theta(a_{dep} \mid s)\,(C_{explore} - C_{exploit}) / q(a_{dep})$, with the
-  costs and the proposal probability $q$ detached, one term per departure;
-  $\nabla p / q$ is the importance-weighted $\nabla \log p$. The departure is
-  drawn walk first, then round, then alternative: `W` counts walks with an
-  eligible round and `R_walk` eligible rounds in the drawn walk, and the
-  alternative comes from a proposal that mixes a uniform floor over the
-  value-distinct eligible alternatives (`explorationUniformFraction`) with the
-  tempered policy, so $1/q = W \cdot R_{walk} / q_{alt}$, which is
-  $W \cdot R_{walk} \cdot K$ when the draw is uniform over $K$ alternatives.
-  No differentiable decoder is needed; a tie teaches nothing and the greedy
-  argmax supplies no chooser gradient. The choice itself is a hard argmax
-  with no straight-through estimator. The five walks of
-  `SentenceCredit.WALKS`, attention, compose, bind, thought and the two
-  generate walks (reconstruction and output), are all credited this way.
+  parameters enter the path only through which operation is chosen, so its
+  credit is a score-function term on the rounds it drew
+  ([Whole-path credit](#whole-path-credit-and-concept-episodes)): the chance a
+  round gave what it took times a detached cost difference, corrected by one
+  over the chance of its draw (`SentenceCredit.segment_score_function`).
+  No differentiable decoder is needed.
 - **Why reconstruction alone cannot judge a choice.** Operators with exact
   inverses, such as `intersection` and `union` over the same two words,
   recover the same words, so their reconstruction costs tie. What the choice
-  asserts shows only in the answer and in what follows, which is why paths
-  are compared on R + A rather than on reconstruction alone.
+  asserts shows only in the answer and in what follows, which is why the path
+  is costed on R + A rather than on reconstruction alone.
 - **No soft relaxation.** DARTS-style superposition, Gumbel-softmax sampling
   and mixture-of-experts routing all need the loss to be smooth in the mixed
   output downstream of the choice. Here it is not: the hard pair pick makes
@@ -372,13 +352,7 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
   weights that read the where. The mereology's entries of the first Pi and
   the weights that read the what take none of it, so that perception keeps
   its one teacher, reconstruction.
-- **Outcome credit for a sampled occurrence.** When a trial changes one
-  look, the two completed trials supply the difference in reconstruction plus
-  answer cost. The live probability of the alternative receives this
-  difference, corrected for the actual proposal after excluding the first
-  trial's choice and for the probability of drawing its walk and round.
-  Equal outcomes give zero credit. The opening reconstruction is shared
-  across both trials. For each free look the request predicts activity on
+- **A free look's predicted activity.** For each free look the request predicts activity on
   the basic percepts’ two evidence lanes. Its concept request descends
   through the existing ways back. Its location channels weight that
   prediction at native percept addresses. The observed side is the first
@@ -502,9 +476,8 @@ recomposition tests still determine eligibility. Its emitted terminals select
 the bank's lexical row by unprimed `readback_scores`, using priming only to
 break exact identity ties; their independent for/against
 activations and new output brackets become the field. Input spans and desired
-answers do not choose these rows. The output comparison gives the departure
-its detached cost advantage through score-function credit, owner output/A.
-Its three residual lanes are side A (owner reconstruction, by their objective). The reconstruction takes the recorded steps through the
+answers do not choose these rows.
+The output walk's three residual lanes are side A (owner reconstruction, by their objective). The reconstruction takes the recorded steps through the
 shared generate, writer and reverse implementation. Its native loss,
 `reconstruction.walk_residual` lanes and recorded-step policy charge
 teach the inverse on side R. Shared numerical inverse operators retain their ownership;
@@ -657,7 +630,7 @@ word the two pull the way up apart.
 The reconstruction is computed once, when a sentence opens: a single pass
 with attention wide open, up through the orders and back by the common
 perceptual inverse of the open field (`SentenceField.reconstruction`). What
-follows is optional: the looks, a thought, an intuition, an act. Every trial
+follows is optional: the looks, a thought, an intuition, an act. The
 reading of the sentence shares that one reconstruction and its comparison
 with the input. A look does not reconstruct; the looks lay down an
 activation trace (the tree in the STM), each with an expectation on it.
@@ -672,8 +645,7 @@ reasoning; as built `intuit` deposits what it lights at every occupied place of 
 
 So the reconstruction is computed before any thought: nothing conflicts,
 the reconstruction teaches a thought nothing, and a thought does not change
-what is put back. Its main term is the same number in every trial reading of
-a sentence, so it does not tell two readings apart. The reconstruction runs
+what is put back. The reconstruction runs
 through the whole basic layer, up and back, on every read, and teaches its
 percept codes and the members of its wholes. System 2 teaches the same layer
 by the credit of its choices, which reaches the members of the wholes, the
@@ -779,8 +751,8 @@ live and shares the trunk with R, less its component that opposes R in each
 unit. Every E term detaches both its source and target. Lesson inputs are
 detached, so grammar lessons train only their choosers and write no operator;
 under `separateChooser=true` the restricted backward also prevents it. Owner
-and R/A side are independent. In the last column "trial" means each path of
-the sentence and "batch" the batch-end registration. The full route is
+and R/A side are independent. In the last column "trial" means the sentence's
+one path and "batch" the batch-end registration. The full route is
 `ObjectiveOwnership.registry_costs`.
 
 | Registered term | Comparison and uninformed baseline | Priority | Owner and gradient |
@@ -792,8 +764,7 @@ the sentence and "batch" the batch-end registration. The full route is
 | `reconstruction_order_zero.what/where/when` | Untransformed sentence end slots → generate → new occurrences → common reverse against the same native events | reconstruction scale × band scale | reconstruction/R; compose, grammar inverse, selected definitions and native decoder |
 | `reconstruction.free_percept` | Decoded native percepts against the frozen percept forecast residual | `reconstructionScale` | reconstruction/R; field context, detached predictor |
 | `reconstruction.part` | Test lesson's common-reverse percept readback | `reconstructionScale` | reconstruction/R |
-| `output.compose_score_function`, `output.thought_score_function` | Detached completed-trial cost advantage times the selected log probability | whole term | chooser/A for compose and reconstruction-category thought |
-| `output.walk_credit` | Generate departure's score-function credit | whole term | chooser/A |
+| `output.clause_score_function` | Detached clause cost difference times the chance each round gave what it took | whole term | chooser/A |
 | `expectation.concepts` | `expect`'s field from the lossy field against the detached field with the hidden units present, on order-zero rows; no cost where nothing was hidden | 1 | expectation/R; `expect`'s stack only |
 | `expectation.idea` | The read from the order-zero field observed at the sentence's open to one point, against the root idea the kept reading leaves (`record.meaning_root`); squared error (`IdeaRead.complete`) | 1 | Kept sentence; `idea_stack` only, input and target detached |
 | `leaf_distill` | Historical root decoder's predicted exact leaves vs retained leaves; origin | `leafDistillWeight` | Batch; decoder and live input root where enabled |
@@ -833,8 +804,7 @@ errors. They have no fabricated target or normalization denominator:
 | `gate_l1` | Absolute L1 of the `modifier` eigenvalue edit, where that edit is built; `gateL1Lambda` | Batch; that edit's projection |
 | `truth.falsity`, `truth.balance` | Stored-truth incompatibility and forbidden-corner penalties; the caller's `truth_loss_weight` (default 0) and balance strength | Batch; live operands if present |
 
-A thought choice learns by the whole-path score function like every other
-choice; it has no policy loss of its own (`selectedThoughtPolicyWeight` is
+A thought choice has no policy loss of its own (`selectedThoughtPolicyWeight` is
 rejected at configuration). Raw `output`, reconstruction, reverse and
 embedding totals, grammar-lesson summaries and missing-candidate counts are
 reporting-only entries. Standalone embedding pretraining is separate from

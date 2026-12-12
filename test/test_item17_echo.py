@@ -76,8 +76,8 @@ class Observed:
         from OutputOccurrences import Generated
         self.row = {}
         one, resolve, texts = SentenceField.reconstruction, model._resolve_answer, Generated.texts
-        import WholePaths
-        finish = WholePaths.finish
+        import SentencePath
+        finish = SentencePath.finish
 
         def reconstructed(model_, field, **kw):
             result = one(model_, field, **kw)
@@ -109,7 +109,7 @@ class Observed:
         monkeypatch.setattr(SentenceField, 'reconstruction', reconstructed)
         monkeypatch.setattr(model, '_resolve_answer', resolved)
         monkeypatch.setattr(Generated, 'texts', emitted)
-        monkeypatch.setattr(WholePaths, 'finish', finished)
+        monkeypatch.setattr(SentencePath, 'finish', finished)
         from SentenceAttends import Attends
         run = Attends.run
 

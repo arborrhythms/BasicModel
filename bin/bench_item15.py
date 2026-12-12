@@ -509,7 +509,7 @@ def main():
             if args.path_audit:
                 # A separate complete update measures the real path callbacks
                 # without the Python host-read census or cProfile installed.
-                import WholePaths
+                import SentencePath
                 device = next(model.parameters()).device
                 durations = []
 
@@ -521,14 +521,14 @@ def main():
                     durations.append(dict(phase=phase, branch=branch, seconds=time.perf_counter() - start))
                     return result
 
-                finish = WholePaths.finish
+                finish = SentencePath.finish
                 def timed_looks(walk, *a, **kw):
                     return timed(looks, 'looks', 'explore' if walk.prior is not None else 'exploit', walk, *a, **kw)
 
                 def timed_score(*a, **kw):
                     return timed(finish, 'score', 'explore' if kw.get('base') is not None else 'exploit', *a, **kw)
 
-                with patch.object(SentenceAttends.Attends, 'run', timed_looks), patch.object(WholePaths, 'finish', timed_score):
+                with patch.object(SentenceAttends.Attends, 'run', timed_looks), patch.object(SentencePath, 'finish', timed_score):
                     step()
                 record['path_seconds'] = durations
             if args.dispatch_census:

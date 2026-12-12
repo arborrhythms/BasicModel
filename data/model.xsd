@@ -988,12 +988,6 @@
           <xs:enumeration value="clip"/><xs:enumeration value="smooth"/>
         </xs:restriction></xs:simpleType>
       </xs:element>
-      <xs:element name="explorationUniformFraction" minOccurs="0">
-        <xs:simpleType><xs:restriction base="xs:float">
-          <xs:minExclusive value="0"/><xs:maxInclusive value="1"/>
-        </xs:restriction></xs:simpleType>
-      </xs:element>
-      <xs:element name="explorationTemperature" type="positiveFloat" minOccurs="0"/>
       <!-- Inter-sentence end-state prediction. Structured scope scores
            distinct occupied NP1/VP/NP2 vectors plus presence logits;
            root scope retains the historical single-vector MSE baseline.

@@ -57,9 +57,7 @@ def replay_thought_plan(model, monkeypatch, plan):
         chooser = model._selected_thought_chooser(active)
         select = chooser.select_logits
         def replay(logits, **options):
-            # A recorded alternative is still subject to the walk's exclusion.
-            if options.get('masked_action') is None:
-                options['replay_action'] = torch.tensor([index], device=logits.device)
+            options['replay_action'] = torch.tensor([index], device=logits.device)
             return select(logits, **options)
         with monkeypatch.context() as patch:
             patch.setattr(chooser, 'select_logits', replay)

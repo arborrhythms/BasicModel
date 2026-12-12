@@ -167,7 +167,7 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     language = NS(_generate_binary_ops=(op,), _generate_unary_ops=(),
         _generate_binary_rules=(NS(method_name='surface', head_role=2),), _generate_unary_rules=(),
         decomposition_chooser=DecompositionChooser(), generate_policy=policy, _generate_policy_width=12,
-        _tree_layer=lambda arity: NS(ops=(op,), exploration_fraction=.5, exploration_temperature=1.),
+        _tree_layer=lambda arity: NS(ops=(op,)),
         generation_scope=nullcontext)
     from generation_fixtures import native_policy
     native_policy(language)

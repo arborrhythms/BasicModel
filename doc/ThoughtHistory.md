@@ -38,18 +38,15 @@ unresolved questions. Candidate formation does not append temporary
 descriptions to LTM.
 
 The existing compose scorer also scores thought requests. Thinking is part of
-each whole path: a departure at a thought decision is credited by the
-proposal-corrected score function on its complete path's change in
+the sentence's one path, costed on
 reconstruction plus supplied-answer cost (R + A). The walk's metered work
-bounds it but does not enter that comparison. Expectation trains only its own
-map. Exact ties contribute nothing. There is one configured work name,
+bounds it but does not enter that cost. Expectation trains only its own
+map. There is one configured work name,
 `attentionBudget`; older budget names fail at load.
 
 Checked results detach reader tensors. Policy probabilities retain only the
 chooser graph until the owning cost arrives; no target enters a request.
-An explore path departs at a uniformly drawn eligible decision of the exploit
-episode, restores the state recorded there, takes another action and completes
-its suffix. Checkpoint history preserves full meanings, pairs and provenance;
+Checkpoint history preserves full meanings, pairs and provenance;
 restoring it never replenishes work. The existing v3 result tags continue to
 carry nested meanings and typed results; checkpoint history is version 6 and
 older versions are rejected at load (`load_thought_extras`).

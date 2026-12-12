@@ -646,7 +646,7 @@ def test_what_past_scored_under_supervised_only_and_educate_enables_act(tmp_path
 
 
 def test_explicit_what_past_trains_single_sentence_output_path(tmp_path, monkeypatch):
-    """Explicit What.past activates WholePaths.output single-sentence training even when has_supervised_outputs is False."""
+    """Explicit What.past activates SentencePath.output single-sentence training even when has_supervised_outputs is False."""
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=32, dimension=8, ltm_capacity=16)
     try:
@@ -676,17 +676,17 @@ def test_explicit_what_past_trains_single_sentence_output_path(tmp_path, monkeyp
             batch_override=(src0, torch.empty(1, 0, device=src0.device)),
         )
 
-        import WholePaths
+        import SentencePath
 
         output_costs = []
-        orig_output = WholePaths.output
+        orig_output = SentencePath.output
 
         def spy_output(*args, **kwargs):
             res = orig_output(*args, **kwargs)
             output_costs.append(res[0])
             return res
 
-        monkeypatch.setattr(WholePaths, "output", spy_output)
+        monkeypatch.setattr(SentencePath, "output", spy_output)
         model.begin_presentation()
         src1 = model.inputSpace.prepInput(["What was there?"])
         model._thought_document_ends = (True,)

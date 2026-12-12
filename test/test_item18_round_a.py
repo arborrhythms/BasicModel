@@ -72,15 +72,15 @@ def test_modifier_preserves_checkpoint_gain_and_pullbacks(monkeypatch):
 
 
 def test_conversation_passes_zero_trust_to_its_closings(truth_model, monkeypatch):
-    import WholePaths
+    import SentencePath
     model = truth_model
-    finish = WholePaths.finish
+    finish = SentencePath.finish
     seen = []
     def closing(*args, **kwargs):
         assert '_conversation_read' not in model.__dict__
         seen.append(kwargs['trust'])
         return finish(*args, **kwargs)
-    monkeypatch.setattr(WholePaths, 'finish', closing)
+    monkeypatch.setattr(SentencePath, 'finish', closing)
     store = model.symbolSpace.ltm_store
     start = len(store)
     model.infer('hello')

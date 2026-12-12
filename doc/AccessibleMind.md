@@ -155,7 +155,7 @@ taken from the expected field (`ConceptSpread.rule_order`), and through
 `bind`'s score; the recall itself does not use it, and priming magnitudes never
 become chooser features. Open references gate conclusion. One `attentionBudget`
 covers every nested attempt; the grammar scorer receives the expectation image
-as context. A departure is judged by its whole path's reconstruction and
+as context. The sentence's one path is judged by its reconstruction and
 supplied-answer cost; the walk's metered work bounds it but is not a cost.
 Expectation's input, the observed field, is always detached. It is made at
 each look and learns stage by stage (basic percepts, concepts, symbols): at
@@ -194,7 +194,7 @@ occurrence IDs, and reset clears the rows. [Reader](../bin/EntryRead.py),
 Generativity is measured through the shared bounded forward-kernel inverse.
 Words are terminals; learned A/B columns and higher-order properties are
 structural candidates on either side. Recomposition and the generate policy
-decide orientation. Sentence trials also use a bounded, detached snapshot of
+decide orientation. The sentence's path also uses a bounded, detached snapshot of
 live composed values; stored reads cannot use that snapshot. The ordinary
 grammar ranks marker words. No determiner has a rule of its own: `bind` is the
 only binder, and a determiner is a modifier whose word is a cue, the operator

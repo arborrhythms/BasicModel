@@ -1,4 +1,4 @@
-"""An event departure reads the same member order as its retained occurrence."""
+"""An event link reads the same member order as its retained occurrence."""
 from dataclasses import replace
 
 import pytest
@@ -26,7 +26,7 @@ def test_event_menu_uses_retained_order_instead_of_grammar_order(separate):
         composition=Composition(atoms[0], reference=identity, order=1),
         identity=dict(event=(1, 1, 0, identity, 0, 0), action=0, result=result))
     resolver.select = lambda choices, logits, **kwargs: choices.index(collection) if collection in choices else None
-    plan = dict(items=[], decisions=[], departure=-1, cost=atoms[0].new_zeros(()), stream=0)
+    plan = dict(items=[], decisions=[], cost=atoms[0].new_zeros(()), stream=0)
     preview(resolver, plan, clause, None, stream=0, when=2)
     assert plan['link_choices']['event', 0] == collection
     prepared = resolver.prepare(clause, plan)
@@ -57,7 +57,7 @@ def test_event_menus_include_earlier_links_of_the_same_kept_close():
             identity=dict(event=(1,1,0,1,0,0),action=action,result=value))
     clause = replace(event(0, values[0]), companions=(event(1, values[1]),))
     resolver.select = lambda choices, logits, **kwargs: choices.index(collection) if collection in choices else None
-    plan = dict(items=[],decisions=[],departure=-1,cost=atoms[0].new_zeros(()),stream=0)
+    plan = dict(items=[],decisions=[],cost=atoms[0].new_zeros(()),stream=0)
     preview(resolver,plan,clause,None,stream=0,when=2)
     assert plan['link_choices']['event',0] == collection
     assert plan['link_choices']['event',1] is None

@@ -161,68 +161,6 @@ def test_policy_records_work_but_departure_uses_reconstruction_and_answer(monkey
     assert model.errors.total(objective='chooser') is None
 
 
-def test_runbatch_credits_each_controller_row_from_its_own_answer(monkeypatch, eager_reading):
-    from dataclasses import replace
-    from test_output_walk import _model, _capture_program_probe
-    from What import What
-    import WholePaths
-    import SentenceCredit
-    import ThoughtClosing
-    # The explicit questions below own this fixture. A random surface
-    # reading must not introduce a third, unrelated controller episode.
-    monkeypatch.setattr(ThoughtClosing, 'closing_question', lambda *_args, **_kwargs: None)
-    model = _model()
-    model._tensor_peer_while_eager = True
-    model._chart_compose_per_word = lambda: None
-    try:
-        with torch.no_grad():
-            _capture_program_probe(model, ['12 plus 1', '3 plus 4'])
-        model._staged_in_sub = None
-        registry = model.grammatical_thoughts
-        owner = model._concept_owner()
-        ref = ('sym', owner.new_concept())
-        from order_fixtures import force_order
-        force_order(owner, ref[1], 0)
-        owner._csw_concept_row(0, ref[1])
-        query = registry.form('define', ref, ref)
-        fields = WholePaths.fields
-        def supplied(*args, **kwargs):
-            return [replace(field, query=query) if field is not None else None
-                    for field in fields(*args, **kwargs)]
-        monkeypatch.setattr(WholePaths, 'fields', supplied)
-        departure = SentenceCredit.departure
-        def thought_departure(**options):
-            # This certificate supplies the thought stage's fork; output
-            # has its own complete-path departure certificates.
-            options.update(output=None)
-            return departure(**options)
-        monkeypatch.setattr(SentenceCredit, 'departure', thought_departure)
-        model.attention_budget = 32
-        observed = []
-        original = WholePaths.credit
-        def credit(owner, first, path, active):
-            assert owner is model
-            costs = torch.stack((first.parts[:, 0] + first.parts[:, 2],
-                                 path.parts[:, 0] + path.parts[:, 2]), -1)
-            assert costs.shape == (2, 2) and torch.isfinite(costs).all()
-            observed.extend(row for row, at in enumerate(path.draw['thought_round']) if at >= 0)
-            return original(owner, first, path, active)
-        monkeypatch.setattr(WholePaths, 'credit', credit)
-        optimizer = model.getOptimizer(lr=.001)
-        batch = (model.inputSpace.prepInput(['12 plus 1', '3 plus 4']), torch.zeros(2,1,1))
-        model.runBatch(train=True, batchSize=2, optimizer=optimizer, batch_override=batch,
-            questions=(What.supervised(0), What.supervised(1)))
-        assert observed == [0, 1]
-        assert not hasattr(model, 'selected_thought_choosers')
-        chooser = model._selected_thought_chooser(query)
-        owned = [id(p) for group in optimizer.param_groups for p in group['params']]
-        assert all(owned.count(id(p)) == 1 for p in chooser.parameters() if p.requires_grad)
-        assert all(not model._what_memory().in_episode(row) for row in range(2))
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-
-
 @pytest.mark.parametrize('budget', [0, 1, 6, 12, 24])
 @pytest.mark.parametrize('with_expectation', [False, True])
 def test_nested_cutoff_drains_the_actual_depth_without_fresh_work(budget, with_expectation):

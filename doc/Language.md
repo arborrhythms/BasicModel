@@ -144,7 +144,7 @@ objects; its idea is the single vector the sentence comes to.
    reference operations (`bind`'s choice of an individual, and the order an
    operation asks of its operand) run during the read, and each records
    the reference it chose and the order it asked for. The recorded operations
-   serve the tied inverse objective and the explore paths' departures.
+   serve the tied inverse objective.
 2. **Comprehension executes the formula on the objects.** At the end of the
    read, comprehension (`Comprehension.Evaluation`) runs the tree's
    recorded actions in their order on a small stack, shifting each leaf and
@@ -994,7 +994,7 @@ scores the operations offered at a boundary and `conclude` from the masked root,
 active and candidate roles and their context with the STM tree's read added,
 each operation by its operator's row of the menu, and not thinking is the
 chooser's free first choice; every operation the registry offers is a
-candidate, whether or not the episode's root has an open slot; credit is the whole-path score on $R + A$. (The model
+candidate, whether or not the episode's root has an open slot; the path is costed on $R + A$. (The model
 does not build the `SelectedThoughtChooser` class, which remains for
 [its tests](../test/test_chooser_architecture.py); `whatThinkingHidden` and
 `whatThinkingDepth` are parsed and unread.)
@@ -1048,7 +1048,7 @@ the required reductions are `n = max(0, d - a)`. When `r - n <= 0`, only binary
 candidates remain legal. Before that deadline, unary operations remain legal;
 STOP also requires both the row limit and the phase allowance to fit. No
 bonus is added to a binary operation's score: the load left is charged
-as a cost under `architecture.reductionCost` (`WholePaths.load_cost`), and the
+as a cost under `architecture.reductionCost` (`SentencePath.load_cost`), and the
 chooser is shown how much of its budget is left as a sinusoidal code
 (`Language.budget_code`), so that it can learn to reduce before the cost falls.
 The deadline masks are fixed. See
@@ -1058,7 +1058,7 @@ each row. A deliberately infeasible initial budget may still yield an incomplete
 forest that trains without publishing a row. Arrival at a full stack is an
 assertion failure; compose has no overflow-dropping or overflow-incomplete path.
 
-In training, compose is one walk of a whole path
+In training, compose is one walk of the sentence's one path
 ([Architecture](Architecture.md#whole-paths-and-concept-episodes)).
 One XML parameter, `architecture.composeTemperature` (finite, nonnegative,
 `1` in `data/model.xml`), controls the reading's hard choices: at zero the
@@ -1071,12 +1071,10 @@ Evaluation takes the greatest logit at every round.
 For selected candidate `c` with probability `p`, the straight-through value is
 `detach(c) + (p*c - detach(p*c))`: forward execution is hard while both the
 operator and chooser receive the probability-weighted derivative. `p` is the
-untempered model softmax including reduction pressure and deadline masks, before a departure excludes the greedy action;
-neither temperature nor that exclusion changes the credit distribution (a
+untempered model softmax including reduction pressure and deadline masks;
+temperature does not change the credit distribution (a
 softmax tempered to zero would saturate and give the chooser no gradient). Reconstruction
-and the existing task costs train compose directly through this derivative; a
-departure also receives its whole path's change in R + A, corrected by the
-drawn action's proposal probability
+and the existing task costs train compose directly through this derivative
 ([GradientFlow](GradientFlow.md#whole-path-credit-and-concept-episodes)).
 Compose has no DP-prior objective. There is no tiling forward/backward,
 Viterbi pass, expected tile compaction, length DP, separate unary layer, or

@@ -54,11 +54,11 @@ def test_thought_with_a_full_tree_is_dropped_and_a_cleared_idea_is_absent_by_whe
 
 
 def test_thought_clock_restores_with_the_trial_and_advances_only_on_deposit():
-    from WalkTrials import ThoughtTrialState
+    from ThoughtSnapshot import ThoughtSnapshot
     stm = ShortTermMemory(capacity=1, concept_dim=8)
     from clock_fixtures import for_stm
     model = for_stm(stm)
-    trial = ThoughtTrialState(model)
+    trial = ThoughtSnapshot(model)
     key = bindings(put(stm, idea(), row=0))['_chunk_when']
     # With the vine full the new idea is refused and takes no time.
     with pytest.raises(OverflowError, match='constructed STM capacity'):

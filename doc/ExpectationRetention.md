@@ -93,8 +93,8 @@ comprehension, so top-down expectation reaches perception only through
 attention, biasing where the reading looks, never as content: a hallucination
 here is a concept conceived without perceptual evidence, not a percept
 predicted into existence. The shipped defaults are two zero gains
-(`perceptExpectationGain`, `symbolExpectationGain`), `expectationPrime=true` and `explorationUniformFraction=0.5` (Alec). The
-selection prime and the exploration fraction are separate from the gains, and
+(`perceptExpectationGain`, `symbolExpectationGain`), and `expectationPrime=true` (Alec). The
+selection prime is separate from the gains, and
 a nonzero gain must first pass the zero-gain
 [parity configuration](../test/fixtures/item4-parity.json), which keeps
 prediction enabled, turns off the selection prime of compose and of `attend`
@@ -268,25 +268,19 @@ Source encodings, observed targets, thought effects and durable history are
 detached. Only the expectation maps (the shared predictor, the read to a
 point and the percept predictor) receive local E gradients; in the one
 backward every consumer reads expectation's output detached at the point of
-use, so its parameters receive exactly their own local terms. Both the
-whole-path keep rule and chooser credit use `R + A`; E is independent. This
-includes thought departures, even when R and A disagree. Work remains metered
+use, so its parameters receive exactly their own local terms. The
+path's cost is `R + A`; E is independent. Work remains metered
 and reported, without an additional work-price term in the judge.
 
-Judged by its surprise, a departure would teach the chooser to make the world
+Judged by its surprise, a choice would teach the chooser to make the world
 predictable (the dark room); judged by reconstruction and the answer, it is
 rewarded for explaining the input or getting the outcome right. Both are
 measured against the same whole observation and outcome, never against
 attenuated content, since a chooser scored against dimmed content would come
-to prefer omission. A departure's alternative is drawn from a mixture: a
-fraction $\varphi$ (`explorationUniformFraction`) uniform over the eligible
-non-greedy alternatives and the rest from the policy at
-`explorationTemperature`, so each keeps probability at least
-$\varphi / (K - 1)$ among $K$ eligible actions whatever the policy has learned;
-credit uses the actual mixture probability. The paths themselves are described
+to prefer omission. The sentence's one path is described
 in [Architecture](Architecture.md#whole-paths-and-concept-episodes).
 
-Each forecast is staged before its target arrives; every path of the sentence
+Each forecast is staged before its target arrives; the sentence's path
 reads that snapshot, and the recent situation takes the kept external
 observation once, at the kept close, so speculative paths and generated
 thoughts never count external evidence twice.
@@ -363,8 +357,7 @@ with only the open request and gist as needs.
 
 The regression contracts are causal predictions, detached ownership,
 identity preservation at zero gain, no forecast written to memory, exactly-once
-external observations, the recent situation's isolation by document, local E training, R+A selection,
-and the actual probability correction for the exploration mixture. The
+external observations, the recent situation's isolation by document, and local E training. The
 behavioural certificates are: a sentence repeated until its symbols are
 predicted at confidence still passes content at the gain floor and is answered
 and stored correctly (the fully expected cat,

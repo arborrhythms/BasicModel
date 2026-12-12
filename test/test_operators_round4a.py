@@ -122,7 +122,7 @@ def test_small_width_false_membership_certificate_matches_literal_all_pairs():
 
 def test_predictor_trains_once_on_the_path_with_detached_targets():
     from Layers import Error
-    from WholePaths import objectives
+    from SentencePath import objectives
     from ObjectiveOwnership import backward_owned
     parameter=torch.nn.Parameter(torch.tensor(1.))
     target=torch.tensor([2.,3.,4.],requires_grad=True)

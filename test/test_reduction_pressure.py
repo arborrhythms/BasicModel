@@ -82,7 +82,7 @@ def test_the_load_left_is_a_path_cost_linear_in_what_is_left():
     """Rule 75: no learned number multiplies a count. A program's cost is
     the depth held at each step over the allowance, times reductionCost:
     three words read and folded by two binaries hold 1, 2, 1, 2, 1."""
-    from WholePaths import load_cost
+    from SentencePath import load_cost
     language = SimpleNamespace(reduction_cost=1.,
         _compose_binary_rules=(SimpleNamespace(method_name='sum'), SimpleNamespace(method_name='bind')))
     model = SimpleNamespace(languageSpace=language,

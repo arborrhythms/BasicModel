@@ -1726,7 +1726,7 @@ retired, with the field, iteration, forward-discard, content and reference
 reconstruction terms; a learned top-down policy, if one is wanted, is
 credited only by output. The terms still evaluated on the model's own states
 supply no target to a choice and are kept for now by his decision: the two
-walks' residuals, the reconstruction walk's departure credit, the definition
+walks' residuals, the definition
 fold, and memory's link coverage and verb and modal state errors. Their
 definitions, owners and sides are in
 [Gradient flow](GradientFlow.md#terms-on-internals).

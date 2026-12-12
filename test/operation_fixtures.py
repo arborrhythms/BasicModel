@@ -13,12 +13,9 @@ def selected_action(layer, action):
         probabilities = torch.where(valid[:, None], logits, 0.).softmax(-1)
         result = (chosen, probabilities, legal)
         if kwargs.get('return_proposal', False):
-            # This fixture forces one action with proposal probability one;
-            # the learned policy probabilities above still own its credit.
-            mask = kwargs.get('masked_action')
-            correction = (logits.new_zeros(len(logits)) if mask is None else
-                          (mask >= 0).to(logits))
-            return (*result, correction)
+            # The learned policy probabilities above own the forced action's
+            # credit; the proposal is zeros, as select_logits returns it.
+            return (*result, logits.new_zeros(len(logits)))
         return result
     with patch.object(layer, 'select_logits', choose):
         yield

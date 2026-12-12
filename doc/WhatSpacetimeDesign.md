@@ -71,7 +71,7 @@ if inference:
 ```
 
 `Model.ask()` is the public question-answering delegation over `forward()`,
-`resolveAnswer()` and `reverseOutput()` (`WholePaths.output_only`); it is not a
+`resolveAnswer()` and `reverseOutput()` (`SentencePath.output_only`); it is not a
 direct projection head. The methods identify
 where existing work is delegated and do not require a second lesson
 controller, scoring API, source oracle, spacetime view hierarchy, or second
@@ -513,9 +513,8 @@ the shape of a presented input event and is never a model input.
 Serial grammar introduces a separate credit boundary. Continuous answer loss
 can train the chosen operations, their operands, synthesis, and the shared
 understanding. A hard grammatical choice has no ordinary derivative with
-respect to the unchosen policy logits; the whole-path comparison assigns that
-credit from the replayable trace, as a score function on the complete path's
-change in $R + A$ when a departure is kept over the greedy path
+respect to the unchosen policy logits; a score-function term assigns that
+credit
 ([Training](Training.md#what-questions-and-the-two-primary-costs)). The design
 must not claim a differentiable path through a hard choice that autograd does
 not provide.

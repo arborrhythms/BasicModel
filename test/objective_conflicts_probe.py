@@ -618,7 +618,7 @@ instrument(Models.BasicModel, '_output_generate_walk',
     '        logits = logits.masked_fill(~legal, -torch.inf)',
     '        if not torch.compiler.is_compiling() and _objective_probe.in_batch and getattr(self, "_sentence_training", False):\n'
     '            _objective_probe.decoder_margin.capture(self, logits, parent, legal, round=t,\n'
-    '                explore=exploit_actions is not None, live=live,\n'
+    '                explore=False, live=live,\n'
     '                metadata=dict(epoch=_objective_probe.epoch, batch=_objective_probe.training_batches,\n'
     '                              trial=getattr(self, "_sentence_trial", None)))\n'
     '        logits = logits.masked_fill(~legal, -torch.inf)')
@@ -652,13 +652,13 @@ if args.config == 'BasicModel_answers_tied_benchmark':
         '    return\n\n'
         '    if not isinstance(allIn, torch.Tensor) or allIn.numel() == 0:')
 (OUT/'instrumentation.patch').write_text(''.join(patches))
-import WholePaths
-original_finish = WholePaths.finish
+import SentencePath
+original_finish = SentencePath.finish
 def finished(*args, **kwargs):
     value = original_finish(*args, **kwargs)
     P.after_score((value.parts[:, 0] + value.parts[:, 2], value.state))
     return value
-WholePaths.finish = finished
+SentencePath.finish = finished
 original_backward = Models.BaseModel._backward_training_loss
 def owned_backward(model, total, amp_scaler=None, *, optimizer=None):
     DECODER_MARGIN.begin_backward()

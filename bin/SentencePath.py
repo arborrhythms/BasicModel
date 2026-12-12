@@ -28,7 +28,7 @@ def record_thought_bind(trace, plan):
     trace['choices'].append(dict(probability=decision['probabilities'][selected],
         alternatives=1, category='expectation', bind=dict(
             candidates=decision['candidates'], selected=selected,
-            greedy=decision['greedy'], departed=decision['departed'],
+            greedy=decision['greedy'],
             features=decision['features'].detach().cpu().tolist(),
             logits=decision['logits'].detach().cpu().tolist(),
             probabilities=decision['probabilities'].detach().cpu().tolist())))
@@ -302,7 +302,7 @@ def finish(model, state, sid, active, *, trust):
     """Cost the sentence's path: its reading, its thought and its output,
     ending before a write."""
     from SentenceField import publish
-    from WalkTrials import ThoughtTrialState
+    from ThoughtSnapshot import ThoughtSnapshot
     from SentenceCredit import components
     from ThoughtClosing import close
     supervised = _has_answer_supervision(model)
@@ -312,7 +312,7 @@ def finish(model, state, sid, active, *, trust):
                    '_cs_field_wires', '_cs_field_concept_ids')
     saved_field = (None if supervised or conceptual is None
                    else {name: getattr(conceptual, name) for name in field_attrs if hasattr(conceptual, name)})
-    before = ThoughtTrialState(model) if supervised else None
+    before = ThoughtSnapshot(model) if supervised else None
     original_errors = getattr(model, '_sentence_close_errors', None)
     original_fields = dict(model._sentence_fields)
     old_thinking = getattr(model, '_path_thinking', None)
@@ -349,7 +349,7 @@ def finish(model, state, sid, active, *, trust):
                                 readings=observation['entries'])
             observation.update(thoughts=thoughts, thought_fields=tuple(preview),
                                thought_absences=thinking.absences, thought_inputs=inputs)
-        before_output = ThoughtTrialState(model) if supervised else None
+        before_output = ThoughtSnapshot(model) if supervised else None
         if supervised:
             cost, construction, output_trace = output(model, state, observation, sid, active, registry)
             observation['answer_predictions'] = (None if cost is None else
@@ -372,7 +372,7 @@ def finish(model, state, sid, active, *, trust):
         registry.add('compose.load',
             load_cost(model, observation, observation['record'].root),
             category='reg', objective='reconstruction', side='R')
-        effects = ThoughtTrialState(model) if supervised else None
+        effects = ThoughtSnapshot(model) if supervised else None
         parts = components(registry, expectation, observation['record'].root.sum(-1)*0,
                            answer=answer_part(model.languageSpace, cost))
         attention = getattr(model, '_attention_words', None)
@@ -525,7 +525,7 @@ def keep_output(model, path, present=None):
 @trial_activity(commit=True)
 def output_only(model, understanding, questions, *, score=None):
     """A batch without a sentence read walks its output once."""
-    from WalkTrials import ThoughtTrialState
+    from ThoughtSnapshot import ThoughtSnapshot
     closed = any(field is not None and field.thought_completed
                  for field in understanding.sentence_states)
     if closed:
@@ -536,7 +536,7 @@ def output_only(model, understanding, questions, *, score=None):
             selected_thoughts=model._last_closing_thoughts)
     else:
         derivation = model.resolveAnswer(understanding, questions)
-    before = ThoughtTrialState(model)
+    before = ThoughtSnapshot(model)
     try:
         first = model.reverseOutput(understanding, derivation,
                                     _walk_options=dict(return_candidates=True))

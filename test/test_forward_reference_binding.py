@@ -156,37 +156,33 @@ def thought_plan(f, frames):
     return plans[0]
 
 
-@pytest.mark.parametrize('departure', (False, True))
-def test_finish_thought_bind_does_not_close_a_name_from_its_own_token(departure):
+def test_finish_thought_bind_does_not_close_a_name_from_its_own_token():
     f = forward_row(event=True)
     frame = SituationFrame.from_row(f.store.row(f.row))
     plan = thought_plan(f, (frame,))
     assert plan['candidates'] == (f.occurrence, f.obj)
     assert plan['base']['binding_occurrence'] == f.occurrence
-    # Positive logits choose the candidate greedily; negative logits make it
-    # the departure from the zero-logit dummy. Neither licenses self-naming.
-    # The promoted concept is a separate menu entry; this probe selects
-    # the original occurrence to test self-naming in both choice modes.
-    logits = f.resolver.policy.new_tensor([-1. if departure else 1., -torch.inf])
-    result = f.resolver.finish_thought_bind(plan, departure=departure, logits=logits)
+    # Positive logits choose the candidate greedily. That does not license
+    # self-naming. The promoted concept is a separate menu entry; this probe
+    # selects the original occurrence to test self-naming.
+    logits = f.resolver.policy.new_tensor([1., -torch.inf])
+    result = f.resolver.finish_thought_bind(plan, logits=logits)
     assert plan['decision']['candidates'] == (None, f.occurrence, f.obj)
     assert plan['decision']['selected'] == 1
-    assert plan['decision']['greedy'] == (0 if departure else 1)
-    assert plan['decision']['departed'] is departure
+    assert plan['decision']['greedy'] == 1
     assert_open(result['meaning'], f.name)
     assert result['incomplete'] == ('pending_antecedent',)
     assert not result['witnesses']
 
 
-@pytest.mark.parametrize('departure', (False, True))
-def test_finish_thought_bind_keeps_a_legitimate_independent_selected_antecedent(departure):
+def test_finish_thought_bind_keeps_a_legitimate_independent_selected_antecedent():
     f = forward_row()
     antecedent_row, antecedent, _ = selected_external_token(f)
     frame = SituationFrame.from_row(f.store.row(antecedent_row))
     plan = thought_plan(f, (frame,))
     assert plan['candidates'] == (antecedent,)
-    logits = f.resolver.policy.new_full((1,), -1. if departure else 1.)
-    result = f.resolver.finish_thought_bind(plan, departure=departure, logits=logits)
+    logits = f.resolver.policy.new_full((1,), 1.)
+    result = f.resolver.finish_thought_bind(plan, logits=logits)
     assert ('referent', 0) not in open_slots(result['meaning'])
     assert result['meaning'].role_refs[0] == antecedent
     assert result['witnesses'] == (antecedent,)

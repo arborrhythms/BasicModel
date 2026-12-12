@@ -343,7 +343,7 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     symbol (taken as a leaf and made small, in the test only), the gradient
     of the answer's cost reaches a request."""
     import SentenceAttends
-    import WholePaths
+    import SentencePath
     from AttentionLesson import supplied_reading
     from test_item14_single_output import supervise
     from test_item17_echo import echo
@@ -366,7 +366,7 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
             requests.append(request)
             return request
         monkeypatch.setattr(SentenceAttends, 'word_request', kept_request)
-        cost, norms = WholePaths.answer_cost, []
+        cost, norms = SentencePath.answer_cost, []
 
         def differentiated(model_, construction, *args, **kwargs):
             value = cost(model_, construction, *args, **kwargs)
@@ -376,7 +376,7 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
                 norms.append([0. if g is None else float(g.norm()) for g in grads])
             requests.clear()
             return value
-        monkeypatch.setattr(WholePaths, 'answer_cost', differentiated)
+        monkeypatch.setattr(SentencePath, 'answer_cost', differentiated)
         with supplied_reading(model, [['Felix', 'This', 'is']]):
             echo(model, 0, text, train=True, optimizer=model.getOptimizer())
         model.End()

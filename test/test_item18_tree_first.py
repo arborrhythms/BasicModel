@@ -102,7 +102,7 @@ def test_thought_trial_restores_its_native_store_before_applying_activity():
     from Memory import ShortTermMemory
     from Meaning import ConceptualMeaning
     from ThoughtStrata import bound_to_sentence, write
-    from WalkTrials import ThoughtTrialState
+    from ThoughtSnapshot import ThoughtSnapshot
     from MemoryActivity import accessed, trial_activity
     stm = ShortTermMemory(batch=1, capacity=8, concept_dim=4)
     model = for_stm(stm)
@@ -110,14 +110,14 @@ def test_thought_trial_restores_its_native_store_before_applying_activity():
     store = stm._thought_stores[0][0]
     leaf = ConceptualMeaning.from_description(torch.ones(4))
     write(store, leaf, key=0)
-    smaller = ThoughtTrialState(model)
+    smaller = ThoughtSnapshot(model)
     larger = replace(leaf, constituents=(leaf,) * 33)
     @trial_activity()
     def trial():
         view = write(store, larger, key=0)
         accessed(store, [len(store)-1])
         accessed(store.parts, [view.root[1]])
-        return ThoughtTrialState(model), view.root[1], len(store)-1
+        return ThoughtSnapshot(model), view.root[1], len(store)-1
     kept, relation, row = trial()
     smaller.restore()
     assert store.capacity == 32

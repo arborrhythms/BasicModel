@@ -129,8 +129,6 @@ def policy_fixture():
     language.generate_parameters = lambda: tuple(language.generate_policy.parameters())
     operation = nn.Module()
     operation.chooser = nn.Linear(2, 2)
-    operation.exploration_fraction = 1.
-    operation.exploration_temperature = 1.
     model.selection = operation
     model.symbolSpace = SimpleNamespace(languageLayer=SimpleNamespace(operation_layer=operation))
     language._tree_layer = lambda _: operation

@@ -6933,7 +6933,7 @@ def configured_minimal_wff():
 
 def answer_length_cost(length, capacity):
     """C(O), the charge on a path's answer: ``length`` ``[B]``, the units the
-    answer holds of its output buffer's ``capacity`` (``WholePaths.answer_length``).
+    answer holds of its output buffer's ``capacity`` (``SentencePath.answer_length``).
     Alec, 2026-12-07: "Please gate operator cost with minimalWFF. It should
     probably be an increasing cost, so a dozen words for an answer costs
     nothing, but longer answers are increasingly penalized. Maybe cost is
@@ -6959,7 +6959,7 @@ def answer_length_cost(length, capacity):
 
 def operator_ceiling():
     """MAX_O, the most operators a sentence's path can count
-    (``WholePaths.operator_count``), from the budgets that bound each: one
+    (``SentencePath.operator_count``), from the budgets that bound each: one
     reading operator a round of the compose loop (``attentionBudget``) or a
     word arriving where no look reads it (``occurrenceCapacity``), whichever
     is more (a compose rule is a round of that loop, so the rounds cover
@@ -7140,10 +7140,6 @@ class OperationSelectionLayer(nn.Module):
         self.structural_ops = tuple(operator_is_structural(op) for op in self.ops)
         self.unary_structural_ops = tuple(operator_is_structural(op) for op in self.unary_ops)
         from Expectation import unit, positive
-        self.exploration_fraction = unit(TheXMLConfig.training('explorationUniformFraction', .5), 'explorationUniformFraction')
-        if self.exploration_fraction == 0.:
-            raise ValueError('explorationUniformFraction must be positive')
-        self.exploration_temperature = positive(TheXMLConfig.training('explorationTemperature', 1.), 'explorationTemperature')
         self.temperature = float(temperature)
         if not math.isfinite(self.temperature) or self.temperature < 0:
             raise ValueError("compose temperature must be finite and nonnegative")
@@ -7367,19 +7363,13 @@ class OperationSelectionLayer(nn.Module):
     def _cached_structural(n):
         return (True,) * int(n)
 
-    def select_logits(self, logits, *, structural, masked_action=None, replay_action=None, sample=False,
-                      departure_eligible=None, alternative_logits=None, return_proposal=False):
-        """One departure with a positive uniform floor and g=0 policy mix."""
+    def select_logits(self, logits, *, structural, replay_action=None, sample=False,
+                      return_proposal=False):
+        """The greatest legal action, or in training a draw at the compose
+        temperature; a replayed action is taken as given."""
         probabilities=_masked_softmax_lastdim(logits)
-        selected=logits
-        if masked_action is not None:
-            ids=self._cached_arange(logits.shape[-1], logits.device)[None]
-            other=logits.masked_fill(ids==masked_action[:,None],-torch.inf)
-            if departure_eligible is not None:
-                other=other.masked_fill(~departure_eligible,-torch.inf)
-            selected=torch.where((masked_action>=0)[:,None] & torch.isfinite(other).any(-1,keepdim=True),other,logits)
         proposal_inverse = logits.new_zeros(logits.shape[0])
-        action=structural_argmax(selected,structural)
+        action=structural_argmax(logits,structural)
         if self.training and sample and self.temperature>0:
             replayed_all = (
                 replay_action is not None
@@ -7388,208 +7378,12 @@ class OperationSelectionLayer(nn.Module):
             )
             if not replayed_all:
                 noise=-torch.log(-torch.log(torch.rand_like(logits).clamp(torch.finfo(logits.dtype).tiny,1-torch.finfo(logits.dtype).eps)))
-                action=(selected/self.temperature+noise).argmax(-1)
-        if masked_action is not None:
-            departure = (masked_action >= 0) & torch.isfinite(other).any(-1)
-            if torch.compiler.is_compiling() or bool(departure.any()):
-                from Expectation import alternative_probabilities, sample_alternative
-                free = logits if alternative_logits is None else alternative_logits
-                free = free.masked_fill(~torch.isfinite(other), -torch.inf)
-                proposal = alternative_probabilities(free, fraction=self.exploration_fraction,
-                                                     temperature=self.exploration_temperature)
-                # CDF sampling works for empty rows without NaNs or an invalid multinomial.
-                draw = torch.rand_like(proposal[:, :1])
-                picked = sample_alternative(proposal, draw)
-                action = torch.where(departure, picked, action)
-                q = proposal.gather(1, action[:, None])[:, 0]
-                proposal_inverse = torch.where(departure, q.clamp_min(torch.finfo(q.dtype).tiny).reciprocal(), 0.)
-
+                action=(logits/self.temperature+noise).argmax(-1)
         if replay_action is not None:
             action=torch.where(replay_action>=0,replay_action,action)
-        legal=torch.isfinite(selected.gather(1,action[:,None])).squeeze(1)
+        legal=torch.isfinite(logits.gather(1,action[:,None])).squeeze(1)
         result = (action, probabilities, legal)
         return (*result, proposal_inverse.detach()) if return_proposal else result
-
-    @staticmethod
-    def _compact_departure_groups(x, depth, candidates, binary, unary, position):
-        """Exact state keys without expanding every candidate to a full STM.
-
-        A binary result differing from both operands can equal another result
-        only at the same position. If it equals either operand, it is a
-        deletion; deletions are equivalent only within a run of equal inputs.
-        An unchanged unary and STOP share the original truncated state.
-        These keys compare values exactly and never hash floating content.
-        """
-        B, N, D = x.shape
-        A = candidates.shape[1]
-        columns = torch.arange(N, device=x.device)
-        starts = torch.cat((torch.ones(B, 1, device=x.device, dtype=torch.bool),
-                            (x[:, 1:] != x[:, :-1]).any(-1)), -1)
-        run_start = torch.where(starts, columns[None], 0).cummax(-1).values
-        left = x[:, position]
-        right = x[:, (position+1).clamp_max(N-1)]
-        same_left = (candidates == left).all(-1)
-        same_right = (candidates == right).all(-1)
-        counts = depth[:, None]-binary.long()[None]
-        occupied = position[None] < counts
-        deletion = binary[None] & (same_left | same_right | ~occupied)
-        removed = torch.where(occupied, position[None]+same_left.long(),
-                              (depth-1)[:, None]).clamp(0, N-1)
-        deletion_position = run_start.gather(1, removed)
-        unchanged = ~binary[None] & (~unary[None] | same_left | ~occupied)
-        category = torch.where(binary[None], 0, 2).expand(B, A)
-        category = torch.where(deletion, 1, category)
-        category = torch.where(unchanged, 3, category)
-        category = torch.where(counts <= 0, 4, category)
-        positions = torch.where(deletion, deletion_position, position[None])
-        positions = torch.where(category >= 3, 0, positions)
-        payload = torch.where(((category == 0) | (category == 2))[..., None], candidates, 0.)
-        padding_is_zero = ((x == 0).all(-1) | (columns[None] < depth[:, None])).all(-1)
-        unchanged = unchanged & padding_is_zero[:, None]
-        return counts, category, positions, payload, unchanged
-
-    @staticmethod
-    def _exact_distinct_representatives(content, int_keys, allowed, ids):
-        """Batched GPU exact deduplication: two odd int64 bit-hashes + direct value check."""
-        B, A, W = content.shape
-        all_keys = torch.cat([k.to(torch.int64) for k in int_keys], -1)
-        K = all_keys.shape[-1]
-        has_nan = torch.isnan(content).any(-1)
-        # Map -0.0 -> +0.0 before bitwise viewing so IEEE-equal floats share identical bits.
-        p0 = content + 0.0
-        if p0.dtype == torch.float32:
-            bits = p0.contiguous().view(torch.int32).to(torch.int64)
-        elif p0.dtype == torch.float64:
-            bits = p0.contiguous().view(torch.int64)
-        elif p0.dtype in (torch.float16, torch.bfloat16):
-            bits = p0.contiguous().view(torch.int16).to(torch.int64)
-        else:
-            bits = p0.to(torch.int64)
-        c1, c2 = _hash_coeffs(W, content.device)
-        kc1, kc2 = _hash_coeffs(K, content.device)
-        h1 = (bits * c1).sum(-1) + (all_keys * kc1).sum(-1)
-        h2 = (bits * c2).sum(-1) + (all_keys * kc2).sum(-1)
-        cand = (h1[:, :, None] == h1[:, None, :]) & (h2[:, :, None] == h2[:, None, :])
-        earlier = (ids[None, :] < ids[:, None])[None] & allowed[:, None, :] & allowed[:, :, None]
-        cand = cand & earlier & ~has_nan[:, :, None] & ~has_nan[:, None, :]
-        has_cand = cand.any(-1)
-        j_first = cand.to(torch.int8).argmax(-1)
-        exact_content = (content == content.gather(1, j_first[:, :, None].expand(B, A, W))).all(-1)
-        exact_keys = (all_keys == all_keys.gather(1, j_first[:, :, None].expand(B, A, K))).all(-1)
-        is_dup = has_cand & exact_content & exact_keys
-        return allowed & ~is_dup
-
-    @staticmethod
-    def _distinct_departures(x, depth, candidates, logits, reference, n_binary, n_unary,
-                             r_reduce, r_apply, stop_exact=None, reference_ids=None, pair_rewrites=None, field_binds=None,
-                             order_deltas=None):
-        """One representative of each distinct numerical next state.
-
-        Exact equality is the value criterion; no tolerance, target, or
-        reconstruction cost enters a choice. Identity unaries are omitted.
-        Known exactly readable leaves also exclude STOP from exploration.
-        Comparing in fixed-size blocks bounds temporary pairwise storage.
-        """
-        x, candidates = x.detach(), candidates.detach()
-        B, N, D = x.shape
-        A = logits.shape[1]
-        ids = torch.arange(A, device=x.device)
-        binary = ids < n_binary
-        # A variant's rewrite and bind flags (device tensors over the variants),
-        # or None when no variant on the menu has one.
-        transpose = (pair_rewrites[ids.clamp_max(max(0, n_binary-1)) % r_reduce]
-                     & binary) if pair_rewrites is not None else torch.zeros_like(binary)
-        field = (field_binds[ids.clamp_max(max(0,n_binary-1)) % r_reduce] & binary) if field_binds is not None else torch.zeros_like(binary)
-        binary = binary & ~transpose
-        unary = (ids >= n_binary) & (ids < n_binary + n_unary)
-        position = torch.where(binary | transpose, ids // max(1, r_reduce),
-            (ids - n_binary) // max(1, r_apply)).clamp(0, N - 1)
-        order_state = (None if order_deltas is None else
-            (torch.arange(N, device=x.device)[None] == position[:, None]) * order_deltas[:, None])
-        if A > 128 and pair_rewrites is None and field_binds is None and not torch.compiler.is_compiling() and not bool(torch.isnan(x).any()):
-            counts, category, positions, payload, unchanged = OperationSelectionLayer._compact_departure_groups(
-                x, depth, candidates, binary, unary, position)
-            if reference_ids is not None:
-                unchanged = unchanged & (reference_ids == -1).all(-1)
-            if order_state is not None:
-                unchanged = unchanged & ~order_state.any(-1)[None]
-            allowed = torch.isfinite(logits) & ~(unary[None] & unchanged)
-            if stop_exact is not None:
-                allowed &= ~((ids == A-1)[None] & stop_exact[:, None])
-            ref = reference.clamp(0, A - 1)
-            same_ref = (
-                (counts == counts.gather(1, ref[:, None]))
-                & (category == category.gather(1, ref[:, None]))
-                & (positions == positions.gather(1, ref[:, None]))
-                & (payload == payload.gather(1, ref[:, None, None].expand(B, 1, D))).all(-1)
-            )
-            int_keys = [counts[:, :, None], category[:, :, None], positions[:, :, None]]
-            if reference_ids is not None:
-                same_ref = same_ref & (reference_ids == reference_ids.gather(1, ref[:, None, None].expand(B, 1, reference_ids.shape[-1]))).all(-1)
-                int_keys.append(reference_ids)
-            if order_state is not None:
-                same_ref = same_ref & (order_state[None] == order_state[ref][:, None]).all(-1)
-                int_keys.append(order_state[None].expand(B, A, -1))
-            permitted = allowed & ~same_ref
-            return OperationSelectionLayer._exact_distinct_representatives(payload, int_keys, permitted, ids)
-        columns = torch.arange(N, device=x.device)
-        source = columns[None] + (binary[:, None] & (columns[None] > position[:, None])).long()
-        states = x[:, None].expand(B, A, N, D).gather(2,
-            source.clamp_max(N - 1)[None, :, :, None].expand(B, A, N, D))
-        rewrite = (binary | unary)[:, None] & (columns[None] == position[:, None])
-        states = torch.where(rewrite[None, :, :, None], candidates[:, :, None], states)
-        swap_source = torch.where(columns[None] == position[:, None], position[:, None]+1,
-            torch.where(columns[None] == position[:, None]+1, position[:, None], columns[None])).clamp_max(N-1)
-        swapped = x[:, None].expand(B,A,N,D).gather(2, swap_source[None,:,:,None].expand(B,A,N,D))
-        states = torch.where(transpose[None,:,None,None], swapped, states)
-        counts = depth[:, None] - binary.long()[None]
-        states = torch.where(columns[None, None, :, None] < counts[:, :, None, None], states, 0.)
-        field_states = torch.where((columns[None,None,:,None] == (depth-1)[:,None,None,None]),
-                                   candidates[:,:,None],x[:,None])
-        states = torch.where(field[None,:,None,None],field_states,states)
-        counts = torch.where(field[None],depth[:,None],counts)
-        unary = unary | field
-        allowed = torch.isfinite(logits)
-        unchanged = (states == x[:, None]).all(-1).all(-1)
-        if order_state is not None:
-            unchanged = unchanged & ~order_state.any(-1)[None]
-        if reference_ids is not None:
-            # Equal content can denote two different individuals. Reference
-            # changes remain choices even when an identity unary copies x.
-            unchanged = unchanged & (reference_ids == -1).all(-1)
-        allowed = allowed & ~(unary[None] & unchanged)
-        if stop_exact is not None:
-            allowed = allowed & ~((ids == A - 1)[None] & stop_exact[:, None])
-        reference = reference.clamp(0, A - 1)
-        ref_state = states.gather(1, reference[:, None, None, None].expand(B, 1, N, D))
-        ref_count = counts.gather(1, reference[:, None])
-        same_reference = (states == ref_state).all(-1).all(-1) & (counts == ref_count)
-        if order_state is not None:
-            same_reference &= (order_state[None] == order_state[reference][:, None]).all(-1)
-        if reference_ids is not None:
-            ref_ids = reference_ids.gather(1, reference[:, None, None].expand(B, 1, 2))
-            same_reference = same_reference & (reference_ids == ref_ids).all(-1)
-        allowed = allowed & ~same_reference
-        if A > 128 and not torch.compiler.is_compiling():
-            int_keys = [counts[:, :, None]]
-            if order_state is not None:
-                int_keys.append(order_state[None].expand(B, A, -1))
-            if reference_ids is not None:
-                int_keys.append(reference_ids)
-            return OperationSelectionLayer._exact_distinct_representatives(
-                states.flatten(2), int_keys, allowed, ids)
-        representatives = []
-        for first in range(0, A, 16):
-            same = (states[:, first:first + 16, None] == states[:, None]).all(-1).all(-1)
-            same = same & (counts[:, first:first + 16, None] == counts[:, None])
-            if order_state is not None:
-                same &= (order_state[first:first+16, None] == order_state[None]).all(-1)[None]
-            if reference_ids is not None:
-                same = same & (reference_ids[:, first:first + 16, None] == reference_ids[:, None]).all(-1)
-            earlier = ids[None] < ids[first:first + 16, None]
-            duplicates = (same & earlier[None] & allowed[:, None]).any(-1)
-            representatives.append(allowed[:, first:first + 16] & ~duplicates)
-        return torch.cat(representatives, -1)
 
     def operator_runs(self, name):
         """Whether the operator ``name`` runs, a 0-dim bool tensor read from
@@ -7933,7 +7727,7 @@ class OperationSelectionLayer(nn.Module):
             stop_ok[:, None]), -1)
 
     def forward(self, x, *, depth=None, slots=1, active=None, sample=False,
-                masked_action=None, replay_action=None, what_ctx=None, op_prior=None, occupation=None,
+                replay_action=None, what_ctx=None, op_prior=None, occupation=None,
                 grammar_context=None, allowance=None,
                 rounds_left=None, load_depth=None, reference_data=None,
                 previous_unary=None, stop_exact=None, operand_activations=None,
@@ -8168,16 +7962,14 @@ class OperationSelectionLayer(nn.Module):
             stop = torch.where(demanded & ~possible, torch.zeros_like(stop), stop)
         logits = torch.cat((binary_scores.reshape(B, -1),
                             unary_scores.reshape(B, -1), stop[:, None]), -1)
-        # Credit always uses the model's own distribution over legal actions.
-        # A forced counterfactual constrains selection, not its probability
-        # weight; neither that exclusion nor sampling temperature changes it.
+        # Credit always uses the model's own distribution over legal actions;
+        # sampling temperature does not change it.
         flags = (tuple(self.structural_ops[i] for i in binary_ops) * (N - 1)
                  + tuple(self.unary_structural_ops[i] for i in unary_ops) * N + (True,))
         nb = (N - 1) * r_reduce
         nu = N * r_apply
         candidates = torch.cat((binary.reshape(B, nb, D), unary.reshape(B, nu, D),
                                 x.new_zeros(B, 1, D)), 1)
-        alternative_logits = logits
         if score_delta is not None:
             logits = logits + score_delta
         prime = (getattr(self, '_expectation_prime', None) if expectation_prime is None
@@ -8193,24 +7985,8 @@ class OperationSelectionLayer(nn.Module):
             fixed = torch.cat((binary_dummy.expand(N-1, -1).reshape(-1), binary_dummy.new_zeros(nu + 1)))[None]
             fixed_score = torch.zeros_like(logits)
             logits = torch.where(fixed & torch.isfinite(logits), fixed_score, logits)
-        greedy = structural_argmax(logits, flags)
-        reference = (greedy if masked_action is None else
-                     torch.where(masked_action >= 0, masked_action, greedy))
-        reference_ids = None
-        if reference_data is not None and 'binary_choices' in reference_data:
-            reference_ids = torch.cat((reference_data['binary_choices'].reshape(B, nb, 2),
-                reference_data['unary_choices'].reshape(B, nu, 2),
-                torch.full((B, 1, 2), -1, device=x.device, dtype=torch.long)), 1)
-        order_deltas = (torch.cat((torch.zeros(nb, device=x.device, dtype=torch.long),
-            self._unary_order_delta_rules.index_select(0, ui).repeat(N),
-            torch.zeros(1, device=x.device, dtype=torch.long))) if any(self.unary_order_deltas) else None)
-        departure_eligible = self._distinct_departures(x, depth, candidates, logits, reference,
-            nb, nu, r_reduce, r_apply, stop_exact=stop_exact, reference_ids=reference_ids,
-            pair_rewrites=swaps if rewrites else None, field_binds=binds if binding else None,
-            order_deltas=order_deltas)
-        action, probabilities, has_choice, proposal_inverse = self.select_logits(logits, structural=flags,
-            masked_action=masked_action,replay_action=replay_action,sample=sample, departure_eligible=departure_eligible,
-            alternative_logits=alternative_logits, return_proposal=True)
+        action, probabilities, has_choice = self.select_logits(logits, structural=flags,
+            replay_action=replay_action, sample=sample)
         # At the closing a stream may hold trees that no declared rule joins;
         # it ends there unreduced, and the sentence's closing writes it as
         # silence. Before the closing every round has a legal act.
@@ -8266,9 +8042,6 @@ class OperationSelectionLayer(nn.Module):
         routing['previous_unary'] = torch.where(positions < next_depth[:, None], history, -1)
         routing['rule_legal'] = rule_legal & (depth > 0)[:, None] & (
             True if active is None else active.reshape(B, 1))
-        routing['alternatives'] = active & departure_eligible.any(-1)
-        routing['departure_eligible'] = departure_eligible
-        routing['proposal_inverse'] = torch.where(proposal_inverse > 0, proposal_inverse, departure_eligible.sum(-1).to(x))
         if reference_data is not None:
             b_operands = torch.stack((reference_data['left'], reference_data['right']), -2)
             u_operands = torch.stack(
@@ -8319,8 +8092,7 @@ class OperationSelectionLayer(nn.Module):
             traces.append(route)
         return dict(value=x, depth=depth, actions=actions, used=used,
                     complete=depth <= torch.as_tensor(slots, device=x.device),
-                    traces=traces,
-                    alternatives=torch.stack([route['alternatives'] for route in traces], 1))
+                    traces=traces)
 
 
     def _stacked_reduced(self, x, grammar_context=None, reference_data=None, activations=None):
@@ -9195,7 +8967,6 @@ class ReconstructionStack:
         self._choice_arities = None
         self._choice_mask = None
         self._choice_positions = self._choice_actions = self._choice_attempted = None
-        self._choice_explorable = self._choice_alternative_counts = None
         self._unary_rule_map = None
         self._binary_rule_map = None
         self._forward_losses = None
@@ -9222,7 +8993,6 @@ class ReconstructionStack:
         self._choice_arities = None
         self._choice_mask = None
         self._choice_positions = self._choice_actions = self._choice_attempted = None
-        self._choice_explorable = self._choice_alternative_counts = None
         self._forward_losses = None
         self._forward_loss_mask = None
 
@@ -9248,7 +9018,6 @@ class ReconstructionStack:
         self._choice_arities = None
         self._choice_mask = None
         self._choice_positions = self._choice_actions = self._choice_attempted = None
-        self._choice_explorable = self._choice_alternative_counts = None
         self._unary_rule_map = None
         self._binary_rule_map = None
         self._forward_losses = None
@@ -9327,8 +9096,6 @@ class ReconstructionStack:
             self._choice_rule_ids[s:e] = -1
             self._choice_arities[s:e] = 0
             self._choice_attempted[s:e] = False
-            if torch.is_tensor(self._choice_explorable):
-                self._choice_explorable[s:e] = False
             for name in ("_choice_left_rows", "_choice_right_rows", "_choice_positions", "_choice_actions"):
                 slab = getattr(self, name, None)
                 if torch.is_tensor(slab) and int(slab.shape[0]) >= e:
@@ -9455,8 +9222,6 @@ class ReconstructionStack:
         self._choice_positions = torch.full((batch, max_steps), -1, dtype=torch.long, device=device)
         self._choice_actions = torch.full((batch, max_steps), -1, dtype=torch.long, device=device)
         self._choice_attempted = torch.zeros((batch, max_steps), dtype=torch.bool, device=device)
-        self._choice_explorable = torch.zeros_like(self._choice_attempted)
-        self._choice_alternative_counts = torch.zeros_like(self._choice_actions, dtype=torch.get_default_dtype())
         self._choice_arities = torch.zeros(
             batch, max_steps, dtype=torch.int8, device=device)
         self._choice_mask = torch.zeros(
@@ -9517,7 +9282,6 @@ class ReconstructionStack:
         self._choice_positions[:, slot].copy_(torch.where(active,
             torch.as_tensor(position, device=active.device), -1))
         self._choice_attempted[:, slot].copy_(active)
-        self._choice_explorable[:, slot].copy_(active)
         for name, value in (("_choice_left_rows", left_row),
                             ("_choice_right_rows", right_row)):
             slab = getattr(self, name, None)
@@ -13155,7 +12919,7 @@ class LanguageSpace(nn.Module):
             torch.tensor(tuple(entries.values()) or (-1,), device=like.device))
 
     def choose_operation(self, state, row_gate, *, slots=1, op_prior=None,
-                         sample=True, masked_action=None,
+                         sample=True,
                          allowance=None, rounds_left=None, reference_scope=None,
                          previous_unary=None, policy_grad=True, lesson_slot=None, occupation=None,
                          form_spans=None, case_state=None, closing=False, symbol_read=None, only_rule=None,
@@ -13388,7 +13152,7 @@ class LanguageSpace(nn.Module):
         arguments = dict(depth=window_depth, slots=stop_slots, symbol_read=symbol_read,
             occupation=(None if occupation is None else occupation.gather(1,
                 source[..., None].expand(B, n, occupation.shape[-1]))),
-            active=row_gate.reshape(B), sample=sample, masked_action=masked_action,
+            active=row_gate.reshape(B), sample=sample,
             allowance=slots if allowance is None else allowance,
             rounds_left=rounds_left, load_depth=depth, closing=closing,
             stop_exact=stop_exact,
@@ -13449,12 +13213,12 @@ class LanguageSpace(nn.Module):
         choice = LanguageOperationChoice(
             route['candidate'], route['kind'], position, route['op'],
             route['valid'] & (route['kind'] != 0), route['probability'],
-            route['action'], route['valid'], route['alternatives'],
+            route['action'], route['valid'],
             torch.where(route['valid'],
                 torch.log_softmax(torch.where(route['valid'][:, None],
                     route['logits'], torch.zeros_like(route['logits'])), -1)
                 .gather(1, route['action'].clamp_min(0)[:, None]).squeeze(1), 0.),
-            route['proposal_inverse'], output_order, route.get('identity'))
+            output_order, route.get('identity'))
         binding = route.get('bind',torch.zeros_like(choice.applied))
         # A bind's referent is a place of its menu (STMChunks.bind_menu): one
         # of what MTM reaches (PrependedSymbols.reachable: the identities it

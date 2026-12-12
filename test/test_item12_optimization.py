@@ -499,7 +499,7 @@ def test_deferred_round_log_matches_immediate_recording():
     imm_lang = make_lang(seed_val=999)
     trace_state = imm_lang[1:6]
     left_rows, right_rows = imm_lang[12], imm_lang[13]
-    pos_slab, act_slab, att_slab, parse_depths = imm_lang[14], imm_lang[15], imm_lang[16], imm_lang[30]
+    pos_slab, act_slab, att_slab, parse_depths = imm_lang[14], imm_lang[15], imm_lang[16], imm_lang[29]
     for col, choice in rounds:
         pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
         idx = torch.tensor(col, dtype=torch.long, device=dev)
@@ -511,7 +511,7 @@ def test_deferred_round_log_matches_immediate_recording():
 
     # Deferred round_log
     init_lang = make_lang(seed_val=999)
-    log = BasicModel._init_round_log(init_lang[12], init_lang[13], init_lang[30])
+    log = BasicModel._init_round_log(init_lang[12], init_lang[13], init_lang[29])
     for col, choice in rounds:
         pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
         log = BasicModel._record_round_log(
@@ -1155,8 +1155,8 @@ def test_perceptual_space_owns_sentence_bank_and_lookup_rows():
 
 def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_path, monkeypatch):
     import SentenceAttends
-    import WalkTrials
-    import WholePaths
+    import ThoughtSnapshot
+    import SentencePath
     import util
     from test_compiled_word_chunk import _tiny_canonical_model
 
@@ -1179,7 +1179,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
 
     in_finish = [0]
     finished_paths = []
-    orig_finish = WholePaths.finish
+    orig_finish = SentencePath.finish
 
     def tracked_finish(*args, **kwargs):
         in_finish[0] += 1
@@ -1191,7 +1191,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
             in_finish[0] -= 1
 
     trial_state_inits_in_finish = []
-    orig_trial_init = WalkTrials.ThoughtTrialState.__init__
+    orig_trial_init = ThoughtSnapshot.ThoughtSnapshot.__init__
 
     def tracked_trial_init(self, *args, **kwargs):
         if in_finish[0] > 0:
@@ -1199,8 +1199,8 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
         return orig_trial_init(self, *args, **kwargs)
 
     monkeypatch.setattr(SentenceAttends, 'mapped_look', tracked_mapped_look)
-    monkeypatch.setattr(WholePaths, 'finish', tracked_finish)
-    monkeypatch.setattr(WalkTrials.ThoughtTrialState, '__init__', tracked_trial_init)
+    monkeypatch.setattr(SentencePath, 'finish', tracked_finish)
+    monkeypatch.setattr(ThoughtSnapshot.ThoughtSnapshot, '__init__', tracked_trial_init)
     try:
         source = model.inputSpace.prepInput(['alpha gamma'])
         model.runBatch(
@@ -1209,7 +1209,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
         )
         # Look zero (mapped_look with what everything() lit) runs at most once per sentence (shared via prior.open_look).
         assert len(open_mapped_calls) <= 1
-        # Unsupervised sentence paths skip ThoughtTrialState snapshots inside WholePaths.finish.
+        # Unsupervised sentence paths skip ThoughtSnapshot snapshots inside SentencePath.finish.
         assert trial_state_inits_in_finish == []
         assert finished_paths and all(path.effects is None for path in finished_paths)
     finally:

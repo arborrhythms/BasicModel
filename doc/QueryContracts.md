@@ -228,12 +228,11 @@ append capability. `descend` and `return` remain chronological trace records,
 not a separate planner stack.
 
 The grammar's operation scorer, the one compose uses, makes every thought
-choice. Thinking is part of each whole path
-([Architecture](Architecture.md#whole-paths-and-concept-episodes)):
-a departure at a thought decision is credited by the proposal-corrected score
-function $p(a)\,\Delta C$ on its complete path's change in reconstruction plus
-supplied-answer cost (R + A), and exact ties contribute no policy term. Work
-bounds an episode but is not a cost in the comparison. Expectation trains only
+choice. Thinking is part of the sentence's one path
+([Architecture](Architecture.md#whole-paths-and-concept-episodes)),
+costed on reconstruction plus
+supplied-answer cost (R + A). Work
+bounds an episode but is not a cost. Expectation trains only
 its own map. The presented answer is the binding; there is no separate
 comparison reader.
 

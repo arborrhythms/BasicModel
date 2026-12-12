@@ -133,10 +133,10 @@ closing budget. Every round chooses from both arities through the same softmax;
 there is no separate unary pass. The compiled loop masks inactive words and
 publishes the actual end state explicitly.
 
-The sentence driver uses this record for tied reconstruction and for a
-path's one departure. Reconstruction keeps the kept path's gradient live;
-targets and durable memory are detached. After the paths of a sentence are
-compared, only the kept end state is committed and the operation record is
+The sentence driver uses this record for tied reconstruction.
+Reconstruction keeps the path's gradient live;
+targets and durable memory are detached. A sentence has one path: its
+end state is committed and the operation record is
 cleared
 ([Architecture](Architecture.md#whole-paths-and-concept-episodes)).
 The LTM entry and the completed `Understanding` contain no reading program,
@@ -260,7 +260,7 @@ inside a tower. There is no perceptual layer stack kept beside this route.
   CSSym-to-CSLang latches merely retain completed tensor products; they are
   not duplicated Space state. Where sentences end,
   `_run_sentence_word_bricks` drives these stages one sentence at a time,
-  perceiving the sentence once and then reading it along whole paths
+  perceiving the sentence once and then reading it along its one path
   ([Architecture](Architecture.md#whole-paths-and-concept-episodes));
   otherwise the three stages run through one tensor `while_loop`, in which W
   is a storage capacity.

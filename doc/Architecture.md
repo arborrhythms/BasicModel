@@ -986,9 +986,8 @@ A sentence has one loop of looks (`SentenceAttends.Attends.run`). The first look
 is the open run; each later look is one call of `attend`, and what follows
 from it (the look perceived, the grammar's option to interpret, the word
 composed as it arrives) is done before the next, so words arrive in the order
-they are interpreted. A departure in that loop is the attention walk of the
-sentence's whole-path comparison ("Whole paths and concept episodes" below),
-judged on the same R + A.
+they are interpreted. The loop is part of the sentence's one path ("Whole
+paths and concept episodes" below); nothing is tried beside it.
 
 **What a look teaches.** The gradient of a look's selection lands on the
 request, on which concepts are asked for and on what produces that asking,
@@ -1034,26 +1033,19 @@ kept close admits each row it wrote (`include_occurrence`), and the word
 read, the sentence's reference bank and thought read it
 ([STM](STM.md#11-the-recent-situation)).
 
-Attention, compose, thought and both generate walks share one comparison per
-sentence ([Whole paths and concept episodes](#whole-paths-and-concept-episodes)).
-Output's selection does not
-grant its loss ownership of decoder parameters. Walk records expose costs, kept
-paths, explore-win fractions and per-sentence stability; code geometry remains
-a diagnostic. Prior-only anticipatory thought holds both forecasts until the
-next observation supplies its return. Forecast previews publish nothing, and
-only the committed observation supplies policy credit and the winning record.
-The larger prior spend is reserved against input attention, so either delayed
-winner fits the same allowance without reading the target early or restoring
-an old interaction history over a new observation.
+Attention, compose, thought and both generate walks belong to the one path of
+the sentence ([Whole paths and concept episodes](#whole-paths-and-concept-episodes)).
+Output's loss is not granted ownership of decoder parameters. The path's record
+exposes its costs (`SentenceCredit.path_costs`); code geometry remains
+a diagnostic. Forecast previews publish nothing.
 
 **Generation completion and credit.**
 A walk that ends with a pending stack adds that stack's energy to its
 residual ("Free generation capacity" below), so it costs more than a drained
-walk in the path comparison. Each stack slot permits at most the number of unary generate rules in
+walk. Each stack slot permits at most the number of unary generate rules in
 consecutive unary rewrites. Binary rewrites and pushes reset both affected
 slots, and STOP resets the vacated slot. A top with no legal move stays pending.
-Detached policy inputs accompany the action trace. A winning exploration
-teaches its departure through `output.walk_credit`, owner output, side A.
+Detached policy inputs accompany the action trace.
 Reconstruction uses the common order-zero reverse directly for System 1, and
 after a generate walk and the occurrence writer for System 2.
 
@@ -1163,7 +1155,7 @@ byte-exact. `valid_mask: [B, K]` handles partial-fill tails via NULL-padding.
 
 **Compute-brick contract.** No `.item()`, no `.tolist()`, no Python
 conditional on a tensor value, no GPU$\to$host copy inside the compiled
-per-word bricks. `runBatch` itself runs priming, closings, trials and commit
+per-word bricks. `runBatch` itself runs priming, closings, each sentence's path and commit
 eagerly between the bricks, with host reads.
 
 ### Two-File Architecture
@@ -2537,8 +2529,7 @@ by their times; no estimate is written as a row.
 The configuration exposes `perceptExpectationGain` and `symbolExpectationGain`
 in `[0,1]`,
 `perceptExpectationRate`, positive `expectationEpsilon`, and clipped or smooth
-`expectationSaturation`. `explorationUniformFraction` is in `(0,1]` and
-`explorationTemperature` is positive. The canonical gains are 0 (zero until a measurement against the zero-gain baseline supports another value; 0.5 is a measured setting), with the prime on and `φ = .5`; this default
+`expectationSaturation`. The canonical gains are 0 (zero until a measurement against the zero-gain baseline supports another value; 0.5 is a measured setting), with the prime on and `φ = .5`; this default
 is a configuration choice, not a learning result. `hetTolerance` stays at 1.
 
 ### Checked thought execution phases
@@ -2583,7 +2574,7 @@ reader (`ThoughtAnswer.accepted`) requires inference, recall, pervasion,
 perception or intuition provenance. A kept derived idea goes to Ideas at the
 trust its premises give, the least on each lane, and is forgotten by its
 activity like any row. The supplied referent's
-trial cost adds content coverage error to the text cost.
+cost adds content coverage error to the text cost.
 
 The durable LTM owner retains the transitive closure of records addressed by
 surviving rows and ordinary-thought roots. A bounded derived view preserves
@@ -2617,7 +2608,7 @@ its occurrence row, the type in the codebook. The code, its wholes half and
 its two lanes are in [Mereology](Mereology.md#percept-code).
 
 **One forward snapshot.** Meaning means and centroid forms are frozen before
-lexical staging. Both trials, the inverse and readback use that snapshot until
+lexical staging. The path, the inverse and readback use that snapshot until
 the committed writes finish. Pair search shortlists words, then offers each
 word's two symbols: unchanged form with either meaning-pole orientation.
 Readback merges the two aliases into the same word identity.
@@ -2638,7 +2629,7 @@ a starting code drawn privately from the concept's content key ("Placement"
 under C. Parse time). It fills the for pole; the against pole holds only
 written evidence, and absence is unknown. Text content keys hash ordered,
 length-framed identified word bytes. Occurrence addresses remain separate
-provenance. The snapshot precedes every trial walk, and composed meanings are
+provenance. The snapshot precedes every walk, and composed meanings are
 still stored as `o`.
 
 At higher orders, meaning also composes from below by the bilattice.
@@ -2683,7 +2674,7 @@ read the paired vector. Both grammar gates have 64 pole pairs; BasicModel has
 448. A static certificate exhausts every word pair and stored corpus row.
 At corpus scale the sparse representation admits false memberships, reported
 as a diagnostic; exact membership is answered by postings. The predictor
-trains on the committed trial's row only. `meaningWidth=0` leaves a chart
+trains on the committed row only. `meaningWidth=0` leaves a chart
 without a meaning band, so placement and conceptual views are inert, without
 resizing storage.
 
@@ -2755,22 +2746,17 @@ at zero or above (conceptual), then the symbols,
 Pi rows over those concepts with no dimensions, then the concepts of order
 one, a Sigma over symbols, and so on.
 
-**Two hard derivations as expectation and surprise.** The forward is always
-a tree. The greedy derivation is what the model expects of itself; one
-departure, drawn first uniformly among the eligible walks, then uniformly
-among the selected walk's eligible rounds, is the question; both are completed
-and costed at
+**One hard derivation.** The forward is always
+a tree. A sentence has one path: one reading, one thought, one output;
+nothing is tried beside it or compared. The path is costed at
 the owner step on `R + A`: reconstruction and, where supplied, the answer.
 Reconstruction alone cannot judge a choice: two operators with exact inverses
 over the same two words recover the same
 words and tie, so what a choice asserts shows only in the answer and in what
 follows.
-The strict keep commits the lower-total trial, with ties keeping greedy;
-the same total supplies the chooser's advantage. Local expectation losses
-train the predictor independently. The committed trial is
-written to its row and presented; the chooser is credited by the score-function
-term at the departure, corrected by the inverse alternative probability
-times the eligible walk and round counts. The
+Local expectation losses
+train the predictor independently. The path is
+written to its row and presented. The
 choice stays discrete; no mixed forward, no straight-through.
 
 **Surprise at every layer.** Percepts are forecast from
@@ -2789,7 +2775,7 @@ outside it is. Only the local residual trains the predictor, and its entire
 gain calculation is detached, so the predictor cannot mispredict to brighten
 the signal or over-predict to silence it. An expected activation is a
 selection prime, never a fabricated observation, and reconstruction and the
-answer judge each trial against the original observation, never the dimmed
+answer judge the path against the original observation, never the dimmed
 content. Awareness retains raw observation and prior even when content gain
 is zero. The gain's formula and the residual lanes are in
 [Expectation](ExpectationRetention.md).
@@ -2806,13 +2792,10 @@ follows the violation of a learned prior, not unfamiliarity (Vachon, Hughes
 and Jones 2012): low priming alone is not a capture signal; a violated local
 prior is.
 
-The paired departure is sampled from a positive uniform floor mixed with the
-policy evaluated without expectation gain or prime. One departure is followed
-by a greedy suffix. Both the keep rule and chooser credit compare `R + A` at
+The path is costed on `R + A` at
 the sentence boundary; `E` remains independent predictor training: judged by
-its own surprise, a departure would teach the chooser to make the input
-predictable rather than to explain or answer it. Sampling
-credit uses the actual alternative probability, including its uniform floor.
+its own surprise, a choice would teach the chooser to make the input
+predictable rather than to explain or answer it.
 
 **The invertible path.** The projections (SVD-factored), the butterflies,
 the LDU readout and the operators' tied inverses are invertible. Where a
@@ -2870,18 +2853,16 @@ before reading, without meanings, occurrences or priming. `Generative.walk_bank`
 retrieves a bounded lexical shortlist once from each walk's root; steps reuse it.
 For a resolved answer, the derivation owns the generation read and this shortlist
 at the resolution boundary. A later sentence can admit new words without changing
-the candidates of that answer. The sentence comparison still builds its live
-read from the trial's concluded idea.
+the candidates of that answer. The sentence still builds its live
+read from the path's concluded idea.
 `InverseMenu` separates native admissibility from exactness and carries form and
 two-lane recomposition residuals. In-cube native proposals may be approximate;
 an unavailable inverse remains unavailable. The numeric, nonsymbolic path keeps
 its own domain.
-Only a drained walk with every chosen step exact is certified; paired selection
-prefers certification, then total cost. The unresolved frontier and each chosen
-step contribute to `output.walk_residual`, owner output, side A. Detached
-menu features teach the generate walk's rows of the one chooser, owned by
-output, through the departure credit. Reconstruction restores the same walk's three residual lanes and
-departure credit on reconstruction/R.
+Only a drained walk with every chosen step exact is certified. The unresolved frontier and each chosen
+step contribute to `output.walk_residual`, owner output, side A.
+Reconstruction restores the same walk's three residual lanes
+on reconstruction/R.
 
 `DefinitionFold` reads actual witnessed members and both Relations evidence poles,
 with DEF names as provenance. It teaches sigma's independent lanes toward the
@@ -2894,7 +2875,7 @@ both-corner saturation instead of netting away conflict.
 `PerceptExpectation` forecasts native percept forms from prior detached context.
 Its parameters join the sentence optimizer, which receives the accumulated
 local arrival error (`expectation.percept`) once per sentence. Its pre-arrival
-value is frozen for every trial. Moments observe each external arrival once,
+value is frozen. Moments observe each external arrival once,
 including a valid expected absence. `CorpusCheckpoint` preserves mid-epoch
 context, including the seen ledger, the expected and observed knowing, desire
 and MTM.
@@ -2915,14 +2896,6 @@ arrival expectation; the detached teacher is `observed - expected`. Adding the
 same expectation back gives the full-signal reconstruction error. This coordinate
 translation certifies loss/gradient separation, not an empirical reduction in
 inverse capacity.
-
-**Paired generation draws.** The two
-readings of a sentence share a fresh uniform quantile for each corresponding
-free decoder and output comparison. Each legal menu maps the quantile to its
-own departure. Thus an unchanged understanding does not acquire a different
-reconstruction score just because the nested exploration drew differently.
-The draw belongs to the sentence, is discarded after its comparison, and is
-neither a seed nor a checkpointed random schedule.
 
 **Native percept-event ledger.**
 `PerceptField` stores actual occurrence columns with their native spans.
@@ -2999,7 +2972,7 @@ more mentions than seats. The clock advances once when the close finishes.
 
 ### Expectation selects; it calls no grammar operator
 
-Percept expectation selects active percepts on both paths. Concept expectation selects active concepts on the parallel pass. The compose and thought choosers receive their ordinary reconstruction and output credit through departure. Supplied answers train the output readers. Percept and concept expectation train against their own detached observations.
+Percept expectation selects active percepts on both paths. Concept expectation selects active concepts on the parallel pass. Supplied answers train the output readers. Percept and concept expectation train against their own detached observations.
 
 ### Ideas occurrence rows (`LongTermMemory`)
 
@@ -3035,7 +3008,7 @@ A temporary reference introduction can be selected by an independent constituent
 
 ### Unexpected recompilation
 
-Each compiled model entry admits its initial graph separately for training or evaluation, enabled or disabled autograd, and inference mode. Reconstruction and output decoding also declare their greedy, departure, replay and trace modes; output declares the availability of its semantic banks and structural context. The ownerless percept-arrival brick declares its explicit training flag. These are execution phases; changing a tensor's shape, stride or an arbitrary owner attribute does not admit another phase. The sentence's primed bank uses the constructed seen-ledger capacity, with occupancy represented by its mask. After a phase's first successful call, a Dynamo guard failure raises `RuntimeError` with the callable and failed guard before recompilation or eager fallback. A recompile-limit hit also names the callable and phase. The policy is scoped to that invocation and restores the surrounding compiler settings after an error. Independent models and the separately defined word-capacity entry points each own their initial admission. The shared cache ceiling of 64 permits those initial graphs, not growth within a phase. Eager execution performs no compilation. Output-walk construction errors propagate; the primitive cascade reports util.compile's backend fallback. [Compiler guard](../bin/CompileGuard.py) · [Certificates](../test/test_compile_guard.py)
+Each compiled model entry admits its initial graph separately for training or evaluation, enabled or disabled autograd, and inference mode. Reconstruction and output decoding also declare their greedy, replay and trace modes; output declares the availability of its semantic banks and structural context. The ownerless percept-arrival brick declares its explicit training flag. These are execution phases; changing a tensor's shape, stride or an arbitrary owner attribute does not admit another phase. The sentence's primed bank uses the constructed seen-ledger capacity, with occupancy represented by its mask. After a phase's first successful call, a Dynamo guard failure raises `RuntimeError` with the callable and failed guard before recompilation or eager fallback. A recompile-limit hit also names the callable and phase. The policy is scoped to that invocation and restores the surrounding compiler settings after an error. Independent models and the separately defined word-capacity entry points each own their initial admission. The shared cache ceiling of 64 permits those initial graphs, not growth within a phase. Eager execution performs no compilation. Output-walk construction errors propagate; the primitive cascade reports util.compile's backend fallback. [Compiler guard](../bin/CompileGuard.py) · [Certificates](../test/test_compile_guard.py)
 
 ### Proof ownership across nested returns
 
@@ -3147,7 +3120,7 @@ head, `stmCapacity` entries on the vine in `2 x stmCapacity` places, nothing hel
 `MediumTermMemory` with `Name`, `Token`, `Timeline` and `Event`, and `Ideas` and
 `Relations`. `OccurrenceRows`, `ClauseRows` and `EntryRead` are read/write mixins in
 their own modules. The kept close is the boundary at which all three
-stores change together; trial updates to STM are functional until retained.
+stores change together; updates to STM are functional until retained.
 The stores subclass the stateless `MemoryStore` to share tensor snapshot
 ownership (clone, optional graph detach and CPU copy).
 
@@ -3156,7 +3129,7 @@ and has
 `.where = (-1, -1, -1, -1)`. The stamp is a unique, exact address in its
 stream: thought reads, enumeration, release, replay and query operands use
 exact `.when` lookup, and duplicate occupied stamps and absent chunks fail
-loudly. Reads and in-place updates preserve the stamp, and trial restore puts
+loudly. Reads and in-place updates preserve the stamp, and a snapshot's restore (`ThoughtSnapshot.restore`) puts
 the model clock back. `ThoughtRecord.address` keeps its checkpoint field name
 and points to the thought `.when`. The stores' layout is in [STM](STM.md),
 "Memory module and thought stamps".
@@ -3195,9 +3168,7 @@ only A's component opposing R before the single optimizer step. Units are
 parameter tensors, concept rows and definition edges. Owner and side are
 independent attributes of each cost: the owner names the parameters that
 receive it under `separateChooser=true`, and the side (R or A) controls the
-default projection. Both generate walks use compose's uniform/temperature
-proposal mixture and `SentenceCredit.score_function`, correcting for the
-sampled action and the uniformly sampled departure step; no recorded parse
+default projection. No recorded parse
 supplies a forced walk lesson. The costs on each side and the projection's
 metric are in
 [GradientFlow](GradientFlow.md#default-projected-gradients).
@@ -3218,8 +3189,7 @@ start at zero. After clamping
 primitive memberships, reconstruction SGD clears only velocity pointing outward
 at a bound, including compact row-local momentum. It preserves inward velocity.
 Each walk trace has nine feature lanes: five inverse-quality measures, three
-argument-occupation scores and the legal-action mask. Credit retains the ninth
-lane to rebuild the sampled departure step's logit mask; the policy reads the
+argument-occupation scores and the legal-action mask. The policy reads the
 first eight. `Generative.WALK_FEATURE_WIDTH` owns this width, including dense
 synthesis's empty trace.
 
@@ -3242,7 +3212,7 @@ The model has three stages and one loop. **Input** is perception: forms are read
 
 Reconstruction is "input (thinking)* output": the input's knowing is reversed after zero or more thinking steps. With no thinking step it is the **input reconstruction**, which involves no symbol and no grammar. After understanding it is the **order-zero reconstruction**: the grammar inverse unfolds the sentence's untransformed end slots, the occurrence writer locates the emitted terminals at new brackets, and the same decoder reverses that generated order-zero field; symbols take part, and are charged only when their alteration loses the input. Output differs from reconstruction only in that knowing was changed in between. The decoder is shared by construction, so every reconstruction step trains the decoder that output uses, and generation is the dual of comprehension without a second decoder. The loop closes without thinking, which is why thinking is optional.
 
-In code names: the parallel conceptual field `a_0` that `FamiliarTier.open_sentence` computes through the layers of every order, once per sentence before either compose trial, packaged as `Understanding.ConceptualField(concept_ids, evidence, where, when)`, is the input's knowing. `BasicModel.reverse(x, field=...)` is the decoder, running through basic percepts to bytes and reading no perception spans. `BasicModel.generate` is the symbolic walk: its occurrence writer turns each emitted terminal into an order-$0'$ occurrence by the `readback_scores` argmax over the terminal bank, so thought's last step lands on the codebook, and thought-written higher rows descend to order 0 by the way back of the Sigma and the Pi. Output is `generate`, the occurrence writer, then `reverse` on the order-$0'$ field in output order. The cost terms are `reconstruction_reverse.what/where/when` for the input reconstruction and `reconstruction_order_zero.what/where/when` for the order-zero reconstruction; the reconstruction walk's residual lanes and departure credit are booked on reconstruction/R, and output's on output/A.
+In code names: the parallel conceptual field `a_0` that `FamiliarTier.open_sentence` computes through the layers of every order, once per sentence before the path composes, packaged as `Understanding.ConceptualField(concept_ids, evidence, where, when)`, is the input's knowing. `BasicModel.reverse(x, field=...)` is the decoder, running through basic percepts to bytes and reading no perception spans. `BasicModel.generate` is the symbolic walk: its occurrence writer turns each emitted terminal into an order-$0'$ occurrence by the `readback_scores` argmax over the terminal bank, so thought's last step lands on the codebook, and thought-written higher rows descend to order 0 by the way back of the Sigma and the Pi. Output is `generate`, the occurrence writer, then `reverse` on the order-$0'$ field in output order. The cost terms are `reconstruction_reverse.what/where/when` for the input reconstruction and `reconstruction_order_zero.what/where/when` for the order-zero reconstruction; the reconstruction walk's residual lanes are booked on reconstruction/R, and output's on output/A.
 
 Two acceptance checks define the loop: (1) the input's own order 0 fed through `reverse` as if it were thought's output equals the reconstruction byte for byte; (2) with STM and MTM emptied before the open, the input reconstruction is unchanged.
 
@@ -3258,7 +3228,7 @@ The architecture is a dual-process model, and the distinction is structural, not
 
 **The two inverses.** "For system 1 and animal cognition, the inverse happens from order-zero concepts. When symbolic processing is turned on (system 2, human cognition), we run the grammar inverse to determine the order-zero concept layer and then run the system 1 inverse." In code names: `BasicModel.reverse` is the System 1 inverse and reads no grammar (`reconstruction_reverse`); with symbols on, `SentenceField.sentence_generated` runs the generate walk on the sentence's own end slots, `OutputOccurrences.generated` places the emitted terminals, and the same `reverse` follows (`reconstruction_order_zero`).
 
-**Where they meet.** System 2 reads knowing and writes back into it: thought's deposits go into knowing, as an order-0 concept's evidence at the input's places or as an STM idea with its `.when` (no column is appended to the field), and the deposit carries gradient. System 1 learns from System 2 through the read from a field to a point: where sentences are comprehended, a stack of its own (`idea_stack`) reads the order-zero field observed at a sentence's open into one point, and its teacher is the root idea the kept reading leaves (`IdeaRead.complete`, cost `expectation.idea`), so System 1 learns to give at observation the idea System 2 made of the input (`IdeaRead.expected_point` gives it on demand). The same read is an option for part of a sentence: a look over two or more words returns their percepts together, the basic level reads them at one time into one idea, the idea the grammar composes from the same words one by one is its teacher, and the grammar may take the read idea as the meaning of one constituent in place of the operations that compose it. No form, row or symbol is made for such a fragment ("we don't need "the cat" to be a form"); the option is off unless a configuration sets it ([Language](Language.md)). With no System 2 the read is the field's centroid (`FieldProjection.key`). Expectation is taught by the reconstruction's error, omission among it; `intuit`'s map is taught by the field that thought leaves, with the output's cost, and omission teaches expectation alone. Judgement follows the stages, and no judge reads the next sentence. Reconstruction judges the current input on every sentence: the order-zero reconstruction runs the generate walk on the composed understanding before the System 1 inverse, so System 2's compose and generate are trained by restoring the input even when no answer is supplied. Output's cost, including silence where nothing is asked, judges the thought, which is therefore trained only where output is supervised. Restoring hidden input trains expectation, which belongs to System 1, and credits no System 2 departure.
+**Where they meet.** System 2 reads knowing and writes back into it: thought's deposits go into knowing, as an order-0 concept's evidence at the input's places or as an STM idea with its `.when` (no column is appended to the field), and the deposit carries gradient. System 1 learns from System 2 through the read from a field to a point: where sentences are comprehended, a stack of its own (`idea_stack`) reads the order-zero field observed at a sentence's open into one point, and its teacher is the root idea the kept reading leaves (`IdeaRead.complete`, cost `expectation.idea`), so System 1 learns to give at observation the idea System 2 made of the input (`IdeaRead.expected_point` gives it on demand). The same read is an option for part of a sentence: a look over two or more words returns their percepts together, the basic level reads them at one time into one idea, the idea the grammar composes from the same words one by one is its teacher, and the grammar may take the read idea as the meaning of one constituent in place of the operations that compose it. No form, row or symbol is made for such a fragment ("we don't need "the cat" to be a form"); the option is off unless a configuration sets it ([Language](Language.md)). With no System 2 the read is the field's centroid (`FieldProjection.key`). Expectation is taught by the reconstruction's error, omission among it; `intuit`'s map is taught by the field that thought leaves, with the output's cost, and omission teaches expectation alone. Judgement follows the stages, and no judge reads the next sentence. Reconstruction judges the current input on every sentence: the order-zero reconstruction runs the generate walk on the composed understanding before the System 1 inverse, so System 2's compose and generate are trained by restoring the input even when no answer is supplied. Output's cost, including silence where nothing is asked, judges the thought, which is therefore trained only where output is supervised. Restoring hidden input trains expectation, which belongs to System 1, and credits no System 2 choice.
 
 **Gradient.** Under the loop the shared row is perception, the field's parameters (the entries of the Pi and the Sigma, `PrimitiveProperties.members`, the percept codebook) and the decoder; System 2 is trained by output and, for the untransformed understanding, by the order-zero reconstruction through compose and the grammar inverse. Output's gradient is projected against reconstruction's on every shared unit and never alters reconstruction's, so to first order a step taken for the answer cannot increase reconstruction's loss. Each cost term carries an owner (which parameters receive it under `separateChooser` true) and a side (R or A under the default), which is how the two systems share a tree without one overwriting the other's learning ([GradientFlow](GradientFlow.md#default-projected-gradients)).
 
@@ -3318,7 +3288,7 @@ Reference is resolved in two stages, as in human reading: an immediate bond to a
 
 Recurrence promotes one order above the members through the common membership writer (`MemoryPaths.membership`), which writes one `Relations` row from each member to the new concept. Idea members use `OCCURRENCE`; events already represented by native relations retain `RELATION`, with no duplicate idea row. A recurring basic collection writes a durable `BasicPercepts` row. Consecutive state links give their stable participants ordinary mention witnesses, so nouns use the same threshold. A name for a member does not automatically name the higher-order collection formed from its repeated uses.
 
-Working stores and durable `LongTermMemory` both instantiate `Memory.Ideas` and `Memory.Relations`; their storage and reads are shared and their retention differs (`address_domain='stm-v1', working=True` vs durable `name-v1`). A sentence's tree is the trace of its read and is written as no row or pair: `ReadingIndex` works out once, for a path, each recorded action's operands, parent and word, and `SentenceStrata.Trace` keeps the actions, the leaves and each operation's operands and result (`operation_values`). `Tree` and `CompositionView` answer from the trace; a node's address is the trace's first name plus its action, and the close's marks on a node are kept with the trace. The sentence's idea is held beside its tree in the path's `IdeaStack`, a working `Ideas` store under the tree's index: each row comprehension stages there is named by the address of the node it comes from ([STM](STM.md#1-stm-data-model)). The recent buffer remains `stmCapacity` (eight by default). At the kept close the trace and its idea stack expire with their trial, and `LongTermMemory` (`Ideas` and `Relations`) holds only the compacted idea and semantic relations. No relation in LTM carries an operator, and an operator is never an occurrence, an application row or a membership row in LTM; rows are added to the stores only with strong justification. `Reading` and `Composition` expose views, and thought chunks retain views of the same stores. Reconstruction, conditioning and memory therefore read the shared structure.
+Working stores and durable `LongTermMemory` both instantiate `Memory.Ideas` and `Memory.Relations`; their storage and reads are shared and their retention differs (`address_domain='stm-v1', working=True` vs durable `name-v1`). A sentence's tree is the trace of its read and is written as no row or pair: `ReadingIndex` works out once, for a path, each recorded action's operands, parent and word, and `SentenceStrata.Trace` keeps the actions, the leaves and each operation's operands and result (`operation_values`). `Tree` and `CompositionView` answer from the trace; a node's address is the trace's first name plus its action, and the close's marks on a node are kept with the trace. The sentence's idea is held beside its tree in the path's `IdeaStack`, a working `Ideas` store under the tree's index: each row comprehension stages there is named by the address of the node it comes from ([STM](STM.md#1-stm-data-model)). The recent buffer remains `stmCapacity` (eight by default). At the kept close the trace and its idea stack expire, and `LongTermMemory` (`Ideas` and `Relations`) holds only the compacted idea and semantic relations. No relation in LTM carries an operator, and an operator is never an occurrence, an application row or a membership row in LTM; rows are added to the stores only with strong justification. `Reading` and `Composition` expose views, and thought chunks retain views of the same stores. Reconstruction, conditioning and memory therefore read the shared structure.
 
 A generative realization from a retained idea requires no input derivation. A syntactic inverse need not be exact, nor recover the original wording, tree or witnesses: decoding is generative matching. From one retained Ideas idea, the active concepts and each verb's available inverse, the walk proposes constituents and judges their recomposition against the idea, so a sentence can be unfolded after its input STM and derivation are gone. Replaying a known application reads its recorded action context, and a free candidate is checked in its own proposed object basis and verb group. An exact conditional inverse, when its witnesses happen to be present, is one proposal and never a requirement; unknown operands make a search problem rather than a decoding failure, while a broken calculation, such as a missing record on replay or a non-finite value, still raises.
 
@@ -3354,22 +3324,22 @@ When native perception fuses an ordered run, the basic-percept read follows
 the new row's recorded part ancestry, preserving order, multiplicity and the
 parts' event extents. It does not reconstruct a second tiling from bytes.
 
-The three memory errors have owner `reconstruction`, side `R`: `memory.link_coverage`, `memory.verb_state`, and `memory.modal_state`. Coverage is judged on every link. Its trial comparison is detached; the kept-close registry carries its live reader derivative. A kept close applies its lexical word-trust observations after its selected links have been written, so these observations preserve a word's radius between a link choice and that choice's containment check. Each observed word view is then learned once. The two state errors are training-only relative errors, with the no-change prediction as baseline and later reference values detached. They train the verb/modifier action parameters.
+The three memory errors have owner `reconstruction`, side `R`: `memory.link_coverage`, `memory.verb_state`, and `memory.modal_state`. Coverage is judged on every link. The kept-close registry carries its live reader derivative. A kept close applies its lexical word-trust observations after its selected links have been written, so these observations preserve a word's radius between a link choice and that choice's containment check. Each observed word view is then learned once. The two state errors are training-only relative errors, with the no-change prediction as baseline and later reference values detached. They train the verb/modifier action parameters.
 
 `memory.link_coverage` (`MemoryLink.coverage`) charges a link the share of the mention's content that the selected referent's value does not cover, $(|q| - \sum_i \min(q_i, c_i)) / |q|$, with the mention's mass $|q|$ as the uninformed baseline. Absence counts as uncovered: a definite description is presupposed of its referent, so a referent whose record lacks part of it pays that share. A mention with no content pays nothing, by content and not by word class. Read as a Bayesian account of reference, the resolver's features are the prior over referents and coverage is the likelihood that a referent produced the mention. A wholly covering referent and the mention's own object both cost zero, so the term separates referents but never forces a bind; it reaches the discrete choice only through the path comparison.
 
 ### One native decoder
 
 `SentenceField.open_field` publishes the live `a_0` returned by the native
-membership read. Both compose trials hold the same field object. Their
+membership read. The path holds that field object. Its
 untransformed sentence end slots produce a second field through the shared
 generate walk and occurrence writer. The writer determines word order and
 brackets; it copies no input brackets. This generated field is also the
 order-zero layer published after understanding.
 The parallel path without serial sentence composition (`word_brackets=False`)
 books only the observed-field reconstruction. The input reconstruction never reads STM or MTM. Each
-stream keeps the input result of its selected trial before the sentence boundary
-detaches it, together with the generated-walk traces and comparisons. The
+stream keeps the input result of its path before the sentence boundary
+detaches it, together with the generated-walk traces. The
 batch's perception graph remains live for later sentences. The synthesis guard
 keeps the immutable batch reference slabs themselves rather than introducing
 sentence-local clones of their graph.
@@ -3409,8 +3379,8 @@ end, so missing or extra events cannot disappear by matching only a prefix.
 Output's residual and
 walk credit have owner output and side A; compose and reconstruction-category
 thought rewards have owner chooser and side A, preserving the option's chooser
-parameter set. The reconstruction walk's three residual lanes and departure
-credit are on reconstruction/R.
+parameter set. The reconstruction walk's three residual lanes
+are on reconstruction/R.
 `reconstruct_grammar_sentence` reports generate → occurrences → reverse;
 `reconstruct_field_sentence` retains the observed-field report. Only the
 grammar reading gates all four word multisets; the field count is an audit.
@@ -3422,15 +3392,15 @@ marked as intuition, and expectation learns from the reconstruction. Numeric hea
 
 ### Whole paths and concept episodes
 
-Each sentence has one path, with no local keep for compose, generation or thought and no second path to compare it with (Alec, 2026-12-11). The opening pass supplies the reconstruction of the observed field. The path reads and composes the input. For supervised text output it publishes its understanding, runs closing thought and generates the answer. No conclusion means no occupied output role and silence. Numeric output uses the same path's composed state through its single affine head. That head is a continuous output modality, a model option within this design rather than another architecture: it reads the concepts, higher orders included, with no grammar, so its path has no output walk and its A is the head's cost on that path's own sentence state. Input and recorded thought effects are committed only after the comparison; there is one optimizer step in either ownership mode. The five walks are attention, compose, bind, thought and output (`SentenceCredit.WALKS`); a departure is drawn uniformly among the walks that have a legal alternative, then uniformly among that walk's rounds; the explore paths of one sentence take distinct departures. A compose departure must change the state: its alternatives are one representative of each distinct next state other than the greedy one, judged by exact equality of values and references, with identity unaries omitted and STOP excluded once every leaf already reads back exactly (`OperationSelectionLayer._distinct_departures`), since a departure that changes nothing can only tie.
+Each sentence has one path, with no local keep for compose, generation or thought and no second path to compare it with (Alec, 2026-12-11). The opening pass supplies the reconstruction of the observed field. The path reads and composes the input. For supervised text output it publishes its understanding, runs closing thought and generates the answer. No conclusion means no occupied output role and silence. Numeric output uses the same path's composed state through its single affine head. That head is a continuous output modality, a model option within this design rather than another architecture: it reads the concepts, higher orders included, with no grammar, so its path has no output walk and its A is the head's cost on that path's own sentence state. There is one optimizer step in either ownership mode. The five walks of the path are attention, compose, bind, thought and output.
 
-**Why whole paths.** A change in which word attention admits changes the STM stack that the next look reads. A different composition can in turn change the field and reference plan that closing thought reads, and hence the answer. `WholePaths.finish` publishes `record.understanding_field` before thought. `SentenceField.reconstruct` scores the common opening inverse at observed locations. The path's cost prices its reconstruction and answer together.
+**Why whole paths.** A change in which word attention admits changes the STM stack that the next look reads. A different composition can in turn change the field and reference plan that closing thought reads, and hence the answer. `SentencePath.finish` publishes `record.understanding_field` before thought. `SentenceField.reconstruct` scores the common opening inverse at observed locations. The path's cost prices its reconstruction and answer together.
 
 ![The sentence loop of one path](diagrams/sentence_loop.svg)
 
 *At each look the request reads the opening field, the preceding trace and the STM stack. The next word is shifted and reduced. Text output unfolds the thought's answer. Numeric output reads the composed state. The path is costed R + A.*
 
-**Silence is supervised.** On data that supervises output, every row contributes an answer cost: the supplied answer where a question was asked, and silence otherwise (`WhatAnswer.silence`), so an answer to a statement is penalized and the model learns both to answer questions and not to speak unasked. Silence is an empty operand, not a walk taught to stop: reconstruction trains the same generate walk to unfold the state that a stopping penalty would teach it to leave folded. A numeric head's silence is a zero vector. On data with no supervised output, the path thinks in its sentence's streams (`WholePaths.think`), and nothing is scored against an answer.
+**Silence is supervised.** On data that supervises output, every row contributes an answer cost: the supplied answer where a question was asked, and silence otherwise (`WhatAnswer.silence`), so an answer to a statement is penalized and the model learns both to answer questions and not to speak unasked. Silence is an empty operand, not a walk taught to stop: reconstruction trains the same generate walk to unfold the state that a stopping penalty would teach it to leave folded. A numeric head's silence is a zero vector. On data with no supervised output, the path thinks in its sentence's streams (`SentencePath.think`), and nothing is scored against an answer.
 
 **Why the numeric head reads the composed state.** The order-zero field of a two-word sentence holds its two words' concepts at amplitude one, so for first words $h$, $l$ and second words $w$, $t$ the four XOR sentences are $x_1 = h + w$, $x_2 = h + t$, $x_3 = l + w$, $x_4 = l + t$, and every affine read $f$ has $f(x_1) - f(x_2) - f(x_3) + f(x_4) = 0$, where the classes $0, 1, 1, 0$ need $-2$. Only the composed root carries the combination.
 

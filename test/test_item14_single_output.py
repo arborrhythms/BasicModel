@@ -38,10 +38,10 @@ def observe(model, monkeypatch):
     """Counts, read only: each single output's text, each generate walk,
     each answer cost, and each path's rounds and looks."""
     import Output
-    import WholePaths
+    import SentencePath
     from SentenceAttends import Attends
     seen = dict(single=[], generate=0, walks=0, costs=[], paths=[], constructions=[], generated=[])
-    single, cost, run = Output.single_output, WholePaths.answer_cost, Attends.run
+    single, cost, run = Output.single_output, SentencePath.answer_cost, Attends.run
     generate, walk = model.generate, model._output_generate_walk
 
     def counted_single(*args, **kwargs):
@@ -70,7 +70,7 @@ def observe(model, monkeypatch):
         seen['paths'].append(dict(rounds=[int(choice['action'][0]) for choice in self.rounds],
                                   looks=[int(decision['index'][0]) for decision in self.decisions]))
         return result
-    finish = WholePaths.finish
+    finish = SentencePath.finish
 
     def finished(*args, **kwargs):
         # Each complete path: its answer cost (A) and the words its looks took.
@@ -80,11 +80,11 @@ def observe(model, monkeypatch):
             A=float(path.parts[0, 2]),
             looks=[] if reading is None else [a for a in reading.actions[0].tolist() if a >= 0]))
         return path
-    monkeypatch.setattr(WholePaths, 'finish', finished)
+    monkeypatch.setattr(SentencePath, 'finish', finished)
     monkeypatch.setattr(Output, 'single_output', counted_single)
     monkeypatch.setattr(model, 'generate', counted_generate)
     monkeypatch.setattr(model, '_output_generate_walk', counted_walk)
-    monkeypatch.setattr(WholePaths, 'answer_cost', scored)
+    monkeypatch.setattr(SentencePath, 'answer_cost', scored)
     monkeypatch.setattr(Attends, 'run', looked)
     return seen
 
@@ -140,7 +140,7 @@ def test_a_generate_rule_alone_cannot_produce_a_spoken_answer(tmp_path, monkeypa
 def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading):
     """A supplied read and act carry answer loss to the attention request."""
     import SentenceAttends
-    import WholePaths
+    import SentencePath
     from test_item17_echo import echo
     from test_item17_places import nominate
     from test_item14_tree_operators import supplied
@@ -157,7 +157,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
             requests.append(request)
             return request
         monkeypatch.setattr(SentenceAttends, 'attend', kept_request)
-        cost = WholePaths.answer_cost
+        cost = SentencePath.answer_cost
         named = dict(model.request_read.named_parameters())
         gradients = []
 
@@ -173,7 +173,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
                                for name, g in zip(named, grads[:len(named)])}, on_request))
             requests.clear()
             return value
-        monkeypatch.setattr(WholePaths, 'answer_cost', differentiated)
+        monkeypatch.setattr(SentencePath, 'answer_cost', differentiated)
         echo(model, 0, 'Felix This is', train=True, optimizer=model.getOptimizer())
         for path, (weights, on_request) in zip(seen['paths'], gradients):
             print('looks', len(path['looks']), '| on the weights', weights,

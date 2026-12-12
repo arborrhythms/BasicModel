@@ -194,9 +194,9 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
     targets = {
         "path_scoring": (
             ("Models.py", "score"),
-            ("WholePaths.py", "objectives"),
+            ("SentencePath.py", "objectives"),
             ("SentenceCredit.py", "path_costs"),
-            ("WholePaths.py", "finish"),
+            ("SentencePath.py", "finish"),
         ),
         "the_read": (
             ("SentenceAttends.py", "run"),

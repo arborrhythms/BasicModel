@@ -160,7 +160,7 @@ def test_generate_choice_is_the_policy_argmax(config):
 def _paths(monkeypatch, observations, construction):
     """Each observation finished as the stub path's reading, with a stubbed
     thought and output."""
-    import WholePaths
+    import SentencePath
     import SentenceField
     import ThoughtClosing
     from contextlib import nullcontext
@@ -176,11 +176,11 @@ def _paths(monkeypatch, observations, construction):
     __import__('clock_fixtures').install(model, 7)
     # The load left is costed apart (test_reduction_pressure); at zero this
     # isolates the answer's length.
-    monkeypatch.setattr(WholePaths, 'load_cost', lambda model, observation, like: like.new_zeros(len(like)))
-    monkeypatch.setattr(WholePaths, 'output', lambda *a, **k:
+    monkeypatch.setattr(SentencePath, 'load_cost', lambda model, observation, like: like.new_zeros(len(like)))
+    monkeypatch.setattr(SentencePath, 'output', lambda *a, **k:
         (torch.tensor([0.]), construction, (torch.tensor([[1, 2, -1]]),)))
     # No thought: the path has no field to close.
-    monkeypatch.setattr(WholePaths, 'fields', lambda *a, **k: [None])
+    monkeypatch.setattr(SentencePath, 'fields', lambda *a, **k: [None])
     monkeypatch.setattr(ThoughtClosing, 'close', lambda *a, **k: ())
     monkeypatch.setattr(SentenceField, 'publish', lambda *a, **k: None)
     paths = []
@@ -192,7 +192,7 @@ def _paths(monkeypatch, observations, construction):
         reading = dict(observation, entries=observation.get('entries', ()),
                        record=NS(root=torch.ones(1, 2), understanding_field=None))
         model._sentence_path_cost = lambda state, sid, active, *, incoming_trust, reading=reading: (None, (), reading)
-        paths.append(WholePaths.finish(model, (), 0, active, trust=1.))
+        paths.append(SentencePath.finish(model, (), 0, active, trust=1.))
     return paths
 
 

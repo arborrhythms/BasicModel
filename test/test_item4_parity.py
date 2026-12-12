@@ -13,11 +13,10 @@ def test_shipped_defaults_and_declared_parity_configuration():
     for filename in ('BasicModel.xml', 'model.xml'):
         training = ET.parse(ROOT/'data'/filename).getroot().find('./architecture/training')
         assert training.findtext('expectationPrime') == 'true'
-        assert float(training.findtext('explorationUniformFraction')) == .5
         for level in ('percept', 'symbol'):
             assert float(training.findtext(level+'ExpectationGain')) == parity[level+'ExpectationGain'] == 0.
     assert parity['sentenceExpectation'] and parity['wordExpectation']
-    assert not parity['expectationPrime'] and parity['explorationUniformFraction'] == 1.
+    assert not parity['expectationPrime']
 
 
 def test_parity_configuration_removes_selection_prime_without_muting_the_predictor(tmp_path, monkeypatch):
@@ -33,7 +32,6 @@ def test_parity_configuration_removes_selection_prime_without_muting_the_predict
         stage_symbol_bank(model, head)
         assert head.expectation_enabled and 'word' in head.enabled_levels
         assert not model.expectation_prime_enabled
-        assert model._stm_reducer().exploration_fraction == 1.
         # Ported (eleventh pass): the context's projection that read the
         # order prime is gone; attend reads the conceptual field (rule 80),
         # so no prime reaches the request. The selection prime is the STM

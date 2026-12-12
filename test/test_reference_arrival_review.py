@@ -129,7 +129,7 @@ def test_arrival_readers_keep_single_history_rows_available_to_a_new_stream():
     retained = snapshot(resolver)
     stream = 7
     assert resolver.pending_names(arrival, individuals, stream) == (words['x'],)
-    result = dict(items=[], records={token: (pending, 1.)}, decisions=[], departure=-1,
+    result = dict(items=[], records={token: (pending, 1.)}, decisions=[],
                   cost=atoms[0].new_zeros(()))
     resolver._arrival_plan(arrival, result, individuals, stream=stream)
     assert len(result['arrivals']) == 1 and result['arrivals'][0]['token'] == token

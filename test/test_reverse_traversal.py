@@ -304,8 +304,7 @@ def test_sentence_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, 
                 candidate, torch.full_like(state[1], 2),
                 torch.ones_like(state[1]), torch.zeros_like(state[1]),
                 retain, candidate.new_ones(state[1].shape),
-                torch.full_like(state[1], operation.r_reduce), retain,
-                torch.zeros_like(retain))
+                torch.full_like(state[1], operation.r_reduce), retain)
             return LanguageOperationChoice(*(torch.where(
                 retain[:, None] if a.ndim == 2 else retain, a, b) if torch.is_tensor(a) else b
                 for a, b in zip(unary, choice)))

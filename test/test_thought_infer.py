@@ -82,7 +82,7 @@ def test_chunk_truth_exact_address_clear_and_episode_focus_on_the_tree():
 
 def test_trial_restore_keeps_active_streams_inside_the_constructed_batch():
     from Memory import ShortTermMemory
-    from WalkTrials import ThoughtTrialState
+    from ThoughtSnapshot import ThoughtSnapshot
     stm = ShortTermMemory(batch=3, concept_dim=8)
     stm.ensure_batch(1)
     from clock_fixtures import for_stm
@@ -91,7 +91,7 @@ def test_trial_restore_keeps_active_streams_inside_the_constructed_batch():
     put(stm, value, row=0)
     before = tuple(t.clone() for t in stm.state)
     pointer = stm._live_chunk_truth.data_ptr()
-    trial = ThoughtTrialState(model)
+    trial = ThoughtSnapshot(model)
     stm.ensure_batch(2)
     put(stm, value, row=1)
     trial.restore()
@@ -350,7 +350,7 @@ def test_binding_cost_grades_two_incorrect_text_answers():
     model._sentence_answer_questions = ('question',)
     object.__setattr__(model, 'inputSpace', SimpleNamespace(data=SimpleNamespace(
         what=lambda question: SimpleNamespace(available=True, kind='referent', what='target'))))
-    from whole_path_fixtures import answer as score_answer
+    from sentence_path_fixtures import answer as score_answer
     costs = [float(score_answer(model, [answer(value)], torch.ones(1))[0]) for value in (.2, .8)]
     assert costs == pytest.approx([float(cost(model, answer(value), 'target')) + 1. for value in (.2, .8)])
     assert costs[1] < costs[0]
@@ -520,14 +520,14 @@ def test_chain_integration_reads_the_execution_workspace_in_an_unshared_model():
 
 
 def test_replaced_thought_view_does_not_follow_its_time_into_another_chunk():
-    from WalkTrials import ThoughtTrialState
+    from ThoughtSnapshot import ThoughtSnapshot
     model, registry, store, refs = world()
     stm = model.conceptualSpace.stm
     attach(model._what_memory(), stm)
     original = put(stm, idea(registry, refs[0]), row=0)
     when = bindings(original)['_chunk_when']
     original_index = int(chunks.locate(stm.state, when, band=chunks.WHEN)[0])
-    saved = ThoughtTrialState(model)
+    saved = ThoughtSnapshot(model)
     gate = torch.tensor([True])
     state, incoming = chunks.deposit(stm.state, registry._payload(refs[1])[None], gate,
         when=model.when_encoding.encode(model._advance_when_time()))

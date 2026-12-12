@@ -165,8 +165,8 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     publish(model, opened)
     from ConceptSpread import open_prediction
     open_prediction(model, torch.tensor([True]))
-    from WalkTrials import ThoughtTrialState
-    trial = ThoughtTrialState(model)
+    from ThoughtSnapshot import ThoughtSnapshot
+    trial = ThoughtSnapshot(model)
     assert read(owner, row=0, work=QueryWorkBudget(64)) is None
     field = knowing(model)
     address = (field.concept_ids == parent).nonzero().item()

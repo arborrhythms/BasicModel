@@ -387,7 +387,7 @@ class AnswerConstruction:
     byte_amounts: Any = None         # graded writer output [batch, place, byte]
     answer_field: Any = None         # the conceptual field the answer is made from
     # (words [batch], capacity) where the generate walk made the answer: the
-    # words it said of those the answer holds room for (WholePaths.answer_length).
+    # words it said of those the answer holds room for (SentencePath.answer_length).
     length: Any = None
 
     def __post_init__(self) -> None:

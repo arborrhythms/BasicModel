@@ -277,10 +277,9 @@ def pending_part(registry, part, whole):
 
 
 def credit_chain_world(monkeypatch):
-    """An explicit free operand and a recorded first departure own the credit."""
+    """An explicit free operand and a recorded first choice."""
     from ThoughtStream import slots
     from Queries import ThoughtOperationCandidate
-    import WalkTrials
     model, registry, store, (a,b,c) = world()
     store.append_relation(a[1], b[1], truth_plus=1.)
     store._concept_owner()._concept_allocator.singletons.add(b[1])
@@ -295,11 +294,6 @@ def credit_chain_world(monkeypatch):
         if not has_open_slots(current):return ()
         return (direct,first) if not slots(records) else (negate,)
     monkeypatch.setattr('ThoughtStream.candidates',menu)
-    capture=WalkTrials.capture_thought_fork
-    def first_departure(model, trace, meter, **continuation):
-        if 'fork' not in trace:
-            capture(model,trace,meter,**continuation)
-    monkeypatch.setattr(WalkTrials,'capture_thought_fork',first_departure)
     with torch.no_grad():
         scorer = model.shared_grammar.chooser
         if not hasattr(scorer, 'reference_choice'):

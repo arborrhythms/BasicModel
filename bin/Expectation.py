@@ -503,27 +503,6 @@ class ConceptExpectation(ExpectationBase):
         return (bce * key_mask).sum((-1, -2)) / (key_mask.sum((-1, -2)) * bce.shape[-1]).clamp_min(1.)
 
 
-def alternative_probabilities(logits, *, fraction, temperature):
-    """A positive uniform floor over precisely the eligible alternatives."""
-    fraction = unit(fraction, 'exploration uniform fraction')
-    if fraction == 0.:
-        raise ValueError('exploration uniform fraction must be positive')
-    temperature = positive(temperature, 'exploration temperature')
-    valid = torch.isfinite(logits)
-    safe = (logits / temperature).masked_fill(~valid, -torch.inf)
-    safe = torch.where(valid.any(-1, keepdim=True), safe, 0.)
-    policy = torch.where(valid, safe.softmax(-1), 0.)
-    uniform = valid.to(logits) / valid.sum(-1, keepdim=True).clamp_min(1)
-    return fraction * uniform + (1. - fraction) * policy
-
-
-def sample_alternative(probabilities, draw):
-    """Inverse CDF with no holes at zero or a rounded-down terminal mass."""
-    cumulative = probabilities.cumsum(-1)
-    cumulative = cumulative / cumulative[:, -1:].clamp_min(torch.finfo(probabilities.dtype).tiny)
-    return (draw >= cumulative).sum(-1).clamp_max(probabilities.shape[-1]-1)
-
-
 def symbol_activations(keys, values, occupied, lanes=None, *, identities=None, bank_ids=None, key_valid=None,
                        key_orders=None, value_orders=None):
     """Identify raw observations before applying gain; return two native lanes.

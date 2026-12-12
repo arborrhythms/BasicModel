@@ -115,10 +115,7 @@ two action flags).
 Zero final weights preserve the deterministic execute/conclude baseline.
 Candidate values, checked results and root/active chooser observations detach.
 The concluded idea stays live into output, so its loss can reach the
-understanding through the thought (2026-11-11). Credit uses
-`SentenceCredit.score_function` through `WholePaths.credit`, with the complete
-path's detached reconstruction-plus-answer cost difference and the actual
-walk, round and action proposal correction. Policies restore strictly.
+understanding through the thought (2026-11-11). Policies restore strictly.
 
 Typed answers retain truth roles, complete predictions, every set member,
 checked code payloads and nested child results. Missing content remains

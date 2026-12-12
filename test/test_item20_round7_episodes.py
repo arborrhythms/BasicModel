@@ -161,8 +161,8 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         from EpisodicMemory import entry_set
         before, field = owner._percept_field, knowing(model)
         old_other = held(owner.stm, 1)
-        from WalkTrials import ThoughtTrialState
-        trial = ThoughtTrialState(model)
+        from ThoughtSnapshot import ThoughtSnapshot
+        trial = ThoughtSnapshot(model)
         # The query's key is the top of STM's stack (sigma-pi §21, rule 60):
         # the kept idea, with its entry, is taken up as a thought's focus.
         from ThoughtChunks import put

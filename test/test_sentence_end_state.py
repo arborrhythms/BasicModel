@@ -202,7 +202,7 @@ def test_one_native_sentence_owns_only_its_end_state_after_the_boundary(tmp_path
         # order, each word's arrival and each application's depth (39261b0651,
         # 42ce85fcf3), and the MTM identity cursor (86f1de1b4e). The case
         # flow follows them.
-        assert len(lang) == 32+(6 if case else 0)
+        assert len(lang) == 31+(6 if case else 0)
         observed_layouts.append((len(stm),len(lang)))
         return publish(state)
     monkeypatch.setattr(model,'_publish_sentence_scratch',scratch)

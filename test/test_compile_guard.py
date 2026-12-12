@@ -80,17 +80,15 @@ def test_train_eval_and_grad_phases_allow_initial_graphs_but_owner_drift_fails()
 @pytest.mark.parametrize('decoder', ['output', 'reconstruction'])
 def test_declared_decoder_modes_are_initial_phases_not_shape_exceptions(decoder):
     if decoder == 'output':
-        def walk(x, *, return_candidates=False, exploit_actions=None, kept_actions=None):
-            return x + (1 if return_candidates else 2 if exploit_actions is not None else 3)
+        def walk(x, *, return_candidates=False, kept_actions=None):
+            return x + (1 if return_candidates else 3)
         phase = output_walk_phase
-        modes = [dict(return_candidates=True), dict(exploit_actions=torch.zeros(2)),
-                 dict(kept_actions=torch.zeros(2))]
+        modes = [dict(return_candidates=True), dict(kept_actions=torch.zeros(2))]
     else:
-        def walk(x, *, decoder_candidates=False, decoder_exploit=None, decoder_kept_actions=None):
-            return x + (1 if decoder_candidates else 2 if decoder_exploit is not None else 3)
+        def walk(x, *, decoder_candidates=False, decoder_kept_actions=None):
+            return x + (1 if decoder_candidates else 3)
         phase = reconstruction_phase
-        modes = [dict(decoder_candidates=True), dict(decoder_exploit=torch.zeros(2)),
-                 dict(decoder_kept_actions=torch.zeros(2))]
+        modes = [dict(decoder_candidates=True), dict(decoder_kept_actions=torch.zeros(2))]
     call = guarded_compile(walk, initial_phase=phase, backend='eager', fullgraph=True, dynamic=False)
     for _ in range(2):
         for mode in modes:

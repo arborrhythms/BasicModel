@@ -102,7 +102,7 @@ def test_binding_judge_scores_referent_while_surface_readers_keep_their_training
     model = SimpleNamespace(inputSpace=SimpleNamespace(data=data), _concept_owner=lambda: owner,
         symbolSpace=SimpleNamespace(ltm_store=None), _sentence_answer_questions=questions)
     surface = torch.tensor([2., 0., .1, .2], requires_grad=True)
-    from whole_path_fixtures import answer as score_answer
+    from sentence_path_fixtures import answer as score_answer
     registry = Error(row_mask=torch.ones(4, dtype=torch.bool))
     result = score_answer(model, [correct, wrong, base, base], surface, registry=registry)
     # D8 adds text to the graded binding cost. The two named candidates
@@ -118,7 +118,7 @@ def test_thought_judge_uses_the_supplied_answer_kind(monkeypatch, kind):
     from What import What, WhatAnswer, ReferentTarget
     from Meaning import ConceptualMeaning
     from meaning_fixtures import unsupported as question
-    from whole_path_fixtures import answer as score_answer
+    from sentence_path_fixtures import answer as score_answer
     import BindingAnswers
     meaning = question(ConceptualMeaning.from_description(torch.ones(4)), (('referent', 0),))
     prompt = What.supervised(0)

@@ -104,7 +104,7 @@ def test_named_token_keeps_its_content_before_and_after_the_close():
     assert first.composition.order == second.composition.order == order == 0
     assert same['items'][0]['own_object'] and same['items'][0]['anonymous']
     assert same['items'][1]['selected'] == ('new', 0)
-    assert not same['items'][1]['own_object'] and not same['decisions'][1]['departed']
+    assert not same['items'][1]['own_object']
     record = same['individuals'][('new', 0)]
     assert record.get('kind') is None
     torch.testing.assert_close(record['value'], a[0], rtol=0, atol=0)
@@ -174,9 +174,7 @@ def test_every_link_uses_coverage_including_arrivals(ending):
     elif ending == 'empty':
         # §50/§52: a correct named bind needs nonempty contained content;
         # its reconstruction remainder is empty because the candidate covers it.
-        with torch.no_grad():
-            resolver.policy.zero_()  # retain the fixture's dummy-to-bind departure
-        plan = resolver.preview(described(a[0], words['x']), chunk_context(resolver, (frame,)), departure=0)
+        plan = resolver.preview(described(a[0], words['x']), chunk_context(resolver, (frame,)))
         assert not plan['items'][0]['own_object']
     else:
         plan = resolver.preview(description(a, words, a[0]), chunk_context(resolver, (frame,)))

@@ -280,7 +280,7 @@ def test_arrival_eligibility_reads_the_identity_after_shared_site_preparation(or
     _, candidates = resolver._arrival_constituents(clause)
     chosen = ('arrival', next(i for i, node in enumerate(candidates) if node is child))
     resolver.select = lambda choices, logits, **kwargs: choices.index(chosen) if chosen in choices else None
-    plan = dict(items=[item], records={token: (row, {})}, decisions=[], departure=-1,
+    plan = dict(items=[item], records={token: (row, {})}, decisions=[],
                 cost=atoms[0].new_zeros(()), stream=0)
     resolver._arrival_plan(clause, plan, {}, stream=0)
     decision = next(item for item in plan['arrivals'] if item['token'] == token)

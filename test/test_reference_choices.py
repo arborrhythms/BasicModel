@@ -1,4 +1,4 @@
-"""Unpriced objects, a zero-logit dummy, and bind departures."""
+"""Unpriced objects, a zero-logit dummy, and the judged bind."""
 from chunk_fixtures import context as chunk_context
 from dataclasses import replace
 
@@ -80,8 +80,6 @@ def test_supplied_referent_judges_the_trials_bind_without_writing_the_pool():
     frame = SituationFrame.from_row(store.row(first))
     before, entries = snapshot(resolver), dict(resolver.components.owner.mtm.entries)
     greedy = resolver.preview(clause, chunk_context(resolver, (frame,)))
-    explore = resolver.preview(clause, chunk_context(resolver, (frame,)), departure=0)
     assert cost(model, resolver.answer_meaning(greedy, meaning), 'three') == 0
-    assert cost(model, resolver.answer_meaning(explore, meaning), 'three') == 1
     unchanged(resolver, before)
     assert resolver.components.owner.mtm.entries == entries

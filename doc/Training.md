@@ -184,32 +184,14 @@ produced over the output, each item from the one before, with no input
 between. The first song is counting, which "might be simpler than moving
 focus reliably over words".
 
-**One departure, read at the end.** The order also follows from how choices
-are credited. A path departs once from the greedy derivation, completes the
-rest greedily, and its cost $R + A$ is read at the end of the sentence; a chain
-of random choices would be rolling for all sixes. The comparison measures
-$Q(s, a)$, the cost of choice $a$ in state $s$ followed by the greedy
-completion, which is the right credit, $Q(s, a) = V^*(s')$, exactly when that
-completion is already optimal. The last choice is always credited exactly,
-since its completion is empty, and each earlier choice is credited exactly once
-every choice after it is optimal: backward induction, Viterbi's principle of
-optimality. One draw per derivation therefore suffices, on four conditions.
-The completion must be near-optimal, which a graded corpus supplies one step at
+**One path, read at the end.** A sentence has one path: one reading, one
+thought, one output; nothing is tried beside it or compared. Its cost $R + A$
+is read at the end of the sentence. A graded corpus adds one step at
 a time: each item needs one more operation than those before it, added at the
 bottom of the derivation (phrases before clauses before sentences; for
 thinking, a question answered by a premise, then one successor step, then
-two). Credit is first-order: a better derivation that differs at two choices
-at once shows no gain to a single departure, so each stage adds one new
-decision. Coverage is about one over the derivation's depth, since the
-departure lands uniformly over the eligible choices. And the signal is the
-outcome, $R + A$, never predictability, with the uniform floor $\varphi$
-(`explorationUniformFraction`, 0.5 by default) keeping every alternative reachable; the temperature and the floor set only
-how far the departure's alternative draw looks, while the exactness comes from
-comparing two derivations of one input that differ in one choice. Without the
-graded order, completions off the greedy path are never learned and early
-departures are credited against untrained suffixes. The stall diagnostic reads
-this per level: an explore-win rate at zero while the level's surprise stays
-high says the data step is too steep there. A shuffled order is the control.
+two). The signal is the
+outcome, $R + A$, never predictability. A shuffled order is the control.
 
 ### The generated math suite: what it exercises and what it cannot
 
@@ -615,12 +597,10 @@ image with its sentence at the opening, and is charged for putting the
 image back. No loader of the model
 reads these files, and they are not in the staged training manifest.
 
-Learning is judged by four measurements, each reported per epoch: the cost
+Learning is judged by three measurements, each reported per epoch: the cost
 on the held-out cost set (`data/eval/heldout-cost.json`, the union of part A's
-validation splits); acquisition, by each lesson's criterion; answers, bound and
-exact text, on the held-out questions; and each chooser's departure win rate,
-the fraction of its departures whose complete path is kept over the greedy
-path. Chooser gradient variance is reported, not a criterion.
+validation splits); acquisition, by each lesson's criterion; and answers, bound and
+exact text, on the held-out questions. Chooser gradient variance is reported, not a criterion.
 
 **The small-stage rehearsal.** `data/eval/stage-models.json` declares the
 unchanged small configuration, a bounded document and epoch budget, and the
@@ -647,7 +627,7 @@ The H9/H10 task recipe, files and protocol live in `data/eval/studies/`.
 `--gate <name> --side treatment|control`. Missing runtime controls are reported
 before training; there is no substitute learner. Order/determiner controls
 share ordinary held-out text, and vocabulary controls transform the text and
-answer together. Recorded query-work charges include discarded trials but are
+answer together. Recorded query-work charges are
 not total compute. These small diagnostics do not satisfy the million-sentence
 qualification, three-seed comparisons, or undeclared acceptance bars.
 
@@ -857,8 +837,7 @@ during understanding, before later staging can overwrite the carriers.
 target only changes its optional diagnostic event score
 ([Models.py](../bin/Models.py)).
 
-Observed targets are detached. A choice is credited by its whole path: a
-departure's reward is its complete path's change in $R + A$
+Observed targets are detached. A sentence's one path is costed on $R + A$
 ([What questions and the two primary costs](#what-questions-and-the-two-primary-costs)).
 Compose lessons update only their chooser. The parameter ownership and
 concluded-answer cut are specified in [GradientFlow](GradientFlow.md).
@@ -953,9 +932,9 @@ the next read is `expect`'s expected field, computed once at the open pass
 store edges. The bank and all record fields are described in
 [GradientFlow](GradientFlow.md).
 
-The compose chooser is credited by the whole-path comparison: a score-function
-term, the departure's probability times the detached difference between the
-complete paths' costs (`output.compose_score_function`). Explicit grammar
+The reading's choices are each credited by the clause their rounds led to: a
+score-function term, the chance a round gave what it took times a detached
+cost difference (`output.clause_score_function`). Explicit grammar
 lessons, where configured, train only the corresponding compose or generate
 chooser. On loading a checkpoint, reader Adam state is preserved by name, and
 reconstruction starts momentum SGD when the checkpoint is an older Adam one.
@@ -1140,8 +1119,8 @@ the System 1 decoder, scored at observed places;
 `reconstruction_order_zero.what/where/when`, the order-zero reconstruction
 through compose, the generate walk and the same decoder, scored against the
 input before omission; `reconstruction.free_percept`, the decoded percepts
-against the percept forecast's residual; the walk residuals and departure
-credits of reconstruction and output; the expectation maps' own terms
+against the percept forecast's residual; the walk residuals
+of reconstruction and output; the expectation maps' own terms
 (`expectation.*`, source and target detached), among them expectation's
 stage of the concepts, `expectation.concepts`, taught where units were
 hidden, and the read from a field to
@@ -1246,10 +1225,10 @@ minimalWFF. It should probably be an increasing cost, so a dozen words for
 an answer costs nothing, but longer answers are increasingly penalized.
 Maybe cost is exponentially increasing from 0..1 according to MinimalWFF
 parameter over the length of the sentence output buffer." It is term
-`operator.answer_length` (`WholePaths.answer_length_charge`,
+`operator.answer_length` (`SentencePath.answer_length_charge`,
 `Language.answer_length_cost`): k is `minimalWFF`, a number ≥ 0, and at
 k = 0 the term is zero; C(O) is `operatorCost`; n is the units the answer
-holds of its output buffer's N (`WholePaths.answer_length`). Where the
+holds of its output buffer's N (`SentencePath.answer_length`). Where the
 generate walk made the answer, n is the words the walk said and N the
 words the realised answer holds room for (`AnswerConstruction.length`; the
 walk's `generateBudget`, cut to twice `occurrenceCapacity`). Elsewhere,
@@ -1265,7 +1244,7 @@ choice is charged: the earlier flat C(O) per operator and per application's
 choice is gone. An illegal operator pays ¼ `operatorCost`
 (`Language.illegal_operator_cost`, term `operator.illegal`) whatever
 `minimalWFF` is. Whether a path took an operator
-(`WholePaths.operator_count`) still decides the last term: each look of the compose
+(`SentencePath.operator_count`) still decides the last term: each look of the compose
 loop, `attend` or a fragment, a look that found nothing among them (where no
 look reads, each word that arrived), each compose application, each
 generated one, and the `done` that ends the loop, which every sentence
@@ -1280,7 +1259,7 @@ of `attentionBudget` (a round of the compose loop, a look or a rule) and
 `occurrenceCapacity` (a word arriving where no look reads it), one for
 `done`, and `generateBudget` for the output. With the shipped settings MAX_O is 289
 and MAX_N 512. The term `compose.not_trying`
-(`WholePaths.not_trying`) is MAX_N on a path that took no operator but `done` and zero
+(`SentencePath.not_trying`) is MAX_N on a path that took no operator but `done` and zero
 on one that took one; its gradient is that of MAX_N × the probability the
 compose loop's first round put on `done`, the expected value of the term,
 so the gradient lowers the choice of taking nothing and a path that tries
@@ -1460,7 +1439,7 @@ what stays live and what is detached.
   live through the sentence's optimizer step; after a finished episode its
   owner detaches them, and a restored history is detached and cannot refresh
   prior budget or pressure. Storage adds no loss or optimizer parameter, and
-  a thought's choices are credited by the whole path like every other choice
+  a thought's choices belong to the sentence's one path like every other choice
   ([Thought history](ThoughtHistory.md)).
 - **Query work.** Selected query accounting is a transient host meter, not a
   trainable feature or a loss. It charges the same allowance before selected

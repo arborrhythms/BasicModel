@@ -1,45 +1,10 @@
-"""Review §10: departures sample, and frozen interpretation cannot admit."""
+"""Review §10: frozen interpretation cannot admit."""
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
 import torch
 from nomination_fixtures import recurrent_word
-
-
-def high_draw(*shape, **kwargs):
-    if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
-        shape = shape[0]
-    return torch.full(shape, .999, **kwargs)
-
-
-@pytest.mark.parametrize('kind', ['compose', 'input'])
-def test_departure_can_choose_below_second_rank_and_preserves_credit(monkeypatch, kind):
-    from Language import OperationSelectionLayer
-    chooser = OperationSelectionLayer(d_model=2)
-    logits = torch.tensor([[3., 2., 1., -torch.inf], [3., 2., 1., -torch.inf]], requires_grad=True)
-    monkeypatch.setattr(torch, 'rand_like', lambda like: torch.full_like(like, .999))
-    action, probability, legal = chooser.select_logits(logits, structural=None,
-        masked_action=torch.tensor([0, -1]), replay_action=torch.tensor([-1, -1]))
-    assert action.tolist() == [2, 0]
-    assert legal.all()
-    torch.testing.assert_close(probability, logits.softmax(-1))
-    probability[0, 2].backward()
-    assert logits.grad[0, 0] != 0  # exclusion changes the draw, not policy credit
-
-
-def test_decoder_departure_samples_lower_rank_and_keeps_greedy_suffix(monkeypatch):
-    from test_decoder_exploration import decoder
-    import util
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model, _ = decoder(monkeypatch)
-    monkeypatch.setattr(torch, 'rand', high_draw)
-    event = torch.tensor([[[1., 2.], [0., 0.], [0., 0.]]])
-    greedy = model._output_generate_walk(event, 4, basis=event, return_candidates=True)
-    explored = model._output_generate_walk(event, 4, basis=event,
-        exploit_actions=greedy[4], departure=torch.tensor([0]), return_trace=True)
-    assert greedy[4].tolist() == [[2, -1, -1, -1]]
-    assert explored[4].tolist() == [[1, 2, -1, -1]]
 
 
 def test_frozen_interpretation_reads_known_without_learning_or_reserving():

@@ -6485,8 +6485,8 @@ class BasicModel(BaseModel):
         from ThoughtStream import commit
         self._last_thought_comparison = None
         self._assert_query_boundary(row)
-        from WalkTrials import ThoughtTrialState
-        before = ThoughtTrialState(self)
+        from ThoughtSnapshot import ThoughtSnapshot
+        before = ThoughtSnapshot(self)
         path = getattr(self, '_path_thinking', None)
         previous = getattr(self, '_thought_walk', None)
         if path is not None:
@@ -6820,7 +6820,7 @@ class BasicModel(BaseModel):
                     if reference_decisions and walk is not None:
                         if len(reference_decisions) != 1:
                             raise RuntimeError('one bind operation must have one reference decision')
-                        from WholePaths import record_thought_bind
+                        from SentencePath import record_thought_bind
                         record_thought_bind(walk, reference_decisions[0])
                     from ThoughtStream import materialize
                     raw = materialize(raw)
@@ -7500,12 +7500,12 @@ class BasicModel(BaseModel):
 
     @torch.no_grad()
     def _describe_claim(self, store, row):
-        from WalkTrials import ThoughtTrialState
+        from ThoughtSnapshot import ThoughtSnapshot
         from MemoryActivity import trial_activity
         from OutputOccurrences import realize
         @trial_activity()
         def read():
-            before = ThoughtTrialState(self)
+            before = ThoughtSnapshot(self)
             try:
                 point = store.slots[row].detach()[None,None]
                 generated = self.generate(point, structure=None,
@@ -12004,7 +12004,7 @@ class BasicModel(BaseModel):
         if getattr(self, "answer_synthesis", False):
             construction = getattr(self, '_kept_path_output', None)
             if construction is None:
-                from WholePaths import output_only
+                from SentencePath import output_only
                 construction = output_only(self, self._last_understanding, questions, score=score)
             derivation = construction.derivation
             selected_thought_rows = {int(row): result for row, result in derivation.selected_thoughts}
@@ -13715,8 +13715,7 @@ class BasicModel(BaseModel):
         return fn
 
     def _decode_conceptual_sentence(self, root, end_slots, end_depth, codes, valid, weights,
-                                    *, exploit_actions=None, departure=None,
-                                    departure_uniform=None, kept_actions=None,
+                                    *, kept_actions=None,
                                     return_candidates=False, case_bank=None,
                                     constituents=None, constituent_valid=None, constituent_families=None,
                                     terminal_valid=None, whole_bank=None,verb_groups=None):
@@ -13729,8 +13728,7 @@ class BasicModel(BaseModel):
         return self._output_generate_walk(self._walk_operand(slots), self._walk_budget(),
             basis=codes, basis_valid=valid, basis_priming=weights,
             candidate_limit=self.reconstruction_basis_limit, return_trace=True,
-            exploit_actions=exploit_actions, departure=departure,
-            departure_uniform=departure_uniform, kept_actions=kept_actions,
+            kept_actions=kept_actions,
             return_candidates=return_candidates, case_bank=case_bank, terminal_valid=terminal_valid,
             whole_bank=whole_bank,verb_groups=verb_groups,
             constituents=constituents, constituent_valid=constituent_valid,
@@ -13739,9 +13737,8 @@ class BasicModel(BaseModel):
     def _reconstruct_sentences(self, S, reference, roots_live, roots_depth=None,
                                end_slots=None, end_depth=None, sentence_slot=None,
                                *, candidate_basis=None, keep_ideas=None, understanding=None,
-                               return_decoded=False, decoder_exploit=None,
-                               decoder_departure=None, decoder_candidates=False,
-                               decoder_uniform=None, decoder_kept_actions=None):
+                               return_decoded=False, decoder_candidates=False,
+                               decoder_kept_actions=None):
         """Score the generate decoder against bytes; no journal is consulted.
 
         Target positions only align the already decoded leaves for scoring.
@@ -13817,10 +13814,8 @@ class BasicModel(BaseModel):
                     constituent_families=understanding.constituent_families)
             if decoder_kept_actions is not None:
                 decoder_options['kept_actions'] = decoder_kept_actions
-            if decoder_candidates or decoder_exploit is not None:
-                decoder_options.update(exploit_actions=decoder_exploit,
-                    departure=decoder_departure, return_candidates=decoder_candidates,
-                    departure_uniform=decoder_uniform)
+            if decoder_candidates:
+                decoder_options.update(return_candidates=True)
             decoded = self._decode_conceptual_sentence(root, end, depth, codes, candidates, weights,
                                                         **decoder_options)
             leaves, count, truncated, _, actions = decoded[:5]
@@ -14634,8 +14629,7 @@ class BasicModel(BaseModel):
                               targets=None, sample_actions=False,
                               basis=None, basis_valid=None, candidate_limit=16,
                               *, basis_priming=None, return_trace=False,
-                              exploit_actions=None, departure=None, exploit_prefix=None, reuse_rows=None,
-                              departure_uniform=None, kept_actions=None, kept_taken=False,
+                              kept_actions=None, kept_taken=False,
                               kept_operands=None, return_candidates=False, case_bank=None,
                               initial_depth=None, require_symbols=True,
                               initial_references=None, return_references=False, reference_orders=None,
@@ -14686,13 +14680,8 @@ class BasicModel(BaseModel):
             case_bank = type(case_bank)(*(own(value) for value in case_bank))
         if whole_bank is not None:
             whole_bank = type(whole_bank)(*(own(value) for value in whole_bank))
-        if exploit_actions is not None:
-            # A preceding differentiable while_loop can expose symbolic
-            # journal strides. Materialize its fixed-shape trace before it
-            # becomes an invariant input of the second compiled loop.
-            exploit_actions = exploit_actions.clone(memory_format=torch.contiguous_format)
         if kept_actions is not None:
-            if kept_actions.shape != (B, T) or exploit_actions is not None or sample_actions:
+            if kept_actions.shape != (B, T) or sample_actions:
                 raise ValueError('a selected output replay requires one fixed action trace per stream')
             kept_actions = own(kept_actions)
         if kept_operands is not None:
@@ -14700,12 +14689,6 @@ class BasicModel(BaseModel):
                 raise ValueError('operands are given only to the recorded steps taken')
             kept_operands = tuple(own(value) for value in kept_operands)
         draws = torch.rand(B, T, device=event.device) if sample_actions else None
-        if departure_uniform is not None and (
-                departure_uniform.shape != (B,1) or departure_uniform.device != event.device):
-            raise ValueError('an inverse departure draw must align with its streams')
-        departure_draw = ((own(departure_uniform) if departure_uniform is not None else
-                           torch.rand(B, 1, device=event.device, dtype=event.dtype))
-                          if exploit_actions is not None else None)
         # Host equality checks belong only to the explicitly eager CPU path.
         # Compiled/device walks keep their tensor-only body. A cache hit does
         # not skip a step, change a choice or reuse a selected inverse graph.
@@ -14843,17 +14826,6 @@ class BasicModel(BaseModel):
             if sample_actions:
                 draw = draws.gather(1, t.reshape(1, 1).expand(B, 1))
                 choice = (draw >= logits.detach().softmax(-1).cumsum(-1)).sum(-1).clamp_max(stop)
-            if exploit_actions is not None:
-                prior = exploit_actions.gather(1, t.reshape(1, 1).expand(B, 1)).reshape(B)
-                excluded = F.one_hot(prior.clamp_min(0), stop + 1).bool()
-                other_logits = logits.masked_fill(excluded, -torch.inf)
-                from Expectation import alternative_probabilities, sample_alternative
-                proposal = alternative_probabilities(other_logits,
-                    fraction=language._tree_layer(2).exploration_fraction,
-                    temperature=language._tree_layer(2).exploration_temperature)
-                alternate = sample_alternative(proposal, departure_draw)
-                choice = torch.where((t == departure) & legal.sum(-1).gt(1), alternate, choice)
-                choice = torch.where((t < departure) & (prior >= 0), prior, choice)
             taken = torch.zeros_like(live)
             if kept_actions is not None:
                 recorded = kept_actions.gather(1, t.reshape(1, 1).expand(B, 1))[:, 0]
@@ -14969,43 +14941,14 @@ class BasicModel(BaseModel):
             zeros.new_zeros(B, N), event.new_zeros(B, T, cw),
             torch.ones(B, device=event.device, dtype=torch.bool), event.new_zeros(B, T, 3),
             event.new_zeros(B, T, stop+1, WALK_FEATURE_WIDTH))
-        if exploit_prefix is not None:
-            (old_stacks, old_depths, old_counts, old_unaries, old_exacts,
-             old_emitted, old_actions, old_alternatives, old_residuals, old_features,
-             old_tops, final_stack, final_depth, final_count, final_exact,
-             old_reference_history, old_emitted_refs, final_refs) = exploit_prefix
-            takes = departure >= 0
-            at = departure.clamp_min(0)
-            reuse = torch.zeros_like(takes) if reuse_rows is None else reuse_rows
-            starts = torch.where(takes, at, torch.where(reuse, T, 0))
-            prefix = torch.arange(T, device=event.device)[None] < starts[:, None]
-            prefix_count = torch.where(takes, old_counts[ar, at], torch.where(reuse, final_count, 0))
-            prefix_stack = torch.where(takes[:, None, None], old_stacks[ar, at],
-                torch.where(reuse[:, None, None], final_stack, event))
-            prefix_depth = torch.where(takes, old_depths[ar, at], torch.where(reuse, 0, n_live0))
-            emitted_mask = torch.arange(T, device=event.device)[None] >= (T-prefix_count)[:, None]
-            initial = (starts.amin(), prefix_stack, prefix_depth,
-                torch.where(emitted_mask[..., None], old_emitted, 0.), prefix_count,
-                torch.where(prefix, old_actions, -1), old_alternatives & prefix,
-                (prefix_depth > 0).any(), torch.where(takes[:, None], old_unaries[ar, at], 0), torch.where(prefix[..., None], old_tops, 0.),
-                torch.where(takes, old_exacts[ar, at], torch.where(reuse, final_exact, True)),
-                torch.where(prefix[..., None], old_residuals, 0.),
-                torch.where(prefix[..., None, None], old_features, 0.))
         history = (event.new_zeros(B, T, N, D), zeros.new_zeros(B, T), zeros.new_zeros(B, T),
                    zeros.new_zeros(B, T, N), torch.zeros(B, T, device=event.device, dtype=torch.bool))
         initial_refs, emitted_refs = reference_ids, zeros.new_zeros(B, T)
-        if exploit_prefix is not None:
-            initial_refs = torch.where(takes[:, None], old_reference_history[ar, at],
-                torch.where(reuse[:, None], final_refs, reference_ids))
-            emitted_refs = torch.where(emitted_mask, old_emitted_refs, 0)
         reference_state = (initial_refs, emitted_refs, zeros.new_zeros(B, T, N))
         result_state = _reconstruction_while_loop(cond, body, _carries_with_grad((*initial, *history, *reference_state)))
         (_, stack, depth, emitted, count, actions, alternatives, _, _, tops, exact_path,
          residuals, features, stacks, depths, counts, unaries, exacts,
          stack_refs, emitted_refs, reference_history) = result_state
-        if exploit_prefix is not None:
-            # Nondeparting streams keep the complete exploit result and its graph.
-            depth = torch.where(reuse, final_depth, depth)
         # The journal and public trace are separate outputs of the compiled
         # loop. Give them separate storage: AOT's output-view replay cannot
         # reconstruct an alias of a loop-carried tensor with journal strides.
@@ -19972,12 +19915,6 @@ class BasicModel(BaseModel):
         write_word_column(trace._choice_positions, slot, choice.position)
         write_word_column(trace._choice_actions, slot, choice.action)
         write_word_column(trace._choice_attempted, slot, choice.valid)
-        write_word_column(trace._choice_explorable, slot,
-                          choice.valid if choice.alternatives is None else choice.alternatives)
-        if getattr(trace, '_choice_alternative_counts', None) is None:
-            trace._choice_alternative_counts = torch.zeros_like(trace._choice_actions, dtype=state[0].dtype)
-        write_word_column(trace._choice_alternative_counts, slot, choice.alternative_count
-            if choice.alternative_count is not None else word_column(trace._choice_explorable, slot).long())
         trace._choice_left_rows, trace._choice_right_rows = self._tensor_record_operands(
             trace._choice_left_rows, trace._choice_right_rows,
             torch.as_tensor(slot, device=state[0].device), state,
@@ -21339,7 +21276,7 @@ class BasicModel(BaseModel):
         return (
             lang[0], ids, arities, mask, lang[4], lang[5],
             *lang[6:12], left_rows, right_rows, position_slab, action_slab, attempted_slab,
-            *lang[17:30], parse_depths, *lang[31:],
+            *lang[17:29], parse_depths, *lang[30:],
         )
 
     def _project_sentence_parameters(self, optimizer=None):
@@ -21440,15 +21377,13 @@ class BasicModel(BaseModel):
         trace._choice_refs = lang[20][:,:,:2]
         trace._choice_transactions = lang[20]
         trace._choice_ref_relations = lang[21]
-        trace._choice_alternative_counts = lang[23]
-        trace._choice_explorable = lang[23] > 0
-        trace._choice_log_probabilities = lang[24]
+        trace._choice_log_probabilities = lang[23]
         trace._chunk_state = current_stm
         trace._chunk_scope = lang[17]
-        trace._parse_pairs, trace._parse_roots = lang[26:28]
-        trace._parse_order = lang[28]
-        trace._parse_word_events, trace._parse_depths = lang[29:31]
-        trace._case_state = lang[32:] or None
+        trace._parse_pairs, trace._parse_roots = lang[25:27]
+        trace._parse_order = lang[27]
+        trace._parse_word_events, trace._parse_depths = lang[28:30]
+        trace._case_state = lang[31:] or None
         self._sentence_roots = lang[6]
         self._tensor_sentence_roots_live = lang[10]
         self._tensor_sentence_roots_depth = lang[11]
@@ -21474,12 +21409,12 @@ class BasicModel(BaseModel):
             depths = lang[11][:, sid]
             mask = active & (depths > 0)
             owners, word_owners, _ = self._compose_round_owners(lang[15])
-            applied = (lang[28] >= 0) & (owners == sid)
-            arrived = (lang[29][..., 0] >= 0) & (word_owners == sid)
+            applied = (lang[27] >= 0) & (owners == sid)
+            arrived = (lang[28][..., 0] >= 0) & (word_owners == sid)
             parse_costs = dict(application_count=applied.sum(-1) * mask,
                 arrival_count=arrived.sum(-1) * active,
-                memory_load=(torch.where(applied, lang[30], 0).sum(-1) +
-                             torch.where(arrived, lang[29][..., 2], 0).sum(-1)) * mask)
+                memory_load=(torch.where(applied, lang[29], 0).sum(-1) +
+                             torch.where(arrived, lang[28][..., 2], 0).sum(-1)) * mask)
             result = dict(payloads=None, depths=None, mask=mask, entries=(None,) * B,
                         **parse_costs,
                         partial=(None,) * B, comprehensions=None,
@@ -21523,14 +21458,14 @@ class BasicModel(BaseModel):
         depths = lang_depths[:, sid]
         mask = active & (depths > 0)
         owners, word_owners, _ = self._compose_round_owners(lang[15])
-        applied = (lang[28] >= 0) & (owners == sid)
-        arrived = (lang[29][..., 0] >= 0) & (word_owners == sid)
+        applied = (lang[27] >= 0) & (owners == sid)
+        arrived = (lang[28][..., 0] >= 0) & (word_owners == sid)
         # The words that arrived count as reading operators where no look
-        # reads them (WholePaths.operator_count).
+        # reads them (SentencePath.operator_count).
         parse_costs = dict(application_count=applied.sum(-1) * mask,
             arrival_count=arrived.sum(-1) * active,
-            memory_load=(torch.where(applied, lang[30], 0).sum(-1) +
-                         torch.where(arrived, lang[29][..., 2], 0).sum(-1)) * mask)
+            memory_load=(torch.where(applied, lang[29], 0).sum(-1) +
+                         torch.where(arrived, lang[28][..., 2], 0).sum(-1)) * mask)
         # The host clause reader consumes one bounded depth per stream.
         # Zero denotes an active partial reading, -1 an absent stream.
         row_depths = torch.where(active, depths.clamp_min(0), -1).tolist()
@@ -21619,7 +21554,7 @@ class BasicModel(BaseModel):
                 document, position = address_at(self, b, int(sid))
                 plans.append(resolver.preview(clause,
                     tuple(value[b:b+1] for value in self.conceptualSpace.stm.state),
-                    document=document, position=position, stream=b, departure=-1, reading=entries[b]))
+                    document=document, position=position, stream=b, reading=entries[b]))
             result['reference_plans'] = plans
         return result
 
@@ -21711,7 +21646,7 @@ class BasicModel(BaseModel):
         # that left a word no rule took, is written as silence; its cost is
         # booked, one a sentence. A sentence that read no word pays its
         # operators, or, where it took none, the cost of not trying
-        # (WholePaths.not_trying).
+        # (SentencePath.not_trying).
         from Interpret import SilenceLayer
         loop_ops = getattr(self, '_sentence_operators', None)
         ans = None if loop_ops is None else getattr(loop_ops, 'answer', None)
@@ -22588,7 +22523,7 @@ class BasicModel(BaseModel):
                                 lang, empty_feedback, perceive, symbolize, native_support, compose_word,
                                 *, incoming_trust, word_sources=None):
         from SentenceCompose import cached_word_sources
-        from WholePaths import finish as finish_path, objectives as path_objectives
+        from SentencePath import finish as finish_path, objectives as path_objectives
         trust = incoming_trust
         # Raw forward enters here without runBatch's eager setup. Compiled
         # reconstruction must find its autograd anchors already allocated.
@@ -22701,8 +22636,8 @@ class BasicModel(BaseModel):
                               for entry in pool.entries.values() if entry.pending]
             pending[:len(pending_values)] = pending.new_tensor(pending_values)
             self.languageSpace.stage_verb_groups(resolver, self.inputSpace._ar_word_concept_ids, stm[0])
-            zero_cursor = torch.zeros_like(lang[31]) if len(lang) > 31 else torch.zeros(B, dtype=torch.long, device=words.device)
-            lang = (*lang[:31], zero_cursor)
+            zero_cursor = torch.zeros_like(lang[30]) if len(lang) > 30 else torch.zeros(B, dtype=torch.long, device=words.device)
+            lang = (*lang[:30], zero_cursor)
             before = self._snapshot_sentence_state((stm, lang, feedback))
             from SentenceTraining import separate, strength, combine
             single = self._sentence_training and torch.is_grad_enabled()
@@ -23304,7 +23239,7 @@ class BasicModel(BaseModel):
                 if path.effects is not None:
                     path.effects.restore()
                 self._sentence_order_zero_field = None
-                from WholePaths import keep_output, think
+                from SentencePath import keep_output, think
                 if not self._has_answer_supervision():
                     publish(self, field)
                     think(self, path, sid, present)
@@ -23440,9 +23375,9 @@ class BasicModel(BaseModel):
                 reset = reset | present
             stm = FunctionalPeerSTM.soft_reset_rows(stm, reset)
             lang = (*lang[:7], ShortTermMemory.functional_wholes_reset(lang[7], reset),
-                    *lang[8:17], self.languageSpace.clause_scope.reset(lang[17], reset), *lang[18:31],
-                    torch.where(reset, 0, lang[31]) if len(lang) > 31 else lang[31:32],
-                    *lang[32:])
+                    *lang[8:17], self.languageSpace.clause_scope.reset(lang[17], reset), *lang[18:30],
+                    torch.where(reset, 0, lang[30]) if len(lang) > 30 else lang[30:31],
+                    *lang[31:])
         self._publish_sentence_scratch((stm, lang, feedback))
         self._stm_single_S = live_root if live_root is not None else lang[6][:, 0]
         self._stm_post_depth = lang[11][:, 0]
@@ -23708,7 +23643,6 @@ class BasicModel(BaseModel):
             torch.full((B, record_width, ChunkJournal.RECORD_WIDTH), -1, dtype=torch.long, device=words.device),
             torch.zeros(B, record_width, 2, dtype=torch.bool, device=words.device),
             torch.full((B, stm.nodes), -1, dtype=torch.long, device=words.device),  # last unary of each node
-            words.new_zeros(choices[0].shape),
             words.new_zeros(B, int(choices[0].shape[1])),  # selected operation log probability
             words.new_zeros(B, capacity, occupations.shape[-1]),  # phrase head distribution
             torch.zeros(B, 2 * choices[0].shape[1], 2, 2, dtype=torch.long, device=words.device),
@@ -24057,7 +23991,7 @@ class BasicModel(BaseModel):
                         else torch.full_like(current_stm[1], -1))
             clause_state = scope.push(current_cs_lang[17], commit.reshape(B), word_ids)
             from ChunkJournal import push as chunk_push
-            id_cursor = current_cs_lang[31]
+            id_cursor = current_cs_lang[30]
             resolved, clause_state, id_cursor = chunk_push(resolved, clause_state, commit.reshape(B),
                 word=word_ids,index=index.clamp(0,width-1),resolved=object_gate,
                 free_ids=language._free_transient_ids,records=current_cs_lang[20],
@@ -24069,10 +24003,10 @@ class BasicModel(BaseModel):
                 _regions=_compiled_regions)
             import STMParse
             final_stm = STMParse.push(resolved, index.clamp(0, width - 1), commit.reshape(B))
-            word_events = STMChunks.write(current_cs_lang[29], index.reshape(-1).expand(B),
-                torch.stack((current_cs_lang[28].amax(-1) + 1,
-                    (current_cs_lang[29][..., 0] >= 0).sum(-1), final_stm[STMChunks.DEPTH]), -1), commit.reshape(B))
-            current_cs_lang = (*current_cs_lang[:29], word_events, current_cs_lang[30], id_cursor, *current_cs_lang[32:])
+            word_events = STMChunks.write(current_cs_lang[28], index.reshape(-1).expand(B),
+                torch.stack((current_cs_lang[27].amax(-1) + 1,
+                    (current_cs_lang[28][..., 0] >= 0).sum(-1), final_stm[STMChunks.DEPTH]), -1), commit.reshape(B))
+            current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
             case_state = current_cs_lang[case_start:] if case_enabled else ()
             if case_enabled and sentence_transactions:
                 case_state = CaseFlow.push(case_state, language._reference_bank.cases,
@@ -24116,10 +24050,9 @@ class BasicModel(BaseModel):
             word_occupation = word_occupation + language.parts_of_speech.expected_arguments(
                 symbol_read, word_occupation)
             occupation_words = torch.where(commit.reshape(B, 1, 1),
-                torch.cat((word_occupation[:, None], current_cs_lang[25][:, :-1]), 1),
-                current_cs_lang[25])
-            explorable_slab = current_cs_lang[23]
-            log_probability_slab = current_cs_lang[24]
+                torch.cat((word_occupation[:, None], current_cs_lang[24][:, :-1]), 1),
+                current_cs_lang[24])
+            log_probability_slab = current_cs_lang[23]
             round_active = (commit if deposit else row_gate).reshape(B).clone()
             post_op = torch.full_like(current_stm[1], -1)
             unary_op = torch.full_like(current_stm[1], -1)
@@ -24175,7 +24108,7 @@ class BasicModel(BaseModel):
                  working_action_slab, working_attempted_slab, working_clause_state,
                  working_closing_events, working_operation_values, working_operation_refs,
                  working_reference_relations, working_unary_history,
-                 working_explorable_slab, working_log_probability_slab,
+                 working_log_probability_slab,
                  working_post_op, working_unary_op, working_post_valid,
                  working_unary_valid, working_occupation_words, working_case_state) = carry
                 working_stm, _, refresh = STMChunks.refresh(
@@ -24206,10 +24139,6 @@ class BasicModel(BaseModel):
                     policy_grad=True, symbol_read=symbol_read, **rule_options)
                 choice = proposal[0] if sentence_transactions else proposal
                 working_unary_history = language.update_unary_history(working_unary_history, choice)
-                eligible = (choice.alternative_count if choice.alternative_count is not None else
-                            (choice.valid if choice.alternatives is None else choice.alternatives).long())
-                working_explorable_slab = self._tensor_record_selected_values(
-                    working_explorable_slab.unsqueeze(-1), slot, eligible[:, None], choice.valid).squeeze(-1)
                 log_probability = (choice.log_probability if choice.log_probability is not None
                     else choice.probability.clamp_min(torch.finfo(choice.probability.dtype).tiny).log())
                 working_log_probability_slab = self._tensor_record_selected_values(
@@ -24222,7 +24151,7 @@ class BasicModel(BaseModel):
                         working_operation_values, j_col_idx, frame, choice.applied)
                     working_reference_relations = self._tensor_record_selected_values(
                         working_reference_relations, j_col_idx, relative, choice.applied)
-                    working_id_cursor = working_cs_lang[31]
+                    working_id_cursor = working_cs_lang[30]
                     working_stm, working_clause_state, working_operation_refs, ended, working_id_cursor = language.chunk_journal.apply(
                         before_stm, working_clause_state, choice, operands, refs, working_operation_refs,
                         (working_cs_lang[19], working_operation_values, journal_columns),
@@ -24234,7 +24163,7 @@ class BasicModel(BaseModel):
                             language._tree_layer(2).ops, column=j_col_idx.expand(B),
                             unary_ops=language._tree_layer(1).unary_ops)
                 else:
-                    working_id_cursor = working_cs_lang[31]
+                    working_id_cursor = working_cs_lang[30]
                 working_occupation_words = update_flow(
                     working_occupation_words, choice, language._occupation_binary_flow, language._occupation_unary_flow)
                 if not sentence_transactions:
@@ -24254,10 +24183,10 @@ class BasicModel(BaseModel):
                     working_wholes, choice.local_op, binary, working_chunk_slab, working_chunk_count, table=chunk_table)
                 working_stm = cs.apply_phrase_rows(working_stm, phrase_row, binary)
                 working_stm, parse_pairs, parse_order = STMParse.apply(before_stm, working_stm, choice, slot,
-                    working_cs_lang[26], working_cs_lang[28], language.parts_of_speech._operation_symbols,
+                    working_cs_lang[25], working_cs_lang[27], language.parts_of_speech._operation_symbols,
                     language._parse_binary_operators, language._parse_unary_operators)
-                parse_depths = STMChunks.write(working_cs_lang[30], slot.expand(B), working_stm[STMChunks.DEPTH], choice.applied)
-                working_cs_lang = (*working_cs_lang[:26], parse_pairs, working_cs_lang[27], parse_order, working_cs_lang[29], parse_depths, working_id_cursor, *working_cs_lang[32:])
+                parse_depths = STMChunks.write(working_cs_lang[29], slot.expand(B), working_stm[STMChunks.DEPTH], choice.applied)
+                working_cs_lang = (*working_cs_lang[:25], parse_pairs, working_cs_lang[26], parse_order, working_cs_lang[28], parse_depths, working_id_cursor, *working_cs_lang[31:])
                 (working_trace_state, working_position_slab, working_action_slab, working_attempted_slab) = self._tensor_record_operation(
                     working_trace_state, working_position_slab, working_action_slab, working_attempted_slab, slot,
                     choice, binary_map, unary_map)
@@ -24271,7 +24200,7 @@ class BasicModel(BaseModel):
                     working_action_slab, working_attempted_slab, working_clause_state,
                     working_closing_events, working_operation_values, working_operation_refs,
                     working_reference_relations, working_unary_history,
-                    working_explorable_slab, working_log_probability_slab,
+                    working_log_probability_slab,
                     working_post_op, working_unary_op, working_post_valid,
                     working_unary_valid, working_occupation_words, working_case_state,
                 )
@@ -24317,7 +24246,7 @@ class BasicModel(BaseModel):
                     chunk_slab, chunk_count, trace_state, left_rows, right_rows,
                     position_slab, action_slab, attempted_slab, clause_state,
                     closing_events, operation_values, operation_refs,
-                    reference_relations, unary_history, explorable_slab,
+                    reference_relations, unary_history,
                     log_probability_slab, post_op, unary_op, post_valid,
                     unary_valid, occupation_words, case_state,
                 ))
@@ -24335,7 +24264,7 @@ class BasicModel(BaseModel):
                  chunk_slab, chunk_count, trace_state, left_rows, right_rows,
                  position_slab, action_slab, attempted_slab, clause_state,
                  closing_events, operation_values, operation_refs,
-                 reference_relations, unary_history, explorable_slab,
+                 reference_relations, unary_history,
                  log_probability_slab, post_op, unary_op, post_valid,
                  unary_valid, occupation_words, case_state) = carry
                 end_stm = final_stm
@@ -24346,7 +24275,7 @@ class BasicModel(BaseModel):
                         chunk_slab, chunk_count, trace_state, left_rows, right_rows,
                         position_slab, action_slab, attempted_slab, clause_state,
                         closing_events, operation_values, operation_refs,
-                        reference_relations, unary_history, explorable_slab,
+                        reference_relations, unary_history,
                         log_probability_slab, post_op, unary_op, post_valid,
                         unary_valid, occupation_words, case_state,
                     ))
@@ -24363,7 +24292,7 @@ class BasicModel(BaseModel):
                      chunk_slab, chunk_count, trace_state, left_rows, right_rows,
                      position_slab, action_slab, attempted_slab, clause_state,
                      closing_events, operation_values, operation_refs,
-                     reference_relations, unary_history, explorable_slab,
+                     reference_relations, unary_history,
                      log_probability_slab, post_op, unary_op, post_valid,
                      unary_valid, occupation_words, case_state) = closing_carry
             else:
@@ -24371,7 +24300,7 @@ class BasicModel(BaseModel):
                 if round_log is not None:
                     working_log = round_log[0]
                     if working_log is None:
-                        working_log = self._init_round_log(left_rows, right_rows, current_cs_lang[30])
+                        working_log = self._init_round_log(left_rows, right_rows, current_cs_lang[29])
                 for round_step in range(0 if at_close is True else word_count):
                     slot = round_slot
                     final_stm, _, refresh = STMChunks.refresh(final_stm, STMChunks.stack_indices(final_stm)[:, :2], round_active[:,None], witness=True)
@@ -24393,10 +24322,6 @@ class BasicModel(BaseModel):
                         policy_grad=True, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
                     unary_history = language.update_unary_history(unary_history, choice)
-                    eligible = (choice.alternative_count if choice.alternative_count is not None else
-                                (choice.valid if choice.alternatives is None else choice.alternatives).long())
-                    explorable_slab = self._tensor_record_selected_values(
-                        explorable_slab.unsqueeze(-1), slot, eligible[:, None], choice.valid).squeeze(-1)
                     log_probability = (choice.log_probability if choice.log_probability is not None
                         else choice.probability.clamp_min(torch.finfo(choice.probability.dtype).tiny).log())
                     log_probability_slab = self._tensor_record_selected_values(
@@ -24413,10 +24338,10 @@ class BasicModel(BaseModel):
                             before,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
                             column=journal_column,free_ids=language._free_transient_ids,
-                            clause_scope=scope,id_cursor=current_cs_lang[31],
+                            clause_scope=scope,id_cursor=current_cs_lang[30],
                             free_count=getattr(language,'_free_transient_count',None),
                             _regions=_compiled_regions)
-                        current_cs_lang = (*current_cs_lang[:31], next_cursor, *current_cs_lang[32:])
+                        current_cs_lang = (*current_cs_lang[:30], next_cursor, *current_cs_lang[31:])
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
                                 operands, language._compose_binary_rules, language._compose_unary_rules,
@@ -24439,16 +24364,16 @@ class BasicModel(BaseModel):
                         wholes, choice.local_op, binary, chunk_slab, chunk_count, table=chunk_table)
                     final_stm = cs.apply_phrase_rows(final_stm, phrase_row, binary)
                     final_stm, parse_pairs, parse_order = STMParse.apply(before, final_stm, choice, slot,
-                        current_cs_lang[26], current_cs_lang[28], language.parts_of_speech._operation_symbols,
+                        current_cs_lang[25], current_cs_lang[27], language.parts_of_speech._operation_symbols,
                         language._parse_binary_operators, language._parse_unary_operators,
                         _regions=_compiled_regions)
-                    current_cs_lang = (*current_cs_lang[:26], parse_pairs, current_cs_lang[27], parse_order, *current_cs_lang[29:])
+                    current_cs_lang = (*current_cs_lang[:25], parse_pairs, current_cs_lang[26], parse_order, *current_cs_lang[28:])
                     if round_log is not None:
                         working_log = self._record_round_log(
                             working_log, slot, choice, before, final_stm, pair_choice)
                     else:
-                        parse_depths = STMChunks.write(current_cs_lang[30], slot.expand(B), final_stm[STMChunks.DEPTH], choice.applied)
-                        current_cs_lang = (*current_cs_lang[:30], parse_depths, *current_cs_lang[31:])
+                        parse_depths = STMChunks.write(current_cs_lang[29], slot.expand(B), final_stm[STMChunks.DEPTH], choice.applied)
+                        current_cs_lang = (*current_cs_lang[:29], parse_depths, *current_cs_lang[30:])
                         (trace_state, position_slab, action_slab, attempted_slab) = self._tensor_record_operation(
                             trace_state, position_slab, action_slab, attempted_slab, slot,
                             choice, binary_map, unary_map)
@@ -24479,10 +24404,6 @@ class BasicModel(BaseModel):
                         policy_grad=True, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
                     unary_history = language.update_unary_history(unary_history, choice)
-                    eligible = (choice.alternative_count if choice.alternative_count is not None else
-                                (choice.valid if choice.alternatives is None else choice.alternatives).long())
-                    explorable_slab = self._tensor_record_selected_values(
-                        explorable_slab.unsqueeze(-1), slot, eligible[:, None], choice.valid).squeeze(-1)
                     log_probability = (choice.log_probability if choice.log_probability is not None
                         else choice.probability.clamp_min(torch.finfo(choice.probability.dtype).tiny).log())
                     log_probability_slab = self._tensor_record_selected_values(
@@ -24499,10 +24420,10 @@ class BasicModel(BaseModel):
                             pre_closing,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
                             column=journal_column,free_ids=language._free_transient_ids,
-                            clause_scope=scope,id_cursor=current_cs_lang[31],
+                            clause_scope=scope,id_cursor=current_cs_lang[30],
                             free_count=getattr(language,'_free_transient_count',None),
                             _regions=_compiled_regions)
-                        current_cs_lang = (*current_cs_lang[:31], next_cursor, *current_cs_lang[32:])
+                        current_cs_lang = (*current_cs_lang[:30], next_cursor, *current_cs_lang[31:])
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
                                 operands, language._compose_binary_rules, language._compose_unary_rules,
@@ -24519,17 +24440,17 @@ class BasicModel(BaseModel):
                         wholes, choice.local_op, binary, chunk_slab, chunk_count, table=chunk_table)
                     end_stm = cs.apply_phrase_rows(end_stm, phrase, binary)
                     end_stm, parse_pairs, parse_order = STMParse.apply(pre_closing, end_stm, choice, slot,
-                        current_cs_lang[26], current_cs_lang[28], language.parts_of_speech._operation_symbols,
+                        current_cs_lang[25], current_cs_lang[27], language.parts_of_speech._operation_symbols,
                         language._parse_binary_operators, language._parse_unary_operators,
                         _regions=_compiled_regions)
-                    current_cs_lang = (*current_cs_lang[:26], parse_pairs, current_cs_lang[27], parse_order, *current_cs_lang[29:])
+                    current_cs_lang = (*current_cs_lang[:25], parse_pairs, current_cs_lang[26], parse_order, *current_cs_lang[28:])
                     if round_log is not None:
                         working_log = self._record_round_log(
                             working_log, slot, choice, pre_closing, end_stm,
                             choice.applied & ((choice.kind == 1) | (choice.kind == 3)))
                     else:
-                        parse_depths = STMChunks.write(current_cs_lang[30], slot.expand(B), end_stm[STMChunks.DEPTH], choice.applied)
-                        current_cs_lang = (*current_cs_lang[:30], parse_depths, *current_cs_lang[31:])
+                        parse_depths = STMChunks.write(current_cs_lang[29], slot.expand(B), end_stm[STMChunks.DEPTH], choice.applied)
+                        current_cs_lang = (*current_cs_lang[:29], parse_depths, *current_cs_lang[30:])
                         (trace_state, position_slab, action_slab, attempted_slab) = self._tensor_record_operation(
                             trace_state, position_slab, action_slab, attempted_slab,
                             slot, choice, binary_map, unary_map)
@@ -24577,7 +24498,7 @@ class BasicModel(BaseModel):
             next_live_depth = torch.where(
                 intermediate_end.reshape(B, 1),
                 depth_candidate, current_cs_lang[11])
-            next_parse_roots = STMChunks.write(current_cs_lang[27], root_slot,
+            next_parse_roots = STMChunks.write(current_cs_lang[26], root_slot,
                 STMParse.roots(end_stm), intermediate_end)
             reset = torch.zeros_like(intermediate_end) if sentence_transactions else intermediate_end
             final_stm = FunctionalPeerSTM.soft_reset_rows(end_stm, reset)
@@ -24592,11 +24513,11 @@ class BasicModel(BaseModel):
                 next_live_depth, left_rows, right_rows, position_slab, action_slab, attempted_slab,
                 clause_state, closing_events, operation_values, operation_refs,
                 reference_relations,
-                torch.where(reset[:, None], -1, unary_history), explorable_slab, log_probability_slab,
+                torch.where(reset[:, None], -1, unary_history), log_probability_slab,
                 torch.where(reset[:, None, None], 0., occupation_words),
-                current_cs_lang[26], next_parse_roots, current_cs_lang[28],
-                current_cs_lang[29], current_cs_lang[30],
-                torch.where(reset, 0, current_cs_lang[31]),
+                current_cs_lang[25], next_parse_roots, current_cs_lang[27],
+                current_cs_lang[28], current_cs_lang[29],
+                torch.where(reset, 0, current_cs_lang[30]),
                 *(CaseFlow.reset(case_state, reset) if case_enabled else ()))
             language_feedback = language.feedback_from_local_choices(
                 (pre_op, post_op), (pre_valid, post_valid),
@@ -24770,11 +24691,9 @@ class BasicModel(BaseModel):
             trace._choice_refs = final_cs_lang[20][:,:,:2].clone()
             trace._choice_transactions = final_cs_lang[20]
             trace._choice_ref_relations = final_cs_lang[21].clone()
-            trace._choice_alternative_counts = final_cs_lang[23].clone()
-            trace._choice_explorable = final_cs_lang[23] > 0
-            trace._parse_pairs, trace._parse_roots = final_cs_lang[26:28]
-            trace._parse_order = final_cs_lang[28]
-            trace._parse_word_events, trace._parse_depths = final_cs_lang[29:31]
+            trace._parse_pairs, trace._parse_roots = final_cs_lang[25:27]
+            trace._parse_order = final_cs_lang[27]
+            trace._parse_word_events, trace._parse_depths = final_cs_lang[28:30]
             trace._chunk_state = final_stm if sentence_transactions else None
             trace._chunk_scope = final_cs_lang[17] if sentence_transactions else None
             trace._case_state = final_cs_lang[case_start:] if sentence_transactions and case_enabled else None

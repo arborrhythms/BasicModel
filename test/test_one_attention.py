@@ -246,10 +246,10 @@ def test_normal_input_stages_and_defers_its_reading_to_the_sentence():
 
 
 def test_narrowing_selection_has_no_percept_stage_scorer():
-    import ModelAttention, WalkTrials
+    import ModelAttention, ThoughtSnapshot
     assert not hasattr(ModelAttention, 'percept_reconstruction_score')
-    assert not hasattr(WalkTrials, 'narrowing_pair')
-    assert not hasattr(WalkTrials, 'attention_score_function')
+    assert not hasattr(ThoughtSnapshot, 'narrowing_pair')
+    assert not hasattr(ThoughtSnapshot, 'attention_score_function')
 
 
 @pytest.mark.usefixtures('taught_models')

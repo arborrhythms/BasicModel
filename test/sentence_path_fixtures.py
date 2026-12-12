@@ -6,7 +6,7 @@ import torch
 def answer(model, meanings, surface, *, registry=None):
     from Layers import Error
     from Models import BasicModel
-    from WholePaths import answer_cost
+    from SentencePath import answer_cost
     from ThoughtReferences import bindings
     from dataclasses import replace
     active = torch.ones(len(meanings), dtype=torch.bool)

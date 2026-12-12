@@ -76,15 +76,6 @@ def test_72_lower_is_not_an_admitted_order_zero_choice():
     assert result['unary_valid'][1].any()
 
 
-def test_72_order_changes_are_distinct_at_the_identity_kernel():
-    from Language import OperationSelectionLayer
-    point = torch.tensor([[[.2, .3]]])
-    found = OperationSelectionLayer._distinct_departures(point, torch.tensor([1]),
-        point.expand(1, 3, 2), torch.zeros(1, 3), torch.tensor([2]),
-        0, 2, 0, 2, order_deltas=torch.tensor([1, -1, 0]))
-    assert found.tolist() == [[True, True, False]]
-
-
 def test_74_is_whole_is_the_converse_part_read():
     from Language import Grammar
     from Queries import GrammaticalThoughtRegistry

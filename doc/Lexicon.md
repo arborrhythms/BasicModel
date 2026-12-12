@@ -97,7 +97,7 @@ capitalization rules or word lists. Inner reference phrases retain their
 choice when an outer rule requests an order. A unique association at that
 order is selected; a carried referent can disambiguate it. A missing
 particular never causes a downcast from a known kind. A newly requested
-singleton keeps its source point during the trial and is admitted by the
+singleton keeps its source point during the sentence and is admitted by the
 kept closing; the read never allocates (`ReferenceContext.resolve_order`).
 
 No lesson carves a word into a stem and a marker: every word stays whole and

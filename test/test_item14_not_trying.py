@@ -3,13 +3,13 @@ trying"). A path's error is its answer's error, C(O) on its answer's length
 (``Language.answer_length_cost``: ``operatorCost`` at a full output buffer,
 nothing at ``minimalWFF`` 0), a quarter of ``operatorCost`` for each illegal
 operator, and, where it took no operator but ``done``
-(``WholePaths.operator_count``: each round of the compose loop, a miss
+(``SentencePath.operator_count``: each round of the compose loop, a miss
 among them, its ``done``; its compose and generated applications), MAX_N
 (``LanguageSpace.not_trying_cost``), the least power of two above MAX_O ×
 C(O) (``Language.operator_ceiling``), which is above the most the rest can
 be. The last is graded in the loop's choice: its gradient is that of MAX_N
 × the probability the first round put on ``done``
-(``WholePaths.not_trying``)."""
+(``SentencePath.not_trying``)."""
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -53,7 +53,7 @@ def test_b_the_graded_term_and_its_gradient():
     MAX_N × the gradient of the first round's probability of ``done``,
     which a step against it lowers, on both kinds of path."""
     from SentenceAttends import LoopOperators
-    from WholePaths import not_trying
+    from SentencePath import not_trying
     logits = torch.tensor([[0.3, 0.1], [0.2, 0.5]], requires_grad=True)
     first_done = logits.softmax(-1)[:, 1]
     language = NS(not_trying_cost=256.)
@@ -82,7 +82,7 @@ def test_b2_a_right_answer_after_every_operator_costs_less_than_a_wrong_one_afte
     wrongly, at every ``minimalWFF``."""
     from Language import (operator_ceiling, configured_not_trying_cost, answer_length_cost,
                           illegal_operator_cost)
-    from WholePaths import answer_part
+    from SentencePath import answer_part
     from util import TheXMLConfig
     values = {}
     get = TheXMLConfig.get
@@ -100,7 +100,7 @@ def test_b2_a_right_answer_after_every_operator_costs_less_than_a_wrong_one_afte
 
 def test_c_rounds_done_and_words_count_as_operators():
     from SentenceAttends import LoopOperators
-    from WholePaths import operator_count
+    from SentencePath import operator_count
     language = NS(_generate_binary_ops=(None,), _generate_unary_ops=(None,))
     like = torch.zeros(2)
     # A loop's path pays for each round and its done; the applications the
@@ -116,8 +116,8 @@ def test_c_rounds_done_and_words_count_as_operators():
 
 
 def _finished(monkeypatch):
-    import WholePaths
-    finish, seen = WholePaths.finish, []
+    import SentencePath
+    finish, seen = SentencePath.finish, []
 
     def finished(*args, **kwargs):
         path = finish(*args, **kwargs)
@@ -127,7 +127,7 @@ def _finished(monkeypatch):
                          answer=path.observation['operators'].answer,
                          length=float(sum(terms['operator.answer_length']['values'])[0])))
         return path
-    monkeypatch.setattr(WholePaths, 'finish', finished)
+    monkeypatch.setattr(SentencePath, 'finish', finished)
     return seen
 
 
@@ -189,10 +189,10 @@ def test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done(tmp_path, mo
     try:
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
-        import WholePaths
+        import SentencePath
         chooser_mod = getattr(model, 'attention_network', None) or model._stm_reducer()
         weights = [p for p in chooser_mod.parameters() if p.requires_grad]
-        finish, seen = WholePaths.finish, []
+        finish, seen = SentencePath.finish, []
 
         def finished(*args, **kwargs):
             # The first path's term, differentiated where it is made.
@@ -202,7 +202,7 @@ def test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done(tmp_path, mo
                 seen.append((path.observation['operators'].first_done.detach(),
                              torch.autograd.grad(term.sum(), weights, retain_graph=True, allow_unused=True)))
             return path
-        monkeypatch.setattr(WholePaths, 'finish', finished)
+        monkeypatch.setattr(SentencePath, 'finish', finished)
 
         optimizer = model.getOptimizer()
 

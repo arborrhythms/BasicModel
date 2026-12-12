@@ -1181,8 +1181,8 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/WalkTrials.py",
-      "function": "ThoughtTrialState.keep",
+      "file": "bin/ThoughtSnapshot.py",
+      "function": "ThoughtSnapshot.keep",
       "previous_absolute_time": false,
       "reads": "absolute",
       "now": "Selects each stream's retained field and transports its original stamp.",
@@ -1206,7 +1206,7 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/WholePaths.py",
+      "file": "bin/SentencePath.py",
       "function": "fields",
       "previous_absolute_time": false,
       "reads": "absolute",
@@ -2171,8 +2171,8 @@
       "_next_when"
     ],
     [
-      "bin/WalkTrials.py",
-      "ThoughtTrialState.restore"
+      "bin/ThoughtSnapshot.py",
+      "ThoughtSnapshot.restore"
     ]
   ],
   "item15_removed_readers": [

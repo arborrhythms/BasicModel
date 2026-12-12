@@ -27,7 +27,7 @@ def _detached(value):
     return value
 
 
-class ThoughtTrialState:
+class ThoughtSnapshot:
     """Snapshot only the declared thought-effect owners, never model weights.
 
     History records are immutable and knowing writes fresh field tensors.

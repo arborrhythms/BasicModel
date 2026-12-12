@@ -86,7 +86,7 @@ def test_the_answer_depends_on_the_spoken_request(tmp_path, monkeypatch, eager_r
 @pytest.mark.usefixtures('taught_models')
 def test_production_operands_are_available_before_the_answer_is_scored(tmp_path, monkeypatch, eager_reading):
     from Output import emitted_meanings
-    import WholePaths
+    import SentencePath
 
     # The untaught places grammar can repeat bind before both operands arrive.
     from test_item18_expect import CANONICAL_READING
@@ -101,7 +101,7 @@ def test_production_operands_are_available_before_the_answer_is_scored(tmp_path,
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': [], 'validation': []})
-        choose, score = model._choose_selected_thought_action, WholePaths.answer_cost
+        choose, score = model._choose_selected_thought_action, SentencePath.answer_cost
         menus, scored = [], []
 
         def observe_choice(root, active, actions, **kwargs):
@@ -122,7 +122,7 @@ def test_production_operands_are_available_before_the_answer_is_scored(tmp_path,
             return score(model, construction, thoughts, questions, active, registry, **kwargs)
 
         monkeypatch.setattr(model, '_choose_selected_thought_action', observe_choice)
-        monkeypatch.setattr(WholePaths, 'answer_cost', observe_answer)
+        monkeypatch.setattr(SentencePath, 'answer_cost', observe_answer)
         for text, wanted in [('say Felix', {'say', 'Felix'}), ('Felix', {'Felix'})]:
             menus.clear()
             scored.clear()

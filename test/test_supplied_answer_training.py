@@ -66,14 +66,14 @@ def test_answer_cost_does_not_include_a_generate_lesson():
 @pytest.mark.usefixtures('taught_models')
 def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeypatch):
     from test_mm_xor import _fresh_model
-    import WholePaths
+    import SentencePath
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model, _, data = _fresh_model('data/XOR_grammar.xml')
     # The new linear head starts at zero. A nonzero reader exposes its
     # cotangent into the field independently of a preceding optimizer step.
     with torch.no_grad(): model.outputSpace.field_readout.weight.fill_(.1)
-    score = WholePaths.output
+    score = SentencePath.output
     measured, versions = [], []
     def observed(owner, state, observation, sid, active, registry, **kwargs):
         value = score(owner, state, observation, sid, active, registry, **kwargs)
@@ -90,7 +90,7 @@ def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeyp
         measured.append(live)
         versions.append(tuple(p._version for p in params))
         return value
-    monkeypatch.setattr(WholePaths, 'output', observed)
+    monkeypatch.setattr(SentencePath, 'output', observed)
     # Each sentence is read in source order and composed by a binary rule
     # where one is offered: the loop forces no enqueue and its rounds
     # choose the rules unmasked by legality (572b84e38b).
@@ -121,7 +121,7 @@ def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeyp
 
 
 def test_output_reads_its_understanding_when_generation_publishes_a_different_field():
-    from WholePaths import output
+    from SentencePath import output
     from Layers import Error
     model, state, _ = _sentence(True)
     model.answer_synthesis = False
@@ -146,7 +146,7 @@ def test_numeric_path_reads_its_composed_state_with_live_gradient():
 
 
 def test_unsupervised_data_does_not_start_an_output_path():
-    from WholePaths import output
+    from SentencePath import output
     from Layers import Error
     model, state, _ = _sentence(False)
     assert output(model, state, {}, 0, torch.ones(2, dtype=torch.bool), Error()) == (None, None, None)

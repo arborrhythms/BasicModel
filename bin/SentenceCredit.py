@@ -22,7 +22,7 @@ def path_costs(parts):
 def segment_score_function(probabilities, scale, mask, difference):
     """The ``p(a) ΔC`` surrogate with a cost difference for every round:
     credit by clause pairs, where the WFF before a clause is the path kept
-    and the WFF after it is the departure. ``probabilities`` ``[B, R]`` the
+    and the WFF after it is what they led to. ``probabilities`` ``[B, R]`` the
     chance each round gave what it took, ``scale`` its proposal correction,
     ``mask`` the rounds credited and ``difference`` ``[B, R]`` their ``ΔC``.
     A round with no difference registers nothing."""

@@ -256,8 +256,7 @@ def constituent_examples(language, program, tree):
 
 def score_student_state(layer, state):
     # The original call's masks, pressure, references and context are retained.
-    # A sampled departure mask changes the action, not the CE distribution.
-    kwargs = dict(state['kwargs'], policy_grad=True, sample=False, masked_action=None)
+    kwargs = dict(state['kwargs'], policy_grad=True, sample=False)
     _, _, route = layer(state['window'], **kwargs)
     return route['probabilities'][state['row']]
 

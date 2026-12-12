@@ -17,9 +17,8 @@ from torch._dynamo.exc import FailOnRecompileLimitHit, RecompileError
 
 
 def reconstruction_phase(args, kwargs):
-    """The reconstruction call's explicit greedy, departure and replay modes."""
-    route = ('replay' if kwargs.get('decoder_kept_actions') is not None else
-             'departure' if kwargs.get('decoder_exploit') is not None else 'greedy')
+    """The reconstruction call's explicit greedy and replay modes."""
+    route = 'replay' if kwargs.get('decoder_kept_actions') is not None else 'greedy'
     return (route, kwargs.get('return_decoded', False), kwargs.get('decoder_candidates', False),
             kwargs.get('understanding') is not None, kwargs.get('candidate_basis') is not None,
             kwargs.get('keep_ideas') is not None)
@@ -27,8 +26,7 @@ def reconstruction_phase(args, kwargs):
 
 def output_walk_phase(args, kwargs):
     """Declared trial modes and optional semantic banks, never tensor widths."""
-    route = ('replay' if kwargs.get('kept_actions') is not None else
-             'departure' if kwargs.get('exploit_actions') is not None else 'greedy')
+    route = 'replay' if kwargs.get('kept_actions') is not None else 'greedy'
     sample = kwargs.get('sample_actions', args[4] if len(args) > 4 else False)
     basis = kwargs.get('basis', args[5] if len(args) > 5 else None)
     banks = (basis is not None, *(kwargs.get(key) is not None for key in

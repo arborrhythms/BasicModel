@@ -5,20 +5,11 @@ import json
 from dataclasses import replace
 import pytest
 import torch
-from Expectation import sample_alternative, retention_surprise
+from Expectation import retention_surprise
 from Layers import SymbolExpectation
 from Memory import LTM0
 from Meaning import ClosingImage, ConceptualMeaning, withheld_symbols
 from meaning_fixtures import symbol_prediction, estimate_meaning
-
-
-def test_inverse_cdf_never_selects_a_zero_probability_edge():
-    probabilities=torch.tensor([[0.,.1,.2,0.],[0.,.6,.3,0.]])
-    for draw, expected in ((0.,1),(.99999999,2)):
-        value=torch.full((2,1),draw).clamp_max(torch.nextafter(torch.tensor(1.),torch.tensor(0.)))
-        assert sample_alternative(probabilities,value).tolist()==[expected,expected]
-
-
 
 
 def test_native_activated_word_is_observed_by_handle_with_both_lanes(tmp_path,monkeypatch,eager_reading):

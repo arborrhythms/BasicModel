@@ -826,7 +826,7 @@ def acted(m, derivation):
     2026-12-07: "if act() is not voluntary chosen, no action happens"), and
     a test of the walk that speaks a held answer supplies it. Each act is
     formed and executed by the grammar's own ``act`` executor, as the
-    thought controller runs it (``test_whole_paths``); only the choice of
+    thought controller runs it (``test_sentence_path``); only the choice of
     ``act`` is supplied."""
     from dataclasses import replace
     from Meaning import ConceptualMeaning

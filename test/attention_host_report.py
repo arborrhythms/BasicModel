@@ -18,7 +18,7 @@ PROTECTED = set('ActionLearning BasicPercepts ChunkJournal ClauseJournal ClauseR
     'Memory MemoryConsolidation MereologicalCodes Mereology Models NumericPercepts Optimizer PartClosing '
     'PartsOfSpeech PerceptCollections PrependedSymbols Queries ReferenceClose ReferenceContext '
     'ReferenceParticipants ScalarPercepts Spaces Taxonomy ThoughtFaces ThoughtStream TimelineRead '
-    'WhereRegistry WholePaths data ConceptSpread Expectation Intuition'.split())
+    'WhereRegistry SentencePath data ConceptSpread Expectation Intuition'.split())
 
 
 def annotation(site):
@@ -53,7 +53,7 @@ def annotation(site):
             token in text for token in ('role_refs', 'bindings', 'constituents', '.roles', 'open_slots')):
         return ('Python meanings/references/bindings', 'design change',
                 'Traverse semantic roles, typed references, bindings or nested meaning objects used by the current owner.')
-    if module in ('Thoughts', 'ThoughtJournal', 'ThoughtEpisode', 'WalkTrials', 'SentenceCredit') or (
+    if module in ('Thoughts', 'ThoughtJournal', 'ThoughtEpisode', 'ThoughtSnapshot', 'SentenceCredit') or (
             module.startswith('Thought') and any(token in text for token in ('record', 'steps', 'trace', 'episode'))):
         return ('thought step record', 'design change',
                 'Read, restore or append a selected path/episode record; replace the variable Python record with a tensor representation.')

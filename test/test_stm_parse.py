@@ -128,7 +128,7 @@ def test_live_sentence_uses_heads_and_device_costs_without_index_replay(monkeypa
     from pathlib import Path
     from test_mm_xor import _fresh_model, _PROJECT
     from ParseForest import ParseForest
-    from WholePaths import operator_count, load_cost
+    from SentencePath import operator_count, load_cost
     model = _fresh_model(str(Path(_PROJECT) / 'data/XOR_grammar.xml'))[0]
     new_schedule = model._parse_program
     observed = []

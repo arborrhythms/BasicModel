@@ -27,7 +27,7 @@ def test_zero_temperature_keeps_the_score_function_gradient():
     assert step.stand_in.unary.grad.abs().sum() > 0
 
 
-def test_temperature_and_forced_mask_do_not_change_model_credit():
+def test_temperature_does_not_change_model_credit():
     step = layer()
     x = torch.tensor([[[1.], [2.], [3.]]])
     # Rules act at the end of the vine: the binary rule on the last pair, the
@@ -35,8 +35,7 @@ def test_temperature_and_forced_mask_do_not_change_model_credit():
     expected = torch.tensor([[-torch.inf, 5., -torch.inf, -torch.inf, 0., -torch.inf]]).softmax(-1)
     for temperature in (0., .25, 2.):
         step.temperature = temperature
-        _, _, route = step(x, masked_action=torch.tensor([1]))
-        assert route['departure_eligible'].gather(1, route['action'][:, None]).all()
+        _, _, route = step(x, sample=True)
         torch.testing.assert_close(route['probabilities'], expected)
         torch.testing.assert_close(route['probability'], expected.gather(1, route['action'][:, None]).squeeze(1))
 

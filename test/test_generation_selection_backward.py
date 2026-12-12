@@ -111,7 +111,7 @@ def test_native_sum_inverse_has_finite_pullback_on_nearly_collinear_codes(dtype)
 @pytest.mark.parametrize('streams', [1, 2])
 def test_report_keeps_the_whole_paths_realization_detached(streams):
     from Output import AnswerConstruction
-    from WholePaths import keep_output
+    from SentencePath import keep_output
     values = torch.nn.Parameter(torch.arange(1., streams+1))
     def output(x):
         return AnswerConstruction(x[:,None], None, x[:,None], x[:,None], x[:,None], (), tuple(map(str,x.tolist())))

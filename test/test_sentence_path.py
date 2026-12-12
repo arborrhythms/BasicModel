@@ -227,8 +227,8 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
         # Compare the forward and its writes before learning from distinct targets.
         monkeypatch.setattr(model, '_sentence_train_step', lambda loss: None)
         record = {}
-        import WholePaths
-        finish = WholePaths.finish
+        import SentencePath
+        finish = SentencePath.finish
         def observed(*args, **kwargs):
             path = finish(*args, **kwargs)
             record['root'] = path.observation['record'].root.detach().clone()
@@ -236,7 +236,7 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
             record['target'] = path.observation['target'].detach().clone()
             return path
         with monkeypatch.context() as patch:
-            patch.setattr(WholePaths, 'finish', observed)
+            patch.setattr(SentencePath, 'finish', observed)
             model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
                 batch_override=(model.inputSpace.prepInput([text]), torch.empty(1, 0)))
         store = model.symbolSpace.ltm_store
@@ -365,7 +365,7 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
 
 @pytest.mark.usefixtures('taught_models')
 def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch):
-    import WholePaths
+    import SentencePath
     from What import What, WhatAnswer
     from reading_fixtures import SourceOrder, push_action, pushing
     from test_motor_cortex import _small_model
@@ -402,7 +402,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             symbols.append(value)
             return encode(value)
         monkeypatch.setattr(model.motor_network, 'encode_symbols', capture_symbols)
-        output = WholePaths.output
+        output = SentencePath.output
         weight = model.motor_network.first.weight
         gradients = []
         def capture_output(*args, **kwargs):
@@ -414,7 +414,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             assert live and back[-1] is not None
             gradients.append((*live, back[-1]))
             return cost, construction, trace
-        monkeypatch.setattr(WholePaths, 'output', capture_output)
+        monkeypatch.setattr(SentencePath, 'output', capture_output)
         optimizer = model.getOptimizer(lr=.003)
         before = weight.detach().clone()
         model.runBatch(train=True, optimizer=optimizer, batchSize=1,
@@ -485,7 +485,7 @@ def test_thought_preview_keeps_scored_reference_arrivals_unchanged():
     from Meaning import ConceptualMeaning
     from chunk_fixtures import context
     from RowTime import encoder
-    from WholePaths import fields
+    from SentencePath import fields
     resolver, store, atoms = fixture()
     owner, point = resolver.components.owner, atoms[0]
     word = recurrent_word(owner.interpret, [97], (), form='arrival-word')

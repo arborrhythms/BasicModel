@@ -75,15 +75,15 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         commits.append((selected, result[0][0].detach().clone(), result[0][1].clone()))
         return result
     monkeypatch.setattr(m, '_commit_sentence', capture_commit)
-    import WholePaths
-    finish = WholePaths.finish
+    import SentencePath
+    finish = SentencePath.finish
     def capture(owner, state, *args, **kwargs):
         result = finish(owner, state, *args, **kwargs)
         alternative = kwargs.get('base') is not None
         observed.append((alternative, state[1][15].detach().clone(),
                          state[0][0].detach().clone(), float(result.parts.detach().sum())))
         return result
-    monkeypatch.setattr(WholePaths, 'finish', capture)
+    monkeypatch.setattr(SentencePath, 'finish', capture)
     backward = m._backward_training_loss
     updates = []
     def update(total, *args, **kwargs):

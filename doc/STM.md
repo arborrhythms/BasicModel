@@ -416,8 +416,7 @@ extent, so a request that did not change finds the next word. Where the
 returned set holds a word concept, the grammar may interpret the occurrence
 selected by the attention request: the call is made with probability `architecture.interpretBias` (1 by
 default), and the chooser decides the rest, interpret or abstain.
-Interpretation supplies one word to the grammar. Whole-path comparison
-credits departures in these choices. During the reading lesson each taught
+Interpretation supplies one word to the grammar. During the reading lesson each taught
 request and grammar decision contributes its cross entropy.
 
 **The walk's log in episodic memory** ("make the log
@@ -1207,7 +1206,7 @@ stamp, which replay resolves the same way. A derivation's pair is the path
 minimum over premise $p$, match support $m^+$ (1 for a direct identity) and
 rule $r$, $(\min(p^+, m^+, r^+), \min(p^+, m^+, r^-))$, recomputed on replay.
 A new thought idea is pushed at the end of the vine like any arrival, and a
-thought that finds every node of the tree held raises. Trial restoration restores the active stream count
+thought that finds every node of the tree held raises. A snapshot's restore (`ThoughtSnapshot.restore`) restores the active stream count
 with the fixed buffers. See [Architecture](Architecture.md), "Retained
 grammatical occurrences".
 
@@ -1225,7 +1224,7 @@ recent store) or by stream and chunk (thought stores).
 
 A new thought idea takes a tick of the one model clock that sentences use
 ("One clock"), on the same ladder; reads and updates keep
-its stamp, and trial rollback puts the clock back. Nothing else puts it back:
+its stamp, and a snapshot's restore puts the clock back. Nothing else puts it back:
 each tick also passes the last row's time in `Ideas`, so a stamp is unique
 across epochs as well as within one. Clearing STM at the epoch reset still
 expires each thought store together with its view records, and an old
@@ -1248,6 +1247,6 @@ maximum in every stream and chunk up front would cost far more memory than
 thoughts use, so a store grows only to the exact count its current thought
 needs, and its contents are never truncated. Reconstructing these transient
 buffers preserves the store owner; replacing a thought invalidates its old
-view, and trial rollback restores the saved owner generation and content
+view, and a snapshot's restore restores the saved owner generation and content
 size. Standalone stores without a sentence owner retain their original
 construction bound.

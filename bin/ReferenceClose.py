@@ -381,7 +381,7 @@ class ReferenceClose(nn.Module):
                      for location, context in self.context_records((frame,)).values())
 
     def logits(self, features, cue=None):
-        """Score the retained alternatives for the ordinary departure choice."""
+        """Score the retained alternatives of the choice."""
         return features.detach() @ self.policy.clone()
 
     def cue(self, value):
@@ -723,7 +723,7 @@ class ReferenceClose(nn.Module):
         return best if best >= 0 else None
 
     def choose(self, plan, choices, features, logits, *, forward_identity=None, individuals=None):
-        """The zero-logit dummy wins ties; a departure takes the next option.
+        """The zero-logit dummy wins ties.
 
         Candidate indices at the fixture seam retain their existing meaning.
         The recorded menu includes the dummy at index zero, including when
@@ -733,17 +733,11 @@ class ReferenceClose(nn.Module):
         greedy = self.select(choices, logits, forward_identity=forward_identity,
                              individuals=individuals)
         greedy = 0 if greedy is None else greedy + 1
-        if choices:
-            top = menu.detach().argsort(descending=True, stable=True)[:2]
-            alternate = int(torch.where(top[0] == greedy, top[1], top[0]))
-        else:
-            alternate = greedy
-        departed = bool(choices) and len(plan['decisions']) == plan['departure']
-        selected = alternate if departed else greedy
+        selected = greedy
         probabilities = menu.softmax(0)
         decision = dict(candidates=(None, *choices), features=features,
             logits=menu, probabilities=probabilities, greedy=greedy,
-            selected=selected, next=alternate, departed=departed,
+            selected=selected,
             forward_identity=forward_identity)
         plan['decisions'].append(decision)
         return (None if selected == 0 else selected-1), decision
@@ -846,7 +840,7 @@ class ReferenceClose(nn.Module):
                 token=scalar['candidate'],perception=True)
         return result
 
-    def finish_thought_bind(self, plan, *, departure=False, logits=None):
+    def finish_thought_bind(self, plan, *, logits=None):
         """Select from a held, already paid menu; only episode advantage trains it."""
         from ThoughtReferences import fill, open_slots, with_slots
         meaning, role = plan['meaning'], plan['role']
@@ -854,7 +848,7 @@ class ReferenceClose(nn.Module):
         individuals, records, base = plan['individuals'], plan['records'], plan['base']
         if logits is None:
             logits = self.logits(features, cue)
-        index, decision = self.choose(dict(decisions=[], departure=0 if departure else -1),
+        index, decision = self.choose(dict(decisions=[]),
             choices, features, logits, forward_identity=plan['forward_identity'], individuals=individuals)
         plan['decision'] = decision
         if index is None:
@@ -1132,14 +1126,14 @@ class ReferenceClose(nn.Module):
 
     from MemoryActivity import read_stream as _read_stream
     @_read_stream('stream')
-    def preview(self, clause, chunks, *, document=None, position=None, stream=None, departure=-1, reading=None):
+    def preview(self, clause, chunks, *, document=None, position=None, stream=None, reading=None):
         """One decision per constituent, reading the retained chunk field."""
         records = self.accessible(chunks,stream=stream,include_pool=True)
         individuals = self.individuals(records)
         pending_names = self.pending_names(clause, individuals, stream)
         items, cost = [], self.policy.new_zeros(())
         plan = dict(items=items, records=records, pending_names=pending_names,
-                    decisions=[], departure=int(departure), stream=stream)
+                    decisions=[], stream=stream)
         handles, introductions, local_bindings = {}, {}, {}
         for site in self.sites(clause, pending_names=pending_names):
             node = site['node']

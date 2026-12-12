@@ -63,7 +63,7 @@ class Inventory:
                     elif 'word_step' in name or name.endswith(('compose_word', 'read_field')):
                         phase = 'word step'
                     elif ('_commit_sentence' in name or module in ('SentenceClose', 'SentenceClosing')
-                          or module == 'WholePaths' and code.co_name in ('finish', 'keep_output')
+                          or module == 'SentencePath' and code.co_name in ('finish', 'keep_output')
                           or module == 'SentenceTraining' and code.co_name == 'finish_sentence'):
                         phase = 'close'
             frame = frame.f_back

@@ -1,7 +1,6 @@
 """Fork, exact alternatives and shape contracts for the second repair."""
 from dataclasses import replace
 from types import SimpleNamespace
-import pytest
 import torch
 
 
@@ -59,39 +58,6 @@ def test_binding_layout_is_row_local_with_all_masked_candidates():
         torch.testing.assert_close(a[1], c[1])
         torch.testing.assert_close(a[3][0], b[3][0])
     assert [bool(option[3][0, 0]) for option in third] == [False, False, True, True, False]
-
-
-@pytest.mark.parametrize('repeated', [False, True])
-@pytest.mark.parametrize('padded', [False, True])
-def test_large_menu_exact_representatives_match_pairwise_contract(monkeypatch, repeated, padded):
-    from Language import OperationSelectionLayer
-    B, N, D, R = 4, 4, 4, 50
-    x = torch.randn(B, N, D)
-    depth = torch.tensor([4, 3, 1, 0])
-    if repeated:
-        x[:, 1:] = x[:, :1]
-    if padded:
-        x = torch.where((torch.arange(N)[None] < depth[:, None])[..., None], x, 0.)
-    nb, nu = (N - 1) * R, N * R
-    candidates = torch.randn(B, nb + nu + 1, D)
-    candidates[:, 1:20] = candidates[:, :1]
-    candidates[:, 111:125] = x[:, 0, None]
-    for position in range(N-1):
-        candidates[:, position*R+30:position*R+40] = x[:, position, None]
-        candidates[:, position*R+40:position*R+50] = x[:, position+1, None]
-    for position in range(N):
-        candidates[:, nb+position*R:nb+position*R+20] = x[:, position, None]
-    logits = torch.randn(B, nb + nu + 1)
-    logits[0, 1:4] = -torch.inf
-    ids = torch.full((B, nb + nu + 1, 2), -1, dtype=torch.long)
-    ids[:, 3:10, 0] = 2**60
-    ids[:, 10:20, 0] = 2**60 + 1  # distinct even at identical float payload
-    args = (x, depth, candidates, logits, torch.tensor([0, 1, nb+1, nb+nu]), nb, nu, R, R)
-    kwargs = dict(reference_ids=ids, stop_exact=torch.tensor([False, True, True, False]))
-    grouped = OperationSelectionLayer._distinct_departures(*args, **kwargs)
-    monkeypatch.setattr(torch.compiler, 'is_compiling', lambda: True)
-    paired = OperationSelectionLayer._distinct_departures(*args, **kwargs)
-    assert torch.equal(grouped, paired)
 
 
 def test_deferred_reference_variant_batching_preserves_operand_gradients():

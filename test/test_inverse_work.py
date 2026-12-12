@@ -23,7 +23,7 @@ class Unary(torch.nn.Module):
 
 def language(ops):
     from Language import LanguageSpace
-    owner = SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace(exploration_fraction=.5, exploration_temperature=1.), _generate_binary_ops=(), _generate_unary_ops=ops)
+    owner = SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace(), _generate_binary_ops=(), _generate_unary_ops=ops)
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(owner)
     owner.generate_unary_step = MethodType(LanguageSpace.generate_unary_step, owner)
@@ -82,9 +82,9 @@ def test_repeated_inverse_states_preserve_walk_choices_gradients_and_optimizer_s
         optimizer.state[op.scale]['momentum_buffer'] = torch.full_like(op.scale, .1)
         optimizer.zero_grad(set_to_none=True)
         calls.clear()
-        trace = torch.zeros(2, 12, dtype=torch.long)
+        trace = torch.tensor([[0]*9+[9, -1, -1]]*2)
         result = BasicModel._output_generate_walk(model, event, 12, require_symbols=False,
-            exploit_actions=trace, departure=torch.tensor([9, 9]), return_candidates=True)
+            kept_actions=trace, return_candidates=True)
         result[0].sum().backward()
         gradient = (event.grad.clone(), op.scale.grad.clone())
         optimizer.step()
@@ -165,8 +165,7 @@ def test_rejected_unary_leaves_its_existing_optimizer_momentum_untouched(monkeyp
     optimizer = torch.optim.SGD([selected.scale, rejected.scale], lr=.01, momentum=.9)
     optimizer.state[rejected.scale]['momentum_buffer'] = torch.full_like(rejected.scale, .1)
     result = BasicModel._output_generate_walk(model, event, 6, require_symbols=False,
-        exploit_actions=torch.tensor([[0, 0, 2, 2, 2, 2]]), departure=torch.tensor([6]),
-        return_candidates=True)
+        kept_actions=torch.tensor([[0, 0, 2, -1, -1, -1]]), return_candidates=True)
     result[0].sum().backward()
     assert selected.scale.grad is not None and torch.isfinite(selected.scale.grad)
     assert rejected.scale.grad is None

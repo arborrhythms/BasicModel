@@ -4,7 +4,7 @@ import torch
 
 def test_repeated_reader_uses_one_parameter_and_updates_after_backward():
     from Layers import Error
-    from WholePaths import objectives
+    from SentencePath import objectives
     from types import SimpleNamespace
     weight = torch.nn.Parameter(torch.arange(36, dtype=torch.float64).reshape(6,6)/36)
     scale = torch.linspace(.5,1.,6,dtype=torch.float64)
@@ -22,7 +22,7 @@ def test_repeated_reader_uses_one_parameter_and_updates_after_backward():
 
 def test_the_readings_costs_and_round_credit_count_once():
     from Layers import Error
-    from WholePaths import objectives
+    from SentencePath import objectives
     from types import SimpleNamespace
     active = torch.ones(1, dtype=torch.bool)
     for separate in ('chooser', 'compose_policy'):

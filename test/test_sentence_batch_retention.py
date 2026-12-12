@@ -186,7 +186,7 @@ def test_sequential_pair_publication_matches_ordinary_writer(device):
 
 def test_kept_output_is_the_paths_and_retains_prior_packed_output_where_absent(device):
     from Output import AnswerConstruction
-    from WholePaths import keep_output
+    from SentencePath import keep_output
     def path(name, width):
         values = torch.arange(3 * width, device=device).reshape(3, width) + 10 * name
         answer = AnswerConstruction(values, None, values, values, values, (), tuple(str(name) for _ in values))

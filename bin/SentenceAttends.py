@@ -561,7 +561,7 @@ class LoopOperators(NamedTuple):
     first_done: torch.Tensor
     failed: torch.Tensor | None = None
     # The row's one output as its cost reads its length
-    # (``WholePaths.answer_length``): ``(length [B], capacity)``, the columns
+    # (``SentencePath.answer_length``): ``(length [B], capacity)``, the columns
     # it is read from (:meth:`Attends.output_readings`) of every column it can
     # be painted in. ``None`` where the looks kept no STM.
     answer: tuple | None = None
@@ -1652,7 +1652,7 @@ class Attends:
 
     def operators(self):
         """What the cost of the path reads of its compose loop
-        (``WholePaths.operator_count``, ``WholePaths.not_trying``): the
+        (``SentencePath.operator_count``, ``SentencePath.not_trying``): the
         rounds each row took before its ``done`` ``[B]``, whatever each took
         (a look, one that found nothing among them, a ``enqueue``, or a rule, one that
         applied nothing among them: a chooser that can take an operator

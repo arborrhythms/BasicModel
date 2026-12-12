@@ -7,7 +7,7 @@ import torch
 
 def test_output_retains_last_active_sentence_per_stream():
     from Output import AnswerConstruction
-    from WholePaths import keep_output
+    from SentencePath import keep_output
 
     model = NS()
     def path(values, texts, actions):
@@ -27,7 +27,7 @@ def test_output_retains_last_active_sentence_per_stream():
 
 def test_only_the_admitted_reconstruction_trains_at_sentence_exit():
     from Layers import Error
-    from WholePaths import objectives
+    from SentencePath import objectives
     active = torch.ones(1, dtype=torch.bool)
     parameter = torch.nn.Parameter(torch.tensor(1.))
     errors = Error(row_mask=active)
@@ -49,7 +49,7 @@ def test_only_the_admitted_reconstruction_trains_at_sentence_exit():
 
 def test_reconstruction_gradient_follows_the_sentences_present_streams():
     from Layers import Error
-    from WholePaths import objectives
+    from SentencePath import objectives
     active = torch.tensor([True, True, False])
     value = torch.ones(3, requires_grad=True)
     errors = Error(row_mask=active)
@@ -168,9 +168,9 @@ def test_extension_attachment_keeps_reference_plans_on_the_scored_clause(tmp_pat
     # or chooser events. Supply the native carry's empty cost columns too.
     model.inputSpace._word_active_mask = torch.ones(1, 4, dtype=torch.bool)
     lang[15] = torch.full((1, 12), -1, dtype=torch.long)
-    lang[28] = torch.full((1, 12), -1, dtype=torch.long)
-    lang[29] = torch.full((1, 4, 3), -1, dtype=torch.long)
-    lang[30] = torch.zeros(1, 12, dtype=torch.long)
+    lang[27] = torch.full((1, 12), -1, dtype=torch.long)
+    lang[28] = torch.full((1, 4, 3), -1, dtype=torch.long)
+    lang[29] = torch.zeros(1, 12, dtype=torch.long)
     field = ConceptualField(torch.empty(0,dtype=torch.long), point.new_zeros(0,1,4,2),
         point.new_zeros(1,4,2), point.new_zeros(1,4,2), None)
     record = SentenceUnderstanding(root,root[:,None].expand(-1,3,-1),depth,root[:,None],
@@ -202,7 +202,7 @@ def test_extension_attachment_keeps_reference_plans_on_the_scored_clause(tmp_pat
 
 def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, monkeypatch, eager_reading):
     import SentenceField
-    import WholePaths
+    import SentencePath
     from SentenceAttends import Attends
     from test_item17_echo import echo
     from test_item17_places import model_for, nominate
@@ -213,7 +213,7 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': ['Felix'], 'validation': []})
-        reconstruct, look, objectives = SentenceField.reconstruction, Attends.run, WholePaths.objectives
+        reconstruct, look, objectives = SentenceField.reconstruction, Attends.run, SentencePath.objectives
         opened, events, returned = [], [], []
 
         def inverted(owner, field, **kwargs):
@@ -241,7 +241,7 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
 
         monkeypatch.setattr(SentenceField, 'reconstruction', inverted)
         monkeypatch.setattr(Attends, 'run', observed)
-        monkeypatch.setattr(WholePaths, 'objectives', measured)
+        monkeypatch.setattr(SentencePath, 'objectives', measured)
         echo(model, 0, 'This is Felix.', train=True, optimizer=model.getOptimizer())
         assert events.count('inverse') == 1 and 'look' in events
         assert events[0] == 'inverse' and events[-1] == 'cost'

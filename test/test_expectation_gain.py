@@ -2,7 +2,7 @@
 import copy
 import pytest
 import torch
-from Expectation import ActivationPredictor, PerceptMoments, gain_field, alternative_probabilities
+from Expectation import ActivationPredictor, PerceptMoments, gain_field
 from Layers import SymbolExpectation
 from WordExpectation import word_distribution
 
@@ -70,15 +70,6 @@ def test_word_forecast_never_feedbacks_prediction_and_only_attenuates():
     changed = words.clone(); changed[:,2:] = .25
     other = word_distribution(head, changed, bank, valid, targets)
     torch.testing.assert_close(before.activation[:,:3], other.activation[:,:3])
-
-
-def test_alternative_mixture_has_positive_floor_and_validates_settings():
-    logits = torch.tensor([[100., -100., -torch.inf], [-torch.inf,-torch.inf,-torch.inf]])
-    probability = alternative_probabilities(logits, fraction=.2, temperature=.7)
-    torch.testing.assert_close(probability[0], torch.tensor([.9,.1,0.]))
-    assert torch.equal(probability[1], torch.zeros(3))
-    for kwargs in (dict(fraction=0,temperature=1),dict(fraction=.5,temperature=0)):
-        with pytest.raises(ValueError): alternative_probabilities(logits, **kwargs)
 
 
 def test_unlabelled_admitted_word_has_no_prior_and_passes_whole():
@@ -149,20 +140,3 @@ def test_symbol_gain_keeps_native_identity_and_inactive_row_context():
     assert gained[5][1,0] == activation[1,0]  # inactive row is untouched
     field.anticipate(gained)
     torch.testing.assert_close(field.pending[3][1,2], torch.tensor([1.,0.]))
-
-
-
-
-def test_departure_policy_uses_expectation_free_logits_and_exact_proposal_credit():
-    from Language import OperationSelectionLayer
-    chooser = OperationSelectionLayer(d_model=4)
-    chooser.exploration_fraction = .2
-    logits = torch.tensor([[100., 1000., -100.]]).expand(1024,-1)
-    free = torch.zeros_like(logits)
-    selected, probabilities, valid, correction = chooser.select_logits(logits,
-        structural=(False,)*3, masked_action=torch.ones(1024,dtype=torch.long),
-        alternative_logits=free, return_proposal=True)
-    assert valid.all() and not selected.eq(1).any()
-    assert .4 < float(selected.eq(0).float().mean()) < .6
-    torch.testing.assert_close(correction, torch.full((1024,),2.))
-    assert probabilities[:,1].eq(1).all()
