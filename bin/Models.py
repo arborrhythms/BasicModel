@@ -6418,10 +6418,8 @@ class BasicModel(BaseModel):
         # A thought of the sentence's path is not credited: its choice
         # carries no policy graph.
         policy_grad = walk is None
-        from RowTime import compared
-        requests = tuple(None if a is None else replace(a.request,
-            roles=compared(self, a.request.roles)) for a in actions)
-        viewed = replace(viewed, roles=compared(self, viewed.roles))
+        # Each request and the active thought are read as whole intensions.
+        requests = tuple(None if a is None else a.request for a in actions)
         # Each request is scored by its operator's row, and the chooser reads
         # the row's STM tree as it does for every operator.
         operators = tuple(None if a is None else a.semantic_id for a in actions)
@@ -10985,8 +10983,6 @@ class BasicModel(BaseModel):
         else:
             idea = self._generation_read(idea, record=structure,
                 charge=walk_options is None)
-        from RowTime import compared
-        idea = compared(self, idea, tick=self.__dict__.get('_produced_when'))
         # A prepared answer may be trained after a no-grad capture,
         # without entering forward/runBatch's anchor setup first.
         _ensure_grad_anchors(idea.device, (idea.dtype,))
@@ -14687,9 +14683,8 @@ class BasicModel(BaseModel):
         if proposed_actions is not None:
             proposed_actions = type(proposed_actions)(*(own(value) for value in proposed_actions))
 
-        from GenerateOccupation import bank as occupation_bank, clock as occupation_clock
+        from GenerateOccupation import bank as occupation_bank
         forecast_bank = occupation_bank(language) if forecast_bank is None else forecast_bank
-        forecast_time = occupation_clock(language, event, forecast_bank)
 
         def cond(t, stack, depth, emitted, count, actions, alternatives, progressing, unary_run, tops,
                  exact_path, residuals, features, stacks, depths, counts, unaries, exacts,
@@ -14736,7 +14731,7 @@ class BasicModel(BaseModel):
                 from GenerateOccupation import forecast, features as occupation_features
                 expected_arguments = forecast(language, emitted, count,
                     orders=None if reference_orders is None else reference_orders[emitted_refs],
-                    now=forecast_time, bank=forecast_bank)
+                    bank=forecast_bank)
                 if expected_arguments is not None:
                     menu = menu._replace(occupation=occupation_features(language, parent,
                         menu.left, menu.right, expected=expected_arguments))
@@ -25557,15 +25552,6 @@ class BasicModel(BaseModel):
                                valid=bank.valid,boosts=bank.weights.detach()))
         stm=getattr(self.conceptualSpace,'stm',None)
         symbol_q=BracketKeys._pool(stm.snapshot(detach=True) if stm is not None else None)
-        from RowTime import compared, how_far_back
-        concept_q = None if concept_q is None else compared(self, concept_q)
-        symbol_q = None if symbol_q is None else compared(self, symbol_q)
-        for space in spaces:
-            key = space['keys']
-            if space['id'] in (ga.SPACE_STM, ga.SPACE_LTM):
-                space['score_keys'] = compared(self, key)
-            elif space['id'] == ga.SPACE_INPUT and self.perceptualSpace.subspace.nWhen:
-                space['score_keys'] = torch.cat((key[..., :-4], how_far_back(self.present_code(), key[..., -4:])), -1)
         work=getattr(self,'_attention_meters',()) or None
         if work is not None and not charge:
             from copy import copy

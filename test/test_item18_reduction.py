@@ -102,13 +102,13 @@ def test_23_9_all_retained_occurrences_supply_exclusion_after_mtm_expires():
         torch.testing.assert_close(histories[0][name], histories[1][name], rtol=0, atol=0)
 
 
-def test_43_writes_at_one_present_share_its_stamp_and_take_distinct_names():
+def test_43_writes_at_one_present_take_distinct_names_and_no_time():
     from Memory import LTM0
-    from RowTime import encoder
     store = LTM0(16, capacity=4)
-    store._model_present_code = lambda: encoder().encode(9)
+    store._model_present = lambda: 9
     rows = [store.append_idea(torch.eye(16)[i]) for i in range(2)]
-    assert [int(encoder().decode_index(store.entry_time(row))) for row in rows] == [9, 9]
+    for i, row in enumerate(rows):
+        assert torch.equal(store.slots[row], torch.eye(16)[i])
     assert [store.row_name(row) for row in rows] == [1, 2]
 
 
@@ -155,15 +155,15 @@ def test_23_13_promotion_without_actual_events_keeps_the_current_mtm_value(menti
                                seed(symbol, current), rtol=0, atol=0)
 
 
-def test_43_a_new_thought_advances_past_retained_occurrence_times():
-    from RowTime import encoder
+def test_43_a_new_thought_advances_the_clock_and_leaves_retained_rows_as_written():
     from test_item6_2_thinking import world
     model, registry, store, (reference, _, _) = world()
+    before = model.present()
     for _ in range(4):
         store.append_idea(registry._payload(reference))
     saved = store.slots[:len(store)].clone()
     now = model._advance_when_time()
-    assert now > max(int(encoder().decode_index(store.entry_time(i))) for i in range(len(store)))
+    assert now > before
     torch.testing.assert_close(store.slots[:len(store)], saved, rtol=0, atol=0)
 
 

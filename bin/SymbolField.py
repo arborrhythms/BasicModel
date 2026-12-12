@@ -299,7 +299,7 @@ def replay_transitions(owner, store, batch_size):
     point = store.slots[before].detach().to(bank)
     forecast = owner.predict_sequence(source, 1,
         fallback=point if point.shape[-1] == owner.concept_dim else None,
-        stamp=store.time.index_select(0, before).to(bank.device), previous=previous)[:, 0]
+        previous=previous)[:, 0]
     valid = target.ne(0).any(dim=(1, 2))
     if point.shape[-1] != owner.concept_dim:
         valid = valid & source.ne(0).any(dim=(1, 2))

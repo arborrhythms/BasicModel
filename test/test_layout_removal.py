@@ -37,7 +37,8 @@ def test_resolved_sentence_compresses_to_one_idea_without_composing_edges():
     assert not hasattr(store, '_semantic_rows')
     assert store.referent_of(row) == ('sym', ids[0])
     torch.testing.assert_close(store.slots[row, :12], clause.point[:12])
-    assert bool(store.entry_time(row).ne(0).any())
+    # The store writes no time: the row's is the clause's own.
+    torch.testing.assert_close(store.entry_time(row), clause.point[store.when_start:store.when_start + 4], rtol=0, atol=0)
 
 
 def pending_chain():

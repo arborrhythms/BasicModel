@@ -341,7 +341,7 @@ class Evaluation:
             self.refs[at, role] = identity
         if rule.method_name == 'bind':
             bound = (None if seats[2] < 0 else
-                     self.held.read(self.control.held_bind[at].tolist(), seat=seats[2], relative=True))
+                     self.held.read(self.control.held_bind[at].tolist(), seat=seats[2]))
             operands.append(self.program.operation_values[at, 1:2] if bound is None else bound[None])
             refs.append(self.recorded_ref(at, 1))
         head = 2 if getattr(rule, 'clause_form', None) == 'S' else getattr(rule, 'head_role', 0)

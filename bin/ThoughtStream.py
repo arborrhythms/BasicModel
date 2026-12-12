@@ -565,9 +565,9 @@ def write(model, meaning, *, row, _active=None, _bound=None):
         mtm = None if owner is None else owner.mtm
         token = None if mtm is None or identity is None else mtm.token_of(identity)
         if token is not None and point is not None:
-            from RowTime import encoder
+            from RowTime import present_tick
             from MemoryLink import Occurrence
-            when = int(encoder().decode_index(store.entry_time(result)))
+            when = present_tick(store)
             token = owner.link(Occurrence(store.occurrence_of(result),
                 referent=mtm.entries[token].kind, selected=token), {},
                 value=point, where=None, when=when, stream=row)

@@ -58,15 +58,7 @@ def bank(language):
             pad(owner._bank_addresses, (0, missing), value=-1))
 
 
-def clock(language, like, bank):
-    """A tensor-only time read, invariant during this generate walk."""
-    if not bank:
-        return None
-    model = language.parts_of_speech.owner._model
-    return model.present_code().to(like).expand(len(like), -1)
-
-
-def forecast(language, emitted, count, *, orders=None, now=None, bank):
+def forecast(language, emitted, count, *, orders=None, bank):
     """The shared head predicts the next place from typed emitted terminals."""
     from Expectation import ActivationPredictor, SymbolRead, symbol_activations
     if not bank:
@@ -79,7 +71,6 @@ def forecast(language, emitted, count, *, orders=None, now=None, bank):
     context = ActivationPredictor.context_by_order(emitted, occupied, orders, owner._bank_order_count)
     source = symbol_activations(keys, emitted, occupied, key_orders=key_orders,
                                 value_orders=orders)
-    inputs = (keys, context, source) if now is None else (keys, context, source, now)
-    logits = owner._inter_predictor(*owner._prediction_inputs(inputs, orders=key_orders))
+    logits = owner._inter_predictor(*owner._prediction_inputs((keys, context, source), orders=key_orders))
     read = SymbolRead(keys, logits.detach().sigmoid(), 0., 1e-6, 'clip', addresses)
     return language.parts_of_speech.expected_arguments(read, emitted)

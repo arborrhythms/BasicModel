@@ -104,7 +104,7 @@ def test_direction_and_competing_successors_control_consolidation():
         interpret=SimpleNamespace(define=lambda a, b: published.append((a, b))))
     by_id = dict(zip((word, obj, foil), points))
     def observe(source, target):
-        ends = [record(store, by_id[cid], cid, torch.zeros(4)) for cid in (source, target)]
+        ends = [record(store, by_id[cid], cid) for cid in (source, target)]
         store.parts.add_transition(*ends)
         consolidate(reader, store, source, target)
 

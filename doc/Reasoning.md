@@ -93,12 +93,14 @@ identity or membership; there is no further unification.
 Time adds no relation kind: a relation's readings come only from the types of
 its two referents (conditional, attribution, definition, subsumption, equality,
 part; `Relations.readings`). Before and after are read from the events themselves,
-an identity's timeline or the rows' stamps, and cause is a conditional between
-two situations whose stamps run from antecedent to consequent:
-`relation_evidence` skips an implication whose antecedent was stamped after its
-consequent. Tense adds no time either. `.when` is model time, the moment a
-sentence was read; a phase question is answered by content entailment over the
-event's recorded case, never by a stamp (`TimelineRead.case_coverage`), and a
+an identity's timeline or the order the store wrote its rows in, and cause is
+a conditional between two situations written antecedent first:
+`relation_evidence` skips an implication whose antecedent was written after its
+consequent. An occurrence the store holds is a situation by being one; its
+time wires are not inspected (`ClauseRows.part_row`). Tense adds no time
+either. `.when` is model time, given to a percept at its creation; a phase
+question is answered by content entailment over the
+event's recorded case, never by a time (`TimelineRead.case_coverage`), and a
 fragment of the requested content proves neither completion nor its negation.
 An event whose phase no marker selected is unknown about its phase, never read
 as present.

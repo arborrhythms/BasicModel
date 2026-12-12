@@ -393,10 +393,11 @@ words of an output comes from it.
 **Time.** The model has one time: "one integer clock and one sinusoidal
 encoding of it". The clock is an integer on the model, and
 its code is made in one place and held on the model beside it, where every
-reader reads it. A concept's `.when` is the stamp of that clock at the
-concept's moment, and it stays with the concept, which is opaque. The chooser
-and the operators are given the present in the same code, with a *comparator*
-that tells "how far back in history the concept they have recalled is". Any
+reader reads it. A percept's `.when` is the code of that clock at the
+percept's creation; it is composed into the concept, which is opaque: a
+reader uses the composed intension as a whole and takes no age out of it,
+and a store writes no time over a row. The present is on proprioception's
+record, in the same code. Any
 temporal value a network reads is "sinusoidal (continuous), not incremental
 (ticks)"; the integer is for what is not learned. The
 same holds of any count or position: no learned weight reads an integer, and

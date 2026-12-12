@@ -35,7 +35,7 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     assert int(store.concept_ids[row_a]) == 5 and int(store.concept_ids[row_b]) == -1
     assert int(store.identity_ids[row_b]) == 9 and int(store.identity_ids[row_a]) == -1
 
-    # Inner-product recall without and with .when filter.
+    # Inner-product recall over the whole intension, without and with a .where filter.
     scores, idx = store.recall_intension(store.slots[row_b], top_k=2)
     assert int(idx[0]) == row_b and float(scores[0]) > 0.99
 
@@ -43,7 +43,7 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     assert int(idx_raw[0]) == row_b and float(scores_raw[0]) > 0.8 and float(scores_raw[0]) > float(scores_raw[1])
 
     scores_w, idx_w = store.recall_intension(
-        store.slots[row_a], top_k=2, where=store.slots[row_a, 16:28], when=store.slots[row_a, 28:32])
+        store.slots[row_a], top_k=2, where=store.slots[row_a, 16:28])
     assert int(idx_w[0]) == row_a and float(scores_w[0]) > 0.99
 
     # Batched query [B, D]

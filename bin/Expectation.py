@@ -245,11 +245,10 @@ class ActivationPredictor(nn.Module):
         hidden = int(hidden)
         if hidden < 1:
             raise ValueError('activation predictor hidden width must be positive')
-        # Mean + recent STM (2D), two field lanes (2D), and recent age (4).
-        # The final four coordinates have a fixed position at construction.
-        self.now_start = 4 * self.width
-        self.register_buffer('_empty_now', torch.zeros(1, 4), persistent=False)
-        self.context = nn.Sequential(nn.Linear(self.now_start + 4, hidden), nn.Tanh(),
+        # Mean + recent STM (2D) and two field lanes (2D), each a whole
+        # intension. No time is given beside them: what time they hold is
+        # in them, and the present is on proprioception's record.
+        self.context = nn.Sequential(nn.Linear(4 * self.width, hidden), nn.Tanh(),
                                      nn.Linear(hidden, 2 * self.width))
         self.local = nn.Linear(4, 2)
 
@@ -257,32 +256,25 @@ class ActivationPredictor(nn.Module):
                               missing_keys, unexpected_keys, error_msgs):
         state_dict.pop(prefix + 'participant_update', None)
         state_dict.pop(prefix + 'participant_offset', None)
+        # A checkpoint from before 2026-12-11 has four more inputs, the age
+        # of the recent context: they are dropped.
+        first = prefix + 'context.0.weight'
+        held = state_dict.get(first)
+        if held is not None and held.shape[-1] == 4 * self.width + 4:
+            state_dict[first] = held[..., :4 * self.width]
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
-    def forward(self, keys, context, activation=None, now=None, key_orders=None,
-                key_age=None, age_start=None):
-        """``keys`` are the bank as it is held, made once a sentence. Where
-        ``key_age`` is given, it stands for the four coordinates of each key
-        from ``age_start`` (their stamps in the bank), so that only those are
-        made at each arrival; the key read is the whole key, normalized."""
+    def forward(self, keys, context, activation=None, key_orders=None):
+        """``keys`` are the bank as it is held, made once a sentence, and
+        each is read as the whole intension it is, normalized."""
         keys, context = keys.detach(), context.detach()
         if (keys.shape[-1] != self.width or context.shape[0] != keys.shape[0]
                 or context.shape[-1] != 2 * self.width or context.ndim not in (2, 3)):
             raise ValueError('activation predictor requires native keys and field/STM context')
-        if key_age is None:
-            stamp = key_age = keys[..., :0]
-            age_start = 0
-        else:
-            key_age = key_age.detach().to(keys)
-            stamp = keys[..., age_start:age_start + key_age.shape[-1]]
-            if key_age.shape != stamp.shape:
-                raise ValueError('key ages must match the stamps they stand for')
-        # The norm of each key with its age in place of its stamp (as
-        # F.normalize takes it); no copy of the bank is made or kept.
-        norm = (keys.square().sum(-1) - stamp.square().sum(-1)
-                + key_age.square().sum(-1)).clamp_min(0.).sqrt().clamp_min(1e-12)
-        span = slice(age_start, age_start + key_age.shape[-1])
+        # The norm of each key (as F.normalize takes it); no copy of the
+        # bank is made or kept.
+        norm = keys.square().sum(-1).sqrt().clamp_min(1e-12)
         activation = (keys.new_zeros(*keys.shape[:2], 2) if activation is None else activation.detach())
         if activation.shape != (*keys.shape[:2], 2):
             raise ValueError('symbol activation must retain both evidence lanes')
@@ -304,22 +296,14 @@ class ActivationPredictor(nn.Module):
         # at once (4.2 GB for the production bank).
         mix = (activation / norm[..., None])[:, None] * same_f[None, :, :, None]
         field = torch.einsum('bonl,bnd->bold', mix, keys)
-        field = torch.cat((field[..., :span.start], field[..., span] + torch.einsum(
-            'bonl,bnk->bolk', mix, key_age - stamp), field[..., span.stop:]), -1)
         mass = torch.einsum('bnl,on->bol', activation.to(same_f), same_f)
         field = field / mass.clamp_min(1.)[..., None]
-        now = self._empty_now.to(context).expand(keys.shape[0], -1) if now is None else now.detach().to(context)
-        if now.ndim == 2:
-            now = now[:, None].expand(-1, count, -1)
-        if now.shape != (keys.shape[0], count, 4):
-            raise ValueError('activation predictor age requires four coordinates per stream and order')
-        query = self.context(torch.cat((context, field.flatten(-2), now), -1))
+        query = self.context(torch.cat((context, field.flatten(-2)), -1))
         query = query.reshape(keys.shape[0], count, 2, self.width)
         if keys.shape[1] <= 1024:
             if keys.shape[1] == 0:
                 return keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
-            every = (torch.einsum('bnd,bcld->bncl', keys.to(query), query)
-                + torch.einsum('bnk,bclk->bncl', (key_age - stamp).to(query), query[..., span]))
+            every = torch.einsum('bnd,bcld->bncl', keys.to(query), query)
             every = every / norm[:, :, None, None]
             similarity = every[:, torch.arange(keys.shape[1], device=key_orders.device), key_orders.clamp(0, count - 1)]
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
@@ -330,10 +314,8 @@ class ActivationPredictor(nn.Module):
             orders = key_orders[start:start + 1024]
             # Each key against every order's query, then its own order's:
             # the backward keeps the bank as it is held, not a copy for each
-            # key's query or each arrival; the ages are read on their own.
-            every = (torch.einsum('bnd,bcld->bncl', key.to(query), query)
-                + torch.einsum('bnk,bclk->bncl', (key_age[:, start:start + 1024]
-                               - stamp[:, start:start + 1024]).to(query), query[..., span]))
+            # key's query or each arrival.
+            every = torch.einsum('bnd,bcld->bncl', key.to(query), query)
             every = every / norm[:, start:start + 1024, None, None]
             similarity = every[:, torch.arange(len(orders), device=orders.device), orders.clamp(0, count-1)]
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
@@ -401,17 +383,13 @@ class ExpectationBase(nn.Module):
     def expectation_predictor(self):
         return getattr(self, self._predictor_attr)
 
-    def score_activations(self, keys, context, activation=None, now=None,
-                          key_orders=None, key_age=None, age_start=None):
+    def score_activations(self, keys, context, activation=None, key_orders=None):
         return self.expectation_predictor(
-            keys, context, activation=activation, now=now,
-            key_orders=key_orders, key_age=key_age, age_start=age_start)
+            keys, context, activation=activation, key_orders=key_orders)
 
-    def predict_activations(self, keys, context, activation=None, now=None,
-                            key_orders=None, key_age=None, age_start=None):
+    def predict_activations(self, keys, context, activation=None, key_orders=None):
         return self.score_activations(
-            keys, context, activation=activation, now=now,
-            key_orders=key_orders, key_age=key_age, age_start=age_start).sigmoid()
+            keys, context, activation=activation, key_orders=key_orders).sigmoid()
 
 
 class ConceptExpectation(ExpectationBase):

@@ -209,8 +209,7 @@ def test_replay_targets_respect_stored_trust_across_sentences():
     source = torch.zeros_like(target)
     source[0, 0, 0] = 1.
     for _ in range(3):
-        expected = predictor.predict_sequence(source, 1, stamp=store.time[:1],
-                                              previous=torch.zeros_like(source))[:, 0]
+        expected = predictor.predict_sequence(source, 1, previous=torch.zeros_like(source))[:, 0]
         loss = replay_transitions(predictor, store, 2)
         torch.testing.assert_close(loss, (expected - target).square().mean())
         loss.backward()

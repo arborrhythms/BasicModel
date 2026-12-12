@@ -116,25 +116,29 @@ def intuit_sensory(owner, buffer, current=None):
     return dict(row=best_row, activation=best_act, value=vec, valid=valid, field=zero_field)
 
 
-def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None):
-    """Read the conceptual field from the percepts at this look's inventory rows."""
+def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
+                  proprio=None):
+    """Read the conceptual field from the percepts at this look's inventory rows.
+    ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
+    Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
     rows, active = owner._active_order_zero_rows(percepts)
     binding = owner._bind_attended_concepts(active, rows, opening=opening, previous=previous, live_caps=field_caps)
     caps, inventory, _ = binding
     zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
-                                    present_only=opening, row_filter=row_filter)
+                                    present_only=opening, row_filter=row_filter, proprio=proprio)
     if opening and owner.percept_delay:
         previous = zero.new_zeros(owner.nVectors, zero.shape[1], 2)
     knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous)
     return knowing, binding, zero.detach(), acts, selected
 
 
-def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None, *, opening=False, row_filter=None):
+def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None, *, opening=False, row_filter=None,
+              proprio=None):
     """Read the percepts and concepts of this fixation at its own inventory seats."""
     from Understanding import ConceptualField
     percepts = owner.basic_percepts.read_bank(bank, activity, fixation=fixation)
     knowing, binding, zero, acts, selected = bound_content(
-        owner, percepts, previous, field_caps, opening=opening, row_filter=row_filter)
+        owner, percepts, previous, field_caps, opening=opening, row_filter=row_filter, proprio=proprio)
     names = binding[2]
     wires = owner._reading_wires(bank, fixation)
     field = ConceptualField(names, knowing, percepts.where, percepts.when, None, wires)
@@ -190,7 +194,7 @@ def _lit_state(occ_state, activity):
 
 
 def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=False, previous=None,
-                field_caps=None, return_state=False):
+                field_caps=None, return_state=False, proprio=None):
     """One look over ``bank`` with the occurrences' own activity ``own``
     ``[B, occurrences]`` at the current field ``field`` ``[V, B, readings,
     2]``: the returned field, the look's activity over the occurrences, and
@@ -228,7 +232,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         from BasicPercepts import stamp_bank_state
         bank = stamp_bank_state(bank, sal.state, basic=basic)
     row_filter = sal.row_lanes if open_state else None
-    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter)
+    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter,
+                        proprio=proprio)
     if return_state:
         return reading[0], activity, lit_rows(reading[1]), reading, _attended_state(sal, activity)
     return reading[0], activity, lit_rows(reading[1]), reading
@@ -283,7 +288,7 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
 
 
 def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None,
-           return_state=False):
+           return_state=False, proprio=None):
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
@@ -296,6 +301,8 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     options = {} if previous is None else dict(previous=previous)
     if field_caps is not None:
         options['field_caps'] = field_caps
+    if proprio is not None:
+        options['proprio'] = proprio
     if return_state:
         options['return_state'] = True
         field, activity, lit, reading, look_state = mapped_look(
@@ -2072,13 +2079,13 @@ class Attends:
         if getattr(chooser, 'use_proprioception', False):
             # Proprioception's record of the last round, as this round finds
             # it: rows of the field Attention reads.
-            from Proprioception import last_round, seated
+            from Proprioception import OWN, SEATS, last_round, seated
             record = last_round(
                 rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
                 motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
                 else torch.ones_like(words_left),
                 now=self.model.conceptualSpace.stm.model_state.when_code)
-            cog = cog.with_proprioception(seated(record, rounds.percepts))
+            cog = cog.with_proprioception(seated(record, rounds.seats[:, SEATS - OWN:]))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
         att_net = getattr(s, 'attention_network', None)
@@ -2118,7 +2125,7 @@ class Attends:
                         None if held_stack is None else tuple((id(t), getattr(t, '_version', None)) for t in held_stack),
                         None if pool_tail is None else (id(pool_tail), getattr(pool_tail, '_version', None)),
                         None if record is None else (tuple(record.flatten().tolist()),
-                                                     id(rounds.percepts), getattr(rounds.percepts, '_version', None)),
+                                                     id(rounds.seats), getattr(rounds.seats, '_version', None)),
                         bool(torch.is_grad_enabled()),
                         None if att_proj is None else getattr(att_proj.weight, '_version', None),
                         bool(use_att_net),
@@ -2141,7 +2148,7 @@ class Attends:
         if record is not None and attention_units is not None:
             # Attention writes its own percepts with the choice; the next
             # round reads them.
-            rounds = rounds._replace(percepts=s.read.own_percepts(attention_units).to(rounds.percepts))
+            rounds = rounds._replace(seats=seated(record, s.read.own_percepts(attention_units))[..., 0].to(rounds.seats))
         tree_key = round_key(chooser, held_stack, cog.opened, lit)
         precomputed_menu = None
         if use_att_net and attention_units is not None:
@@ -2204,6 +2211,9 @@ class Attends:
         # The forecast is made by the same map as the look, at the same field.
         current = current.transpose(0, 1)[:, :, None]
         previous = None if observed is None else observed.transpose(0, 1)
+        # Proprioception's rows as they stand when the look runs: the last
+        # round's record, and what Attention wrote this round.
+        own_rows = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
         anticipated = (None if self.look_credit is None else
                        self.look_credit.forecast(request, current, previous, attended=attended))
         unread = live & ~state.accepted & rows[:, None]
@@ -2222,10 +2232,13 @@ class Attends:
             field_caps = self._native_field_caps
             known = state.known
 
-            def _narrow_ckpt(req, cur, own_in, *opt_prev):
+            def _narrow_ckpt(req, cur, own_in, *opt):
                 kw = {'field_caps': field_caps, 'return_state': True}
-                if opt_prev:
-                    kw['previous'] = opt_prev[0]
+                opt = list(opt)
+                if previous is not None:
+                    kw['previous'] = opt.pop(0)
+                if own_rows is not None:
+                    kw['proprio'] = opt.pop(0)
                 lf, ext, wds, lkd, lt, perc, inv, lstate = narrow_field(
                     model, bank, req, own_in, concepts, known, unread, cur, **kw)
                 has_wires = lf.wires is not None
@@ -2245,7 +2258,7 @@ class Attends:
                 return ((lf.evidence, wds, lkd, lt, lstate, lf.wires) if has_wires
                         else (lf.evidence, wds, lkd, lt, lstate))
 
-            ckpt_args = (request, current, own, previous) if previous is not None else (request, current, own)
+            ckpt_args = (request, current, own, *(t for t in (previous, own_rows) if t is not None))
             out_t = checkpoint(_narrow_ckpt, *ckpt_args, use_reentrant=False, preserve_rng_state=False)
             cids, fwhere, fwhen, fpercepts, extent, perceived, inventory_rows, has_wires, cached_wires = _meta.pop()
             evidence, words, looked, lit, look_state = out_t[:5]
@@ -2255,7 +2268,8 @@ class Attends:
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
                 model, bank, request, own, concepts, state.known, unread, current,
                 field_caps=self._native_field_caps, return_state=True,
-                **({} if previous is None else dict(previous=previous)))
+                **({} if previous is None else dict(previous=previous)),
+                **({} if own_rows is None else dict(proprio=own_rows)))
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)

@@ -1679,8 +1679,8 @@ class Memory(MemoryStore, nn.Module):
                 torch.full((self.capacity,),-1,dtype=torch.long)), -1))
             self.register_buffer('activity', torch.zeros(self.capacity))
             self._init_count()
-            # A row is named by a count of the names issued; its time is the
-            # model's present, stamped in its when band.
+            # A row is named by a count of the names issued. Its time is what
+            # the idea holds of its percepts' own; the store writes none.
             self.register_buffer('row_names',torch.full((self.capacity,),-1,dtype=torch.long))
             self.register_buffer('order', torch.full((self.capacity,), -1, dtype=torch.int8))
             self.register_buffer('names_issued', torch.tensor(0,dtype=torch.long))
@@ -2112,8 +2112,12 @@ class Memory(MemoryStore, nn.Module):
 
         @torch.no_grad()
         def recall_intension(self, query, *, top_k=None, min_score=0.0, normalize=True,
-                             where=None, when=None, order=None, active_only=True):
-            """Content-addressable inner-product recall over idea intensions (slots), optionally filtered by order."""
+                             where=None, order=None, active_only=True):
+            """Content-addressable inner-product recall over idea intensions (slots), optionally filtered by order.
+
+            A temporal cue is matched through the whole intension: the time
+            a query holds is among the wires of the inner product, and no
+            band of time is scored on its own."""
             if not torch.is_tensor(query):
                 query = torch.as_tensor(query, device=self.slots.device, dtype=self.slots.dtype)
             squeezed = query.ndim == 1
@@ -2132,21 +2136,18 @@ class Memory(MemoryStore, nn.Module):
                 q = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
                 bank = bank / bank.norm(dim=-1, keepdim=True).clamp_min(1e-12)
             scores = torch.matmul(q, bank.T)
-            if self.when_start is not None:
-                for wanted, start, width in ((where, self.when_start - WHERE_WIRES, WHERE_WIRES),
-                                             (when, self.when_start, 4)):
-                    if wanted is None:
-                        continue
-                    w = torch.as_tensor(wanted, device=scores.device, dtype=scores.dtype)
-                    if w.ndim == 1:
-                        w = w[None]
-                    if w.shape[-1] != width or w.shape[0] not in (1, q.shape[0]):
-                        raise ValueError(f'query address band requires {width} native coordinates')
-                    band = self.slots[:n, start:start + width]
-                    active_w = w.ne(0).any(-1, keepdim=True)
-                    dist = (w[:, None, :] - band[None, :, :]).square().sum(-1)
-                    weight = torch.where(active_w, torch.exp(-dist) * band.ne(0).any(-1)[None], 1.)
-                    scores = scores * weight
+            if self.when_start is not None and where is not None:
+                start, width = self.when_start - WHERE_WIRES, WHERE_WIRES
+                w = torch.as_tensor(where, device=scores.device, dtype=scores.dtype)
+                if w.ndim == 1:
+                    w = w[None]
+                if w.shape[-1] != width or w.shape[0] not in (1, q.shape[0]):
+                    raise ValueError(f'query address band requires {width} native coordinates')
+                band = self.slots[:n, start:start + width]
+                active_w = w.ne(0).any(-1, keepdim=True)
+                dist = (w[:, None, :] - band[None, :, :]).square().sum(-1)
+                weight = torch.where(active_w, torch.exp(-dist) * band.ne(0).any(-1)[None], 1.)
+                scores = scores * weight
             live = self.row_names[:n] >= 0
             if active_only:
                 live = live & (self.activity[:n] > 0)
@@ -2161,21 +2162,14 @@ class Memory(MemoryStore, nn.Module):
             return (top_scores[0], top_idx[0]) if squeezed else (top_scores, top_idx)
 
         def row_by_content(self, point, tol=1e-4):
-            """The first live row whose idea equals ``point`` in what and
-            where, or ``None``. A read only: no write reuses a row it finds
-            (Alec, 2026-12-11). The time is left out: a row's time is the
-            tick it was written at, which the store stamps over whatever the
-            point carried."""
+            """The first live row whose idea equals ``point``, or ``None``:
+            the whole intension, since a row is the intension it was given.
+            A read only: no write reuses a row it finds (Alec, 2026-12-11)."""
             n = len(self)
             if n == 0:
                 return None
             point_f = self._fit(point)
-            slots = self.slots[:n]
-            delta = (slots - point_f[None]).abs()
-            ws = getattr(self, 'when_start', None)
-            if ws is not None and 0 <= int(ws) and int(ws) + 4 <= delta.shape[-1]:
-                delta = torch.cat((delta[:, :int(ws)], delta[:, int(ws) + 4:]), dim=-1)
-            diffs = delta.amax(-1)
+            diffs = (self.slots[:n] - point_f[None]).abs().amax(-1)
             mask = (self.row_names[:n] >= 0) & (diffs <= tol)
             hits = mask.nonzero(as_tuple=False).flatten()
             return int(hits[0].item()) if hits.numel() else None
@@ -2318,10 +2312,10 @@ class Memory(MemoryStore, nn.Module):
                 self._record_names_issued(new_issued)
                 self._next_row_name = name + 1
             else:
-                from RowTime import name_row, present_stamp, write_time
+                from RowTime import name_row
+                # The row is the intension it was given: no time is written
+                # over what the idea holds of its percepts' own.
                 self.slots[row].copy_(point)
-                if self.when_start is not None:
-                    write_time(self, row, present_stamp(self))
                 self._write_name(row, name_row(self))
 
         def _keep_working(self, row, meaning, reference):
@@ -4726,7 +4720,7 @@ class MTMTrialOverlay:
 class LongTermMemory(Memory, Memory.Ideas):
     memory_tier = 'ltm'
     """One immutable signed claim, typed referent and flat extension per row,
-    named by a count and stamped with the present."""
+    named by a count. The row is the intension it was given."""
     address_domain='name-v1'
 
     def __init__(self,nDim,capacity=1024,content_width=None,*,percept_width=None,
@@ -4827,9 +4821,8 @@ class LongTermMemory(Memory, Memory.Ideas):
 
     @torch.no_grad()
     def _write_point(self,row,point):
-        from RowTime import name_row,present_stamp,write_time
+        from RowTime import name_row
         self.slots[row].copy_(point)
-        write_time(self,row,present_stamp(self))
         self._write_name(row, name_row(self))
 
     def retain_ideas(self, source, rows, names, referents):

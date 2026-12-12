@@ -59,7 +59,7 @@ class Evaluation:
                                         if key not in idea_points})
         return self.arrivals
 
-    def read(self, witness, *, relative=False, seat=None):
+    def read(self, witness, *, seat=None):
         index = int(witness[0]) if seat is None else seat
         if index < 0:
             return None
@@ -74,11 +74,7 @@ class Evaluation:
             require_sentence_tensor(valid, message)
         except ValueError:
             raise ValueError(f'{message}: seat {index}, identity {identity}, timeline {timeline}') from None
-        value = concepts.values[index]
-        if relative:
-            from RowTime import compared
-            value = compared(self.model,value)
-        return value
+        return concepts.values[index]
 
     def publish(self, witness, operands, result, frames, head):
         from ChunkJournal import publication_value

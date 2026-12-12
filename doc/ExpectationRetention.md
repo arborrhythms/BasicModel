@@ -241,9 +241,12 @@ document begins. Provisioned truths, speculative paths and internal thoughts
 are not admitted.
 
 The shared predictor predicts content, not time. It receives time only as an
-input: the stamps in its context are expressed as ages from the present, and
-four `RowTime` coordinates after its $4D$ context carry the recent age, never
-an absolute stamp.
+input: its keys and its context are read as the whole intensions they are,
+with whatever time their percepts composed into them
+(`SymbolExpectation._prediction_inputs`). No age is made of a key or of the
+context, and no time is given beside the $4D$ context: the present is on
+proprioception's record. A checkpoint whose predictor had four inputs of
+age after the context loads without them (`ActivationPredictor`).
 
 Since nothing estimates a sentence, no surprise of a sentence is computed: the
 close passes none, and the row it writes starts at `activityDefault`

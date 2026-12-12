@@ -14887,7 +14887,7 @@ class SymbolExpectation(Layer, ExpectationBase):
         self._bank_order_count = (len(owner._order_caps()) if owner is not None else
                                  max(1, int(self._bank_orders.max())+1) if len(keys) else 1)
 
-    def predict_sequence(self, source, steps, *, fallback=None, stamp=None, previous=None):
+    def predict_sequence(self, source, steps, *, fallback=None, previous=None):
         """Run the shared predictor from a bank of evidence, returning every future field.
 
         Each order reads its own predicted symbols on the next step. A retained
@@ -14901,12 +14901,12 @@ class SymbolExpectation(Layer, ExpectationBase):
         result = []
         for step in range(steps):
             logits = self.sequence_logits(source, fallback=fallback if step == 0 else None,
-                                          stamp=stamp, previous=previous)
+                                          previous=previous)
             previous, source = source, logits.sigmoid()
             result.append(source)
         return torch.stack(result, 1)
 
-    def sequence_logits(self, source, *, fallback=None, stamp=None, previous=None):
+    def sequence_logits(self, source, *, fallback=None, previous=None):
         """Predict both next-observation lanes from each order's current field."""
         keys = self._bank_keys.to(source).expand(len(source), -1, -1)
         orders = self._bank_orders.to(source.device)
@@ -14935,8 +14935,7 @@ class SymbolExpectation(Layer, ExpectationBase):
             mean = torch.where(mass > 0, (prior + point) * .5, point)
         # Same mean/recent layout as STM, here over two successive openings.
         context = torch.cat((mean, point), -1)
-        inputs = (keys, context, source) if stamp is None else (keys, context, source, stamp)
-        return self.word_predictor(*self._prediction_inputs(inputs, orders=orders))
+        return self.word_predictor(*self._prediction_inputs((keys, context, source), orders=orders))
 
     def expect(self, level, *args, **kwargs):
         if level not in self.levels or level not in self.enabled_levels:
@@ -14983,24 +14982,12 @@ class SymbolExpectation(Layer, ExpectationBase):
         self._inter_context_occurrences[b].clear()
 
     def _prediction_inputs(self, inputs, *, orders=None):
-        from RowTime import how_far_back
-        keys, context, activation = (value.detach() for value in inputs[:3])
-        store = self._ltm_store
-        start = None if store is None else store.when_start
+        """The predictor's inputs: the keys and the context as the whole
+        intensions they are. No age is made of them and no present is given
+        beside them: the present is on proprioception's record."""
+        keys, context, activation = (value.detach() for value in inputs)
         orders = (self._bank_orders if orders is None else orders) if context.ndim == 3 else None
-        if start is None:
-            return (keys, context, activation) if orders is None else (keys, context, activation, None, orders)
-        from RowTime import present_stamp
-        now = inputs[3].detach() if len(inputs) == 4 else present_stamp(store).to(context)
-        def relative(value):
-            return torch.cat((value[..., :start],
-                how_far_back(now, value[..., start:start+4]), value[..., start+4:]), -1)
-        recent_age = how_far_back(now, context[..., self.concept_dim+start:self.concept_dim+start+4])
-        context = relative(context.reshape(*context.shape[:-1], 2, self.concept_dim)).flatten(-2)
-        # The keys stay the bank as it is held (made once a sentence); only
-        # their four age coordinates are made at each arrival.
-        key_age = how_far_back(now, keys[..., start:start+4])
-        return keys, context, activation, recent_age, orders, key_age, start
+        return (keys, context, activation) if orders is None else (keys, context, activation, orders)
 
 
     def migrate_expectation_checkpoint(self, state_dict, prefix=''):

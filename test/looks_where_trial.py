@@ -7,9 +7,8 @@ of the taken words). What changes is who reads the where:
 - *The way up.* A row of the first Pi reads, beside its members' whats, one
   where and one when for its reading: the band of the event at the
   reading's start (``Trial.theta`` at the token's first place) and the
-  comparator's code of the reading's time (``RowTime.how_far_back`` of the
-  present against itself: every event of one sentence is read at one
-  present). Each wire is an entry of the row on two lanes, the wire's value
+  code of the reading's time (the encoder's code of one tick: every event
+  of one sentence is read at one present). Each wire is an entry of the row on two lanes, the wire's value
   ``c`` and its complement ``1 - c``. The row is ``b = exp(W log m + E+ .
   log c + E- . log(1 - c))``. The entries ``E+``, ``E-`` are learned, start
   at nothing and stay at zero or more. No concept has a weight on a wire.
@@ -49,11 +48,11 @@ HELD_OUT = ('is This Felix?', 'Felix is here.', 'Ciao is that.', 'is that Ciao?'
 
 
 def when_code(n=4):
-    """The comparator's code of a reading's time: every event of a sentence
-    is read at the one present, so it is the code of no distance back."""
-    from RowTime import encoder, how_far_back
-    present = encoder().encode(torch.tensor([5_000_000]))
-    return how_far_back(present, present)[0].to(DTYPE)
+    """The code of a reading's time in this trial: every event of a
+    sentence is read at one tick, and the trial takes the encoder's code of
+    its first tick for it."""
+    from RowTime import encoder
+    return encoder().encode(torch.tensor([0]))[0].to(DTYPE)
 
 
 class PiWhere(Trial):

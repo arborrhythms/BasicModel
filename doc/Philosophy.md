@@ -2819,8 +2819,8 @@ against the slots and pushes the best row onto the STM stack (Alec,
 2026-11-19: "Query should be a match against the most recent STM ... The
 result will push the top LTM result onto the STM stack"). Memory
 is still reconstruction and not re-perception: what returns is a few stored
-concepts with their idea, it carries the stamp it was stored with and not the
-present one, and recalling it observes nothing new. `.when` is model time in
+concepts with their idea, it carries the time its percepts were given and not
+the present one, and recalling it observes nothing new. `.when` is model time in
 every store, semantic memory included. See
 [Architecture](Architecture.md#episodic-and-semantic-memory-in-the-two-systems).
 

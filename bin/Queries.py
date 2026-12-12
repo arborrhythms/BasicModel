@@ -1462,7 +1462,7 @@ class ThoughtLTMCapability:
         raise ValueError('description occurrence is unavailable within the query read limit')
 
     @_read_stream(attribute='_ThoughtLTMCapability__row')
-    def query(self, pattern, *, max_records, work, references=(), where=None, when=None):
+    def query(self, pattern, *, max_records, work, references=(), where=None):
         """Read semantic content with its scope, and recall matching episodes.
 
         A field cues episodic readings. A proposition takes the operated
@@ -1479,11 +1479,12 @@ class ThoughtLTMCapability:
         held = held_rows(store, stm, stream)
         # The key is the top of STM's stack, whatever the pattern (rule 60):
         # a question when one is there, or any other idea.
-        located = where is not None or when is not None
+        located = where is not None
         cue = stm_key(store, stm, stream, work=work)
-        # A thought's insertion time can refine a content query. Only a
-        # requested location or time can initiate an address-only search.
-        address = dict(where=where, when=when) if located else (stm_address(stm, stream) if cue else {})
+        # The place of the top of STM can refine a content query. Only a
+        # requested location can initiate an address-only search; a time
+        # is matched as content, through the whole intension.
+        address = dict(where=where) if located else (stm_address(stm, stream) if cue else {})
         matched = query(store, cue, stream=stream,
                         max_records=min(1, max_records), work=work, references=references,
                         excluded=held, **address)

@@ -15,12 +15,15 @@ the cognitive state after the concepts' (:meth:`CognitiveState.with_propriocepti
 
 The last :data:`OWN` rows are Attention's own percepts: what it wrote at
 the last round (``RequestRead.own_percepts``, the sigmoid of a linear head
-on its hidden state), carried on ``ComposeRounds.percepts``. They are its
+on its hidden state), carried with the record on ``ComposeRounds.seats``. They are its
 working memory, and unlike the record they carry a gradient.
 
 The rows have a range of places of their own (``WhereRegistry``,
-``'proprioception'``). A Π over the range is not built yet
-(doc/plans/2026-12-11-time-proprioception-and-implicit-raising.md).
+``'proprioception'``). No input feeds them, and no look selects them:
+the order-zero Sigma has an input for each
+(``ConceptualSpace.proprioceptive_input``), given at every look after
+the opening, so a concept of order zero holds an entry on one as on a
+percept's row (doc/plans/2026-12-11-time-proprioception-and-implicit-raising.md).
 """
 import torch
 import torch.nn.functional as F

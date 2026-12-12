@@ -116,14 +116,13 @@ its internal coordinates; `Data` never writes the model's `.where`/`.when`.
 Positions name locations, never content, so this adds no target to the model
 context.
 
-Inside the model, symbols carry `.where` and `.when`, and a concept is opaque
-and keeps its `.where` and its `.when`, the stamp of the clock at its moment
-(Alec, 2026-11-19). A question that asks *when* reads the stamp, where a
-particular event lands on a definite time. `.when` is model time on one
-integer clock, whose sinusoidal code is made in one place and held on the
-model beside it; the chooser and the operators read the present there and
-compare a stamp with it by a comparator that gives how far back the stamp
-is. A stamp is never rewritten as an age.
+Inside the model, symbols carry `.where` and `.when`, and a concept is opaque:
+the `.when` given to each percept at its creation is composed into the
+concept, every consumer uses the composed intension as a whole, and none
+takes the time out of it to recover an age (Alec, 2026-12-11). `.when` is
+model time on one integer clock, whose sinusoidal code is made in one place
+and held on the model beside it; the present is on proprioception's record
+in that code. A store writes no time over a row.
 
 The same target-free context vector reaches the answer through the question
 conditioner, `Model._question_conditioner`: one zero-initialized, bias-free

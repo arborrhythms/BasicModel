@@ -6,8 +6,12 @@ from architecture import WHERE_WIRES
 
 class EntryRead:
     def entry_time(self, index):
-        from RowTime import read_time
-        return read_time(self, index)
+        """The four time wires of a row as the idea holds them, for a
+        seat's own time column in STM. They are no stamp of the write and
+        no age is made of them."""
+        if isinstance(index, tuple) or self.when_start is None:
+            return self.slots.new_zeros(4)
+        return self.slots[int(index), self.when_start:self.when_start+4]
 
     @torch.no_grad()
     def cued_rows(self, cue, *, primed=(), references=(), retrieved=(), max_candidates=None,
@@ -61,11 +65,13 @@ class EntryRead:
         owner = owner_ref()
         from Memory import OCCURRENCE, RELATION
         from ChainRead import envelope
-        from RowTime import encoder
+        from RowTime import present_tick
         missing = []
+        # The identity re-enters MTM at this recall: no tick is decoded
+        # from the idea.
+        tick = present_tick(self)
         for frame in frames:
             pending, seen = [frame['occurrence']], set()
-            tick = int(encoder().decode_index(frame['time']))
             while pending:
                 reference = pending.pop()
                 if reference in seen:

@@ -20,7 +20,7 @@ def test_55a_one_clock_and_no_second_counter_is_read_as_time():
     for file, text in _source().items():
         for name in names:
             assert name not in text, (file, name)
-    # A store names its rows by a count; its time is the model's present.
+    # A store names its rows by a count and keeps no clock of its own.
     for store in (LTM0(20, capacity=2, percept_width=16), Ideas(12, 2, address_domain='stm-v1', working=True)):
         assert 'names_issued' in dict(store.named_buffers())
         assert not any('clock' in name for name, _ in store.named_buffers())
@@ -58,43 +58,61 @@ def _model(tick=0):
     return model, encoder()
 
 
-def test_55c_the_chooser_and_an_operator_receive_the_present_in_that_code(monkeypatch):
-    from RowTime import compared, how_far_back
+def test_55c_a_reader_is_given_the_whole_idea_and_no_age_of_it():
+    """A concept is opaque: no reader takes its time out to make an age of
+    it, and the mixer's bind composes a stream with the time it holds."""
+    import RowTime
     from Spaces import ConceptualSpace
-    model, clock = _model(40)
-    idea = torch.cat((torch.ones(2, 8), clock.encode(torch.tensor([37, 40])), torch.ones(2, 3)), -1)
-    # The chooser's reads of an idea (compose, thought, attention, the bind
-    # read's keys) go through ``compared``, which takes the present there.
-    read = compared(model, idea)
-    torch.testing.assert_close(read[:, 8:12], how_far_back(model.present_code(), idea[:, 8:12]))
-    assert clock.decode_index(read[:, 8:12]).tolist() == [3, 0]
-    received = []
-    code = model.present_code
-    monkeypatch.setattr(model, 'present_code', lambda: received.append(1) or code())
-    compared(model, idea)
-    assert received
+    _, clock = _model(40)
+    for name in ('compared', 'how_far_back'):
+        assert not hasattr(RowTime, name)
     for file, text in _source().items():
-        if file in ('Language.py',):
-            assert 'compared(model, state[0])' in text
-        if file in ('Models.py',):
-            assert 'thought_logits(replace(active, roles=compared(self, active.roles))' in text
-    # An operator, the bind read, is given the present's code.
+        for name in ('compared(', 'how_far_back(', 'score_keys', 'key_age'):
+            assert name not in text, (file, name)
+    assert not hasattr(ConceptualSpace, '_bind_read')
     value = torch.cat((torch.ones(1, 2, 10), clock.encode(torch.tensor([[33, 40]]))), -1)
     sub = SimpleNamespace(is_empty=lambda: False, materialize=lambda: value,
                           nWhat=6, nWhere=4, nWhen=4, whenEncoding=clock)
-    content, _, stored = ConceptualSpace._bind_read(sub, 14, model.present_code())
-    assert clock.decode_index(content[0, :, -4:]).tolist() == [7, 0]
-    torch.testing.assert_close(stored, value)
+    content, _, stored = ConceptualSpace._bind_demux(sub, 14)
+    torch.testing.assert_close(content, value, rtol=0, atol=0)
+    torch.testing.assert_close(stored, value, rtol=0, atol=0)
 
 
-@pytest.mark.parametrize('present', (5_000_000, 4_000_000_000))
-def test_55d_the_comparator_gives_how_far_back_exactly_as_a_code(present):
-    from RowTime import encoder, how_far_back
-    clock = encoder()
-    for back in (1, 1000, 1_000_000):
-        code = how_far_back(clock.encode(present), clock.encode(present - back))
-        assert int(clock.decode_index(code)) == back
-        torch.testing.assert_close(code, clock.encode(back).to(code), rtol=0, atol=1e-6)
+def test_55c_the_expectation_predictor_is_given_whole_keys_and_no_time_beside_them():
+    """The predictor's keys and context reach it as they are held, whatever
+    the present, and it has no input of time beside them. A checkpoint
+    that had four such inputs loads without them."""
+    from Layers import SymbolExpectation
+    from Memory import LTM0
+    from architecture import WHERE_WIRES, WHEN_WIRES
+    clock = _model(0)[1]
+    percept = 4 + WHERE_WIRES + WHEN_WIRES
+    width = percept + 4
+    predictor = SymbolExpectation(n_symbols=4, max_depth=8, n_dim=width, concept_dim=width, batch=1)
+    store = LTM0(width, capacity=8, percept_width=percept)
+    predictor._ltm_store = store
+    present = [7]
+    store._model_present = lambda: present[0]
+    keys = torch.rand(1, 4, width)
+    keys[..., store.when_start:store.when_start + 4] = clock.encode(torch.tensor([1, 2, 3, 4])).float()
+    context, source = torch.rand(1, 2 * width), torch.rand(1, 4, 2)
+    scores = []
+    for tick in (7, 19):
+        present[0] = tick
+        given = predictor._prediction_inputs((keys, context, source))
+        assert len(given) == 3
+        for value, held in zip(given, (keys, context, source)):
+            torch.testing.assert_close(value, held, rtol=0, atol=0)
+        scores.append(predictor.word_predictor(*given).detach())
+    torch.testing.assert_close(scores[0], scores[1], rtol=0, atol=0)
+    first = predictor.word_predictor.context[0]
+    assert first.in_features == 4 * width
+    old = predictor.state_dict()
+    name = next(key for key in old if key.endswith('context.0.weight'))
+    kept = old[name].clone()
+    old[name] = torch.cat((kept, torch.ones(len(kept), 4)), -1)
+    predictor.load_state_dict(old, strict=True)
+    torch.testing.assert_close(first.weight, kept, rtol=0, atol=0)
 
 
 def test_55d_no_learned_reader_is_given_a_count_of_ticks():
@@ -129,18 +147,11 @@ def test_55d_a_question_context_gives_its_quantities_as_codes():
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason='needs the MPS device')
-def test_55d_the_comparator_and_a_question_context_run_on_mps():
-    """The comparator reads a million ticks back at four thousand million."""
+def test_55d_a_question_context_runs_on_mps():
     from Models import BasicModel
-    from RowTime import encoder, how_far_back
     from Spaces import WhereEncoding
     from What import What
-    clock, mps = encoder(), torch.device('mps')
-    present = 4_000_000_000
-    for back in (1, 1000, 1_000_000):
-        code = how_far_back(clock.encode(present).float().to(mps), clock.encode(present - back).float().to(mps))
-        assert code.device.type == 'mps' and code.dtype == torch.float32
-        assert int(clock.decode_index(code.cpu())) == back
+    mps = torch.device('mps')
     ladder = WhereEncoding(8, 4, 0)
     model = SimpleNamespace(_what_memory=lambda: SimpleNamespace(what_context=lambda question, b: dict(
         temporal=question.context_values(), input_mask=(1, 1, 1), output_mask=(1,),
@@ -154,14 +165,18 @@ def test_55d_the_comparator_and_a_question_context_run_on_mps():
     torch.testing.assert_close(rows[0, 5:33].reshape(7, 4).cpu(), expected)
 
 
-def test_55e_a_row_promoted_to_a_concept_keeps_its_stamp():
+def test_55e_a_row_promoted_to_a_concept_keeps_the_time_its_idea_holds():
+    """The store writes no time over the idea, so what is promoted is the
+    time the idea was given and not the present of its write."""
     from Memory import LTM0
     from MemoryConsolidation import _content
     from RowTime import encoder
     store = LTM0(20, capacity=2, percept_width=16)
-    store._model_present_code = lambda: encoder().encode(9)
-    row = store.append_idea(torch.ones(20))
-    torch.testing.assert_close(_content(store, row)[12:16], encoder().encode(9))
+    store._model_present = lambda: 9
+    idea = torch.ones(20)
+    idea[12:16] = encoder().encode(4)
+    row = store.append_idea(idea)
+    torch.testing.assert_close(_content(store, row)[12:16], encoder().encode(4).float(), rtol=0, atol=0)
 
 
 def test_55f_the_code_on_the_model_follows_every_advance_of_the_clock():

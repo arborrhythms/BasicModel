@@ -188,23 +188,20 @@ def test_thought_write_during_input_close_does_not_take_the_input_episode(monkey
     assert f.model._episode_counts['written'] == 1
 
 
-def test_composition_reads_time_differences_and_preserves_the_stored_stamp():
+def test_composition_reads_each_stream_with_the_time_it_holds():
+    """The mixer's bind composes a stream as it is held: the time its
+    percepts were given stays in it, and no age is put in its place."""
     from Spaces import ConceptualSpace
     clock = encoder()
-    reference = None
     for tick in (0, 25, 50, 100, 200, 400, 777, 1500, 3000):
-        present = clock.encode(tick + 7)
         value = torch.cat((torch.ones(1, 2, 10), clock.encode(torch.tensor([[tick, tick+7]]))), -1)
         before = value.clone()
         sub = SimpleNamespace(is_empty=lambda: False, materialize=lambda: value,
             nWhat=6, nWhere=4, nWhen=4, whenEncoding=clock)
-        read, _, stored = ConceptualSpace._bind_read(sub, 14, present)
+        read, _, stored = ConceptualSpace._bind_demux(sub, 14)
         assert torch.equal(stored, before) and torch.equal(value, before)
-        # Each stamp is read as how far back it lies: seven ticks and none.
-        torch.testing.assert_close(read[0, :, -4:], clock.encode(torch.tensor([7, 0])).to(read), rtol=0, atol=1e-6)
-        if reference is None:
-            reference = read
-        torch.testing.assert_close(read, reference, rtol=0, atol=1e-6)
+        assert torch.equal(read, before)
+        assert clock.decode_index(read[0, :, -4:]).tolist() == [tick, tick + 7]
 
 
 @pytest.mark.parametrize('member_order', (0, 1))

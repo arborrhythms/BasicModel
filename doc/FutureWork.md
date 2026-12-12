@@ -263,8 +263,8 @@ What is open:
   bank of located fields, each candidate carrying its `.where` and `.when`
   extent), and memory is addressed by content, a row's time being content
   inside its idea.
-- **Review.** A recalled row is pushed onto the STM stack with the stamp it
-  was stored with, and nothing is published as the stream's field. Open:
+- **Review.** A recalled row is pushed onto the STM stack as the store holds
+  it, with the time its percepts were given, and nothing is published as the stream's field. Open:
   whether a recalled episode should also be laid out as an attended field
   (Alec, 2026-11-10: "review of episodic memory should be represented as the
   attended field, otherwise we could not reason about as a previously lived
@@ -277,13 +277,12 @@ What is open:
   with systematic and flexible use: a duration with a count gives a rate, a
   duration with a velocity gives a distance. They propose no memory
   architecture, so this is a consistency check and not a derivation. `.when`
-  is read today as the name of a row (`row_name`), as content inside an idea,
-  which a question matches like any content, and as an order by
-  `relation_evidence` for `'implies'`. No
+  is read today as content inside an idea, which a question matches like
+  any content through the whole intension. No
   computation takes the duration between two
-  remembered events as a quantity for another computation; the comparator
-  given to the chooser and the operators tells how far back one stamp is
-  from the present, and the slots supply the operands, the same concept at two stamps
+  remembered events as a quantity for another computation, and no reader
+  takes the time out of a concept to make an age of it (Alec, 2026-12-11);
+  the slots supply the operands, the same concept at two times
   ([`.when` as a duration](#when-as-a-duration-store-only-the-deltas-alec-2026-11-10)).
 - **The signed value.** A slot holds a concept of the field of
   understanding, of any order, with its signed evidence $d = c^+ - c^-$. The dissonance $m = \min(c^+, c^-)$, which a stored
@@ -1874,12 +1873,14 @@ layout.
 ## `.when` is model time in every store (Alec, 2026-11-10)
 
 Alec: ".when should not be per-document, it should be model time, even for
-semantic memory." Every stamp is of the model's one integer clock, one tick
+semantic memory." Every time is of the model's one integer clock, one tick
 per sentence and one per thought idea, and the clock's sinusoidal code is
-made in one place and held on the model beside it (Alec, 2026-11-19). The
-chooser and the operators are given the present in that code and a
-comparator that tells how far back a stamp is; a stamp is never rewritten as
-an age. Document ordinals remain addresses only, and the one clock continues
+made in one place and held on the model beside it (Alec, 2026-11-19). A
+percept is given its time at its creation and the time is composed into the
+concept; the store writes none over a row, no reader takes an age out of a
+concept, and the present is on proprioception's record (Alec, 2026-12-11;
+[Time, proprioception and implicit raising](plans/2026-12-11-time-proprioception-and-implicit-raising.md#the-when)).
+Document ordinals remain addresses only, and the one clock continues
 along the retained history, so times rise strictly and a row is named by its
 time (`row_name`) ([Architecture](Architecture.md), "One where, one when,
 many whats"). Memory is addressed by content, a row's time being content inside
@@ -2544,16 +2545,18 @@ of STM that the chooser or operators have access to."
 
 *Decided since, and built in item 1.7* (sigma-pi plan, rule 64): the
 model has one integer clock, and its sinusoidal code is held on the
-model beside it, where every reader reads it. The chooser and the
-operators read the present there and have a comparator that tells how
-far back a recalled concept's `.when` is; so "yesterday" is a distance
-from now. No concept of order zero weighs the clock: one that learned a
-weight on it made a trained answer change with the tick.
+model beside it, where every reader reads it. Item 1.7 also gave the
+chooser and the operators a comparator that told how far back a recalled
+concept's `.when` was. It is removed (Alec, 2026-12-11): a concept is
+opaque, its time is composed into it from its percepts' own and may be no
+single age, and the present is on proprioception's record, which Attention
+reads through the field
+([Time, proprioception and implicit raising](plans/2026-12-11-time-proprioception-and-implicit-raising.md#the-when)).
 
 What stays future work is the time as a *feeling*: one more felt value,
 whose code is its place in a sorted table of values (rule 55), beside
-the sinusoid. To specify: whether it is wanted once the comparator
-exists.
+the sinusoid. To specify: whether it is wanted beside the now of
+proprioception's record.
 
 ## Several readings of one sentence, kept (Alec, 2026-11-19; future work)
 

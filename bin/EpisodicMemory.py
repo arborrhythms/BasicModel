@@ -67,7 +67,8 @@ def relevance(results, present):
 
 
 def stm_address(stm, row):
-    """Native subjective coordinates of the held query, when available."""
+    """The place of the held query, when available. Its time is no address:
+    a temporal cue is matched through the whole intension."""
     from Memory import STMChunks
     state = getattr(stm, 'state', None)
     if state is None or not 0 <= row < len(state[0]):
@@ -75,13 +76,14 @@ def stm_address(stm, row):
     top = int(STMChunks.at(state)[row])
     if top < 0:
         return {}
-    return dict(where=state[STMChunks.WHERE][row, top], when=state[STMChunks.WHEN][row, top])
+    return dict(where=state[STMChunks.WHERE][row, top])
 
 
 def query(store, cue, *, stream=0, max_records, work=None, references=(), excluded=(),
-          where=None, when=None):
-    """Rank retained episodes by content and native address, then read the
-    highest-scoring eligible rows under the caller's record budget."""
+          where=None):
+    """Rank retained episodes by content and place, then read the
+    highest-scoring eligible rows under the caller's record budget. No
+    band of time is scored: the time an idea holds is part of its content."""
     from ExtendedRecall import field_forest, matches as extend_matches
     if store is None:
         # No store retains an episode: nothing is recalled.
@@ -89,18 +91,16 @@ def query(store, cue, *, stream=0, max_records, work=None, references=(), exclud
     forest = field_forest(cue,stream) if isinstance(cue,ConceptualField) else cue
     from architecture import WHERE_WIRES
     bands = []
-    if store.when_start is not None:
-        for wanted, start, width in ((where, store.when_start - WHERE_WIRES, WHERE_WIRES),
-                                     (when, store.when_start, 4)):
-            if wanted is not None:
-                wanted = torch.as_tensor(wanted, device=store.slots.device, dtype=store.slots.dtype)
-                if wanted.shape != (width,):
-                    raise ValueError(f'query address band requires {width} native coordinates')
-                if wanted.any():
-                    bands.append((wanted, store.slots[:len(store), start:start + width]))
+    if store.when_start is not None and where is not None:
+        start, width = store.when_start - WHERE_WIRES, WHERE_WIRES
+        wanted = torch.as_tensor(where, device=store.slots.device, dtype=store.slots.dtype)
+        if wanted.shape != (width,):
+            raise ValueError(f'query address band requires {width} native coordinates')
+        if wanted.any():
+            bands.append((wanted, store.slots[:len(store), start:start + width]))
     if store.episodic_capacity == 0 and torch.is_tensor(cue) and len(store) and max_records > 0:
         scores, selected_t = store.recall_intension(
-            cue, where=where, when=when, active_only=False)
+            cue, where=where, active_only=False)
         valid_mask = selected_t >= 0
         indices_list = [int(i) for i, ok in zip(selected_t.tolist(), valid_mask.tolist()) if ok]
         excluded_set = {row for row in excluded if 0 <= row < len(store)}

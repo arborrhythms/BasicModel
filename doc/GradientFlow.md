@@ -453,10 +453,10 @@ vectorized decoding never allocates a batch-by-position-by-inventory slab.
 **Slots and time.** A row's slots are filled under `torch.no_grad` and
 stored detached (`EpisodicMemory.select`, `write`), and a row pushed onto
 STM by a recall books no loss term of its own: the episodic side of long-term
-memory is System 1's content and trains nothing. A stamp is never rewritten
-as an age: the chooser and the operators read the present on the model and
-compare a concept's `.when` with it by the comparator, which gives how far
-back the concept is. See
+memory is System 1's content and trains nothing. A row is the intension it
+was given: the store writes no time over it, and the chooser, the operators
+and expectation read an idea whole, with the present on proprioception's
+record and no age taken out of a concept. See
 [Architecture](Architecture.md#episodic-and-semantic-memory-in-the-two-systems).
 
 Output is `generate -> occurrence writer -> reverse`. Generate infers binary

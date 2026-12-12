@@ -84,15 +84,17 @@ class ComposeRounds(NamedTuple):
     turn: torch.Tensor
     closed: torch.Tensor
     history: RoundHistory
-    #: Attention's own percepts ``[B, Proprioception.OWN]`` as the last
-    #: round wrote them; silent before a row's first round.
-    percepts: torch.Tensor
+    #: Proprioception's rows ``[B, Proprioception.SEATS]`` as the round's
+    #: operator finds them: the record of the last round and, on the last
+    #: ``OWN`` rows, Attention's own percepts as it last wrote them. Silent
+    #: before a row's first round.
+    seats: torch.Tensor
 
     @classmethod
     def empty(cls, keys, budget, operators):
-        from Proprioception import OWN
+        from Proprioception import SEATS
         return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
-                   RoundHistory.empty(keys, budget, operators), keys.new_zeros((len(keys), OWN)))
+                   RoundHistory.empty(keys, budget, operators), keys.new_zeros((len(keys), SEATS)))
 
     def choose(self, chooser, key, left, *, open_rows=None, push_open=None, tree_open=None,
                reverse_open=None, learned_legality=False, rule_exec=None, **options):
@@ -147,7 +149,7 @@ class ComposeRounds(NamedTuple):
                       looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
                       rule=rule, push=push, tree=tree, reverse=reverse, failed=failed)
         history = self.history.record(self.turn, choice)
-        return ComposeRounds(self.turn + 1, self.closed | ends, history, self.percepts), choice, rows, rule, push, tree
+        return ComposeRounds(self.turn + 1, self.closed | ends, history, self.seats), choice, rows, rule, push, tree
 
 
 class SentenceReading:
@@ -400,8 +402,8 @@ class PrimedSymbolReader(nn.Module):
           * ``where`` -- ``[B, M, 2]`` or ``[M, 2]`` normalized brackets;
           * ``boosts``-- ``[M]`` per-row intent boosts (codebook only) or None;
           * ``valid`` -- ``[B, M]`` / ``[M]`` bool mask of real candidates.
-          * ``score_keys`` -- optional age-relative view of located keys;
-                         the read still returns their original content.
+
+        A key is scored as the whole intension it is.
 
         Returns ``None`` when no space has candidates, else a dict:
           ``space_id`` ``[B]``, ``where`` ``[B, 2]``, ``content`` ``[B, Dc]``
@@ -445,13 +447,12 @@ class PrimedSymbolReader(nn.Module):
             keys = s["keys"].detach()[..., :Dc]
             if torch.is_grad_enabled():
                 keys = keys.clone()
-            score_keys = s.get('score_keys', s['keys']).detach()[..., :Dc]
             shared = (keys.dim() == 2)
             M = int(keys.shape[0] if shared else keys.shape[1])
             sid = int(s["id"])
             zeros_bm = torch.zeros(B, M, dtype=dtype, device=dev)
-            cos_c = self._cos_keys(cq, score_keys, shared)
-            cos_s = self._cos_keys(sq, score_keys, shared)
+            cos_c = self._cos_keys(cq, keys, shared)
+            cos_s = self._cos_keys(sq, keys, shared)
             cos_c = zeros_bm if cos_c is None else cos_c.to(dtype)
             cos_s = zeros_bm if cos_s is None else cos_s.to(dtype)
             boosts = s.get("boosts")

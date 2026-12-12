@@ -15173,7 +15173,9 @@ class ConceptualSpace(Space):
         capacity, concepts = int(self.basic_percepts.capacity), int(self._order_caps()[0])
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
-        rows = capacity * (2 if self.percept_delay else 1)
+        # After them, an input for each row of proprioception
+        # (:meth:`proprioceptive_input`).
+        rows = capacity * (2 if self.percept_delay else 1) + self.proprioceptive_rows
         if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
             from SigmaPi4 import SparseSigma4
             n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
@@ -15193,14 +15195,37 @@ class ConceptualSpace(Space):
             parameter.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
         return sigma
 
+    @property
+    def proprioceptive_rows(self):
+        """How many rows of proprioception the order-zero Sigma reads
+        (``architecture.useProprioception``): ``Proprioception.SEATS``, or
+        none."""
+        held = self.__dict__.get('_proprioceptive_rows')
+        if held is None:
+            from Proprioception import SEATS
+            held = SEATS if bool(TheXMLConfig.get('architecture.useProprioception', default=True)) else 0
+            object.__setattr__(self, '_proprioceptive_rows', held)
+        return held
+
+    def proprioceptive_input(self, seat):
+        """The order-zero Sigma's input for row ``seat`` of proprioception.
+        The rows follow the basic percepts' own and their delayed ones: no
+        input feeds them, and a concept of order zero holds an entry on one
+        as on any other (``order_zero.state_input``)."""
+        seat = int(seat)
+        if not 0 <= seat < self.proprioceptive_rows:
+            raise IndexError(f'proprioception has no row {seat}')
+        return int(self.basic_percepts.capacity) * (2 if self.percept_delay else 1) + seat
+
     def _order_zero_admitted(self):
         """Whether each input of the order-zero Sigma may be wired: an
-        admitted basic percept's row, and with the unit delay its row one
-        step back."""
+        admitted basic percept's row, with the unit delay its row one
+        step back, and every row of proprioception."""
         sigma, basic = self.order_zero, self.basic_percepts
         capacity = int(basic.capacity)
         at = torch.arange(sigma.nInput, device=sigma.value.device)
-        return (at % capacity) < len(basic.index)
+        percepts = capacity * (2 if self.percept_delay else 1)
+        return ((at % capacity) < len(basic.index)) | (at >= percepts)
 
     def _order_zero_rows(self):
         """The rows of order zero that hold a concept."""
@@ -16480,14 +16505,35 @@ class ConceptualSpace(Space):
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
         return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
 
-    def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None):
+    def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None,
+                           proprio=None):
         inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
                   else [key[1] for key in perception.keys])
         return self._read_percept_lanes(perception.values, inputs, rows, publish=publish, keep=keep,
-                                        present_only=present_only, row_filter=row_filter)
+                                        present_only=present_only, row_filter=row_filter, proprio=proprio)
 
-    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None):
-        """One Sigma step over the given percept rows and their evidence lanes."""
+    def _with_proprioception(self, values, inputs, proprio, *, filtered=False):
+        """``values`` ``[P, B, E, 2]`` of the rows ``inputs`` with, after
+        them, proprioception's rows ``proprio`` ``[B, SEATS]``: each a
+        presence for, the same at every reading, on an input of its own
+        (:meth:`proprioceptive_input`). No ``.state`` closes a lane of
+        theirs: among ``filtered`` pairs each is its presence on both."""
+        seats = int(proprio.shape[1])
+        first = self.proprioceptive_input(0)
+        own = proprio.to(values).transpose(0, 1)[:, :, None].expand(seats, values.shape[1], values.shape[2])
+        own = torch.stack((own, own if filtered else torch.zeros_like(own)), -1)
+        at = torch.arange(first, first + seats, device=values.device)
+        if torch.is_tensor(inputs):
+            inputs = torch.cat((inputs.to(dtype=torch.long, device=values.device).reshape(-1), at))
+        else:
+            inputs = [*inputs, *at.tolist()]
+        return torch.cat((values, own)), inputs
+
+    def _read_percept_lanes(self, values, inputs, rows, *, publish, keep, present_only=False, row_filter=None,
+                            proprio=None):
+        """One Sigma step over the given percept rows and their evidence
+        lanes, and over proprioception's rows where ``proprio`` gives them."""
+        own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
             from BasicPercepts import lesser
             filtered = lesser(row_filter[:, :, None, :].to(values), values[..., 0:1])
@@ -16497,6 +16543,8 @@ class ConceptualSpace(Space):
                     pair_values=filtered)
             else:
                 values = filtered
+            if own:
+                values, inputs = self._with_proprioception(values, inputs, proprio, filtered=True)
             if torch.is_grad_enabled() and values.shape[1] > 1:
                 return torch.cat([self._order_zero_filtered(values[:, b:b+1], inputs,
                                    rows[:, b] if rows.ndim == 2 else rows)
@@ -16504,6 +16552,8 @@ class ConceptualSpace(Space):
             return self._order_zero_filtered(values, inputs, rows)
         if self.percept_delay:
             values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep, present_only=present_only)
+        if own:
+            values, inputs = self._with_proprioception(values, inputs, proprio)
         if torch.is_grad_enabled() and values.shape[1] > 1:
             # The shared LDU weights accumulate gradients in stream order.
             # A single batched reduction changes optimizer momentum by roundoff.
@@ -18741,20 +18791,6 @@ class ConceptualSpace(Space):
         return ev[..., :cdim], ev[..., cdim:], ev
 
     @staticmethod
-    def _bind_read(sub, content_dim, present=None):
-        """Read a stream for composition, keeping its stored stamp intact:
-        the composition reads how far back the stamp lies from ``present``,
-        the code of the model's present."""
-        content, band, event = ConceptualSpace._bind_demux(sub, content_dim)
-        if event is not None and sub.nWhen == 4 and present is not None:
-            start = sub.nWhat + sub.nWhere
-            if content.shape[-1] > start:
-                from RowTime import how_far_back
-                relative = how_far_back(present, event[..., start:start+4])
-                content = torch.cat((event[..., :start], relative, event[..., start+4:]), -1)[..., :content.shape[-1]]
-        return content, band, event
-
-    @staticmethod
     def _bind_fit(content, D, like):
         """Fit a content slab to the bind width ``D``.
 
@@ -19718,13 +19754,12 @@ class ConceptualSpace(Space):
         if combine is None:
             return None
         D = int(combine.content_dim)
-        model = getattr(self, '_model', None)
-        present = model.present_code() if callable(getattr(model, 'present_code', None)) else None
-        cs_content, cs_band, cs_event = self._bind_read(CS_sub, D, present)
+        # Each stream is composed as it is held: no time is taken out of it.
+        cs_content, cs_band, cs_event = self._bind_demux(CS_sub, D)
         if cs_event is None:
             return None
         nv = int(combine.n_vectors)
-        ps_content, _, _ = self._bind_read(PS_sub, D, present)
+        ps_content, _, _ = self._bind_demux(PS_sub, D)
         # Regroup a wide leg (e.g. the t>0 symbolic-iteration WS emit
         # [B, 1020, 8]) into the deep n_vectors slots the combine binds,
         # BEFORE _bind_fit (which pads the last dim). No-op when already deep.
@@ -19735,7 +19770,7 @@ class ConceptualSpace(Space):
             # factored. Dark by default; the 2N mixing matrix below is
             # untouched either way -- the knob governs what crosses it.
             PS_t = self._factor_crossing(PS_t)
-        ws_content, _, _ = self._bind_read(WS_sub, D, present)
+        ws_content, _, _ = self._bind_demux(WS_sub, D)
         ws_content = self._bind_regroup(ws_content, nv)
         WS_t = self._bind_fit(ws_content, D, cs_content)
         if PS_t.shape[-2] != nv or WS_t.shape[-2] != nv:

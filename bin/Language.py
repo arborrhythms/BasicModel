@@ -12937,8 +12937,6 @@ class LanguageSpace(nn.Module):
                                   if (len(state) <= STMChunks.READ or i != STMChunks.READ) and torch.is_tensor(t))
             state_sig = tuple((id(t), getattr(t, '_version', None)) for t in state_tensors)
             raw_bank = self._reference_bank if reference_scope is not None else None
-            _present_fn = getattr(self._symbol_space.conceptualSpace._model, 'present_code', None)
-            present_code = _present_fn() if callable(_present_fn) else None
             bank_sig = (None if raw_bank is None else (
                 id(raw_bank), id(raw_bank.values), getattr(raw_bank.values, '_version', None),
                 id(raw_bank.query), getattr(raw_bank.query, '_version', None),
@@ -12949,7 +12947,6 @@ class LanguageSpace(nn.Module):
                 state_sig,
                 id(reference_scope), None if reference_scope is None else getattr(reference_scope, '_version', None),
                 id(previous_unary), None if previous_unary is None else getattr(previous_unary, '_version', None),
-                id(present_code), None if present_code is None else getattr(present_code, '_version', None),
                 bank_sig,
                 binds,
             )
@@ -12967,11 +12964,9 @@ class LanguageSpace(nn.Module):
                 gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
                 return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         original = state
-        # The source band is retained in STM. Grammar reads its age in this
-        # presentation, so shifting the whole clock cannot choose a rule.
+        # Grammar reads each idea of STM as the whole intension it is.
         model = self._symbol_space.conceptualSpace._model
-        from RowTime import compared
-        chunks = (compared(model, state[0]), *state[1:])
+        chunks = state
         state, stack_idx = STMChunks.stack_view_with_indices(chunks)
         buffer, depth = state[:2]
         B, K, D = buffer.shape
@@ -13022,27 +13017,8 @@ class LanguageSpace(nn.Module):
         references = None
         if reference_scope is not None:
             from ReferenceContext import prepare_operands
-            raw_bank = self._reference_bank
-            _present_fn = getattr(model, 'present_code', None)
-            present_code = _present_fn() if callable(_present_fn) else None
-            cache = self.__dict__.get('_compared_ref_bank_cache')
-            cache_key = (
-                id(raw_bank),
-                id(raw_bank.values),
-                getattr(raw_bank.values, '_version', None),
-                id(raw_bank.query),
-                getattr(raw_bank.query, '_version', None),
-                id(present_code),
-                getattr(present_code, '_version', None),
-            )
-            if not torch.compiler.is_compiling() and cache is not None and cache[0] == cache_key:
-                reference_bank = cache[3]
-            else:
-                reference_bank = raw_bank._replace(
-                    values=compared(model, raw_bank.values),
-                    query=compared(model, raw_bank.query))
-                if not torch.compiler.is_compiling():
-                    self.__dict__['_compared_ref_bank_cache'] = (cache_key, raw_bank, present_code, reference_bank)
+            # The bank's values and its query are read as they are held.
+            raw_bank = reference_bank = self._reference_bank
             scopes = reference_scope[:,:,:2].gather(1, source[..., None].expand(B, n, 2))
             positions = depth[:, None] - 1 - source
             live_positions = depth[:, None] - 1 - torch.arange(K, device=buffer.device)[None]
@@ -13090,7 +13066,7 @@ class LanguageSpace(nn.Module):
             if not torch.compiler.is_compiling():
                 self.__dict__['_legality_prep_cache'] = (
                     prep_key,
-                    (state_tensors, reference_scope, previous_unary, raw_bank, present_code),
+                    (state_tensors, reference_scope, previous_unary, raw_bank),
                     (window, window_depth, depth, references, prev_unary_g, swap_ready),
                 )
             out = layer.rule_legality(

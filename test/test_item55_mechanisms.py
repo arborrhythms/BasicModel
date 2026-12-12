@@ -48,14 +48,6 @@ def _serial_read(tmp_path, clock=0, offset=0):
         return result
     patches.setattr(ThoughtStream,'write',thought_write)
     patches.setattr(store,'append_meaning',append)
-    import RowTime
-    issued = []
-    present_stamp = RowTime.present_stamp
-    def issue_time(*args, **kwargs):
-        result = present_stamp(*args, **kwargs)
-        issued.append(int(RowTime.encoder().decode_index(result)))
-        return result
-    patches.setattr(RowTime, 'present_stamp', issue_time)
     # The loop forces no push: the reading is supplied here, each push and
     # the first offered rule, so that the certificate has a kept reading.
     from reading_fixtures import take_offered_rules
@@ -88,7 +80,6 @@ def _serial_read(tmp_path, clock=0, offset=0):
             omissions=tuple(omission_rows), forecasts=tuple(omission_rows),
             semantics=referents,
             initial_rows=initial_rows, initial_clock=initial_clock, count=len(store),
-            issued=tuple(issued),
             content=store.slots[:len(store)].detach().clone(), answer=answer.detach().clone())
     finally:
         patches.undo()
@@ -168,7 +159,6 @@ def _stream_code_banks(tmp_path,monkeypatch):
 
 @pytest.mark.usefixtures('eager_reading')
 def test_clock_independence(tmp_path, eager_reading):
-    from RowTime import encoder
     baseline = None
     measurements = []
     for clock in CLOCKS:
@@ -182,19 +172,13 @@ def test_clock_independence(tmp_path, eager_reading):
             forecast_content=value['rows']['slots'][list(value['forecasts'])].tolist(),
             activity=value['rows']['activity'].tolist()))
         assert torch.isfinite(value['answer']).all()
+        # Reading pending identities can close into a Part row. The store
+        # writes no time over a row: a row holds what its percepts' times
+        # composed to, which is no single tick to decode. Each row has a
+        # name of its own.
         start = value['time_start']
-        stamps = value['rows']['slots'][value['initial_rows']:value['count'],start:start+4]
-        # Reading pending identities can close into a Part row. Every row
-        # carries the present of the one model clock as its stamp.
-        stamped = stamps.ne(0).any(-1)
-        times = encoder().decode_index(stamps[stamped])
-        # Rows written at one present share its stamp; the clock only moves
-        # forward, and each row has a name of its own.
-        issued = value['issued']
-        assert times.numel() and issued
-        assert list(issued) == sorted(issued)
-        assert set(times.tolist()) <= set(issued)
-        names = value['rows']['row_names'][:value['count']]
+        timed = value['rows']['slots'][value['initial_rows']:value['count'],start:start+4].ne(0).any(-1)
+        names =value['rows']['row_names'][:value['count']]
         assert names.unique().numel() == names.numel()
         assert int(value['rows']['names_issued']) >= int(names.max())
         if baseline is None:
@@ -231,9 +215,8 @@ def test_clock_independence(tmp_path, eager_reading):
                 torch.testing.assert_close(value['rows'][name][:before],baseline['rows'][name][:before],rtol=0,atol=0)
                 torch.testing.assert_close(value['rows'][name][after:],baseline['rows'][name][after:],rtol=0,atol=0)
                 earlier = baseline['rows'][name][before:after,start:start+4]
-                assert torch.equal(stamped,earlier.ne(0).any(-1))
-                expected = encoder().decode_index(earlier[stamped])+clock
-                torch.testing.assert_close(times,expected,rtol=0,atol=0)
+                # The same rows hold a time at every clock.
+                assert torch.equal(timed,earlier.ne(0).any(-1))
                 first, second = value['rows'][name].clone(), baseline['rows'][name].clone()
                 first[before:after,start:start+4] = second[before:after,start:start+4] = 0
                 first[list(value['forecasts'])] = second[list(baseline['forecasts'])] = 0

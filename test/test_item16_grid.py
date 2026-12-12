@@ -161,6 +161,9 @@ def test_g1_built_widths_are_as_before(name):
     durable = model.symbolSpace.ltm_store
     start = conceptual[1] + owner.nVectors
     expected["symbols"] = [start, start + owner.nVectors]
+    # Proprioception's rows follow the symbols.
+    from Proprioception import SEATS
+    expected["proprioception"] = [start + owner.nVectors, start + owner.nVectors + SEATS]
     registry = model.where_registry
     assert {k: list(v) for k, v in registry.slices.items()} == expected
     gap = torch.arange(conceptual[0], start)

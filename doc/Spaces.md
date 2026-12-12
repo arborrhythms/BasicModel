@@ -803,7 +803,7 @@ different places are the same percept twice.
 percept present one value, its presence from 0 to 1, from its parts and its
 properties; it is the only reader of the perceptual code ("the perceptual code is used exclusively to distribute codes in
 the hypercube, and the only thing touching that is the pi"). The reading's own
-`.where` is its own, and its `.when` is the stamp of the model's clock; the
+`.where` is its own, and its `.when` is what its percepts' times compose to; the
 where enters at the first Pi, as a look's match of place.
 
 **The concepts of order zero.** A Sigma (`SelectedSigma`, `order_zero`)

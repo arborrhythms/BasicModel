@@ -63,9 +63,10 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
     # attends, then runs out of budget and can only close.
     replay = torch.tensor([[2, 1], [0, 1], [1, 1]])
     initial = (rounds.turn, rounds.closed, *history)
+    seats = rounds.seats
 
     def step(turn, closed, *columns):
-        rounds = ComposeRounds(turn, closed, RoundHistory(*columns), keys.new_zeros(len(keys), 0))
+        rounds = ComposeRounds(turn, closed, RoundHistory(*columns), seats)
         after, *_ = rounds.choose(chooser, keys, ~closed & (turn < 2),
                                   replay_action=replay.index_select(0, turn.reshape(1))[0])
         return after.turn, after.closed, *after.history

@@ -364,15 +364,18 @@ def test_entry_time_has_one_unambiguous_name():
     from Memory import LTM0
     import RowTime
     store = LTM0(_W, capacity=4, percept_width=_W)
-    now = RowTime.encoder().encode(17)
+    # The time the idea was given, which the write at tick 17 leaves alone.
+    given = RowTime.encoder().encode(5).float()
     store._model_present = lambda: 17
-    row = store.append_idea(torch.ones(_W))
-    torch.testing.assert_close(store.entry_time(row), now)
-    torch.testing.assert_close(store.time[row], now)
-    torch.testing.assert_close(store.row(row)['time'], now)
+    idea = torch.ones(_W)
+    idea[store.when_start:store.when_start + 4] = given
+    row = store.append_idea(idea)
+    torch.testing.assert_close(store.entry_time(row), given, rtol=0, atol=0)
+    torch.testing.assert_close(store.time[row], given, rtol=0, atol=0)
+    torch.testing.assert_close(store.row(row)['time'], given, rtol=0, atol=0)
     from ReferenceContext import SituationFrame
     frame = SituationFrame.from_row(store.row(row)).detached()
-    torch.testing.assert_close(frame.time, now)
+    torch.testing.assert_close(frame.time, given, rtol=0, atol=0)
     assert not hasattr(store, 'when')
     for retired in ('stamp', 'read_stamp', 'write_stamp'):
         assert not hasattr(RowTime, retired)

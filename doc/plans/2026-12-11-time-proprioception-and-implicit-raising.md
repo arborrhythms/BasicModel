@@ -41,25 +41,25 @@ As built, 1, 2 and 5 hold. For 3, the most rows a pass leaves is `forgetLowWater
 6. **A concept is opaque.** Write `.when` as a field on each percept at creation and mux it into the concept. Gradients may subsequently modify that representation. Every consumer uses the composed intension as a whole, including when its percepts span several times. No consumer demuxes a concept to recover an age. The existing ruling on `.state` still applies.
 7. **The `.when` stored on LTM is a duplicate.** "Unless there is a client of the `.when` stored on LTM, please treat that `.when` as an erroneous duplication of the `.when` that is already blended inside of the concept from the addition of the `.when` to all of its conceptual constituents."
 
-The `.when` of a row is four wires of the row's own vector. The duplication is that the store overwrites them with the tick of the write (`RowTime.write_time` from `Ideas.append_idea` and `_write_point`). Its readers, and the ruling on each:
+The `.when` of a row is four wires of the row's own vector. The duplication was that the store overwrote them with the tick of the write (`RowTime.write_time` from `Ideas.append_idea` and `_write_point`); the store writes none now, and `write_time`, `read_time` and `present_stamp` are removed. The readers of the stamp, and the ruling on each:
 
 | Reader | Where | Ruling | State |
 | --- | --- | --- | --- |
 | A reference's mention history | `ReferenceClose.accessible` | "Needs order only, not `.when`, so just reference LTM via the existing index in the tensor" | Built |
 | The order of an `implies` rule | `Queries` | "The implies order is the M1 storage order" | Built |
 | The kind of a relation | `Relations.infer_relation_kind` | "May not actually be necessary" | Removed; nothing called it |
-| Recall by a time address | `Memory.recall_intension(..., when=...)` | Match a temporal cue through the whole intension | Migrate the explicit time-band scoring |
-| Temporal context for expectation and Attention | `RowTime.compared`, `how_far_back` and their callers | Read the present from proprioception and use the whole intension | Migrate concept readers |
+| Recall by a time address | `Memory.recall_intension(..., when=...)` | Match a temporal cue through the whole intension | Built: `recall_intension`, `EpisodicMemory.query` and `ThoughtLTMCapability.query` take no `when`, and the time column of the top of STM is no address of a recall (`EpisodicMemory.stm_address` gives its place alone); the time a cue holds is among the wires of the inner product |
+| Temporal context for expectation and Attention | `RowTime.compared`, `how_far_back` and their callers | Read the present from proprioception and use the whole intension | Built: both are removed with the Metal kernel under them (`MetalNumerics.clock_code`). The thought chooser, generation, the answer's read (`Attention`'s `score_keys` is gone), grammar's legality and its reference bank, the held concept of a `bind` and the mixer's bind read take the whole intension. The expectation predictor reads whole keys and a whole context and has no input of time beside them: its four wires of age are removed, and a checkpoint that had them loads without (`SymbolExpectation._prediction_inputs`, `ActivationPredictor`). The present is supplied by nothing but proprioception's record |
 | The stamp of the thought state | `Models._clause_end_state` | "The `.when` inside the concept should be sufficient" | Built: the close writes no time or place over the idea it keeps |
 | Telling two witnesses apart | `PartClosing._distinct_member` | Goes with the explicit raising ([Raising](#raising-is-implicit)) | To build |
 
 To build:
 
 - **`_clause_end_state` stamps nothing** (built). It used to pick a time (the row's stamp, else the clause's `.when`, else the sentence's tick), write it into the last four wires of the closed idea, and write the `.where` of the top chunk before them. Both writes are gone, and the kept idea is the clause's point and not the stored row. The node's own time column in STM keeps the clause's `.when`.
-- **A root often holds no time of its own** (measured over 109 closes of the loop, MTM and forgetting tests: 65 roots with an empty time band, which the stamp had been filling). The words of those fixtures carry no `symbol_when`. Where a percept is given a time it reaches the root through the head at each compose (`Language`, the `percept_band`). The stored row still gets the store's stamp until step 3. Measured again per leaf (two runs of five test files, 136 leaves at the close): every leaf that holds content holds its time, in its wires and in its time column alike; the 11 leaves without one hold nothing at all (an empty node, as of a sentence written as silence). An earlier count of 52 untimed leaves in 114 did not reproduce and is withdrawn.
-- **The store stamps nothing.** Remove the write-time overwrite from idea writes. A delayed write preserves the composed intension.
+- **A root often holds no time of its own** (measured over 109 closes of the loop, MTM and forgetting tests: 65 roots with an empty time band, which the stamp had been filling). The words of those fixtures carry no `symbol_when`. Where a percept is given a time it reaches the root through the head at each compose (`Language`, the `percept_band`). The stored row holds no stamp either, so such a root is stored with an empty time band. Measured again per leaf (two runs of five test files, 136 leaves at the close): every leaf that holds content holds its time, in its wires and in its time column alike; the 11 leaves without one hold nothing at all (an empty node, as of a sentence written as silence). An earlier count of 52 untimed leaves in 114 did not reproduce and is withdrawn.
+- **The store stamps nothing** (built). No idea write puts a time over the row (`Ideas._write_point`, `LongTermMemory._write_point`, `GroundedSequence.record`). A delayed write stores the intension it was given (`test_store_stamps_nothing.py`). `Ideas.row_by_content` compares the whole row. A tick wanted for what is not learned (the `when` of an MTM entry at a recall or a thought's write) is the present's (`RowTime.present_tick`) and is not decoded from the row.
 - **Trace composition.** Follow a clause built from percepts observed at different times. Compare the whole root before and after close and storage.
-- **Audit `ClauseRow.situation`.** It tests a row for time. Migrate any classification that depends on inspecting the temporal wires of a composed idea.
+- **Audit `ClauseRow.situation`** (built). `ClauseRows.part_row` typed an occurrence a `situation` where its row's time wires were not all zero, which under the stamp was every row of a store with a clock. An occurrence the store holds is now a situation by being one, in a store whose ideas have time wires at all (`when_start`); no time wire is inspected. `spatial` still tests the row's `.where` wires.
 
 A spy on the readers over three training tests of [Complex WFFs](2026-12-10-complex-wff-and-fork-retirement.md) counted the age read some seventeen thousand times, the mention history about nineteen hundred and the thought-state stamp about a hundred. The age count includes values read from STM.
 
@@ -84,7 +84,7 @@ To build (the form is Claude's proposal):
 - **`architecture.useProprioception`**, true in the model file, "so that attention can read it" (Alec). Built as the switch of the record; Attention's read of it is not built.
 - A range `proprioception` in the registry, with a Π over it, so that basic concepts collect over its rows as they do over the rows of text and intensity.
 - One record of the previous mental state, written to that range each step: the record of the last round, Attention's percepts, the now, and the carried state. Each step replaces the last.
-- Expose the current clock on the proprioceptive record. Retire the use of `RowTime.compared` to extract and replace temporal coordinates in a concept presented to Attention or expectation.
+- Expose the current clock on the proprioceptive record (built: the `now` rows of `Proprioception.last_round`). `RowTime.compared` is removed: no temporal coordinate is taken out of or replaced in a concept presented to Attention or expectation.
 - An inventory of what is carried on the model and what moves. "Delegated to STM?" is Alec's question and is not answered here.
 
 What the Attention specification says of proprioception holds for the additions: the graph uses them as it will, they are present without a look, they are not part of the sentence, and the writes of the record carry no gradient.
@@ -206,7 +206,7 @@ Alec: "All of this should be added in conjunction with the Attention changes, th
 
 1. **The thought state stamps nothing.** Trace the whole clause root through close.
 2. **Proprioception's range and record**, with Attention step 3 (the record of the last round): the range in the registry, its Π, the now and the carried state. Attention's percepts join at Attention step 4.
-3. **Expose the present through proprioception and migrate readers to whole intensions.** Remove the store stamp. After step 2.
+3. **Expose the present through proprioception and migrate readers to whole intensions.** Remove the store stamp. After step 2. Built, but for `PartClosing._distinct_member`, which goes with step 7.
 4. **Candidates take part in the graph**, with the delayed activations as input to a Σ's.
 5. **The field form of the Π.** With or after step 4, since the Π's candidates change width.
 6. **Consolidation reads LTM during pre-save Sleep.** Before step 7.
@@ -217,7 +217,7 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 
 ## Acceptance checks
 
-1. Delaying an idea write leaves the stored intension identical to the intension supplied at the write.
+1. Delaying an idea write leaves the stored intension identical to the intension supplied at the write (built: `test_store_stamps_nothing.py::test_a_delayed_write_stores_the_intension_it_was_given`).
 2. `_clause_end_state` leaves the closed idea's wires as it found them (built: `test_clause_scope.py::test_the_close_leaves_the_closed_idea_as_it_found_it`).
 3. Compose a clause from percepts created at different times and delay its write. Verify creation sets each percept’s time, then exercise Attention, expectation and recall with concept time-band access disabled. They consume the composed intension without requiring a scalar age.
 4. The proprioception range is in `WhereRegistry`, shares no place with another range, and a basic concept can hold an entry on its rows.

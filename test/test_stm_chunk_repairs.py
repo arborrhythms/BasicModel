@@ -82,28 +82,24 @@ def test_word_read_uses_current_time_without_changing_chunks(tmp_path):
             assert int(store.names_issued) == names
     finally:
         handle.remove()
-    assert len(contexts)==2 and contexts[0].shape==(1,4*width+4)
-    # Model-time contract (2026-11-10): learned inputs carry elapsed time.
-    unchanged = torch.ones(4*width, dtype=torch.bool)
-    unchanged[when:percept] = False
-    unchanged[width+when:width+percept] = False
-    torch.testing.assert_close(contexts[0][:,:4*width][:,unchanged],
-                               contexts[1][:,:4*width][:,unchanged],rtol=0,atol=0)
-    for context,tick in zip(contexts,(7,19)):
-        torch.testing.assert_close(context[0,4*width:],encoder().encode(tick-2),rtol=0,atol=1e-6)
-    assert not torch.equal(contexts[0],contexts[1])
+    assert len(contexts)==2 and contexts[0].shape==(1,4*width)
+    # The context and the field are the whole intensions at either tick:
+    # no age is made of the time they hold, and no time is given beside
+    # them.
+    torch.testing.assert_close(contexts[0],contexts[1],rtol=0,atol=0)
+    torch.testing.assert_close(contexts[0][0,width+when:width+percept],encoder().encode(2).float(),rtol=0,atol=0)
     assert all(torch.equal(old,new) for old,new in zip(before,state))
-    # The forecast consumes no tick; a later close writes only its arrival.
+    # The forecast consumes no tick, and a later write stores the idea it
+    # is given: the time the idea holds, not the tick of the write.
     from Meaning import ConceptualMeaning
-    from RowTime import read_time
     source = store.append_meaning(ConceptualMeaning.from_description(value))
-    torch.testing.assert_close(read_time(store,source),encoder().encode(19),rtol=0,atol=0)
+    torch.testing.assert_close(store.slots[source],value,rtol=0,atol=0)
     present[0] = 31
     observed = store.append_meaning(ConceptualMeaning.from_description(value*.5))
-    torch.testing.assert_close(read_time(store,observed),encoder().encode(31),rtol=0,atol=0)
+    torch.testing.assert_close(store.slots[observed],value*.5,rtol=0,atol=0)
     assert int(store.names_issued) == 3
     (tmp_path/'certificate.json').write_text(json.dumps(dict(ticks=[7,19],
         contexts=[v.tolist() for v in contexts],
-        fixed_now_start=4*width, chunks_unchanged=True,
-        stored_times={name:read_time(store,row).tolist() for name,row in
+        chunks_unchanged=True,
+        stored_times={name:store.time[row].tolist() for name,row in
                        (('source',source),('observation',observed))}),indent=2)+'\n')

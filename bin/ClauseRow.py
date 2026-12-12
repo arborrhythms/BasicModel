@@ -200,7 +200,6 @@ def attach_clause_index(model, store, space):
     present = getattr(model, 'present', None)
     if callable(present) and hasattr(model, 'when_time'):
         object.__setattr__(store, '_model_present', present)
-        object.__setattr__(store, '_model_present_code', model.present_code)
 
     def concept_point(cid):
         owner = space_ref()
@@ -276,29 +275,18 @@ class ClauseRows:
                 row = self.index_of_row(value)
                 if row is not None:
                     row_i = int(row)
-                    cached = band_cache.get(row_i)
-                    i_time = len(scalar_vals)
-                    if cached is not None and (self.when_start is None or cached[1] is not None):
-                        scalar_vals.append(1.0 if cached[0] else 0.0)
-                        if self.when_start is not None:
-                            i_where = len(scalar_vals)
-                            scalar_vals.append(1.0 if cached[1] else 0.0)
+                    i_where = None
+                    if self.when_start is not None:
+                        cached = band_cache.get(row_i)
+                        i_where = len(scalar_vals)
+                        if cached is not None:
+                            scalar_vals.append(1.0 if cached else 0.0)
                         else:
-                            i_where = None
-                    else:
-                        scalar_vals.append(0.0)
-                        dev_checks.append(self.entry_time(row_i).ne(0).any().to(slots_tensor.device))
-                        dev_targets.append(('scalar', i_time))
-                        new_occ_rows[row_i] = [i_time, None]
-                        if self.when_start is not None:
-                            i_where = len(scalar_vals)
                             scalar_vals.append(0.0)
                             dev_checks.append(slots_tensor[row_i, self.when_start - WHERE_WIRES:self.when_start].ne(0).any().to(slots_tensor.device))
                             dev_targets.append(('scalar', i_where))
-                            new_occ_rows[row_i][1] = i_where
-                        else:
-                            i_where = None
-                    ref_flags[reference] = (i_time, i_where)
+                            new_occ_rows[row_i] = i_where
+                    ref_flags[reference] = (i_where,)
             elif kind == RELATION and reference not in ref_flags:
                 head = head_idea(self, value)
                 if head is not None and self.when_start is not None:
@@ -309,13 +297,13 @@ class ClauseRows:
                     ref_flags[reference] = (i_where,)
                 else:
                     ref_flags[reference] = (None,)
-        # Single device->host transfer for any uncached evidence pair and time/where flags.
+        # Single device->host transfer for any uncached evidence pair and where flags.
         if dev_checks:
             fetched = torch.stack([c.to(torch.float32) if c.dtype != torch.float32 else c for c in dev_checks]).tolist()
             for (_, idx), val in zip(dev_targets, fetched):
                 scalar_vals[idx] = float(val)
-            for row_i, (i_t, i_w) in new_occ_rows.items():
-                band_cache[row_i] = (bool(scalar_vals[i_t]), None if i_w is None else bool(scalar_vals[i_w]))
+            for row_i, i_w in new_occ_rows.items():
+                band_cache[row_i] = bool(scalar_vals[i_w])
         pair = (scalar_vals[0], scalar_vals[1])
 
         def types(reference):
@@ -328,24 +316,13 @@ class ClauseRows:
             if kind == OCCURRENCE:
                 indices = ref_flags.get(reference)
                 if indices is not None:
-                    i_time, i_where = indices
-                    if scalar_vals[i_time]:
+                    # An occurrence the store holds is a situation by being
+                    # one, where the store's ideas keep time at all: the
+                    # time wires of the composed idea are not inspected.
+                    if self.when_start is not None:
                         result.add('situation')
-                    if i_where is not None and scalar_vals[i_where]:
+                    if indices[0] is not None and scalar_vals[indices[0]]:
                         result.add('spatial')
-                else:
-                    row = self.index_of_row(value)
-                    if row is not None:
-                        has_time_t = self.entry_time(row).ne(0).any()
-                        if self.when_start is not None:
-                            has_where_t = self.slots[row, self.when_start-WHERE_WIRES:self.when_start].ne(0).any()
-                            has_time, has_where = torch.stack((has_time_t, has_where_t)).tolist()
-                            if has_time:
-                                result.add('situation')
-                            if has_where:
-                                result.add('spatial')
-                        elif bool(has_time_t):
-                            result.add('situation')
             if kind == RELATION:
                 result.add('situation')
                 indices = ref_flags.get(reference)
@@ -425,7 +402,7 @@ class ClauseRows:
             sentence_kind='relation', bindings=marks), opened, pair=pair)
         return dict(part, meaning=meaning, head_point=head_idea(self, symbol), occurrence=('sym', symbol), row_id=symbol,
             refs=part['refs'].clone(), readings=readings, evidence=pair,
-            trust=pair[0]-pair[1], time=__import__('RowTime').read_time(self, ('sym', symbol)),
+            trust=pair[0]-pair[1], time=self.slots.new_zeros(4),
             order=0)
 
     def location(self,reference):

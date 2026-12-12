@@ -378,16 +378,19 @@ def test_no_row_carries_a_state_code_and_no_row_is_reused():
 
 
 def test_an_idea_that_carries_a_time_is_found_by_its_content_and_written_anew():
-    """The store stamps the tick of the write over a row's time, so the time
-    a node carried is no part of how it is found. Finding is a read: a
-    write of the same content is a new row."""
+    """A row is the idea it was given, its time with the rest: it is found
+    by the whole of it. Finding is a read: a write of the same content is
+    a new row."""
     ltm = LTM0(24, capacity=8, percept_width=16, content_width=8)
     point = torch.randn(24)
     assert bool(point[ltm.when_start:ltm.when_start + 4].any())
     row = ltm.append_idea(point, trust=0.5)
+    assert torch.equal(ltm.slots[row], point)
     assert ltm.row_by_content(point) == row
     other = point.clone(); other[0] += 1.0
     assert ltm.row_by_content(other) is None
+    later = point.clone(); later[ltm.when_start] += 1.0
+    assert ltm.row_by_content(later) is None
     clause = dict(held=torch.ones(1, dtype=torch.bool), root=0, nodes=point[None],
                   children=torch.full((1, 2), -1), orders=torch.zeros(1, dtype=torch.long), truth=torch.zeros(1, 2))
     assert ltm.write_wff([clause])['roots'] == (row + 1,) and len(ltm) == 2

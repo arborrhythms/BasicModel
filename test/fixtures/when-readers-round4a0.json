@@ -268,17 +268,6 @@
     },
     {
       "file": "bin/Models.py",
-      "function": "BasicModel._answer_attention_step",
-      "previous_absolute_time": false,
-      "attributes": [
-        "nWhen"
-      ],
-      "line": 23560,
-      "reads": "age",
-      "now": "Learned inputs use age, computed from the present tick and the observation band or interval."
-    },
-    {
-      "file": "bin/Models.py",
       "function": "BasicModel._clause_end_state",
       "attributes": [
         "when",
@@ -613,18 +602,6 @@
       "now": "Passes the walk bank's when bands to the path's held look fields; no learned scorer receives the band.",
       "line": 365,
       "reads": "absolute"
-    },
-    {
-      "file": "bin/Spaces.py",
-      "function": "ConceptualSpace._bind_read",
-      "attributes": [
-        "nWhen"
-      ],
-      "role": "composition input",
-      "previous_absolute_time": true,
-      "reads": "difference",
-      "now": "The mixer reads the elapsed-time ladder relative to its zero-age band; the stored percept stamp is unchanged.",
-      "line": 17186
     },
     {
       "file": "bin/Spaces.py",

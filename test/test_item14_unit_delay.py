@@ -100,6 +100,26 @@ def delayed(tmp_path_factory):
                 present(model, [dict(text='', scene=scene)], train=False)
                 steps.append(dict(pixel=before('pixel'), other=before('other')))
             record['steps'] = steps
+            # A concept of order zero takes an entry on a row of
+            # proprioception, and is read with the row silent and lit.
+            from Proprioception import SEATS
+            row, seat = rows['pixel'][0], 3
+            own_input = owner.proprioceptive_input(seat)
+            record.update(seats=owner.proprioceptive_rows, own_input=own_input,
+                          stated=sigma.state_input(row, own_input))
+            streams = int(owner._percept_delay_previous.shape[1])
+            nothing = torch.zeros(0, streams, 1, 2, device=sigma.value.device)
+            at = torch.tensor([row], device=sigma.value.device)
+
+            def read(lit, other=False):
+                own = torch.zeros(streams, SEATS, device=sigma.value.device)
+                own[:, seat + int(other)] = lit
+                with torch.no_grad():
+                    return owner._read_percept_lanes(
+                        nothing, torch.empty(0, dtype=torch.long, device=sigma.value.device), at,
+                        publish=False, keep=False, present_only=True, proprio=own)[0, 0, 0].tolist()
+            record['own'] = dict(silent=read(0.), lit=read(1.), other=read(1., other=True),
+                                 entry=float(sigma.w()[sigma.find(row, own_input)]))
         finally:
             model.End()
     return record
@@ -107,11 +127,25 @@ def delayed(tmp_path_factory):
 
 def test_the_order_zero_sigma_has_an_input_for_each_row_one_step_back(delayed):
     print({k: delayed[k] for k in ('on', 'inputs', 'capacity', 'rows', 'links')})
-    assert delayed['on'] and delayed['inputs'] == 2 * delayed['capacity']
+    assert delayed['on'] and delayed['inputs'] == 2 * delayed['capacity'] + delayed['seats']
     # Each concept reads its own row one step back, stated with its row, and
     # the entry is learned from the random start.
     assert set(delayed['links']) == {'pixel', 'other'}
     assert all(link is not None and math.isfinite(link) for link in delayed['links'].values())
+
+
+def test_a_concept_of_order_zero_reads_a_row_of_proprioception(delayed):
+    """The order-zero Sigma has an input for each row of proprioception
+    after the percepts' own and their delayed ones. A concept takes an entry
+    on one as on any input; lighting that row changes the concept's pile,
+    and lighting another row does not."""
+    from Proprioception import SEATS
+    print({k: delayed[k] for k in ('seats', 'own_input', 'stated', 'own')})
+    assert delayed['seats'] == SEATS and delayed['own_input'] == 2 * delayed['capacity'] + 3
+    assert delayed['stated']
+    own = delayed['own']
+    assert math.isfinite(own['entry']) and own['entry'] != 0.
+    assert own['lit'] != own['silent'] and own['other'] == own['silent']
 
 
 def test_what_was_found_one_step_back_is_given_at_the_next_step(delayed):
@@ -138,7 +172,8 @@ def test_with_the_key_off_the_sigma_is_as_it_was(tmp_path, monkeypatch):
     try:
         owner = model._concept_owner()
         assert not owner.percept_delay
-        assert owner.install_order_zero().nInput == int(owner.basic_percepts.capacity)
+        # The percepts' own rows, and proprioception's after them.
+        assert owner.install_order_zero().nInput == int(owner.basic_percepts.capacity) + owner.proprioceptive_rows
     finally:
         model.End()
 

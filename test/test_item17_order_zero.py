@@ -275,8 +275,8 @@ def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
     assert isinstance(sigma, SelectedSigma) and not hasattr(sigma, 'full') and not hasattr(owner, 'order_zero_not')
     # With the unit delay (architecture.perceptDelay, on by default) each
     # row has a second input, its signed value one step back, at
-    # ``capacity + row``.
-    rows = basic.capacity * (2 if owner.percept_delay else 1)
+    # ``capacity + row``. Proprioception's rows follow them.
+    rows = basic.capacity * (2 if owner.percept_delay else 1) + owner.proprioceptive_rows
     assert (sigma.nInput, sigma.nOutput) == (rows, owner._order_caps()[0])
     assert sigma.K == owner._concept_allocator.layer(0).K and sigma.capacity == sigma.K * sigma.nOutput
     assert sigma.nnz <= sigma.capacity

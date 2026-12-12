@@ -295,8 +295,10 @@ the tree (`soft_reset_rows`); a hard reset at a document's end clears it and
 the discourse (`ShortTermMemory.clear`). Recall pushes a returned entry at the
 end of the vine with its references, vector, trust (as its two lanes) and
 stored `.when`, and returns its identities to MTM (`EntryRead.push_recalled`); an
-entry a node already holds is not pushed again. A concept entering STM is
-stamped now; a recalled entry keeps its stored stamp. Each path of a sentence
+entry a node already holds is not pushed again. A recalled idea enters as
+the store holds it: its node's time column takes the time wires the idea
+holds, and its identities re-enter MTM at the tick of the recall
+(`EntryRead.recall_identities`). Each path of a sentence
 owns its tree until the paths are compared, and the kept path's tree is what
 the close writes.
 
@@ -848,20 +850,20 @@ the same number on the lane of its sign.
 
 **Time.** The model has one integer clock, and the clock's sinusoidal code
 is made in one place and held on the model beside it, where every reader
-reads it. A stamp is the clock of the moment it records. A concept is opaque
-and keeps its `.where` and its `.when`, so a question
-about *when* reads the stamp. The chooser and the operators are given the
-present in the same code and a comparator that tells how far back a stamp
-is; a stamp is never rewritten as an age. A row is named by
-its time: a row's time is the model's present, or one more than the last
-row's time where the present is not later, so times rise strictly, the
-store's order is time order, and a row is found by its time (`row_name`,
-`index_of_row`). Every `Ideas` row carries its own time, mentions and the idea
-that holds an event's compacted state included; an `Relations` row, a definition
-written by `Interpret.define` included, has none, and its time is that of the
-rows it references. An identity's event history is ordered by its rows'
-times. There is no recall by time: memory is read by content, and `.when`
-stays as model time and as content inside an idea.
+reads it. A percept is given its `.when` at its creation, and the time is
+composed into the concept with the rest of it. A concept is opaque: every
+reader uses the composed intension as a whole, and none takes the time out
+of it to make an age (Alec, 2026-12-11). The present is on proprioception's
+record, which Attention reads through the field. The store writes no time
+over a row: a row is the intension it was given, also where its write was
+delayed (`Ideas._write_point`). A row is named by a count of the names the
+store has issued, so the store's order is the order of its writes, and a
+row is found by its name (`row_name`, `index_of_row`). A `Relations` row, a
+definition written by `Interpret.define` included, has no time wires. An
+identity's event history is ordered by its rows' names. There is no recall
+by time: memory is read by content, and a temporal cue is matched through
+the whole intension (`Ideas.recall_intension`). A node of STM keeps its own
+time column, the clause's `.when`.
 
 **Reading again.** A sentence read again is a new row: no write is matched to
 an earlier one by its source, its document or its content, and no stored
@@ -966,7 +968,7 @@ activity below one by `activityDecay` (0.9). For example, a row written at
 no read it stands at about 0.51. An activity of one is never lowered and its
 row never dropped. An `Ideas` row not yet promoted whose activity reaches
 `activityPromotion` (0.9) is promoted: its idea becomes a concept
-(`MemoryConsolidation.consolidate`), which keeps the row's stamp, the new
+(`MemoryConsolidation.consolidate`), which keeps the idea as the row holds it, the new
 concept is written as the row's referent, and the row's activity is set to
 one. The concept's order is its
 referent's where the row had one, and one above the greatest order among its

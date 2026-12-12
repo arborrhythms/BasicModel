@@ -64,10 +64,6 @@ def test_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeypatch):
         assert (model._sentence_open_fields[0].when[..., 0] == entries[-1][1]).all()
         assert [sid for sid, _ in entries] == [0, 0]
         assert entries[1][1] > entries[0][1] > 0
-        store = model.symbolSpace.ltm_store
-        stamped = store.time[:len(store)]
-        for index in (store.episodic_concepts[:len(store)] >= 0).any((-1, -2)).nonzero().flatten():
-            assert int(encoder().decode_index(stamped[index])) in dict(entries).values()
     finally:
         model.End()
 
@@ -94,39 +90,27 @@ def test_thought_deposits_take_unique_nonempty_model_ticks_and_updates_keep_them
 
 
 
-def test_relative_reader_inputs_and_word_order_survive_the_full_clock_horizon():
-    from clock_fixtures import install
-    from RowTime import how_far_back, subintervals
-    model = install(SimpleNamespace())
-    reference = None
+def test_word_order_survives_the_full_clock_horizon():
+    from RowTime import subintervals
     for tick in (0, 25, 50, 100, 200, 400, 777, 1500, 3000, HORIZON):
-        model.set_present(tick)
-        actual = how_far_back(model.present_code(), model.when_encoding.encode(torch.tensor([tick, max(0, tick - 1)])))
-        torch.testing.assert_close(actual[0], model.when_encoding.encode(0).to(actual))
         # Float64 intervals preserve the subdivisions even at the ladder's
         # largest tick, a stronger bound than any permitted default epoch.
         count = 256
         rank = torch.arange(count, dtype=torch.float64)
         intervals = subintervals(torch.full((count,), tick, dtype=torch.long), rank, torch.tensor(count))
         assert torch.equal(((intervals[:, 0] - tick) * count).long(), rank.long())
-        relative = how_far_back(model.present_code(), model.when_encoding.encode(intervals).float())
-        if reference is None:
-            reference = relative
-        torch.testing.assert_close(relative, reference, rtol=0, atol=1e-5)
 
 
 @pytest.mark.parametrize('device', ('cpu', 'mps'))
 def test_word_subintervals_preserve_order_on_the_native_device(device):
-    from clock_fixtures import install
-    from RowTime import subintervals, how_far_back
+    from RowTime import subintervals
     if device == 'mps' and not torch.backends.mps.is_available():
         pytest.skip('Metal is unavailable')
     rank = torch.arange(256, device=device)
     intervals = subintervals(torch.full_like(rank, HORIZON), rank, torch.tensor(256, device=device))
-    model = install(SimpleNamespace(), HORIZON)
-    # Each word's end lies a distinct distance back: no two collapse.
-    ends = how_far_back(model.present_code(), encoder().encode(intervals[:, 1]).float())
-    assert torch.unique(ends, dim=0).shape[0] == 256
+    # Each word's end is a distinct time, later than the one before: no two collapse.
+    ends = intervals[:, 1]
+    assert torch.unique(ends).shape[0] == 256 and bool((ends[1:] > ends[:-1]).all())
 
 
 @pytest.mark.learning_certificate
@@ -192,51 +176,3 @@ def test_same_weights_and_sentences_choose_the_same_derivations_at_nine_clock_of
 
 
 
-def test_compiled_comparator_reuses_one_graph_and_keeps_exact_arithmetic():
-    from RowTime import how_far_back
-    clock = encoder()
-    graphs = []
-    def backend(graph, inputs):
-        graphs.append(graph)
-        return graph.forward
-    compiled = torch.compile(how_far_back, backend=backend, fullgraph=True)
-    for tick in (1, 25, 777, 3000):
-        present = clock.encode(tick).float()
-        band = clock.encode(torch.tensor([tick - 1, tick])).detach().requires_grad_()
-        actual = compiled(present, band)
-        torch.testing.assert_close(actual, clock.encode(torch.tensor([1, 0])).to(actual), rtol=0, atol=1e-6)
-        assert clock.decode_index(actual).tolist() == [1, 0]
-    assert len(graphs) == 1
-    assert not clock.state_dict()
-
-
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason='requires Metal')
-def test_native_clock_rotation_and_stamp_gradient_match_double_precision():
-    from RowTime import how_far_back
-    from torch._dynamo.testing import CompileCounterWithBackend
-
-    generator = torch.Generator(device='cpu').manual_seed(1505)
-    latest = torch.randint(0, HORIZON, (96,), generator=generator, device='cpu')
-    back = (torch.rand(96, generator=generator, device='cpu') * latest).long()
-    now = encoder().encode(latest).float().cpu()
-    past = encoder().encode(latest - back).float().cpu()
-    stamps = torch.stack((past, torch.rand(past.shape, generator=generator, device='cpu')), 1)
-    stamps[:3, 0] = torch.tensor(((0., 0., 0., 0.), (.5, .5, .6, .1), (.5, .5, .5, .5)), device='cpu')
-    grad = torch.randn(stamps.shape, generator=generator, device='cpu')
-    counter = CompileCounterWithBackend('inductor')
-    compiled = torch.compile(how_far_back, backend=counter, fullgraph=True)
-    for source, weights in ((stamps, grad), (stamps.flip(0), grad.flip(0))):
-        cpu = source.detach().requires_grad_()
-        native = source.detach().to('mps').requires_grad_()
-        expected = how_far_back(now, cpu)
-        clock = now.to('mps')
-        actual = compiled(clock, native)
-        # Both source and clock can be reused by a later look before backward.
-        with torch.no_grad():
-            native.zero_()
-            clock.zero_()
-        torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
-        reference, = torch.autograd.grad(expected, cpu, weights)
-        gradient, = torch.autograd.grad(actual, native, weights.to('mps'))
-        torch.testing.assert_close(gradient.cpu(), reference, rtol=0, atol=0, equal_nan=True)
-    assert counter.frame_count == 1

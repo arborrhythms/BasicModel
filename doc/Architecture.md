@@ -484,11 +484,13 @@ address can be decoded when needed.
 Codebook identity remains the row index within its owning codebook. The
 registry adds a distinct location range for each owner; it does not replace
 that identity. An `Ideas` row is named by its time ("Occurrence addresses"
-below). `.when` carries the stamp of the model's one clock; `.where` retains
-the input/percept location. No recall selects rows by their stored band; the
-chooser and the operators compare a stamp with the present by the comparator
-([Sigma and Pi Layers](#sigma-and-pi-layers)), and a stamp is never rewritten
-as an age.
+below). A percept is given its `.when` at its creation, from the model's one
+clock, and the time is composed into the concept with the rest of it;
+`.where` retains the input/percept location. The store writes no time over a
+row: a row is the intension it was given. No recall selects rows by their
+stored band, and no reader takes the time out of a composed idea to make an
+age of it: the chooser, the operators and expectation read an idea as the
+whole intension it is, and the present is on proprioception's record.
 A sentence read again is a new row at a later time. A full
 store raises.
 
@@ -1340,24 +1342,24 @@ consistent association; nothing joins independent tokens
 
 At every order, identity comes from below, through the Pi rows of a
 concept's members, and meaning from above, through the contexts that teach
-its Sigma. A concept is opaque: it keeps its `.where` and its `.when`, the
-stamp of the clock at its moment, and a row promoted to a concept keeps its
-stamp. Same-context
+its Sigma. A concept is opaque: its `.where` and its `.when` are composed
+into it from its percepts' own and are not read out of it again, and a row
+promoted to a concept keeps the idea it holds. Same-context
 concepts coinciding in conceptual space is correct and is not counted or
 repaired.
 
 ### One where, one when, many whats: the field, attention and the two modes
 
-A percept event has its own place; a reading has its own place; each is
-stamped by the model's one clock.
+A percept event has its own place; a reading has its own place; a percept
+is given its time by the model's one clock at its creation.
 
 **Three kinds of thing.**
 
 | Thing | `.where` | `.when` | `.what` |
 |---|---|---|---|
 | a percept event | its band of where wires, from its place (its start) | the clock's stamp at its sentence | one code, on two lanes |
-| a **reading**, a look's field; an LTM row is a closed one | its own place, from the fixed where parameter | the clock's stamp at its moment | **many** codes, each read by the first Pi into its row's two values |
-| a **concept** | the `.where` it was given, kept | the stamp of its moment, kept | its entries in the Sigma, over the rows' presences or over the symbols below |
+| a **reading**, a look's field; an LTM row is a closed one | its own place, from the fixed where parameter | what its percepts' times compose to; the store writes none | **many** codes, each read by the first Pi into its row's two values |
+| a **concept** | the `.where` it was given, kept | composed from its percepts' own, and it may have no single age | its entries in the Sigma, over the rows' presences or over the symbols below |
 
 A concept is opaque and keeps the `.where` and `.when` it was given. No
 concept has a weight on a where wire: the where enters at the first Pi, as a
@@ -1410,8 +1412,8 @@ and one sinusoidal encoding of it"). The code is made in one place, by one
 encoder, when the clock advances, and is held on the model beside the
 integer; every reader reads it there and none encodes the clock for itself
 ("the arch can read the sinusoid encoding of it as exposed
-adjacently ( on the model )"). A concept's `.when` is the stamp of the clock
-at its moment. The model advances one tick
+adjacently ( on the model )"). A percept's `.when` is the code of the clock
+at its creation. The model advances one tick
 before perceiving each present sentence slot; all streams in that slot share
 the tick. A new thought idea and a produced sentence each take another tick.
 A configuration without sentence composition advances once per input batch.
@@ -1419,15 +1421,24 @@ Words retain their order as subdivisions of the sentence's `[t, t+1]` bracket.
 Order-zero reconstruction carries the input sentence's tick, while output
 carries its own. A row keeps no document identity or sentence ordinal.
 
-The chooser and the operators are given the present, the code on the model,
-and a comparator that takes the present and a concept's stamp and gives how
-far back the concept is ("they will need a comparator to
-know how far back in history the concept they have recalled is"). A stamp is
-never rewritten as an age before they see it. A concept is opaque and keeps
-its `.where` and its `.when` ("we should treat the concept
-as opaque always, so of course keep its parts together"); a row promoted to a
-concept keeps its stamp. No boundary puts the clock back, so a presentation
-repeated in a later epoch receives later stamps.
+A concept is opaque ("we should treat the concept
+as opaque always, so of course keep its parts together"). The `.when` is
+written as a field on each percept at its creation and composed into the
+concept, and gradients may change that representation afterwards. Every
+consumer uses the composed intension as a whole, also where its percepts
+span several times, and none takes the time out of a concept to recover an
+age (Alec, 2026-12-11;
+[Time, proprioception and implicit raising](plans/2026-12-11-time-proprioception-and-implicit-raising.md#the-when)).
+There is no comparator of a concept's time with the present. The present
+is on proprioception's record, the now of the clock in the encoder's own
+code (`Proprioception.last_round`), which Attention reads through the
+field; nothing else supplies it, and the expectation predictor is given the
+whole keys and context and no time beside them
+(`SymbolExpectation._prediction_inputs`). The store writes
+no time over a row (`Ideas._write_point`): a delayed write stores the
+intension it was given, and a row promoted to a concept keeps the idea it
+holds. No boundary puts the clock back, so the percepts of a presentation
+repeated in a later epoch are given later times.
 
 Each `Ideas` row keeps, beside its idea, which is semantic memory, a few
 *slots*, which are episodic memory: up to `episodicConcepts` (default four),
@@ -1468,7 +1479,7 @@ content without consulting occurrence time (`TimelineRead.case_coverage`).
 `.where` is the subjective location of the experience, where in the field it
 occurred, so two documents may share a location. There is one history: the
 rows of several streams enter it in the order of their streams, and a sentence
-read again is a new row with a later stamp.
+read again is a new row, later in the store's order.
 
 **Bands are positions.** Location and time coordinates are positions, not
 membership evidence: they are unsigned sinusoid values in $[0,1]$, and they

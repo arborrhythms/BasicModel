@@ -85,8 +85,6 @@ def keep(model, *, training):
     # Keep isolated openings pending until an observation of the other modality.
     # Two ordinary words in sequence belong to the usual sentence learner.
     words = owner._word_definition_ids()
-    from RowTime import present_stamp
-    stamp = present_stamp(store).detach().clone()
     for key in tuple(last):
         if key >= len(cues):
             del last[key]
@@ -96,7 +94,7 @@ def keep(model, *, training):
         name = None
         scene = None if scenes is None else scenes[stream]
         if scene and len(scene) == 1 and not active[stream]:
-            name = keep_pixel(model, store, stream, cue, stamp)
+            name = keep_pixel(model, store, stream, cue)
         if not training:
             continue
         previous = last.pop(stream, None)
@@ -106,10 +104,10 @@ def keep(model, *, training):
         if row is None:
             continue
         point = owner.similarity_codebook.lookup_rows([row], stream=stream)[0].detach()
-        last[stream] = (cue, point, stamp, name)
+        last[stream] = (cue, point, name)
         if previous is None or (cue in words) == (previous[0] in words):
             continue
-        prior, prior_point, prior_stamp, prior_name = previous
+        prior, prior_point, prior_name = previous
         if owner._concept_row_of(prior) is None:
             continue
         if prior_name is not None and store.index_of_row(prior_name) is None:
@@ -118,14 +116,14 @@ def keep(model, *, training):
         if len(store) + required > store.capacity or len(store.parts) >= store.parts.capacity:
             continue
         if prior_name is None:
-            prior_name = record(store, prior_point, prior, prior_stamp)
-        current = record(store, point, cue, stamp) if name is None else name
+            prior_name = record(store, prior_point, prior)
+        current = record(store, point, cue) if name is None else name
         store.parts.add_transition(prior_name, current)
-        last[stream] = (cue, point, stamp, current)
+        last[stream] = (cue, point, current)
         consolidate(owner, store, prior, cue)
 
 
-def keep_pixel(model, store, stream, cue, stamp):
+def keep_pixel(model, store, stream, cue):
     """Keep a located pixel as an idea, including before it has a concept."""
     reading = getattr(model.inputSpace, '_scene_value_reading', None)
     if reading is None or len(store) == store.capacity:
@@ -141,13 +139,13 @@ def keep_pixel(model, store, stream, cue, stamp):
         from architecture import WHERE_WIRES
         where = model.where_registry.band(addresses[stream, 0])
         point[store.when_start - WHERE_WIRES:store.when_start] = where.to(point)
-    name = record(store, point, cue, stamp)
+    name = record(store, point, cue)
     if before is not None:
         store.keep_transitions(stream, before)
     return name
 
 
-def record(store, point, cue, stamp):
+def record(store, point, cue):
     # The witnessed extension remains available to sequence replay even if
     # ordinary activity consolidation later replaces the M0's referent.
     entry = None
@@ -160,8 +158,6 @@ def record(store, point, cue, stamp):
     owner = store.owner()
     idea_order = 0 if cue is None or owner is None else owner._concept_source_order(cue)
     row = store.append_idea(point, trust=1., referent=reference, entry=entry, order=idea_order)
-    from RowTime import write_time
-    write_time(store, row, stamp)
     return store.row_name(row)
 
 
