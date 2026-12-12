@@ -53,6 +53,27 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 ## Open issues
 
+### Code review of `6a84898ab0` — 2026-12-12
+
+- **High — inference fails on a populated chooser.** `AttentionNetwork._pending`
+  reads `_version` on STM fields and the argument table for its eager cache key.
+  Reproduced on CPU by constructing `STMChunks.empty` under `torch.inference_mode()`
+  and entering the prefix branch. Inference tensors have no version counter.
+  Recompute prefix rows when the inputs lack version tracking. Test two successive
+  reads with a changed tree and keep the compiled path free of host cache checks.
+- **High — inconsistent LTM order.** `Memory.Ideas.order_of_row` follows a
+  referent, but `recall_intension` filters by the stored byte and
+  `MemoryConsolidation` prefers that byte. A referenced idea written without an
+  explicit order gets -1 and can be excluded even when its concept is seated.
+  Use one live order lookup in recall, observations and consolidation. Check
+  reseating, compaction and loading a checkpoint with stale order bytes.
+- **C3 dependency — preserve the order of unseated results.** `STMChunks`
+  writes a composed node with row -1. `SentenceAttends` passes its order to
+  `BindSymbolLinks.allocate_in_carry` and snapshots it for `remember`.
+  Reading row zero for a missing seat would silently lower such a result.
+  Derive seated orders from inventory blocks and test unseated composition,
+  WFF round trips and the unchanged width of Attention's STM embedding.
+
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). A line leaves when its regression test passes on `main`.
 
 - **Post-Item-1.15 CPU sweep on `6356e45e9` with the local checkpoint-test fix (`d2d64ad32a`, 2026-12-10):**
