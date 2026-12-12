@@ -459,6 +459,12 @@ class SourceOrder:
                 for extents in spans.tolist()]
 
 
+class UnitOrder(SourceOrder):
+    """Each sentence's units by their place in the text, a delimiter as any
+    other: the loop pushes a delimiter as it pushes a word."""
+    names_delimiters = True
+
+
 def push_action(chooser, options):
     """The action number of ``enqueue`` at a round: the last of the choice,
     after look, done, each fragment and the rules the round is offered."""

@@ -224,6 +224,14 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
             forms[:, 2] = valid[:, 2]
             return Draw(forms.any(-1), forms, torch.zeros(len(valid), dtype=torch.long))
         monkeypatch.setattr(model.omission, 'draw', hide)
+        # Both runs follow one supplied reading, each unit in its place and
+        # no rule. Seating the delivered bytes draws each new percept row
+        # from the default generator (``RadixLayer.insert``), a hidden
+        # word's bytes too, so the two texts leave that generator at
+        # different states and sampled rounds would differ between the runs.
+        from reading_fixtures import UnitOrder, take_no_rule
+        monkeypatch.setattr(model, '_attention_supplied_reading', UnitOrder(), raising=False)
+        take_no_rule(model, monkeypatch)
         # Compare the forward and its writes before learning from distinct targets.
         monkeypatch.setattr(model, '_sentence_train_step', lambda loss: None)
         record = {}
@@ -556,8 +564,11 @@ def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
         for positions, actions in captured:
             for words, row in zip(positions, actions, strict=True):
                 # The device event table retains its constructed word width.
-                assert words[:2] == [2, 0] and all(word == -1 for word in words[2:])
-                assert [kind for kind, _, _ in row if kind >= 0] == [0, 0, 1]
+                # The reading names the two words; the delimiter between
+                # them is left to the look, arrives third as a leaf like
+                # either, and a second rule takes it.
+                assert words[:3] == [2, 0, 1] and all(word == -1 for word in words[3:])
+                assert [kind for kind, _, _ in row if kind >= 0] == [0, 0, 1, 0, 1]
     finally:
         model.End()
         model.symbolSpace.soft_reset()

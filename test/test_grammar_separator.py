@@ -1,4 +1,4 @@
-"""A mixing grammar reads objects; a delimiter the cut learned is perceived, no leaf, and said again."""
+"""A mixing grammar reads objects; a delimiter the cut learned is perceived, pushed as a leaf, and said again."""
 import inspect
 from pathlib import Path
 
@@ -8,7 +8,7 @@ import torch
 
 @pytest.mark.parametrize('unadmitted', [False, True])
 @pytest.mark.parametrize('trailing', [False, True])
-def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, unadmitted, trailing):
+def test_mixing_delimiter_is_perceived_pushed_and_said_again(monkeypatch, unadmitted, trailing):
     import Models
     import util
     from Memory import ShortTermMemory
@@ -23,10 +23,14 @@ def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, un
     cut = taught_cut()
     model, _, data = _fresh_model(str(Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'))
     install(model, cut)
-    # The loop of looks lets attention choose the order of the words; the
-    # pushes below are checked in source order, so that order is supplied.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # The loop of looks lets attention choose the order of the units; the
+    # pushes below are checked in source order, so that order is supplied,
+    # the delimiters named in it as the words are. A delimiter read is said
+    # again after the unit it follows where the tree's constituents stand
+    # in source order (``ParseForest._joined``).
+    from reading_fixtures import UnitOrder, push_where_offered
+    monkeypatch.setattr(model, '_attention_supplied_reading', UnitOrder(), raising=False)
+    push_where_offered(model, monkeypatch)
     # Learned legality (item 1.2) leaves the untaught chooser free to take an
     # operator that cannot run, round after round: no look is made.
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
@@ -87,9 +91,8 @@ def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, un
         at_close = bool(frame.f_locals.get('at_close'))
         if (frame.f_code.co_name == 'stage_cs_lang' and frame.f_locals.get('round_column') is None
                 and (at_close or bool(args[2].any()))):
-            positions = frame.f_locals['index'].reshape(-1).unique()
-            pushes.append((int(positions) if positions.numel() == 1 else tuple(positions.tolist()),
-                           args[2].detach().clone(), at_close))
+            gate = args[2].detach().reshape(-1).clone()
+            pushes.append((frame.f_locals['index'].detach().reshape(-1).expand_as(gate).clone(), gate, at_close))
         return push(*args)
     monkeypatch.setattr(ShortTermMemory, 'functional_push_step_masked', staticmethod(observed_push))
     commit = model._commit_sentence
@@ -142,16 +145,24 @@ def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, un
             for (lo, hi), stands in zip(units.tolist(), delimiters[b].tolist()):
                 if stands:
                     assert native[b, int(lo):int(hi)].any()
-        # Since the loop of looks a position reaches the word brick only
-        # when it is looked at as a word, so the separator is never pushed,
-        # not even with a closed gate. The sentence then closes with its own
-        # step at the last source position, which deposits nothing.
-        words = [(p, gate) for p, gate, closing in pushes if not closing]
-        closes = [(p, gate) for p, gate, closing in pushes if closing]
-        assert [p for p, _ in words] == [0, 2]
-        assert [gate.reshape(-1).tolist() for _, gate in words] == [[True]*4] * 2
-        assert [p for p, _ in closes] == [3 if trailing else 2]
-        assert [gate.reshape(-1).tolist() for _, gate in closes] == [[False]*4]
+        # A position reaches the word brick when it is looked at, and
+        # every unit is: in each row the delimiter is pushed as a leaf
+        # between the two words, and a trailing one after them, each row at
+        # its own round (a rule's round stands between two of a row's
+        # arrivals where the row took one). The sentence then closes with
+        # its own step, which deposits nothing.
+        count = 4 if trailing else 3
+        arrivals = [[] for _ in texts]
+        for index, gate, closing in pushes:
+            if not closing:
+                for b in gate.nonzero().flatten().tolist():
+                    arrivals[b].append(int(index[b]))
+        assert arrivals == [list(range(count))] * 4
+        closes = [gate for _, gate, closing in pushes if closing]
+        assert [gate.tolist() for gate in closes] == [[False]*4]
+        reading = model._attention_words
+        assert reading.accepted[:, :count].all()
+        assert isp._ar_grammar_leaf_mask[:, :count].all()
         assert len(readings) == 1
         decoded, unavailable = readings[0]
         # The two words come back in order, the delimiter read between them

@@ -382,8 +382,14 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 architecture_overrides={'omissionTarget': 1},
                 training_overrides={ 'reconstructionPlacement':'eager'})
             model._tensor_peer_while_eager = True
-            from reading_fixtures import SourceOrder
-            patch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+            # Each row's units, the delimiters between the words too, are
+            # pushed as leaves: the words in their order, then the
+            # delimiters in theirs.
+            from reading_fixtures import UnitOrder
+            class WordsThenDelimiters(UnitOrder):
+                def positions(self, forms, spans):
+                    return [row[0::2] + row[1::2] for row in super().positions(forms, spans)]
+            patch.setattr(model, '_attention_supplied_reading', WordsThenDelimiters(), raising=False)
             model.inputSpace.data.has_supervised_outputs = False
             language = model.languageSpace
             operation = language.language_layer.operation_layer
@@ -395,14 +401,16 @@ def _native_step_comparison(tmp_path, monkeypatch):
             # round. Swap exchanges the sides of a node a binary rule made,
             # so it follows one.
             if paired:
-                closes = (('add', 'add'), ('add', extra, 'add'))
+                # Five leaves are held at the close: four nodes make the tree.
+                closes = (('add',) * 4, ('add', extra, 'add', 'add', 'add'))
                 route = lambda b: ({}, closes[b])
             else:
-                # The marks are no words and are not pushed: two entries are
-                # held at the close, and surface, whose inverse needs no
-                # marker, makes both nodes.
+                # The first two words make a node as the second arrives; the
+                # third word and the two delimiters are held beside it at
+                # the close, and surface, whose inverse needs no marker,
+                # makes every node.
                 after = (('surface', 'swap'), ('surface',), ('surface',))
-                route = lambda b: ({2: after[b]}, ('surface',))
+                route = lambda b: ({2: after[b]}, ('surface',) * 3)
             from reading_fixtures import pushing, push_action
             chooser = model._stm_reducer()
             choose_look = chooser.choose_look
@@ -448,6 +456,11 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 result['reading_objects'] = {word: owner.interpret.referent(word)
                     for program in result['entries'] if program is not None
                     for word in program.word_ids.tolist() if word > 0}
+                # The leaves' places in the order read are held while the
+                # sentence stands: the words first here, then the delimiters.
+                if 'record' in result:
+                    result['leaf_positions'] = tuple(
+                        model._sentence_leaf_positions(result['record'], b) for b in range(batch))
                 # A test observation is taken before the kept close expires
                 # STM's tree. It is never fed back into the production model.
                 from dataclasses import replace
@@ -459,10 +472,12 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 return result
             patch.setattr(model,'_sentence_observation',capture)
             try:
-                # The taught cut divides at the space and not before a mark,
-                # so each mark is set apart to be a unit of its own.
+                # The taught cut divides at the space: three words and the
+                # two delimiters between them. The question and the
+                # declarative hold the same units, so that the swap alone
+                # tells them apart.
                 inputs = model.inputSpace.prepInput(['alpha alpha alpha'] * 2 if paired else
-                    ['is Felix here ?','Felix is here .','is Felix here ?'])
+                    ['is Felix here','Felix is here','is Felix here'])
                 model.runBatch(train=paired, optimizer=model.getOptimizer(lr=0.) if paired else None,
                     batchSize=batch,batch_override=(inputs,torch.empty(batch,0)),
                     document_keys=('plain','stepped') if paired else ('question','declarative','control'))
@@ -483,15 +498,14 @@ def _native_step_comparison(tmp_path, monkeypatch):
                         reference_requests(language,program.actions,leaf_orders=program.leaf_orders)
                     from DerivationReconstruction import reconstruct
                     record=observed[0]['record']
-                    recovered,unavailable,defined=reconstruct(language,record,programs,
-                        lambda b:model._sentence_leaf_positions(record,b))
+                    placed=observed[0]['leaf_positions']
+                    recovered,unavailable,defined=reconstruct(language,record,programs,lambda b:placed[b])
                     assert not unavailable.any()
                     # Surface inverses recover the word tree. Reading gives
                     # no word an object: each, with none, stands for itself.
                     expected = record.word_values.clone()
                     for b, program in enumerate(programs):
-                        positions = model._sentence_leaf_positions(record,b)
-                        for position, word in zip(positions,program.word_ids.tolist()):
+                        for position, word in zip(placed[b],program.word_ids.tolist()):
                             if word <= 0:
                                 continue
                             assert observed[0]['reading_objects'][word] is None

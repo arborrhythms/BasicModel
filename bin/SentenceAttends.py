@@ -255,13 +255,15 @@ def extent_of(bank, activity, readings):
     return (reading_scope(bank, readings) & lit[:, None]).any(-1)
 
 
-def word_activity(field, concepts, known, extent, own, bank, general=False):
+def word_activity(field, concepts, known, extent, own, bank, general=False, eligible=None):
     """Each word's activity in a look's returned set, ``[B, W]``: a word
     with a word concept, that concept's value at its reading (for less
     against), where the look holds the reading. A word with no word concept
     has no concept to return it; it is read whole, at its events' own
-    activity in the bank, where the look returned no word. ``-inf`` where a
-    word was not found."""
+    activity in the bank, where the look returned no word still to be read
+    (``eligible`` ``[B, W]``; every word where not given): a word already
+    read does not keep the rest from being read. ``-inf`` where a word was
+    not found."""
     B, W = concepts.shape
     ids = field.concept_ids
     ids = ids[:, None].expand(-1, B) if ids.ndim == 1 else ids
@@ -283,8 +285,8 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     unknown = torch.where(~known & (presence > 0), presence.to(torch.float32), -torch.inf)
     if general:
         return torch.where(known, word, unknown)
-    found = torch.isfinite(word).any(-1, keepdim=True)
-    return torch.where(found, word, unknown)
+    returned = torch.isfinite(word) if eligible is None else torch.isfinite(word) & eligible
+    return torch.where(returned.any(-1, keepdim=True), word, unknown)
 
 
 def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None,
@@ -313,7 +315,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     width = concepts.shape[1]
     held = extent_of(bank, activity, field.evidence.shape[2])
     extent = held[:, :width] & eligible.any(-1, keepdim=True)
-    evidence = word_activity(field, concepts, known, extent, own, bank, general)
+    evidence = word_activity(field, concepts, known, extent, own, bank, general, eligible)
     if general:
         from LookNetwork import spatial_match
         prior = spatial_match(bank, request[rows:, :, 0].T, readings=field.evidence.shape[2])
@@ -661,7 +663,10 @@ class Attends:
         """Resolve the lesson against this sentence once at its opening."""
         if self.supplied is None:
             return None
-        words = torch.where(state.delimiters[..., None], 0, state.spans)
+        # A reading names the words; one that names the delimiters too
+        # (``names_delimiters``) is given every unit's extent.
+        words = (state.spans if getattr(self.supplied, 'names_delimiters', False)
+                 else torch.where(state.delimiters[..., None], 0, state.spans))
         order = self.supplied.positions(self.model._attention_forms[0], words)
         width = state.accepted.shape[1]
         return state.spans.new_tensor([row + [-1] * (width - len(row)) for row in order])
@@ -2122,6 +2127,15 @@ class Attends:
         # A supplied reading takes its own occurrence.
         replay = None if target is None else torch.where(target >= 0, target, -1)
         from Attention import occurrence_probabilities, select_occurrence
+        if target is not None:
+            # The unit a supplied reading names is read whole at its own
+            # activity where it has no word concept, whatever known word the
+            # look returned beside it (:func:`word_activity` reads such a
+            # unit only where the look returned no word).
+            width = words.shape[1]
+            presence = torch.where(reading_scope(bank, width), own[:, None], 0.).amax(-1)
+            named = (word_slots[:, :width] == target[:, None]) & unread & ~state.known
+            words = torch.where(named & ~torch.isfinite(words) & (presence > 0), presence.to(words), words)
         probabilities = occurrence_probabilities(words)
         index = select_occurrence(probabilities, sample=model.training, replay=replay)
         others = (probabilities.detach().gt(0).sum(-1) - 1).clamp_min(0)

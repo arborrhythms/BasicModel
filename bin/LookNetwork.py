@@ -26,11 +26,14 @@ def _tile_rows(weights):
 
 
 class _TiledCentroid(torch.autograd.Function):
-    """Read native codebook rows without saving a second, bf16 codebook."""
+    """Read native codebook rows without saving a second, bf16 codebook.
+    The codebook is written in place while a sentence is read, so it is
+    not pinned for the backward: the way back reads the codebook as it
+    then stands, as :class:`_CodebookNormalizedLinear` does."""
 
     @staticmethod
     def forward(ctx, evidence, weights):
-        ctx.save_for_backward(weights)
+        ctx.weights = weights.detach()
         ctx.input_dtype = evidence.dtype
         tile = _tile_rows(weights)
         scaled = evidence.to(torch.bfloat16)
@@ -43,7 +46,9 @@ class _TiledCentroid(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad):
-        weights, = ctx.saved_tensors
+        if not ctx.needs_input_grad[0]:
+            return None, None
+        weights = ctx.weights
         tile = _tile_rows(weights)
         pieces = [grad @ rows.to(torch.bfloat16).T for rows in weights.split(tile)]
         return torch.cat(pieces, dim=1).to(ctx.input_dtype), None
