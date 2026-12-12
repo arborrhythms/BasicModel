@@ -478,62 +478,80 @@ def _pool_tail_of(pool_carry):
 
 
 class LookInputs(NamedTuple):
-    """The field, observations and STM look history carried to the next round."""
-    own: torch.Tensor
-    memory: torch.Tensor
-    observed: torch.Tensor | None
-    current: torch.Tensor
+    """What a path carries to its next round: the :class:`CognitiveState`
+    (the symbols, the trace, the observed fields, and each occurrence's own
+    activity and what the last look lit of it), the delimiter context, the
+    place, the observations and the look history. The state is the one
+    holder of the activations: ``own``, ``current``, ``memory``,
+    ``observed`` and ``previous`` are read from it."""
+    state: object
     delimiter_context: torch.Tensor
     where: torch.Tensor
     observations: torch.Tensor | None
-    previous: torch.Tensor | None
     history: STMAttendHistory
 
-    def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0):
-        """The :class:`CognitiveState` of this round: the symbols, the
-        binding seats where there are any, and the percepts of the
-        sentence, each occurrence at its own activity."""
-        state = self._symbolic_state(opened, tail_seats, bind_slots)
-        # A path with no bank has no percepts to seat.
-        return state if self.own is None else state.with_percepts(self.own)
-
-    def _symbolic_state(self, opened, tail_seats, bind_slots):
+    @classmethod
+    def of(cls, own, memory, observed, current, delimiter_context, where, observations, previous, history,
+           *, opened=None):
+        """The inputs from their parts: the occurrences' own activity
+        ``own`` ``[B, O]`` (``None`` on a path with no bank), the trace
+        ``memory``, the ``observed`` and ``previous`` fields and the
+        ``current`` one, each ``[B, V, 2]``."""
         from CognitiveState import CognitiveState
+        state = CognitiveState(symbols=current, primed=memory, observed=observed, previous=previous,
+                               opened=current if opened is None else opened)
+        return cls(state if own is None else state.with_percepts(own),
+                   delimiter_context, where, observations, history)
 
-        base = self.current
-        op_t = base if opened is None else opened
-        b_slots = max(0, int(bind_slots))
-        if tail_seats is not None and b_slots > 0:
-            ts = tail_seats.to(device=base.device, dtype=base.dtype)
-            symbols = torch.cat((base, ts), dim=1)
-            pad_zeros = base.new_zeros((base.shape[0], b_slots, base.shape[2]))
-            return CognitiveState(
-                symbols=symbols,
-                primed=torch.cat((self.memory, pad_zeros), dim=1),
-                observed=(None if self.observed is None else torch.cat((self.observed, pad_zeros), dim=1)),
-                previous=(None if self.previous is None else torch.cat((self.previous, pad_zeros), dim=1)),
-                opened=torch.cat((op_t, pad_zeros), dim=1),
-                base_symbols=int(base.shape[1]),
-                bind_slots=b_slots,
-            )
-        return CognitiveState(
-            symbols=base,
-            primed=self.memory,
-            observed=self.observed,
-            previous=self.previous,
-            opened=op_t,
-        )
+    @property
+    def own(self):
+        return self.state.percept_own if self.state.percept_slots else None
+
+    @property
+    def current(self):
+        return self.state.base(self.state.symbols)
+
+    @property
+    def memory(self):
+        return self.state.base(self.state.primed)
+
+    @property
+    def observed(self):
+        return self.state.base(self.state.observed)
+
+    @property
+    def previous(self):
+        return self.state.base(self.state.previous)
+
+    def with_own(self, own):
+        return self._replace(state=self.state.with_own(own))
+
+    def cognitive_state(self, opened=None, *, tail_seats=None, bind_slots=0):
+        """The :class:`CognitiveState` of this round: the carried state,
+        with ``opened`` as its opening where one is given and the binding
+        seats ``tail_seats`` put after the base rows where there are any."""
+        state = self.state if opened is None else self.state.with_opened(opened)
+        if tail_seats is not None and int(bind_slots) > 0:
+            state = state.with_bind_seats(tail_seats)
+        return state
 
     def with_cognitive(self, cog):
-        """Return an updated ``LookInputs`` reflecting ``cog``'s tensors."""
-        base = cog.effective_base
-        return self._replace(
-            own=cog.percept_own if cog.percept_slots else self.own,
-            current=cog.symbols[:, :base],
-            memory=None if cog.primed is None else cog.primed[:, :base],
-            observed=None if cog.observed is None else cog.observed[:, :base],
-            previous=None if cog.previous is None else cog.previous[:, :base],
-        )
+        """The inputs carrying ``cog``, less its binding seats and its
+        proprioceptive record."""
+        return self._replace(state=cog.stored())
+
+    def stands(self, before, rows):
+        """A row that made no look at this round (``rows`` false) reads at
+        its next look what its last look left: its field, its trace, its
+        percepts and its place stand as in ``before``."""
+        def kept(old, new):
+            if not (torch.is_tensor(old) and torch.is_tensor(new) and old.shape == new.shape):
+                return new
+            return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
+        state = self.state._replace(**{name: kept(getattr(before.state, name), getattr(self.state, name))
+                                       for name in ('symbols', 'primed', 'observed', 'opened')})
+        return self._replace(state=state, delimiter_context=kept(before.delimiter_context, self.delimiter_context),
+                             where=kept(before.where, self.where))
 
 
 class LoopOperators(NamedTuple):
@@ -1251,7 +1269,7 @@ class Attends:
             if has_push:
                 own, buffer, grammar, receipt, pushing, word, pushed = self._enqueue(
                     state, inputs, buffer, pushing, grammar, arrive)
-                inputs = inputs._replace(own=own)
+                inputs = inputs.with_own(own)
                 receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
             elif has_look:
                 # No row pushes at this round: the arrival is not run. The
@@ -1265,16 +1283,7 @@ class Attends:
                                                      attended=buffer.percepts, attention_units=attention_units,
                                                      in_place=not capturing)
                 _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result
-                # A row that made no look at this round (it pushed or took a
-                # rule) reads at its next look what its last look left: its
-                # field, its trace and its place stand.
-                def stands(name):
-                    old, new = getattr(before_look, name), getattr(inputs, name)
-                    if not (torch.is_tensor(old) and torch.is_tensor(new) and old.shape == new.shape):
-                        return new
-                    return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
-                inputs = inputs._replace(**{name: stands(name) for name in (
-                    'own', 'memory', 'observed', 'current', 'delimiter_context', 'where')})
+                inputs = inputs.stands(before_look, rows)
                 if prediction is not None:
                     prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
                 # A look replaces the row's buffer: the unit it took (none where
@@ -1803,10 +1812,12 @@ class Attends:
         percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
         self.open_look = (percepts, kept, where, open_reading)
         observation.last_where = where
-        self._look_inputs = LookInputs(own, memory, None if primed is None else primed[0], held,
-                                       own.new_zeros(B, state.chooser.d_model), where,
-                                       None if forecasts is None else forecasts.observations, self.opening_before,
-                                       observation.look_history)
+        self._look_inputs = LookInputs.of(own, memory, None if primed is None else primed[0], held,
+                                          own.new_zeros(B, state.chooser.d_model), where,
+                                          None if forecasts is None else forecasts.observations, self.opening_before,
+                                          observation.look_history, opened=held)
+        # The open look's percepts stand lit until the first look.
+        self._look_inputs = self._look_inputs._replace(state=self._look_inputs.state.everything())
         init_tail = (bind_links.tail_activations(B, device=own.device, dtype=own.dtype)
                      if bind_links is not None and bind_slots > 0 else None)
         observation.set_cognitive_state(self._look_inputs.cognitive_state(
@@ -2022,9 +2033,12 @@ class Attends:
         else:
             cb = getattr(s.owner, 'similarity_codebook', None)
             cb_w = None if cb is None else getattr(cb, 'W', None)
+            # The state's own tensor: the base rows are a view made anew at
+            # each read, and a view's identity names nothing.
+            held_symbols = inputs.state.symbols
             lit_key = (
                 id(s.owner),
-                id(inputs.current), getattr(inputs.current, '_version', None),
+                id(held_symbols), getattr(held_symbols, '_version', None),
                 id(cb_w), None if cb_w is None else getattr(cb_w, '_version', None),
             )
             cached_lit = getattr(self, '_lit_symbols_cache', None)
@@ -2032,7 +2046,7 @@ class Attends:
                 lit = cached_lit[3]
             else:
                 lit = lit_symbols(s.owner, inputs.current)
-                self._lit_symbols_cache = (lit_key, inputs.current, cb_w, lit)
+                self._lit_symbols_cache = (lit_key, held_symbols, cb_w, lit)
         pool_tail = _pool_tail_of(pool_carry)
         # After a remember the attention network reads the residual in place
         # of the open field: what the WFF has not yet accounted for. The
@@ -2095,7 +2109,8 @@ class Attends:
                 else:
                     att_key = (
                         id(opened), getattr(opened, '_version', None),
-                        id(inputs.memory), getattr(inputs.memory, '_version', None),
+                        *((id(t), getattr(t, '_version', None)) for t in (
+                            inputs.state.symbols, inputs.state.primed, inputs.state.opened)),
                         id(inputs.where), getattr(inputs.where, '_version', None),
                         id(s.observation.when_code), getattr(s.observation.when_code, '_version', None),
                         id(left), getattr(left, '_version', None),
@@ -2118,7 +2133,8 @@ class Attends:
                         self._attention_units_cache = (
                             att_key,
                             attention_units,
-                            (opened, inputs.memory, inputs.where, left, held_stack, pool_tail),
+                            (opened, inputs.state.symbols, inputs.state.primed, inputs.state.opened,
+                             inputs.where, left, held_stack, pool_tail),
                         )
         tree_key = round_key(chooser, held_stack, cog.opened, lit)
         precomputed_menu = None
@@ -2151,7 +2167,9 @@ class Attends:
         forecasts, observation, read, held = s.forecasts, s.observation, s.read, s.held
         stream, word_slots = s.stream, s.word_slots
         regions = None if s.compiling else s.regions
-        own, memory, observed, current, delimiter_context, where, observations, _, history = inputs
+        own, memory, observed, current = inputs.own, inputs.memory, inputs.observed, inputs.current
+        delimiter_context, where, observations, history = (
+            inputs.delimiter_context, inputs.where, inputs.observations, inputs.history)
         primed = None if observed is None else (observed, memory)
         turn = state.taken
         left, kind, rows = scheduled
@@ -2337,8 +2355,16 @@ class Attends:
             delimiter_context = model.languageSpace.read_delimiter(
                 delimiter_context, surface[stream, start], is_delim)
         next_field = torch.where((found & ~is_delim)[:, None, None], next_field, inputs.current)
-        return rounds, LookInputs(own, memory, None if primed is None else primed[0],
-                                 next_field, delimiter_context, where, observations, before, history), (
+        # The percepts stand as this look lit them: each occurrence's
+        # activity on the look's ``.state``, or sought alone where the
+        # model keeps no ``.state``.
+        lit_state = look_state if bool(getattr(owner, 'open_state_attention', False)) else None
+        after = LookInputs.of(own, memory, None if primed is None else primed[0], next_field,
+                              delimiter_context, where, observations, before, history,
+                              opened=inputs.state.base(inputs.state.opened))
+        after = after._replace(state=after.state.light(
+            torch.where(rows[:, None], looked, 0.), lit_state))
+        return rounds, after, (
                                      entry, choice, costs, unit, fragment_leaf, percepts, kept, rows, index, look_state)
 
     @staticmethod

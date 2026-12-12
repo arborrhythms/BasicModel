@@ -147,6 +147,11 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
         return grad_q, None, None, None
 
 
+#: The occurrences of a sentence the read takes in: those past it are not
+#: read (their rows stand in the state all the same).
+PERCEPT_SEATS = 256
+
+
 class RequestRead(nn.Module):
     """The request's read over two fields, one availability flag, the last
     look's place and the STM tree. Where the reading ends is not read here:
@@ -208,6 +213,11 @@ class RequestRead(nn.Module):
         from Proprioception import SEATS
         self.proprio_proj = nn.Linear(SEATS, self.width, bias=False, device=device)
         nn.init.zeros_(self.proprio_proj.weight)
+        # The percepts' rows of the state: for each of the first
+        # ``PERCEPT_SEATS`` occurrences its own activity and what the last
+        # look lit of it, sought and avoided. Silent at the start.
+        self.percept_proj = nn.Linear(3 * PERCEPT_SEATS, self.width, bias=False, device=device)
+        nn.init.zeros_(self.percept_proj.weight)
         self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
         self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
@@ -363,6 +373,7 @@ class RequestRead(nn.Module):
             state_dict.setdefault(prefix + 'tail_proj.weight', torch.zeros_like(self.tail_proj.weight))
             # A checkpoint made before proprioception reads its rows at zero.
             state_dict.setdefault(prefix + 'proprio_proj.weight', torch.zeros_like(self.proprio_proj.weight))
+            state_dict.setdefault(prefix + 'percept_proj.weight', torch.zeros_like(self.percept_proj.weight))
             state_dict.setdefault(prefix + 'ask_against.weight', torch.zeros_like(self.ask_against.weight))
             if self.ask_against.bias is not None:
                 state_dict.setdefault(prefix + 'ask_against.bias', self.ask_against.bias.detach().clone())
@@ -384,7 +395,7 @@ class RequestRead(nn.Module):
             return torch.cat((mean_v, max_v, active_frac, rms), dim=-1)
         return torch.zeros((B, 8), device=device, dtype=dtype)
 
-    def units(self, x, state=None, stack=None, tail=None, proprio=None):
+    def units(self, x, state=None, stack=None, tail=None, proprio=None, percepts=None):
         """The read's units from ``x`` (:meth:`given`), the last look's place
         ``state`` and the STM ``stack``, a state tuple
         (:class:`Memory.STMChunks`) as the parse holds it."""
@@ -395,6 +406,8 @@ class RequestRead(nn.Module):
             hidden = hidden + self.tail_proj(tail.to(device=hidden.device, dtype=hidden.dtype))
         if proprio is not None:
             hidden = hidden + self.proprio_proj(proprio.to(device=hidden.device, dtype=hidden.dtype))
+        if percepts is not None:
+            hidden = hidden + self.percept_proj(percepts.to(device=hidden.device, dtype=hidden.dtype))
         if stack is not None:
             if self.stm_proj is not None:
                 from Memory import STMChunks
@@ -430,7 +443,13 @@ class RequestRead(nn.Module):
         x = self.given(opened_b, primed_b, found)
         tail = self._tail_features(cognitive_state, x.device, x.dtype) if has_tail else None
         proprio = cognitive_state.proprio_slice[..., 0] if int(cognitive_state.proprio_slots) else None
-        return self.units(x, state, stack, tail=tail, proprio=proprio)
+        percepts = None
+        if int(cognitive_state.percept_slots):
+            span = cognitive_state.percept_range
+            rows = torch.cat((cognitive_state.opened[:, span, :1], cognitive_state.symbols[:, span]), -1)
+            rows = rows[:, :PERCEPT_SEATS]
+            percepts = F.pad(rows, (0, 0, 0, PERCEPT_SEATS - rows.shape[1])).flatten(1)
+        return self.units(x, state, stack, tail=tail, proprio=proprio, percepts=percepts)
 
     def request(self, h):
         """The request ``[V, B, 2]``: learned sought and avoided lanes over concepts."""

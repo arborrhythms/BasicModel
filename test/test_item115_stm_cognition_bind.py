@@ -410,7 +410,7 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     for row, strength in ((noun_row, .6), (higher_noun, .8), (verb_row, .9), (higher_verb, .5)):
         field[:, row, 0] = strength
     field[:, noun_row, 1] = .2
-    inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
     for name, kept in (('noun', higher_noun), ('verb', verb_row)):
         result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         lit = result.current[0, :, 0].nonzero().flatten().tolist()
@@ -422,7 +422,7 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     only_verbs = torch.zeros(2, cs.nVectors, 2)
     only_verbs[:, verb_row, 0] = .9
     dark, _ = Attends._field_step(looks, 'noun', selected, None,
-                                  LookInputs(None, None, None, only_verbs, None, None, None, None, None), None)
+                                  LookInputs.of(None, None, None, only_verbs, None, None, None, None, None), None)
     assert not dark.current[0].count_nonzero()
 
 

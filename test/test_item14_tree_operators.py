@@ -95,7 +95,7 @@ def test_nothing_and_everything_darken_and_illuminate_field(tmp_path, monkeypatc
     from test_cs_sparse_weights import _cs
     owner = _cs(nS=16, order=1)
     field = torch.full((2, owner.nVectors, 2), 0.4)
-    inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
     sel = torch.tensor([True, False])
     darkened, _ = Attends._field_step(looks, 'nothing', sel, None, inputs, None)
@@ -437,7 +437,7 @@ def test_field_directions_and_one_pump_delay(monkeypatch):
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
     selected = torch.tensor([True, False])
     def project(name, field):
-        inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+        inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
         result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         torch.testing.assert_close(result.current[1], field[1])
         return result.current
@@ -469,7 +469,7 @@ def test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows(mo
     percept, = [p for p, _ in sigma.entries(seat) if p < len(owner.basic_percepts.index)]
     looks = SimpleNamespace(_walk_state=SimpleNamespace(owner=owner))
     current = torch.full((2, owner.nVectors, 2), .25)
-    inputs = LookInputs(None, None, None, current, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, current, None, None, None, None, None)
     selected = torch.tensor([True, False])
     from BasicPercepts import attended_capacity
     ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
@@ -510,7 +510,7 @@ def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(mo
     activity = torch.ones(2, 1)
     buf = AttendBuffer(unit.clone(), ids.clone(), activity.clone(), None)
     initial = torch.zeros(2, owner.nVectors, 2)
-    inputs = LookInputs(None, None, None, initial, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, initial, None, None, None, None, None)
 
     def pump(state):
         result, kept = Attends._field_step(looks, 'cognize', chosen, None, state, buf)
@@ -527,7 +527,7 @@ def test_cognize_rebuilds_from_held_percepts_and_one_round_of_symbol_activity(mo
     # Same observation and weights, different activation at x's pass-through seat.
     primed = initial.clone()
     primed[0, x, 0] = .8
-    assert pump(inputs._replace(current=primed)).current[0, delayed, 0] > 0
+    assert pump(inputs.with_cognitive(inputs.state.with_symbols(primed))).current[0, delayed, 0] > 0
 
 
 def test_apply_presents_a_named_root_with_its_two_evidence_lanes():
@@ -537,7 +537,7 @@ def test_apply_presents_a_named_root_with_its_two_evidence_lanes():
     owner = _cs(nS=64, order=2)
     row = _mint_row(owner, 0, 9101)
     field = torch.zeros(1, owner.nVectors, 2)
-    opened = LookInputs(None, None, None, field, None, None, None, None, None)
+    opened = LookInputs.of(None, None, None, field, None, None, None, None, None)
     gate = torch.tensor([True])
     value = owner.similarity_codebook.lookup_rows([row])
     tree, _ = C.deposit(C.empty(1, 2, value.shape[-1]), value, gate, order=0,
@@ -694,7 +694,7 @@ def test_wholes_and_parts_cross_every_order_and_one_level_stops_at_the_next(monk
     selected = torch.tensor([True, False])
 
     def project(name, field):
-        inputs = LookInputs(None, None, None, field, None, None, None, None, None)
+        inputs = LookInputs.of(None, None, None, field, None, None, None, None, None)
         result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         torch.testing.assert_close(result.current[1], field[1])
         return result.current
@@ -742,7 +742,7 @@ def test_imagine_falls_through_every_order_and_fills_the_sensory_buffer(monkeypa
     selected = torch.tensor([True, False])
     seed = torch.zeros(2, owner.nVectors, 2)
     seed[:, top, 0] = .7
-    inputs = LookInputs(None, None, None, seed, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, seed, None, None, None, None, None)
     ids = torch.full((2, attended_capacity()), -1, dtype=torch.long)
     activity = torch.zeros(2, attended_capacity())
     buf = AttendBuffer(torch.tensor([17, 18]), ids, activity, None)

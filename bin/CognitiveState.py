@@ -140,6 +140,67 @@ class CognitiveState(NamedTuple):
             opened=widen(self.opened, rows), base_symbols=self.effective_base,
             percept_slots=int(own.shape[1]))
 
+    def with_own(self, own: torch.Tensor) -> "CognitiveState":
+        """The state with each occurrence's own activity ``[B, O]`` replaced."""
+        span = self.percept_range
+        rows = own.to(self.opened)[..., None].expand(-1, -1, 2)
+        return self._replace(opened=torch.cat(
+            (self.opened[:, :span.start], rows, self.opened[:, span.stop:]), dim=1))
+
+    def light(self, activity: torch.Tensor, state: Optional[torch.Tensor] = None) -> "CognitiveState":
+        """The state with the percepts lit as a look lit them: each
+        occurrence's ``activity`` ``[B, O]`` on the lanes of ``state``
+        (sought, avoided), ``[B, 2]`` for the look or ``[B, O, 2]`` for each
+        occurrence; with no ``state``, sought alone."""
+        activity = activity.detach().to(self.symbols)
+        if state is None:
+            rows = torch.stack((activity, torch.zeros_like(activity)), -1)
+        else:
+            state = state.detach().to(self.symbols)
+            rows = activity[..., None] * (state[:, None] if state.ndim == 2 else state)
+        return self._lit(rows)
+
+    def with_opened(self, opened: torch.Tensor) -> "CognitiveState":
+        """The state with the base rows of the opening replaced."""
+        base = self.effective_base
+        if self.total_symbols == base:
+            return self._replace(opened=opened)
+        return self._replace(opened=torch.cat((opened.to(self.opened), self.opened[:, base:]), dim=1))
+
+    def with_bind_seats(self, seats: torch.Tensor) -> "CognitiveState":
+        """The state with the temporary ``Sigma`` seats ``[B, K, 2]`` put
+        after the base rows, before the percepts."""
+        if self.bind_slots or self.proprio_slots:
+            raise ValueError('the binding seats are put once, before proprioception')
+        base = self.effective_base
+        seats = seats.to(device=self.symbols.device, dtype=self.symbols.dtype)
+        silent = torch.zeros_like(seats)
+        put = lambda field, rows: None if field is None else torch.cat(
+            (field[:, :base], rows.to(field), field[:, base:]), dim=1)
+        return self._replace(
+            symbols=put(self.symbols, seats), primed=put(self.primed, silent),
+            observed=put(self.observed, silent), previous=put(self.previous, silent),
+            opened=put(self.opened, silent), base_symbols=base, bind_slots=int(seats.shape[1]))
+
+    def stored(self) -> "CognitiveState":
+        """The state as a path carries it from round to round: the base
+        rows and the percepts, without the binding seats (the pool's) and
+        without proprioception's record (the round's)."""
+        if not (self.bind_slots or self.proprio_slots):
+            return self
+        base, span = self.effective_base, self.percept_range
+        keep = lambda field: None if field is None else torch.cat((field[:, :base], field[:, span]), dim=1)
+        return self._replace(
+            symbols=keep(self.symbols), primed=keep(self.primed), observed=keep(self.observed),
+            previous=keep(self.previous), opened=keep(self.opened),
+            base_symbols=base if self.percept_slots else 0, bind_slots=0, proprio_slots=0)
+
+    def base(self, field: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+        """The base rows of one of the state's fields."""
+        if field is None or int(field.shape[1]) == self.effective_base:
+            return field
+        return field[:, :self.effective_base]
+
     def _lit(self, rows: torch.Tensor) -> "CognitiveState":
         span = self.percept_range
         return self._replace(symbols=torch.cat(
@@ -251,7 +312,7 @@ NON_MIGRATABLE_AUDIT: tuple[tuple[str, str], ...] = (
         "PerceptBank ([B, O] rows of what, where, when, [state])",
         "Holds each occurrence's binding so repeated occurrences of one symbol "
         "stay distinct. Its activity is not held apart: each occurrence has a "
-        "row of CognitiveState (percept_slots).",
+        "row of CognitiveState (percept_slots), which a path carries.",
     ),
     (
         "AttendBuffer.percepts / AttendBuffer.activity ([B, A])",

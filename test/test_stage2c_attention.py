@@ -62,7 +62,10 @@ def test_request_read_flat_stm_and_geometry_param_budget():
     from Proprioception import SEATS
     with torch.no_grad():
         reader.proprio_proj.weight.fill_(0.05)
-    u = reader.units(x, loc_state, s, tail=tail, proprio=torch.rand(B, SEATS))
+        reader.percept_proj.weight.fill_(0.05)
+    from RequestRead import PERCEPT_SEATS
+    u = reader.units(x, loc_state, s, tail=tail, proprio=torch.rand(B, SEATS),
+                     percepts=torch.rand(B, 3 * PERCEPT_SEATS))
     out = reader(u)
     assert out.shape == (V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2)
     assert torch.isfinite(out).all()

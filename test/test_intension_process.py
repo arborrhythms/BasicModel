@@ -338,7 +338,7 @@ def test_think_additive_and_cognize_curried_step_in_field_step():
                          truth=torch.tensor([0.7, 0.1]))
     tree1, _ = C.deposit(C.empty(1, 2, val1.shape[-1]), val1, gate, order=0, row=rows[1], named=True,
                          truth=torch.tensor([0.6, 0.2]))
-    opened = LookInputs(None, None, None, field, None, None, None, None, None)
+    opened = LookInputs.of(None, None, None, field, None, None, None, None, None)
 
     after0, _ = Attends._field_step(looks, "apply", gate, tree0, opened, None)
     after1, _ = Attends._field_step(looks, "apply", gate, tree1, after0, None)
@@ -353,7 +353,7 @@ def test_think_additive_and_cognize_curried_step_in_field_step():
     prev_and_now[0, rows[1], 0] = 0.8
     prev_and_now[0, rows[0], 0] = 0.8
     pumped, _ = Attends._field_step(looks, "cognize", gate, tree0,
-                                  LookInputs(None, None, None, prev_and_now, None, None, None, None, None), None)
+                                  LookInputs.of(None, None, None, prev_and_now, None, None, None, None, None), None)
     assert float(pumped.current[0, combined, 0].detach()) > 0.2
 
 

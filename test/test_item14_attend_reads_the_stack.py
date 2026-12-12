@@ -34,8 +34,8 @@ def recorded(model, monkeypatch):
             opened.append(dict(reads=len(reads), choices=len(choices)))
         return mapped_look(model, bank, request, own, field, lit=lit, **options)
 
-    def read_units(self, x, state=None, stack=None, tail=None, proprio=None):
-        result = units(self, x, state, stack, tail=tail, proprio=proprio)
+    def read_units(self, x, state=None, stack=None, tail=None, proprio=None, percepts=None):
+        result = units(self, x, state, stack, tail=tail, proprio=proprio, percepts=percepts)
         reads.append(dict(x=x.detach().clone(), state=None if state is None else state.detach().clone(),
                           stack=None if stack is None else tuple(v.detach().clone() for v in stack),
                           tail=None if tail is None else tail.detach().clone(), units=result.detach().clone(),

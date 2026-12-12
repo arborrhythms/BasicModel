@@ -92,7 +92,7 @@ def test_extend_illuminates_parts_and_wholes_without_sibling_bleed():
     sel = torch.tensor([True, False])
     cur = torch.zeros(2, int(t.cs.nVectors), 2)
     cur[0, t.bicycle, 0] = 1.0
-    inputs = LookInputs(None, None, None, cur, None, None, None, None, None)
+    inputs = LookInputs.of(None, None, None, cur, None, None, None, None, None)
     out_inputs, _ = Attends._field_step(looks, "extend", sel, None, inputs, None)
     assert out_inputs.current[0, t.wheel, 0] > 0.0
     assert out_inputs.current[0, t.pedal, 0] > 0.0
@@ -109,7 +109,7 @@ def test_extend_illuminates_parts_and_wholes_without_sibling_bleed():
         stm, vec, torch.tensor([True]),
         row=torch.tensor([t.airplane]), order=1, activation=1.0, named=True,
     )
-    stm_inputs = LookInputs(None, None, None, torch.zeros(1, int(t.cs.nVectors), 2), None, None, None, None, None)
+    stm_inputs = LookInputs.of(None, None, None, torch.zeros(1, int(t.cs.nVectors), 2), None, None, None, None, None)
     stm_out, _ = Attends._field_step(looks, "extend", torch.tensor([True]), stm, stm_inputs, None)
     assert stm_out.current[0, t.wing, 0] > 0.0
     assert stm_out.current[0, t.wheel, 0] > 0.0
@@ -203,7 +203,7 @@ def test_graph_intersection_union_and_overlap_with_visualize(tmp_path, monkeypat
             torch.zeros(1, cap),
             None,
         )
-        inp = LookInputs(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
+        inp = LookInputs.of(None, None, None, torch.zeros(1, int(owner.nVectors), 2), None, None, None, None, None)
         inp, empty_buf = Attends._field_step(looks, "extend", sel, _deposit_concept(b_bike), inp, empty_buf)
         inp_ov, _ = Attends._field_step(looks, "intersection", sel, _deposit_concept(b_plane), inp, empty_buf)
         _, viz_ov_buf = Attends._field_step(looks, "visualize", sel, None, inp_ov, empty_buf)

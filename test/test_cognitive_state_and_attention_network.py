@@ -62,8 +62,8 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     det = cog3.detached()
     assert not det.opened.requires_grad
 
-    # Legacy 9-argument positional construction of LookInputs stays intact.
-    li = LookInputs(None, torch.zeros(2, 8, 2), None, opened, None, None, None, None, None)
+    # The inputs are built from their parts, and the state holds them.
+    li = LookInputs.of(None, torch.zeros(2, 8, 2), None, opened, None, None, None, None, None)
     li_cog = li.cognitive_state()
     assert li_cog.symbols is opened and li_cog.opened is opened
     li2 = li.with_cognitive(cog3)
@@ -71,9 +71,21 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     assert torch.equal(li2.observed, obs) and torch.equal(li2.previous, prev)
     # With a bank, each occurrence's own activity is carried in the state.
     own = torch.rand(2, 5)
-    seated = li._replace(own=own).cognitive_state()
-    assert seated.percept_slots == 5 and torch.equal(seated.percept_own, own)
-    assert torch.equal(li.with_cognitive(seated).own, own)
+    held = LookInputs.of(own, torch.zeros(2, 8, 2), None, opened, None, None, None, None, None)
+    seated = held.cognitive_state()
+    assert seated is held.state and seated.percept_slots == 5 and torch.equal(held.own, own)
+    assert torch.equal(held.current, opened)
+    # The binding seats and proprioception's record are the round's: the
+    # path carries the state without them.
+    full = held.cognitive_state(tail_seats=torch.rand(2, 3, 2), bind_slots=3).with_proprioception(torch.rand(2, 4, 2))
+    assert full.percept_range == slice(8 + 3, 8 + 3 + 5) and torch.equal(full.percept_own, own)
+    lowered = own * 0.5
+    back = held.with_cognitive(full.with_own(lowered).light(lowered, torch.tensor([[1., 0.], [1., 1.]])))
+    assert back.state.bind_slots == 0 and back.state.proprio_slots == 0 and back.state.total_symbols == 8 + 5
+    assert torch.equal(back.own, lowered) and torch.equal(back.current, opened)
+    activity, lanes = back.state.lit_percepts()
+    torch.testing.assert_close(activity, lowered)
+    assert not lanes[0, :, 1].any() and bool((lanes[1][lowered[1] > 0] == 1).all())
 
     ms = ModelState()
     ms.set_cognitive_state(cog3)
