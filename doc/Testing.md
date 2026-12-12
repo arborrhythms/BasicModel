@@ -785,6 +785,38 @@ Run `20261212-115813-6cbdd6` recorded **8,117 passed, 129 failed, 340 skipped,
 The [full-checkout baseline](plans/2026-12-12-cpu-sweep-4d6648fec9.md)
 accounts for all 49 archive errors and links each remaining failure to its diagnostic.
 
+### Item 1.1 focused CPU checks, 2026-12-12
+
+The following are development snapshots during repair of the full-checkout
+baseline. Their counts overlap the default suite.
+
+- With the prepared corpus files available, `make corpus_audit` passed all
+  55 checks in 14.47 seconds. Bounded run `20261212-134845-e7ade2` passed
+  all 52 cases in `test_pretrain_to_age.py`, `test_assessment.py`,
+  `test_synthetic_math.py`, `test_graded_lessons.py` and
+  `test_item135_parthood_loop.py`, including the Cloud scene and cue check.
+  One worker, 505.630 seconds, peak aggregate 3,245,411,784 bytes.
+- A fresh CPU run of `pretrain_to_age.py` with `data/MM_corpus_lessons.xml`,
+  target 0.75 and one epoch exhausted the first lesson. The eight delayed
+  answers scored 0/8 before and after practice. Age remained 0.00 and no
+  checkpoint qualified. The guard recorded exit 1 in 44.292 seconds and
+  peak 1,767,672,112 bytes.
+- The two-round `SyntheticMath.py` run through `number names` with four
+  facts and a fresh random draw for the corpus returned `learning` at
+  single-word echo. The cut passed 57/57 boundaries. Practiced echo reached
+  4/4 and transfer stayed at 0/19. Exit 0 in 95.252 seconds, peak
+  1,468,794,968 bytes. Both progression runs used an 8 GiB limit and
+  1,800-second timeout.
+- In ArborStudio run `20261212-135834-d845de`, the free reader reached
+  58/58 validation sequences in both modes at epoch 3. After reloading,
+  it read 122/122 held-out sequences in sampled mode and 122/122 in
+  evaluation. The age assessment still returned 0.00.
+- The first additional clause experiments recovered both telescope
+  attachments and both actor/patient orders after Sleep and reload.
+  Ordinary held-out question answering returned empty strings. All three
+  new parthood arms painted strokes but missed the required yes/no pair.
+  The structural results alone do not qualify either lesson.
+
 ## X18 integrated CPU checks
 
 The [original CPU sweep](plans/2026-12-12-cpu-sweep-a19bdf1653.md) predates
