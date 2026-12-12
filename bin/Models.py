@@ -15779,6 +15779,21 @@ class BasicModel(BaseModel):
                 keep(self, training=call['train'])
             return result
 
+    def _batch_objective(self, loss_out, loss_in):
+        """Use live registered terms first, otherwise report the legacy total.
+
+        An input-only sentence can step without constructing an answer or
+        incrementing the reader counter. Its report still references the
+        graph consumed by that step. Never detach a registered objective.
+        """
+        total = self.errors.total()
+        if total is not None:
+            return total
+        report = loss_out + loss_in * 0
+        if getattr(self, '_single_sentence_steps', 0) or getattr(self, '_sentence_reader_updates', 0):
+            return report.detach()
+        return report
+
     def _run_batch_once(self, train=True, batchNum=0, batchSize=10, split="train",
                  optimizer=None, batch_override=None, progress=None,
                  trial_mode="reconstruct", questions=None,
@@ -16549,11 +16564,7 @@ class BasicModel(BaseModel):
                 for term in self.errors._terms.values():
                     if term['category'] in ('reconstruction', 'prediction', 'embedding', 'grammar'):
                         term['trained'] = False
-            totalLoss = self.errors.total()
-            if totalLoss is None:
-                totalLoss = lossOut + lossIn * 0
-                if getattr(self, '_sentence_reader_updates', 0):
-                    totalLoss = totalLoss.detach()
+            totalLoss = self._batch_objective(lossOut, lossIn)
             gradient_objectives = {name: self.errors.total(objective=name)
                 for name in ('reconstruction', 'output', 'expectation')} if train else None
 

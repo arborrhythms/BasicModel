@@ -42,29 +42,30 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
     walk_gradients = []
     sigma_gradients = []
     requests = []
-    from Proprioception import rows as record_rows
+    import Proprioception
     state = model.conceptualSpace.stm.proprioception
-    place = record_rows(int(model._stm_reducer()._menu_rows.shape[0]))
+    last_round = Proprioception.last_round
     observe = state.observe
-    units = model.look_network.units
 
     def observe_extent(spans, index):
         observe(spans, index)
         for row in (index >= 0).nonzero().flatten():
             torch.testing.assert_close(state.last_where[row], spans[row, index[row]])
 
-    def read_state(x, rows=None):
-        # The place of the last look and the present reach ``look`` on
-        # proprioception's rows of the round's encoding.
+    def read_state(rounds, **kwargs):
+        # Supplied readings bypass LookNetwork.look. Inspect the record
+        # Attention receives, before it is cast to the cognitive field dtype.
+        record = last_round(rounds, **kwargs)
+        place = Proprioception.rows(rounds.history.logits.shape[-1])
         location = state.last_where.clone()
         endpoints = location.clone()
         endpoints[:, 1] -= 1
         expected = model.where_registry.band(endpoints).flatten(1)
-        torch.testing.assert_close(x.proprio[:, place['where']], expected.to(x.proprio))
-        torch.testing.assert_close(x.proprio[:, place['now']],
-                                   model.present_code().expand(len(location), -1).to(x.proprio))
+        torch.testing.assert_close(record[:, place['where']], expected.to(record))
+        torch.testing.assert_close(record[:, place['now']],
+                                   model.present_code().expand(len(location), -1).to(record))
         requests.append(location)
-        return units(x, rows)
+        return record
 
     def scored(output, targets):
         result = score(output, targets)
@@ -110,7 +111,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         monkeypatch.setattr(model.inputSpace.data, 'text_answers', {'train': ['Felix.'], 'validation': []})
         monkeypatch.setattr(model, '_output_target_cost', scored)
         monkeypatch.setattr(state, 'observe', observe_extent)
-        monkeypatch.setattr(model.look_network, 'units', read_state)
+        monkeypatch.setattr(Proprioception, 'last_round', read_state)
         batch = echo(model, 0, 'Felix.', train=True, optimizer=model.getOptimizer())
         assert bytes(batch.outputPred.detach().flatten().tolist()).rstrip(b'\0') == b'Felix.'
         assert comparisons and all(correct < min(errors) for correct, *errors in comparisons)

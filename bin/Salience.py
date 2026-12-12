@@ -204,7 +204,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     return values
 
 
-def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
+def rows_asked(sigma, rows, concepts, *, charted=False, known=None, checkpointed=False):
     """What each of ``rows`` (basic percepts) is given, ``[R, ...]``, one
     signed number for its presence, by the order-zero Sigma's way back of
     what each concept of order zero is asked, one number (each for less
@@ -228,13 +228,13 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
         from Layers import bounded_atanh, EPS_LOG
         sums = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
         sums[:n] = bounded_atanh(concepts[:n], EPS_LOG) if charted else concepts[:n]
-        return sigma.back_presence(sums, rows, known)
+        return sigma.back_presence(sums, rows, known, checkpointed=checkpointed)
     every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
     if charted:
         every[:n] = sigma.negation.unchart(concepts[:n], nonlinear=sigma.nonlinear)
     else:
         every[:n] = concepts[:n, ..., 0] - concepts[:n, ..., 1]
-    return sigma.back_rows(every, rows, known)
+    return sigma.back_rows(every, rows, known, checkpointed=checkpointed)
 
 
 def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
@@ -285,7 +285,7 @@ def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, presen
 
 
 def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False,
-            return_delayed=False):
+            return_delayed=False, checkpointed=False):
     """The model's way back from the concepts to the basic percepts, the one
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
@@ -303,7 +303,8 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
     else:
         concepts = above(owner, concepts, charted=charted, previous=previous)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
-    percepts = rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known)
+    percepts = rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known,
+                          checkpointed=checkpointed)
     return (percepts, delayed_trace) if return_delayed else percepts
 
 

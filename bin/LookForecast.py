@@ -390,18 +390,11 @@ class OccurrenceCredit:
             focused = field_d * request[:rows, :, None, :1]
             ckpt_flag = getattr(self.owner, '_checkpoint_occurrence_credit', None)
             use_ckpt = (focused.shape[1] > 4) if ckpt_flag is None else bool(ckpt_flag)
-            if (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
-                    and not torch.compiler.is_compiling()):
-                from torch.utils.checkpoint import checkpoint
-                owner = self.owner
-                bank_rows = self.bank.rows
-                selected = checkpoint(
-                    lambda f: reverse(owner, f, bank_rows),
-                    focused,
-                    use_reentrant=False,
-                )
-            else:
-                selected = reverse(self.owner, focused, self.bank.rows)
+            # Snapshot the compact routes before checkpointing the expanded
+            # transpose. Later looks can change the live Sigma's sparse layout.
+            checkpointed = (use_ckpt and torch.is_grad_enabled() and focused.requires_grad
+                            and not torch.compiler.is_compiling())
+            selected = reverse(self.owner, focused, self.bank.rows, checkpointed=checkpointed)
             positive = support > 0
             gain = torch.where(positive, selected / torch.where(positive, support, 1.), 0.)
             what = (actual.clamp(0., 1.) * gain.clamp(0., 1.)).amax(-1).T

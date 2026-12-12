@@ -8814,7 +8814,7 @@ class SelectedSigma(Layer):
         result = demand.new_zeros(len(cols), *demand.shape[1:]).index_add(0, compact, demand)
         return cols, result.reshape(len(cols), *sums.shape[1:])
 
-    def back_presence(self, sums, inputs, known=None, *, measured=False):
+    def back_presence(self, sums, inputs, known=None, *, measured=False, checkpointed=False):
         """Order-zero transpose from both output piles to percept presence.
 
         A known (delayed) percept contributes to the forward sums but is
@@ -8834,8 +8834,17 @@ class SelectedSigma(Layer):
         symbols, at = self._pile_unique_symbols
         if symbols.device != sums.device:
             symbols, at = symbols.to(sums.device), at.to(sums.device)
+        if checkpointed:
+            from torch.utils.checkpoint import checkpoint
+            return checkpoint(SelectedSigma._project_presence, sums, asked, routes, rows,
+                              symbols, at, known, use_reentrant=False)
+        return SelectedSigma._project_presence(sums, asked, routes, rows, symbols, at, known)
+
+    @staticmethod
+    def _project_presence(sums, asked, routes, rows, symbols, at, known):
+        """Pure transpose over forward-time indices and differentiable routes."""
         routes = routes[:, None, :]
-        target = sums.reshape(self.nOutput, -1, routes.shape[-1])
+        target = sums.reshape(sums.shape[0], -1, routes.shape[-1])
         if known is not None and len(known[0]):
             given, ids = known
             ids, order = torch.as_tensor(ids, device=sums.device).sort()
@@ -8844,7 +8853,7 @@ class SelectedSigma(Layer):
             contribution = given.to(sums)[order[pos][at]].reshape(len(at), -1, 1) * routes
             target = target.index_add(0, rows, -torch.where(held, contribution, 0.))
             routes = torch.where(held, 0., routes)
-        norms = sums.new_zeros(self.nOutput, 1, routes.shape[-1]).index_add(0, rows, routes.square())
+        norms = sums.new_zeros(sums.shape[0], 1, routes.shape[-1]).index_add(0, rows, routes.square())
         norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
         normalized = target / torch.where(norms > norm_floor, norms, 1.)
         sent = (normalized[rows] * routes).sum(-1)
@@ -9163,7 +9172,7 @@ class SelectedSigma(Layer):
         own_vals = (num / layout['held_owner_counts'].to(live_s)[:, None]).reshape(u, *a_act.shape[1:])
         return layout['held_uniq_owners'], own_vals
 
-    def back_rows(self, a, inputs, known=None):
+    def back_rows(self, a, inputs, known=None, *, checkpointed=False):
         """The way back of ``a`` ``[nOutput, ...]`` (each concept's sum,
         before the chart) to ``inputs`` ``[P]``, ``[P, ...]``: the LDU's
         (:meth:`back`), then each held symbol's value to its owner
@@ -9173,7 +9182,7 @@ class SelectedSigma(Layer):
         inputs one step back): what they add on the way up is taken out of
         each sum before the solves, and they are not reconstructed."""
         if not self.floating and not self._any_held:
-            return self.back_presence(a[..., None], inputs, known, measured=True)
+            return self.back_presence(a[..., None], inputs, known, measured=True, checkpointed=checkpointed)
         device = a.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         if not inputs.shape[0]:
