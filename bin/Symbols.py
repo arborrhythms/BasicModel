@@ -271,3 +271,39 @@ class SymbolTable:
         with torch.no_grad():
             self.pi.clear()
         self.revision += 1
+
+
+class FieldPi(torch.nn.Module):
+    """Experimental Π over one order's field. Rows are coordinate exponents.
+
+    Checkpoint migration: retain the legacy SymbolTable for row-addressed
+    checkpoints. Build a separate FieldPi from the conceptual width, fit
+    its rows on replayed concept codes and legacy readings, then validate
+    on held-out scenes before switching readers. Distinct scenes can give
+    the same field, so exact conversion is impossible in general. Keep
+    field_exponents under a distinct key even when widths coincide.
+    """
+
+    def __init__(self, exponents):
+        super().__init__()
+        if exponents.ndim != 2 or not exponents.is_floating_point():
+            raise ValueError("expected floating [symbols, coordinates] exponents")
+        self.field_exponents = torch.nn.Parameter(exponents.detach().clone())
+
+    @staticmethod
+    def field(codes, lanes):
+        """Pool [concept, width] and [concept, ..., 2] into [..., 2, width]."""
+        if codes.ndim != 2 or lanes.ndim < 2 or lanes.size(-1) != 2 or codes.size(0) != lanes.size(0):
+            raise ValueError("expected matching concept rows and two activity lanes")
+        coordinates = codes.to(lanes).clamp(0, 1).view(len(codes), *([1] * (lanes.ndim - 1)), codes.size(1))
+        evidence = lanes.clamp(0, 1).unsqueeze(-1) * coordinates
+        return 1 - (1 - evidence).prod(dim=0)
+
+    def forward(self, codes, lanes):
+        field = self.field(codes, lanes)
+        weights = self.field_exponents.to(field).clamp_min(0)
+        log_field = field.clamp_min(torch.finfo(field.dtype).tiny).log()
+        product = (log_field @ weights.T).exp()
+        missing = (field == 0).to(field) @ (weights > 0).to(field).T
+        valid = (missing == 0) & weights.any(dim=1)
+        return torch.where(valid, product, 0).movedim(-1, 0)
