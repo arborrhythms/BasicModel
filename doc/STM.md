@@ -125,8 +125,10 @@ the vine.
 (`STMChunks.held`). Readers address the vine newest first: position 0 is the end
 (`STMChunks.at`, `stack_indices`).
 
-A node holds a vector `[form | meaning]`, as an `Ideas` idea does, with its
-order, grammar order, concept row and activation; two tagged references
+A node with a concept row gets its order from the inventory's contiguous
+blocks. STM keeps the block ends once per stream. Only a rowless expression
+needs an explicit result order. The node holds its vector `[form | meaning]`,
+concept row, activation and two tagged references
 `(tag, value)`, each `SYMBOL`, `IDENTITY_REF` (an MTM identity), `ACTION` (a
 journal column of this reading), `RELATION` (an `Relations` handle) or `OCCURRENCE`
 (an `Ideas` address); the bound identity and its timeline; its place on the
@@ -408,8 +410,8 @@ asks for the word level in general and changes the place it asks for from the
 state of STM, so as to find the next word not yet read. Its inputs
 (`RequestRead`) are the sentence's open field, the trace the looks before
 left, the place of the last look, and the whole STM stack: each entry, the
-top first, gives its value, whether it is held, its order and grammar order,
-its activation and the kinds of its two references, and the depth closes it
+top first, gives its value, whether it is held, the live operand order in
+both legacy order positions to preserve the projection width, its activation and the kinds of its two references, and the depth closes it
 (`STMChunks.request_view`). The stack is read through a weight that starts
 at zero, so the reduce after one word can come to inform the look at the
 next. Each path of a sentence reads its own STM.
@@ -783,9 +785,12 @@ and the slots episodic memory ("Entry should be slot in
 episodic memory ( the idea is semantic memory)"). An idea is an intension and
 its slots its extension, and two ideas can have one extension: a kind of one
 member and that member leave equal slots, and the referent tells them
-apart. A row's order is the order of what its referent names, and zero
-where it names nothing (`order_of_row`). There is no separate `when` column, no role table, no stored
-order, no stored derivation, no stream, no origin and no kind: which rows are
+apart. Recall, consolidation and coordinate observations all use `order_of_row`.
+A live reference supplies its current order. Only a row without a pointer can use
+the empty reference payload for an expression's order. With neither, the episodic
+members determine the order, defaulting to zero for an empty entry. Loading an
+old checkpoint drops the redundant order byte for every pointer. There is no
+separate time or order column. Which rows are
 truths is read from their trust, a row of nonzero trust being one. An `Relations`
 row is two tagged references,
 `refs[capacity, 2]` with `ref_kinds[capacity, 2]`: `OCCURRENCE` (an `Ideas`

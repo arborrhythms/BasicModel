@@ -73,6 +73,12 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
   Reading row zero for a missing seat would silently lower such a result.
   Derive seated orders from inventory blocks and test unseated composition,
   WFF round trips and the unchanged width of Attention's STM embedding.
+- **Integration follow-up.** Fixed the inference cache and unified the three
+  LTM readers on `order_of_row`. The stale-checkpoint regression in
+  `test/test_ideas_and_relations.py` exercises strict loading, compaction,
+  filtered recall and promotion. The WFF writer also used to remove the time
+  band and ignore expression order when sharing operands. It now compares the
+  whole intension and the order of the unseated expression.
 
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). A line leaves when its regression test passes on `main`.
 

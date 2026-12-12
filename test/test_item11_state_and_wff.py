@@ -393,6 +393,24 @@ def test_an_idea_that_carries_a_time_is_found_by_its_content_and_written_anew():
     assert ltm.write_wff([clause])['roots'] == (row + 1,) and len(ltm) == 2
 
 
+def test_one_tree_keeps_distinct_operand_times_and_unseated_orders():
+    for difference in ('time', 'order'):
+        store = LTM0(24, capacity=8, percept_width=16, content_width=8)
+        a = torch.randn(24)
+        b = a.clone()
+        if difference == 'time':
+            b[store.when_start] += 1
+        clause = _clause_of(_stm_tree([a, b, a + b], [(-1, -1), (-1, -1), (0, 1)], [2]))
+        if difference == 'order':
+            clause['orders'][1] = 2
+        root, = store.write_wff([clause])['roots']
+        left, right = store.operands_of(root)
+        assert left != right
+        assert torch.equal(store.slots[left], a) and torch.equal(store.slots[right], b)
+        assert store.order_of_row(left) == 0
+        assert store.order_of_row(right) == (2 if difference == 'order' else 0)
+
+
 def _cover_case():
     V = 8
     decoder = torch.eye(V)

@@ -93,7 +93,7 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
     references=set(retained_occurrences)
     mtm=getattr(store.owner(),'mtm',None)
     if mtm is not None:
-        references.update(mtm.retained_references(store.address_domain))
+        references.update(_mtm_roots(mtm, store))
     store.last_part_forgetting_report=forget_parts(store.parts,config,retained=references)
     decay(store,range(len(store)))
     target=math.floor(config.low_water*store.capacity)
@@ -170,6 +170,12 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
     return report
 
 
+def _mtm_roots(pool, store):
+    """Keep live references from this store, including alternative timelines."""
+    return {ref for ref in pool.retained_references(store.address_domain)
+            if ref[0] == 'sym' or store.location(ref) is not None}
+
+
 def sleep_pass(model, *, config=None):
     """The pass over a model's LTM, with the roots that are live on it."""
     store=getattr(getattr(model,'symbolSpace',None),'ltm_store',None)
@@ -179,12 +185,11 @@ def sleep_pass(model, *, config=None):
     memory=getattr(model.symbolSpace,'what_memory',None)
     if memory is not None:
         roots.update(memory.retained_ltm_occurrences(store.address_domain))
-    # What MTM holds of LTM stays: its entries are a cache of those rows.
+    # Some shared stores have a different conceptual owner from the model.
     owner=model._concept_owner() if callable(getattr(model,'_concept_owner',None)) else getattr(model,'conceptualSpace',None)
     pool=getattr(owner,'mtm',None)
-    for entry in getattr(pool,'entries',{}).values():
-        roots.update(ref for ref in getattr(entry,'occurrences',())
-            if ref[:2]==('ltm',store.address_domain) and store.location(ref) is not None)
+    if pool is not None and pool is not getattr(store.owner(), 'mtm', None):
+        roots.update(_mtm_roots(pool, store))
     discourse=getattr(model.symbolSpace,'expectation',None)
     if discourse is not None:
         for chain in getattr(discourse,'_inter_context_occurrences',()):

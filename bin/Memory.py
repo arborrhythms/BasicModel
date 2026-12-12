@@ -2392,8 +2392,7 @@ class Memory(MemoryStore, nn.Module):
             return (OCCURRENCE, self.row_name(row))
 
         def write_wff(self, clauses, *, trust=1.):
-            """Write a row's WFF: every clause as its tree, and, for two
-            clauses or more, one row for the WFF itself.
+            """Write the sentence as one tree, including clauses joined in STM.
 
             ``clauses``: a sequence, each a mapping of one clause's record
             (:meth:`STMChunks.clause` for one stream): ``held`` ``[C]``,
@@ -2419,12 +2418,6 @@ class Memory(MemoryStore, nn.Module):
             the room."""
             if self._defer_idea_op('write_wff', clauses, trust=trust):
                 return None
-            ws = getattr(self, 'when_start', None)
-
-            def what(point):
-                value = self._fit(point)
-                return value if ws is None else torch.cat((value[:int(ws)], value[int(ws) + 4:]))
-
             made = []                     # each: point, evidence, order, operands
             def planned(clause, slot, memo):
                 if slot in memo:
@@ -2434,13 +2427,14 @@ class Memory(MemoryStore, nn.Module):
                         if int(c) >= 0 and bool(held[int(c)])]
                 point = clause['nodes'][slot].detach()
                 pair = tuple(float(v) for v in clause['truth'][slot].detach().clamp(0., 1.).tolist())
-                mine = what(point)
-                for index, (other, other_pair, _, other_kids) in enumerate(made):
-                    if (other_kids == kids and other_pair == pair
-                            and bool(((what(other) - mine).abs() <= 1e-4).all())):
+                # Compare the whole intension, including its opaque time.
+                order = int(clause['orders'][slot])
+                for index, (other, other_pair, other_order, other_kids) in enumerate(made):
+                    if (other_kids == kids and other_pair == pair and other_order == order
+                            and bool(((other - point).abs() <= 1e-4).all())):
                         memo[slot] = index
                         return index
-                made.append((point, pair, int(clause['orders'][slot]), kids))
+                made.append((point, pair, order, kids))
                 memo[slot] = len(made) - 1
                 return memo[slot]
 
@@ -4396,13 +4390,14 @@ class ShortTermMemory(Memory, Layer):
             address_domain='stm-v1', working=True,
         ).to(device=dev, dtype=dtype)
         node_to_name = {}
+        orders = STMChunks.orders(state)[s]
         for node in nodes:
             pair = self._live_chunk_truth[s, node].detach().tolist()
             ev = (min(1.0, max(0.0, float(pair[0]))), min(1.0, max(0.0, float(pair[1]))))
             row = ideas_store.append_idea(
                 self._live_buffer[s, node].detach(),
                 evidence=ev,
-                order=int(STMChunks.orders(self.state)[s, node]),
+                order=int(orders[node]),
             )
             node_to_name[node] = ideas_store.row_name(row)
         for node in nodes:
