@@ -71,15 +71,15 @@ s[r, b, o] = max_{e : r(e) = r}  q[c(e), b, o] · ρ[e, o]
 
 One `scatter_reduce(..., 'amax')` per lane over the edges, the idiom `Salience.through_the_reading` already uses. No solve, no normalisation by a row norm, and no subtraction of known inputs: a delayed input is not in the sensory field and is not asked.
 
-**5. Occurrences.** With `read[r, b, k]` the row's read of occurrence `k` taken back through the reading (`Salience.through_the_reading`):
+**5. Occurrences.** With `read[r, b, k]` the row's read of occurrence `k` as the way up reads it (`Salience.rows_read`):
 
 ```
 state[b, k, o] = max_r  s[r, b, o] · read[r, b, k]
-events[b, k]   = Σ_o Σ_r  s[r, b, o] · read[r, b, k]
+events[b, k]   = mean_o state[b, k, o]
 activity[b, k] = min(events[b, k], own[b, k])
 ```
 
-`state` is what `BasicPercepts.stamp_bank_state` writes on the bank. `events` is the admission: the sum over the rows and over both lanes, bounded by the occurrence's own activity as now (`SentenceAttends.bounded`).
+`state` is what `BasicPercepts.stamp_bank_state` writes on the bank. `events` is the admission: the mean of the two lanes (Alec, 2026-12-12), bounded by the occurrence's own activity as now (`SentenceAttends.bounded`).
 
 ### Why the greatest, and why relative strength
 
@@ -254,4 +254,4 @@ Commit `6a84898ab0` rewrote `Salience.rows_asked_lanes` and `Salience.salience` 
 
 Ruling & remaining **C2** items ([todo](../../todo.md)):
 - **Settled (Alec, 2026-12-12):** Use the unclamped **mean** of the two lanes (`events = occ_state.mean(-1)`) — counts both `for` and `against` linearly without saturation (`<= 1`) — and update [ModelLoop](../ModelLoop.md#state) and this spec alongside `Salience.py`.
-- Verify whether calling `sigma.back_rows` on `q[..., 1]` with `silent` mixes positive/negative Sigma weights on the against lane, and prune dead `back_presence_lanes` / `through_the_reading` / `where_share` helpers once settled.
+- Built: `Salience.rows_asked_lanes` takes each lane down alone by `sigma.back_rows` and opens a row on that lane by the magnitude of the result: the sign of a weight is applied by the way up (the for and against piles), not by the way back, so a row that counts against a concept is opened by either lane of that concept and its presence is capped by the lane the request used. The way back is now a solve, so this spec's checks of the route-by-route way back (the three-row table, no netting, no dilution) are superseded by Alec's ruling of 2026-12-11 that salience is the inverse; `test_item11_state_and_wff.py` tests the inverse on square Sigmas. `back_presence_lanes`, `through_the_reading` and `where_share` are removed.

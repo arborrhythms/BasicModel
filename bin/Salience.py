@@ -263,8 +263,16 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
     # presence and nothing against, so what is known of the inputs one step
     # back is known on the for lane and is nothing on the other.
     silent = None if known is None else (torch.zeros_like(known[0]), known[1])
-    lanes = [sigma.back_rows(q[..., lane], rows, given) for lane, given in enumerate((known, silent))]
-    return torch.stack(lanes, -1).clamp(0., 1.)
+    sought, avoided = (sigma.back_rows(q[..., lane], rows, given)
+                       for lane, given in enumerate((known, silent)))
+    # The Sigma's inverse is square: a concept goes back to its own row,
+    # less what the other rows it reads added. Each lane is inverted alone,
+    # and a row is as open on a lane as the request on that lane depends on
+    # it, whichever way: the sign of a weight is not applied here. The way
+    # up applies it, sending the row's presence to the for pile or the
+    # against pile of each concept, each capped by the row's lane.
+    lanes = torch.stack((sought.abs(), avoided.abs()), -1)
+    return lanes.clamp(0., 1.)
 
 
 def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, present_only=False):
@@ -361,21 +369,6 @@ def rows_read(basic, bank):
     return read * keep[:, None, None].to(read)
 
 
-def through_the_reading(read, token):
-    """A row's read of each occurrence ``[R, B, occurrences]`` taken back
-    through the way up's reading: a reading's value is the greatest of its
-    occurrences' (the way up's), and it goes back to the occurrences that
-    hold it. An occurrence of no reading is its own."""
-    R, B, O = read.shape
-    slot = torch.where(token >= 0, token, O)[None].expand(R, B, O)
-    detached = read.detach()
-    greatest = detached.new_zeros(R, B, O + 1).scatter_reduce(2, slot, detached, 'amax')
-    at = greatest.gather(2, slot)                                             # [R, B, O]
-    held = ((detached >= at) & (detached > 0)).to(read)
-    own = (token < 0)[None]
-    return torch.where(own, read, at * held)
-
-
 def both_of(field, V):
     """Each concept's both ``[V, B]`` from the field ``[S, B, readings, 2]``
     as it stands: each concept's two lanes the greatest over the readings
@@ -419,7 +412,8 @@ def salience(owner, bank, request, *, field=None, previous=None):
     it reads its own value times its read of that occurrence, the factor
     the way up reads it by (:func:`rows_read`). Each lane travels alone and
     nothing is netted: an occurrence's ``.state`` is the greatest across
-    rows on each lane, and its admission ``events`` the greater of the two."""
+    rows on each lane, and its admission ``events`` the mean of the two, so
+    evidence for and evidence against both count, each in proportion."""
     rows = getattr(bank, 'row_ids', None)
     if rows is None:
         rows = bank.rows
@@ -428,5 +422,5 @@ def salience(owner, bank, request, *, field=None, previous=None):
     occ_lanes = (row_lanes[:, :, None, :] * read[..., None]).clamp_min(0.)
     occ_state = (occ_lanes.amax(0) if occ_lanes.shape[0] else
                  row_lanes.new_zeros(read.shape[1], read.shape[2], 2)).clamp(0., 1.)
-    events = occ_state.amax(-1)
+    events = occ_state.mean(-1)
     return SalienceMap(events, state=occ_state, row_lanes=row_lanes)

@@ -95,7 +95,7 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
         monkeypatch.setattr(torch.Tensor, name, counted)
     # Ported (eighth pass): the first Pi's way down by the transposes
     # (``Salience.first_pi``) is gone; the order-zero Sigma's way back and
-    # the way back through the reading and the Not are counted. The first
+    # the Not are counted. The first
     # Pi's own read of the occurrences (``rows_read``, the way up's
     # ``outside`` among it) is printed.
     concepts = Salience.concepts_asked(owner, request)
@@ -103,8 +103,7 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
     read = Salience.rows_read(owner.basic_percepts, bank)
     own_read_reads = reads['host']
     reads['host'] = 0
-    found = (Salience.rows_asked(owner.order_zero, bank.rows, concepts),
-             Salience.through_the_reading(read, bank.token))
+    found = (Salience.rows_asked(owner.order_zero, bank.rows, concepts), read)
     first_pi_reads = reads['host']
     reads['host'] = 0
     salient = Salience.salience(owner, bank, request)

@@ -1747,12 +1747,6 @@ class BasicPercepts(nn.Module):
         back = torch.einsum('wp,pbo->wbo', weights.index_select(1, seat), own)
         return read.index_copy(0, torch.tensor(where, dtype=torch.long, device=device), back)
 
-    def where_share(self, table, rows):
-        """Each row's share on the where wires of each attended percept per
-        unit of its share there, ``[rows, B, A]`` (:func:`field_share`)."""
-        where, _when = self._entries(rows, table)
-        return place_share_by_axis(where_of(table, self.width), where)
-
     def place_code(self, rows, columns):
         """The coordinates appended to each row's what in the space of
         meanings, ``[rows, columns]``: its where entries' first lane, its

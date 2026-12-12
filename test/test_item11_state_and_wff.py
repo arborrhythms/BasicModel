@@ -41,85 +41,67 @@ from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 from test_item17_looks import bare_percepts, hand_bank  # noqa: E402
 
 
-def test_two_lane_back_presence_and_salience_admit_avoided_and_conflict():
-    """Same-lane relative-strength max routing: each lane travels only its own routes."""
-    sigma = SelectedSigma(4, 2, 4)
-    sigma.select([0, 1], torch.tensor([[0, 1, 2, 3], [0, 1, 2, 3]]))
-    write_place(sigma, 0, 0, 1.0)                 # percept 0 -> for c0
-    write_place(sigma, 0, 1, 0.0)
-    write_place(sigma, 1, 0, 0.0)
-    write_place(sigma, 1, 1, 1.0)                 # percept 1 -> for c1
-    write_place(sigma, 0, 2, 1.0)                 # percept 2 -> for c0 and against c1
-    write_place(sigma, 1, 2, 1.0, negated=True)
-    write_place(sigma, 0, 3, 0.0)
-    write_place(sigma, 1, 3, 1.0, negated=True)   # percept 3 -> against c1
+def _inverse_lanes(weights, request):
+    """What the way back owes: each lane of ``request`` ``[concepts, 2]``
+    through the inverse of ``weights`` ``[concepts, rows]``, by magnitude."""
+    return torch.stack([torch.linalg.solve(weights, request[:, lane]).abs() for lane in (0, 1)],
+                       -1).clamp(0., 1.)
 
-    # Request: c0=[1, 0], c1=[0, 1].
-    # row 0 (for c0): [1, 0]
-    # row 1 (for c1 only): [0, 0] (against request on c1 does not leak through for-route)
-    # row 2 (for c0, against c1): [1, 1]
-    # row 3 (against c1): [0, 1]
-    concepts = torch.tensor([[[1.0, 0.0]], [[0.0, 1.0]]])
-    lanes = Salience.rows_asked_lanes(sigma, [0, 1, 2, 3], concepts).detach()
-    assert lanes.shape == (4, 1, 2)
-    torch.testing.assert_close(lanes[:, 0], torch.tensor([
-        [1.0, 0.0],
-        [0.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-    ]), atol=1e-5, rtol=1e-5)
 
-    # End-to-end Salience.salience + strongest over occurrences (all columns as parts: identity_width=4).
-    bank = hand_bank(
-        [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
-        [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
-        [0, 1, 2, 3],
-        4,
-    )
-    owner_ns = type(
-        "Owner",
-        (),
-        {
-            "nVectors": 2,
-            "order_zero": sigma,
-            "basic_percepts": bare_percepts(bank),
-            "_concept_allocator": type("Alloc", (), {"layer": staticmethod(lambda _: sigma)})(),
-        },
-    )()
-    request = torch.tensor([[[1.0, 0.0]], [[0.0, 1.0]]])
+def _square_sigma():
+    """Three concepts, each with its own row: ``c0 = x0 + x1 / 2``,
+    ``c1 = x1``, ``c2 = -x2`` (row 2 counts against c2)."""
+    sigma = SelectedSigma(3, 3, 2)
+    sigma.select([0, 1, 2], torch.tensor([[0, 1], [1, -1], [2, -1]]))
+    write_place(sigma, 0, 0, 1.0)
+    write_place(sigma, 0, 1, 0.5)
+    write_place(sigma, 1, 1, 1.0)
+    write_place(sigma, 2, 2, 1.0, negated=True)
+    return sigma, torch.tensor([[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]])
+
+
+def test_the_way_back_is_the_sigmas_inverse_and_tallies_evidence_against():
+    """Salience runs the Sigma backwards: a small square Sigma is inverted
+    exactly, each lane alone, and a row that counts against a concept is
+    opened on the lane the request used."""
+    sigma, weights = _square_sigma()
+    rows = [0, 1, 2]
+    for request in ([[1.0, 0.0], [0.0, 0.0], [0.0, 0.0]],     # c0 sought: its own row
+                    [[0.0, 0.0], [1.0, 0.0], [0.0, 0.0]],     # c1 sought: row 1, and row 0 by half
+                    [[0.0, 0.0], [0.0, 0.0], [0.0, 1.0]],     # c2 avoided: row 2 counts against it
+                    [[0.0, 0.0], [0.0, 0.0], [1.0, 0.0]],     # c2 sought: row 2 on the for lane
+                    [[1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]):
+        request = torch.tensor(request)
+        lanes = Salience.rows_asked_lanes(sigma, rows, request[:, None]).detach()
+        assert lanes.shape == (3, 1, 2)
+        torch.testing.assert_close(lanes[:, 0], _inverse_lanes(weights, request), atol=1e-5, rtol=1e-5)
+    avoided = Salience.rows_asked_lanes(sigma, rows, torch.tensor([[[0.0, 0.0]], [[0.0, 0.0]], [[0.0, 1.0]]]))[:, 0]
+    torch.testing.assert_close(avoided, torch.tensor([[0.0, 0.0], [0.0, 0.0], [0.0, 1.0]]), atol=1e-5, rtol=1e-5)
+
+    eye = torch.eye(3).tolist()
+    bank = hand_bank(eye, eye, [0, 1, 2], 3)
+    owner_ns = type("Owner", (), {
+        "nVectors": 3, "order_zero": sigma, "basic_percepts": bare_percepts(bank),
+        "_concept_allocator": type("Alloc", (), {"layer": staticmethod(lambda _: sigma)})(),
+    })()
+    # A look's request is a charted value: the chart is undone before the way back.
+    from Layers import bounded_atanh, EPS_LOG
+    request = torch.tensor([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]])
     orig_above = Salience.above
     Salience.above = lambda owner, req, **kw: req
     try:
-        sal = Salience.salience(owner_ns, bank, request)
-        # Conflict term both_of(field) adds to BOTH lanes of asked_rows_lanes.
-        conflict_field = torch.zeros(2, 1, 1, 2)
-        conflict_field[1, 0, 0] = torch.tensor([0.5, 0.5])
-        with_conflict = Salience.asked_rows_lanes(
-            owner_ns, [0, 1, 2, 3], torch.zeros(2, 1, 2), field=conflict_field
-        ).detach()
+        sal = Salience.salience(owner_ns, bank, request[:, None])
     finally:
         Salience.above = orig_above
-
-    torch.testing.assert_close(with_conflict[1, 0], torch.tensor([0.5, 0.0]), atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(with_conflict[3, 0], torch.tensor([0.0, 0.5]), atol=1e-5, rtol=1e-5)
-
-    ev = sal.events.detach()
-    st = sal.state.detach()
-    # Occurrence 3 (against only) is admitted (> 0), occurrence 2 (both lanes open) has highest admission.
-    assert float(ev[0, 0]) == pytest.approx(1.0, abs=1e-5)
-    assert float(ev[0, 1]) == pytest.approx(0.0, abs=1e-5)
-    assert float(ev[0, 2]) == pytest.approx(2.0, abs=1e-5)
-    assert float(ev[0, 3]) == pytest.approx(1.0, abs=1e-5)
-    torch.testing.assert_close(st[0], torch.tensor([
-        [1.0, 0.0],
-        [0.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-    ]), atol=1e-5, rtol=1e-5)
-
-    idx, strengths = strongest([0, 1, 2, 3], sal.row_lanes)
-    assert int(idx[0, 0]) == 2
-    assert float(strengths[0].detach().sum()) > 0.0
+    uncharted = bounded_atanh(request, EPS_LOG) if sigma.nonlinear else request
+    state = sal.state.detach()
+    torch.testing.assert_close(state[0], _inverse_lanes(weights, uncharted), atol=1e-5, rtol=1e-5)
+    # Occurrence 1 is opened to counting for, occurrence 2 to counting against.
+    assert float(state[0, 1, 0]) > 0 and float(state[0, 1, 1]) == 0
+    assert float(state[0, 2, 1]) > 0 and float(state[0, 2, 0]) == 0
+    # Admission is the mean of the two lanes: both kinds of evidence count.
+    torch.testing.assert_close(sal.events.detach(), state.mean(-1), atol=1e-6, rtol=1e-6)
+    assert bool((sal.events.detach()[0, 1:] > 0).all())
 
 
 def test_look_stamps_state_into_first_pi_and_four_use_cases():
@@ -742,77 +724,41 @@ def _make_open_state_three_row_sigma():
     return sigma
 
 
-def test_open_state_attention_three_row_table_and_min_filter():
-    """Spec checks: 3-row/2-concept truth table, min(s, x) cap, full request, no netting, no dilution."""
+def test_open_state_attention_full_request_and_min_filter():
+    """The request of 1 on everything on a square Sigma, the filter
+    ``min(s, x)``, and one-sided evidence against."""
     from BasicPercepts import lesser
 
-    sigma = _make_open_state_three_row_sigma()
-    # 1. Three-row / two-concept truth table across all 4 request rows.
-    cases = [
-        (torch.tensor([[[1.0, 0.0]], [[0.0, 0.0]]]), [[1.0, 0.0], [0.0, 0.0], [1.0, 0.0]]),
-        (torch.tensor([[[0.0, 1.0]], [[0.0, 0.0]]]), [[0.0, 0.0], [0.0, 1.0], [0.0, 0.0]]),
-        (torch.tensor([[[1.0, 1.0]], [[0.0, 0.0]]]), [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]),
-        (torch.tensor([[[1.0, 0.0]], [[0.0, 1.0]]]), [[1.0, 0.0], [0.0, 0.0], [1.0, 1.0]]),
-    ]
-    for req, expected in cases:
-        pairs = Salience.rows_asked_lanes(sigma, [0, 1, 2], req).detach()
-        torch.testing.assert_close(pairs[:, 0], torch.tensor(expected), atol=1e-5, rtol=1e-5)
-
-    # 2. On the 4th request with x=[1, 1, 1], piles are c1=(2, 0) and c2=(0, 1);
-    #    on [1, 1] everywhere, piles are c1=(2, 1) and c2=(0, 1), equal to unfiltered forward.
+    sigma, _ = _square_sigma()
+    rows, concepts = [0, 1, 2], [0, 1, 2]
+    s_full = Salience.rows_asked_lanes(sigma, rows, torch.ones(3, 1, 2)).detach()
+    # Row 0 is asked for less row 1's half; rows 1 and 2 are open both ways.
+    torch.testing.assert_close(s_full[:, 0], torch.tensor([[0.5, 0.5], [1.0, 1.0], [1.0, 1.0]]),
+                               atol=1e-5, rtol=1e-5)
     x_all = torch.ones(3, 1, 1, 1)
-    s_fourth = Salience.rows_asked_lanes(sigma, [0, 1, 2], cases[3][0]).detach()
-    piles_fourth = sigma._sums(
-        lesser(s_fourth[:, :, None, :], x_all), [0, 1, 2], [0, 1], False,
-        piles=True, filtered_presence=True,
-    ).detach()
-    torch.testing.assert_close(piles_fourth[:, 0, 0], torch.tensor([[2.0, 0.0], [0.0, 1.0]]), atol=1e-5, rtol=1e-5)
+    # Open both ways, a row's presence reaches every pile as with no filter.
+    piles_full = sigma._sums(lesser(torch.ones(3, 1, 1, 2), x_all), rows, concepts, False,
+                             piles=True, filtered_presence=True).detach()
+    piles_open = sigma._sums(torch.cat((x_all, torch.zeros_like(x_all)), -1), rows, concepts, False,
+                             piles=True).detach()
+    torch.testing.assert_close(piles_full, piles_open, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(piles_open[:, 0, 0], torch.tensor([[1.5, 0.0], [1.0, 0.0], [0.0, 1.0]]),
+                               atol=1e-5, rtol=1e-5)
 
-    s_full = Salience.rows_asked_lanes(sigma, [0, 1, 2], torch.ones(2, 1, 2)).detach()
-    # Full request gives [1, 1] on rows that have routes on each lane (p:[1,0], d:[0,1], m:[1,1]).
-    torch.testing.assert_close(s_full[:, 0], torch.tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]), atol=1e-5, rtol=1e-5)
-    piles_full = sigma._sums(
-        lesser(s_full[:, :, None, :], x_all), [0, 1, 2], [0, 1], False,
-        piles=True, filtered_presence=True,
-    ).detach()
-    piles_open = sigma._sums(
-        torch.cat((x_all, torch.zeros_like(x_all)), -1), [0, 1, 2], [0, 1], False, piles=True,
-    ).detach()
-    torch.testing.assert_close(piles_full[:, 0, 0], torch.tensor([[2.0, 1.0], [0.0, 1.0]]), atol=1e-5, rtol=1e-5)
-    assert torch.equal(piles_full, piles_open)
-
-    # 3. Alec's explicit min(s, x) intermediate cap check (without rescaling):
-    #    s = [0.6, 0.3], x = 0.4 -> [0.4, 0.3]; s = [0.6, 0.3], x = 0.8 -> [0.6, 0.3].
+    # Alec's explicit min(s, x) intermediate cap check (without rescaling):
+    # s = [0.6, 0.3], x = 0.4 -> [0.4, 0.3]; s = [0.6, 0.3], x = 0.8 -> [0.6, 0.3].
     s_mid = torch.tensor([[[0.6, 0.3]]])
     torch.testing.assert_close(lesser(s_mid[:, :, None, :], torch.full((1, 1, 1, 1), 0.4))[:, 0, 0],
                                torch.tensor([[0.4, 0.3]]), atol=1e-6, rtol=1e-6)
     torch.testing.assert_close(lesser(s_mid[:, :, None, :], torch.full((1, 1, 1, 1), 0.8))[:, 0, 0],
                                torch.tensor([[0.6, 0.3]]), atol=1e-6, rtol=1e-6)
 
-    # 4. One-sided [0, 1] evidence arrives on c1 -> pile (0, w) with opponent weight w = 1.0.
-    piles_against = sigma._sums(
-        lesser(Salience.rows_asked_lanes(sigma, [0, 1, 2], cases[1][0]).detach()[:, :, None, :], x_all),
-        [0, 1, 2], [0], False, piles=True, filtered_presence=True,
-    ).detach()
+    # One-sided [0, 1] evidence arrives on c2: its pile is (0, w) with opponent weight w = 1.
+    only_against = Salience.rows_asked_lanes(
+        sigma, rows, torch.tensor([[[0.0, 0.0]], [[0.0, 0.0]], [[0.0, 1.0]]])).detach()
+    piles_against = sigma._sums(lesser(only_against[:, :, None, :], x_all), rows, [2], False,
+                                piles=True, filtered_presence=True).detach()
     torch.testing.assert_close(piles_against[0, 0, 0], torch.tensor([0.0, 1.0]), atol=1e-5, rtol=1e-5)
-
-    # 5. No netting: m supports c1 and opposes c2; lowering c1 does not change m's lane 1, and vice versa.
-    base_m = Salience.rows_asked_lanes(sigma, [2], torch.tensor([[[0.8, 0.0]], [[0.0, 0.7]]])).detach()[0, 0]
-    lower_c1 = Salience.rows_asked_lanes(sigma, [2], torch.tensor([[[0.2, 0.0]], [[0.0, 0.7]]])).detach()[0, 0]
-    lower_c2 = Salience.rows_asked_lanes(sigma, [2], torch.tensor([[[0.8, 0.0]], [[0.0, 0.2]]])).detach()[0, 0]
-    assert float(base_m[0]) == pytest.approx(0.8, abs=1e-5) and float(base_m[1]) == pytest.approx(0.7, abs=1e-5)
-    assert float(lower_c1[1]) == pytest.approx(float(base_m[1]), abs=1e-6)
-    assert float(lower_c2[0]) == pytest.approx(float(base_m[0]), abs=1e-6)
-
-    # 6. No dilution: a row feeding 50 concepts, with 1 asked at 1.0 through its strongest route, has lane 0 == 1.0.
-    sigma50 = SelectedSigma(1, 50, 1)
-    sigma50.select(list(range(50)), torch.zeros(50, 1, dtype=torch.long))
-    for c in range(50):
-        write_place(sigma50, c, 0, 1.0 if c == 0 else 0.5)
-    q50 = torch.zeros(50, 1, 2)
-    q50[0, 0, 0] = 1.0
-    lane50 = Salience.rows_asked_lanes(sigma50, [0], q50).detach()[0, 0, 0]
-    assert float(lane50) == pytest.approx(1.0, abs=1e-5)
 
 
 def test_open_state_attention_open_pass_and_delayed_parity(tmp_path, monkeypatch):

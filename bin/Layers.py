@@ -8806,36 +8806,6 @@ class SelectedSigma(Layer):
         found = torch.where((symbols[pos] == asked)[:, None], recovered[pos], 0.)
         return found.reshape(len(asked), *sums.shape[1:-1])
 
-    def back_presence_lanes(self, sums, inputs, known=None):
-        """Order-zero way back to unsigned ``(for, against)`` openness per percept row.
-
-        Each lane travels only its own routes: ``rho[e, o]`` normalizes each
-        edge route by the strongest route of its row on lane ``o``, and each
-        row's openness on lane ``o`` is ``max_{e: r(e)=r} q[c(e), o] * rho[e, o]``.
-        """
-        asked = torch.as_tensor(inputs, dtype=torch.long, device=sums.device).flatten()
-        if not len(asked):
-            return sums.new_zeros(0, *sums.shape[1:-1], 2)
-        valid, edge, row, cols, compact, n_edges = self._back_lanes_layout(sums.device)
-        if n_edges == 0 or not len(cols):
-            return sums.new_zeros(len(asked), *sums.shape[1:-1], 2)
-        raw_routes = self._pile_routes()[:, 0].to(sums)  # [n_pairs, 2]
-        raw_routes = torch.where(valid[:, None], raw_routes, 0.)
-        routes = raw_routes.new_zeros(n_edges, 2).index_add(0, edge, raw_routes).clamp_min(0.)
-        row_max = routes.new_zeros(len(cols), 2).scatter_reduce(
-            0, compact[:, None].expand(-1, 2), routes, 'amax', include_self=True)
-        has_route = row_max > 0
-        denom = torch.where(has_route, row_max, 1.)
-        rho = torch.where(has_route.index_select(0, compact), routes / denom.index_select(0, compact), 0.)
-        q = sums.reshape(self.nOutput, -1, 2).clamp_min(0.)
-        contrib = q.index_select(0, row) * rho[:, None, :]
-        recovered = contrib.new_zeros(len(cols), contrib.shape[1], 2).scatter_reduce(
-            0, compact[:, None, None].expand_as(contrib), contrib, 'amax', include_self=True)
-        pos = torch.searchsorted(cols, asked).clamp_max(len(cols) - 1)
-        found = torch.where((cols.index_select(0, pos) == asked)[:, None, None],
-                            recovered.index_select(0, pos), 0.)
-        return found.reshape(len(asked), *sums.shape[1:-1], 2)
-
     def _signed_read(self, signed, against, slots, unique, reached):
         """Each slot's sum ``[N, ...]`` of a read from the signed values
         ``signed`` and the contrary values ``against`` at its slots
