@@ -231,11 +231,16 @@ class Teacher:
             raise ValueError('use the teacher that owns the student')
         return teach_course(model, **options)
 
-    def teach_stage(self, model, cases, optimizer, *, previous_input: bool = False):
+    @staticmethod
+    def teach_stage(model, cases, optimizer, *, previous_input: bool = False):
         """Train one lesson stage while cleanly scoping Data inputs/targets and contexts."""
         from Assessment import present_context
         from What import What
 
+        # Temporal lessons are questions about the preceding observation.
+        # The model's explicit past request supplies answer supervision
+        # without a parallel text-answer table.
+        cases = tuple(cases)
         data = model.inputSpace.data
         previous = data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses
         try:
@@ -300,6 +305,13 @@ class Teacher:
             optimizer = model.getOptimizer()
         stages = tuple(stages)
         history = []
+
+        def practice(name, cases):
+            if name in ('one word', 'recognise a form', 'test_echo_a_word_with_its_own_look'):
+                from Assessment import begin_echo_lesson
+                begin_echo_lesson(model)
+            self.teach_stage(model, cases, optimizer, previous_input=name == 'one word')
+
         certified_stages = []
         for index, (stage_name, train_cases, val_cases) in enumerate(stages):
             stage_passed = False
@@ -312,7 +324,7 @@ class Teacher:
                         history.append(dict(stage=prior_name, round=attempt, checks=checks, ok=ok))
                         if not ok:
                             all_ok = False
-                            self.teach_stage(model, stages[[s[0] for s in stages].index(prior_name)][1], optimizer)
+                            practice(prior_name, stages[[s[0] for s in stages].index(prior_name)][1])
                             break
                     if all_ok:
                         stage_passed = True
@@ -320,7 +332,7 @@ class Teacher:
                     if attempt == rounds:
                         break
                 else:
-                    self.teach_stage(model, train_cases, optimizer)
+                    practice(stage_name, train_cases)
                     stage_passed = True
                     history.append(dict(stage=stage_name, round=attempt, ok=True))
                     break

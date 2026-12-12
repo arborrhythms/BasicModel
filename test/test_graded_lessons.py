@@ -213,7 +213,10 @@ def test_course_restores_last_passed_cohort_and_reviews_all_three_stages(tmp_pat
     monkeypatch.setattr(educate, 'assess_age', lambda m, all_rows: {'age': 5.})
     monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (Model(), {}))
     taught = []
-    monkeypatch.setattr(educate, 'teach', lambda m, qs, opt: taught.append(qs[0].text))
+    def teach_stage(m, qs, opt, *, previous_input=False):
+        assert previous_input == qs[0].text.startswith('child-directed-recall-')
+        taught.append(qs[0].text)
+    monkeypatch.setattr(educate, 'teach', teach_stage)
     def measure(m, cases):
         return {'status': 'failed' if cases[0].text == stage_names[1] else 'passed'}
     monkeypatch.setattr(educate, '_text_row', measure)
@@ -255,3 +258,33 @@ def test_interrupted_continuation_reuses_last_committed_early_weights(tmp_path, 
     output = tmp_path/'next'
     assert educate.run(config, output, ROOT, 1, resume_course=prior) == 'exhausted'
     assert Path(json.loads((output/'milestones.json').read_text())['M0']['checkpoint']) == baseline
+
+
+def test_cloud_questions_require_both_the_scene_and_the_cue():
+    from collections import defaultdict
+    from educate import cloud_questions
+    seen = set()
+    splits = cloud_questions()
+    assert set(splits) == {'train', 'validation', 'test'}
+    for split, cases in splits.items():
+        scenes, prompts = defaultdict(dict), defaultdict(set)
+        for case in cases:
+            cue, = case.context
+            assert cue.endswith('?') and case.prompt is None
+            assert cue not in scenes[case.text]
+            scenes[case.text][cue] = case.answer
+            prompts[cue].add(case.answer)
+        assert scenes and seen.isdisjoint(scenes)
+        seen.update(scenes)
+        cast_size = 4 if split == 'train' else 2
+        for cue, values in prompts.items():
+            if cue.startswith('Who '):
+                assert len(values) == cast_size
+            else:
+                assert values == {'book', 'ball'}
+        for scene, answers in scenes.items():
+            assert len(answers) == 4
+            for clause in scene.rstrip('.').split(' and '):
+                person, item = clause.split(' carries a ')
+                assert answers[f'Who carries the {item}?'] == person
+                assert answers[f'What does {person} carry?'] == item

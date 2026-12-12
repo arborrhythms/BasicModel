@@ -294,6 +294,7 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
     from Assessment import ECHO_OPERATORS, _text_row, assess_word_echo, begin_echo_lesson, present_context
     from pretrain_to_age import teach
     words, _ = echo_practice(seed, count)
+    begin_echo_lesson(model)
     familiar = [Question(word, word) for word in words]
     history = []
     for attempt in range(rounds + 1):
@@ -312,16 +313,14 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
             if boundaries['passed'] != boundaries['total']:
                 history.append(dict(stage='word boundaries', status='learning', **boundaries))
                 return history
-        begin_echo_lesson(model, include_act=True)
         language = model.languageSpace
-        motor_lesson = (*ECHO_OPERATORS, 'act')
         rules, tree = language.rule_available.clone(), language.tree_available.clone()
         try:
             language.rule_available.zero_()
             language.tree_available.zero_()
             if hasattr(language, 'sync_enabled_tree_ops'):
                 language.sync_enabled_tree_ops()
-            for name in motor_lesson:
+            for name in ECHO_OPERATORS:
                 language.make_available(name)
             model.train()
             for word in words:
