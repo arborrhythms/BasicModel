@@ -112,10 +112,13 @@ def test_parallel_state_superposition_preserves_colocated_readings_and_ltm(tmp_p
         assert len(set(res["ltm_rows"])) == 3
         assert len(model.ltm) == ltm_before + 3
 
-        # Re-committing identical (.what, .state) readings deduplicates without growth.
+        # A second presentation keeps three new occurrences with the same
+        # evidence. Sharing content does not reuse an earlier occurrence.
         res_repeat = model.comprehend_superposition(readings, commit_ltm=True)
-        assert res_repeat["ltm_rows"] == res["ltm_rows"]
-        assert len(model.ltm) == ltm_before + 3
+        assert len(set((*res["ltm_rows"], *res_repeat["ltm_rows"]))) == 6
+        assert len(model.ltm) == ltm_before + 6
+        for first, second in zip(res["ltm_rows"], res_repeat["ltm_rows"], strict=True):
+            torch.testing.assert_close(model.ltm.trust[first], model.ltm.trust[second], rtol=0, atol=0)
 
         collapsed = model.comprehend_superposition(readings, collapse=True, commit_ltm=False)
         assert collapsed["parallel_count"] == 1
@@ -183,7 +186,10 @@ def test_parallel_state_default_off_and_enabled_modal_disambiguation(tmp_path, m
         assert default_model.parallel_state is False
         assert default_model.state_encoding is None
         assert basic.parallel_state is False
-        assert basic.state_entries is None
+        # Open attention also reads state. Its seats exist in the default
+        # model even though ordinary lookup has one bank entry per percept.
+        assert basic.open_state_attention
+        assert basic.state_entries.shape == (basic.capacity, 2 * STATE_WIRES)
 
         captured_off = []
         orig_lookup_off = owner.cs_lookup

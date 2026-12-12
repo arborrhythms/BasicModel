@@ -194,13 +194,13 @@ def test_lower_word_alias_does_not_double_count_kept_occupations(monkeypatch):
                           word_id=word) for word in words]
     lower = Composition(leaves[1].point, (leaves[1],), operation='lower',
                         formal_name='lower', head_role=1, order=1)
-    root = Composition(torch.maximum(lower.point, leaves[2].point), (lower, leaves[2]),
-                       operation='intersection', formal_name='intersection')
+    root = Composition(lower.point * leaves[2].point, (lower, leaves[2]),
+                       operation='conjunction', formal_name='conjunction')
     operations = {operation_name(rule): i for i, rule in enumerate(f.binary)}
     unary = {operation_name(rule): i for i, rule in enumerate(f.unary)}
     program = SimpleNamespace(word_ids=torch.tensor(words), actions=torch.tensor([
         (0, -1, 1), (2, unary['lower'], 0),
-        (0, -1, 2), (1, operations['intersection'], 0)]))
+        (0, -1, 2), (1, operations['conjunction'], 0)]))
     parts = f.language.parts_of_speech
     parts.observe_kept(program, f.binary, f.unary)
     from argument_fixtures import view_counts
@@ -210,8 +210,8 @@ def test_lower_word_alias_does_not_double_count_kept_occupations(monkeypatch):
     row = f.store.write_clause(clause)
     assert view_counts(parts) == expected
     assert isinstance(row, int)  # Point 17: the completed operator is an idea.
-    assert parts.members('lower_argout1') == parts.members('intersection_argin1') == (words[1],)
-    assert expected['lower_argout1'] == expected['intersection_argin1'] == 1
+    assert parts.members('lower_argout1') == parts.members('conjunction_argin1') == (words[1],)
+    assert expected['lower_argout1'] == expected['conjunction_argin1'] == 1
 
 
 def test_same_description_tokens_keep_distinct_occurrence_identities(monkeypatch):

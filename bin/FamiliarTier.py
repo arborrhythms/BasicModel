@@ -66,17 +66,31 @@ def ranges(owner, concept, members, known=None):
     order zero, those of its basic percepts (:func:`percept_range`); above
     order zero, those of the concepts its Sigma reads through symbols
     (``members``, by concept)."""
-    if known is not None and concept in known:
-        return known[concept]
-    row = owner._concept_row_of(concept)
-    if row is None:
-        found = set()
-    elif owner._row_order(row) == 0:
-        found = {percept_range(owner, percept) for percept in owner.concept_percepts(row)}
-    else:
-        found = set().union(*(ranges(owner, member, members, known) for member in members.get(concept, ())), set())
-    if known is not None:
-        known[concept] = found
+    if known is None:
+        known = {}
+    pending = [concept]
+    visited = set()
+    found = set()
+    while pending:
+        member = pending.pop()
+        if member in visited:
+            continue
+        visited.add(member)
+        if member in known:
+            found.update(known[member])
+            continue
+        row = owner._concept_row_of(member)
+        if row is None:
+            continue
+        if owner._row_order(row) == 0:
+            direct = {percept_range(owner, percept) for percept in owner.concept_percepts(row)}
+            known[member] = direct
+            found.update(direct)
+        else:
+            pending.extend(members.get(member, ()))
+    # A reciprocal definition can visit an ancestor. Cache its complete
+    # reachable set only after traversing the entire component.
+    known[concept] = found
     return found
 
 

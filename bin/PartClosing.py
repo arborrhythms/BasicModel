@@ -228,7 +228,7 @@ class PartClosing:
     def preflight(self):
         # At worst every binary semantic term is a relation and every leaf or
         # compressed child an occurrence. Reserve the whole transaction first.
-        relations = sum((2 if r['value'].operation == 'define' else 1)
+        relations = sum((2 if r['value'].operation in ('equal', 'define') else 1)
                         if len(r['children']) == 2 and r['value'].operation in self._assertions else 0
                         for r in self._planned.values())
         if int(self.alloc.next_id) + relations > self.parts.capacity:

@@ -52,12 +52,14 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
     from ThoughtChunks import held
     from ThoughtReferences import bindings
     from EpisodicMemory import entry_set
-    model = native(tmp_path, monkeypatch)
+    model = native(tmp_path, monkeypatch, episodic_concepts=4)
     force_absolute_reading(model)
     # The episodic entry needs the sentence's words read; since the loop of
     # looks that is the chooser's draw, so they are read in source order.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch, operation='compound')
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     try:
         # MTM nominates the forms on their concept_mint_count-th reading
@@ -83,6 +85,9 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
         from ThoughtChunks import put
         from Extension import Node
         from dataclasses import replace
+        # A row held by the sentence cannot also be recalled. Start a
+        # fresh STM and supply only its content as the new cue.
+        owner.stm.clear()
         put(owner.stm, replace(store.meaning_of(row), extension=(Node(entry_set(store, row)),)), row=0)
         query = ThoughtLTMCapability(store=weakref.ref(store), equal=lambda *args: 0., tau_id=.9, row=0)
         found = query.recall(opened, max_records=store.capacity, work=QueryWorkBudget(2048))

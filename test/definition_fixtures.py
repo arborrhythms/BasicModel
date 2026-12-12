@@ -121,6 +121,7 @@ def class_over(cs, members):
     """A declared fixture class, collected by the production definition store."""
     members = tuple(members)
     identity = cs.new_concept()
+    cs._concept_allocator.symbol_types.setdefault(identity, set()).add('class')
     if len(members) == 1:
         cs._concept_allocator.singletons.add(identity)
     for member in members:

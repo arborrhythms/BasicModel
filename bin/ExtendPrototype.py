@@ -804,6 +804,15 @@ def train_hierarchy(
     )
     row_weights = row_weights / row_weights.mean()
     row_weights = row_weights[:, None, None]
+    # Equalize positive and negative examples of each kind on top of the
+    # noun weights. Some intrinsic kinds occur in only one noun at rest.
+    present = kinds_train > 0.5
+    total_weight = row_weights.sum()
+    positive_weight = (present * row_weights).sum(0)
+    negative_weight = total_weight - positive_weight
+    group_weight = torch.where(present, positive_weight, negative_weight)
+    groups = (positive_weight > 0).long() + (negative_weight > 0).long()
+    kind_weights = row_weights * total_weight / (groups * group_weight)
 
     for _ in range(steps):
         noisy_basic = sample_noise(basic_train, scale=0.015625)
@@ -815,7 +824,7 @@ def train_hierarchy(
             (cube_chart(kinds, bounded=False) - cube_chart(kinds_train, bounded=False)).square()
             + (cube_chart(ext.kinds, bounded=False) - cube_chart(kinds_train, bounded=False)).square()
         )
-        loss_kinds = (diff_kinds * row_weights).mean()
+        loss_kinds = (diff_kinds * kind_weights).mean()
         loss_sparse = (
             0.00390625 * (
                 hierarchy.stage_up_0.l1_penalty()

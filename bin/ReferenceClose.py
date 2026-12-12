@@ -889,6 +889,13 @@ class ReferenceClose(nn.Module):
             from FieldProjection import wholes
             field = wholes(owner, point[None, None])
             classes = owner.interpret.recognized_objects(field, batch=0, position=0)
+            # A collection may include an interpolated member as well as its
+            # stated percepts. Name a directly witnessed class when possible.
+            if len(classes) > 1:
+                from PerceptCollections import definitions
+                witnessed = {owner.concept_id_at_row(row) for row, edges in definitions(owner).items()
+                             if any(percept == identity[1] and weight > 0 for percept, weight in edges)}
+                classes = tuple(cid for cid in classes if cid in witnessed) or classes
             chosen = owner.interpret.preferred_objects(classes, batch=plan.get('stream'))
             if not chosen:
                 return dict(base, meaning=meaning, value=meaning, support_true=0., support_false=0.,
@@ -1768,7 +1775,8 @@ class ReferenceClose(nn.Module):
                 # gives this mention its own time and place until ordinary MTM expiry.
                 content = (node.reference_request or {}).get('percept')
                 value = torch.zeros_like(node.point) if content is None else content
-                open_reference(occurrence, kind=NULL_CONCEPT, when=when, value=value, where=where, retain=retained)
+                open_reference(occurrence, kind=NULL_CONCEPT, when=when, value=value, where=where,
+                               retain=retained, order=0)
                 closed_mentions.add(occurrence)
             elif isinstance(reference, tuple) and reference[:1] == ('candidate',):
                 # A selected familiar concept is a use, not an identity

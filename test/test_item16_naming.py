@@ -179,11 +179,14 @@ def said_back(model, monkeypatch, words):
     """Each word taught alone as the supervised answer of itself, as the echo
     test teaches it, until the model says each back or for
     :data:`ECHO_ROUNDS` rounds; what it said in the last round."""
+    from Assessment import begin_echo_lesson
+    from SyntheticMath import ECHO_LEARNING_RATE
     from test_item17_echo import read_once
+    begin_echo_lesson(model)
     data = model.inputSpace.data
     monkeypatch.setattr(data, 'has_supervised_outputs', True)
     monkeypatch.setattr(data, 'text_answers', {'train': list(words), 'validation': []})
-    optimizer = model.getOptimizer()
+    optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE)
     said = {}
     for _ in range(ECHO_ROUNDS):
         for index, word in enumerate(words):
@@ -351,8 +354,6 @@ def test_n4_the_pair_that_recurs(stages):
 
 # -- N7: the corpus (a measure) ------------------------------------------------------
 
-@pytest.mark.intermittent(reason='by run: the pair tallies overflow their room (16 times capacity) '
-                          'on the felt corpus now that its words are told apart')
 def test_n7_the_corpus(tmp_path, monkeypatch):
     """Categories 1 and 2 (train) taught in order, each row once. Reported;
     nothing is asserted."""

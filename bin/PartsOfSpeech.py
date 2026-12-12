@@ -248,10 +248,14 @@ class PartsOfSpeech(nn.Module):
         return (read.expected[..., 0][:, None] * matches).sum(-1).detach().to(like)
 
     def add(self, word, argument, order=None):
-        if self.frozen or int(word) < 0:
+        if self.frozen or int(word) <= 0:
             return
         if argument not in self.index:
             raise ValueError(f'undeclared formal argument: {argument}')
+        # The flat chart still counts kept operation uses. Its formal seats
+        # share order zero with the words and cannot collect lower members.
+        if self.owner._zero_order_only:
+            return
         from ConceptHierarchy import observe_member
         observe_member(self.owner, self.concepts[argument], int(word))
         self._revision += 1
@@ -506,7 +510,7 @@ class PartsOfSpeech(nn.Module):
 
     @torch.no_grad()
     def observe_seat(self, name, operands):
-        if self.frozen or self._space is None:
+        if self.frozen or self._space is None or self.owner._zero_order_only:
             return
         if any(word is not None and word > 0 for words in operands for word in words):
             concept = self.seats[name].concept

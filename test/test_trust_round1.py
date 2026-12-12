@@ -650,9 +650,7 @@ def close_named_sign(owner, store, label, number):
 
 @pytest.mark.parametrize('tracked', [True, False])
 def test_sign_closes_name_one_object_and_later_signs_join_it_at_once(tracked):
-    """The first sign that names Felix makes its object, which the word
-    denotes at once (no trust is held between the two); each later sign
-    joins that object without waiting, and no other object is made."""
+    """A sign joins a stated denotation immediately; a bare name has none."""
     from definition_fixtures import agreeing_views
     from Memory import OCCURRENCE, SYMBOL
     owner, _, _, alloc = paired_fixture(meaning_pairs=4 if tracked else 0)
@@ -660,13 +658,17 @@ def test_sign_closes_name_one_object_and_later_signs_join_it_at_once(tracked):
     store = owner._fixture_occurrences
     label = recurrent_word(owner.interpret, [4], (), form='Felix')
     agreeing_views(owner, label)
-    first = close_named_sign(owner, store, label, 0)
-    target, = owner.interpret.denotations(label)
+    unresolved = close_named_sign(owner, store, label, 0)
+    assert not owner.interpret.denotations(label)
+    assert owner.mtm.entries[owner.mtm.token_of(unresolved)].symbol is None
+    target = mint(owner, torch.zeros(owner.nDim))
+    assert owner.interpret.define(label, target)
+    first = close_named_sign(owner, store, label, 1)
     seat = owner._concept_row_of(target)
     objects = {i for i, kinds in alloc.symbol_types.items() if 'object' in kinds}
     assert objects == {target}
     assert owner.mtm.entries[owner.mtm.token_of(first)].symbol == target
-    for number in (1, 2):
+    for number in (2, 3):
         address = close_named_sign(owner, store, label, number)
         entry = owner.mtm.entries[owner.mtm.token_of(address)]
         assert not entry.pending and entry.symbol == target
@@ -688,10 +690,11 @@ def test_sign_sentence_observes_a_remembered_endpoint_before_joining(monkeypatch
     f = SentenceFixture(monkeypatch, cs=owner, native_cube=False)
     label = recurrent_word(owner.interpret, [4], (), form='Felix')
     agreeing_views(owner, label)
-    _sign_equation(f, 'This', 'Felix', 0)
-    # The first sign names Felix's object, which the word denotes at once:
-    # the second sign joins it without waiting.
-    target, = owner.interpret.denotations(label)
+    _, first = _sign_equation(f, 'This', 'Felix', 0)
+    assert not owner.interpret.denotations(label)
+    assert owner.mtm.entries[owner.mtm.token_of(first)].symbol is None
+    target = mint(owner, torch.zeros(owner.nDim))
+    assert owner.interpret.define(label, target)
     assert 'object' in alloc.symbol_types[target]
     _, second = _sign_equation(f, 'That', 'Felix', 1)
     _, third = _sign_equation(f, 'There', 'Felix', 2)

@@ -16877,7 +16877,10 @@ class ConceptualSpace(Space):
             if dense is not None:
                 weights = layer.candidate_weight.to(field).clamp_min(0)
                 routes = (codes @ weights.T) * valid[..., None]
-                feedback = torch.einsum('sbk,kblp->sblp', routes, dense * layer.candidate_gain.to(field)[:, None, None, None])
+                candidates = dense * layer.candidate_gain.to(field)[:, None, None, None]
+                # Matmul may return bf16 routes under autocast while the
+                # candidate gains retain the field dtype in the native loop.
+                feedback = torch.einsum('sbk,kblp->sblp', routes.to(candidates), candidates)
                 symbols = symbols + store._gather_field_rows(feedback, addresses - lo,
                                                             ids[:hi-lo], hi-lo)
             results.append(symbols)

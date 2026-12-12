@@ -185,9 +185,12 @@ def test_74_define_writes_two_parts_and_counts_their_witnesses():
             composition=term, order=1), evidence=(1., 0.))
         assert alloc.parts.find(shared, member) is not None
         assert alloc.parts.find(member, shared) is not None
-    parent = owner.interpret.forward(name)
-    assert alloc.order_of(parent) == 2 and alloc.order_of(shared) == 1
-    assert set(alloc.refs(parent, 'part')) == {('sym', member) for member in members[1:]}
+    # Each close records evidence for Sleep. Reading the shared name at
+    # this boundary still identifies its original individual.
+    assert owner.interpret.forward(name) == shared and alloc.order_of(shared) == 1
+    for member in members[1:]:
+        for edge in (alloc.parts.find(shared, member), alloc.parts.find(member, shared)):
+            assert tuple(alloc.parts.evidence(edge)) == pytest.approx((1., 0.))
     assert name in owner.definitions.words(shared)
 
 
@@ -267,7 +270,7 @@ def test_77_np_and_pp_meanings_use_one_basis_reader(monkeypatch):
     assert len(seen) == 3
     assert not torch.equal(matrices[1], matrices[2])
 
-def test_directed_definition_queues_one_bridge():
+def test_directed_definition_keeps_one_edge_for_sleep():
     from ThoughtReferences import with_slots
     from ThoughtStream import write
     from test_item6_2_thinking import world
@@ -279,9 +282,9 @@ def test_directed_definition_queues_one_bridge():
         assert registry.signature_for(proposed).operation.semantic_id == name
         assert not owner.pending_relations()
         write(model, with_slots(proposed, (), pair=(.75, 0.)), row=0)
-        relation, = owner.pending_relations()
+        assert not owner.pending_relations()
         expected_pair = (right[1], left[1]) if name == 'has-a' else (left[1], right[1])
-        assert (relation.antecedent, relation.consequent, relation.kind) == (*expected_pair, name)
-        assert relation.trust == .75
-        assert store.parts.find(*expected_pair) == relation.row_handle
+        edge = store.parts.find(*expected_pair)
+        assert edge is not None
+        assert tuple(store.parts.evidence(edge)) == pytest.approx((.75, 0.))
         assert store.parts.find(expected_pair[1], expected_pair[0]) is None

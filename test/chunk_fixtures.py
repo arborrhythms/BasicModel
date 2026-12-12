@@ -333,7 +333,7 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
     return result,inputs,handle
 
 
-def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None):
+def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None, order_caps=()):
     # The supplied B, K and D define the allocation: a vine of K entries, its
     # tree stored in ``STMChunks.nodes(K)`` places (``nodes`` where more are
     # asked for: a unary rule leaves a node of its own), the supplied K first
@@ -344,7 +344,8 @@ def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None)
     pad = lambda value, fill: torch.nn.functional.pad(value, (0, 0) * (value.ndim - 2) + (0, spare), value=fill)
     buffer, orders, grammar, rows, activations = (pad(buffer, 0.), pad(orders, -1), pad(grammar, -1),
                                                   pad(rows, -1), pad(activations, 0.))
-    state = list(chunks.empty(batch, capacity, width, device=buffer.device, dtype=buffer.dtype, nodes=total))
+    state = list(chunks.empty(batch, capacity, width, device=buffer.device, dtype=buffer.dtype, nodes=total,
+                              order_caps=order_caps))
     positions = torch.arange(total, device=buffer.device)[None].expand(batch, -1)
     valid = positions < depth[:, None]
     state[chunks.BUFFER] = torch.where(valid[..., None], buffer, 0)
@@ -354,5 +355,6 @@ def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None)
     state[chunks.ACTIVATIONS] = torch.where(valid, activations, 0)
     # Slot i holds the vine's newest-first position i; the vine counts from the head.
     state[chunks.STACK] = torch.where(valid, depth[:, None] - 1 - positions, -1)
+    state[chunks.ROOTS] = state[chunks.STACK][:, :capacity].clone()
     state[chunks.READ] = valid.long()
     return tuple(state)

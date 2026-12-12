@@ -486,6 +486,11 @@ def test_shared_definition_witness_resolves_a_null_token_only_once(monkeypatch):
     resolver, store, atoms = fixture()
     owner = resolver.components.owner
     label = recurrent_word(owner.interpret, [104], (), form='shared-sign')
+    # The duplicate close resolves an already named individual. A bare
+    # unbound word supplies its spelling alone at an implicit-raising close.
+    from test_reference_close import known_concept
+    target = known_concept(owner, atoms[1], order=1)
+    owner.interpret.define(label, target)
     row = store.append_meaning(ConceptualMeaning.from_description(atoms[0]*0),
         )
     address = store.occurrence_of(row)
@@ -503,7 +508,7 @@ def test_shared_definition_witness_resolves_a_null_token_only_once(monkeypatch):
     FamiliarTier.finish_definitions(owner)
     assert len(calls) == 1
     entry = owner.mtm.entries[key]
-    assert entry.symbol is not None and entry.kind == entry.symbol
+    assert entry.symbol == entry.kind == target
     assert not entry.pending
     assert not hasattr(owner, '_kept_definition_witnesses')
     receipt('shared-definition-witness', dict(queued_views=2, distinct_kept_relations=1,
@@ -928,7 +933,9 @@ def test_native_kept_close_uses_all_three_link_callers(monkeypatch):
     monkeypatch.setattr(owner,'link',link);monkeypatch.setattr(resolver,'commit',commit)
     frames=[];states=[]
     for position in range(3):
-        subject=('lower_unary','subject') if position==0 else ('bind','subject')
+        # Each presentation of the kind opens a reference, then lowers it to
+        # the same concrete state. The link under test chooses its history.
+        subject=('lower_unary',('lower_unary','subject'))
         program=recording(f,('change',subject,'move'),frames)
         before=len(calls)
         clause,frame,row,written=close(f,program,frames,position=position,actions=(verb,modifier))
@@ -943,13 +950,13 @@ def test_native_kept_close_uses_all_three_link_callers(monkeypatch):
     program=recording(f,('change',('bind','subject'),('modifier','move','shift')),frames)
     clause,frame,_,_=close(f,program,frames,position=3,actions=(verb,modifier))
     modal=calls[before:]
-    assert not state_eligible(clause) and clause.order>0
+    assert not state_eligible(clause) and clause.identity['alternative']
     assert all(item['kind']=='reference' for item in modal),modal
     # The same model's close clock advances beyond the window before another
     # real kept derivation. The native state menu must take the dummy.
     owner.mtm.closes[0]+=3
     before=len(calls)
-    program=recording(f,('change',('lower_unary','subject'),'move'),())
+    program=recording(f,('change',('lower_unary',('lower_unary','subject')),'move'),())
     _,_,_,_=close(f,program,(),position=7,actions=(verb,modifier))
     distant=next(item for item in calls[before:] if item['kind']=='state')
     assert distant['key']!=states[-1]['key']

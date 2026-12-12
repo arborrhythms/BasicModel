@@ -244,7 +244,9 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
     if target is not None:
         metadata = pool.entries[target].refinement
         if metadata.get('member_kind', site.kind) != site.kind or metadata.get('member_order', order) != order:
-            raise ValueError('a link cannot mix collection kinds or orders')
+            raise ValueError(f'a link cannot mix collection kinds or orders: {site.kind}/{order} '
+                             f'at {site.address!r} selected {selected!r}, recorded in {target!r} as '
+                             f'{metadata.get("member_kind")}/{metadata.get("member_order")}')
         # Prepared reference decisions can be justified by an elided role's
         # witnessed description rather than the whole written clause. That
         # menu already checked containment; every other caller checks here too.

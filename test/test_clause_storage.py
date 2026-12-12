@@ -145,13 +145,15 @@ def test_second_order_implication_names_two_part_symbols():
     assert store.parts.stratum(row[1]) == 2
 
 
-def test_equality_is_one_singleton_membership_and_never_merges_native_content():
+def test_equality_writes_both_part_rows_and_never_merges_native_content():
     store, points = clause_store()
     before = store._concept_owner().similarity_codebook.W.detach().clone()
     row = store.write_clause(replace(part_clause(), relation='equal'), evidence=(.75,0.))
-    assert len(store.parts) == 1 and store.row(row)['refs'].tolist() == [1,2]
+    assert len(store.parts) == 2 and store.row(row)['refs'].tolist() == [1,2]
     assert 'equality' in store.row(row)['readings']
-    assert store.parts.find(2,1) is None
+    reverse = store.parts.find(2,1)
+    assert reverse is not None
+    assert tuple(store.parts.evidence(reverse)) == pytest.approx((.75, 0.))
     assert not torch.equal(points[1],points[2])
     torch.testing.assert_close(store._concept_owner().similarity_codebook.W,before,rtol=0,atol=0)
 

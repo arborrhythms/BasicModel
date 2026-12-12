@@ -113,12 +113,13 @@ def test_consolidated_working_idea_moves_to_ltm_with_order_and_time():
     durable._model_present = lambda: 9
     working = Ideas(width, capacity=3, address_domain='stm-v1', working=True)
     point = torch.linspace(0, 1, width)
+    point[-WHEN_WIRES:] = encoder().encode(9)
     working_row = working.append_idea(point, evidence=(.8, 0.), surprise=1., order=2)
     name = working.row_name(working_row)
     durable._model_present = lambda: 10
     row = durable.consolidate_idea(working, name, (.8, 0.), None, None, 1.)
     assert torch.equal(durable.slots[row][:width - WHEN_WIRES], point[:width - WHEN_WIRES])
-    assert torch.equal(durable.slots[row][-4:], encoder().encode(10))
+    assert torch.equal(durable.slots[row][-4:], encoder().encode(9))
     assert float(durable.trust[row]) == pytest.approx(.8)
     assert int(durable.order[row]) == 2
     assert durable.order_of_row(row) == 2

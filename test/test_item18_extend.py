@@ -568,12 +568,12 @@ def test_39_recalled_generation_obeys_the_shared_allowance_before_walking(named_
     roles=owner.similarity_codebook.lookup_rows([owner._concept_row_of(cid) for cid in ids]).detach()
     meaning=ConceptualMeaning(roles,torch.ones(3,dtype=torch.bool),
         sentence_kind='idea',role_refs=tuple(('sym',cid) for cid in ids))
-    native=model._compiled_output_walk()
+    native=model._output_generate_walk
     budgets=[]
     def tracked(event, steps, *args, **kwargs):
         budgets.append(steps)
         return native(event,steps,*args,**kwargs)
-    monkeypatch.setattr(model,'_compiled_output_walk',lambda:tracked)
+    monkeypatch.setattr(model, '_output_generate_walk', tracked)
     meter=QueryWorkBudget(allowance)
     with torch.no_grad():
         if allowance < STEPS_PER_OBJECT*len(ids):

@@ -490,6 +490,12 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     if not budget:
         return indices.new_zeros(()), (indices, trust, wires, ids, values, *grade)
     owner._open_read()
+    # A native while_loop captures its body even when the enclosing reader
+    # is eager. Resolve sparse Sigma placements before tracing its salience
+    # and forecast reads, including the empty orders.
+    if not torch.compiler.is_compiling():
+        for sigma in owner._concept_allocator.layer(0).orders:
+            sigma._compact_layout(opened.device)
     graph = structure(owner, opened.device)
     active, encoded = choose(opened, memory, left, torch.ones_like(left[:, 0]), observation.last_where)
     attended, _ = returned(bank, credit.observed.amax(1).T)

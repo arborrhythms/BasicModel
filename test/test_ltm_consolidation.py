@@ -216,9 +216,13 @@ class TestProvisioning(unittest.TestCase):
         assert rows == sorted(rows)
         assert [store.row_name(row) for row in rows] == sorted(store.row_name(row) for row in rows)
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_provisioned_rows_are_real_encodings(self):
-        m = _make_model_provisioned(_SERIAL_CONFIG)
+        from reading_fixtures import take_binary_rules
+        m = _make_model(_SERIAL_CONFIG)
+        with pytest.MonkeyPatch.context() as patch:
+            take_binary_rules(m, patch, operation='verb')
+            m.provision_ltm()
         store = m.symbolSpace.ltm_store
         # The REAL parse lands a non-zero NP1 for every row (no all-zero row,
         # and no mean-pool placeholder -- it is the actual parsed end-state).
@@ -671,12 +675,14 @@ class TestRuntimeUserIngestion(unittest.TestCase):
             self.assertEqual(ending[0], 'sym')
             self.assertTrue(store.parts.contains(ending[1]))
 
-    @pytest.mark.usefixtures('eager_reading')
+    @pytest.mark.usefixtures('eager_reading', 'taught_models')
     def test_user_rows_land_alongside_provisioned(self):
         from Memory import LTM0 as T
+        from reading_fixtures import take_binary_rules
         m, store, tl = self._fresh()
-        with warnings.catch_warnings():
+        with warnings.catch_warnings(), pytest.MonkeyPatch.context() as patch:
             warnings.filterwarnings("ignore")
+            take_binary_rules(m, patch, operation='verb')
             m.store_truths([{"content": "hello world", "trust": 0.9},
                             {"content": "loving there", "trust": -0.5}])
         # lazy provisioning fired first (3 XML truths, earliest ticks) ...
