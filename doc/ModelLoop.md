@@ -323,6 +323,140 @@ A tree rule takes its operands from nodes of the STM tree and leaves its result 
 
 `whole` is `part` with its operands exchanged. `bind`, `symbolize` and `pending` take `I1` as their head, and `surface` takes `I2`.
 
+#### Application consumes arity, recursion consumes time, and abstraction increases order.
+
+In the proposed curried reading, `helps(Alec)` still takes one argument. It can accept `Bea` on a later tick at the same conceptual order as `helps`. Here arity counts unfilled argument places. The temporal arity described under **Nouns and verbs** counts the ticks a concept reads. A further application need not raise the verb or its next operand.
+
+[Item 1.0](plans/2026-12-11-stm-roots-in-cognition.md) proposes that both the verbal tree and the object tree live in cognition. The verbal tree serves as the scratchpad for constructing the object tree. Its unfinished phrases are themselves cognitive objects, typically around Order 1. STM holds ordered references to active roots of both trees. MTM manages their temporary nodes.
+
+#### Proposed sentence syntax for Item 1.0
+
+Working draft for [`complete.grammar`](../data/complete.grammar). The productions
+below describe the understanding that a verbal tree constructs. The operator
+tables above describe the current implementation.
+
+`S` is the start symbol. `S0` describes a perceptual event or idea. `S1` relates
+understandings or combines judgments. These are grammatical categories. Conceptual
+order depends on the operands and the abstractions used to construct them.
+An `S1` can itself be an operand of another relation, so two categories suffice
+even when cognition uses many orders.
+
+```text
+S  → S0 | S1
+
+S0 → event
+   | intersection(S0, S0)
+   | union(S0, S0)
+   | ignore(S0)
+   | add(S0, S0)
+   | subtract(S0, S0)
+   | multiply(S0, S0)
+   | divide(S0, S0)
+
+S1 → mereology(S, S)
+   | conjunction(S1, S1)
+   | disjunction(S1, S1)
+   | negate(S1)
+   | ignore(S1)
+
+mereology(A, B)
+   → part(A, B)
+   | convenience(A, B)
+
+convenience(A, B)
+   → whole(A, B)
+   | overlap(A, B)
+   | underlap(A, B)
+   | complement(A, B)
+   | boundary(A, B)
+   | connected(A, B)
+   | internalIdentity(A, B)
+   | externalIdentity(A, B)
+   | isomorphicIdentity(A, B)
+   | referentialIdentity(A, B)
+```
+
+At `S0`, `intersection` and `union` combine activity in the perceptual field.
+The only negative operation is `ignore` (`non`), which clears both evidence lanes
+and preserves the form. Ignoring a tree leaves open whether it is there.
+At `S1`, `negate` (`not`) exchanges the lanes and can express the judgment that
+the tree is absent. Arithmetic acts on each lane separately.
+
+An operand of either category may be transformed before use. In the following
+schema, `X` stands for either `S0` or `S1`. The transformation preserves the
+grammatical category. `lift` and `lower` change conceptual order by one where
+that projection exists. `measure` cancels shared evidence.
+
+```text
+X → lift(X) | lower(X) | measure(X)
+```
+
+**Primitive and convenience operations.** Take `part(A, B)` as the primitive
+mereological relation. The grammar can keep short names for recurring expressions.
+`convenience` groups these names in the draft. It adds no operator to the model.
+
+For each represented candidate X, read `parts(A)` as the evidence for
+`part(X, A)` and `wholes(A)` as the evidence for `part(A, X)`. Keep the witnesses
+and both evidence lanes when combining or comparing these fields.
+
+| Convenience operation | Definition |
+| --- | --- |
+| `whole(A, B)` | `part(B, A)` |
+| `overlap(A, B)` | Common witnesses of `part(X, A)` and `part(X, B)`. |
+| `underlap(A, B)` | Common witnesses of `part(A, X)` and `part(B, X)`. |
+| `complement(A, B)` | Given `part(A, B)`, the parts of B left after removing A. The second operand is the whole. |
+| `boundary(A, B)` | A and B share a boundary if and only if some whole W has A and B as parts and has no other part. |
+| `connected(A, B)` | A and B overlap or share a boundary. |
+| `internalIdentity(A, B)` | The parts of A and B agree in both directions. |
+| `externalIdentity(A, B)` | The wholes of A and B agree in both directions. |
+| `isomorphicIdentity(A, B)` | `conjunction(internalIdentity(A, B), externalIdentity(A, B))` |
+| `referentialIdentity(A, B)` | A and B are the same reference, or their referents are recursively identical under this rule. |
+
+For `boundary`, start with the common wholes given by `underlap(A, B)`. Keep
+each W whose represented constituent parts are exactly A and B. One such W
+suffices, even if a larger common whole also contains C. This reading counts
+the immediate constituents of W, so a part of A does not itself count as a
+third constituent of W.
+
+**Parthood, typing and implication.** Read `part(A, B)` in English operand order,
+“A is part of B.” For “A is a B,” keep the token first and raise the type before
+applying `part`. Lifting the completed relation would instead take that relation
+itself as an object.
+
+```text
+part(wheel, bicycle)       the wheel is part of the bicycle
+part(Fido, lift(dog))      Fido is a dog
+part(dog, lift(animal))    being a dog implies being an animal
+```
+
+The proposed reading of `implies(A, B)` is `part(A, lift(B))` when A and B are
+generalizations. The raising belongs to the second operand. Recording the
+implication does not fire the consequent. The converse of `part(A, lift(B))`
+is written `whole(lift(B), A)`. Successor may use the same token–type construction.
+Its precise operands remain open.
+
+**Graph reference is implication.** When R refers to T, the directed edge
+from the reference to its referent has the same form as implication.
+
+```text
+reference(R, T) ≡ implies(R, T) ≡ part(R, lift(T))
+```
+
+For example, two distinct references R and S can both imply the same referent T.
+Following those edges establishes `referentialIdentity(R, S)`. A single edge
+from R to T expresses the reference itself. It does not equate R with T.
+
+**Equality ties nodes.** When cognition establishes `A = B`, it ties the nodes
+for A and B. The tie is symmetric. For example, R and S may both refer to T
+while remaining distinct expressions. If equality is established between R
+and S themselves, the tie joins R and S.
+
+**Before adoption.** Check that executing the field operations reconstructs the
+event without requiring a single consolidated concept. Verify that the grammar
+distinguishes ignoring from denying, preserves operand order under reversal and
+can express a nested implication as an `S1`. A single remembered root can then
+hold a compound judgment even with `memoriesPerSentence=1`.
+
 ### Thoughts
 
 A thought takes one or two operands, each of a stated kind.
