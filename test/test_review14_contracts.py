@@ -169,6 +169,11 @@ def test_review17_measurement_wiring_on_one_ordinary_batch(tmp_path):
     result=run_guarded([sys.executable,'-m','pytest','-q',str(root/'test/observer_probe.py')],
         cwd=root,env=env,log_path=tmp_path/'observer.log',memory_bytes=8*GIB,timeout=1800)
     assert result['exit_code']==0,(tmp_path/'observer.log').read_text()
+    rows = (tmp_path/'observations.jsonl').read_text().splitlines()
+    assert len(rows) == 1 and json.loads(rows[0])['gate'] == 5
+    ownership = json.loads((tmp_path/'ownership'/'ownership.json').read_text())
+    assert ownership['reconstruction'] and ownership['attention']
+    assert not set(ownership['reconstruction']).intersection(ownership['attention'])
 
 
 def test_repeated_part_address_does_not_multiply_its_11b_evidence():

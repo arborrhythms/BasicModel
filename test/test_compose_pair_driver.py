@@ -124,7 +124,7 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
 
 
 @pytest.mark.usefixtures('eager_reading')
-def test_evaluation_repeats_the_same_program_without_an_explore_trial(monkeypatch):
+def test_evaluation_repeats_the_same_program_in_one_pass(monkeypatch):
     m = _build('<composeTemperature>2</composeTemperature>')
     batch = _batch(m)
     original = m._run_batch_once
@@ -132,7 +132,7 @@ def test_evaluation_repeats_the_same_program_without_an_explore_trial(monkeypatc
     calls = []
     @wraps(original)
     def once(*args, **kwargs):
-        calls.append((kwargs['train'], kwargs['exploration_trial']))
+        calls.append(kwargs['train'])
         return original(*args, **kwargs)
     monkeypatch.setattr(m, '_run_batch_once', once)
     def forbidden(*args, **kwargs):
@@ -149,7 +149,7 @@ def test_evaluation_repeats_the_same_program_without_an_explore_trial(monkeypatc
             programs.append(m._parse_program()[1].detach().clone())
             m.End()
             m.symbolSpace.soft_reset()
-        assert calls == [(False, False), (False, False)]
+        assert calls == [False, False]
         assert torch.equal(programs[0], programs[1])
     finally:
         m.End()

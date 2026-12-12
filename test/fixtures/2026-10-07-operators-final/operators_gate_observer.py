@@ -19,56 +19,48 @@ def capture_final_derivations():
     commit = BasicModel._commit_sentence
     def observed(model, state, sid, active, *args):
         if not model._sentence_training:
-            for row in compose_derivations(model, state, sid, active):
+            for row in compose_derivations(model, state, sid, active, record=args[0]['record']):
                 audit=model._last_sentence_credit
-                b=row['batch_row']; kept=int(audit['wins'][b])
+                b = row['batch_row']
                 row.update(cost_components=dict(zip(('reconstruction','expectation','answer'),
-                    audit['components'][b,kept].tolist())), selected_cost=float(audit['keep_costs'][b,kept]), credit_total=float(audit['costs'][b,kept]),
-                    decision=audit['keep_decision'][b], trial='explore' if kept else 'greedy')
+                    audit['components'][b].tolist())), credit_total=float(audit['costs'][b]))
                 captured[(row['sentence_slot'], row['batch_row'])] = row
         return commit(model, state, sid, active, *args)
     with patch.object(BasicModel, '_commit_sentence', observed):
         yield captured
 
+class OwnershipReport:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.mkdir(parents=True, exist_ok=True)
+
+    def write(self, name, value):
+        (self.path/name).write_text(json.dumps(value, indent=2) + '\n')
+
+
 def pytest_sessionstart(session):
     global OBSERVER
     path = os.environ.get('OWNERSHIP_OBSERVER_OUTPUT')
-    if path is None:
-        return
-    import importlib.util, sys
-    root = Path(__file__).resolve().parents[3]
-    source = root/'test/objective_conflicts_probe.py'
-    saved = sys.argv
-    sys.argv = [str(source),'--config','XOR_grammar','--output',path,'--validate-only']
-    spec = importlib.util.spec_from_file_location('ownership_observer', source)
-    OBSERVER = importlib.util.module_from_spec(spec)
-    try:
-        try:
-            spec.loader.exec_module(OBSERVER)
-        except SystemExit as exc:
-            assert exc.code == 0
-    finally:
-        sys.argv = saved
+    if path:
+        OBSERVER = OwnershipReport(path)
 
 
-
-def save_ownership(model):
+def save_ownership(model, optimizer=None):
     if OBSERVER is None:
         return
-    p = OBSERVER.P
-    p.groups(model)
-    p.geometry(model, "end")
     from derivation_probe import named_walk_observations
-    OBSERVER.write('walk-audit.json',dict(counts=getattr(model,'_walk_audit',{}),
-        recent=named_walk_observations(model)))
-    OBSERVER.write('configured-training.json', dict(
-        OBSERVER.util.TheXMLConfig.get('architecture.training')))
-    OBSERVER.write('outcome.json',dict(training_batches=p.training_batches,
-        evaluation_batches=p.evaluation_batches,last_training_trials=p.last_trial,
-        last_batch=p.last_batch,grammar_reconstructions=p.eval_reconstructions))
-    assert OBSERVER.SOURCE == OBSERVER.source_snapshot(OBSERVER.ROOT)
-    OBSERVER.write('complete.json',dict(source_matched=True,
-        reused='predeclared tenth shared gate training; zero additional training runs'))
+    from util import TheXMLConfig
+    if optimizer is None:
+        # A read-only inventory for callers that only expose the model.
+        from types import SimpleNamespace
+        optimizer = SimpleNamespace(param_groups=[dict(params=model.parameters())])
+    groups = model.objective_parameter_groups(optimizer)
+    names = {id(param): name for name, param in model.named_parameters()}
+    OBSERVER.write('ownership.json', {key: [names[id(p)] for p in params]
+                                       for key, params in groups.items()})
+    OBSERVER.write('walk-audit.json', dict(counts=getattr(model, '_walk_audit', {}),
+                                            recent=named_walk_observations(model)))
+    OBSERVER.write('configured-training.json', dict(TheXMLConfig.get('architecture.training')))
 
 
 def record(value):

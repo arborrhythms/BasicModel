@@ -8,7 +8,6 @@ import argparse
 from contextlib import nullcontext
 import json
 from pathlib import Path
-import random
 import subprocess
 import time
 import traceback
@@ -23,7 +22,7 @@ from constituent_budget import paired_updates_only
 from constituent_measurement import observe, grade, summarize
 from identity_experiment import make_model, restore_warmup, reset, save, digest
 
-SEED, RATE, EPOCHS = 20261010, .003, 2
+RATE, EPOCHS = .003, 2
 MENU = ('STOP', 'lower', 'definite', 'intersection', 'product', 'bind')
 # Learn modification on two familiar words before asking the reader to
 # schedule it inside a larger NP. Nesting is then the next unknown.
@@ -167,9 +166,7 @@ def run(args):
     source_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
     args.out.mkdir(parents=True,exist_ok=False)
     torch.set_num_threads(1)
-    random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
     train,_ = load('train')
-    all_training=train
     evaluation,labels = load('eval')
     lessons = json.loads((DEST/'train.lessons.json').read_text())
     questions = {split:json.loads((DEST/f'{split}.questions.json').read_text()) for split in ('train','eval')}
@@ -190,7 +187,7 @@ def run(args):
             raise ValueError('the next lesson requires the passed predecessor artifact')
     # The unused 4e words stay visible in the report, never in the NP lesson.
     forms = set('a the black white small large cat dog bird horse runs sleeps chases sees is on near'.split())
-    protocol = dict(seed=SEED,learning_rate=RATE,epochs=EPOCHS,batch_size=4,
+    protocol = dict(learning_rate=RATE,epochs=EPOCHS,batch_size=4,
         stage=args.stage,lesson='final whole-quarter gate, no updates' if final else 'one unknown construction, against the passed prerequisite',
         training_presentations=training_presentations,sentence_updates=sentence_updates,evaluation_presentations=len(evaluation),
         generated_corpus=dict(sentences=56,training=42,heldout=14),
@@ -200,8 +197,8 @@ def run(args):
         source_commit=source_commit,
         menu=MENU,modification_targets=('intersection','product'),family_order=[args.stage],sequence=STAGES,
         curriculum='one unknown at a time; passed predecessor required; successful path 84 presentations / 22 sentence updates, plus the discarded branch 24 / 6; final whole-quarter gate follows the last lesson',
-        within_family='seeded permutation; partial batch of three for each bare-NP lesson',
-        rng=('all random streams reset to the declared seed after stage-3 restore' if previous is None else
+        within_family='fresh permutation, partial batch of three for each bare-NP lesson',
+        rng=('fresh data order after stage-3 restore' if previous is None else
              'model random states restored from the predecessor training artifact, before its held-out readings'),
         optimizer='fresh per lesson; the experiment artifacts contain model state and RNG, not optimizer moments',
         heldout='adjective distance 3 modulo 4; bare (noun+determiner) modulo 4 equals 3',
@@ -231,8 +228,6 @@ def run(args):
         model=make_model(args.out,patch)
         try:
             drift=restore_warmup(model,args.warmup,restore)
-            if previous is None:
-                random.seed(SEED);np.random.seed(SEED);torch.manual_seed(SEED)
             parts=model.languageSpace.parts_of_speech
             identity=model.perceptualSpace.percept_store.identity
             if identity.nested:
@@ -247,9 +242,9 @@ def run(args):
                 raise ValueError('restored optimizer differs from the declared learning rate')
             kept_word_ids=[]
             native_observe=parts.observe_kept
-            def occupation_audit(program,*rules):
+            def occupation_audit(program,*rules,**kwargs):
                 kept_word_ids.append([] if program is None or program.word_ids is None else program.word_ids.tolist())
-                return native_observe(program,*rules)
+                return native_observe(program,*rules,**kwargs)
             patch.setattr(parts,'observe_kept',occupation_audit)
             with paired_updates_only(model,optimizer) as updates:
                 def present(rows,indices,*,training,epoch):
@@ -302,14 +297,7 @@ def run(args):
                     save(args.out/'progress.json',progress);save(args.out/'kept-programs.json',records)
                     print(json.dumps(report),flush=True)
                     reset(model,len(batch))
-                rng=np.random.default_rng(SEED)
-                # This data-order RNG is separate from the model's archived
-                # RNG. Advance it over the fixed earlier partitions, without
-                # presenting or rescoring any example.
-                for earlier in (() if final else STAGES[:STAGES.index(args.stage)]):
-                    prior_rows=[row for row in all_training if lesson_stage(row)==earlier]
-                    for _ in range(EPOCHS):
-                        list(batches(prior_rows,rng))
+                rng=np.random.default_rng()
                 for epoch in range(EPOCHS):
                     model.begin_presentation()
                     for indices in batches(train,rng):

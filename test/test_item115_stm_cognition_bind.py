@@ -129,9 +129,9 @@ def test_check3_box_bricks_move_transitive_bind_and_timeline():
     torch.testing.assert_close(at_t0["latest_predicate"]["predicate"], empty_pred)
 
 
-def test_check4_ambiguous_antecedent_isolated_across_explore_rounds():
-    """Check 4: cat vs dog bindings for 'it bit me' stay isolated across explore/exploit snapshots."""
-    B, V_base, K_bind, D = 1, 10, 4, 6
+def test_check4_ambiguous_antecedent_isolated_across_streams():
+    """Two streams bind the same pronoun independently in a single pass."""
+    B, V_base, K_bind, D = 2, 10, 4, 6
     pools = BindSymbolLinks(B, bind_slots=K_bind, width=D)
     cat_v = torch.tensor([1., 0., 0., 0., 0., 0.])
     dog_v = torch.tensor([0., 1., 0., 0., 0., 0.])
@@ -141,22 +141,14 @@ def test_check4_ambiguous_antecedent_isolated_across_explore_rounds():
     o_dog = _occ(21, dog_v, tick=0, where_val=3.0)
     o_it = _occ(22, it_v, tick=1, where_val=7.0)
 
-    base_snap = pools.snapshot()
-
-    # Round 1: explore binding cat -> it
-    seat_cat, slot_cat = pools.bind(0, o_cat, o_it, base_symbols=V_base)
-    cat_tl = pools.query_timeline(0, slot_cat)
-    assert [m["occ_id"] for m in cat_tl["occurrences"]] == [20, 22]
-
-    # Restore cleanly for Round 2: explore binding dog -> it (zero leakage from Round 1)
-    pools.restore(base_snap)
-    assert pools.binding_slot_of(0, 20) == -1
-    assert pools.binding_slot_of(0, 22) == -1
-    seat_dog, slot_dog = pools.bind(0, o_dog, o_it, base_symbols=V_base)
-    dog_tl = pools.query_timeline(0, slot_dog)
-    assert [m["occ_id"] for m in dog_tl["occurrences"]] == [21, 22]
-    assert pools.binding_slot_of(0, 20) == -1
-    assert seat_cat == V_base + slot_dog  # same clean pool allocation without leftover bindings
+    _, cat = pools.bind(0, o_cat, o_it, base_symbols=V_base)
+    assert pools.binding_slot_of(1, 22) == -1
+    _, dog = pools.bind(1, o_dog, o_it, base_symbols=V_base)
+    for stream, slot, expected in ((0, cat, [20, 22]), (1, dog, [21, 22])):
+        timeline = pools.query_timeline(stream, slot)
+        assert [m["occ_id"] for m in timeline["occurrences"]] == expected
+        assert pools.binding_slot_of(stream, 22) == slot
+    assert pools.binding_slot_of(1, 20) == pools.binding_slot_of(0, 21) == -1
 
 
 def test_check5_two_boxes_same_look_only_moved_box_binds_motion():

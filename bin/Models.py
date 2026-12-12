@@ -15571,7 +15571,13 @@ class BasicModel(BaseModel):
                     words = [value if value is not None else bytes(
                         byte_rows[stream, position][byte_mask[stream, position]].tolist())
                         for value, position in zip(words, positions)]
-            if any(value is None for value in words) or b" ".join(words).decode("utf8") != lesson["text"]:
+            # Native byte readings already contain separator leaves. Adding
+            # another space per leaf changes the source the teacher checks.
+            percepts = getattr(getattr(self, 'perceptualSpace', None), '_forward_input', None) or {}
+            native = (torch.is_tensor(percepts.get('sentence_bytes'))
+                      and torch.is_tensor(percepts.get('unit_spans')))
+            separator = b"" if native else b" "
+            if any(value is None for value in words) or separator.join(words).decode("utf8") != lesson["text"]:
                 raise ValueError("grammar lesson text does not match its captured forward words")
             lessons.append(lesson)
             teacher_words.append(words_view)

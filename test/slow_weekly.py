@@ -1,6 +1,6 @@
 """Run the complete slow selection once, in fresh bounded workers.
 
-Ordinary cases retain 8 GiB; native objective arms receive 24 GiB. The large
+Ordinary cases retain 8 GiB. The large
 corpus capacity search and selected prefix receive a sequential 28 GiB tier.
 This command never rebuilds the environment or installs a schedule.
 """
@@ -19,11 +19,9 @@ import uuid
 
 import bounded_tests as bounded
 
-NATIVE_FILE = 'test/test_objective_conflicts_slow.py'
 CORPUS_FILE = 'test/test_corpus_large_slow.py'
 CORPUS_WORKER_GIB = 28
 CORPUS_TIMEOUT = 172800
-NATIVE_WORKER_GIB = 24
 ORDINARY_WORKER_GIB = 8
 AGGREGATE_GIB = 24
 INLINE_SUITES = ('bin/Legacy.py', 'bin/etc/SPNN.py', 'bin/etc/SigmaPi.py', 'bin/etc/SymPercept.py')
@@ -59,11 +57,10 @@ def snapshot_source(root, destination):
 
 def selected_tiers(nodes):
     """Route each slow case once, keeping the large corpus run isolated."""
-    special = (NATIVE_FILE + '::', CORPUS_FILE + '::')
+    special = CORPUS_FILE + '::'
     return [
         ('ordinary', [n for n in nodes if not n.startswith(special)], ORDINARY_WORKER_GIB, 1800),
-        ('native', [n for n in nodes if n.startswith(special[0])], NATIVE_WORKER_GIB, 1800),
-        ('corpus', [n for n in nodes if n.startswith(special[1])], CORPUS_WORKER_GIB, CORPUS_TIMEOUT),
+        ('corpus', [n for n in nodes if n.startswith(special)], CORPUS_WORKER_GIB, CORPUS_TIMEOUT),
     ]
 
 
@@ -122,7 +119,7 @@ def run(root=None):
         complete=False, selected=0, completed=0, attempted=0, counts={}, failures=[], runs=[],
         duration_seconds=0, source_matched=False,
         ceilings_gib=dict(ordinary_worker=ORDINARY_WORKER_GIB,
-                          native_worker=NATIVE_WORKER_GIB, aggregate=AGGREGATE_GIB,
+                          aggregate=AGGREGATE_GIB,
                           corpus_worker=CORPUS_WORKER_GIB, corpus_aggregate=CORPUS_WORKER_GIB),
         record_directory=str(directory), working_tree=str(root), inline_runs=[])
     frozen = bounded.source_snapshot(root)
@@ -133,11 +130,10 @@ def run(root=None):
     bounded.write_json(directory / 'source.json', frozen)
     root = source
     previous = {key:os.environ.get(key) for key in
-                ('RUN_SLOW', 'RUN_MPS_SLOW', 'OBJECTIVE_CONFLICTS_OUTPUT', 'CORPUS_LARGE_OUTPUT', 'BASICMODEL_DEVICE')}
+                ('RUN_SLOW', 'RUN_MPS_SLOW', 'CORPUS_LARGE_OUTPUT', 'BASICMODEL_DEVICE')}
     # The suite's ordinary fixtures declare CPU. MPS-only cases explicitly
     # switch to MPS; CUDA-only cases keep their availability skips.
     os.environ.update(RUN_SLOW='1', RUN_MPS_SLOW='1',
-                      OBJECTIVE_CONFLICTS_OUTPUT=str(directory/'native-measurements'),
                       CORPUS_LARGE_OUTPUT=str(directory/'corpus-measurements'))
     # Only explicit device marks choose accelerators; slow proofs retain CPU.
     os.environ.pop('BASICMODEL_DEVICE', None)

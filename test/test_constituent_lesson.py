@@ -109,7 +109,7 @@ def test_constituent_grader_rejects_missing_duplicate_and_unlowered_occurrences(
     assert not grade(held[-1][3], observed)['unlowered_clean']
 
 
-def test_training_trajectory_selects_the_kept_trial_and_excludes_unreachable_ce(monkeypatch):
+def test_training_trajectory_records_each_reading_once_and_excludes_unreachable_ce(monkeypatch):
     from constituent_trajectory import TrainingTrajectory
     class Sum(torch.nn.Module):
         def forward(self, left, right):
@@ -121,6 +121,7 @@ def test_training_trajectory_selects_the_kept_trial_and_excludes_unreachable_ce(
     rows = [dict(id='4e:description:0', text='a b'), dict(id='4e:intransitive:0', text='a b c')]
     lessons = [dict(text=rows[0]['text'], tree=['sum',0,1]),
                dict(text=rows[1]['text'], tree=['sum',0,['sum',1,2]])]
+    rows += [dict(row, id=row['id'][:-1]+'1') for row in rows]
     before = torch.get_rng_state().clone()
     for index, (kind, probabilities) in enumerate(((0,[0.,1.]),(0,[.25,.75]),
                                                   (1,[.75,.25]),(1,[1.,0.]))):
@@ -133,16 +134,16 @@ def test_training_trajectory_selects_the_kept_trial_and_excludes_unreachable_ce(
     observations = {(0,0): dict(steps=[dict(kind=k) for k in ('leaf','leaf','binary')]),
                     (0,1): dict(steps=[dict(kind=k) for k in
                         ('leaf','leaf','leaf','swap','unary','binary','binary')])}
-    trajectory.finish_batch(1, 0, rows, observations, torch.tensor([True,False]))
+    trajectory.finish_batch(1, 0, rows, {**observations, (0,2): observations[0,0], (0,3): observations[0,1]})
     report = trajectory.report()['overall']
     assert report['lesson_calls'] == 4 and report['fold_targets_per_lesson_call'] == .5
     for name in ('wait','fold'):
         assert report['reachable_state_ce'][name]['reachable'] == 1
         assert report['reachable_state_ce'][name]['unreachable'] == 1
         assert report['reachable_state_ce'][name]['mean'] == pytest.approx(-torch.tensor(.75).log().item())
-    assert report['first_pair_by_family']['description']['accuracy'] == 1.
-    assert report['first_pair_by_family']['intransitive']['accuracy'] == 1.
-    assert report['kept_program_steps']['totals'] == dict(leaf=5,binary=3,unary=1,swap=1,compose=5,total=10)
+    for family in ('description', 'intransitive'):
+        assert report['first_pair_by_family'][family] == dict(total=2, correct=1, unreached=0, accuracy=.5)
+    assert report['kept_program_steps']['totals'] == dict(leaf=10,binary=6,unary=2,swap=2,compose=10,total=20)
 
 
 def test_declared_forms_keep_distinct_targets_when_the_implementation_is_shared():

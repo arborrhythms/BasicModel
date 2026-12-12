@@ -1,4 +1,4 @@
-"""Read-only trajectory on training trials and their selected kept readings."""
+"""Read-only trajectory on one reading per sentence."""
 from collections import Counter
 import math
 from GrammarLessons import target_operations
@@ -35,22 +35,13 @@ class TrainingTrajectory:
     """Capture loss inputs without rescoring, changing RNG, or teaching a parse."""
     def __init__(self, patch):
         import GrammarLessons
-        record = GrammarLessons.ComposeLessonStates.record
         compose = GrammarLessons.compose_loss
         self.calls, self.batches = [], []
-
-        def record_operation(capture, slot, window, kwargs, route):
-            record(capture, slot, window, kwargs, route)
-            import torch
-            for row in route['valid'].nonzero().flatten().tolist():
-                key = int(slot[row] if torch.is_tensor(slot) and slot.ndim else slot)
-                capture.rounds[row, key]['operation'] = int(route['op'][row])
 
         def observe(language, programs, lessons, **kwargs):
             self.capture(language, programs, lessons)
             return compose(language, programs, lessons, **kwargs)
 
-        patch.setattr(GrammarLessons.ComposeLessonStates, 'record', record_operation)
         patch.setattr(GrammarLessons, 'compose_loss', observe)
 
     def capture(self, language, programs, lessons):
@@ -78,12 +69,11 @@ class TrainingTrajectory:
                              first_pair=first))
         self.calls.append(call)
 
-    def finish_batch(self, number, epoch, rows, observations, wins):
+    def finish_batch(self, number, epoch, rows, observations):
         calls, self.calls = self.calls, []
-        if len(calls) != 2*len(rows) or any(len(call) != 1 for call in calls):
-            raise ValueError('trajectory requires one lesson call per row in each native trial')
-        if any(call[0]['text'] != rows[i % len(rows)]['text'] for i,call in enumerate(calls)):
-            raise ValueError('trajectory lesson calls differ from native trial/row order')
+        readings = [reading for call in calls for reading in call]
+        if [r['text'] for r in readings] != [row['text'] for row in rows]:
+            raise ValueError('trajectory requires one reading per source row in order')
         ce = {name: {key: sum(row['ce'][name][key] for call in calls for row in call)
                      for key in ('reachable', 'sum', 'unreachable')} for name in ('wait', 'fold')}
         kept = []
@@ -96,14 +86,14 @@ class TrainingTrajectory:
             counts['compose'] = sum(counts[name] for name in ('binary', 'unary', 'swap'))
             counts['total'] = counts['leaf'] + counts['compose']
             kept.append(dict(id=row['id'], family=row['id'].split(':')[1],
-                trial=int(bool(wins[b])), first_pair=calls[int(bool(wins[b]))*len(rows)+b][0]['first_pair'], steps=counts))
+                first_pair=readings[b]['first_pair'], steps=counts))
         self.batches.append(dict(batch=number, epoch=epoch, lesson_calls=len(calls), ce=ce,
             fold_targets=sum(row['fold_targets'] for call in calls for row in call), kept=kept))
 
     def report(self):
         return dict(blocks=[summarize_batches(self.batches[start:start+8])
                            for start in range(0, len(self.batches), 8)],
-            definitions=dict(ce='observed pre-update probabilities on reachable student trial-states; reused prefixes count in each loss call',
-                first_pair='first visited ((0,), (1,)) source pair in the kept trial; missing pairs count as incorrect',
+            definitions=dict(ce='observed pre-update probabilities on reachable student states in the single reading',
+                first_pair='first visited ((0,), (1,)) source pair in the reading, missing pairs count as incorrect',
                 steps='chronological kept leaf, binary, unary and transpose actions; compose excludes leaves'),
             overall=summarize_batches(self.batches))

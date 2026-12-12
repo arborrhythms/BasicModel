@@ -33,12 +33,10 @@ def test_resolved_sentence_compresses_to_one_idea_without_composing_edges():
     assert store.slots.shape == (32, 16)
     assert len(store) == 1 and len(store.parts) == 0
     assert not hasattr(store, 'role_mask')
-    torch.testing.assert_close(store.time[row], store.entry_time(row))
     assert not hasattr(store, '_semantic_rows')
     assert store.referent_of(row) == ('sym', ids[0])
-    torch.testing.assert_close(store.slots[row, :12], clause.point[:12])
-    # The store writes no time: the row's is the clause's own.
-    torch.testing.assert_close(store.entry_time(row), clause.point[store.when_start:store.when_start + 4], rtol=0, atol=0)
+    # Every wire, including any composed time, belongs to the intension.
+    torch.testing.assert_close(store.slots[row], clause.point, rtol=0, atol=0)
 
 
 def pending_chain():

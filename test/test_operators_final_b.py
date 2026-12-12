@@ -203,35 +203,32 @@ def test_forced_not_and_or_descend_and_snapshot_certificate(eager_reading):
     assert report['reads'][1]['content_cost'][2] > 0
 
 
-def test_both_training_trials_share_bootstrap_snapshot(monkeypatch, tmp_path, eager_reading):
+def test_single_training_path_keeps_bootstrap_snapshot(monkeypatch, tmp_path, eager_reading):
     from test_mm_xor import _fresh_model
     from reading_fixtures import read_in_source_order
     model, _, data = _fresh_model('data/XOR_grammar.xml')
     try:
-        # The compared snapshot needs word witnesses in both trials.
+        # Observe word witnesses before and after computing the path cost.
         read_in_source_order(model, monkeypatch)
         derived = model._concept_owner().similarity_codebook.mereology
         snapshots, costs, calls = [], [], []
         path_cost = model._sentence_path_cost
         def capture(*args, **kwargs):
             bank = model._sentence_primed_bank
-            snapshots.append((id(bank), bank.codes.detach().clone(),
-                              derived.placement.clone(), derived.placement_witnesses.clone()))
-            return path_cost(*args, **kwargs)
+            before = (bank.codes.clone(), derived.placement.clone(), derived.placement_witnesses.clone())
+            result = path_cost(*args, **kwargs)
+            assert bank is model._sentence_primed_bank
+            for saved, current in zip(before, (bank.codes, derived.placement, derived.placement_witnesses)):
+                torch.testing.assert_close(saved, current, atol=0, rtol=0)
+            snapshots.append(id(bank))
+            return result
         monkeypatch.setattr(model, '_sentence_path_cost', capture)
         optimizer = model.getOptimizer(lr=.01)
         for _ in range(3):
             snapshots.clear()
             model.runEpoch(optimizer=optimizer, batchSize=4, split='train', max_batches=1)
-            # One trial, and a second where a departure was drawn: at a look
-            # or at a round of the loop where more than one operator could
-            # be taken (after a look, push beside done).
-            assert len(snapshots) in (1, 2)
+            assert len(snapshots) == 1
             calls.append(len(snapshots))
-            if len(snapshots) == 2:
-                assert snapshots[0][0] == snapshots[1][0]
-                for before, after in zip(snapshots[0][1:], snapshots[1][1:]):
-                    torch.testing.assert_close(before, after, atol=0, rtol=0)
             for audit in model._sentence_credit_audits:
                 reconstruction = audit['components'][..., 0]
                 assert torch.isfinite(reconstruction).all() and reconstruction.ge(0).all()
@@ -239,6 +236,6 @@ def test_both_training_trials_share_bootstrap_snapshot(monkeypatch, tmp_path, ea
         assert derived.context_audit()
         import json
         (tmp_path/'certificate.json').write_text(json.dumps(dict(
-            paired_snapshot_equality=True, path_cost_calls=calls, reconstruction_costs=costs), indent=2))
+            stable_bootstrap=True, path_cost_calls=calls, reconstruction_costs=costs), indent=2))
     finally:
         model.End(); model.symbolSpace.soft_reset()

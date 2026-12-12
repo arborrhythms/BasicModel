@@ -13,7 +13,8 @@ class NPTrajectory(TrainingTrajectory):
             original(capture,slot,window,kwargs,route)
             for row in route['valid'].nonzero().flatten().tolist():
                 key=int(slot[row] if torch.is_tensor(slot) and slot.ndim else slot)
-                capture.rounds[row,key]['observed_logits']=route['logits'][row].detach().clone()
+                state = capture.rounds[row, key]
+                state['observed_logits'] = route['logits'][row].detach().clone()
         patch.setattr(ComposeLessonStates,'record',record)
 
     def capture(self, language, programs, lessons):
@@ -24,7 +25,7 @@ class NPTrajectory(TrainingTrajectory):
                 if state['spans'] != ((0,),(1,)):
                     continue
                 references=state['kwargs'].get('reference_data')
-                menu=tuple(range(layer.r_reduce)) if references is None else references['binary_ops']
+                menu=tuple(range(layer.r_reduce)) if references is None else references.get('binary_ops', tuple(range(layer.r_reduce)))
                 logits,probabilities=state['observed_logits'],state['observed_probabilities']
                 occupation=state['kwargs']['occupation'][state['row']]
                 scores=[]
