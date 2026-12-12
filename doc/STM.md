@@ -1,5 +1,40 @@
 # Short-Term Memory
 
+## Item 1.0 working roots
+
+Each stream has `stmCapacity` root indices, in order, padded with -1.
+`ShortTermMemory.roots` exposes this array. The first entry is the head for
+`remember` and `dequeue`. Reductions consume the newest operands. A fragment
+can stay open while later operands reduce to another root. The grammar's
+pending-operand reader can then find both roots again.
+
+During a choice, `CognitiveState.with_tree` places the live graph's two
+evidence lanes after the explicit binding seats and before the percepts.
+`TreeSymbols.symbols` translates bank-relative indices to that round's
+absolute symbol indices. Both kinds of tree share one differentiable node
+table with the existing grammar. A permanent seat gets its order from the
+inventory boundaries. A temporary expression without a permanent seat has
+one result-order witness on the node. Root handles contain neither value
+nor order. The existing inverse position index remains for readers of
+`STMChunks.STACK`.
+
+`TreeSymbols.resume` moves a suspended root to the application end or
+exposes a held operand there. A reduction creates a fresh parent with
+ordered operand links. Several parents can refer to one node. The prefix
+read presents each seat once, while clause capture and reclamation follow
+every edge. MTM's `BindSymbolLinks` manages free seats and references
+functionally in the loop. Only explicit binding establishes identity.
+
+`architecture.memoriesPerSentence` defaults to 1. A successful
+`remember` snapshots the closed tree for the durable write. An open or
+unchanged root and a full allowance incur the existing failed-action cost.
+The allowance resets on the next sentence. Larger values allow distinct
+roots to be recorded without adding a conjunction. Parallel execution of
+several recalled trees is a later milestone.
+
+See the [plan](plans/2026-12-11-stm-roots-in-cognition.md) and
+[CPU regression tests](../test/test_item10_stm_roots.py).
+
 ## Relation to LLMs, Formal Concept Analysis, and DisCoCat
 
 STM is the local working set that replaces the anonymous residual-state view of
@@ -35,9 +70,9 @@ content, with each idea named by its time.
 
 All state is in one of these memories. STM is the state within a sentence:
 the state of `look` and of everything that changes from word to word. Its
-eight entries are a stack on which the sentence's tree is built, a shift at
-each `look` and the grammar's reduces after it, down to the one or two
-roots the grammar allows. LTM is the state between sentences: it is written
+default eight root positions index the sentence's working fragments.
+An `enqueue` brings a symbol into the working set and a reduction builds a
+new application over its operands. LTM is the state between sentences: it is written
 at a sentence's end and is cold, so what is wanted from it is brought into
 STM before it is used. The one exception is the unit delay
 ([Architecture](Architecture.md), "The look cycle"), whose kept activations

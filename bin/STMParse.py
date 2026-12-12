@@ -76,11 +76,9 @@ def apply(before, after, choice, column, pairs, order, symbols, binary_operators
 
 def roots(state):
     """The vine's entries from the head to the end, padded with empty references."""
-    positions = torch.arange(STMChunks.entries(state), device=state[STMChunks.STACK].device)[None]
-    match = state[STMChunks.STACK][:, None] == positions[:, :, None]
-    indices = match.long().argmax(-1)
-    heads = STMChunks.gather(state[STMChunks.HEADS], indices)
-    return torch.where(match.any(-1)[:, :, None], heads, 0)
+    indices = STMChunks.vine(state)
+    heads = STMChunks.gather(state[STMChunks.HEADS], indices.clamp_min(0))
+    return torch.where((indices >= 0)[:, :, None], heads, 0)
 
 
 def copy_pairs(pairs, roots, words, names, order):

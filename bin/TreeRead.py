@@ -133,9 +133,11 @@ def prediction_operands(language, tree):
     # An operator can stay open while two or more following entries
     # are being reduced to its single argument.
     symbol = symbols[speech.operations.index('pending')]
-    places = tree[STMChunks.STACK]
-    waiting = (symbol >= 0) & (ops == symbol) & (places >= 0)
-    place, slot = places.masked_fill(~waiting, -1).max(-1)
+    roots = STMChunks.vine(tree)
+    places = torch.arange(roots.shape[1], device=roots.device)[None].expand_as(roots)
+    waiting = (symbol >= 0) & (roots >= 0) & (ops.gather(1, roots.clamp_min(0)) == symbol)
+    place = places.masked_fill(~waiting, -1).amax(-1)
+    slot = roots.gather(1, place.clamp_min(0)[:, None])[:, 0]
     building = (anchor < 0) & (place >= 0) & (place < tree[STMChunks.DEPTH] - 2)
     anchor = torch.where(building, slot, anchor)
     if 'compound' in speech.operations:

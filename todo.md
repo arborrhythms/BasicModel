@@ -43,7 +43,7 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
   - Fix any new failures surfaced by Claude's full post-integration CPU sweep (**T1** below).
 
 - **X16 — Item 1.0: STM as an Array of Roots in Cognition (`branch: codex/item10-stm-roots-impl`, [spec](doc/plans/2026-12-11-stm-roots-in-cognition.md)):**
-  - Now unblocked after **C1–C3**, **X11–X14**, and **S0/S1 grammar** landed: represent STM per stream as a bounded, ordered array of symbol indices referencing active verbal/object tree roots in cognition, managed via MTM's temporary-node machinery (`memoriesPerSentence` defaulting to `1` first, preserving operand order and shared subtrees, then verifying multi-root suspension/resumption).
+  - Review the [first milestone](doc/STM.md#item-10-working-roots) and [root tests](test/test_item10_stm_roots.py). Remaining work includes retiring the inverse position index after migrating its readers and comparing parallel execution of recalled trees with serial execution.
 
 - **X17 — Item 1.1 Learning Gates & Voluntary `act()` Convergence (`branch: codex/item11-learning-gates`):**
   - Drive single-word echo, `What.past` delayed recall, and `test/test_item135_parthood_loop.py` forward on the integrated tree (`Salience` mean, `Proprioception`, live-symbol `act()`, field-form Π, Sleep LTM consolidation) and clear remaining `test_item17_echo.py` / `test_item17_word_said_back.py` failures.

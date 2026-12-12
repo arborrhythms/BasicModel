@@ -167,6 +167,19 @@ class CognitiveState(NamedTuple):
             return self._replace(opened=opened)
         return self._replace(opened=torch.cat((opened.to(self.opened), self.opened[:, base:]), dim=1))
 
+    def with_tree(self, state, identities=None):
+        """Seat the MTM-managed graph after explicit bindings for this round.
+
+        The sentence owns the functional node bank. Only its two activation
+        lanes enter the field. Root and operand symbols address the same
+        differentiable values used by grammar and attention.
+        """
+        from TemporaryPools import BindSymbolLinks
+        offset = 0 if identities is None else identities.shape[1]
+        bank = BindSymbolLinks.tree_symbols(state, self.effective_base + offset)
+        seats = bank.evidence if identities is None else torch.cat((identities, bank.evidence), 1)
+        return self.with_bind_seats(seats), bank
+
     def with_bind_seats(self, seats: torch.Tensor) -> "CognitiveState":
         """The state with the temporary ``Sigma`` seats ``[B, K, 2]`` put
         after the base rows, before the percepts."""

@@ -84,22 +84,13 @@ class STMFlatView(NamedTuple):
 class STMChunks:
     """Functional operations over each row's STM tree.
 
-    STM is one rooted tree for each row. Its right side is the vine, of at
-    most ``stmCapacity`` entries (:meth:`entries`): ``STACK`` is a node's place
-    on the vine counted from the head (0, the root, the first entry) to the
-    end (``DEPTH - 1``, the newest), ``-1`` for a node off the vine. A rule's
-    node takes the place of what it read, which hangs under it; the nodes are
-    stored in a pool of places (``stmNodes`` in ``data/model.xml``, 512; a
-    tree built by hand has ``2 * stmCapacity``, :meth:`nodes`), and a node
-    with no place free is dropped. The pool is large because the tree is
-    not reduced: every word and every operator applied keeps its node until
-    the tree is computed (Alec, 2026-12-04). ``VINE`` carries the vine's
-    bound as its width. ``CHILDREN`` names a rule
-    node's left and right (``-1`` none; a unary node has a left alone). A
-    node is held when it is on the vine or a child of a held node
-    (:meth:`held`); nothing is held off the tree. The root is the head of
-    the vine (:meth:`root`). ``apply`` and ``dequeue`` remove it
-    (:meth:`dequeue`), and ``look``/``cognize`` decay STM recency by ``1/8``
+    Each stream holds a bounded ordered array of temporary symbol indices.
+    ROOTS indexes MTM's functional tree bank. BUFFER is the bank's only
+    differentiable node value table. STACK is the inverse position index
+    for existing grammar readers. CHILDREN holds ordered links in that
+    bank, even when several applications refer to the same operand.
+    The head is used by dequeue and remember. Grammar reductions work
+    at the newest end. Look and cognize decay recency by 1/8
     per tick (:meth:`tick_decay`). ``NAMED``
     marks a node that holds its identity's value: the mention a publication
     named (``ChunkJournal.publish``) or an identity given to the tree with
@@ -119,9 +110,7 @@ class STMChunks:
     # The tree: each node's left and right child; whether a node holds its
     # identity's value.
     CHILDREN, NAMED = 17, 18
-    # The vine's bound is this field's width, ``[B, stmCapacity]``; its
-    # values are not read (the vine's places are in ``STACK``).
-    VINE = 19
+    ROOTS = VINE = 19  # [streams, stmCapacity], -1 for spare places
     # The operator that made a rule's node: its concept (``-1`` for a leaf).
     # The operator is a node of the tree; no trace beside the tree names it.
     OPERATOR = 20
@@ -228,29 +217,72 @@ class STMChunks:
     def held(state):
         """``[B, C]`` bool: the nodes of each row's tree, those on the vine and
         every child of a held node."""
-        return (state[STMChunks.STACK] >= 0) | (STMChunks.parents(state) >= 0)
+        from TemporaryPools import BindSymbolLinks
+        return BindSymbolLinks.tree_references(STMChunks.vine(state), state[STMChunks.CHILDREN]) > 0
 
     @staticmethod
     def parents(state):
-        """``[B, C]``: the node each node hangs under (``-1`` none), read from
-        ``CHILDREN`` by one scatter; a write that lands nowhere goes to a
-        spare column."""
+        """A deterministic representative parent for prefix presentation.
+        Ownership and clause traversal use all edges, including shared ones.
+        """
         children = state[STMChunks.CHILDREN]
         B, C = children.shape[:2]
         slots = torch.arange(C, device=children.device)[None, :, None].expand(B, C, 2)
         out = torch.full((B, C + 1), -1, dtype=torch.long, device=children.device)
         target = torch.where(children >= 0, children, C)
-        return out.scatter(1, target.flatten(1), slots.flatten(1))[:, :C]
+        return out.scatter_reduce(1, target.flatten(1), slots.flatten(1), reduce='amin', include_self=False)[:, :C]
 
     @staticmethod
     def vine(state):
-        """``[B, stmCapacity]``: the node at each place of the vine counted
-        from the head (``-1`` past the end)."""
-        stack = state[STMChunks.STACK]
-        places = torch.arange(STMChunks.entries(state), device=stack.device)[None, :, None]
-        match = stack[:, None, :] == places
-        found, index = match.max(-1)
-        return torch.where(found, index, -1)
+        """Ordered pass-through indices relative to MTM's tree bank."""
+        roots = state[STMChunks.ROOTS]
+        # Older hand-built functional states populated only the inverse.
+        # A nonempty array with an absent head is never produced by a writer.
+        return torch.where(((roots[:, 0] < 0) & (state[STMChunks.DEPTH] > 0))[:, None],
+                           STMChunks._from_positions(state), roots)
+
+    @staticmethod
+    def _from_positions(state):
+        pos = state[STMChunks.STACK]
+        B, N = pos.shape
+        K = STMChunks.entries(state)
+        slots = torch.arange(N, device=pos.device)[None].expand(B, N)
+        return pos.new_full((B, K + 1), -1).scatter(
+            1, torch.where((pos >= 0) & (pos < K), pos, K), slots)[:, :K]
+
+    @staticmethod
+    def with_roots(state, roots):
+        """Install the array and derive the inverse index for legacy readers."""
+        result = list(state)
+        B, N = state[STMChunks.STACK].shape
+        positions = torch.arange(roots.shape[1], device=roots.device)[None].expand_as(roots)
+        result[STMChunks.ROOTS] = roots
+        result[STMChunks.STACK] = roots.new_full((B, N + 1), -1).scatter(
+            1, torch.where(roots >= 0, roots, N), positions)[:, :N].contiguous()
+        result[STMChunks.DEPTH] = (roots >= 0).sum(1)
+        return tuple(result)
+
+    @staticmethod
+    def resume(state, node, gate):
+        """Select a suspended root or retain a shared operand as a new root.
+
+        Move it to the grammar's application end, preserving all other
+        roots in order. A full array still allows an existing root to move.
+        """
+        roots = STMChunks.vine(state)
+        node = node.reshape(-1)
+        held = STMChunks.held(state)
+        exists = (node >= 0) & (node < held.shape[1])
+        held_here = held.gather(1, node.clamp(0, held.shape[1]-1)[:, None])[:, 0]
+        match = roots == node[:, None]
+        depth = state[STMChunks.DEPTH]
+        last = depth - match.any(-1).long()
+        take = gate.reshape(-1).bool() & exists & held_here & (last < roots.shape[1])
+        indices = torch.arange(roots.shape[1], device=roots.device)[None]
+        move = (match.long().cumsum(1) > 0) & (indices < last[:, None])
+        shifted = torch.where(move, roots.roll(-1, 1), roots)
+        selected = torch.where(indices == last[:, None], node[:, None], shifted)
+        return STMChunks.with_roots(state, torch.where(take[:, None], selected, roots))
 
     @staticmethod
     def flat_view(state):
@@ -423,8 +455,16 @@ class STMChunks:
         rounds = max(1, C.bit_length())
         if parent is None:
             parent = STMChunks.parents(state)
+        # The prefix reader visits each seat once. Give active roots
+        # precedence, then choose a deterministic parent for shared nodes.
+        parent = torch.where(stack >= 0, -1, parent)
         held = (stack >= 0) | (parent >= 0)
         left, right = children[..., 0], children[..., 1]
+        here = torch.arange(C, device=stack.device)[None]
+        left = torch.where(parent.gather(1, left.clamp_min(0)) == here, left, -1)
+        right = torch.where((right != left) & (parent.gather(1, right.clamp_min(0)) == here), right, -1)
+        only_right = (left < 0) & (right >= 0)
+        left, right = torch.where(only_right, right, left), torch.where(only_right, -1, right)
         if right_first is not None:
             # A pending operator may have only one child. Visit whichever
             # child is present without changing the stored grammatical roles.
@@ -504,12 +544,13 @@ class STMChunks:
         if pending is not None:
             cue = (operator == pending) & (pending >= 0)
             if compound is not None:
-                parent = STMChunks.parents(state)
-                above = parent.clamp_min(0)
-                taken = ((parent >= 0) & (operator.gather(1, above) == compound) & (compound >= 0)
-                         & (children[..., 0].gather(1, above) == slots)
-                         & (children[..., 1].gather(1, above) >= 0))
-                cue = cue & ~taken
+                # A pending root is still open even if another root
+                # has consumed it. Check each use within this clause.
+                left, right = children.unbind(-1)
+                takes = (operator == compound) & (compound >= 0) & (right >= 0)
+                bad_left = (left >= 0) & cue.gather(1, left.clamp_min(0)) & ~takes
+                bad_right = (right >= 0) & cue.gather(1, right.clamp_min(0))
+                cue = (cue & (slots == root[:, None])) | bad_left | bad_right
             waiting = waiting | cue
         return (root >= 0) & ~(under & waiting).any(-1)
 
@@ -656,7 +697,7 @@ class STMChunks:
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
         at = (root >= 0)[:, None] & (slots == root[:, None])
         parts = 1 + binary.long()
-        free = (~STMChunks.held(state) | STMChunks.under(state, at)).sum(-1)
+        free = (~STMChunks.held(state) | STMChunks.released(state, at)).sum(-1)
         live = (gate.reshape(-1).bool() & (root >= 0) & (free >= parts)
                 & (~binary | (state[STMChunks.DEPTH] < STMChunks.entries(state))))
         state = STMChunks.clear(state, at & live[:, None])
@@ -670,6 +711,7 @@ class STMChunks:
             depth = state[STMChunks.DEPTH]
             state, node = STMChunks.allocate_chunk(state, take)
             result = list(state)
+            result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), depth, node, take)
             result[STMChunks.STACK] = STMChunks.write(state[STMChunks.STACK], node, depth, take)
             result[STMChunks.BUFFER] = STMChunks.write(state[STMChunks.BUFFER], node,
                                                        value.to(state[STMChunks.BUFFER]), take)
@@ -685,6 +727,7 @@ class STMChunks:
         moved = torch.where(is_first, 0, torch.where(is_second, 1, moved))
         result = list(state)
         result[STMChunks.STACK] = moved
+        result[STMChunks.ROOTS] = STMChunks._from_positions(result).contiguous()
         state = tuple(result)
         return STMChunks.read(state, torch.stack((first, second), -1), torch.stack((live, live & binary), -1))
 
@@ -742,21 +785,16 @@ class STMChunks:
             place = depth - 1 - position
         else:
             place = depth - 1 - torch.as_tensor(position, device=depth.device)
-        match = (state[STMChunks.STACK] == place[:, None]) & (place[:, None] >= 0)
-        found, idx = match.max(-1)
-        return torch.where(found, idx, -1)
-
+        roots = STMChunks.vine(state)
+        idx = roots.gather(1, place.clamp(0, roots.shape[1]-1)[:, None])[:, 0]
+        return torch.where((place >= 0) & (place < roots.shape[1]), idx, -1)
 
     @staticmethod
     def stack_indices(state):
-        """``[B, stmCapacity]``: the node at each newest-first vine position,
-        -1 past the head."""
-        stack, depth = state[STMChunks.STACK], state[STMChunks.DEPTH]
-        place = depth[:, None] - 1 - torch.arange(STMChunks.entries(state), device=stack.device)[None]
-        match = (stack[:, None, :] == place[:, :, None]) & (place[:, :, None] >= 0)
-        found, idx = match.max(-1)
-        return torch.where(found, idx, -1)
-
+        """Active symbols from the application end, padded with -1."""
+        roots = STMChunks.vine(state)
+        place = state[STMChunks.DEPTH][:, None] - 1 - torch.arange(roots.shape[1], device=roots.device)[None]
+        return torch.where(place >= 0, roots.gather(1, place.clamp_min(0)), -1)
 
     @staticmethod
     def by_node(state, positional):
@@ -858,22 +896,30 @@ class STMChunks:
 
     @staticmethod
     def under(state, mask):
-        """``[B, C]`` bool: the nodes ``mask`` and every node under them.
-        Each round reads the mask twice as far up the tree (the parent, then
-        its parent's parent, ...)."""
-        up = STMChunks.parents(state)
-        for _ in range(max(1, (mask.shape[1] - 1).bit_length())):
-            mask = mask | (mask.gather(1, up.clamp_min(0)) & (up >= 0))
-            up = torch.where(up >= 0, up.gather(1, up.clamp_min(0)), -1)
-        return mask
+        """All descendants including the starting nodes, following both edges."""
+        from TemporaryPools import BindSymbolLinks
+        return BindSymbolLinks.reachable(state[STMChunks.CHILDREN], mask)
+
+    @staticmethod
+    def released(state, mask):
+        """A parent or another root can still hold any of the selected nodes."""
+        starts = (state[STMChunks.STACK] >= 0) & ~mask
+        return STMChunks.under(state, mask) & ~STMChunks.under(state, starts)
 
     @staticmethod
     def clear(state, mask):
-        """Clear the nodes ``mask`` ``[B, C]`` and every node under them. A
-        cleared node leaves its parent's children and the vine; the vine
-        closes up behind it, so its places stay counted from the head."""
-        C = mask.shape[1]
-        mask = STMChunks.under(state, mask)
+        """Release roots and reclaim only nodes with no remaining owner."""
+        roots = STMChunks.vine(state)
+        kept = (roots >= 0) & ~mask.gather(1, roots.clamp_min(0))
+        # Stable compaction. Discarded entries all write the spare column.
+        K = roots.shape[1]
+        dst = torch.where(kept, kept.long().cumsum(1) - 1, K)
+        compact = roots.new_full((len(roots), K + 1), -1).scatter(1, dst, roots)
+        result = STMChunks._erase(state, STMChunks.released(state, mask))
+        return STMChunks.with_roots(result, compact[:, :K].contiguous())
+
+    @staticmethod
+    def _erase(state, mask):
         result = list(state)
         masks = {}
         for field, value in enumerate(state):
@@ -884,36 +930,15 @@ class STMChunks:
             if selected is None:
                 selected = masks[ndim] = mask.reshape(*mask.shape, *([1] * (ndim - 2)))
             result[field] = torch.where(selected, -1 if field in STMChunks._MINUS else 0, value)
-        kept = result[STMChunks.CHILDREN]
-        gone = (kept >= 0) & mask.gather(1, kept.clamp_min(0).flatten(1)).reshape(kept.shape)
-        result[STMChunks.CHILDREN] = torch.where(gone, -1, kept)
-        stack = result[STMChunks.STACK]
-        on = stack >= 0
-        # The vine closes up: each entry's place is the count of entries
-        # that stand before it.
-        taken = torch.zeros(stack.shape[0], C + 1, dtype=torch.long, device=stack.device)
-        taken = taken.scatter(1, torch.where(on, stack.clamp(0, C - 1), C), 1)[:, :C]
-        rank = (taken.cumsum(1) - taken).gather(1, stack.clamp(0, C - 1))
-        result[STMChunks.STACK] = torch.where(on, rank, -1)
-        result[STMChunks.DEPTH] = on.sum(-1)
         return tuple(result)
-
 
     @staticmethod
     def allocate_chunk(state, gate):
-        """Return (cleared state, index): a node no tree holds, the first
-        never read, else the oldest read; a row whose tree holds every node
-        refuses with -1 (the new node is dropped)."""
-        off = ~STMChunks.held(state)
-        free = off & (state[STMChunks.READ] == 0)
-        oldest = state[STMChunks.READ].masked_fill(~off, torch.iinfo(torch.long).max).argmin(-1)
-        has_free, free_idx = free.max(-1)
-        index = torch.where(has_free, free_idx, oldest)
-        valid = gate.reshape(-1).bool() & off.any(-1)
-        index = torch.where(valid, index, -1)
-        mask = torch.arange(off.shape[1], device=off.device)[None] == index[:, None]
-        return STMChunks.clear(state, mask), index
-
+        """Reserve one free pass-through seat without disturbing live edges."""
+        from TemporaryPools import BindSymbolLinks
+        index = BindSymbolLinks.reserve_tree(STMChunks.held(state), state[STMChunks.READ], gate)
+        mask = torch.arange(state[STMChunks.BUFFER].shape[1], device=index.device)[None] == index[:, None]
+        return STMChunks._erase(state, mask), index
 
     @staticmethod
     def read(state, indices, gate=None, *, count=None):
@@ -964,6 +989,7 @@ class STMChunks:
             member = torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype)
             member = member.expand(b, *state[field].shape[2:])
             result[field] = STMChunks.write(state[field], index, member, active)
+        result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), before[STMChunks.DEPTH], index, active)
         result[STMChunks.STACK] = STMChunks.write(state[STMChunks.STACK], index, before[STMChunks.DEPTH], active)
         result[STMChunks.NAMED] = STMChunks.write(state[STMChunks.NAMED], index, torch.full_like(index, int(named)), active)
         if len(result) > STMChunks.RECENCY:
@@ -1055,7 +1081,11 @@ class STMChunks:
         top = STMChunks.at(state)
         active = gate.reshape(-1).bool() & (top >= 0)
         positions = torch.arange(state[STMChunks.STACK].shape[1], device=top.device)[None]
-        result = list(STMChunks.clear(state, active[:, None] & STMChunks.held(state) & (positions != top[:, None])))
+        # The surviving idea no longer owns its operand edges.
+        cut = list(state)
+        cut[STMChunks.CHILDREN] = STMChunks.write(
+            state[STMChunks.CHILDREN], top, top.new_full((len(top), 2), -1), active)
+        result = list(STMChunks.clear(tuple(cut), active[:, None] & STMChunks.held(state) & (positions != top[:, None])))
         for field, member in ((STMChunks.REFS,refs), (STMChunks.BUFFER,value), (STMChunks.WHEN,when)):
             if member is not None:
                 result[field] = STMChunks.write(result[field], top, member, active)
@@ -1205,19 +1235,22 @@ class STMChunks:
             poles = STMChunks.gather(state[STMChunks.TRUTH], source.clamp_min(0)[:, None])[:, 0]
             result[STMChunks.TRUTH] = STMChunks.write(result[STMChunks.TRUTH], node,
                 scoped_truth(poles, truth_action), unary)
-        # The node reads its identity's value from a named node; what a
-        # binary rule read keeps its own (a named operand stays the identity's),
-        # and the entry a unary rule read gives its name up to the rule's node.
+        # Keep a shared identity available to the other parent.
         named = STMChunks.write(result[STMChunks.NAMED], node, torch.zeros_like(node), valid)
-        result[STMChunks.NAMED] = STMChunks.write(named, chosen, torch.zeros_like(node), unary)
+        shared = STMChunks.parents(state).gather(1, chosen.clamp_min(0)[:, None])[:, 0] >= 0
+        result[STMChunks.NAMED] = STMChunks.write(named, chosen, torch.zeros_like(node), unary & ~shared)
         place = STMChunks.gather(state[STMChunks.STACK], first.clamp_min(0)[:, None])[:, 0]
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=newest.device)[None]
         read = (slots == first[:, None]) | (binary[:, None] & (slots == newest[:, None]))
         stack = torch.where(valid[:, None] & read, -1, state[STMChunks.STACK])
         result[STMChunks.STACK] = STMChunks.write(stack, node, place, valid)
         result[STMChunks.DEPTH] = state[STMChunks.DEPTH] - binary.long()
+        roots = STMChunks.write(STMChunks.vine(state), place, node, valid)
+        result[STMChunks.ROOTS] = STMChunks.write(roots, result[STMChunks.DEPTH], torch.full_like(node, -1), binary)
         children = torch.stack((first, torch.where(binary, newest, -1)), -1)
         result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], node, children, valid)
+        result[STMChunks.REMEMBERED] = STMChunks.write(
+            result[STMChunks.REMEMBERED], node, torch.zeros_like(node), valid)
         target = node
         result[STMChunks.BUFFER] = STMChunks.write(result[STMChunks.BUFFER], target, choice.candidate, valid)
         # The node is its operator: the operator's concept where the choice
@@ -2266,7 +2299,7 @@ class Memory(MemoryStore, nn.Module):
             """The reference a relation holds for the idea at ``row``."""
             return (OCCURRENCE, self.row_name(row))
 
-        def write_wff(self, clauses, *, trust=1.):
+        def write_wff(self, clauses, *, trust=1., limit=1):
             """Write the sentence as one tree, including clauses joined in STM.
 
             ``clauses``: a sequence, each a mapping of one clause's record
@@ -2280,8 +2313,9 @@ class Memory(MemoryStore, nn.Module):
             node two clauses share, the same content over the same operands,
             is one idea with two wholes. Each operand is one relation from
             it to its node, with its place, and an idea given as both
-            operands holds both places. One sentence is written: a second
-            clause is refused, since LTM joins nothing.
+            operands holds both places. The sentence quota defaults to one.
+            Higher limits keep independent roots and introduce no synthetic
+            conjunction.
 
             A node of two-lane evidence holds two rows, its for row and its
             against row. The against row is a part of the for row, by a
@@ -2291,7 +2325,7 @@ class Memory(MemoryStore, nn.Module):
             The write is planned before a row is touched. Returns ``roots``
             (the row of the sentence's root); ``None`` and nothing written where the store has not
             the room."""
-            if self._defer_idea_op('write_wff', clauses, trust=trust):
+            if self._defer_idea_op('write_wff', clauses, trust=trust, limit=limit):
                 return None
             made = []                     # each: point, evidence, order, operands
             def planned(clause, slot, memo):
@@ -2320,11 +2354,8 @@ class Memory(MemoryStore, nn.Module):
                     index = planned(clause, root, {})
                     if index not in roots:
                         roots.append(index)
-            # LTM joins nothing (Alec, 2026-12-11). A sentence is one tree,
-            # however complex: where it holds several sentences they are
-            # joined in STM by an operator, as conjunction joins them.
-            if len(roots) >= 2:
-                raise NotImplementedError('LTM writes one sentence: join its clauses in STM')
+            if len(roots) > limit:
+                raise NotImplementedError('WFF exceeds memoriesPerSentence')
             # A node of two-lane evidence holds two rows.
             rows_needed = sum(max(1, sum(1 for v in pair if v)) for _, pair, _, _ in made)
             links_needed = sum(len(set(kids)) + int(all(pair)) for _, pair, _, kids in made)
@@ -3624,6 +3655,11 @@ class ShortTermMemory(Memory, Layer):
         for row in stores:
             row.to(dev)
         object.__setattr__(self, '_thought_stores', stores)
+
+    @property
+    def roots(self):
+        """The only per-stream handles needed to address the working trees."""
+        return self._live_chunk_vine[:self._active_batch]
 
     @property
     def state(self):

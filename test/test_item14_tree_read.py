@@ -35,17 +35,17 @@ def clause_built(tmp_path_factory):
     """The looks' model with a local grammar declaring the clause rules
     retired from the complete grammar (commit 28e060c45e): ``change``,
     ``verb`` and ``modifier``, compose and generate faces, verbatim."""
-    import re
     from pathlib import Path
     from _pytest.monkeypatch import MonkeyPatch
     from test_item17_places import model_for
+    # S0/S1 removed the commented rules. Declare both faces in this
+    # fixture alone so the test is independent of production comments.
     text = (Path(__file__).resolve().parents[1] / 'data' / 'complete.grammar').read_text()
-    declared = 0
-    for name in ('change', 'verb', 'modifier'):
-        text, n = re.subn(r'<!-- Retired: (<rule[^>]*>[^<]*\b%s\([^<]*</rule>) -->' % name,
-                          r'\1', text)
-        declared += n
-    assert declared == 6
+    names = ('change', 'verb', 'modifier')
+    for section, face in (('compose', 'O1 = {}(I1, I2)'), ('generate', 'I1, I2 = {}(O1)')):
+        rules = ''.join(f'<rule>{face.format(name)}</rule>' for name in names)
+        text = text.replace(f'</{section}>', rules + f'</{section}>')
+    assert all(text.count(f'= {name}(') == 2 for name in names)
     path = tmp_path_factory.mktemp('clause') / 'clause.grammar'
     path.write_text(text)
     patch = MonkeyPatch()

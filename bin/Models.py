@@ -1570,6 +1570,13 @@ class Normalizer:
 # them (Contiguous / Continuous / Peaceful / Area / Luminosity).
 
 
+def sentence_memory_limit(value=1):
+    """The per-stream quota is independent of the number of live roots."""
+    if isinstance(value, bool) or not str(value).strip().isdecimal() or int(value) < 1:
+        raise ValueError("memoriesPerSentence must be a positive integer")
+    return int(value)
+
+
 class BaseModel(Mereology, nn.Module):
     """Shared training, plotting, and persistence infrastructure for all models.
 
@@ -2308,6 +2315,8 @@ class BaseModel(Mereology, nn.Module):
         # Zero disables this API; it never attaches a second result to an answer.
         self.attention_budget = max(0, int(TheXMLConfig.get(
             "architecture.attentionBudget", default=32) or 0))
+        self.memories_per_sentence = sentence_memory_limit(
+            TheXMLConfig.get('architecture.memoriesPerSentence', default=1))
         self.thought_search_exhaustion = int(TheXMLConfig.get(
             'architecture.thoughtSearchExhaustion', default=1))
         if self.thought_search_exhaustion < 1:
@@ -22031,15 +22040,15 @@ class BasicModel(BaseModel):
                         activations=written_clauses[b].get(('activations', id(clause)), ()))
         pending_rem = self.__dict__.pop('_pending_direct_remembers', None)
         if store is not None and pending_rem is not None:
-            # Each row's WFF: its clauses as trees, and one row for the WFF
-            # where there are two or more (``Memory.Ideas.write_wff``).
+            # Each successful remember supplies its own root. LTM joins nothing.
             from SentenceAttends import staged_clauses
             for b, clauses in enumerate(staged_clauses(pending_rem)):
                 if (active is not None and not bool(active[b])) or not clauses:
                     continue
                 # The writer plans before it writes, and writes nothing
                 # where the store has not the room.
-                if (store.write_wff(clauses, trust=observation['incoming_trust']) is None
+                if (store.write_wff(clauses, trust=observation['incoming_trust'],
+                                    limit=self.memories_per_sentence) is None
                         and not store.__dict__.get('_writes_deferred', False)):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
         if store is not None:
