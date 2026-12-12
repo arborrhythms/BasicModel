@@ -70,13 +70,28 @@ def test_the_old_classes_have_the_same_source(before):
     ('PiLayer2', lambda m: m.PiLayer2(6, 6), _unit_range),
     ('SigmaLayer2', lambda m: m.SigmaLayer2(6, 6), _unit_range),
 ])
-def test_the_old_classes_give_the_same_values(before, name, build, domain):
+@pytest.mark.parametrize("backend", ["solve", "inverse"])
+def test_the_old_classes_give_the_same_values(before, name, build, domain, backend, monkeypatch):
     import Layers
     _, old_module = before
-    torch.manual_seed(0)
+    # Hold the numerical backend constant when comparing the layer
+    # definitions. The historical inverse used triangular solves, now
+    # available in naive mode only. Exercise both implementations below.
+    if backend == "inverse":
+        monkeypatch.setattr(old_module, "ContractiveInvertibleLinearLayer",
+                            Layers.ContractiveInvertibleLinearLayer)
+    with torch.random.fork_rng():
+        old = build(old_module)
     new = build(Layers)
-    torch.manual_seed(0)
-    old = build(old_module)
+    if backend == "solve":
+        # Use the original triangular solver without also switching the
+        # public forward path to a materialized dense product.
+        solve = Layers.InvertibleLinearLayer._solve_ldu
+        def triangular(layer, *args):
+            with monkeypatch.context() as patch:
+                patch.setattr(layer, 'naive', True)
+                return solve(layer, *args)
+        monkeypatch.setattr(Layers.InvertibleLinearLayer, '_solve_ldu', triangular)
     old.load_state_dict(new.state_dict())
     with torch.no_grad():
         for p in new.parameters():

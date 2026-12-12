@@ -178,6 +178,8 @@ def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monk
     from reading_fixtures import force_absolute_reading, read_in_source_order
     read_in_source_order(model, monkeypatch)
     force_absolute_reading(model)
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch, operation='sum')
     commit = SymbolSpace.commit_word_reference_slab
     calls = []
     def paired(owner, rows, activations, active, **kwargs):
@@ -202,11 +204,13 @@ def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monk
         assert t == pytest.approx(operand_minimum) and t >= .5
         assert field.evidence == store.row(row)['evidence']
         if isinstance(row, int):
-            assert store.trust[row:row+2].tolist() == pytest.approx([.8*t, -.6*t])
+            # An occurrence keeps the measured difference of both poles
+            # in one signed row. (.8 - .6) / (1 - .8 * .6) = 5/13.
+            assert store.row(row)['evidence'] == pytest.approx((5/13, 0.))
         else:
             assert store.row(row)['evidence'] == pytest.approx((.8*t, .6*t))
         assert store.row(row)['order'] == field.order
-        assert store.row(row)['trust'] == pytest.approx((.2 if isinstance(row, tuple) else .8)*t)
+        assert store.row(row)['trust'] == pytest.approx((.2 if isinstance(row, tuple) else 5/13)*t)
     finally:
         model.End()
         model.symbolSpace.soft_reset()

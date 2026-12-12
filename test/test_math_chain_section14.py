@@ -282,7 +282,7 @@ def test_forced_ordinary_answer_fills_committed_question_without_its_own_episode
         model.End()
 
 
-def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp_path, monkeypatch, eager_reading):
+def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp_path, monkeypatch, eager_reading, taught_models):
     """g is a structural query/conclude exercise on the forced c/e grammars."""
     import json
     import ThoughtStream
@@ -290,6 +290,11 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
     from math_chain_ordinary import ordinary_model, train_documents
     from math_chain_corpus import ChainDocument
     model = ordinary_model(tmp_path)
+    # In the unified loop the attention menu chooses whether to look,
+    # enqueue or compose before the reference chooser runs.
+    from reading_fixtures import read_in_source_order, take_binary_rules
+    read_in_source_order(model, monkeypatch)
+    take_binary_rules(model, monkeypatch, operation='part')
     # This forced mechanism fixture supplies its vocabulary, as the pending-
     # premise certificate does. Reading now takes DEF objects; putting the
     # fixture's orders on forms would leave every site a new pending token.

@@ -81,7 +81,7 @@ def test_fixed_atoms_survive_optimizer_and_composition_uses_the_native_cube():
     # The bank learns no projection. Its only parameters are those of its
     # basic percepts' two Pi layers, SparsePositivePi since e10ce762c3.
     assert {name for name, _ in bank.named_parameters()} == {
-        f'basic.{pi}.{weight}' for pi in ('pi', 'value_pi') for weight in ('raw_values', 'candidate_weight')}
+        f'basic.{pi}.{weight}' for pi in ('pi', 'value_pi') for weight in ('raw_values', 'candidate_weight', 'candidate_gain')}
     assert bool(((before >= 0) & (before <= 1)).all())
     assert before[:64].norm() > 0 and before[64:].count_nonzero() == 0
     assert bank.spelling(ids) == b'hello'
@@ -161,7 +161,19 @@ def test_live_grammar_uses_sparse_index_dense_nonzero_roots_and_exact_rung0(monk
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ['hello world', 'loving there'])
         optimizer = model.getOptimizer(lr=.01)
+        # The end of a training brick releases the graph and its report.
+        # Inspect the primed forms and finite credit at that boundary.
+        release = model._release_trained_brick
+        checked = []
+        def before_release():
+            record = model._last_sentence_understanding
+            assert record is not None and record.primed.forms is not None
+            assert model._last_sentence_credit['components'][:, 0].isfinite().all()
+            checked.append(True)
+            release()
+        monkeypatch.setattr(model, '_release_trained_brick', before_release)
         model.runEpoch(optimizer=optimizer, batchSize=4, split='train')
+        assert checked
         identity = model.perceptualSpace.percept_store.identity
         owner = model._concept_owner()
         words = [b'hello', b'world', b'loving', b'there']
@@ -173,15 +185,24 @@ def test_live_grammar_uses_sparse_index_dense_nonzero_roots_and_exact_rung0(monk
             assert owner.interpret.forward(native) is None
             row = owner._concept_row_of(native)
             sparse = owner.similarity_codebook.lookup_rows(row)
-            torch.testing.assert_close(sparse[:identity.width],identity.form(word),rtol=0,atol=0)
+            basic = owner.basic_percepts
+            literal = basic.code(basic.words[native])
+            torch.testing.assert_close(literal[:identity.width], identity.form(word), rtol=0, atol=0)
+            # After training, the concept reads a weighted collection of
+            # literals. Check its form against the independent scalar read.
+            members = sorted((p, w) for r, p, w in owner.order_zero_reads() if r == row and w > 0)
+            # Without positive reads the word retains its own percept.
+            if not members:
+                members = [(basic.words[native], 1.)]
+            weights = sparse.new_tensor([w for _, w in members])
+            codes = (basic.what_weights([p for p, _ in members]) if basic.full else
+                     torch.stack([basic.code(p) for p, _ in members]))
+            expected = ((codes * weights[:, None]).sum(0) / weights.sum()).clamp(0, 1)
+            torch.testing.assert_close(sparse[:basic.width], expected, rtol=0, atol=0)
             dense.append(sparse)
         for layer in [ConjunctionLayer(), DisjunctionLayer()]:
             roots = torch.stack([layer.compose(dense[a],dense[b]) for a,b in [(0,1),(0,3),(2,1),(2,3)]])
             assert (roots.norm(dim=-1)>0).all()
-        record = model._last_sentence_understanding
-        assert record is not None
-        assert record.primed.forms is not None
         assert identity.audit()['reconstruction_errors'] == 0
-        assert model._last_sentence_credit['components'][:,0].isfinite().all()
     finally:
         model.End(); model.symbolSpace.soft_reset()

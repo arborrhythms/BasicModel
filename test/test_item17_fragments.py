@@ -86,7 +86,8 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
 
 
 def take_fragment(model, monkeypatch, name='lowerFragment'):
-    from reading_fixtures import pushing
+    from reading_fixtures import UnitOrder, pushing
+    model._attention_supplied_reading = UnitOrder()
     layer = model._stm_reducer()
     kind = [n for n, _ in layer.fragment_kinds].index(name)
     original = layer.choose_look
@@ -232,7 +233,9 @@ def test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed
         # The fragment's parse has one node in place of two words and an
         # operation, and one for the delimiter where it is taken as well.
         taken = [(len(e['program'].leaves), FragmentRead.taken(e['looks'], 0)) for e in seen]
-        assert all(leaves == len(fragments) and (2, (0, 2)) in fragments.values() for leaves, fragments in taken if fragments)
+        lower = [name for name, _ in model._stm_reducer().fragment_kinds].index('lowerFragment')
+        assert all(leaves == len(fragments) and (lower, (0, 2)) in fragments.values()
+                   for leaves, fragments in taken if fragments), taken
     finally:
         model.End(); model.symbolSpace.soft_reset()
 
