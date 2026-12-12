@@ -38,7 +38,7 @@ def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, de
     return (
         torch.full((B, C, A), -1, dtype=torch.long, device=device),
         torch.zeros((B, C, A), dtype=dtype, device=device),
-        torch.zeros((B, C, W), dtype=dtype, device=device),
+        torch.zeros((B, C, W), dtype=torch.promote_types(dtype, torch.float32), device=device),
         torch.zeros((B,), dtype=torch.long, device=device),
     )
 
@@ -117,6 +117,7 @@ class MotorNetwork(nn.Module):
         # observation. Let the motor query weight that field in the same
         # symbol basis. Start at the current field for existing checkpoints.
         self.previous_gain = nn.Parameter(self.first.weight.new_zeros(self.width))
+        self.current_gain = nn.Parameter(self.first.weight.new_zeros(self.width))
         self.where_head = nn.Linear(self.width, WHERE_WIRES, device=device, dtype=dtype)
         nn.init.zeros_(self.where_head.weight)
         nn.init.zeros_(self.where_head.bias)
@@ -209,7 +210,7 @@ class MotorNetwork(nn.Module):
         hidden = hidden + self.tail_proj(encoded.tail.to(**like))
         grid = None
         if text_grid is not None and text_grid.shape[0] > 0:
-            grid = text_grid.to(**like)
+            grid = text_grid.to(device=dev)
         hidden = hidden + self.proprio_proj(encoded.proprio.to(**like))
         if self.stm_proj is not None:
             stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
@@ -235,8 +236,11 @@ class MotorNetwork(nn.Module):
         evidence = sym_base[:, :V].to(logits)
         previous = getattr(cognitive_state, 'previous', None)
         if previous is not None:
-            gain = torch.tanh(F.linear(h, self.previous_gain[None])).to(logits)
-            evidence = evidence + gain[..., None] * previous[:, :V].to(logits)
+            # A vivid current observation can obscure a faint retained one.
+            # The same cognitive state controls the two sources independently.
+            current_gain = 1 + torch.tanh(F.linear(h, self.current_gain[None])).to(logits)
+            previous_gain = torch.tanh(F.linear(h, self.previous_gain[None])).to(logits)
+            evidence = current_gain[..., None] * evidence + previous_gain[..., None] * previous[:, :V].to(logits)
         sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
         motor_for = (sym_for * select_w + emit_w).clamp(0.0, 1.0)
         motor_against = (sym_against * select_w).clamp(0.0, 1.0)
@@ -283,7 +287,7 @@ class MotorNetwork(nn.Module):
             percepts = torch.where(act_mask[:, None], percepts, -1)
             strength = torch.where(act_mask[:, None], strength, 0)
             stroke_where = torch.where(act_mask[:, None], stroke_where.to(percepts.device), 0)
-        return percepts[:, None, :], strength[:, None, :].to(motor_concepts.dtype), stroke_where[:, None, :].to(motor_concepts.dtype)
+        return percepts[:, None, :], strength[:, None, :].to(motor_concepts.dtype), stroke_where[:, None, :]
 
 
 def install(model):

@@ -170,8 +170,8 @@ def spelling(basic, row):
     return bytes(result[result >= 0].tolist())
 
 
-def codebook(basic):
-    """Each predicted percept's byte projection, shared until its definition changes."""
+def _spelling_inventory(basic):
+    """Spelled percepts, byte projections and the admitted forms inside each."""
     identity = getattr(basic.native, 'identity', None)
     key = (basic.revision, len(basic.index), None if identity is None else identity.revision,
            basic.value_codes.device)
@@ -199,7 +199,38 @@ def codebook(basic):
     table = table.to(device)
     if nested:
         table.index_copy_(0, torch.tensor(seats, device=device), _assemble_definitions(nested, width, device))
-    basic.__dict__['_reconstruction_codebook'] = (key, (rows, table))
+    # The forward read pools each admitted part once within the extent of
+    # a reading. A reconstructed whole can therefore carry both its own
+    # code and the codes of the percepts lying inside it.
+    by_form = {}
+    forms = []
+    for n, cells in enumerate(table.cpu().tolist()):
+        end = cells.index(-1) if -1 in cells else len(cells)
+        raw = bytes(cells[:end])
+        forms.append(raw)
+        if raw:
+            by_form.setdefault(raw, []).append(rows[n])
+    widths = sorted({len(raw) for raw in by_form})
+    wholes, parts = [], []
+    for n, raw in enumerate(forms):
+        witnessed = set()
+        for size in widths:
+            if size >= len(raw):
+                break
+            for at in range(len(raw) - size + 1):
+                witnessed.update(by_form.get(raw[at:at + size], ()))
+        for part in sorted(witnessed):
+            wholes.append(n)
+            parts.append(part)
+    pull = tuple(torch.tensor(indices, device=device, dtype=torch.long) for indices in (wholes, parts))
+    result = (rows, table, pull)
+    basic.__dict__['_reconstruction_codebook'] = (key, result)
+    return result
+
+
+def codebook(basic):
+    """Each predicted percept's byte projection."""
+    rows, table, _ = _spelling_inventory(basic)
     return rows, table
 
 
@@ -423,12 +454,31 @@ def drawn(score, *, noise=None):
     return (tied * draws).argmax(-1)
 
 
-def spelling_scores(held, kept, spelled):
-    """Read the inverse Pi mixture and its spelling targets at the same opening."""
-    what = torch.einsum('rbe,rw->bew', held, kept)
-    spelled_idx = spelled.to(device=kept.device, dtype=torch.long) if torch.is_tensor(spelled) else torch.tensor(spelled, device=kept.device)
-    codes = kept.index_select(0, spelled_idx)
-    return F.cosine_similarity(what[..., None, :], codes, dim=-1)        # [B, E, P]
+def spelling_scores(held, kept, inventory):
+    """Cosine match for a percept on its own or together with its native parts."""
+    spelled, (wholes, parts) = inventory
+    # Small differences distinguish a whole from a contained word. Casting
+    # only the final cosine leaves a rounded mixture from the autocast matmul.
+    dtype = torch.promote_types(torch.float32, torch.promote_types(held.dtype, kept.dtype))
+    with torch.autocast(device_type=held.device.type, enabled=False):
+        kept = kept.to(dtype)
+        mixture = torch.einsum('rbe,rw->bew', held.to(dtype), kept)
+        what = F.normalize(mixture, dim=-1, eps=1e-8)
+        codes = kept.index_select(0, spelled)
+        complete = codes.index_add(0, wholes, kept.index_select(0, parts))
+        # An isolated percept can be written directly by act. A reading
+        # of a whole also lights its nested occurrences. Score both ways
+        # the same native spelling can reach the decoder.
+        isolated = F.linear(what, F.normalize(codes, dim=-1, eps=1e-8))
+        nested = F.linear(what, F.normalize(complete, dim=-1, eps=1e-8))
+        # The inverse retains the signed evidence for each native row as
+        # well as its projected code. A substring alone can resemble a
+        # longer spelling's complete code even when its row has no evidence.
+        # Equally supported forms compete on the code match alone. When
+        # none has positive evidence the mixture still supplies the match.
+        support = held.index_select(0, spelled).permute(1, 2, 0).to(dtype).clamp_min(0.)
+        peak = support.amax(-1, keepdim=True)
+        return torch.maximum(isolated, nested) + (support - peak) / peak.clamp_min(1.)
 
 
 def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None, concepts=None):
@@ -464,9 +514,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         rows = list(range(len(basic.index)))
         kept = basic.kept_percept(rows)[0]
         whats = torch.tensor([row not in basic.place_rows for row in rows], dtype=torch.bool, device=field.evidence.device)
-        spelled, table = codebook(basic)
+        spelled, table, pull = _spelling_inventory(basic)
+        spelled = torch.tensor(spelled, device=kept.device, dtype=torch.long)
     else:
-        rows, kept, whats, spelled, table = prepared_basic
+        rows, kept, whats, spelled, table, pull = prepared_basic
     if is_motor:
         # Dequeue already performed the conceptual inverse. Act supplies the
         # basic percepts directly to the shared spelling and placement decoder.
@@ -478,7 +529,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
             concepts = field_concepts(cs, field)
         held = reverse(cs, concepts, rows, charted=True, present_only=not is_held)
         value = concepts
-    kept = kept.to(held)
+    kept = kept.to(device=held.device)
     has_rows = bool(len(rows))
     # Each row's presence, signed: a row below zero is not the greatest
     # where any row is above zero, and in the what's mixture it weighs
@@ -494,8 +545,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     P, L = table.shape
     position = torch.arange(L, device=value.device)
     if P:
-        score = spelling_scores(held, kept, spelled)
-        w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1)
+        score = spelling_scores(held, kept, (spelled, pull))
+        w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1).to(presence.dtype)
         spelt = F.one_hot(table.clamp_min(0), 256).to(w) * (table >= 0)[..., None].to(w)   # [P, L, 256]
         offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
         choice = drawn(score.detach(), noise=rand_what)
@@ -650,7 +701,7 @@ def reverse(model, sub, field, *, _core_fn=None):
     rows_t = torch.arange(len(rows_list), dtype=torch.long, device=dev)
     kept_what = basic.kept_percept(rows_list)[0]
     whats = torch.tensor([row not in basic.place_rows for row in rows_list], dtype=torch.bool, device=dev)
-    spelled_raw, table = codebook(basic)
+    spelled_raw, table, pull = _spelling_inventory(basic)
     spelled_t = torch.tensor(spelled_raw, dtype=torch.long, device=dev)
     table = table.to(dev)
     P = len(spelled_raw)
@@ -677,11 +728,13 @@ def reverse(model, sub, field, *, _core_fn=None):
     _md(kept_what, 0)
     _md(whats, 0)
     _md(spelled_t, 0)
+    for indices in pull:
+        _md(indices, 0)
     _md(table, 0, 1)
     _md(rand_what, 1, 2)
     _md(rand_where, 1)
     return _core_fn(model, sub, reverse_input, rand_what, rand_where,
-                    (rows_t, kept_what, whats, spelled_t, table), concepts=concepts)
+                    (rows_t, kept_what, whats, spelled_t, table, pull), concepts=concepts)
 
 
 def word_texts(surface, where):

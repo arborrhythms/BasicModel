@@ -89,6 +89,17 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         assert bool((percepts >= 0).any())
         assert bool((activity > 0).any())
 
+        # Nearby locations can share their rounded BF16 wires. The cortex
+        # writes the registry's precise location even under autocast.
+        grid = model.where_registry.grid[:4]
+        with torch.no_grad(), torch.autocast('cpu', dtype=torch.bfloat16):
+            mixed = mnet.stroke(owner, cog, encoded=model.shared_encoding(cog),
+                                count=count, capacity=8, text_grid=grid)
+            canvas = empty_canvas(1, 8, percepts.shape[-1], device=grid.device,
+                                  dtype=torch.bfloat16)
+            painted = paint_canvas(canvas, mixed)
+        torch.testing.assert_close(painted[2][0, 0], grid[0], rtol=0, atol=0)
+
         loss = activity.sum() + stroke_where.sum()
         loss.backward()
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())

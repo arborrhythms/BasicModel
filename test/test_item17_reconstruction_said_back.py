@@ -244,3 +244,37 @@ def test_reconstruction_extends_only_with_agreeing_proper_occurrences():
     parts = torch.tensor([[[104, 101, 108], [108, 108, 111]]])
     actual = torch.compile(assemble_parts, fullgraph=True, backend='eager')(parts, torch.tensor([[0, 2]]), 5)
     assert bytes(actual[0].tolist()) == b'hello'
+
+
+def test_a_whole_can_be_reconstructed_with_its_repeated_part_or_on_its_own():
+    from types import SimpleNamespace
+    from FieldReverse import _spelling_inventory, spelling_scores
+
+    forms = (b'abab', b'ab')
+    basic = SimpleNamespace(native=SimpleNamespace(), revision=0, index=range(2),
+        value_codes=torch.empty(0), place_rows={}, conjunctions={}, is_value=lambda _: False,
+        form_root=lambda _: None, form_of=lambda row: forms[row])
+    rows, _, pull = _spelling_inventory(basic)
+    # A reading pools occurrences, so the two witnesses of ab give one
+    # active part row. Its larger norm would dominate an isolated match.
+    assert tuple(part.tolist() for part in pull) == ([0], [1])
+    held = torch.tensor([[[1., 1., 0.]], [[1., 0., 1.]]], requires_grad=True)
+    kept = torch.tensor([[1., 0.], [0., 3.]], requires_grad=True)
+    with torch.autocast('cpu', dtype=torch.bfloat16):
+        scores = spelling_scores(held, kept, (torch.tensor(rows), pull))
+    assert scores.argmax(-1).tolist() == [[0, 0, 1]]
+    torch.testing.assert_close(scores[0, [0, 1, 2], [0, 0, 1]], torch.ones(3))
+    for gradient in torch.autograd.grad(scores.softmax(-1)[0, 0, 0], (held, kept)):
+        assert torch.isfinite(gradient).all() and gradient.abs().sum() > 0
+
+
+def test_an_unlit_word_does_not_win_on_its_code_alone():
+    from FieldReverse import spelling_scores
+
+    # The first word and an unspelled property together have exactly the
+    # second word's code, but that second word's native row was dark.
+    held = torch.tensor([[[1.]], [[0.]], [[1.]]])
+    kept = torch.tensor([[1., 0.], [1., 1.], [0., 1.]])
+    empty = torch.empty(0, dtype=torch.long)
+    scores = spelling_scores(held, kept, (torch.tensor([0, 1]), (empty, empty)))
+    assert scores.argmax(-1).item() == 0

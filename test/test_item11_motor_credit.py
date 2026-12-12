@@ -35,11 +35,12 @@ def test_stroke_credit_reaches_only_the_written_feedback_features():
     scores = torch.randn(2, MENU)
     stroke = torch.zeros(2, WHERE_WIRES)
     stroke[1, 0] = 1.
-    initial = net.with_stroke(scores, stroke)
+    initial = net.with_stroke(scores, stroke, torch.tensor([0., .25]))
     torch.testing.assert_close(initial, scores, rtol=0, atol=0)
     choices = (initial[:, None], torch.tensor([[2], [0]]), torch.ones(2, 1), 2)
     loss = motor_presence(choices, torch.tensor([1]))
-    gradient, = torch.autograd.grad(loss.sum(), net.stroke_feedback)
+    gradient, occupancy = torch.autograd.grad(loss.sum(), (net.stroke_feedback, net.canvas_feedback))
+    assert occupancy[2, 0] < 0 and (occupancy[2, 1:] > 0).all()
     assert gradient[2, 0] > 0
     assert not gradient[:, 1:].any()
 
@@ -85,6 +86,7 @@ def test_previous_symbol_is_learnable_without_consulting_the_question():
     before, _ = net.act.project_concepts(state, encoded=encoded)
     empty, _ = net.act.project_concepts(state._replace(previous=None), encoded=encoded)
     torch.testing.assert_close(before, empty, rtol=0, atol=0)
+    current_gradient, = torch.autograd.grad(before[:, 1, 0].sum(), net.act.current_gain, retain_graph=True)
     gradient, = torch.autograd.grad(before[:, 0, 0].sum(), net.act.previous_gain)
     assert gradient.abs().sum() > 0
     with torch.no_grad():
@@ -92,6 +94,12 @@ def test_previous_symbol_is_learnable_without_consulting_the_question():
     after, _ = net.act.project_concepts(state, encoded=encoded)
     assert (after[:, 0, 0] > before[:, 0, 0]).any()
     torch.testing.assert_close(after[:, 1:], before[:, 1:], rtol=0, atol=0)
+    with torch.no_grad():
+        net.act.current_gain.sub_(current_gradient)
+    attenuated, _ = net.act.project_concepts(state, encoded=encoded)
+    assert (attenuated[:, 1, 0] < after[:, 1, 0]).any()
+    no_previous, _ = net.act.project_concepts(state._replace(previous=None), encoded=encoded)
+    torch.testing.assert_close(no_previous, empty, rtol=0, atol=0)
 
 
 def test_echo_rate_restored_on_early_exit(monkeypatch):
