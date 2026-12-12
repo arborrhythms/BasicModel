@@ -3,6 +3,18 @@
 Proposed 2026-12-11. This extends the [tree rules](../ModelLoop.md#tree-rules) and the
 [complex WFF contract](2026-12-10-complex-wff-and-fork-retirement.md).
 
+## First milestone — one remembered tree per sentence
+
+Keep `memoriesPerSentence` as a positive integer model parameter with a default
+of **1** when omitted. It sets the maximum number of closed roots a stream can
+add to the current sentence's WFF. Only a successful `remember()` consumes a
+slot. Once full, further calls follow the existing no-room rule and leave the
+saved tree intact. The next sentence starts with the full allowance.
+
+The limit is independent of `stmCapacity`. Attention may build, share and suspend
+several fragments before committing one tree. First verify that path end to end.
+Use values above one only for the later multi-root experiments below.
+
 ## The verbal tree is the scratchpad
 
 The verbal tree is a formula for constructing the object tree. While reading, attention
@@ -59,7 +71,7 @@ Attention still selects an explicit binding.
   sentence close. Sleep protects the corresponding LTM entries until release.
   A durable clause must remain reconstructible after temporary seats are reused.
 
-## Execute several object trees together
+## Later milestone — execute several object trees together
 
 Keep one attention loop. Each successful `remember()` contributes the selected
 closed object tree to the row's WFF and leaves the working roots intact. Repeating
@@ -93,10 +105,15 @@ from exact wording with a retained surface trace.
    order against uninterrupted execution.
 2. Construct both telescope attachments. Drop one root, reuse its freed seats and
    verify that the surviving root still reads the shared fragments correctly.
-3. Remember two closed clauses, close the sentence, run Sleep, reload and recall.
+3. With the parameter omitted and with an explicit `1`, verify identical behavior.
+   An open root consumes no slot. Remember one closed tree, try a different closed
+   root and verify that the first tree survives. Close, run Sleep, reload and
+   recall it. Check that the next sentence can remember a tree of its own.
+4. With `memoriesPerSentence=2`, remember two closed clauses, close the sentence,
+   run Sleep, reload and recall.
    Verify both operand trees and any live bindings. Release the last reference and
    check that ordinary reclamation can proceed.
-4. Compare serial and parallel execution for disjoint, shared and conflicting
+5. Compare serial and parallel execution for disjoint, shared and conflicting
    applications, including agreeing and opposing evidence. Check values, gradients
    and operator choices in eager and compiled runs. Report peak memory, live nodes,
    Σ/Π passes and sentences per second at the same batch and brick size.

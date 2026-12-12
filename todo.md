@@ -139,8 +139,9 @@ Standing rules:
 - **1.0. Compiler work.** Built by Claude, side by side with item 0.5 on Codex (Alec, 2026-11-09).
    - **STM as an array of roots in cognition** ([spec](doc/plans/2026-12-11-stm-roots-in-cognition.md)).
      The verbal tree is the parsing scratchpad. Its applications build object trees in cognition.
-     MTM manages their temporary nodes using the same machinery as `bind()`. Execute independent
-     branches of remembered and recalled WFFs together, preserving operand order and shared subtrees.
+     MTM manages their temporary nodes using the same machinery as `bind()`. First verify one
+     remembered tree per sentence (`memoriesPerSentence` defaults to `1`). Then test parallel
+     execution of multiple roots, preserving operand order and shared subtrees.
    Detail of each line: [the block as it stood](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd).
    - Exit: sentences/s and peak memory at the run's batch and brick size against the July baseline,
      retaken on `99207a3`, with a thought episode's step and the per-sentence time at the math corpus.
