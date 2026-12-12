@@ -114,7 +114,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     from data import Data
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_packed_reconstruction_parity import reset
-    from reading_fixtures import force_absolute_reading, read_in_source_order
+    from reading_fixtures import read_in_source_order, take_binary_rules
+    from test_reverse_traversal import _select_completed_binary_path
     from LearningEvaluation import FINEWEB_CORPUS, checkpoint_readiness
     from eval_fineweb_learning import load_model, read_validation
     from What import What
@@ -138,9 +139,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     # This is checkpoint/prediction plumbing with an explicitly supplied
     # absolute reading, not a measurement of the untrained parser.
     read_in_source_order(model, monkeypatch)
-    force_absolute_reading(model)
-    from reading_fixtures import take_binary_rules
-    take_binary_rules(model, monkeypatch, operation='conjunction')
+    _select_completed_binary_path(model, operation='compound')
+    take_binary_rules(model, monkeypatch, operation='compound')
     data = model.inputSpace.data
     manifest = dict(dataset='text', corpus=FINEWEB_CORPUS,
                     shards=[dict(path='fixture.parquet', size=123)])
@@ -150,8 +150,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     monkeypatch.setattr(data, 'grammar_lessons', {})
     optimizer = model.getOptimizer(lr=.0001)
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-    from nomination_fixtures import nominated_forms
-    nominated_forms(model, ['a b', 'c d'])
+    from nomination_fixtures import nominated_sentences
+    nominated_sentences(model, ['a b', 'c d'])
     raw = model.inputSpace.prepInput(['a b', 'a b'])
     model.runBatch(train=True, split='train', batchSize=2, optimizer=optimizer,
         source_rows=[[0], [2]], batch_override=(raw, torch.empty(2, 0)),
@@ -195,8 +195,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     monkeypatch.setattr(Data, 'load', heldout)
     loaded = load_model(tmp_path/'tiny_chunk_model.xml', path, minimum_sentences=3)
     read_in_source_order(loaded, monkeypatch)
-    force_absolute_reading(loaded)
-    take_binary_rules(loaded, monkeypatch, operation='conjunction')
+    _select_completed_binary_path(loaded, operation='compound')
+    take_binary_rules(loaded, monkeypatch, operation='compound')
     try:
         report = read_validation(loaded, sentences=4)
         assert len(report['observations']) == 4
@@ -213,7 +213,8 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
         parts = broken['structural_extras']['conceptual_spaces'][owner_index]['allocator']['part_store']
         if damage == 'value':
             row = int((parts['refs'][:, 0] > 0).nonzero()[0, 0])
-            parts['refs'][row, 1] = 0
+            # Occurrence zero is valid. The reserved -1 is invalid for every tag.
+            parts['refs'][row, 1] = -1
         else:
             parts['refs'] = parts['refs'][:, :1].clone()
         corrupt = tmp_path/f'invalid-part-{damage}.ckpt'

@@ -60,7 +60,7 @@ def _assert_same_state(actual, expected):
 @pytest.mark.parametrize("d_model", [4, 12])
 def test_default_grammar_head_preserves_legacy_weights_rng_and_outputs(d_model):
     """Pin the pre-capacity-knob construction, not another new constructor."""
-    torch.manual_seed(127)
+    initial_rng = torch.random.get_rng_state()
     legacy = nn.Module()
     legacy.tool_embedding = nn.Parameter(torch.randn(3, 8) * 0.02)
     hidden = max(8, d_model)
@@ -74,7 +74,7 @@ def test_default_grammar_head_preserves_legacy_weights_rng_and_outputs(d_model):
     legacy.budget_projection.weight = nn.Parameter(torch.zeros(hidden, 4))
     expected_rng = torch.random.get_rng_state().clone()
 
-    torch.manual_seed(127)
+    torch.random.set_rng_state(initial_rng)
     chooser = MLPTransformChooser(d_model=d_model, n_copy=1, n_op=2)
     _assert_same_state(chooser, legacy)
     assert torch.equal(torch.random.get_rng_state(), expected_rng)

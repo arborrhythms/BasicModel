@@ -75,7 +75,7 @@ def record_fineweb_training(model, *, split, source_rows):
         return
     addresses = getattr(data, 'source_addresses', {}).get('train', ())
     understanding = getattr(model, '_last_understanding', None)
-    programs = getattr(understanding, 'sentence_fields', {})
+    programs = getattr(model, '_sentence_fields', None) or getattr(understanding, 'sentence_fields', {})
     if not programs:
         programs = {0: getattr(understanding, 'sentence_states', ())}
     count = 0

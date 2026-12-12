@@ -65,6 +65,11 @@ def test_supported_compound_cannot_stop_even_with_a_chunk_code(monkeypatch, chun
     event = torch.tensor([[[1., 1.], [0., 0.], [0., 0.]]])
     bank = torch.tensor([[[1., 0.], [0., 1.], [1., 1.]]])
     valid = torch.tensor([[True, True, chunk_in_bank]])
+    if compiled:
+        # This stand-alone decoder enters the private walk directly. Normal
+        # model entry points prepare the loop's gradient anchors on the host.
+        from Models import _ensure_grad_anchors
+        _ensure_grad_anchors(event.device, (event.dtype,))
     fn = (torch.compile(model._output_generate_walk, backend='inductor', fullgraph=True)
           if compiled else model._output_generate_walk)
     out, count, truncated, _, actions, certified, residuals, frontier, features, tops = fn(

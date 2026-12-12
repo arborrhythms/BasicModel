@@ -30,7 +30,7 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
                 # This choice followed the first shift. Its policy must still
                 # receive credit after the remaining looks and the close.
                 first = path.rounds[1]['scores'].sum()
-                parameters = tuple(path.walk.chooser.chooser.parameters())
+                parameters = tuple(model.attention_network.parameters())
                 grads = torch.autograd.grad(first, parameters, allow_unused=True)
                 assert any(g is not None and g.isfinite().all() and g.abs().sum() > 0 for g in grads)
         paths.append(path)

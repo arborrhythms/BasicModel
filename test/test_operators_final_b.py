@@ -81,12 +81,17 @@ def forced_prefix_certificate():
     from MereologicalCodes import MereologicalCodes
     path = Path(__file__).resolve().parents[1] / 'test/fixtures/2026-10-06-operators-round2c/disjunction-initial-rng.pt'
     original_forward = OperationSelectionLayer.forward
-    original_round = OperationSelectionLayer.choose_look
     commit, begin = BasicModel._commit_sentence, MereologicalCodes.begin_forward
+    snapshot_codes = BasicModel._snapshot_sentence_codes
     reads, snapshots = [], []
-    def snapshot(derived):
+    def observed_book(derived):
         snapshots.append(id(derived))
         return begin(derived)
+    def snapshot(model):
+        # A refresh after lexing can call begin_forward again when the
+        # native bank changed. Count the books the initial snapshot took.
+        with patch.object(MereologicalCodes, 'begin_forward', observed_book):
+            return snapshot_codes(model)
     def disjunction(module, x, **kw):
         refs=kw.get('reference_data')
         binary=tuple(range(module.r_reduce)) if refs is None else refs['binary_ops']
@@ -96,37 +101,24 @@ def forced_prefix_certificate():
         from operation_fixtures import selected_action
         with selected_action(module, torch.where(depth>1,binary.index(1),stop)):
             return original_forward(module,x,**kw)
-    ruled = {}
-    def pushed(module, key, can_look, **options):
-        # The certificate prescribes a completed reading of both words:
-        # each word a look takes is pushed at the round after it.
-        from reading_fixtures import push_action, pushing
-        push = pushing(module, options, can_look)
-        given = options.get('replay_action')
-        given = torch.full_like(can_look, -1, dtype=torch.long) if given is None else given
-        # With both words on the tree the round takes the rule it is
-        # offered (the grammar's one, disjunction) once, then done.
-        rules = options.get('rules')
-        looks = 2 + len(module.fragment_kinds)
-        took = ruled.get('took')
-        took = torch.zeros_like(can_look) if took is None or took.shape != can_look.shape else took & ~can_look
-        names = [getattr(getattr(op, 'gl', op), 'rule_name', '') for op in module.ops]
-        column = names.index('disjunction')
-        taking = torch.zeros_like(can_look) if rules is None else rules[:, column] & ~can_look & ~push & ~took
-        ruled['took'] = took | taking
-        rule = torch.where(taking, looks + column, -1)
-        supplied = torch.where(push, push_action(module, options),
-                               torch.where(can_look, 0, torch.where(rule >= 0, rule, 1)))
-        options['replay_action'] = torch.where(given < 0, supplied, given)
-        return original_round(module, key, can_look, **options)
     def capture(m,state,sid,active,*args):
         texts,unavailable=m.reconstruct_grammar_sentence(state,sid,active)
         bank=m._sentence_primed_bank; root=state[1][6][:,sid]
         op=next(getattr(op,'gl',op) for op in m._stm_reducer().ops
                 if getattr(getattr(op,'gl',op),'rule_name','')=='disjunction')
         flag=torch.zeros(len(root),dtype=torch.bool)
-        left,right,valid=LanguageSpace._bounded_binary_reconstruction(op,root,
-            torch.zeros_like(root),flag,flag,bank.codes,bank.valid,16)
+        # The three-leaf root weighs its two-leaf constituent and its
+        # single leaf by their respective counts. Use the decoder's full
+        # candidate snapshot, then recover the count ratio from their forms.
+        from Generative import inverse_basis
+        from FormCentroids import fit
+        record = m._trial_understanding(state, sid, active)
+        basis, available, _ = inverse_basis(root, bank.codes, bank.valid, bank.weights,
+                                            record.constituents, record.constituent_valid)
+        left, right, valid = LanguageSpace._bounded_binary_reconstruction(
+            op, root, torch.zeros_like(root), flag, flag, basis, available, 16, whole_bank=bank.form_wholes)
+        ratio, whole = fit(root[..., :bank.meaning_start], left, right, bank.form_wholes)
+        folded = op.compose(left, right, counts=(ratio, 1 - ratio), whole=whole)
         registry=m._sentence_cost_registry
         def charge(name):
             term=registry._terms[name]
@@ -134,7 +126,7 @@ def forced_prefix_certificate():
         content=sum(charge('reconstruction_order_zero.'+band) for band in ('pyramid',))
         percept=charge('reconstruction.free_percept')
         reads.append(dict(texts=texts, unavailable=unavailable.tolist(),
-            residual=(op.compose(left,right)-root).square().sum(-1).tolist(),
+            residual=(folded-root).square().sum(-1).tolist(),
             R=m._last_sentence_credit['components'][:,0].tolist(),
             content_cost=content.detach().tolist(),
             percept_cost=percept.detach().tolist(),
@@ -150,17 +142,20 @@ def forced_prefix_certificate():
     from taught_cut import install, taught_cut
     cut = taught_cut()
     with torch.random.fork_rng(), patch.object(OperationSelectionLayer,'forward',disjunction), \
-         patch.object(OperationSelectionLayer,'choose_look',pushed), \
+         pytest.MonkeyPatch.context() as rules, \
          patch.object(BasicModel,'_commit_sentence',capture), \
-         patch.object(MereologicalCodes,'begin_forward',snapshot):
+         patch.object(BasicModel,'_snapshot_sentence_codes',snapshot):
         torch.set_rng_state(torch.load(path, weights_only=True))
         model,_,data=_fresh_model('data/XOR_grammar.xml')
         try:
-            from reading_fixtures import SourceOrder
-            # The words are read in their order (a supplied reading), cut
-            # by the taught cut: an untaught model reads a row as one word.
+            from reading_fixtures import UnitOrder, take_binary_rules
+            # The reconstruction includes the space both words enclose.
+            # Enqueue the taught cut's delimiter between its two leaves.
             install(model, cut)
-            model._attention_supplied_reading = SourceOrder()
+            model._attention_supplied_reading = UnitOrder()
+            model.languageSpace.make_available('enqueue')
+            model.languageSpace.make_available('disjunction')
+            take_binary_rules(model, rules, 'disjunction')
             derived=model._concept_owner().similarity_codebook.mereology
             assert derived.context_width == 128
             raw,target=next(iter(data.data_loader(split='test',num_streams=4)))

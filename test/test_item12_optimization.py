@@ -419,24 +419,12 @@ def test_tensor_record_operands_direct_matches_stack_view():
     base = STMChunks.empty(B, cap, 8, device=dev)
     # Place distinct rows per vine length 0, 1, 2, 4 across streams; the
     # vine counts from the head, so the last slot held is the newest.
-    stack = torch.tensor([
-        [-1, -1, -1, -1],
-        [0, -1, -1, -1],
-        [0, 1, -1, -1],
-        [0, 1, 2, 3],
-    ], dtype=torch.long, device=dev)
-    rows = torch.tensor([
-        [10, 11, 12, 13],
-        [20, 21, 22, 23],
-        [30, 31, 32, 33],
-        [40, 41, 42, 43],
-    ], dtype=torch.long, device=dev)
     depths = torch.tensor([0, 1, 2, 4], dtype=torch.long, device=dev)
-    state_list = list(base)
-    state_list[STMChunks.DEPTH] = depths
-    state_list[STMChunks.ROWS] = rows
-    state_list[STMChunks.STACK] = stack
-    state = tuple(state_list)
+    state = base
+    for i in range(cap):
+        state, _ = STMChunks.deposit(
+            state, torch.zeros(B, 8), depths > i,
+            row=10 * torch.arange(1, B + 1) + i)
 
     l0 = torch.full((B, W), -1, dtype=torch.long, device=dev)
     r0 = torch.full((B, W), -1, dtype=torch.long, device=dev)

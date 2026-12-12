@@ -508,7 +508,7 @@ class TestBlindSpot:
     def _reconstructed(self, model, monkeypatch, text):
         """Each byte place's reconstruction: the row put back and its strength."""
         from test_item18_expect import read
-        from reading_fixtures import SourceOrder
+        from reading_fixtures import UnitOrder
         seen = []
         reverse = type(model)._reverse_field
         def kept(model_, sub, field):
@@ -517,11 +517,15 @@ class TestBlindSpot:
             seen.append((activity.rows[0].detach().clone(), activity.strength[0].detach().clone()))
             return recovered
         monkeypatch.setattr(type(model), '_reverse_field', kept)
-        monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
-        # The push of each word is supplied in the test only: the loop forces none.
-        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
+        monkeypatch.setattr(model, '_attention_supplied_reading', UnitOrder(), raising=False)
+        # Compare the same reading before the next presentation can alter
+        # its concept inventory, occurrence history or priming.
+        from reading_fixtures import take_binary_rules
+        from Assessment import preserved
+        take_binary_rules(model, monkeypatch, operation='compound')
         try:
-            read(model, text)
+            with preserved(model):
+                read(model, text)
         finally:
             monkeypatch.setattr(type(model), '_reverse_field', reverse)
         return seen
@@ -555,8 +559,10 @@ class TestBlindSpot:
                     self._withhold(monkeypatch, model, 2, every)
                 seen = self._reconstructed(model, monkeypatch, text)
                 assert seen, 'the reconstruction was read'
-                # The sentence's own reconstruction: the one over all its places.
-                selected, strength = next((r, st) for r, st in seen if len(r) >= len(text))
+                # A withheld suffix may have no reconstructed rows. Score each
+                # missing byte as a full error below, including trailing ones.
+                selected, strength = max(seen, key=lambda pair: len(pair[0]))
+                assert len(selected) >= (len(text) if every is None else 5)
                 places = []
                 for place, byte in enumerate(text.encode()):
                     want = radix.get_id(bytes([byte]))

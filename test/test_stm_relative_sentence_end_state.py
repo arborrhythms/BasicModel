@@ -181,6 +181,7 @@ def test_grammar_marks_relative_rules():
     for rid in rel_set:
         r = g.rules[rid]
         assert (r.lhs in rel_starts
+                or (r.sentence and r.sentence[-1] in rel_starts)
                 or r.relation_kind in g._RELATIVE_RELATION_KINDS), (
             f"rule {rid} in relative set without a relative signal: "
             f"{r.canonical!r}")

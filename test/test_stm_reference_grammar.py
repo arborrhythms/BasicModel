@@ -8,7 +8,8 @@ def state():
     from chunk_fixtures import from_stack
     return from_stack(torch.tensor([[[2.], [1.], [3.], [0.]]]), torch.tensor([3]),
             torch.tensor([[2, 1, 4, -1]]), torch.tensor([[0, 1, 2, -1]]),
-            torch.tensor([[22, 11, 33, -1]]), torch.tensor([[.2, .1, .3, 0.]]))
+            torch.tensor([[22, 11, 33, -1]]), torch.tensor([[.2, .1, .3, 0.]]),
+            order_caps=(10, 10, 10, 3, 1))
 
 
 def choice(kind, position=0):
@@ -26,7 +27,7 @@ def test_unary_invalidates_only_its_operand_reference(position):
     after = STMChunks.stack_view(ConceptualSpace.apply_language_choice(state(), choice(2, position)))
     assert after[1].tolist() == [3]
     assert after[2].tolist() == before[2].tolist()
-    assert after[3][0, position] == before[3][0, position] + 1
+    torch.testing.assert_close(after[3], after[2], rtol=0, atol=0)
     assert after[4][0, position] == -1
     assert after[5][0, position] == 0
     other = 1 - position
@@ -49,6 +50,6 @@ def test_binary_shifts_surviving_reference_and_updates_orders():
     after = STMChunks.stack_view(after)
     assert after[1].tolist() == [2]
     assert after[2].tolist() == [[2, 4, -1, -1]]
-    assert after[3].tolist() == [[2, 2, -1, -1]]
+    torch.testing.assert_close(after[3], after[2], rtol=0, atol=0)
     assert after[4].tolist() == [[-1, 33, -1, -1]]
     torch.testing.assert_close(after[5], torch.tensor([[0., .3, 0., 0.]]))

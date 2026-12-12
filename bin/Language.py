@@ -6719,6 +6719,15 @@ class MLPTransformChooser(nn.Module):
         R = int(tool_rows.shape[0])
         if R == 0 or Npos == 0:
             return slot.new_zeros(B, Npos, R)
+        # The context-free public head has a bitwise legacy contract.
+        # Keep its single reduction order. Contextual scoring factors the
+        # projection to avoid expanding the tree over every candidate.
+        if budget is None and extra is None and order_ctx is None and reference_ctx is None:
+            slots = slot.unsqueeze(2).expand(B, Npos, R, -1)
+            values = cand if cand.dim() == 4 else cand.unsqueeze(2).expand_as(slots)
+            tools = tool_rows.view(1, 1, R, -1).expand(B, Npos, R, -1)
+            positions = pos.view(1, Npos, 1, -1).expand(B, Npos, R, -1)
+            return self.mlp(torch.cat((slots, values, tools, positions), -1)).squeeze(-1).to(slot.dtype)
         linear0 = self.mlp[0]
         w_slot, w_cand, w_tool, w_pos = linear0.weight.split(
             (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)

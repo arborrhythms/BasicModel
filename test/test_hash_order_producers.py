@@ -13,19 +13,19 @@ def test_symbolic_hosts_follow_grammar_declaration_order(tmp_path):
     # Native construction, with several generic symbolic methods. Pre-wired
     # substrate layers keep their owners.
     template = Path(__file__).resolve().parents[1] / 'data/XOR_grammar.xml'
-    declarations = ('<rule>S = sum.forward(S, S)</rule>\n'
-        '            <rule>S = equal.forward(S, S)</rule>\n'
-        '            <rule>S = conjunction.forward(S, S)</rule>')
+    declarations = ('<rule>S = sum(S, S)</rule>\n'
+        '            <rule>S = equal(S, S)</rule>\n'
+        '            <rule>S = conjunction(S, S)</rule>')
     def grammar(name, rules):
         config = tmp_path / name
         config.write_text(template.read_text().replace(
-            '<rule>S = conjunction.forward(S, S)</rule>', rules, 1))
+            '<rule>S = conjunction(S, S)</rule>', rules, 1))
         return str(config)
     # A repeated declaration gives one operator seat two execution
     # interfaces. The catalog owner refuses it when the catalogs are attached
     # (item 1.5, commit fe5ab0f525); before, only a parse that chose the seat did.
     repeated = grammar('host-order-repeated.xml', declarations
-        + '\n            <rule>S = sum.forward(S, S)</rule>')
+        + '\n            <rule>S = sum(S, S)</rule>')
     with pytest.raises(ValueError, match='no unique declared execution interface'):
         _fresh_model(repeated)
     model, _, _ = _fresh_model(grammar('host-order.xml', declarations))

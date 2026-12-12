@@ -248,7 +248,7 @@ class STMChunks:
         K = STMChunks.entries(state)
         slots = torch.arange(N, device=pos.device)[None].expand(B, N)
         return pos.new_full((B, K + 1), -1).scatter(
-            1, torch.where((pos >= 0) & (pos < K), pos, K), slots)[:, :K]
+            1, torch.where((pos >= 0) & (pos < K), pos, K), slots)[:, :K].reshape(-1).view(B, K)
 
     @staticmethod
     def with_roots(state, roots):
@@ -256,9 +256,12 @@ class STMChunks:
         result = list(state)
         B, N = state[STMChunks.STACK].shape
         positions = torch.arange(roots.shape[1], device=roots.device)[None].expand_as(roots)
-        result[STMChunks.ROOTS] = roots
+        # Cropping the spare scatter column leaves a leading stride N+1.
+        # Even a one-stream batch needs the same stride as the initial state
+        # when this tensor crosses a compiled-forward boundary.
+        result[STMChunks.ROOTS] = roots.reshape(-1).view_as(roots)
         result[STMChunks.STACK] = roots.new_full((B, N + 1), -1).scatter(
-            1, torch.where(roots >= 0, roots, N), positions)[:, :N].contiguous()
+            1, torch.where(roots >= 0, roots, N), positions)[:, :N].reshape(-1).view(B, N)
         result[STMChunks.DEPTH] = (roots >= 0).sum(1)
         return tuple(result)
 
@@ -727,7 +730,7 @@ class STMChunks:
         moved = torch.where(is_first, 0, torch.where(is_second, 1, moved))
         result = list(state)
         result[STMChunks.STACK] = moved
-        result[STMChunks.ROOTS] = STMChunks._from_positions(result).contiguous()
+        result[STMChunks.ROOTS] = STMChunks._from_positions(result)
         state = tuple(result)
         return STMChunks.read(state, torch.stack((first, second), -1), torch.stack((live, live & binary), -1))
 
@@ -916,7 +919,7 @@ class STMChunks:
         dst = torch.where(kept, kept.long().cumsum(1) - 1, K)
         compact = roots.new_full((len(roots), K + 1), -1).scatter(1, dst, roots)
         result = STMChunks._erase(state, STMChunks.released(state, mask))
-        return STMChunks.with_roots(result, compact[:, :K].contiguous())
+        return STMChunks.with_roots(result, compact[:, :K])
 
     @staticmethod
     def _erase(state, mask):
@@ -1962,7 +1965,8 @@ class Memory(MemoryStore, nn.Module):
             if torch.compiler.is_compiling() or col.is_inference():
                 return
             cached = self.__dict__.get(cache_name)
-            val = float(value)
+            # Match the stored precision on cache hits and after a reload.
+            val = float(torch.as_tensor(value, dtype=col.dtype, device='cpu'))
             if cached is not None and cached[0] is col and cached[1] == col._version:
                 cached[2][int(row)] = val
             else:
@@ -3571,6 +3575,8 @@ class ShortTermMemory(Memory, Layer):
 
     def __init__(self, batch=1, capacity=None, concept_dim=0, nodes=None, order_caps=()):
         super().__init__(nInput=0, nOutput=0)
+        from Proprioception import CarriedState
+        self.proprioception = CarriedState()
         # Construction bound: nStreams × stmCapacity (default eight) × D.
         # The same fixed tensors serve parsing, recent entries and recall.
         self._init_capacity = int(capacity or self.DEFAULT_CAPACITY)
