@@ -35,8 +35,8 @@ from util import init_config, init_device  # noqa: E402
 _STM_ATTRS = (
     "_buffer",
     "_depth",
-    "_orders",
-    "_grammar_orders",
+    "_expression",
+    "_live_block_ends",
     "_concept_rows",
     "_concept_activations",
 )

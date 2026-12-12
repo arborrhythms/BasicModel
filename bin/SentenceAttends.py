@@ -1168,7 +1168,7 @@ class Attends:
             rem_carry = (
                 torch.zeros((B_init,), dtype=torch.long, device=dev0),
                 _record(STMChunks.BUFFER), _record(STMChunks.CHILDREN, -1),
-                _record(STMChunks.OPERATOR, -1), _record(STMChunks.ORDERS, -1),
+                _record(STMChunks.OPERATOR, -1), _record(STMChunks.ROWS, -1),
                 _record(STMChunks.TRUTH), _record(STMChunks.WHERE), _record(STMChunks.WHEN),
                 torch.zeros((B_init, rem_cap, stm0[STMChunks.STACK].shape[1]), dtype=torch.bool, device=dev0),
                 torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
@@ -1327,7 +1327,7 @@ class Attends:
                             root_slot = STMChunks.root(stm).clamp_min(0)
                             root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
                             root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
-                            root_order = STMChunks.parse_read(stm[STMChunks.ORDERS], root_slot)
+                            root_order = STMChunks.parse_read(STMChunks.orders(stm), root_slot)
                             root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
                             root_act = STMChunks.parse_read(stm[STMChunks.ACTIVATIONS], root_slot)
                             root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)

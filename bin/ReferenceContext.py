@@ -776,7 +776,7 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
             # first, then the named node's own place in the tree.
             discourse_places = held[2].shape[1]
             place = chunks[:, 0, 1:]
-            ranks = chunk_state[STMChunks.ORDERS].gather(1, (place - discourse_places).clamp_min(0))
+            ranks = STMChunks.orders(chunk_state).gather(1, (place - discourse_places).clamp_min(0))
             if discourse_places:
                 ranks = torch.where(place < discourse_places,
                                     held[2].gather(1, place.clamp(0, discourse_places - 1)), ranks)

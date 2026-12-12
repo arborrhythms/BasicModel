@@ -312,7 +312,7 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
             result = f.operation(rule).compose(*(operands[:,i] for i in range(arity))).reshape(1,-1)
         stamps = chunks.stack_view(stm)[2][0,:arity].tolist()
         if bind:
-            target_order = int(stm[chunks.ORDERS][0, index]) if index >= 0 else stamps[0]
+            target_order = int(chunks.orders(stm)[0, index]) if index >= 0 else stamps[0]
             order = denoted_order(rule, (stamps[0], target_order), (), None)
         else:
             order = denoted_order(rule, tuple(reversed(stamps)), (), None)
@@ -349,7 +349,7 @@ def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None)
     valid = positions < depth[:, None]
     state[chunks.BUFFER] = torch.where(valid[..., None], buffer, 0)
     state[chunks.DEPTH] = depth.clone()
-    for field, value in ((chunks.ORDERS, orders), (chunks.GRAMMAR, grammar), (chunks.ROWS, rows)):
+    for field, value in ((chunks.EXPRESSION, torch.where(rows < 0, orders, -1)), (chunks.ROWS, rows)):
         state[field] = torch.where(valid, value, -1)
     state[chunks.ACTIVATIONS] = torch.where(valid, activations, 0)
     # Slot i holds the vine's newest-first position i; the vine counts from the head.

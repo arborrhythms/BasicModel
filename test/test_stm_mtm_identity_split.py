@@ -84,7 +84,7 @@ def test_chunk_push_cursor_advances_only_on_non_pending_named():
     state[STMChunks.STACK] = state[STMChunks.STACK].clone()
     state[STMChunks.STACK][:, 0] = 0
     state[STMChunks.DEPTH] = torch.tensor([1, 1])
-    state[STMChunks.ORDERS] = torch.tensor([[1, -1, -1, -1, -1, -1, -1, -1],
+    state[STMChunks.EXPRESSION] = torch.tensor([[1, -1, -1, -1, -1, -1, -1, -1],
                                             [0, -1, -1, -1, -1, -1, -1, -1]])
     state = tuple(state)
 

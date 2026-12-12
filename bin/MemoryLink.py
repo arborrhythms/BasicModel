@@ -86,17 +86,16 @@ def chunk_candidates(owner, kind, order, stream):
               and entry.refinement.get('member_order') == order
               for address in entry.occurrences}
     read_t = state[chunks.READ]
-    orders_t = state[chunks.ORDERS]
     refs_t = state[chunks.REFS]
     def _tkey(t):
         base = t._base if t._base is not None else t
         return (id(base), getattr(base, '_version', None), t.shape, t.storage_offset())
-    state_ver = (_tkey(read_t), _tkey(orders_t), _tkey(refs_t))
+    state_ver = (_tkey(read_t), _tkey(state[chunks.ROWS]), _tkey(state[chunks.EXPRESSION]), _tkey(state[chunks.BLOCK_ENDS]), _tkey(refs_t))
     cand_cache = _CAND_HOST_CACHE.get(owner)
     if cand_cache is None or cand_cache[0] != state_ver:
         table = torch.stack((
             (read_t > 0).to(torch.long),
-            orders_t.to(torch.long),
+            chunks.orders(state),
             refs_t[:, :, 0, 0].to(torch.long),
             refs_t[:, :, 0, 1].to(torch.long),
         ), -1).tolist()

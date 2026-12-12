@@ -49,7 +49,7 @@ def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
     root = STMChunks.root(stm).clamp_min(0)
     batch = torch.arange(len(root), device=root.device)
     point = stm[STMChunks.BUFFER][batch, root]
-    order = stm[STMChunks.ORDERS][batch, root]
+    order = STMChunks.orders(stm)[batch, root]
     names, live = seated_names(owner._concept_allocator, V, current)
     occupied = (names[:-1] >= 0) & live
     address = stm[STMChunks.ROWS][batch, root]

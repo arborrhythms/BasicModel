@@ -277,7 +277,7 @@ class ReferenceClose(nn.Module):
         # MTM indexes the two tagged references and the fallback identity.
         # Read their bounded STM seats together, keeping the value tensors live.
         seats = torch.cat((chunks[STMChunks.REFS].flatten(-2),
-                           chunks[STMChunks.IDENTITY][..., None], chunks[STMChunks.ORDERS][..., None]), -1)
+                           chunks[STMChunks.IDENTITY][..., None], STMChunks.orders(chunks)[..., None]), -1)
         orders = set()
         for b, page in enumerate(seats.tolist()):
             for position, (left_kind, left, right_kind, right, identity, order) in enumerate(page):

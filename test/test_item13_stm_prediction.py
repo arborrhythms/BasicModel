@@ -36,8 +36,8 @@ def test_plain_mlp_symbol_field_anticipates_and_compiles_fullgraph():
     torch._dynamo.reset()
     torch._dynamo.utils.counters.clear()
     with torch.no_grad():
-        e_out = _anticipate_core(owner, lanes, tree[Tree.BUFFER], tree[Tree.ORDERS], tree[Tree.ROWS])
-        c_out = compiled(owner, lanes, tree[Tree.BUFFER], tree[Tree.ORDERS], tree[Tree.ROWS])
+        e_out = _anticipate_core(owner, lanes, tree[Tree.BUFFER], Tree.orders(tree), tree[Tree.ROWS])
+        c_out = compiled(owner, lanes, tree[Tree.BUFFER], Tree.orders(tree), tree[Tree.ROWS])
     assert not dict(torch._dynamo.utils.counters.get('graph_break', {}))
     for e_t, c_t in zip(e_out, c_out):
         torch.testing.assert_close(c_t, e_t)

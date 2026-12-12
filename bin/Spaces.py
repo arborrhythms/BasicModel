@@ -13094,9 +13094,10 @@ class ConceptualSpace(Space):
         import weakref
         if stm is not None:
             object.__setattr__(self, '_stm_ref', weakref.ref(stm))
+            stm.configure_inventory(self._order_caps())
         else:
             self._local_stm = ShortTermMemory(
-                batch=self.nStreams, capacity=stm_capacity, concept_dim=concept_dim)
+                batch=self.nStreams, capacity=stm_capacity, concept_dim=concept_dim, order_caps=self._order_caps())
             owner_ref = weakref.ref(self)
             def external(store):
                 store._external_memory = lambda: owner_ref()._closed_clause_store() if owner_ref() is not None else None
@@ -13615,7 +13616,7 @@ class ConceptualSpace(Space):
         # the write so the persisted buffer carries no autograd history.
         slab = slab.detach()
         buf = stm._buffer
-        order_slab, grammar_slab = stm.ensure_order_state()
+        order_slab = stm._expression
         concept_rows, concept_activations = stm.ensure_reference_state()
         depth_dtype = stm._depth.dtype
         depth_device = stm._depth.device
@@ -13639,7 +13640,6 @@ class ConceptualSpace(Space):
         # A parallel slab has no per-position derivation metadata at this
         # boundary. Mark it explicitly unknown rather than calling it order 0.
         order_slab.fill_(-1)
-        grammar_slab.fill_(-1)
         concept_rows.fill_(-1)
         concept_activations.zero_()
         if B > 0 and not torch.compiler.is_compiling():
@@ -13680,12 +13680,10 @@ class ConceptualSpace(Space):
         # both the SymbolSubSpace-attached and fallback paths uniformly).
         buf = stm._buffer
         depth = stm._depth
-        order_slab, grammar_slab = stm.ensure_order_state()
+        order_slab = stm._expression
         concept_slab, activation_slab = stm.ensure_reference_state()
         order_rows = stm._coerce_order_rows(
             order, B, buf.device)
-        grammar_rows = stm._coerce_order_rows(
-            grammar_order, B, buf.device)
         concept_rows = stm._coerce_concept_rows(
             concept_row, B, buf.device)
         concept_activations = stm._coerce_concept_activations(
@@ -13727,8 +13725,7 @@ class ConceptualSpace(Space):
         def rolled(row, slab):
             return torch.cat([row.unsqueeze(1), slab[:, :cap - 1], slab[:, cap:]], dim=1)
         stm._buffer = rolled(idea, buf)
-        stm._orders = rolled(order_rows, order_slab)
-        stm._grammar_orders = rolled(grammar_rows, grammar_slab)
+        stm._expression = rolled(torch.where(concept_rows >= 0, -1, order_rows), order_slab)
         stm._concept_rows = rolled(concept_rows, concept_slab)
         stm._concept_activations = rolled(concept_activations, activation_slab)
         # depth_b -> min(depth_b + 1, cap): clamp reproduces the old
@@ -13777,7 +13774,7 @@ class ConceptualSpace(Space):
             return
         buf = stm._buffer
         depth = stm._depth
-        order_slab, grammar_slab = stm.ensure_order_state()
+        order_slab = stm._expression
         concept_rows, concept_activations = stm.ensure_reference_state()
         new_depth = depth.clone()
         for b in range(B):
@@ -13788,13 +13785,11 @@ class ConceptualSpace(Space):
                 buf[b, 1 : cap] = buf[b, : cap - 1].clone()
                 buf[b, 0].zero_()
                 order_slab[b, 1:cap] = order_slab[b, :cap - 1].clone()
-                grammar_slab[b, 1:cap] = grammar_slab[b, :cap - 1].clone()
                 concept_rows[b, 1:cap] = (
                     concept_rows[b, :cap - 1].clone())
                 concept_activations[b, 1:cap] = (
                     concept_activations[b, :cap - 1].clone())
                 order_slab[b, 0] = -1
-                grammar_slab[b, 0] = -1
                 concept_rows[b, 0] = -1
                 concept_activations[b, 0] = 0
                 new_depth[b] = cap - 1

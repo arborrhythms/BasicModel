@@ -40,12 +40,12 @@ def choice(kind, gate, *, candidate=None, position=0, local_op=0):
 
 def tokens(state, nodes):
     """The order recorded at each node: a word's token."""
-    return [int(state[C.ORDERS][0, n]) for n in nodes]
+    return [int(C.orders(state)[0, n]) for n in nodes]
 
 
 def read_order(state, row=0):
     order = C.leaf_order(state)[row]
-    return [int(state[C.ORDERS][row, n]) for n in order.tolist() if n >= 0]
+    return [int(C.orders(state)[row, n]) for n in order.tolist() if n >= 0]
 
 
 def three(gate=None):
@@ -75,7 +75,7 @@ def test_push_drops_new_node_with_eight_on_the_vine():
     before = tuple(value.clone() for value in state)
     state, index = C.deposit(state, word(28), gate, order=28)
     assert int(index[1]) == -1
-    for field in (C.STACK, C.CHILDREN, C.ORDERS, C.DEPTH):
+    for field in (C.STACK, C.CHILDREN, C.EXPRESSION, C.DEPTH):
         assert torch.equal(state[field], before[field])
     assert read_order(state, 1) == list(range(20, 28))
 
@@ -187,7 +187,7 @@ def test_swap_with_no_binary_node_changes_nothing():
 def test_the_root_is_the_head_of_the_vine():
     state = three(torch.tensor([True, False]))
     root = C.root(state)
-    assert int(state[C.ORDERS][0, root[0]]) == 10
+    assert int(C.orders(state)[0, root[0]]) == 10
     assert int(root[1]) == -1
 
 

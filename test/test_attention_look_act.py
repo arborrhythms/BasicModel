@@ -374,3 +374,18 @@ def test_12_a_loss_on_the_scores_and_on_the_request_reaches_the_write_head():
     request = net.look.look(handed, None, torch.ones(B, dtype=torch.bool))
     grad, = torch.autograd.grad(request.sum(), write)
     assert bool(grad.abs().gt(0).any())
+
+
+def test_inference_tree_prefix_is_recomputed_without_version_counters(monkeypatch):
+    import TreeRead
+    net = _networks()
+    net.menu._rule_owner = SimpleNamespace()
+    net.menu._menu_seats = (0,)
+    net.menu.chooser = SimpleNamespace(prefix_projection=torch.ones(1, 1))
+    monkeypatch.setattr(TreeRead, 'node_rows', lambda language, stm: stm[STMChunks.DEPTH].clone())
+    with torch.inference_mode():
+        state = _tree()
+        first = net.attention._pending(state)
+        state[STMChunks.DEPTH].zero_()
+        second = net.attention._pending(state)
+    assert first.eq(1).all() and second.eq(0).all()

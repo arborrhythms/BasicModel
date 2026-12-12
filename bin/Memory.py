@@ -108,7 +108,7 @@ class STMChunks:
     Readers address the vine newest first (:meth:`at`, :meth:`stack_indices`):
     position 0 is the end.
     """
-    BUFFER, DEPTH, ORDERS, GRAMMAR, ROWS, ACTIVATIONS = range(6)
+    BUFFER, DEPTH, EXPRESSION, BLOCK_ENDS, ROWS, ACTIVATIONS = range(6)
     REFS, IDENTITY, TIMELINE, STACK, READ, WHERE, WHEN = range(6, 13)
     TRUTH = 13
     HEADS = 14
@@ -135,7 +135,7 @@ class STMChunks:
     REMEMBERED = 23
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
-    FIELDS =('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
+    FIELDS =('buffer', 'depth', 'expression', 'block_ends', 'concept_rows',
               'concept_activations', 'chunk_refs', 'chunk_identity', 'chunk_timeline',
               'chunk_stack', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
@@ -143,7 +143,7 @@ class STMChunks:
               'chunk_operator', 'chunk_state', 'chunk_recency', 'chunk_remembered')
     # Partition of batched STM fields into Idea (content/metadata) and
     # Relation (tree topology, vine stack, and relational structure) tensors.
-    IDEA_FIELDS = ('buffer', 'orders', 'grammar_orders', 'concept_rows',
+    IDEA_FIELDS = ('buffer', 'expression', 'block_ends', 'concept_rows',
                    'concept_activations', 'chunk_identity', 'chunk_timeline',
                    'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
                    'chunk_percept_activity', 'chunk_named', 'chunk_operator',
@@ -153,13 +153,13 @@ class STMChunks:
     M0_FIELDS = IDEA_FIELDS
     M1_FIELDS = RELATION_FIELDS
     # Fields whose empty value is -1; the rest are zero.
-    _MINUS = (ORDERS, GRAMMAR, ROWS, IDENTITY, STACK, PERCEPTS, CHILDREN, OPERATOR)
+    _MINUS = (EXPRESSION, ROWS, IDENTITY, STACK, PERCEPTS, CHILDREN, OPERATOR)
     # Fields that are not one value for each node of the tree.
-    _ROW_FIELDS = (DEPTH, VINE)
+    _ROW_FIELDS = (DEPTH, VINE, BLOCK_ENDS)
 
 
     @staticmethod
-    def empty(batch, capacity, width, *, percepts=None, device=None, dtype=torch.float32, nodes=None):
+    def empty(batch, capacity, width, *, percepts=None, device=None, dtype=torch.float32, nodes=None, order_caps=()):
         """Construction only: B streams × stmCapacity chunks × conceptual width.
 
         Each chunk has two tagged references, two four-coordinate percept
@@ -180,7 +180,7 @@ class STMChunks:
         def floats(extra=()):
             return torch.zeros((*shape, *extra), dtype=dtype, device=device)
         return (floats((int(width),)), torch.zeros(shape[0], dtype=torch.long, device=device),
-                longs(fill=-1), longs(fill=-1), longs(fill=-1), floats(),
+                longs(fill=-1), STMChunks.block_ends(batch, order_caps, device), longs(fill=-1), floats(),
                 longs((2, 2)), longs(fill=-1), longs(), longs(fill=-1), longs(),
                 floats((WHERE_WIRES,)), floats((4,)), floats((2,)), longs((2,)),
                 torch.full((*shape, int(percepts)), -1, dtype=torch.int32, device=device), floats((int(percepts),)),
@@ -190,6 +190,21 @@ class STMChunks:
                 floats((STATE_WIRES,)),
                 floats(),
                 longs())
+
+    @staticmethod
+    def block_ends(batch, caps, device):
+        """Inventory geometry shared by every node, including empty blocks."""
+        ends = torch.tensor(tuple(caps), dtype=torch.long, device=device).cumsum(0)
+        return ends[None].repeat(int(batch), 1)
+
+    @staticmethod
+    def orders(state):
+        """Only a rowless expression carries a result witness. A concept
+        always takes its order from the inventory that owns its seat."""
+        rows, ends = state[STMChunks.ROWS], state[STMChunks.BLOCK_ENDS]
+        ranks = (rows[..., None] >= ends[:, None, :]).sum(-1)
+        seated = torch.where(ranks < ends.shape[1], ranks, -1)
+        return torch.where(rows >= 0, seated, state[STMChunks.EXPRESSION])
 
     @staticmethod
     def nodes(capacity):
@@ -253,7 +268,7 @@ class STMChunks:
         gather = STMChunks.gather
         intension = gather(state[STMChunks.BUFFER], safe) * valid[..., None]
         evidence = gather(state[STMChunks.TRUTH], safe) * valid[..., None]
-        order = torch.where(valid, gather(state[STMChunks.ORDERS], safe), -1)
+        order = torch.where(valid, gather(STMChunks.orders(state), safe), -1)
         concept = torch.where(valid, gather(state[STMChunks.ROWS], safe), -1)
         identity = torch.where(valid, gather(state[STMChunks.IDENTITY], safe), -1)
         activity = gather(state[STMChunks.ACTIVATIONS], safe) * valid
@@ -513,7 +528,7 @@ class STMChunks:
             mask = held.reshape(*held.shape, *([1] * (value.ndim - 2)))
             return torch.where(mask, value, fill)
         return dict(held=held, root=root, nodes=keep(STMChunks.BUFFER), children=keep(STMChunks.CHILDREN, -1),
-                    operator=keep(STMChunks.OPERATOR, -1), orders=keep(STMChunks.ORDERS, -1),
+                    operator=keep(STMChunks.OPERATOR, -1), orders=torch.where(held, STMChunks.orders(state), -1),
                     truth=keep(STMChunks.TRUTH), where=keep(STMChunks.WHERE), when=keep(STMChunks.WHEN))
 
     @staticmethod
@@ -759,13 +774,16 @@ class STMChunks:
         """Return ``(stack_view, stack_indices)`` while computing stack indices once."""
         indices = STMChunks.stack_indices(state)
         result = []
-        for field, value in enumerate(state[:6]):
+        # Keep the six-field read interface used by the chooser and checkpoints.
+        # The grammar reads the same live order as the conceptual operand.
+        orders = STMChunks.orders(state)
+        for field, value in enumerate((*state[:2], orders, orders, *state[4:6])):
             if field == STMChunks.DEPTH:
                 result.append(value)
                 continue
             member = STMChunks.gather(value, indices.clamp_min(0))
             mask = (indices >= 0).reshape(*indices.shape, *([1]*(value.ndim-2)))
-            result.append(torch.where(mask, member, -1 if field in (STMChunks.ORDERS, STMChunks.GRAMMAR, STMChunks.ROWS) else 0))
+            result.append(torch.where(mask, member, -1 if field in (2, 3, STMChunks.ROWS) else 0))
         return tuple(result), indices
 
     @staticmethod
@@ -823,8 +841,8 @@ class STMChunks:
         kinds = STMChunks.gather(state[STMChunks.REFS][..., 0], indices.clamp_min(0))      # [B, C, 2]
         kinds = torch.where(present[..., None], kinds, 0)
         buffer = view[STMChunks.BUFFER]
-        scalars = torch.stack((present.to(buffer), (view[STMChunks.ORDERS] + 1).to(buffer),
-                               (view[STMChunks.GRAMMAR] + 1).to(buffer), view[STMChunks.ACTIVATIONS].to(buffer),
+        scalars = torch.stack((present.to(buffer), (view[2] + 1).to(buffer),
+                               (view[3] + 1).to(buffer), view[STMChunks.ACTIVATIONS].to(buffer),
                                *kinds.to(buffer).unbind(-1)), -1)
         entries = torch.cat((buffer, scalars), -1).flatten(1)
         return torch.cat((entries, view[STMChunks.DEPTH].to(buffer)[:, None]), -1)
@@ -932,7 +950,10 @@ class STMChunks:
         active = index >= 0
         result = list(state)
         b = value.shape[0]
-        defaults = {STMChunks.BUFFER:value, STMChunks.ORDERS:order, STMChunks.GRAMMAR:grammar_order, STMChunks.ROWS:row,
+        if order is not None and row is not None:
+            order = torch.where(torch.as_tensor(row, device=index.device) >= 0, -1,
+                                torch.as_tensor(order, device=index.device))
+        defaults = {STMChunks.BUFFER:value, STMChunks.EXPRESSION:order, STMChunks.ROWS:row,
                     STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
                     STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:truth,
                     STMChunks.STATE:chunk_state}
@@ -1015,7 +1036,7 @@ class STMChunks:
         index = STMChunks.at(state)
         gate = gate.reshape(-1).bool() & (index >= 0) & (row.reshape(-1) >= 0)
         result = list(state)
-        for field, member in ((STMChunks.BUFFER,value), (STMChunks.ROWS,row), (STMChunks.ORDERS,order), (STMChunks.ACTIVATIONS,activation)):
+        for field, member in ((STMChunks.BUFFER,value), (STMChunks.ROWS,row), (STMChunks.EXPRESSION,torch.full_like(row, -1)), (STMChunks.ACTIVATIONS,activation)):
             result[field] = STMChunks.write(state[field], index, member.reshape(value.shape[0], *state[field].shape[2:]), gate)
         return tuple(result)
 
@@ -1107,7 +1128,7 @@ class STMChunks:
         values = torch.cat((values, STMChunks.gather(state[STMChunks.BUFFER], nodes).to(mention)), 1)
         offered = torch.cat((ids >= 0, present), 1)
         ids = torch.cat((ids, torch.where(present, state[STMChunks.IDENTITY].gather(1, nodes), -1)), 1)
-        ranks = torch.cat((ranks, torch.where(present, state[STMChunks.ORDERS].gather(1, nodes), -1)), 1)
+        ranks = torch.cat((ranks, torch.where(present, STMChunks.orders(state).gather(1, nodes), -1)), 1)
         own = mention[:, :, None]
         candidates = values[:, None].expand(batch, positions, -1, width)
         available = offered[:, None].expand(batch, positions, -1)
@@ -1203,12 +1224,9 @@ class STMChunks:
         operator = getattr(choice, 'operator', None)
         result[STMChunks.OPERATOR] = STMChunks.write(
             result[STMChunks.OPERATOR], target, torch.full_like(node, -1) if operator is None else operator, valid)
-        previous = STMChunks.gather(state[STMChunks.GRAMMAR], source.clamp_min(0)[:, None])[:, 0]
-        pair = torch.stack((STMChunks.gather(state[STMChunks.GRAMMAR], newest.clamp_min(0)[:, None])[:, 0],
-                            STMChunks.gather(state[STMChunks.GRAMMAR], older.clamp_min(0)[:, None])[:, 0]), -1)
-        grammar = torch.where(binary, torch.where((pair >= 0).all(-1), pair.amax(-1)+1, -1),
-                              torch.where(previous >= 0, previous+1, -1))
-        for field, member in ((STMChunks.GRAMMAR,grammar), (STMChunks.ORDERS,choice.order),
+        expression = choice.order if choice.order is not None else STMChunks.gather(
+            STMChunks.orders(state), source.clamp_min(0)[:, None])[:, 0]
+        for field, member in ((STMChunks.EXPRESSION,expression),
                                (STMChunks.ROWS,torch.full_like(newest,-1)), (STMChunks.ACTIVATIONS,choice.candidate.new_zeros(len(newest)))):
             if member is not None:
                 result[field] = STMChunks.write(result[field], target, member, valid)
@@ -1653,7 +1671,7 @@ class Memory(MemoryStore, nn.Module):
     class Ideas(ClauseRows, EntryRead, _CountedRows, MemoryStore, Layer):
         """The common idea store across orders; durability and working syntax have separate owners."""
         address_domain = 'name-v1'
-        columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names', 'order')
+        columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names')
         caches = ('_observation_revision', '_coordinate_counts', '_coordinate_joint')
         auxiliary = {'count': 'occupied seats', 'names_issued': 'row names issued',
             'percept_layout': 'construction geometry', 'truth_schema': 'checkpoint layout',
@@ -1686,7 +1704,6 @@ class Memory(MemoryStore, nn.Module):
             # A row is named by a count of the names issued. Its time is what
             # the idea holds of its percepts' own; the store writes none.
             self.register_buffer('row_names',torch.full((self.capacity,),-1,dtype=torch.long))
-            self.register_buffer('order', torch.full((self.capacity,), -1, dtype=torch.int8))
             self.register_buffer('names_issued', torch.tensor(0,dtype=torch.long))
             self.register_buffer('percept_layout', torch.tensor(self.percept_width,dtype=torch.long))
             self.register_buffer('truth_schema', torch.tensor(19,dtype=torch.long))
@@ -1845,15 +1862,36 @@ class Memory(MemoryStore, nn.Module):
 
         @property
         def _idea_revision(self):
-            return id(self.slots), self.slots._version, id(self.referent), self.referent._version, id(self.order), self.order._version, len(self)
+            return id(self.slots), self.slots._version, id(self.referent), self.referent._version, len(self)
 
-        def _observation_order(self, owner, pair, row=None):
-            if row is not None:
-                stored = int(self.order[int(row)])
-                if stored >= 0:
-                    return stored
-            reference = self._decode_referent(*pair)
-            return 0 if reference is None or owner is None else max(0, owner._concept_source_order(reference))
+        def _order_at(self, row):
+            # The payload of an empty reference can describe a free expression.
+            # A live pointer always takes the other branch of this tagged union.
+            kind, value = self._occupied_referents()[2][row]
+            if kind == 0:
+                return value
+            return self.order_of_row(row)
+
+        @property
+        def order(self):
+            """Compatibility view. No per-pointer order column is persisted."""
+            n = len(self)
+            result = self.referent.new_full((self.capacity,), -1)
+            result[:n] = self.referent.new_tensor([self._order_at(i) for i in range(n)])
+            return result
+
+        def _resolved_orders(self):
+            return self.referent.new_tensor([self.order_of_row(row) for row in range(len(self))])
+
+        def _import_legacy_orders(self, state, prefix):
+            legacy = state.pop(prefix + 'order', None)
+            if legacy is None:
+                return
+            refs = state[prefix + 'referent'].clone()
+            if legacy.shape != refs.shape[:1] or legacy.dtype != torch.int8:
+                raise ValueError('invalid legacy idea order column')
+            refs[:, 1] = torch.where(refs[:, 0] == 0, legacy.to(refs), refs[:, 1])
+            state[prefix + 'referent'] = refs
 
         def _ensure_observations(self):
             if self._observation_revision == self._idea_revision:
@@ -1861,16 +1899,7 @@ class Memory(MemoryStore, nn.Module):
             n = len(self)
             support = (self.slots[:n].detach() >= .3).float()
             owner = self.owner()
-            if n == 0:
-                orders = self.referent.new_zeros(0)
-            else:
-                stored = self.order[:n].to(device=self.referent.device, dtype=torch.long)
-                if owner is None:
-                    orders = torch.where(stored >= 0, stored, 0)
-                else:
-                    fallback = [self._observation_order(owner, pair) for pair in self.referent[:n].tolist()]
-                    fallback_t = self.referent.new_tensor(fallback)
-                    orders = torch.where(stored >= 0, stored, fallback_t)
+            orders = self._resolved_orders().clamp_min(0)
             count = 1 if owner is None else len(owner._order_caps())
             if n:
                 count = max(count, int(orders.max().item()) + 1)
@@ -1901,7 +1930,7 @@ class Memory(MemoryStore, nn.Module):
 
         def _append_cached(self, row, valid, reference):
             if valid:
-                order = self._observation_order(self.owner(), reference, row=row)
+                order = max(0, self.order_of_row(row))
                 if order >= len(self._coordinate_counts):
                     self._observation_revision = None
                     return
@@ -1916,7 +1945,7 @@ class Memory(MemoryStore, nn.Module):
             if not 0 <= count <= self.capacity or refs.shape != self.referent.shape:
                 raise ValueError('invalid idea referent checkpoint column')
             kinds, values = refs[:count].unbind(-1)
-            valid = ((values == -1) & (kinds == 0)) | ((kinds == SYMBOL) & (values > 0))
+            valid = ((values >= -1) & (values <= 127) & (kinds == 0)) | ((kinds == SYMBOL) & (values > 0))
             valid |= (kinds == IDENTITY) & (values >= 0)
             valid |= (kinds == OCCURRENCE) & torch.isin(values, names[:count].to(values))
             if not bool(valid.all()):
@@ -1955,9 +1984,13 @@ class Memory(MemoryStore, nn.Module):
             if reference is None:
                 idx = int(row)
                 if 0 <= idx < len(self):
-                    stored = int(self.order[idx])
+                    stored = self._occupied_referents()[2][idx][1]
                     if stored >= 0:
                         return stored
+                    if owner is not None and self.episodic_capacity:
+                        alloc = owner._concept_allocator
+                        orders = (alloc.order_of(cid) for cid in self.episodic_concepts[idx].tolist() if cid >= 0)
+                        return max(orders, default=-1) + 1
                 return 0
             seen = set() if seen is None else set(seen)
             name = ('occurrence', self.address_domain, self.row_name(row))
@@ -1967,7 +2000,7 @@ class Memory(MemoryStore, nn.Module):
             if reference[0] == 'ltm':
                 target = self.location(reference)
                 return -1 if target is None else self.order_of_row(target,seen)
-            return 0 if owner is None else owner._concept_allocator.order_of(reference[1], seen)
+            return -1 if owner is None else owner._concept_allocator.order_of(reference[1], seen)
 
         def occurrence_of(self, index):
             if isinstance(index,tuple) and index[:1] == ('sym',):
@@ -2156,7 +2189,7 @@ class Memory(MemoryStore, nn.Module):
             if active_only:
                 live = live & (self.activity[:n] > 0)
             if order is not None:
-                live = live & (self.order[:n] == int(order))
+                live = live & (self._resolved_orders() == int(order))
             scores = torch.where(live[None], scores, -torch.inf)
             scores = torch.where(scores >= float(min_score), scores, -torch.inf)
             top_scores, top_idx = torch.topk(scores, k, dim=-1)
@@ -2267,7 +2300,8 @@ class Memory(MemoryStore, nn.Module):
             if len(self)+len(values)>self.capacity:
                 raise OverflowError('LTM0 construction capacity exhausted; forgetting is required')
             first=len(self)
-            clamped_order = max(-1, min(127, int(order)))
+            if reference[0] == 0:
+                reference = (0, max(-1, min(127, int(order))))
             for value in values:
                 row=len(self)
                 cache = self._append_cache_state()
@@ -2275,12 +2309,11 @@ class Memory(MemoryStore, nn.Module):
                 self.trust[row]=value
                 self._record_host_scalar('trust', '_trust_host_cache', row, value)
                 self._write_referent(row, reference)
-                self.order[row] = clamped_order
                 self._write_count(row + 1)
-                self._append_cached(row, cache, reference)
                 if entry is not None:
                     for name,data in zip(('episodic_concepts','episodic_values'),entry):
                         getattr(self,name)[row].copy_(data.detach())
+                self._append_cached(row, cache, reference)
                 from MemoryActivity import written
                 written(self,row,surprise)
                 if meaning is not None:
@@ -2299,7 +2332,7 @@ class Memory(MemoryStore, nn.Module):
             if row is None:
                 raise ValueError('the selected STM idea expired before sentence close')
             reference = self._reference_value(referent)
-            row_order = int(source.order[row]) if hasattr(source, 'order') else -1
+            row_order = source._order_at(row)
             return self._append_point(source.slots[row], pair, reference, episode, surprise, None, order=row_order)
 
         def _write_point(self, row, point):
@@ -2461,8 +2494,7 @@ class Memory(MemoryStore, nn.Module):
                 if int(state[prefix + 'truth_schema']) != int(self.truth_schema):
                     raise ValueError('Ideas checkpoint layout of before the one clock is refused')
                 self.validate_referents(state, prefix, state[prefix + 'row_names'])
-                if prefix + 'order' not in state:
-                    state[prefix + 'order'] = torch.full_like(self.order, -1)
+                self._import_legacy_orders(state, prefix)
                 self.__dict__.pop('_next_row_name', None)
             super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
@@ -2518,7 +2550,7 @@ class Memory(MemoryStore, nn.Module):
             for name in self.columns:
                 value = getattr(self, name)
                 retained = value.index_select(0, keep) if keep.numel() else None
-                value.fill_(-1 if name in ('episodic_concepts', 'order') else 0)
+                value.fill_(-1 if name == 'episodic_concepts' else 0)
                 if name == 'referent':
                     value[:, 1] = -1
                 if retained is not None:
@@ -3637,7 +3669,7 @@ class ShortTermMemory(Memory, Layer):
         return tuple(source.new_empty(width, source.shape[0], *source.shape[2:])
                      for source in (parts, wholes))
 
-    def __init__(self, batch=1, capacity=None, concept_dim=0, nodes=None):
+    def __init__(self, batch=1, capacity=None, concept_dim=0, nodes=None, order_caps=()):
         super().__init__(nInput=0, nOutput=0)
         # Construction bound: nStreams × stmCapacity (default eight) × D.
         # The same fixed tensors serve parsing, recent entries and recall.
@@ -3651,8 +3683,9 @@ class ShortTermMemory(Memory, Layer):
         if nodes is None:
             nodes = TheXMLConfig.space('ConceptualSpace', 'stmNodes', default=0) or 0
         self._init_nodes = max(STMChunks.nodes(self._init_capacity), int(nodes))
+        self._order_caps = tuple(order_caps)
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
-                batch, self._init_capacity, concept_dim, nodes=self._init_nodes)):
+                batch, self._init_capacity, concept_dim, nodes=self._init_nodes, order_caps=self._order_caps)):
             self.register_buffer('_live_'+name, value, persistent=False)
         self._live_capacity = self._init_capacity
         self._live_max_depth_host = 0
@@ -3690,7 +3723,7 @@ class ShortTermMemory(Memory, Layer):
             return
         dev = self._live_buffer.device if device is None else torch.device(device)
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
-                batch, self._init_capacity, self._init_concept_dim, nodes=self._init_nodes)):
+                batch, self._init_capacity, self._init_concept_dim, nodes=self._init_nodes, order_caps=self._order_caps)):
             self.register_buffer('_live_' + name, value.to(dev), persistent=False)
         self._init_batch = self._active_batch = batch
         self._live_max_depth_host = 0
@@ -3829,21 +3862,17 @@ class ShortTermMemory(Memory, Layer):
     def _depth(self, value):
         self._set_member('depth', value)
 
-    @property
-    def _orders(self):
-        return self._live_orders[:self._active_batch]
-
-    @_orders.setter
-    def _orders(self, value):
-        self._set_member('orders', value)
+    def configure_inventory(self, caps):
+        self._order_caps = tuple(caps)
+        self._live_block_ends = STMChunks.block_ends(self._init_batch, caps, self._live_buffer.device)
 
     @property
-    def _grammar_orders(self):
-        return self._live_grammar_orders[:self._active_batch]
+    def _expression(self):
+        return self._live_expression[:self._active_batch]
 
-    @_grammar_orders.setter
-    def _grammar_orders(self, value):
-        self._set_member('grammar_orders', value)
+    @_expression.setter
+    def _expression(self, value):
+        self._set_member('expression', value)
 
     @property
     def _concept_rows(self):
@@ -3955,12 +3984,6 @@ class ShortTermMemory(Memory, Layer):
             value = value.to(self._buffer.device)
             self._clause_state = value
         return value
-
-    def ensure_order_state(self):
-        for slab in (self._orders, self._grammar_orders):
-            if slab.shape != self._buffer.shape[:2] or slab.device != self._buffer.device:
-                raise ValueError('STM order state disagrees with its construction')
-        return self._orders, self._grammar_orders
 
     def ensure_reference_state(self):
         for slab in (self._concept_rows, self._concept_activations):
@@ -4379,7 +4402,7 @@ class ShortTermMemory(Memory, Layer):
             row = ideas_store.append_idea(
                 self._live_buffer[s, node].detach(),
                 evidence=ev,
-                order=int(self._live_orders[s, node]),
+                order=int(STMChunks.orders(self.state)[s, node]),
             )
             node_to_name[node] = ideas_store.row_name(row)
         for node in nodes:
@@ -4852,10 +4875,13 @@ class LongTermMemory(Memory, Memory.Ideas):
             raise OverflowError('LTM0 construction capacity exhausted')
         names = torch.cat([names for _, _, names, _ in selections])
         referents = torch.cat([refs for _, _, _, refs in selections])
-        for column in ('slots', 'trust', 'activity', 'order', 'episodic_concepts', 'episodic_values'):
+        for column in ('slots', 'trust', 'activity', 'episodic_concepts', 'episodic_values'):
             values = [getattr(source, column).index_select(0, rows) for source, rows, _, _ in selections]
             getattr(self, column)[first:end].copy_(torch.cat(values))
-        self.referent[first:end].copy_(referents)
+        # Keep the expression witness only when both source and result are unseated.
+        original = torch.cat([source.referent.index_select(0, rows) for source, rows, _, _ in selections])
+        self.referent[first:end].copy_(torch.where((referents[:, :1] == 0) & (original[:, :1] == 0),
+                                                   original, referents))
         self.row_names[first:end].copy_(names)
         new_issued = max(self._names_issued_value(), int(names.amax().item()))
         self.names_issued.clamp_min_(new_issued)
@@ -4929,14 +4955,13 @@ class LongTermMemory(Memory, Memory.Ideas):
 
     def prepare_checkpoint(self,state,prefix):
         import warnings
+        self._import_legacy_orders(state, prefix)
         self.validate_checkpoint(state,prefix)
         allowed={*self.columns,*self.auxiliary}
         for key in tuple(state):
             if key.startswith(prefix) and key[len(prefix):] not in allowed:
                 state.pop(key)
                 warnings.warn('LTM0 checkpoint: dropped retired field or cache '+key[len(prefix):])
-        if prefix + 'order' not in state:
-            state[prefix + 'order'] = torch.full_like(self.order, -1)
         for name in self.columns:
             value,target=state.get(prefix+name),getattr(self,name)
             if value is None or value.shape != target.shape or value.dtype != target.dtype:

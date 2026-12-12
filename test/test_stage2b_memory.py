@@ -11,7 +11,7 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     # Use content width + WHERE_WIRES(12) + 4 = 32 so where/when bands exist natively.
     D = 32
     store = LTM0(D, capacity=8, percept_width=D, episodic_concepts=0)
-    assert 'order' in store.columns
+    assert 'order' not in store.columns and 'order' not in store.state_dict()
     assert store.episodic_capacity == 0
 
     vec_a = torch.zeros(D)
@@ -27,8 +27,8 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     row_a = store.append_idea(vec_a, trust=0.8, referent=('sym', 5), order=0)
     row_b = store.append_idea(vec_b, trust=-0.6, referent=('id', 9), order=2)
 
-    assert int(store.order[row_a]) == 0
-    assert int(store.order[row_b]) == 2
+    # No inventory is attached to this standalone store.
+    assert int(store.order[row_a]) == int(store.order[row_b]) == -1
     assert store.intension.data_ptr() == store.slots.data_ptr()
     torch.testing.assert_close(store.evidence[row_a], torch.tensor([0.8, 0.0]))
     torch.testing.assert_close(store.evidence[row_b], torch.tensor([0.0, 0.6]))
@@ -65,7 +65,7 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     # Compaction preserves order and drops unselected slots cleanly.
     store.compact_rows([row_b])
     assert len(store) == 1
-    assert int(store.order[0]) == 2 and int(store.order[1]) == -1
+    assert int(store.identity_ids[0]) == 9 and int(store.order[1]) == -1
 
 
 def test_basic_model_xml_retires_episodic_concepts():
@@ -159,7 +159,7 @@ def test_stm_flat_view_and_export_m0_order():
 
     torch.manual_seed(0)
     B, C, D = 2, 4, 8
-    stm = ShortTermMemory(batch=B, capacity=C, concept_dim=D)
+    stm = ShortTermMemory(batch=B, capacity=C, concept_dim=D, order_caps=(4, 1, 1))
     x0 = torch.randn(B, D)
     x1 = torch.randn(B, D)
     gate_all = torch.ones(B, dtype=torch.bool)

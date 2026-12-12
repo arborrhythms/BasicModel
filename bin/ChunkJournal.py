@@ -196,7 +196,7 @@ def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
                id_cursor, free_count, has_cursor):
     """Pure-tensor core of ChunkJournal.push for whole-region compilation."""
     physical = chunks.at(state)
-    order = chunks.gather(state[chunks.ORDERS], physical.clamp_min(0)[:, None])[:, 0]
+    order = chunks.gather(chunks.orders(state), physical.clamp_min(0)[:, None])[:, 0]
     pending = (torch.zeros_like(word, dtype=torch.bool) if not has_pending else
                (word[:, None] == pending_ids[None]).any(-1) & word.ge(0))
     named = gate.reshape(-1).bool() & ((order == 1) | pending)

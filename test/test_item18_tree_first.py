@@ -166,7 +166,7 @@ def test_1_word_deposit_keeps_its_value_row_and_order(tmp_path, monkeypatch, eag
         if active.any():
             expected = incoming[-1]
             actual = STMChunks.stack_view(state)
-            for column in (STMChunks.ROWS, STMChunks.ORDERS):
+            for column in (STMChunks.ROWS, STMChunks.EXPRESSION):
                 torch.testing.assert_close(actual[column][active, 0], expected[column][active, 0], rtol=0, atol=0)
             value = expected[0][:, 0].clone()
             start = model.symbolSpace.ltm_store.when_start

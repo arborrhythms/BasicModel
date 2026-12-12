@@ -87,7 +87,7 @@ def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoi
         expected_resolved = 0 if ord_val == -1 else ord_val
         assert store.order_of_row(idx) == expected_resolved
 
-    # Verify _ensure_observations cache uses the stored order column.
+    # Verify _ensure_observations cache uses unseated expression witnesses.
     store._ensure_observations()
     assert store._coordinate_counts.shape == (4, width)
     assert float(store._coordinate_counts[3, WHERE_WIRES + WHEN_WIRES + 4]) == 1.0
@@ -106,7 +106,9 @@ def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoi
     reloaded.load_state_dict(saved)
     assert reloaded.order[:5].tolist() == [-1, 0, 1, 2, 3]
 
-    legacy_saved = {k: v.clone() for k, v in saved.items() if k != "order"}
+    assert "order" not in saved
+    legacy_saved = {k: v.clone() for k, v in saved.items()}
+    legacy_saved["referent"][:, 1] = -1  # legacy unseated rows without witnesses
     backfilled = LongTermMemory(width, capacity=16, percept_width=WHERE_WIRES + WHEN_WIRES, relation_capacity=16)
     backfilled.load_state_dict(legacy_saved)
     assert backfilled.order[:5].tolist() == [-1, -1, -1, -1, -1]
@@ -138,7 +140,7 @@ def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoi
     assert int(store.order[list(retained)[0]]) == 2
 
 
-def test_memory_consolidation_prefers_stored_order():
+def test_memory_consolidation_keeps_unseated_expression_order():
     import MemoryConsolidation
     from part_fixtures import native_store
 
@@ -209,3 +211,39 @@ def test_stm_exports_and_retrieved_cache():
     mtm.bind_links.sweep_deleted(0)
     assert not bool(mtm.bind_links.sigma_active[0, slot])
     assert mtm.bind_links.binding_slot_of(0, 10) == -1
+
+
+def test_recall_and_consolidation_follow_seat_despite_stale_checkpoint_order():
+    import MemoryConsolidation
+    from part_fixtures import native_store
+    store, _ = native_store(width=4, capacity=8, order_limit=4)
+    owner = store._concept_owner()
+    symbol = owner.new_concept(order=2)
+    seat = owner._csw_concept_row(2, symbol)
+    assert owner._row_order(seat) == 2
+    point = torch.tensor([1., .5, .0, .0])
+    store.append_idea(point, trust=.5)
+    row = store.append_idea(point, referent=('sym', symbol), trust=1., surprise=.95, order=1)
+    legacy = {k: v.clone() for k, v in store.state_dict().items()}
+    legacy['order'] = torch.full((store.capacity,), 1, dtype=torch.int8)
+    store.load_state_dict(legacy, strict=True)
+    store.compact_rows([row])
+    assert store.order_of_row(0) == 2
+    assert store.recall_intension(point, order=2, top_k=1)[1].item() == 0
+    assert store.recall_intension(point, order=1, top_k=1)[1].item() == -1
+    assert len(MemoryConsolidation.consolidate(owner, store, rows=[0], written_now=True)) == 1
+    assert owner.symbol_order(store.referent_of(0)[1]) == 2
+
+
+def test_stm_uses_current_seat_and_preserves_unseated_expression_through_reset():
+    from Memory import STMChunks as C
+    state = C.empty(2, 3, 4, order_caps=(2, 0, 3))
+    gate = torch.ones(2, dtype=torch.bool)
+    state, _ = C.deposit(state, torch.ones(2, 4), gate, row=torch.tensor([2, -1]), order=1)
+    assert C.orders(state)[:, 0].tolist() == [2, 1]
+    assert state[C.EXPRESSION][:, 0].tolist() == [-1, 1]
+    state[C.ROWS][0, 0] = 0
+    assert C.clause(state)['orders'][:, 0].tolist() == [0, 1]
+    state = C.soft_reset_rows(state, torch.tensor([True, False]))
+    assert C.orders(state)[:, 0].tolist() == [-1, 1]
+    assert state[C.BLOCK_ENDS].tolist() == [[2, 2, 5], [2, 2, 5]]

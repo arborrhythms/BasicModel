@@ -185,7 +185,7 @@ def _stm_tree(values, children, vine, *, capacity=4, operators=None):
     for slot, (value, pair) in enumerate(zip(values, children)):
         state[STMChunks.BUFFER][0, slot] = value
         state[STMChunks.CHILDREN][0, slot] = torch.tensor(pair)
-        state[STMChunks.ORDERS][0, slot] = 0 if pair[0] < 0 else 1
+        state[STMChunks.EXPRESSION][0, slot] = 0 if pair[0] < 0 else 1
         if operators is not None:
             state[STMChunks.OPERATOR][0, slot] = operators[slot]
     for place, slot in enumerate(vine):

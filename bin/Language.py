@@ -13091,8 +13091,8 @@ class LanguageSpace(nn.Module):
         P = held_ids.shape[1]
         bound_place = route.get('chunk', torch.full_like(position, -1))
         bound_chunk = torch.where(bound_place >= P, bound_place - P, -1)
-        in_tree = (STMChunks.gather(chunks[field], bound_chunk.clamp_min(0)[:, None])[:, 0]
-                   for field in (STMChunks.IDENTITY, STMChunks.ORDERS, STMChunks.TIMELINE))
+        in_tree = (STMChunks.gather(table, bound_chunk.clamp_min(0)[:, None])[:, 0]
+                   for table in (chunks[STMChunks.IDENTITY], STMChunks.orders(chunks), chunks[STMChunks.TIMELINE]))
         def held(table, tree):
             told = (table.gather(1, bound_place.clamp(0, P-1)[:, None])[:, 0] if P
                     else torch.full_like(bound_place, -1))

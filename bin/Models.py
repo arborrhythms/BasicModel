@@ -7613,7 +7613,7 @@ class BasicModel(BaseModel):
         elif whats.shape[-1] < stm_width:
             whats = F.pad(whats, (0, stm_width - whats.shape[-1]))
 
-        stm_state = STMChunks.empty(K, capacity, stm_width, device=dev, dtype=dtype)
+        stm_state = STMChunks.empty(K, capacity, stm_width, device=dev, dtype=dtype, order_caps=getattr(stm_mod, "_order_caps", ()))
         rows_t = torch.tensor([r.concept_row for r in sup.readings], dtype=torch.long, device=dev)
         acts_t = sup.probabilities.to(device=dev, dtype=dtype)
         gate_t = torch.ones(K, dtype=torch.bool, device=dev)
@@ -9744,7 +9744,7 @@ class BasicModel(BaseModel):
                 raise ValueError("orders length must match symbol_rows")
 
         capacity = max(2, int(getattr(stm_mod, "_init_capacity", getattr(stm_mod, "capacity", 8))), len(rows_list))
-        stm_state = STMChunks.empty(1, capacity, stm_width, device=dev, dtype=dtype)
+        stm_state = STMChunks.empty(1, capacity, stm_width, device=dev, dtype=dtype, order_caps=getattr(stm_mod, "_order_caps", ()))
         previous_unary = torch.full((1, capacity), -1, dtype=torch.long, device=dev)
         step_budget = (
             max(2, len(rows_list))
@@ -9905,7 +9905,7 @@ class BasicModel(BaseModel):
             )
             ltm_row = None
             if commit_ltm and root_slot >= 0 and getattr(self, "ltm", None) is not None:
-                root_order = int(stm_state[STMChunks.ORDERS][0, root_slot].item())
+                root_order = int(STMChunks.orders(stm_state)[0, root_slot].item())
                 ltm_row = self.ltm.append_idea(root.detach(), trust=1.0, order=root_order)
 
         return dict(

@@ -14,7 +14,7 @@ from Spaces import ConceptualSpace
 def test_repeated_compiled_push_ignores_host_depth_and_keeps_tensor_state(capacity, backend):
     eager = SimpleNamespace(stm=ShortTermMemory(batch=2, capacity=capacity, concept_dim=3))
     owner = SimpleNamespace(stm=ShortTermMemory(batch=2, capacity=capacity, concept_dim=3))
-    names = ('_buffer', '_depth', '_orders', '_grammar_orders',
+    names = ('_buffer', '_depth', '_expression', '_live_block_ends',
              '_concept_rows', '_concept_activations')
     def push(idea, order, grammar, concept, activation):
         ConceptualSpace._stm_shift_and_push(owner, idea, order, grammar, concept, activation)
