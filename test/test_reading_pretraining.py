@@ -115,7 +115,12 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
     from Layers import Error
     from test_item17_places import model_for, nominate
     from test_item18_expect import read
-    model = model_for(tmp_path, monkeypatch)
+    # This measures the gradient on a fixation. A completely free operator
+    # draw can finish without a single look. Leave its request and every
+    # occurrence choice free while supplying the look/enqueue mechanism.
+    model = model_for(tmp_path, monkeypatch, rules='look enqueue')
+    from reading_fixtures import take_binary_rules
+    take_binary_rules(model, monkeypatch)
     try:
         nominate(model, ('This', 'is', 'This is'))
         policy = []

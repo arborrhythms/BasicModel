@@ -284,7 +284,12 @@ def word_activity(field, concepts, known, extent, own, bank, general=False, elig
     word = torch.where(torch.isfinite(word).any(-1, keepdim=True), word, fallback)
     unknown = torch.where(~known & (presence > 0), presence.to(torch.float32), -torch.inf)
     if general:
-        return torch.where(known, word, unknown)
+        # A spatial request scores each observed occurrence separately.
+        # A different word with positive support must not hide a percept
+        # whose concept is silent at this location. Unobserved places and
+        # negative evidence are still excluded.
+        located = torch.where(torch.isfinite(word), word, fallback)
+        return torch.where(known, located, unknown)
     returned = torch.isfinite(word) if eligible is None else torch.isfinite(word) & eligible
     return torch.where(returned.any(-1, keepdim=True), word, unknown)
 
@@ -2246,7 +2251,10 @@ class Attends:
                     own, memory, stream, word_slots, turn, primed,
                     kind=kind_arg)
         # The round's record: one row a round, a look's or a push's.
-        choice = dict(pushed, scores=words.detach())
+        # The free-reading lesson charges travel on the live distribution,
+        # independently of which occurrence the policy happened to draw.
+        track = model.training and getattr(model, '_reading_lesson_active', False)
+        choice = dict(pushed, scores=words if track else words.detach())
         if Attends._should_record_look_requests(self.model):
             choice['request'] = request.detach()
         next_field = torch.where(found[:, None, None], next_field, inputs.current)
