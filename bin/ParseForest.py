@@ -28,9 +28,10 @@ def held(run):
 class ParseForest:
     """``runs``: by unit, the delimiter units read after it (slot ``u + 1``)
     and before the first (slot 0), as ``unit_runs`` holds them. A composed
-    node holds, between each two children, the run read after the left one
-    (``between``); the sentence holds the runs before its first leaf and
-    after its last (``before``, ``after``), and between its roots."""
+    node holds the runs between its children (``between``). A delimiter
+    read as a leaf contributes its own percept at its traversal position.
+    The sentence holds the runs before its first leaf, after its last
+    and between roots."""
     def __init__(self, actions, records, words, pairs, roots, columns, language, runs=None):
         from PartsOfSpeech import operation_name
         self.actions = actions
@@ -67,6 +68,22 @@ class ParseForest:
             self._hold_runs(self.runs)
 
     def _hold_runs(self, runs):
+        # Slot u holds the run starting at source unit u. A pushed
+        # delimiter travels with its leaf, even across a transposition.
+        # Runs without pushed leaves retain their original edge placement.
+        units = set(self.units)
+        self._leaf_runs = {}
+        edges = []
+        for start, run in enumerate(runs):
+            edge = []
+            for offset, percept in enumerate(run):
+                unit = start + offset
+                if unit in units:
+                    self._leaf_runs[unit] = (percept,)
+                else:
+                    edge.append(percept)
+            edges.append(tuple(edge))
+        self._edges = edges
         extent = {}
         for at in self.visits:
             kind, _, word = self.steps[at]
@@ -75,23 +92,24 @@ class ParseForest:
                 continue
             children = [extent[child] for child in self.operands[at] if child in extent]
             if children:
-                extent[at] = (min(lo for lo, _ in children), max(hi for _, hi in children))
-            self.between[at] = self._joined(runs, children)
-        self.between_roots = self._joined(runs, [extent[root] for root in self.roots if root in extent])
-        self.before = runs[0]
-        self.after = runs[max(self.units) + 1]
+                extent[at] = (children[0][0], children[-1][1])
+            self.between[at] = self._joined(children)
+        roots = [extent[root] for root in self.roots if root in extent]
+        self.between_roots = self._joined(roots)
+        self.before = edges[0] + (self._leaf_runs.get(roots[0][0], ()) if roots else ())
+        self.after = edges[max(self.units) + 1]
 
-    @staticmethod
-    def _joined(runs, children):
-        """The run read after each child where the next begins after it."""
-        return tuple(runs[left[1] + 1] if right[0] > left[1] else ()
+    def _joined(self, children):
+        """Use traversal endpoints, including the right child's leading delimiter."""
+        return tuple((self._edges[left[1] + 1] if right[0] > left[1] else ())
+                     + self._leaf_runs.get(right[0], ())
                      for left, right in zip(children, children[1:]))
 
     def pair_runs(self, pairs, units):
         """The run each of ``pairs`` holds, written in order (a relation
         operand indexes an earlier pair; ``units`` maps an occurrence's name
-        to its unit): between two constituents the run read after the left
-        where the right begins after it; none beside an operator."""
+        to its unit). Use the same joins as the surface walk. An operator
+        symbol contributes no surface run."""
         extent, out = [], []
         def span(ref):
             kind, value = ref
@@ -100,9 +118,9 @@ class ParseForest:
             return (units[value],) * 2 if kind == OCCURRENCE and value in units else None
         for left, right in pairs:
             a, b = span(left), span(right)
-            out.append(self.runs[a[1] + 1] if a and b and b[0] > a[1] else ())
+            out.append(self._joined((a, b))[0] if a and b else ())
             found = [x for x in (a, b) if x]
-            extent.append((min(x[0] for x in found), max(x[1] for x in found)) if found else None)
+            extent.append((found[0][0], found[-1][1]) if found else None)
         return out
 
     @property

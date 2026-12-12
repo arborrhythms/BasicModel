@@ -2103,9 +2103,6 @@ class Attends:
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)
-        next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows),
-                             detach=not (s.has_field_ops or s.has_act))
-        percepts, kept, where = self._seen(observation, bank, lit, looked, where, rows)
         prediction = surprise = costs = None
         measurements = {}
         if forecasts is not None:
@@ -2141,6 +2138,16 @@ class Attends:
         others = (probabilities.detach().gt(0).sum(-1) - 1).clamp_min(0)
         probability = probabilities.gather(1, index.clamp_min(0)[:, None])[:, 0]
         index = torch.where(rows, index, -1)
+        # Score and forecast the whole look, then carry the chosen reading
+        # into cognition. Pooling over readings here makes the same strongest
+        # word drive successive strokes, even when the selected place changes.
+        next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows), index,
+                             detach=not (s.has_field_ops or s.has_act))
+        if perceived.values.shape[2]:
+            batch = torch.arange(len(rows), device=index.device)
+            present = perceived.values[:, batch, index.clamp_min(0), 0] > 0
+            lit = torch.where(present | (index < 0)[None], lit, 0.)
+        percepts, kept, where = self._seen(observation, bank, lit, looked, where, rows)
         where = observation.observe_look(bank.where, index, where)
         alternatives = (others > 0) & rows & (index >= 0) & (self.supplied is None)
         occurrences = history.occurrences.append(index, alternatives, probability)

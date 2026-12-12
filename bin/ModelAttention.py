@@ -311,9 +311,8 @@ def stage_input(model):
                 wholes = sorted(set(int(v) for v in whole_space.property_rows_for_bytes(form)))
             return owner.interpret.lookup_word(parts, wholes, form=form, word_reading=True, reading=owner.reading(b))
         extents=[];known=[];identities=[];forms=[];concepts=[]
-        # A delimiter the cut stands alone is read but names no word.
-        delimiters = fi.get('unit_delimiters')
-        delimiters = delimiters.tolist() if torch.is_tensor(delimiters) else None
+        # Recurring delimiters have word identities just like other units.
+        # Keep the delimiter mask separately for the surface reading.
         for b in range(B):
             row=[];seen=[];row_ids=[];names=[];words=[]
             vocabulary = {} if not native_spans_available else None
@@ -328,8 +327,7 @@ def stage_input(model):
                 form=raw.decode('latin1')
                 if not native_spans_available:
                     row.append((lo,hi) if raw else (0,0))
-                delimiter = delimiters is not None and w < len(delimiters[b]) and delimiters[b][w]
-                word=found(b,w,form,lo,hi) if raw and not delimiter else None
+                word = found(b, w, form, lo, hi) if raw else None
                 seen.append(word is not None);words.append(-1 if word is None else int(word))
                 if not native_spans_available:
                     if form and form not in vocabulary:
