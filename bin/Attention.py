@@ -84,11 +84,15 @@ class ComposeRounds(NamedTuple):
     turn: torch.Tensor
     closed: torch.Tensor
     history: RoundHistory
+    #: Attention's own percepts ``[B, Proprioception.OWN]`` as the last
+    #: round wrote them; silent before a row's first round.
+    percepts: torch.Tensor
 
     @classmethod
     def empty(cls, keys, budget, operators):
+        from Proprioception import OWN
         return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
-                   RoundHistory.empty(keys, budget, operators))
+                   RoundHistory.empty(keys, budget, operators), keys.new_zeros((len(keys), OWN)))
 
     def choose(self, chooser, key, left, *, open_rows=None, push_open=None, tree_open=None,
                reverse_open=None, learned_legality=False, rule_exec=None, **options):
@@ -143,7 +147,7 @@ class ComposeRounds(NamedTuple):
                       looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
                       rule=rule, push=push, tree=tree, reverse=reverse, failed=failed)
         history = self.history.record(self.turn, choice)
-        return ComposeRounds(self.turn + 1, self.closed | ends, history), choice, rows, rule, push, tree
+        return ComposeRounds(self.turn + 1, self.closed | ends, history, self.percepts), choice, rows, rule, push, tree
 
 
 class SentenceReading:

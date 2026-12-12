@@ -17,7 +17,6 @@
   <architecture>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
-    <separateChooser>false</separateChooser>
     <!-- Keep proprioception's record of the last round for Attention to
          read (Alec, 2026-12-11). -->
     <useProprioception>true</useProprioception>
@@ -154,6 +153,9 @@
          no occurrence's share is held at its own activity and the request
          is taught from the first look. -->
     <requestReadStart>-6</requestReadStart>
+    <!-- Attention's own percepts: rows of proprioception it writes each
+         round and reads the next. They start silent (requestReadStart). -->
+    <attentionPercepts>16</attentionPercepts>
     <thoughtSearchExhaustion>1</thoughtSearchExhaustion>
 
     <!-- Reverse from the idea rather than replaying the forward grammar trace.

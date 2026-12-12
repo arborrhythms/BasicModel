@@ -98,7 +98,6 @@ def test_model_xml_default_projects_one_native_batch_and_steps_once(monkeypatch,
     TheData.load('xor')
     data = TheData
     model, _ = BaseModel.from_config('data/model.xml', data=data)
-    assert model.separate_chooser is False
     optimizer = model.getOptimizer(lr=.001)
     steps = []
     step = optimizer.step
@@ -115,7 +114,7 @@ def test_model_xml_default_projects_one_native_batch_and_steps_once(monkeypatch,
         assert result['projection']
         assert all(set(('cosine_before','fraction_projected','fraction_answer_removed')) <= set(row)
                    for row in result['projection'].values())
-        record('native-default-projection', dict(optimizer_steps=len(steps), separate_chooser=model.separate_chooser,
+        record('native-default-projection', dict(optimizer_steps=len(steps),
             projection=result['projection'], realized_steps=result['realized_steps']))
     finally:
         model.End()

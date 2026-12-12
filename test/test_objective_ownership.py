@@ -14,23 +14,9 @@ def test_expectation_does_not_write_its_context_or_routing():
     assert any(p.grad is not None and torch.count_nonzero(p.grad) for p in layer.parameters())
 
 
-def test_objectives_write_only_their_owners_even_with_shared_graphs():
-    from ObjectiveOwnership import backward_owned
-    representation, predictor, reader = [torch.nn.Parameter(torch.tensor(1.)) for _ in range(3)]
-    costs = {'reconstruction': representation,
-             'expectation': 100 * representation + 2 * predictor,
-             'output': 100 * representation + 3 * reader}
-    owners = {'reconstruction': (representation,), 'expectation': (predictor,), 'output': (reader,)}
-    backward_owned(costs, owners)
-    assert representation.grad.item() == 1
-    assert predictor.grad.item() == 2
-    assert reader.grad.item() == 3
-
-
 def test_answer_vocabulary_alias_keeps_perceptual_owner():
     from types import SimpleNamespace
     from Models import BasicModel
-    from ObjectiveOwnership import backward_owned
     vocabulary = torch.nn.Linear(2, 2, bias=False)
     output = torch.nn.Linear(2, 1, bias=False)
     output.add_module('_vocabulary', vocabulary)
@@ -39,10 +25,7 @@ def test_answer_vocabulary_alias_keeps_perceptual_owner():
     groups = BasicModel.objective_parameter_groups(model, optimizer)
     assert any(p is vocabulary.weight for p in groups['reconstruction'])
     assert not any(p is vocabulary.weight for p in groups['output'])
-    backward_owned({'reconstruction': vocabulary.weight.sum(),
-                    'output': output.weight.sum() + 7 * vocabulary.weight.sum()}, groups)
-    torch.testing.assert_close(vocabulary.weight.grad, torch.ones_like(vocabulary.weight))
-    torch.testing.assert_close(output.weight.grad, torch.ones_like(output.weight))
+    assert any(p is output.weight for p in groups['output'])
 
 
 def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_path):

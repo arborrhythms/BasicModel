@@ -523,7 +523,6 @@ The slow set, from those timings (durations in seconds, call phase):
 |---:|---|---|
 | 99 | weekly (slow contract) | `test/test_math_chain_section14.py::test_ordinary_initial_binding_distribution_includes_every_retained_candidate` |
 | 83 | default (certificate) | `test/test_math_chain.py::test_native_worked_document_trains_unforced_without_numeric_oracles` |
-| 70 | weekly (slow contract) | `test/test_trial_policy_ownership.py::test_sentence_and_batch_answer_leave_the_decoder_to_reconstruction[True]` |
 | 59 | weekly (slow contract) | `test/test_math_chain_repair.py::test_ordinary_driver_two_three_eight_stream_groups_after_single_write` |
 | 56 | weekly (slow contract) | `test/test_output_walk.py::test_walk_compiles_fullgraph_and_matches_eager` |
 | 39 | phase (copular identity, 2026-10-18) | `test/test_math_chain_section14.py::test_forced_ordinary_answer_fills_committed_question_without_its_own_episode` |

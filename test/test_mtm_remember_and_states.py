@@ -244,46 +244,44 @@ def test_remember_legality_needs_a_root_not_remembered_as_it_stands(tmp_path, mo
 
 
 def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly(tmp_path, monkeypatch):
-    for sep in (False, True):
-        model = _small_model(
-            tmp_path / f"tail_{int(sep)}",
-            monkeypatch,
-            rules_available="attend done enqueue remember",
-            architecture_overrides={"separateChooser": sep},
-        )
-        try:
-            att_net = model.attention_network
-            rr = model.request_read
-            groups = model.objective_parameter_groups(model.getOptimizer())
-            att_ids = {id(p) for p in groups["attention"]}
-            assert id(rr.tail_proj.weight) in att_ids
+    model = _small_model(
+        tmp_path,
+        monkeypatch,
+        rules_available="attend done enqueue remember",
+    )
+    try:
+        att_net = model.attention_network
+        rr = model.request_read
+        groups = model.objective_parameter_groups(model.getOptimizer())
+        att_ids = {id(p) for p in groups["attention"]}
+        assert id(rr.tail_proj.weight) in att_ids
 
-            V = int(model._concept_owner().nVectors)
-            D = int(model.conceptualSpace.concept_dim)
-            cog_base = CognitiveState.from_open(torch.zeros((1, V, 2)))
-            cog_a = CognitiveState.from_open(torch.zeros((1, V, 2)), bind_slots=4)
-            cog_a = cog_a.write_bind_seats(torch.ones((1, 4, 2)))
-            cog_b = cog_a.write_bind_seats(torch.tensor([[[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]]]))
-            found = torch.ones(1, dtype=torch.bool)
-            stm = STMChunks.empty(1, model.conceptualSpace.stm.capacity, D, percepts=2)
+        V = int(model._concept_owner().nVectors)
+        D = int(model.conceptualSpace.concept_dim)
+        cog_base = CognitiveState.from_open(torch.zeros((1, V, 2)))
+        cog_a = CognitiveState.from_open(torch.zeros((1, V, 2)), bind_slots=4)
+        cog_a = cog_a.write_bind_seats(torch.ones((1, 4, 2)))
+        cog_b = cog_a.write_bind_seats(torch.tensor([[[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]]]))
+        found = torch.ones(1, dtype=torch.bool)
+        stm = STMChunks.empty(1, model.conceptualSpace.stm.capacity, D, percepts=2)
 
-            # Zero-init parity: tail_proj starts at zero so reserved tail preserves parity.
-            h_base = att_net.encode_round(cog_base, found, stack=stm)
-            h_zero = att_net.encode_round(cog_a, found, stack=stm)
-            torch.testing.assert_close(h_base, h_zero)
+        # Zero-init parity: tail_proj starts at zero so reserved tail preserves parity.
+        h_base = att_net.encode_round(cog_base, found, stack=stm)
+        h_zero = att_net.encode_round(cog_a, found, stack=stm)
+        torch.testing.assert_close(h_base, h_zero)
 
-            with torch.no_grad():
-                rr.tail_proj.weight.fill_(0.15)
-            h_a = att_net.encode_round(cog_a, found, stack=stm)
-            h_b = att_net.encode_round(cog_b, found, stack=stm)
-            assert not torch.allclose(h_a, h_base)
-            assert not torch.allclose(h_a, h_b)
+        with torch.no_grad():
+            rr.tail_proj.weight.fill_(0.15)
+        h_a = att_net.encode_round(cog_a, found, stack=stm)
+        h_b = att_net.encode_round(cog_b, found, stack=stm)
+        assert not torch.allclose(h_a, h_base)
+        assert not torch.allclose(h_a, h_b)
 
-            R = int(model._stm_reducer()._menu_rows.shape[0])
-            codes = model.where_registry.operation_where_codes(R)
-            assert torch.unique(codes, dim=0).shape[0] == R
-        finally:
-            model.End()
+        R = int(model._stm_reducer()._menu_rows.shape[0])
+        codes = model.where_registry.operation_where_codes(R)
+        assert torch.unique(codes, dim=0).shape[0] == R
+    finally:
+        model.End()
 
 
 def test_remember_and_tail_fullgraph_compile():

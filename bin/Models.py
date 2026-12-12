@@ -1963,7 +1963,6 @@ class BaseModel(Mereology, nn.Module):
 
         arch = cfg["architecture"]
         self._configure_generate_budget(arch.get('generateBudget', 32))
-        self.separate_chooser = bool(arch.get('separateChooser', False))
         self.measure_collapse_wordlines = bool(TheXMLConfig.get('architecture.measureCollapseWordlines', default=False))
         self.parallel_state = bool(TheXMLConfig.get('architecture.parallelState', default=False))
         self.parallel_state_width = max(1, int(TheXMLConfig.get('architecture.parallelStateWidth', default=2) or 1))
@@ -2724,7 +2723,6 @@ class BaseModel(Mereology, nn.Module):
         attention = parameters([getattr(self, 'request_read', None)])
         att_net_dispatch = parameters([att_net]) - attention
         compose = (parameters([getattr(operation, 'chooser', None)]) - generate) | att_net_dispatch
-        compose_policy = set(compose)
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
             (*getattr(language, '_generate_binary_ops', ()),
              *getattr(language, '_generate_unary_ops', ()))])
@@ -2738,13 +2736,12 @@ class BaseModel(Mereology, nn.Module):
             sigma = None if allocator is None else allocator.layer(0).values
             if id(sigma) in available and id(sigma) not in (output if sigma_owner == 'output' else reconstruction):
                 raise RuntimeError('definition fold differs from sigma parameter ownership')
-        if not compose_policy <= reconstruction or not generate <= output:
+        if not compose <= reconstruction or not generate <= output:
             raise RuntimeError('grammar lessons must train their declared chooser owner')
         return {name: tuple(available[i] for i in available if i in ids) for name, ids in
                 (('reconstruction', reconstruction), ('expectation', expectation), ('output', output),
                  ('attention', attention),
-                 ('compose_lesson', compose), ('generate_lesson', generate), ('chooser', reconstruction),
-                 ('compose_policy', compose_policy), ('generate_policy', generate))}
+                 ('compose_lesson', compose), ('generate_lesson', generate), ('chooser', reconstruction))}
 
     @staticmethod
     def _active_candidate_layers(owner):
@@ -3006,19 +3003,15 @@ class BaseModel(Mereology, nn.Module):
     def ownership_gradient_diagnostics(self, optimizer):
         """Report actual backward writers, including inactive owned parameters."""
         names = {id(p): name for name, p in self.named_parameters()}
-        from SentenceTraining import separate
-        restricted = separate(self)
-        observed = getattr(self, '_objective_gradient_writers' if restricted else '_projection_writers', {})
+        observed = getattr(self, '_projection_writers', {})
         owners = self.objective_parameter_groups(optimizer)
         rows = []
         for owner in ('reconstruction', 'expectation', 'output', 'attention'):
             for parameter in owners[owner]:
                 writers = sorted(observed.get(id(parameter), ()))
-                if restricted and writers and writers != [owner]:
-                    raise RuntimeError('objective ownership audit failed')
                 rows.append(dict(parameter=names.get(id(parameter), '<unregistered>'),
                     owner=owner, writers=writers, elements=parameter.numel()))
-        return dict(mode='separate' if restricted else 'projection', parameters=rows, conflicts=0,
+        return dict(mode='projection', parameters=rows, conflicts=0,
                     active=sum(bool(row['writers']) for row in rows),
                     inactive=sum(not row['writers'] for row in rows))
 
@@ -3035,41 +3028,22 @@ class BaseModel(Mereology, nn.Module):
         TheMessage('  [objective-ownership] ' + json.dumps(report, sort_keys=True))
 
     def _backward_training_loss(self, total_loss, amp_scaler=None, *, optimizer=None):
-        """Project answer against reconstruction, or use explicit separate owners."""
-        from ObjectiveOwnership import registry_costs, backward_owned
+        """Project the answer's gradient against reconstruction's in one backward."""
         sentence = bool(getattr(self, '_sentence_backward', False))
         optimizer = self._sentence_optimizer if sentence else optimizer
         if optimizer is None:
-            raise RuntimeError('owned backward requires the live optimizer')
+            raise RuntimeError('the projected backward requires the live optimizer')
         registry = self._sentence_cost_registry if sentence else self.errors
-        from SentenceTraining import current_costs, separate, surrogate, measure, strength
+        from SentenceTraining import current_costs, measure, strength
         costs = (self._single_sentence_objectives if sentence and self._single_sentence_objectives is not None
                  else current_costs(self, registry, sentence=sentence))
         drawn = getattr(self, '_sentence_reconstruction_strength', None) if sentence else None
         drawn = strength(self, total_loss) if drawn is None else drawn
-        if not separate(self):
-            measure(self, costs, optimizer, reconstruction_strength=drawn)
-            from GradientProjection import backward
-            backward(self, costs, optimizer, drawn,
-                     scale=1. if amp_scaler is None else amp_scaler.get_scale())
-            self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
-            return
         measure(self, costs, optimizer, reconstruction_strength=drawn)
-        for name in ('reconstruction', 'generate_policy.R'):
-            if name in costs:
-                costs[name] = costs[name] * drawn
-        owners = self.objective_parameter_groups(optimizer)
-        # Admission receives the same R + A credit as the attention walk.
-        # It has one composite writer; neither constituent can update codes
-        # through the answer boundary, and E remains predictor-owned.
-        if owners['attention']:
-            costs['attention'] = (costs.get('attention', 0)
-                                  + costs.get('reconstruction', 0) + costs.get('output', 0))
-        scale = 1. if amp_scaler is None else amp_scaler.get_scale()
-        if amp_scaler is not None:
-            amp_scaler.scale(total_loss)  # initialize the scaler on this device
-        writers = self.__dict__.setdefault('_objective_gradient_writers', {})
-        backward_owned(costs, owners, scale=scale, audit=writers)
+        from GradientProjection import backward
+        backward(self, costs, optimizer, drawn,
+                 scale=1. if amp_scaler is None else amp_scaler.get_scale())
+        self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
 
     def getOptimizer(self, lr=None):
         """Reconstruction uses momentum descent; predictors and readers use Adam.
@@ -11192,7 +11166,7 @@ class BasicModel(BaseModel):
         texts = ()
         # Generation owns its state path. The concluded idea and any named
         # contextual operands are given values; shared inverse/operator
-        # hosts transmit to the reader, while owned backward excludes their weights.
+        # hosts transmit to the reader.
         answer_event = (derivation.answer_symbol.detach()
                         if torch.is_tensor(derivation.answer_symbol)
                         else derivation.answer_symbol)
@@ -15783,7 +15757,6 @@ class BasicModel(BaseModel):
         self._reading_lesson_enabled = training and trial_mode != 'predict'
         self.__dict__.pop("_reading_lesson_reports", None)
         self._sentence_reconstructions = []
-        self.__dict__.pop("_objective_gradient_writers", None)
         self.__dict__.pop("_projection_writers", None)
         # Keep the initial and later compiled entries structurally identical.
         # The optimizer now steps once per brick after all rows finish.
@@ -16978,7 +16951,7 @@ class BasicModel(BaseModel):
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
                 "_sentence_path_costs",
                 "_omission_targets", "_sentence_gradient_objectives",
-                "_projection_writers", "_objective_gradient_writers",
+                "_projection_writers",
                 "_reading_lesson_reports", "_path_comparisons", "_last_open_attention",
                 "_sentence_field_report", "_last_field_cost", "_last_sentence_understanding",
                 "_last_sentence_field", "_reference_close_audit",
@@ -21698,7 +21671,7 @@ class BasicModel(BaseModel):
                 observation['comprehensions'], active, root)
             self._last_equality_learning = dict(cost=equal_cost.detach(), counts=equal_counts)
             # This observed comparison has no expectation-owned parameter.
-            # Keep its value as an audit, as under the restricted backward.
+            # Keep its value as an audit.
             errors.add('expectation.equal', equal_cost.detach(), weight=self.equality_loss_weight,
                        category='expectation')
         if (not torch.compiler.is_compiling()
@@ -21788,8 +21761,8 @@ class BasicModel(BaseModel):
 
         The target is loss-side metadata: it never enters composition. Both
         trials read it after composing, before the optimizer update.
-        Separate ownership cuts the representation edge. The single backward
-        retains the output cotangent in the same sentence graph.
+        The single backward retains the output cotangent in the same
+        sentence graph.
         """
         self._sentence_answer_cost = None
         destination = registry
@@ -22639,7 +22612,7 @@ class BasicModel(BaseModel):
             zero_cursor = torch.zeros_like(lang[30]) if len(lang) > 30 else torch.zeros(B, dtype=torch.long, device=words.device)
             lang = (*lang[:30], zero_cursor)
             before = self._snapshot_sentence_state((stm, lang, feedback))
-            from SentenceTraining import separate, strength, combine
+            from SentenceTraining import strength, combine
             single = self._sentence_training and torch.is_grad_enabled()
             self._sentence_reconstruction_strength = (strength(self, words)
                 if self._sentence_training and torch.is_grad_enabled() else words.new_ones(()))
@@ -22686,7 +22659,7 @@ class BasicModel(BaseModel):
                 import CaseFlow
                 cases = CaseFlow.empty(before[0][0], cases=len(reference_bank.cases.ids),
                                        journal=before[1][19].shape[1])
-                before = (before[0], (*before[1][:32], *cases), before[2])
+                before = (before[0], (*before[1][:31], *cases), before[2])
             reducer = self._stm_reducer()
             if reducer is not None:
                 from Expectation import OrderPrime
@@ -23109,7 +23082,6 @@ class BasicModel(BaseModel):
                     credited = looks.clause_credit(round_cost())
                     if credited is not None:
                         from SentenceCredit import segment_score_function
-                        from ObjectiveOwnership import policy_objective
                         # A round's correction is one over the chance its
                         # draw gave what it took, kept with the round. A round
                         # that drew nothing (temperature zero, or a supplied
@@ -23124,7 +23096,7 @@ class BasicModel(BaseModel):
                         if policy.requires_grad:
                             path.registry.add(
                                 'output.clause_score_function', policy, category='output',
-                                objective=policy_objective(self, 'compose', 'chooser'), side='A')
+                                objective='chooser', side='A')
                 if single:
                     single_costs = path_objectives(path, present)
                     self._sentence_reader_updates += int(path.construction is not None or

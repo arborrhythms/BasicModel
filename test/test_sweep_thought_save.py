@@ -25,13 +25,12 @@ def test_the_readings_costs_and_round_credit_count_once():
     from SentencePath import objectives
     from types import SimpleNamespace
     active = torch.ones(1, dtype=torch.bool)
-    for separate in ('chooser', 'compose_policy'):
-        weight = torch.ones((), dtype=torch.float64, requires_grad=True)
-        reading = Error(row_mask=active)
-        reading.add('expectation.symbols', weight * 1., category='expectation')
-        reading.add('output.clause_score_function', weight * 1., category='output',
-                    objective=separate, side='A')
-        costs = objectives(SimpleNamespace(registry=reading, parts=torch.zeros(1, 3)), active)
-        for name in ('expectation', separate):
-            gradient, = torch.autograd.grad(costs[name], weight, retain_graph=True)
-            assert float(gradient) == 1., (name, float(gradient))
+    weight = torch.ones((), dtype=torch.float64, requires_grad=True)
+    reading = Error(row_mask=active)
+    reading.add('expectation.symbols', weight * 1., category='expectation')
+    reading.add('output.clause_score_function', weight * 1., category='output',
+                objective='chooser', side='A')
+    costs = objectives(SimpleNamespace(registry=reading, parts=torch.zeros(1, 3)), active)
+    for name in ('expectation', 'chooser'):
+        gradient, = torch.autograd.grad(costs[name], weight, retain_graph=True)
+        assert float(gradient) == 1., (name, float(gradient))

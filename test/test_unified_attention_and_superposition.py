@@ -77,7 +77,6 @@ def test_unified_attention_shares_single_pass_and_gradient_with_chooser(tmp_path
 
         op_layer.zero_grad(set_to_none=True)
         reader.zero_grad(set_to_none=True)
-        op_layer.separate_chooser = False
 
         choice, units = op_layer.attend_and_score(
             reader,
@@ -98,21 +97,6 @@ def test_unified_attention_shares_single_pass_and_gradient_with_chooser(tmp_path
         assert float(op_layer.attention_proj.weight.grad.abs().sum()) > 0.0
         assert reader.first.weight.grad is not None
         assert float(reader.first.weight.grad.abs().sum()) > 0.0
-
-        # Separate mode detaches attention_units so chooser scores send zero grad into reader.first.
-        op_layer.zero_grad(set_to_none=True)
-        reader.zero_grad(set_to_none=True)
-        op_layer.separate_chooser = True
-        choice_sep, _ = op_layer.attend_and_score(
-            reader,
-            opened=opened,
-            memory=memory,
-            found=found,
-            state=None,
-            stack=None,
-        )
-        choice_sep["scores"].sum().backward()
-        assert reader.first.weight.grad is None or float(reader.first.weight.grad.abs().sum()) == 0.0
     finally:
         model.End()
 

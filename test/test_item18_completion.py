@@ -112,57 +112,6 @@ def test_stimulation_reads_positive_and_negative_meaning_lanes_independently():
     torch.testing.assert_close(field.evidence[:, 0, 0], torch.tensor([[.3, .8], [0., 0.]]))
 
 
-def policy_fixture():
-    from types import SimpleNamespace
-    from torch import nn
-    from Models import BaseModel
-    model = BaseModel()
-    model.separate_chooser = True
-    model.conceptualSpaces = []
-    model.outputSpace = nn.Linear(2, 1)
-    model.reconstruction_parameter = nn.Parameter(torch.ones(2))
-    model.languageSpace = nn.Module()
-    language = model.languageSpace
-    language.generate_policy = nn.Linear(2, 2)
-    # A stand-in whose walk scorer is a module of its own; the model's are
-    # rows of the one chooser (LanguageSpace.generate_parameters).
-    language.generate_parameters = lambda: tuple(language.generate_policy.parameters())
-    operation = nn.Module()
-    operation.chooser = nn.Linear(2, 2)
-    model.selection = operation
-    model.symbolSpace = SimpleNamespace(languageLayer=SimpleNamespace(operation_layer=operation))
-    language._tree_layer = lambda _: operation
-    from generation_fixtures import native_policy
-    language._generate_binary_ops = ()
-    language._generate_unary_ops = (SimpleNamespace(),)
-    native_policy(language)
-    language.generate_policy_logits = lambda top, features=None: language.generate_policy(top)
-    return model, operation
-
-
-def test_separate_selection_credit_cannot_train_its_input_or_decoder():
-    from Layers import Error
-    from ObjectiveOwnership import registry_costs, backward_owned
-    model, operation = policy_fixture()
-    active = torch.ones(1, dtype=torch.bool)
-    probability = operation.chooser(model.reconstruction_parameter).softmax(0)[0]
-    costs = torch.tensor([[4., 2.]])
-    registry = Error(row_mask=active)
-    from ObjectiveOwnership import policy_objective
-    from SentenceCredit import segment_score_function
-    policy, _ = segment_score_function(probability.reshape(1, 1), torch.ones(1, 1),
-        active[:, None], (costs[:, 1:] - costs[:, :1]))
-    registry.add('output.clause_score_function', policy, category='output',
-        objective=policy_objective(model, 'compose', 'chooser'), side='A')
-    optimizer = torch.optim.SGD(model.parameters(), lr=.1)
-    old = {name: p.detach().clone() for name, p in model.named_parameters()}
-    backward_owned(registry_costs(registry), model.objective_parameter_groups(optimizer))
-    optimizer.step()
-    assert {name for name, p in model.named_parameters() if not torch.equal(p, old[name])} == {
-        'selection.chooser.weight', 'selection.chooser.bias'}
-    assert model.reconstruction_parameter.grad is None
-
-
 def test_thought_faces_have_exact_ltm_method_grants():
     from Queries import THOUGHT_EXECUTORS
     expected = dict(bind=('bind_reference',), isPart=('relation_evidence',),

@@ -153,7 +153,6 @@ def test_epoch_gradient_combines_replaced_definition_values_by_name_and_edge():
     matrix.add_edge(0, 1)
     model = torch.nn.Module()
     model._measure_sentence_gradients = True
-    model.separate_chooser = False
     layer = SimpleNamespace(definition_matrices=lambda: (matrix,))
     model.conceptualSpaces = [SimpleNamespace(_concept_allocator=SimpleNamespace(layer=lambda _: layer))]
     model.objective_parameter_groups = lambda opt: dict(reconstruction=(matrix.values,),

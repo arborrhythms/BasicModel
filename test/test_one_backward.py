@@ -48,39 +48,32 @@ def test_compose_credit_reaches_live_semantics_and_its_three_writers_are_attribu
     from test_compose_operations import Add, Negate
     from SentenceCredit import segment_score_function
     from SentenceTraining import surrogate
-    reports = []
-    for separate in (True, False):
-        theta = torch.nn.Parameter(torch.tensor([[[.2], [.3], [.7]]]))
-        reader = torch.nn.Parameter(torch.tensor(.8))
-        chooser = OperationSelectionLayer(d_model=1, ops=[Add()], unary_ops=[Negate()])
-        stand_in(chooser)
-        chooser.separate_chooser = separate
-        with torch.no_grad():
-            chooser.stand_in.reduce.fill_(.4)
-            chooser.stand_in.unary.fill_(.2)
-            chooser.stand_in.stop.fill_(.1)
-        _, value, route = chooser(theta, slots=1)
-        # The binary rule on the last two entries of the vine: rules act at its end.
-        probability = route['probabilities'][:, 1, None]
-        credit, _ = segment_score_function(probability, torch.ones_like(probability),
-            torch.ones_like(probability, dtype=torch.bool), probability.new_tensor([[.3-.8]]))
-        costs = dict(reconstruction=(value-.4).square().sum(),
-                     output=(reader*value-.1).square().sum(), chooser=credit.sum())
-        gradients = {name:torch.autograd.grad(cost, theta, retain_graph=True, allow_unused=True)[0]
-                     for name,cost in costs.items()}
-        assert gradients['reconstruction'].abs().sum() > 0
-        assert gradients['output'].abs().sum() > 0
-        if separate:
-            assert gradients['chooser'] is None
-        else:
-            assert gradients['chooser'].abs().sum() > 0
-            expected = .6*gradients['reconstruction'] + gradients['output'] + gradients['chooser']
-            surrogate(costs, theta.new_tensor(.6)).backward()
-            torch.testing.assert_close(theta.grad, expected)
-            assert reader.grad is not None and chooser.stand_in.reduce.grad is not None
-        reports.append(dict(separate_chooser=separate,
-            gradients={name:None if value is None else value.tolist() for name,value in gradients.items()}))
-    receipt(tmp_path, 'semantic-writers', reports)
+    theta = torch.nn.Parameter(torch.tensor([[[.2], [.3], [.7]]]))
+    reader = torch.nn.Parameter(torch.tensor(.8))
+    chooser = OperationSelectionLayer(d_model=1, ops=[Add()], unary_ops=[Negate()])
+    stand_in(chooser)
+    with torch.no_grad():
+        chooser.stand_in.reduce.fill_(.4)
+        chooser.stand_in.unary.fill_(.2)
+        chooser.stand_in.stop.fill_(.1)
+    _, value, route = chooser(theta, slots=1)
+    # The binary rule on the last two entries of the vine: rules act at its end.
+    probability = route['probabilities'][:, 1, None]
+    credit, _ = segment_score_function(probability, torch.ones_like(probability),
+        torch.ones_like(probability, dtype=torch.bool), probability.new_tensor([[.3-.8]]))
+    costs = dict(reconstruction=(value-.4).square().sum(),
+                 output=(reader*value-.1).square().sum(), chooser=credit.sum())
+    gradients = {name:torch.autograd.grad(cost, theta, retain_graph=True, allow_unused=True)[0]
+                 for name,cost in costs.items()}
+    assert gradients['reconstruction'].abs().sum() > 0
+    assert gradients['output'].abs().sum() > 0
+    assert gradients['chooser'].abs().sum() > 0
+    expected = .6*gradients['reconstruction'] + gradients['output'] + gradients['chooser']
+    surrogate(costs, theta.new_tensor(.6)).backward()
+    torch.testing.assert_close(theta.grad, expected)
+    assert reader.grad is not None and chooser.stand_in.reduce.grad is not None
+    receipt(tmp_path, 'semantic-writers',
+        dict(gradients={name:value.tolist() for name,value in gradients.items()}))
 
 
 def test_bands_and_intuition_receive_exactly_their_own_terms_in_one_surrogate(tmp_path):
@@ -139,13 +132,13 @@ def test_bands_and_intuition_receive_exactly_their_own_terms_in_one_surrogate(tm
         intuition_output_only=True,target_gradient=False))
 
 
-def native_config(tmp_path, separate=False, jitter=0.):
+def native_config(tmp_path, jitter=0.):
     import xml.etree.ElementTree as ET
     from util import init_config
     import Language
     tree=ET.parse('data/MM_corpus_orders.xml')
     architecture=tree.getroot().find('architecture')
-    for name,value in (('separateChooser',str(separate).lower()),('reconstructionJitter',str(jitter))):
+    for name,value in (('reconstructionJitter',str(jitter)),):
         element=architecture.find(name)
         if element is None:element=ET.SubElement(architecture,name)
         element.text=value
@@ -240,7 +233,6 @@ def test_thought_and_generate_features_stay_detached_when_compose_is_live():
     from Meaning import ConceptualMeaning
     semantic=torch.nn.Parameter(torch.tensor([.2,.3,.7,.6]))
     layer=OperationSelectionLayer(d_model=4)
-    layer.separate_chooser=False
     # The generate walk's choices are rows of the same chooser, made with its
     # menu before any step of it.
     layer.chooser.extend(0,2)
@@ -266,7 +258,6 @@ def test_numeric_sentence_target_matches_data_authority_before_the_update(width)
     from What import What, WhatAnswer
     from test_supplied_answer_training import _sentence
     model,state,parameters=_sentence(True)
-    model.separate_chooser=False
     model._sentence_supplied_answers=torch.zeros(2,width)
     model._sentence_answer_questions=tuple(What.supervised(i) for i in range(2))
     model.inputSpace.data.what=lambda question:WhatAnswer(question,float(question.where+1))

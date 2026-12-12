@@ -193,8 +193,8 @@ class WhereRegistry:
         """Return ``[count, axes]`` subjective ``+z`` coordinates for operations.
 
         Operations sit along ``(0, 0, z_ops + i)`` on the subjective ``+z``
-        axis beyond ``'symbols'``, so every operation gets a unique ``.where``
-        code without shifting any existing registry slice or period.
+        axis beyond ``'proprioception'``, the last of the model's own ranges,
+        so every operation gets a unique ``.where`` code.
         """
         n = max(0, int(count))
         origin = self.operations_origin
@@ -306,6 +306,12 @@ def install_where_registry(model):
     count = model._concept_owner().nVectors
     shape, origin = line_on_z(count, z + conceptual + count)
     ranges.append(('symbols', shape, origin, first + count))
+    # Proprioception is the model's sense of its own activity, so it lies
+    # on the subjective axis with what else is the model's own, beyond the
+    # symbols; its addresses follow theirs. The operations lie beyond it.
+    from Proprioception import SEATS
+    shape, origin = line_on_z(SEATS, origin[2] + count)
+    ranges.append(('proprioception', shape, origin))
     registry = WhereRegistry(ranges)
     # Old episodes also carry encoded places. Keep the original periods even
     # though MTM and LTM no longer consume rows in the spatial grid.
@@ -313,8 +319,8 @@ def install_where_registry(model):
     durable = model.symbolSpace.ltm_store
     registry.encoding.set_capacity(registry.capacity + owner.mtm.capacity +
                                    (durable.capacity if durable is not None else 0))
-    sym_origin, sym_shape = registry.boxes['symbols']
-    registry.operations_origin = (0, 0, int(sym_origin[2]) + int(sym_shape[2]))
+    own_origin, own_shape = registry.boxes['proprioception']
+    registry.operations_origin = (0, 0, int(own_origin[2]) + int(own_shape[2]))
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]
     whole.where_offset = registry.slices['wholes'][0]

@@ -93,7 +93,7 @@ What the Attention specification says of proprioception holds for the additions:
 
 12. **Where it is and how it is delayed** (ruled before the review, on the question of what the round reads). "There should be a cognitive state on CS, and it should be delayed before the OA pass (if it was cleared at reset, then that cleared state becomes the cleared delayed version) and by calling cognize (forward) or imagine (reverse)."
 
-Whether the code does this was not verified. The open issue in [todo](../../todo.md), *Residual into Attention*, is the related defect: after a `remember` the round's cognitive state is given the residual as its open field.
+The code does this (verified 2026-12-11). The conceptual space keeps the field and what it was one step back (`ConceptualSpace._concept_delay_current`, `_concept_delay_previous`, `_concept_delay_opening`). An opening moves the last opening's field one step back before the open pass composes (`_step_concepts_at_opening`), so a field cleared at a reset is the cleared one step back; each look moves it again. `test_item14_unit_delay.py` holds the checks (`test_openings_are_compared_with_openings`, `test_a_hard_reset_clears_what_is_one_step_back`, `test_a_hard_reset_clears_the_opening_and_the_trace`). The open issue in [todo](../../todo.md), *Residual into Attention*, is the related defect: after a `remember` the round's cognitive state is given the residual as its open field.
 
 ### Recall
 
@@ -232,7 +232,6 @@ Each step leaves the suite passing, with no fixed seed, no skipped test and no l
 
 - Whether the record of ruling 4 is stored.
 - What of the model's carried state moves, and whether to STM.
-- Whether the cognitive state is delayed as ruling 12 says.
 - The items left open by the review: whether a compiled run persists a WFF; the trial's index written onto STM before selection; ordinary recall over a WFF untested; no gradient for a row with no clause; the thirteen failures by order.
 - The whole suite on the final tree.
 

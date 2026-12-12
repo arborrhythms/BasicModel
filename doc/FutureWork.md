@@ -759,19 +759,16 @@ the same operator applied a second time, so no operator is added for it.
 
 ## Objectives that share parameters: drift and interference
 
-The structural split of 2026-10-02 (reconstruction owns perception, the
-object codes, the compose operators with their tied inverses and the compose
-chooser; expectation owns only predictors; the supplied answer owns only its
-readers) survives as the `separateChooser=true` option. The default is one
+Each sentence makes one
 projected update, in which the answer reaches shared parameters less its
 component that opposes reconstruction
 ([Gradient flow](GradientFlow.md#default-projected-gradients)).
 Three things remain.
 
-- *Forward dependence.* With disjoint writers, reconstruction can still
-  change the evidence the answer or expectation has learned to read. Disjoint
-  writers remove direct competition over an optimizer parameter; they do not
-  prove that every block's objective decreases together. Measure that drift
+- *Forward dependence.* Reconstruction can still
+  change the evidence the answer or expectation has learned to read. The
+  projection removes the answer's first-order opposition on a shared unit; it
+  does not prove that every block's objective decreases together. Measure that drift
   and compare it with learning speed and read-back. No new norm-matching rule
   is implied.
 - *Where interference occurs.* A completed-step diagnostic, not built: at
@@ -1104,9 +1101,7 @@ from randomness today:
   every draw, while a sum never does, so a structured start must keep the
   codes signed and in general position.
 - **Ownership.** The energy sensor should read the gradient of the weight's
-  own objective. With one writer for each weight, each objective's backward
-  restricted to the weights it owns (`separateChooser=true`), it does so by
-  construction; under the default projected update a shared weight receives
+  own objective. Under the projected update a shared weight receives
   reconstruction's gradient and the answer's non-opposing part, and which
   of them the sensor reads is to settle.
 - **Run to run.** The noise is sampled on every forward. Runs are compared

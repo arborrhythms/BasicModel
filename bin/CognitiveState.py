@@ -233,10 +233,12 @@ class CognitiveState(NamedTuple):
     def with_proprioception(self, seats: torch.Tensor) -> "CognitiveState":
         """The state with proprioception's record ``[B, R, 2]`` on rows of
         its own after every other. The record is of the present round only:
-        the trace, the opening and the observed fields hold nothing there."""
+        the trace, the opening and the observed fields hold nothing there.
+        The rows are taken as given: Attention's own percepts among them
+        carry their gradient."""
         if self.proprio_slots:
             raise ValueError('the cognitive state already holds a proprioceptive record')
-        seats = seats.detach().to(device=self.symbols.device, dtype=self.symbols.dtype)
+        seats = seats.to(device=self.symbols.device, dtype=self.symbols.dtype)
         silent = torch.zeros_like(seats)
         widen = lambda field, rows: None if field is None else torch.cat((field, rows.to(field)), dim=1)
         return self._replace(

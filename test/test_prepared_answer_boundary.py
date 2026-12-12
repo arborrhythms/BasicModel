@@ -269,11 +269,6 @@ def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, m
         gradients = torch.autograd.grad(loss, (state, *parameters), allow_unused=True, retain_graph=True)
         assert gradients[0] is not None, 'the common decoder retains the answer amplitude'
         assert any(g is not None and bool(g.abs().any()) for g in gradients[1:])
-        # The common decoder reads live amplitude through the shared inverse.
-        # Separate ownership still limits the explicit output pullback.
-        from ObjectiveOwnership import backward_owned
-        backward_owned({'output': loss}, owners)
-        assert all(p.grad is None for p in parameters)
     finally:
         model.End()
         model.symbolSpace.soft_reset()

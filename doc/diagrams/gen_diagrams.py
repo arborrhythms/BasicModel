@@ -654,17 +654,17 @@ GO_GRAMMARS = [
         "7.5 ONE operation per round: one softmax over every operator × every location, with",
         "the field brackets and bind's locations + a zero-logit dummy; a binary fold shortens by one",
         "STOP is eligible once the stack fits its slots; a fixed round budget, reduction pressure; no DP",
-        "whole paths: an exploit path and explorePaths explore paths, one departure each, compared once on R + A",
+        "one path: one reading, one thought and one output for a sentence; nothing is tried beside it",
         "the face never reads 6; the chooser takes expectation's detached prime as a logit bias",
-        "chooser credit: score function on the paths' detached R + A difference",
-        "gradient: live through the chosen operator's value; the option separateChooser=true detaches features"]),
+        "chooser credit: each drawn round by the clause its rounds led to (output.clause_score_function)",
+        "gradient: live through the chosen operator's value and the compose features"]),
     ("<thought>  ·  thinking  (per-model allow-list)", [
         "reads: every subsystem but 1; 7 only through bounded readers (query, ask, isTrue,",
         "isPart, isEqual, infer, intuit, bind); 5: query, ask, intuit; 6: bind, gain; 10: isPart, infer",
         "writes: 4 and 8 (every rule), 2/3 (part, ask; intuit writes 2), 6 (gain); none declares 7",
         "only <thought> declarations authorize a boundary action; executors run at a completed row",
         "chooser: the SAME selection layer as compose (thought_logits) — operation | conclude",
-        "gradient: none through effects; chooser features detached; credit by departure",
+        "gradient: none through effects; a path's thought choices carry no credit",
         "intuit's sparse Sigma-over-Pi weights are output-owned; infer accepts a pair from evidence",
         "cost: every choice / execute / descend / return charges 8 (attentionBudget units)",
         "bracket candidates and bind's choice live in the compose softmax, not in this one"]),
@@ -682,10 +682,9 @@ GO_GRAMMARS = [
 
 GO_GRAMMAR_NOTE = (
     "one vocabulary of operator identities; a compose face alone grants no thought permission; "
-    "operators are reconstruction-owned (answer gradient projected by default, out under separateChooser=true; "
+    "operators are reconstruction-owned (answer gradient projected against reconstruction's; "
     "per-operator dissonance is a read-only diagnostic)   ·   the CLOSING (not an operator) reads 4 "
-    "and 6, writes 7 and 6 (the rows and expectation's two-lane residual), and keeps the "
-    "better path by R + A")
+    "and 6, and writes 7 and 6 (the rows and expectation's two-lane residual)")
 
 # group -> rows of (operator, faces, operand kind, roles, {subsystem id: access}, note)
 # kind: F = a field (pooled reading over a bracket), S = one identified concept.
@@ -718,7 +717,7 @@ GO_OPERATORS = [
         ("generic", "C – G", "S", "I1→O1", {"1": "RW", "2": "R", "3": "R", "4": "RW", "5": "R", "8": "RW"}, "nominal type marker with reference mode generic; numeric models pass the value; independent of the retired exist carrier"),
         ("surface / transpose (+ surface_unary)", "C – G", "S", "marker,content→O1 | 2→2", {"1": "RW", "2": "R", "3": "R", "4": "RW", "5": "R", "8": "RW"}, "surface absorbs a marker, projecting its right operand (numeric); transpose swaps the newest pair exactly; surface = absorb + transpose only"),
         ("preposition (+ unary)", "C – G", "S", "marker,phrase→O1", {"1": "RW", "2": "R", "3": "R", "4": "RW", "5": "R", "8": "RW"}, "numeric: the phrase passes; meaning: the marker heads the kernel, the phrase its context; inverse needs the marker; > one position op (2026-10-20)"),
-        ("bind", "C T –", "S", "mention,location→O1", {"1": "R", "2": "R", "3": "R", "4": "RW", "5": "R", "6": "R", "7": "R", "8": "RW"}, "compose: one action per frame-accessible or trial-local location + a zero-logit dummy; thought: resolve a selected open site; no generate rule"),
+        ("bind", "C T –", "S", "mention,location→O1", {"1": "R", "2": "R", "3": "R", "4": "RW", "5": "R", "6": "R", "7": "R", "8": "RW"}, "compose: one action per frame-accessible or sentence-local location + a zero-logit dummy; thought: resolve a selected open site; no generate rule"),
     ]),
     ("relations and checked thought — permission masks the same exhaustive declaration; only <thought> authorizes execution", [
         ("part / whole", "C T G", "S", "I1,I2→O1", {"1": "RW", "2": "RW", "3": "RW", "4": "RW", "5": "R", "8": "RW", "9": "R"}, "compose: numeric passes the whole (part: right, whole: left); thought part leaves the residual x·(y/|y|) and its support; whole = part(argin2, argin1)"),
@@ -741,7 +740,7 @@ GO_OPERATORS = [
         ("chunk / quantize / arma / expect / symbolize", "– – –", "—", "—", {}, "raise at load: synthesize; all concepts are symbolized; sentenceExpectation and gain; symbolize stays future work"),
         ("tense / aspect / morphology", "– – –", "—", "—", {}, "neither registered nor declared; > tense, aspect, preposition and modal become one position operation (2026-10-20)"),
         ("min / max / null / assertPart", "– – –", "—", "—", {}, "registered layers no shipped grammar declares: coordinate min / max, the null identity, assertPart as an alias of part"),
-        ("STOP / the closing", "C T G", "—", "eligible stop | commit", {"4": "R", "6": "RW", "7": "W"}, "not operators: STOP ends a walk; the closing reads 4 and 6, writes the LTM rows and expectation's residual, and keeps the better trial"),
+        ("STOP / the closing", "C T G", "—", "eligible stop | commit", {"4": "R", "6": "RW", "7": "W"}, "not operators: STOP ends a walk; the closing reads 4 and 6, writes the LTM rows and expectation's residual"),
     ]),
 ]
 

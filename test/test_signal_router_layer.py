@@ -25,11 +25,10 @@ def test_chosen_operator_has_full_gradient_and_separate_probability_credit():
     x = torch.tensor([[[1.], [2.]]], requires_grad=True)
     step = OperationSelectionLayer(d_model=1, ops=[Add(), Mul()])
     stand_in(step)
-    step.separate_chooser = True
     with torch.no_grad():
         step.stand_in.reduce.zero_()
     _, path, route = step(x)
-    path.sum().backward()
+    path.sum().backward(retain_graph=True)
     torch.testing.assert_close(x.grad, torch.ones_like(x))
     torch.testing.assert_close(route['probabilities'][0], torch.tensor([.5, .5, 0.]))
     assert step.stand_in.reduce.grad is None

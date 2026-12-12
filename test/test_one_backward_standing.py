@@ -1,34 +1,28 @@
-"""The existing unseeded XOR and packing assertions under all three settings."""
+"""The existing unseeded XOR and packing assertions with and without jitter."""
 import torch
 import pytest
 from test_one_backward import receipt,checkpoint_without_random_state
 
 
-@pytest.mark.parametrize('separate,jitter',[(True,0.),(False,0.),(False,.5)])
+@pytest.mark.parametrize('jitter',[0.,.5])
 @pytest.mark.parametrize('pool',[4,8])
 @pytest.mark.parametrize('trial',range(3))
-def test_grounded_xor_with_sentence_backward(tmp_path,separate,jitter,pool,trial):
+def test_grounded_xor_with_sentence_backward(tmp_path,jitter,pool,trial):
     from numeric_xor import fit
     import xml.etree.ElementTree as ET
     from test_grounded_xor import ROOT,_set_text
     from Layers import Error
     calls=[]
     def backward(model,optimizer,loss):
-        if separate:
-            # The standing gate supplies named primitive/definition teaching,
-            # not a competing reconstruction or sentence chooser objective.
-            loss.backward()
-        else:
-            registry=getattr(model,'_sentence_close_errors',None)
-            try:
-                model._sentence_close_errors=Error()
-                model.errors.add('output.named_pole',loss,category='output')
-                model._backward_training_loss(loss,optimizer=optimizer)
-            finally:model._sentence_close_errors=registry
+        registry=getattr(model,'_sentence_close_errors',None)
+        try:
+            model._sentence_close_errors=Error()
+            model.errors.add('output.named_pole',loss,category='output')
+            model._backward_training_loss(loss,optimizer=optimizer)
+        finally:model._sentence_close_errors=registry
         calls.append(1)
     tree=ET.parse(ROOT/'data/MM_xor_fixture.xml')
     for key,value in [('ConceptualSpace/nVectors',8*pool),('architecture/conceptLayers',2),
-                      ('architecture/separateChooser',str(separate).lower()),
                       ('architecture/reconstructionJitter',jitter)]:
         _set_text(tree.getroot(),key,value)
     path=tmp_path/'numeric.xml';tree.write(path)
@@ -36,8 +30,8 @@ def test_grounded_xor_with_sentence_backward(tmp_path,separate,jitter,pool,trial
     assert error<1e-6
     torch.testing.assert_close(answers,torch.tensor([0.,1.,1.,0.]),atol=1e-6,rtol=0)
     assert len(calls)==model.xor_evaluations>0
-    receipt(tmp_path,f'xor-{separate}-{jitter}-{pool}-{trial}',dict(
-        separate_chooser=separate,reconstruction_jitter=jitter,pool=pool,trial=trial,
+    receipt(tmp_path,f'xor-{jitter}-{pool}-{trial}',dict(
+        reconstruction_jitter=jitter,pool=pool,trial=trial,
         mse=error,backwards=len(calls),seed=None))
 
 
@@ -49,8 +43,8 @@ def test_grounded_xor_with_sentence_backward(tmp_path,separate,jitter,pool,trial
 # from the same sentence read alone ('recovered' is not close; the size
 # differs from run to run). It fails with a signed Sigma as well; the cause
 # is not found.
-@pytest.mark.parametrize('separate,jitter',[(True,0.),(False,0.),(False,.5)])
-def test_sentence_reading_after_training_with_selected_backward(tmp_path,monkeypatch,eager_reading,separate,jitter):
+@pytest.mark.parametrize('jitter',[0.,.5])
+def test_sentence_reading_after_training_with_selected_backward(tmp_path,monkeypatch,eager_reading,jitter):
     import gc
     from Layers import GrammarLayer
     from test_packed_reconstruction_parity import build_model,warm_vocabulary,measure_layout,reset,ATOL,RTOL
@@ -75,7 +69,7 @@ def test_sentence_reading_after_training_with_selected_backward(tmp_path,monkeyp
         with selected_action(layer,action):return forward(layer,value,**kwargs)
     monkeypatch.setattr(OperationSelectionLayer,'forward',compose)
     rows=[['9 plus 1','14 plus 1'],['2 plus 1']]
-    first=build_model(tmp_path,separate_chooser=separate,reconstruction_jitter=jitter)
+    first=build_model(tmp_path,reconstruction_jitter=jitter)
     models=[first]
     try:
         from reading_fixtures import read_in_source_order
@@ -92,7 +86,7 @@ def test_sentence_reading_after_training_with_selected_backward(tmp_path,monkeyp
             first.runBatch(train=True,batchSize=1,optimizer=optimizer,
                 batch_override=(first.inputSpace.prepInput(['9 plus 1']),torch.empty(1,0)))
         except RuntimeError:
-            receipt(tmp_path,f'packing-training-failure-{separate}-{jitter}',dict(
+            receipt(tmp_path,f'packing-training-failure-{jitter}',dict(
                 terms={name:dict(category=term['category'],objective=term.get('objective'),
                     trained=term.get('trained',True),weight=term['weight'],
                     requires_grad=first.errors._value(term).requires_grad,
@@ -100,7 +94,7 @@ def test_sentence_reading_after_training_with_selected_backward(tmp_path,monkeyp
                     for name,term in first.errors._terms.items()},
                 sentence_steps=first._single_sentence_steps))
             raise
-        if not separate:assert first._single_backward_calls==1 and first._single_sentence_steps==1
+        assert first._single_backward_calls==1 and first._single_sentence_steps==1
         assert first._sentence_reader_updates > 0
         reset(first,packed=False,final=True,batch=1)
         checkpoint=tmp_path/'trained-parity.ckpt'
@@ -112,7 +106,7 @@ def test_sentence_reading_after_training_with_selected_backward(tmp_path,monkeyp
         first=None;optimizer=None
         gc.collect()
         monkeypatch.setattr(OperationSelectionLayer,'forward',compose)
-        model=build_model(tmp_path,separate_chooser=separate,reconstruction_jitter=jitter)
+        model=build_model(tmp_path,reconstruction_jitter=jitter)
         model.answer_synthesis = False  # Same numeric modality as the trained source.
         models.append(model)
         read_in_source_order(model, monkeypatch)
@@ -130,7 +124,7 @@ def test_sentence_reading_after_training_with_selected_backward(tmp_path,monkeyp
             for name,value in actual.items():
                 assert torch.isfinite(value).all(),f'{key} {name} not finite'
             torch.testing.assert_close(actual['program_root'],actual['root'],rtol=0,atol=0)
-        receipt(tmp_path,f'sentence-reading-{separate}-{jitter}',dict(separate_chooser=separate,
+        receipt(tmp_path,f'sentence-reading-{jitter}',dict(
             reconstruction_jitter=jitter,sentences=len(measured),single_sentence_bricks=True,
             initialization='one ambient checkpoint after one training step',seed=None,
             event_costs={str(key):float(value['event_cost']) for key,value in measured.items()}))

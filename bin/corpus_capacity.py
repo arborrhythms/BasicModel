@@ -294,7 +294,7 @@ def populated_cursor(dataset):
 
 
 def train_brick(config, output, *, complete_prefix=False):
-    """A real fixed B28/W256 forward, owned backward, and optimizer step.
+    """A real fixed B28/W256 forward, backward, and optimizer step.
 
     The first fully populated native stage is the search workload; its full
     training vocabulary and that of earlier stages is admitted without

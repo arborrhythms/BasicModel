@@ -460,7 +460,7 @@ def test_deferred_round_log_matches_immediate_recording():
     unary_map = torch.tensor([200, 201], dtype=torch.long, device=dev)
 
     def make_lang(seed_val=-1):
-        slabs = [None] * 31
+        slabs = [None] * 30
         slabs[1] = torch.full((B, trace_w), seed_val, dtype=torch.long, device=dev)
         slabs[2] = torch.zeros((B, trace_w), dtype=torch.int8, device=dev)
         slabs[3] = torch.zeros((B, trace_w), dtype=torch.bool, device=dev)
@@ -471,7 +471,7 @@ def test_deferred_round_log_matches_immediate_recording():
         slabs[14] = torch.full((B, trace_w), -1, dtype=torch.long, device=dev)
         slabs[15] = torch.full((B, trace_w), -1, dtype=torch.long, device=dev)
         slabs[16] = torch.zeros((B, trace_w), dtype=torch.bool, device=dev)
-        slabs[30] = torch.zeros((B, trace_w), dtype=torch.long, device=dev)
+        slabs[29] = torch.zeros((B, trace_w), dtype=torch.long, device=dev)
         return tuple(slabs)
 
     base = STMChunks.empty(B, 4, 6, device=dev)
@@ -520,7 +520,7 @@ def test_deferred_round_log_matches_immediate_recording():
 
     for idx_slot, imm_val in ((1, trace_state[0]), (2, trace_state[1]), (3, trace_state[2]),
                               (12, left_rows), (13, right_rows),
-                              (14, pos_slab), (15, act_slab), (16, att_slab), (30, parse_depths)):
+                              (14, pos_slab), (15, act_slab), (16, att_slab), (29, parse_depths)):
         assert torch.equal(mat_lang[idx_slot], imm_val), f"mismatch on lang[{idx_slot}]"
 
 

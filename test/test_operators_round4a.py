@@ -123,14 +123,13 @@ def test_small_width_false_membership_certificate_matches_literal_all_pairs():
 def test_predictor_trains_once_on_the_path_with_detached_targets():
     from Layers import Error
     from SentencePath import objectives
-    from ObjectiveOwnership import backward_owned
     parameter=torch.nn.Parameter(torch.tensor(1.))
     target=torch.tensor([2.,3.,4.],requires_grad=True)
     registry=Error(row_mask=torch.tensor([True,True,False]))
     registry.error('expectation.roles',(parameter-target.detach()).square(),1.,category='expectation')
     parts=torch.zeros(3,3);parts[1,0]=1.
     costs=objectives(SimpleNamespace(registry=registry,parts=parts),torch.tensor([True,True,False]))
-    backward_owned(costs,{'expectation':(parameter,)})
+    costs['expectation'].backward()
     torch.testing.assert_close(parameter.grad,torch.tensor(-3.)) # targets 2 and 3; inactive row excluded
     assert target.grad is None
     optimizer=torch.optim.Adam([parameter],lr=.01);optimizer.step()

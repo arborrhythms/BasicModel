@@ -73,10 +73,10 @@
 <text x='50' y='346' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>7.5 ONE operation per round: one softmax over every operator × every location, with</text>
 <text x='50' y='363' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>the field brackets and bind's locations + a zero-logit dummy; a binary fold shortens by one</text>
 <text x='50' y='380' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>STOP is eligible once the stack fits its slots; a fixed round budget, reduction pressure; no DP</text>
-<text x='50' y='397' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>whole paths: an exploit path and explorePaths explore paths, one departure each, compared once on R + A</text>
+<text x='50' y='397' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>one path: one reading, one thought and one output for a sentence; nothing is tried beside it</text>
 <text x='50' y='414' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>the face never reads 6; the chooser takes expectation's detached prime as a logit bias</text>
-<text x='50' y='431' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>chooser credit: score function on the paths' detached R + A difference</text>
-<text x='50' y='448' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>gradient: live through the chosen operator's value; the option separateChooser=true detaches features</text>
+<text x='50' y='431' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>chooser credit: each drawn round by the clause its rounds led to (output.clause_score_function)</text>
+<text x='50' y='448' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>gradient: live through the chosen operator's value and the compose features</text>
 <rect x='720' y='268' width='660' height='204' fill='#fff' fill-opacity='1.0' rx='6' stroke='#333' stroke-width='1.4'/>
 <text x='730' y='290' text-anchor='start' font-size='14' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>&lt;thought&gt;  ·  thinking  (per-model allow-list)</text>
 <text x='730' y='312' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>reads: every subsystem but 1; 7 only through bounded readers (query, ask, isTrue,</text>
@@ -84,7 +84,7 @@
 <text x='730' y='346' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>writes: 4 and 8 (every rule), 2/3 (part, ask; intuit writes 2), 6 (gain); none declares 7</text>
 <text x='730' y='363' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>only &lt;thought&gt; declarations authorize a boundary action; executors run at a completed row</text>
 <text x='730' y='380' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>chooser: the SAME selection layer as compose (thought_logits) — operation | conclude</text>
-<text x='730' y='397' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>gradient: none through effects; chooser features detached; credit by departure</text>
+<text x='730' y='397' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>gradient: none through effects; a path's thought choices carry no credit</text>
 <text x='730' y='414' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>intuit's sparse Sigma-over-Pi weights are output-owned; infer accepts a pair from evidence</text>
 <text x='730' y='431' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>cost: every choice / execute / descend / return charges 8 (attentionBudget units)</text>
 <text x='730' y='448' text-anchor='start' font-size='11.3' fill='#222' font-family='Helvetica, Arial, sans-serif'>bracket candidates and bind's choice live in the compose softmax, not in this one</text>
@@ -103,7 +103,7 @@
 <path d='M712,365.0 L719,370.0 L712,375.0 z' fill='#333' stroke='#333' stroke-width='1'/>
 <line x1='1382' y1='370.0' x2='1393' y2='370.0' stroke='#333' stroke-width='1.5'/>
 <path d='M1392,365.0 L1399,370.0 L1392,375.0 z' fill='#333' stroke='#333' stroke-width='1'/>
-<text x='40' y='486' text-anchor='start' font-size='11' fill='#444' font-style='italic' font-family='Helvetica, Arial, sans-serif'>one vocabulary of operator identities; a compose face alone grants no thought permission; operators are reconstruction-owned (answer gradient projected by default, out under separateChooser=true; per-operator dissonance is a read-only diagnostic)   ·   the CLOSING (not an operator) reads 4 and 6, writes 7 and 6 (the rows and expectation's two-lane residual), and keeps the better path by R + A</text>
+<text x='40' y='486' text-anchor='start' font-size='11' fill='#444' font-style='italic' font-family='Helvetica, Arial, sans-serif'>one vocabulary of operator identities; a compose face alone grants no thought permission; operators are reconstruction-owned (answer gradient projected against reconstruction's; per-operator dissonance is a read-only diagnostic)   ·   the CLOSING (not an operator) reads 4 and 6, and writes 7 and 6 (the rows and expectation's two-lane residual)</text>
 <text x='40' y='514' text-anchor='start' font-size='16' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>C.  Operator signatures — roles × faces × subsystem access</text>
 <rect x='40' y='526' width='2014' height='26' fill='#eee' fill-opacity='1.0' rx='0' stroke='#333' stroke-width='1'/>
 <text x='46' y='543' text-anchor='start' font-size='11' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>operator</text>
@@ -328,7 +328,7 @@
 <text x='880' y='1048' text-anchor='start' font-size='11.5' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>R</text>
 <text x='922' y='1048' text-anchor='start' font-size='11.5' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>R</text>
 <text x='964' y='1048' text-anchor='start' font-size='11.5' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>RW</text>
-<text x='1090' y='1048' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>compose: one action per frame-accessible or trial-local location + a zero-logit dummy; thought: resolve a selected open site; no generate rule</text>
+<text x='1090' y='1048' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>compose: one action per frame-accessible or sentence-local location + a zero-logit dummy; thought: resolve a selected open site; no generate rule</text>
 <rect x='40' y='1056' width='2014' height='24' fill='#f7f7f7' fill-opacity='1.0' rx='0' stroke='#333' stroke-width='0.8'/>
 <text x='46' y='1072' text-anchor='start' font-size='11.5' fill='#333' font-weight='bold' font-style='italic' font-family='Helvetica, Arial, sans-serif'>relations and checked thought — permission masks the same exhaustive declaration; only &lt;thought&gt; authorizes execution</text>
 <rect x='40' y='1080' width='2014' height='24' fill='#fff' fill-opacity='1.0' rx='0' stroke='#999' stroke-width='0.6'/>
@@ -503,7 +503,7 @@
 <text x='796' y='1528' text-anchor='start' font-size='11.5' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>R</text>
 <text x='880' y='1528' text-anchor='start' font-size='11.5' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>RW</text>
 <text x='922' y='1528' text-anchor='start' font-size='11.5' fill='#111' font-weight='bold' font-family='Helvetica, Arial, sans-serif'>W</text>
-<text x='1090' y='1528' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>not operators: STOP ends a walk; the closing reads 4 and 6, writes the LTM rows and expectation's residual, and keeps the better trial</text>
+<text x='1090' y='1528' text-anchor='start' font-size='10.8' fill='#111' font-family='Helvetica, Arial, sans-serif'>not operators: STOP ends a walk; the closing reads 4 and 6, writes the LTM rows and expectation's residual</text>
 <line x1='40' y1='526' x2='40' y2='1536' stroke='#bbb' stroke-width='0.6'/>
 <line x1='310' y1='526' x2='310' y2='1536' stroke='#bbb' stroke-width='0.6'/>
 <line x1='368' y1='526' x2='368' y2='1536' stroke='#bbb' stroke-width='0.6'/>

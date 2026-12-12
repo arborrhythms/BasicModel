@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def grounded_model(tmp_path, pool=4, inventory=None, load_data=False, field_slots=None,
-                   separate_chooser=None, reconstruction_jitter=None):
+                   reconstruction_jitter=None):
     tree = ET.parse(ROOT / 'data/MM_text_fixture.xml')
     root = tree.getroot()
     slots = 2 * pool if field_slots is None else field_slots
@@ -40,8 +40,6 @@ def grounded_model(tmp_path, pool=4, inventory=None, load_data=False, field_slot
         'WholeSpace/analysis': 'meronomy',
         'WholeSpace/divideWithinWhole': False, 'OutputSpace/nInput': slots,
     }
-    if separate_chooser is not None:
-        values['architecture/separateChooser'] = separate_chooser
     if reconstruction_jitter is not None:
         values['architecture/reconstructionJitter'] = reconstruction_jitter
     if inventory is not None:

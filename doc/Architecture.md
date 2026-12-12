@@ -803,13 +803,11 @@ These errors contribute to one optimizer step. The observed field is
 detached, and the expectation predictors learn from their local errors.
 Shared operators receive gradients from the computations that use them.
 
-By default (`separateChooser=false`) each sentence's single backward projects
+Each sentence's single backward projects
 the answer gradient A against the reconstruction gradient R on every shared
 optimizer unit, removing only A's component that opposes R
-(`GradientProjection`), and output reads the concluded idea live. Under
-`separateChooser=true` each objective owner differentiates only its own
-parameters, and output treats the concluded idea and its contextual operands
-as given. The owners, sides and units are in [GradientFlow](GradientFlow.md).
+(`GradientProjection`), and output reads the concluded idea live.
+The owners, sides and units are in [GradientFlow](GradientFlow.md).
 
 An invertible transform uses its same learned mapping in the forward and
 inverse directions ([`InvertibleLinearLayer`](../bin/Layers.py#L1066)); its gradient
@@ -3162,13 +3160,12 @@ Identity keys remain native identities.
 
 ### Gradients and choices
 
-`separateChooser=false` is the default. Each sentence assembles reconstruction
+Each sentence assembles reconstruction
 R and answer A, takes their gradients over every optimizer parameter, and removes
 only A's component opposing R before the single optimizer step. Units are
 parameter tensors, concept rows and definition edges. Owner and side are
-independent attributes of each cost: the owner names the parameters that
-receive it under `separateChooser=true`, and the side (R or A) controls the
-default projection. No recorded parse
+independent attributes of each cost: the owner names its parameter group,
+and the side (R or A) controls the projection. No recorded parse
 supplies a forced walk lesson. The costs on each side and the projection's
 metric are in
 [GradientFlow](GradientFlow.md#default-projected-gradients).
@@ -3230,7 +3227,7 @@ The architecture is a dual-process model, and the distinction is structural, not
 
 **Where they meet.** System 2 reads knowing and writes back into it: thought's deposits go into knowing, as an order-0 concept's evidence at the input's places or as an STM idea with its `.when` (no column is appended to the field), and the deposit carries gradient. System 1 learns from System 2 through the read from a field to a point: where sentences are comprehended, a stack of its own (`idea_stack`) reads the order-zero field observed at a sentence's open into one point, and its teacher is the root idea the kept reading leaves (`IdeaRead.complete`, cost `expectation.idea`), so System 1 learns to give at observation the idea System 2 made of the input (`IdeaRead.expected_point` gives it on demand). The same read is an option for part of a sentence: a look over two or more words returns their percepts together, the basic level reads them at one time into one idea, the idea the grammar composes from the same words one by one is its teacher, and the grammar may take the read idea as the meaning of one constituent in place of the operations that compose it. No form, row or symbol is made for such a fragment ("we don't need "the cat" to be a form"); the option is off unless a configuration sets it ([Language](Language.md)). With no System 2 the read is the field's centroid (`FieldProjection.key`). Expectation is taught by the reconstruction's error, omission among it; `intuit`'s map is taught by the field that thought leaves, with the output's cost, and omission teaches expectation alone. Judgement follows the stages, and no judge reads the next sentence. Reconstruction judges the current input on every sentence: the order-zero reconstruction runs the generate walk on the composed understanding before the System 1 inverse, so System 2's compose and generate are trained by restoring the input even when no answer is supplied. Output's cost, including silence where nothing is asked, judges the thought, which is therefore trained only where output is supervised. Restoring hidden input trains expectation, which belongs to System 1, and credits no System 2 choice.
 
-**Gradient.** Under the loop the shared row is perception, the field's parameters (the entries of the Pi and the Sigma, `PrimitiveProperties.members`, the percept codebook) and the decoder; System 2 is trained by output and, for the untransformed understanding, by the order-zero reconstruction through compose and the grammar inverse. Output's gradient is projected against reconstruction's on every shared unit and never alters reconstruction's, so to first order a step taken for the answer cannot increase reconstruction's loss. Each cost term carries an owner (which parameters receive it under `separateChooser` true) and a side (R or A under the default), which is how the two systems share a tree without one overwriting the other's learning ([GradientFlow](GradientFlow.md#default-projected-gradients)).
+**Gradient.** Under the loop the shared row is perception, the field's parameters (the entries of the Pi and the Sigma, `PrimitiveProperties.members`, the percept codebook) and the decoder; System 2 is trained by output and, for the untransformed understanding, by the order-zero reconstruction through compose and the grammar inverse. Output's gradient is projected against reconstruction's on every shared unit and never alters reconstruction's, so to first order a step taken for the answer cannot increase reconstruction's loss. Each cost term carries an owner (its parameter group) and a side (R or A), which is how the two systems share a tree without one overwriting the other's learning ([GradientFlow](GradientFlow.md#default-projected-gradients)).
 
 ### Memory as the development stage of conceptual space
 

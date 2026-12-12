@@ -149,18 +149,6 @@ def test_backward_sums_shared_heads_auxiliaries_and_ties():
     torch.testing.assert_close(reverse_head.grad, heads[1])
 
 
-@pytest.mark.parametrize("scale", [1., 1024.])
-def test_common_amp_scale_preserves_summed_gradients(scale):
-    from ObjectiveOwnership import backward_owned
-    p = torch.nn.Parameter(torch.tensor([1., 1.]))
-    head = torch.nn.Parameter(torch.tensor([1., 1.]))
-    r, o = 2. * p[0], -3. * head[0] + 4. * head[1]
-    backward_owned({'reconstruction': r, 'output': o},
-        {'reconstruction': (p,), 'expectation': (), 'output': (head,)}, scale=scale)
-    torch.testing.assert_close(p.grad / scale, torch.tensor([2., 0.]))
-    torch.testing.assert_close(head.grad / scale, torch.tensor([-3., 4.]))
-
-
 def test_backward_with_sparse_embedding_and_unshared_head():
     table = torch.nn.Embedding(50, 2, sparse=True)
     head = torch.nn.Parameter(torch.ones(2))

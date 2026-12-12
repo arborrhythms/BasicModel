@@ -4,7 +4,6 @@ import pytest
 
 def test_answer_boundary_credits_only_admission_parameters():
     from AttentionCredit import fixed_input
-    from ObjectiveOwnership import backward_owned
     attention = torch.nn.Linear(1, 1, bias=False)
     code = torch.nn.Parameter(torch.tensor([[2.]]))
     reader = torch.nn.Parameter(torch.tensor(3.))
@@ -13,8 +12,7 @@ def test_answer_boundary_credits_only_admission_parameters():
     torch.testing.assert_close(read, value, rtol=0, atol=0)
     cost = reader * read.sum()
     assert torch.autograd.grad(cost, value, retain_graph=True, allow_unused=True)[0] is None
-    backward_owned({'output': cost, 'attention': cost},
-        {'output': (reader,), 'attention': tuple(attention.parameters()), 'reconstruction': (code,)})
+    cost.backward()
     assert code.grad is None
     torch.testing.assert_close(attention.weight.grad, torch.tensor([[6.]]))
     torch.testing.assert_close(reader.grad, value.detach().sum())

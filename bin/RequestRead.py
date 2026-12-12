@@ -213,6 +213,12 @@ class RequestRead(nn.Module):
         from Proprioception import SEATS
         self.proprio_proj = nn.Linear(SEATS, self.width, bias=False, device=device)
         nn.init.zeros_(self.proprio_proj.weight)
+        # Attention's own percepts: silent until trained (set_ask_start).
+        from Proprioception import OWN
+        from util import TheXMLConfig
+        self.own_head = nn.Linear(self.width, OWN, device=device)
+        nn.init.zeros_(self.own_head.weight)
+        nn.init.constant_(self.own_head.bias, float(TheXMLConfig.get('architecture.requestReadStart')))
         # The percepts' rows of the state: for each of the first
         # ``PERCEPT_SEATS`` occurrences its own activity and what the last
         # look lit of it, sought and avoided. Silent at the start.
@@ -232,8 +238,14 @@ class RequestRead(nn.Module):
         self._opened_given_cache = None
         self._memory_given_cache = None
 
+    def own_percepts(self, h):
+        """Attention's own percepts ``[B, OWN]`` for this round, from its
+        hidden state ``h``. The write is not detached."""
+        return torch.sigmoid(self.own_head(h))
+
     def set_ask_start(self, value):
         val = float(value)
+        self.own_head.bias.fill_(val)
         if self.concept_dim > 0:
             self.ask_bias.fill_(val)
             if getattr(self, 'ask_against_bias', None) is not None:
@@ -373,6 +385,8 @@ class RequestRead(nn.Module):
             state_dict.setdefault(prefix + 'tail_proj.weight', torch.zeros_like(self.tail_proj.weight))
             # A checkpoint made before proprioception reads its rows at zero.
             state_dict.setdefault(prefix + 'proprio_proj.weight', torch.zeros_like(self.proprio_proj.weight))
+            state_dict.setdefault(prefix + 'own_head.weight', self.own_head.weight.detach().clone())
+            state_dict.setdefault(prefix + 'own_head.bias', self.own_head.bias.detach().clone())
             state_dict.setdefault(prefix + 'percept_proj.weight', torch.zeros_like(self.percept_proj.weight))
             state_dict.setdefault(prefix + 'ask_against.weight', torch.zeros_like(self.ask_against.weight))
             if self.ask_against.bias is not None:

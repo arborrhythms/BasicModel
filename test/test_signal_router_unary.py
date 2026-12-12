@@ -34,17 +34,14 @@ def test_exactly_one_unary_position_changes():
 def test_unary_and_stop_anchors_receive_only_score_function_credit():
     step = OperationSelectionLayer(d_model=1, unary_ops=[Negate()])
     stand_in(step)
-    step.separate_chooser = True
     with torch.no_grad():
         step.stand_in.stop.zero_(); step.stand_in.unary.fill_(-1)
     x = torch.tensor([[[1.]]], requires_grad=True)
     _, path, route = step(x)
-    path.sum().backward()
+    path.sum().backward(retain_graph=True)
     assert x.grad.abs().sum() > 0
     assert step.stand_in.stop.grad is None
     assert step.stand_in.unary.grad is None
-    operand_gradient = x.grad.clone()
     (-route['probability'].sum()).backward()
     assert step.stand_in.stop.grad.abs().sum() > 0
     assert step.stand_in.unary.grad.abs().sum() > 0
-    torch.testing.assert_close(x.grad, operand_gradient, atol=0, rtol=0)

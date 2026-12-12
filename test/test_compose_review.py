@@ -11,13 +11,12 @@ def test_zero_temperature_keeps_the_score_function_gradient():
     step = OperationSelectionLayer(d_model=1, ops=[Add()], unary_ops=[Negate()],
                                    temperature=0)
     stand_in(step)
-    step.separate_chooser = True
     with torch.no_grad():
         step.stand_in.reduce.fill_(1)
         step.stand_in.unary.zero_()
     x = torch.tensor([[[1.], [2.], [3.]]], requires_grad=True)
     _, path, route = step(x, sample=True)
-    path.sum().backward()
+    path.sum().backward(retain_graph=True)
     assert step.stand_in.reduce.grad is None
     assert step.stand_in.unary.grad is None
     (-route['probability'].sum()).backward()

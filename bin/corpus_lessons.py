@@ -250,7 +250,7 @@ def measure(config, lessons, output, *, eager=False, presentations=None, curricu
         config_sha256=hashlib.sha256(Path(config).read_bytes()).hexdigest(),
         lessons=str(lessons), curriculum=curriculum_name,manifest=data.source_manifest, eager=eager,
         epochs=curriculum['epochs'], before=lexical_report(model, forms),
-        separate_chooser=model.separate_chooser, reconstruction_jitter=model.reconstruction_jitter,
+        reconstruction_jitter=model.reconstruction_jitter,
         gradient_report=bool(gradient_report))
     (output / 'protocol.json').write_text(json.dumps(metadata, indent=2) + '\n')
     try:

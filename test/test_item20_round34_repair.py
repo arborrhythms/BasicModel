@@ -135,34 +135,3 @@ def test_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_path, mo
             retained_traversals=['R','A'], seeded=False))
     finally:
         model.End()
-
-
-def test_separate_chooser_option_routes_clause_credit_without_reader_updates():
-    from Layers import Error
-    from Models import BaseModel
-    from ObjectiveOwnership import policy_objective
-    from SentenceCredit import segment_score_function
-    logits = torch.nn.Parameter(torch.tensor([[.2, -.1, .4]]))
-    reader = torch.nn.Parameter(torch.tensor([.5]))
-    unrelated = torch.nn.Parameter(torch.tensor([.7]))
-    model = torch.nn.Module()
-    model.separate_chooser = True
-    model.errors = Error()
-    model._sentence_cost_registry = model.errors
-    model.objective_parameter_groups = lambda optimizer: {'compose_policy': (logits,), 'chooser': (unrelated,), 'output': (reader,), 'attention': ()}
-    # Two rounds of one reading; the clause the first led to lowered the cost.
-    actions = torch.tensor([[1, 0]])
-    policy, _ = segment_score_function(logits.softmax(-1).gather(1, actions), torch.tensor([[4., 0.]]),
-        torch.tensor([[True, False]]), torch.tensor([[-.5, 0.]]))
-    model.errors.add('output.clause_score_function', policy, category='output',
-        objective=policy_objective(model, 'compose', 'chooser'), side='A')
-    loss = policy.mean()
-    optimizer = torch.optim.SGD([logits, reader, unrelated], lr=.1)
-    before = logits.detach().clone()
-    BaseModel._backward_training_loss(model, loss, optimizer=optimizer)
-    assert logits.grad is not None and logits.grad.abs().sum() > 0
-    assert reader.grad is None and unrelated.grad is None
-    optimizer.step()
-    assert logits.softmax(-1)[0, 1] > before.softmax(-1)[0, 1]
-    record('separate-owner', dict(separateChooser=True, owner='compose_policy', side='A',
-        before=before.tolist(), after=logits.detach().tolist(), reader_gradient=None))

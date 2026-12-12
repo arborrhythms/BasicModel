@@ -267,18 +267,13 @@ def test_normal_supervised_output_respects_gradient_contract(tmp_path, monkeypat
         model.runBatch(train=True, batchSize=2, split="train", optimizer=optimizer,
                        batch_override=batch, questions=(What.supervised(0), What.supervised(1)))
         owned = [id(p) for group in optimizer.param_groups for p in group["params"]]
-        stepped = [(name, norm) for name, p, before, norm in observed["reached"]
-                   if 'output' in model._objective_gradient_writers.get(id(p), ())]
-        # Generation may differentiate through an inverse to train its
-        # conditioner; only reconstruction may write that inverse's weights.
-        assert not stepped
         assert model._sentence_reader_updates == 1
         conditioner, before = observed["conditioner"]
         assert not torch.equal(conditioner, before) and optimizer.state.get(conditioner)
         assert all(owned.count(id(p)) == 1 for _, p, _, _ in observed["reached"])
         print("generation-gradient-evidence " + json.dumps({
             "stop_walk": stop_walk, "initialization": "ambient RNG", "output_loss": observed["loss"],
-            "stepped_shared_groups": sorted({name for name, _ in stepped}),
+            "reached_shared_groups": sorted({name for name, _, _, _ in observed["reached"]}),
             "conclusion_gradient": 0}))
     finally:
         model.End()

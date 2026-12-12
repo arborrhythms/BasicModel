@@ -5,10 +5,6 @@ import torch
 from ObjectiveOwnership import registry_costs
 
 
-def separate(model):
-    return bool(getattr(model, 'separate_chooser', False))
-
-
 def strength(model, like):
     jitter = float(getattr(model, 'reconstruction_jitter', 0.))
     if not math.isfinite(jitter) or not 0 <= jitter <= 1:
@@ -35,8 +31,8 @@ def surrogate(costs, reconstruction_strength):
         if not torch.is_tensor(cost) or not cost.requires_grad:
             continue
         if name.startswith('penalty.'):
-            # registry_costs exposes this same term once per owner for the
-            # restricted backward. The ordinary graph has all those edges.
+            # registry_costs exposes this same term once per owner. One
+            # backward over the whole graph already has all those edges.
             if penalty:
                 continue
             penalty = True
@@ -208,12 +204,8 @@ def gradient_receipt(model, *, clear=False):
     named = getattr(model, '_understanding_epoch', {})
     norms = {name: _understanding_norm(named, accumulated.get(name, {}))
              for name in ('reconstruction', 'output')}
-    # The existing collection also records hypothetical cross-owner vectors
-    # for dissonance. The actual separate backward sends no A cotangent here.
-    if separate(model):
-        norms['output'] = 0.
     sent = dict(reconstruction_norm=norms['reconstruction'], output_norm=norms['output'],
-        separate_chooser=separate(model), parameters=len(understanding),
+        parameters=len(understanding),
         elements=sum(p.numel() for p in understanding),
         coordinates='codes, grammar operators and inverses, conceptual definitions',
         convention='norm of the weighted gradient vector summed across the epoch; actual ownership applied')
@@ -222,11 +214,10 @@ def gradient_receipt(model, *, clear=False):
     output = accumulated.get('output', {})
     understanding_set = set(understanding)
     reconstruction_set = set(groups.get('owner.reconstruction', ()))
-    output_set = set(groups.get('owner.output', ()))
     named_parameters = model.named_parameters() if isinstance(model, torch.nn.Module) else ()
     destinations = {}
     for name, parameter in named_parameters:
-        if parameter not in output or (separate(model) and parameter not in output_set):
+        if parameter not in output:
             continue
         norm = _norm(output[parameter])
         if norm:

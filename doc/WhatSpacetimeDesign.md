@@ -434,8 +434,7 @@ gradient sum is not the update policy on protected perceptual/conceptual
 parameters. Separate autograd traversals identify each branch's contribution
 before the projection that gives reconstruction priority: in each optimizer
 unit the answer gradient loses only its component opposing reconstruction's
-(`GradientProjection.backward`; with `separateChooser=true` the owners are
-separated instead). The framework's gradient
+(`GradientProjection.backward`). The framework's gradient
 `backward()` is distinct from the model's representational `reverse()`.
 
 More precisely, let the bottom-up understanding be `h = F_theta(x)`, the

@@ -218,7 +218,6 @@ def test_native_constituent_lesson_captures_student_states_without_cases(tmp_pat
 
 def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path, monkeypatch):
     from identity_experiment import make_model
-    from ObjectiveOwnership import backward_owned
     model = make_model(tmp_path, monkeypatch)
     try:
         layer = model.languageSpace._tree_layer(2)
@@ -242,9 +241,8 @@ def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path
             _, _, route = layer(window, slots=2, allowance=7, rounds_left=3)
             return -route['probabilities'][0, -1].log()
         before = wait_cost()
-        backward_owned({'compose_lesson': before}, groups)
+        before.backward()
         assert layer.chooser.tool_embedding.grad.abs().sum() > 0
-        assert all(p.grad is None for g in optimizer.param_groups for p in g['params'] if id(p) not in owned)
         optimizer.step()
         assert wait_cost() < before
     finally:

@@ -14,27 +14,25 @@ normalized by its own detached uninformed baseline (below), which fixes the
 units in which terms add. Whether that normalization suits a loss is judged
 for each loss; the choice of owners neither requires nor removes it.
 
-| Parameters | `separateChooser=false` (default) | `separateChooser=true` |
-|---|---|---|
-| Understanding parameters: codes, grammar operators and their inverses, conceptual definitions, the compose chooser | Reached by reconstruction R and by the answer side A; A loses only its component that opposes R in each unit | Written only by R-owned costs; the owner-restricted backward excludes supplied-answer gradients |
-| Expectation maps: `expect`'s stack, the read from a field to one point (`idea_stack`), the word predictor (`ActivationPredictor`) and the percept predictor | Their own local objectives; sources, targets and consumed forecasts are detached | Same |
-| Looks and word choices | The reading lesson teaches the request. A look's error reaches the request and the weights that read the where, and nothing else ([A look's gradient](#a-looks-gradient-and-the-where-pathway)). | The context projection has the attention owner. The grammar's scorer of `interpret` uses the compose policy. |
+| Parameters | What reaches them |
+|---|---|
+| Understanding parameters: codes, grammar operators and their inverses, conceptual definitions, the compose chooser | Reached by reconstruction R and by the answer side A; A loses only its component that opposes R in each unit |
+| Expectation maps: `expect`'s stack, the read from a field to one point (`idea_stack`), the word predictor (`ActivationPredictor`) and the percept predictor | Their own local objectives; sources, targets and consumed forecasts are detached |
+| Looks and word choices | The reading lesson teaches the request. A look's error reaches the request and the weights that read the where, and nothing else ([A look's gradient](#a-looks-gradient-and-the-where-pathway)). |
 
-`separateChooser` defaults to `false` (`data/model.xml`): each sentence takes
+Each sentence takes
 the gradients $g_R$ of R and $g_A$ of A over every optimizer parameter,
 removes from $g_A$ only its component that opposes $g_R$ in each unit, and
 makes one optimizer step with $g_R + g_A$
-([projected gradients](#default-projected-gradients)).
-`separateChooser=true` is a supported option, not a legacy path: each cost
-then trains only the parameters of its declared owner, whatever its side
-([owners and sides](#parameter-owners-and-sides)). `reconstructionJitter`
+([projected gradients](#default-projected-gradients);
+[owners and sides](#parameter-owners-and-sides)). `reconstructionJitter`
 (default 0) draws one strength $s \sim U[1-j, 1]$ per sentence and scales the
-reconstruction owner's R term alone, in either mode. Thought and generate
-chooser features remain detached. A separate output residual band was
+reconstruction owner's R term alone. Compose features are live; thought and
+generate chooser features remain detached. A separate output residual band was
 considered and not adopted; the conceptual residual split remains
 [future work](FutureWork.md#the-residual-split-a-stopped-subtraction-or-the-correction-alec-2026-10-29).
 
-Both settings cost the sentence's one completed path by detached `R + A`
+The sentence's one completed path is costed by detached `R + A`
 (`SentenceCredit.path_costs`); there is no second path to compare it with
 ([whole paths](#whole-path-credit-and-concept-episodes)).
 Expectation's error does not enter that cost: a path judged
@@ -91,14 +89,10 @@ per-objective gradient vectors already collected. `MODEL_FINITE_GRAD_GUARD` is
 reader sees live values: output reads the understanding in STM, attention
 reads perception, the decoder reads the completed understanding. The graph is
 differentiable end to end. Every registered cost has an owner and a side, R or
-A, which `Error.add` and `Error.error` record separately. By default the side
-decides: the R and A gradients are taken over all optimizer parameters and A
-is projected against R. With `separateChooser=true` the owner decides:
-`ObjectiveOwnership.backward_owned` calls `torch.autograd.grad` once per owner,
-only with respect to that owner's parameters, so an error can be
-differentiable through a parameter without training it, and an audit fails if
-any parameter receives a second writer ("the gradients
-separate over the weights"). Either way each sentence makes one optimizer step.
+A, which `Error.add` and `Error.error` record separately. The side
+decides the backward: the R and A gradients are taken over all optimizer
+parameters and A is projected against R. The owner names the parameter group
+and its optimizer. Each sentence makes one optimizer step.
 
 **Who owns what** (`Models.objective_parameter_groups`):
 
@@ -107,7 +101,7 @@ separate over the weights"). Either way each sentence makes one optimizer step.
 | reconstruction | perception codebooks, conceptual definitions, the compose and generate operators, the compose chooser, and every parameter no other owner claims | the input and order-zero reconstruction losses and compose lessons; the chooser rewards (owner `chooser`) use the same parameter set |
 | expectation | the conceptual components (`IndependentComponents`, including the bind resolver `reference_close`), the shared `ActivationPredictor` (`_inter_predictor`) and word predictor, `expect`'s spread on the structure's own Pi, Not and Sigma (`ConceptSpread`; it has no map of its own), the read from a field to one point (`idea_stack`) and the percept predictor (`PerceptExpectation`: context and moments update at each arrival, and its parameters receive the accumulated arrival error once, in the sentence's update) | expectation terms whose targets and sources are detached, so a predictor never trains what it predicts; `expect` by omission (`expectation.concepts`); the read to a point by the kept sentence's idea (`expectation.idea`); also `expectation.bind_score_function` |
 | output | output space, answer attention and record reader, the conceptual space's `IntuitionLayer` and the generate policy; named output concepts also own their sparse coefficients | supplied-answer costs; the generate policy also takes the generate lessons (owner `generate_lesson`) |
-| attention | `attend`'s map, from the understood prefix to the request over all concepts | The reading lesson teaches the request. With separate ownership its `reading_policy` term reaches the shared chooser. |
+| attention | `attend`'s map, from the understood prefix to the request over all concepts | The reading lesson teaches the request. |
 
 **Sides.** The reading's clause credit is
 `output.clause_score_function`, owner
@@ -155,7 +149,7 @@ are [future work](FutureWork.md#the-residual-split-a-stopped-subtraction-or-the-
 
 **How output reaches the understanding.** Attention and expectation are each isolated by a stop-gradient
 at the place where their output is consumed. Reconstruction and output are
-not isolated from each other by default: both write the understanding's
+not isolated from each other: both write the understanding's
 parameters, because a strongly partitioned syntax and semantics is doubtful
 as a psychological model. The choosers' log-probabilities
 enter the same objective as the costs, so the sentence's one update carries
@@ -193,13 +187,12 @@ Omission's original contents are detached loss-side targets only, captured befor
 
 ## Default projected gradients
 
-The default (`separateChooser=false`) takes two `autograd.grad` traversals
+The sentence's backward takes two `autograd.grad` traversals
 over all optimizer parameters, one for each side, keeps the reconstruction
 gradient whole, removes from the answer gradient only its opposing component,
-and makes one optimizer step. The separate-owner path remains available with
-`separateChooser=true`.
+and makes one optimizer step.
 
-| Side | Owner in the optional separate path | Costs |
+| Side | Owner | Costs |
 |---|---|---|
 | R | reconstruction | Input and order-zero reconstruction (`reconstruction_reverse`, `reconstruction_order_zero`), `reconstruction.part`, `reconstruction.free_percept`, the reconstruction walk's residual, memory link coverage and state errors, definition folds. |
 | R | compose_lesson | Compose lessons. |
@@ -213,9 +206,7 @@ and makes one optimizer step. The separate-owner path remains available with
 
 `Error.add` and `Error.error` retain owner and side separately. Registry keys use
 the owner alone for its default side, or append `.A`/`.R` for the other side.
-The separate path strips that suffix and routes to the owner's parameters,
-including its existing perception pullback. The default reads the sides of the
-same costs. Both default traversals retain the batch graph; sentence-boundary
+The backward reads the sides of these costs. Both traversals retain the batch graph; sentence-boundary
 cuts release completed sentence writes without cutting batch perception.
 
 Only the `reconstruction` key's R aggregate is multiplied by the drawn
@@ -250,8 +241,8 @@ while parameters reconstruction does not use receive the answer's gradient in
 full. General multi-objective gradient surgery (PCGrad, MGDA and their
 variants) is not adopted: well-weighted plain sums usually match it, and this
 precedence is the one conflict decided. If persistent opposition appears, the
-options are separate owners (`separateChooser=true`), refinement of a
-persistently conflicted code into two, and different learning speeds.
+options are refinement of a persistently conflicted code into two, and
+different learning speeds.
 
 `SentenceTraining.gradient_receipt` adds per-unit epoch averages
 `cosine_before`, `fraction_projected` and `fraction_answer_removed`, with a step
@@ -432,10 +423,8 @@ answer through this reader.
 ## State paths and shared parameters
 
 `resolveAnswer()` prepares an owned `AnswerDerivation`; `reverseOutput()`
-consumes it without repeating resolution. By default live thought results and
-output conditioning retain the selected path's graph; under
-`separateChooser=true` numeric and generated answers stop at the concluded
-state, the contextual operands and the record features. Generation keeps the
+consumes it without repeating resolution. Live thought results and
+output conditioning retain the selected path's graph. Generation keeps the
 declared numerical hosts and their tied interfaces, without a second
 optimizer owner or checkpoint copy. Grammar lessons cannot move those hosts.
 
@@ -480,8 +469,7 @@ answers do not choose these rows.
 The output walk's three residual lanes are side A (owner reconstruction, by their objective). The reconstruction takes the recorded steps through the
 shared generate, writer and reverse implementation. Its native loss,
 `reconstruction.walk_residual` lanes and recorded-step policy charge
-teach the inverse on side R. Shared numerical inverse operators retain their ownership;
-`separateChooser=true` still restricts parameter writes by owner.
+teach the inverse on side R. Shared numerical inverse operators retain their ownership.
 
 Expectation is taught stage by stage at each look, and `intuit`'s map by the
 field that thought leaves, with the output's cost. Numeric heads retain
@@ -745,12 +733,10 @@ A zero-weight term does not require its source registry.
 The inventory below gives each active term's definition. "Origin" means the
 detached target mean square over exactly the error's active entries. R is the
 input and order-zero reconstruction; A is the answer side; E is the
-expectation predictor. Under `separateChooser=true` every A term stops at the
-understanding. With it false (the default), the answer reads the understanding
+expectation predictor. The answer reads the understanding
 live and shares the trunk with R, less its component that opposes R in each
 unit. Every E term detaches both its source and target. Lesson inputs are
-detached, so grammar lessons train only their choosers and write no operator;
-under `separateChooser=true` the restricted backward also prevents it. Owner
+detached, so grammar lessons train only their choosers and write no operator. Owner
 and R/A side are independent. In the last column "trial" means the sentence's
 one path and "batch" the batch-end registration. The full route is
 `ObjectiveOwnership.registry_costs`.
@@ -979,21 +965,19 @@ See [the inverse](../bin/DerivationReconstruction.py) and
 `branchDiagnosticsEvery` reports `[objective-ownership]`: every trainable
 optimizer parameter, its sole declared owner and the writers actually observed
 during backward. Inactive parameters remain listed and are not counted as
-reached. Under `separateChooser=true` a duplicate owner or a second objective
-writer raises an error; under the default the observed writers are the two
+reached. The observed writers are the two
 sides, R and A, and the epoch report adds each unit's projection statistics
 ([projected gradients](#default-projected-gradients)).
-Writer separation is not an acceptance claim or a guarantee that the
+The audit is not an acceptance claim or a guarantee that the
 objectives improve together.
 
-The one projection in training is the default per-unit projection of A against
+The one projection in training is the per-unit projection of A against
 R, which keeps no state beyond the epoch report; no per-operator projection,
 norm rebalance or conflict counter exists, and `reconstructionPriority`,
 `outputGradientRatio` and `reconstructionLossTolerance` are rejected at
 configuration. The stateless gradient math utilities remain available for
-read-only measurements. Separate weights remove direct shared-weight
-competition, but reconstruction can still change the forward inputs of the
-answer or expectation predictors.
+read-only measurements. Reconstruction can still change the forward inputs
+of the answer or expectation predictors.
 
 The read-only epoch report (`SentenceTraining.gradient_receipt`) gives the
 norms of the R and A gradients that reach the understanding: the Euclidean
@@ -1003,17 +987,15 @@ codebooks, grammar operators and inverses, and conceptual definition matrices
 of reconstruction's ownership group; placed code buffers and answer-owned
 readers are excluded. Vectors are grouped by stable parameter name, and a
 sparse definition sums its surviving edge coordinates by allocation ID across
-replacements. Under `separateChooser=true` the A contribution to these
-coordinates is zero by construction, and the per-operator dissonance reports
-hypothetical cross-owner directions. The report uses the vectors already
+replacements. The report uses the vectors already
 collected, without another backward or a `.grad` write, and its time is
 excluded from training step time.
 
 ## Verification
 
-[Ownership tests](../test/test_objective_ownership.py) check restricted writers,
-expectation source/routing cuts, perception pullback ownership, a common path
-record and the answer cut. [Priming tests](../test/test_sentence_priming.py)
+[Ownership tests](../test/test_objective_ownership.py) check the declared
+owner groups, expectation source/routing cuts, a common path record and the
+observed R and A writers. [Priming tests](../test/test_sentence_priming.py)
 check that batch rows never prime each other, that serial reading keeps its
 prediction apart from placed rows, and the part graph's constructed capacity.
 

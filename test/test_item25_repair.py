@@ -75,8 +75,7 @@ def test_two_thousand_rows_read_only_given_references_and_charge_returns(tmp_pat
                      for name, (_, shape) in before.items() if name.startswith('_cue_')}))
 
 
-@pytest.mark.parametrize('separate', [True, False])
-def test_epoch_report_reads_actual_understanding_gradients_without_changing_the_update(separate, tmp_path):
+def test_epoch_report_reads_actual_understanding_gradients_without_changing_the_update(tmp_path):
     from SentenceTraining import begin_sentence, measure, finish_sentence, gradient_receipt
     from Spaces import Codebook
     model = torch.nn.Module()
@@ -84,7 +83,6 @@ def test_epoch_report_reads_actual_understanding_gradients_without_changing_the_
     model.codes.W = torch.nn.Parameter(torch.tensor([[.5]]))
     model.output = torch.nn.Linear(1, 1, bias=False)
     model.conceptualSpaces = ()
-    model.separate_chooser = separate
     model._measure_sentence_gradients = True
     parameter = model.codes.W
     optimizer = torch.optim.SGD(model.parameters(), lr=.1)
@@ -100,12 +98,11 @@ def test_epoch_report_reads_actual_understanding_gradients_without_changing_the_
     sent = report['understanding']
     assert sent['parameters'] == sent['elements'] == 1
     assert sent['reconstruction_norm'] == 2.
-    assert sent['output_norm'] == (0. if separate else 2.)
-    # Diagnostic hypothetical cross-owner directions remain available.
+    assert sent['output_norm'] == 2.
     assert report['dissonance']['understanding']['reconstruction_output_cosine'] == pytest.approx(-1.)
     assert parameter.item() == .5 and parameter.grad.item() == .25
     assert not model._epoch_objective_gradients
-    receipt(tmp_path, 'understanding-gradients-' + str(separate).lower(), sent)
+    receipt(tmp_path, 'understanding-gradients', sent)
 
 
 def test_reflexive_part_fact_is_not_an_intuition_definition_cycle(tmp_path):
@@ -271,7 +268,6 @@ def test_epoch_understanding_includes_compose_only_operators():
     model.compose_only = torch.nn.Linear(1, 1, bias=False)
     model.languageSpace = SimpleNamespace(_tree_layer=lambda arity:
         SimpleNamespace(ops=(model.compose_only,), unary_ops=()))
-    model.separate_chooser = False
     model._measure_sentence_gradients = True
     parameter = model.compose_only.weight
     optimizer = torch.optim.SGD([parameter], lr=.1)

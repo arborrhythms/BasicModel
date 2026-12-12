@@ -3,8 +3,7 @@ import torch
 import pytest
 
 
-@pytest.mark.parametrize("separate", (False, True))
-def test_sentence_trials_share_the_open_field_and_common_reverse(tmp_path, monkeypatch, separate):
+def test_sentence_trials_share_the_open_field_and_common_reverse(tmp_path, monkeypatch):
     from test_native_attention_field import _model
     from SentenceField import sentence_generated
     from OutputOccurrences import realize
@@ -14,8 +13,7 @@ def test_sentence_trials_share_the_open_field_and_common_reverse(tmp_path, monke
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'separateChooser': separate})
+        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'})
     model._tensor_peer_while_eager = True
     # The generation below needs both words read and composed; since the
     # loop of looks which words are read is the chooser's draw.

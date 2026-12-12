@@ -1,20 +1,14 @@
-"""Cost routing and the per-owner backward used only with separateChooser true."""
+"""Cost routing: each trained term's owner and its R or A side."""
 import torch
-from GradientDiagnostics import _sum_gradients
 
 
 PRIMARY = ('reconstruction', 'expectation', 'output', 'attention')
 
 
-def policy_objective(model, policy, default):
-    """Restrict a departure to its drawing policy only in separate mode."""
-    return policy + '_policy' if getattr(model, 'separate_chooser', False) else default
-
-
 def term_owner(name, category, objective):
     if category == 'grammar':
         return 'generate_lesson' if 'generate.' in name else 'compose_lesson'
-    if objective in ('chooser', 'attention', 'compose_lesson', 'generate_lesson', 'compose_policy', 'generate_policy'):
+    if objective in ('chooser', 'attention', 'compose_lesson', 'generate_lesson'):
         return objective
     if objective in ('expectation', 'intra', 'inter'):
         return 'expectation'
@@ -24,7 +18,7 @@ def term_owner(name, category, objective):
 
 
 def default_side(owner):
-    return 'A' if owner in ('output', 'generate_lesson', 'chooser', 'compose_policy', 'generate_policy') else 'R'
+    return 'A' if owner in ('output', 'generate_lesson', 'chooser') else 'R'
 
 
 def registry_costs(registry, *, reader_rows=None, expectation_rows=None, definition_rows=None, reader_count=None):
@@ -76,32 +70,3 @@ def registry_costs(registry, *, reader_rows=None, expectation_rows=None, definit
             key = owner if category == 'reg' or side == default_side(owner) else owner + '.' + side
             result[key] = result.get(key, 0) + value
     return result
-
-
-def backward_owned(costs, owners, *, scale=1., audit=None):
-    """Accumulate exact objective gradients only into that objective's owners.
-
-    Shared operator hosts remain differentiable for generation's reader but never
-    receive its cotangent. Saved trial graphs remain alive until their caller
-    releases the registry, so both trials use their pre-update forward values.
-    """
-    for name, cost in costs.items():
-        if not torch.is_tensor(cost) or not cost.requires_grad:
-            continue
-        key = name.removeprefix('penalty.').split('.')[0]
-        parameters = tuple(owners.get(key, ()))
-        if not parameters:
-            continue
-        objective = ('reconstruction' if key in ('compose_lesson', 'compose_policy', 'chooser') else
-                     'output' if key in ('generate_lesson', 'generate_policy') else key)
-        value = cost * scale
-        gradients = torch.autograd.grad(value, parameters, retain_graph=True, allow_unused=True)
-        for parameter, gradient in zip(parameters, gradients):
-            if gradient is None:
-                continue
-            parameter.grad = _sum_gradients(parameter.grad, gradient.detach())
-            if audit is not None:
-                writers = audit.setdefault(id(parameter), set())
-                writers.add(objective)
-                if len(writers) != 1:
-                    raise RuntimeError('an optimizer parameter has more than one objective writer')

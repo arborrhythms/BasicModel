@@ -19,7 +19,8 @@ def probe(args):
     from What import What
     from GrammarLessons import constituent_examples, compose_loss, ComposeLessonStates, student_target_probability
     from Layers import Error
-    from ObjectiveOwnership import backward_owned, registry_costs
+    from ObjectiveOwnership import registry_costs
+    from GradientProjection import backward
     restore = BaseModel.load_weights
     args.out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
@@ -115,7 +116,7 @@ def probe(args):
             chooser._score = original_score
             optimizer.zero_grad()
             direct = torch.autograd.grad(loss, tuple(chooser.parameters()), retain_graph=True, allow_unused=True)
-            backward_owned(registry_costs(registry), groups)
+            backward(model, registry_costs(registry), optimizer, loss.new_ones(()))
             stats = []
             for (name, p), gradient in zip(chooser.named_parameters(), direct):
                 stats.append(dict(name=name, optimizer_owned=id(p) in owned,

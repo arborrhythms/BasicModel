@@ -7099,7 +7099,6 @@ class OperationSelectionLayer(nn.Module):
         self.fragment_kinds = tuple(fragments)
         # The budget's code holds no learned state; kept out of the modules.
         object.__setattr__(self, '_budget_encoding', budget_encoding())
-        self.separate_chooser = bool(TheXMLConfig.get("architecture.separateChooser", default=False))
         self.use_proprioception = bool(TheXMLConfig.get("architecture.useProprioception", default=True))
         self.d_model = int(d_model)
         self.ops = nn.ModuleList(ops)
@@ -7480,7 +7479,7 @@ class OperationSelectionLayer(nn.Module):
                 hidden_bias = hb if hidden_bias is None else hidden_bias + hb
             att_proj = getattr(self, 'attention_proj', None)
             if attention_units is not None and att_proj is not None and attention_units.shape[-1] == att_proj.in_features:
-                att = attention_units.detach().to(key) if self.separate_chooser else attention_units.to(key)
+                att = attention_units.to(key)
                 hb = att_proj(att).to(key)
                 hidden_bias = hb if hidden_bias is None else hidden_bias + hb
             if hidden_bias is None:
@@ -7767,8 +7766,7 @@ class OperationSelectionLayer(nn.Module):
         if symbol_read is None:
             symbol_read = getattr(self, '_symbol_expectation_read', None)
         what_ctx = getattr(self, '_what_context', None) if what_ctx is None else what_ctx
-        feature = (lambda value: value.detach()) if self.separate_chooser else (lambda value: value)
-        score_context = None if what_ctx is None else feature(what_ctx)
+        score_context = what_ctx
         # Only a sampled departure owns a policy graph. Other chooser
         # probabilities are observations; their selected operators still train.
         # ``policy_grad`` may be the round's tensor flag (a departure is at
@@ -7792,7 +7790,7 @@ class OperationSelectionLayer(nn.Module):
                     choices = reference_data[label + '_choices']
                     signs = (choices == -2).to(x.dtype) - (choices == 0).to(x.dtype)
                     contexts.append(dict(reference_ctx=torch.cat((*tuple(
-                        feature(value[..., :self.d_model]) * signs[..., i, None]
+                        value[..., :self.d_model] * signs[..., i, None]
                         for i, value in enumerate(operands)),
                         reference_data[label + '_found'].to(x.dtype)), -1)))
                 reference_contexts = tuple(contexts)
@@ -7807,10 +7805,10 @@ class OperationSelectionLayer(nn.Module):
                 budget = (None if rounds_left is None else
                           budget_code(self._budget_encoding, rounds_left, x.shape[0], device=x.device, dtype=x.dtype))
                 stop_scores, binary_scores = self.chooser.score_binary(
-                    feature(content), feature(binary[..., :self.d_model]), what_ctx=score_context,
+                    content, binary[..., :self.d_model], what_ctx=score_context,
                     op_indices=bi, budget=budget, **reference_contexts[0])
                 _, unary_scores = self.chooser.score_unary(
-                    feature(content), feature(unary[..., :self.d_model]), what_ctx=score_context,
+                    content, unary[..., :self.d_model], what_ctx=score_context,
                     op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
                 score_delta = None
                 if symbol_read is not None and symbol_read.strength > 0.:
@@ -7832,12 +7830,12 @@ class OperationSelectionLayer(nn.Module):
                     unary_orders = None if candidate_orders is None else candidate_orders[:, split:-1]
                     binary_gain = symbol_read.gains(binary.flatten(1,2), orders=binary_orders).reshape(binary.shape[:-1])
                     unary_gain = symbol_read.gains(unary.flatten(1,2), orders=unary_orders).reshape(unary.shape[:-1])
-                    dimmed = feature(content) * operand_gain.detach()[...,None]
+                    dimmed = content * operand_gain.detach()[...,None]
                     stop_content, binary_content = self.chooser.score_binary(dimmed,
-                        feature(content_binary[..., :self.d_model])*binary_gain.detach()[...,None], what_ctx=score_context,
+                        content_binary[..., :self.d_model]*binary_gain.detach()[...,None], what_ctx=score_context,
                         op_indices=bi, budget=budget, **reference_contexts[0])
                     _, unary_content = self.chooser.score_unary(dimmed,
-                        feature(unary[..., :self.d_model])*unary_gain.detach()[...,None], what_ctx=score_context,
+                        unary[..., :self.d_model]*unary_gain.detach()[...,None], what_ctx=score_context,
                         op_offset=self.r_reduce, op_indices=ui, budget=budget, **reference_contexts[1])
                     stop_delta = ((stop_content-stop_scores).squeeze(-1)*live).sum(-1)/depth.clamp_min(1)
                     score_delta = torch.cat(((binary_content-binary_scores).flatten(1),

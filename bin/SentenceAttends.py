@@ -1450,8 +1450,8 @@ class Attends:
                              torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
                 # ``rounds`` stands after this round's choice.
                 column = (rounds.turn - 1).expand(len(took))
-                prev_order = (grammar[2][1][28]
-                              if grammar[2][1] is not None and len(grammar[2][1]) > 28 else None)
+                prev_order = (grammar[2][1][27]
+                              if grammar[2][1] is not None and len(grammar[2][1]) > 27 else None)
                 self._round_branch_hint = (None if capturing else
                                            (has_word_rule, has_close_rule, word_active_ops, close_active_ops))
                 try:
@@ -1467,7 +1467,7 @@ class Attends:
                 else:
                     grammar = advanced
                 if prev_order is not None:
-                    next_order = grammar[2][1][28]
+                    next_order = grammar[2][1][27]
                     rule_applied = took & (next_order.gather(1, column[:, None])[:, 0]
                                            != prev_order.gather(1, column[:, None])[:, 0])
                     failed_ops = failed_ops + (took & ~rule_applied).long()
@@ -2076,8 +2076,9 @@ class Attends:
             record = last_round(
                 rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
                 motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
-                else torch.ones_like(words_left))
-            cog = cog.with_proprioception(seated(record))
+                else torch.ones_like(words_left),
+                now=self.model.conceptualSpace.stm.model_state.when_code)
+            cog = cog.with_proprioception(seated(record, rounds.percepts))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
         att_net = getattr(s, 'attention_network', None)
@@ -2116,7 +2117,8 @@ class Attends:
                         id(left), getattr(left, '_version', None),
                         None if held_stack is None else tuple((id(t), getattr(t, '_version', None)) for t in held_stack),
                         None if pool_tail is None else (id(pool_tail), getattr(pool_tail, '_version', None)),
-                        None if record is None else tuple(record.flatten().tolist()),
+                        None if record is None else (tuple(record.flatten().tolist()),
+                                                     id(rounds.percepts), getattr(rounds.percepts, '_version', None)),
                         bool(torch.is_grad_enabled()),
                         None if att_proj is None else getattr(att_proj.weight, '_version', None),
                         bool(use_att_net),
@@ -2136,6 +2138,10 @@ class Attends:
                             (opened, inputs.state.symbols, inputs.state.primed, inputs.state.opened,
                              inputs.where, left, held_stack, pool_tail),
                         )
+        if record is not None and attention_units is not None:
+            # Attention writes its own percepts with the choice; the next
+            # round reads them.
+            rounds = rounds._replace(percepts=s.read.own_percepts(attention_units).to(rounds.percepts))
         tree_key = round_key(chooser, held_stack, cog.opened, lit)
         precomputed_menu = None
         if use_att_net and attention_units is not None:
@@ -2145,7 +2151,6 @@ class Attends:
                 prefix=prefix,
                 loop_context=loop_context,
                 delimiter_context=inputs.delimiter_context,
-                separate=chooser.separate_chooser,
             )
         rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, tree_key, left,

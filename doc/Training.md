@@ -995,12 +995,11 @@ L2 ball projection, and keeps embedding vectors from drifting out of the unit
 cell during optimization.
 
 The sentence's own objectives are combined in one backward and one optimizer
-step per sentence. By default (`separateChooser=false`) the reconstruction
+step per sentence. The reconstruction
 side and the answer side are each differentiated over all optimizer
 parameters, the answer gradient loses only its component that opposes
 reconstruction in each optimizer unit, and the two are summed, so that to
-first order answer learning does not undo reconstruction. With
-`separateChooser=true` each cost trains only its declared owner's parameters.
+first order answer learning does not undo reconstruction.
 `reconstructionJitter` (default 0) scales reconstruction by one `U[1-j,1]`
 draw per sentence. Each epoch reports the R and A gradient norms reaching the
 understanding, the projection's cosine and the fraction of the answer gradient
@@ -1169,7 +1168,7 @@ independently normalized primary costs recorded before `backward()`:
 | Cost (`primary_costs()`) | Compares | Trains |
 |---|---|---|
 | `input_reconstruction` (+ `input_reconstruction_reverse`, `reverseReconstruct()`'s own cost) | the reconstructed input with the presented (or clean) input | the bottom-up understanding and its input-associated inverse |
-| `answer_construction` | the realized response from `reverseOutput()` against an available, separately supplied `Data.what(What.supervised(...))` answer; automatic temporal targets are evaluation metrics only ([Models.py](../bin/Models.py)) | the generate chooser, the question conditioner and OutputSpace's percept adapter; on shared parameters its gradient is projected against reconstruction's (with `separateChooser=true`, shared operators transmit it without an answer update) |
+| `answer_construction` | the realized response from `reverseOutput()` against an available, separately supplied `Data.what(What.supervised(...))` answer; automatic temporal targets are evaluation metrics only ([Models.py](../bin/Models.py)) | the generate chooser, the question conditioner and OutputSpace's percept adapter; on shared parameters its gradient is projected against reconstruction's |
 
 The desired answer enters loss preparation only after the model response is
 fixed.

@@ -28,7 +28,7 @@ Each focused round runs `encode_round(...)` **once** over cognition (`CognitiveS
 
 | Input | Shape | Role |
 | --- | --- | --- |
-| `h` | `[B, width]` | Shared trunk output (`h.detach()` when `separateChooser=true`, live `h` otherwise). |
+| `h` | `[B, width]` | Shared trunk output, live. |
 | `tree_key` + `delimiter_context` | `[B, d_model]` | Active STM vine root summary (`TreeRead.round_key`) summed with any recent delimiter context (`tree_proj`). |
 | `loop_context` | `[B, 6]` | Normalized depth, room, pending unit, and root flags (`loop_proj`). |
 | `prefix` & `_menu_seats` | `TreeRead.node_rows` | Pending STM operator/argument structure for associative `TreeRead.read_scores`. |
@@ -43,5 +43,5 @@ Each focused round runs `encode_round(...)` **once** over cognition (`CognitiveS
 
 ## Optimizer Ownership & Direct LTM Remember
 
-- **Ownership (`BaseModel.objective_parameter_groups`):** Trunk encoders (`request_read.*`, including `request_read.tail_proj`) belong to the **`attention`** group. Operation dispatch parameters (`tree_proj`, `loop_proj`, `op_head`, `op_bias`, `op_where_scale`) belong to **`compose_policy` / `reconstruction`**, with zero cross-group gradient conflicts under both `separateChooser=false` and `separateChooser=true`.
+- **Ownership (`BaseModel.objective_parameter_groups`):** Trunk encoders (`request_read.*`, including `request_read.tail_proj`) belong to the **`attention`** group. Operation dispatch parameters (`tree_proj`, `loop_proj`, `op_head`, `op_bias`, `op_where_scale`) belong to **`compose_lesson` / `reconstruction`**.
 - **Direct LTM `remember()`:** When Attention invokes `remember()` during the compose loop, the head idea is charged a differentiable conceptual-field reconstruction loss (`memory.remember_reconstruction`), cleared from STM, and committed directly to `LTM0` on sentence close. It takes no account of `.state`, requires only a root, and an idea already kept at the same address is not written twice.

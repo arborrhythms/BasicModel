@@ -361,7 +361,7 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     # Item 1.5's parse costs: the order a rule was applied in, each word's
     # arrival and each application's memory load. This fixture supplies its
     # leaves explicitly and applies nothing, in one sentence.
-    lang.extend((torch.zeros(1, 1), torch.zeros(1, 1),
+    lang.extend((torch.zeros(1, 1),
                  torch.full_like(lang[15], -1, dtype=torch.long),
                  torch.full((1, 1, 3), -1, dtype=torch.long),
                  torch.zeros_like(lang[15], dtype=torch.long)))

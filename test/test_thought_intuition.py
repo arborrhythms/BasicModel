@@ -343,7 +343,6 @@ def test_initial_weights_equal_literal_not_then_min_and_union():
 
 
 def test_output_ownership_excludes_understanding_and_expectation():
-    from ObjectiveOwnership import backward_owned
     from Intuition import seed
     from QueryWork import QueryWorkBudget
     from Models import BasicModel
@@ -359,9 +358,8 @@ def test_output_ownership_excludes_understanding_and_expectation():
     root = Idea(observed=torch.full((owner.outputShape[-1],), .5))
     term = seed(owner, Term(('sym',99),root,root,(.8,.2),idea(registry,refs[1]),(root,),(1.,)*4),QueryWorkBudget(256))
     value = selected(owner,term)[0].roles.sum()
-    backward_owned({'reconstruction':value,'expectation':value},groups)
-    assert all(p.grad is None for p in owner.intuition.parameters())
-    backward_owned({'output':value},groups)
+    assert not {id(p) for p in parameters} & {id(p) for name in ('reconstruction','expectation') for p in groups[name]}
+    value.backward()
     assert owner.intuition.sigma.grad.coalesce().values().abs().sum() > 0
 
 

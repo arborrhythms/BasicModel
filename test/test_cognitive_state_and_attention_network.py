@@ -102,6 +102,32 @@ def test_cognitive_state_and_legacy_look_inputs_sync():
     assert any("ConceptualField" in n for n in names)
 
 
+def test_proprioception_has_a_range_of_places_of_its_own(tmp_path, monkeypatch):
+    """Proprioception is a modality of the registry: its rows lie on the
+    subjective axis beyond the symbols, each at a place no other range
+    holds, and the operations lie beyond them."""
+    from Proprioception import SEATS
+    model = _small_model(tmp_path, monkeypatch)
+    try:
+        reg = model.where_registry
+        lo, hi = reg.slices["proprioception"]
+        assert hi - lo == SEATS
+        origin, shape = reg.boxes["proprioception"]
+        sym_origin, sym_shape = reg.boxes["symbols"]
+        assert origin[:2] == (0, 0) and shape == (1, 1, SEATS)
+        assert origin[2] == sym_origin[2] + sym_shape[2]
+        assert reg.operations_origin == (0, 0, origin[2] + SEATS)
+        addresses = torch.arange(lo, hi)
+        places = reg.place(addresses)
+        assert torch.equal(reg.address(places), addresses)
+        for name, (start, end) in reg.slices.items():
+            if name != "proprioception" and end > start:
+                other = reg.place(torch.arange(start, end))
+                assert not (places[:, None] == other[None]).all(-1).any()
+    finally:
+        model.End()
+
+
 def test_where_registry_operation_places_on_subjective_z_axis(tmp_path, monkeypatch):
     model = _small_model(tmp_path, monkeypatch)
     try:
@@ -177,7 +203,7 @@ def test_attention_network_single_mlp_where_dispatch_and_separation(tmp_path, mo
             att_net.tree_proj.weight.normal_(std=0.05)
 
         model.zero_grad(set_to_none=True)
-        h, scores, req = att_net.step(cog, found, tree_key, stack=s, prefix=prefix, separate=False)
+        h, scores, req = att_net.step(cog, found, tree_key, stack=s, prefix=prefix)
         assert h.shape == (B, att_net.width)
         assert scores.shape == (B, int(op_layer._menu_rows.shape[0]))
         assert req.shape[1] == B
@@ -188,14 +214,6 @@ def test_attention_network_single_mlp_where_dispatch_and_separation(tmp_path, mo
         assert att_net.op_where_scale.grad is not None and float(att_net.op_where_scale.grad.abs().sum()) > 0
         assert att_net.op_head.grad is not None and float(att_net.op_head.grad.abs().sum()) > 0
         assert att_net.tree_proj.weight.grad is not None and float(att_net.tree_proj.weight.grad.abs().sum()) > 0
-
-        # Separate mode isolates dispatch_scores gradients from request_read.first and request_read.where.
-        model.zero_grad(set_to_none=True)
-        _, sep_scores, _ = att_net.step(cog, found, tree_key, stack=s, prefix=prefix, separate=True)
-        sep_scores.sum().backward()
-        assert rr.first.weight.grad is None or float(rr.first.weight.grad.abs().sum()) == 0.0
-        assert rr.where.weight.grad is None or float(rr.where.weight.grad.abs().sum()) == 0.0
-        assert att_net.op_head.grad is not None and float(att_net.op_head.grad.abs().sum()) > 0
     finally:
         model.End()
 
@@ -250,7 +268,7 @@ def test_basic_model_xml_ownership_and_legacy_checkpoint_with_attention_network(
             n.startswith(("mtm_slot.", "mtm_proj.", "mtm_obj_proj."))
             for n, _ in model.attention_network.named_parameters()
         )
-        assert set(dispatch_params) <= {id(p) for p in owners["compose_policy"]}
+        assert set(dispatch_params) <= {id(p) for p in owners["compose_lesson"]}
         assert set(dispatch_params) <= {id(p) for p in owners["reconstruction"]}
         assert set(dispatch_params).isdisjoint({id(p) for p in owners["attention"]})
         assert set(rr_params) <= {id(p) for p in owners["attention"]}
@@ -282,7 +300,7 @@ def test_proprioception_takes_rows_of_the_field_and_the_trunk_reads_them():
     once it is not, lighting one row changes the units, and a row past the
     record does not exist to be lit."""
     from RequestRead import RequestRead
-    from Proprioception import SEATS, seated
+    from Proprioception import OWN, SEATS, seated
     B, V = 2, 6
     opened = torch.rand(B, V, 2)
     for bind in (0, 3):
@@ -316,7 +334,46 @@ def test_proprioception_takes_rows_of_the_field_and_the_trunk_reads_them():
         moved = rr.encode_cognitive_state(cog.with_proprioception(seated(other)), found)
         assert not torch.equal(moved[0], lit[0]) and torch.equal(moved[1], lit[1])
     with pytest.raises(ValueError):
-        seated(torch.zeros(B, SEATS + 1))
+        seated(torch.zeros(B, SEATS - OWN + 1))
+
+
+def test_attention_writes_its_own_percepts_and_reads_them_the_next_round():
+    """Attention's own percepts are the last rows of proprioception. They
+    start silent; the write carries a gradient to the head, and what one
+    round writes moves the units of the next."""
+    import math
+    from CognitiveState import CognitiveState
+    from Proprioception import OWN, SEATS, seated
+    from RequestRead import RequestRead
+    from util import TheXMLConfig
+    B, V = 2, 6
+    assert OWN == int(TheXMLConfig.get('architecture.attentionPercepts'))
+    rr = RequestRead(rows=V, width=8, concept_dim=0, stack=(0, 0), codebook=None)
+    cog = CognitiveState.from_open(torch.rand(B, V, 2), primed=torch.rand(B, V, 2))
+    found = torch.ones(B, dtype=torch.bool)
+    record = torch.zeros(B, 9)
+    start = float(TheXMLConfig.get('architecture.requestReadStart'))
+    with torch.no_grad():
+        rr.first.bias.fill_(1.)            # keep the units off the rectifier's floor
+    first = rr.encode_cognitive_state(cog.with_proprioception(seated(record, torch.zeros(B, OWN))), found)
+    written = rr.own_percepts(first)
+    assert written.shape == (B, OWN) and written.requires_grad
+    torch.testing.assert_close(written, torch.full((B, OWN), 1 / (1 + math.exp(-start))))
+    rows = seated(record, written)
+    assert rows.shape == (B, SEATS, 2)
+    assert torch.equal(rows[:, SEATS - OWN:, 0], written) and not bool(rows[..., 1].any())
+    # With weights on the head and on the rows, the next round's units
+    # depend on the write, and the gradient reaches the head through them.
+    with torch.no_grad():
+        rr.own_head.weight.copy_(torch.rand_like(rr.own_head.weight))
+        rr.own_head.bias.zero_()
+        rr.proprio_proj.weight.copy_(torch.rand_like(rr.proprio_proj.weight) + .5)
+    silent = rr.encode_cognitive_state(cog.with_proprioception(seated(record, torch.zeros(B, OWN))), found)
+    written = rr.own_percepts(silent)
+    second = rr.encode_cognitive_state(cog.with_proprioception(seated(record, written)), found)
+    assert bool((second - silent).abs().gt(0).any(-1).all())
+    second.sum().backward()
+    assert rr.own_head.weight.grad is not None and bool(rr.own_head.weight.grad.abs().gt(0).any())
 
 
 def test_percepts_are_rows_of_the_state_and_everything_and_nothing_light_them():

@@ -177,7 +177,6 @@ class AttentionNetwork(nn.Module):
         prefix=None,
         loop_context=None,
         delimiter_context=None,
-        separate: bool = False,
     ):
         """Score all menu operations from shared attention hidden state ``h``.
 
@@ -194,20 +193,14 @@ class AttentionNetwork(nn.Module):
             return h.new_zeros((h.shape[0], 0))
 
         key = tree_key.detach() if delimiter_context is None else tree_key.detach() + delimiter_context
-        h_base = h.detach() if separate else h
-        h_op = h_base + self.tree_proj(key.to(device=h_base.device, dtype=h_base.dtype))
+        h_op = h + self.tree_proj(key.to(device=h.device, dtype=h.dtype))
         if loop_context is not None:
             h_op = h_op + self.loop_proj(
                 loop_context.detach().to(device=h_op.device, dtype=h_op.dtype)
             )
 
-        if separate:
-            w_w = rr.where.weight.detach().to(device=h_op.device, dtype=h_op.dtype)
-            w_b = None if rr.where.bias is None else rr.where.bias.detach().to(device=h_op.device, dtype=h_op.dtype)
-            where_q = F.linear(h_op, w_w, w_b)
-        else:
-            where_q = rr.where(h_op.to(device=rr.where.weight.device, dtype=rr.where.weight.dtype))
-            where_q = where_q.to(device=h_op.device, dtype=h_op.dtype)
+        where_q = rr.where(h_op.to(device=rr.where.weight.device, dtype=rr.where.weight.dtype))
+        where_q = where_q.to(device=h_op.device, dtype=h_op.dtype)
 
         where_codes = self.operation_where_codes(R, device=h_op.device, dtype=h_op.dtype)
         scores = F.linear(where_q, where_codes) * self.op_where_scale.to(device=h_op.device, dtype=h_op.dtype)
@@ -258,7 +251,6 @@ class AttentionNetwork(nn.Module):
         prefix=None,
         loop_context=None,
         delimiter_context=None,
-        separate: bool = False,
     ):
         """Run one unified Attention MLP step returning ``(h, menu_scores, request)``."""
         h = self.encode_round(cognitive_state, found, place_state, stack)
@@ -268,7 +260,6 @@ class AttentionNetwork(nn.Module):
             prefix=prefix,
             loop_context=loop_context,
             delimiter_context=delimiter_context,
-            separate=separate,
         )
         request = self.sensory_request(h)
         return h, scores, request
