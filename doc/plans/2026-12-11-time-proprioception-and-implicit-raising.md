@@ -6,7 +6,7 @@
 
 | Area | Status as of `6a84898ab0` | Next queue |
 | --- | --- | --- |
-| Steps 1–3: no LTM `.when` stamp, `_clause_end_state` stamps nothing, age readers migrated, Sleep-only forgetting & pre-save Sleep | **Built** (`b1543c9236`–`fb15594289`) | Verify expectation 4-wire trade-off (**C1**) |
+| Steps 1–3: no LTM `.when` stamp, `_clause_end_state` stamps nothing, age readers migrated, Sleep-only forgetting & pre-save Sleep | **Built** (`b1543c9236`–`fb15594289`) | Settled (Alec, 2026-12-12): keep `4D` whole-intension expectation input (no precomputed age difference) |
 | Proprioception modality (`WhereRegistry` `'proprioception'`, `now`, `attentionPercepts`, order-zero Σ `proprioceptive_input`) | **Partially built** (`b1543c9236`–`6a84898ab0`) | Fold `ModelState` / `request_state` / `last_stroke` into proprioception, fix `Proprioception.OWN` (**C1**) |
 | Step 4: candidates take part in the graph + delayed activations | **Integrated** | **X13** (`codex/candidates-in-graph`) |
 | Step 5: field form of Π | **Standalone prototype** | **X14** (`codex/pi-field-form`) |
