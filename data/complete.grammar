@@ -21,7 +21,7 @@
     <compose>
       <!-- Graph controls. Enqueue reads a symbol, dequeue activates cognition.
            Parts and wholes traverse the graph. Intersection and union combine fields.
-           Only the first successful remember is kept. Repeats cost a failed action. -->
+           memoriesPerSentence defaults to one. Repeated roots and excess writes fail. -->
       <operator>look</operator>
       <operator>enqueue</operator>
       <operator>dequeue</operator>

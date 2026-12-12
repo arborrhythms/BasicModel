@@ -33,14 +33,7 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 ### Assigned to Codex (next actions & repairs on integrated `main`, `BASICMODEL_DEVICE=cpu`)
 
-- **X15 — MPS `B=8` `bf16` Inductor Code Fixes & Remaining C2 Open Items (`branch: codex/mps-checkpoint-and-c2-repairs`):**
-  - Fix the `torch.utils.checkpoint.CheckpointError` in `bin/LookForecast.py` around `reverse(owner, focused, bank_rows)` when `B > 4` (recomputation reading mutated live Sigma between sentence forward and backward).
-  - Fix `a trained sentence left late objectives outside its single backward: []` (`bin/Models.py` `_run_batch_once`) raised on the `cprofile` pass of `bin/bench_sentence_speed.py`.
-  - Fix the three remaining C2 open items:
-    1. `test/test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts` (both strokes lighting both words `'ThatThat'` in ~4/5 runs because `act` selects no unit).
-    2. `ParseForest._joined` losing a delimiter leaf's run when read out of source order.
-    3. `bin/ModelAttention.py` (`word=... if raw and not delimiter else None`) alignment with the word pool naming delimiters on recurrence.
-  - Fix any new failures surfaced by Claude's full post-integration CPU sweep (**T1** below).
+- **Integration review** — X15 checkpoint, profiling and delimiter fixes (`a38d739e7`), X16 working roots (`eb7d47ad8`) and X17 voluntary motor credit (`88f5498a0`) are combined for testing. See [ModelLoop](doc/ModelLoop.md) and [learning measurements](doc/Testing.md#x17-learning-gates-on-cpu-2026-12-12).
 
 - **X18 — Results of T1 on `a19bdf1653` / `a38d739e76` (Claude, 2026-12-12): MPS memory, recompiles and CPU sweep failures:**
   - **MPS `B=8` at `a38d739e76` runs out of memory in the second measured brick** (`MPS allocated: 16.28 GiB ... max allowed: 16.85 GiB`, raised in `IdentityRows.meet_ratios` from `PartsOfSpeech.value_scores`). The `CheckpointError` and the in-place codebook error did not recur. No `total_breaks` count was produced under the branch's own `0.60` watermark.

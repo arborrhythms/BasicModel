@@ -47,7 +47,15 @@ There are no separate explore and exploit passes. On each round one operator loo
 
 #### Expected STM traversal for comprehension
 
-Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns the selected root to cognition and removes it from STM, `remember` stages the selected WFF without clearing STM, and `act` writes what is active to motor cortex.
+A `look` presents a perceptual unit. An `enqueue` puts its symbol at the
+application end of the ordered [STM roots](STM.md#item-10-working-roots).
+The head is the first root. A reduction replaces its operands with a new
+root and preserves their order in the graph. A suspended phrase stays
+addressable while a later fragment reduces to its next operand.
+
+`dequeue` presents the head to cognition and releases the working reference.
+`remember` stages a closed expression without removing it. `act` writes a
+motor stroke from cognition. None of these operations ends the sentence.
 
 ### Thought within focused attention
 
@@ -80,7 +88,7 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 - **Temporary pools** — The activations of the unified temporary concept links (`BindSymbolLinks`) that `bind` and novel `dequeue`/`apply` share in `CognitiveState`.
 - **Proprioception** — The record of the previous mental state (which operator was drawn, whether it ran, words left, a unit in the buffer, room in motor cortex, the now, the place of the last look, the place of the last stroke, and the look history in two values), and Attention's own percepts.
 - **Percepts** — The percept rows of the state, which `look` alone reads.
-- **STM** — Each node of the tree (intension, evidence, order, activity, whether it holds an operator or a child, its `.where` and `.when`, which operator made it, its recency, whether it is remembered) and the depth of the vine.
+- **STM** — The root indices address a shared node bank. Attention reads each live seat in prefix order, including its evidence, intension, operator and operand roles. MTM exposes the two activation lanes of those seats after the identity slots in cognition.
 
 ### Attention
 
@@ -92,6 +100,15 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 
 - **`look`** — Reads the shared encoding; the place of its own last look reaches it on proprioception's rows. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for sentences for which attention chose `look` or a fragment.
 - **`act`** — Reads the shared encoding, where the place of its own last stroke lies on proprioception's rows, and weighs the symbols of the cognitive state. Gives the stroke's concepts and its `.where`.
+
+The last stroke's location also contributes to the next operator scores.
+The motor network learns how much of the previous symbol field to include
+alongside current evidence. Under answer supervision, the chooser receives
+credit for producing missing strokes and stopping after the requested units.
+The learner's own word boundaries determine the target count. Neither the
+answer nor its length enters inference. See the [echo and delayed recall
+experiments](Testing.md#x17-learning-gates-on-cpu-2026-12-12) for the limits
+of this training signal.
 
 ## State
 
@@ -122,15 +139,20 @@ One operator loop can build several WFFs from one open-attention observation.
 It can reuse fragments and consider alternative attachments before it calls
 `remember`. For “I saw the man with the telescope”, the two attachments can
 appear under a disjunction. Use conjunction for jointly asserted judgments.
-The first successful `remember` stages the selected WFF. Later attempts for the same sentence
-are dropped and charged as failed actions, even if the root has changed.
+By default, the first successful `remember` stages the selected WFF. The
+positive integer `architecture.memoriesPerSentence` sets this allowance
+per stream. An open expression, an unchanged root already recorded, or a
+full allowance costs a failed action and leaves prior records intact.
+Only a successful write consumes a slot. The next sentence starts fresh.
 
 A relation is kept whole, with its ordered operands. If the field supports both "Alec helped Bea" and "Bea helped Alec", pooling the people and the verb loses who helped whom; two whole clauses under AND do not. Each clause carries the `.state` its own looks wrote, because that is already part of its concepts. The model scores how well the remembered WFF reconstructs the open-attention conceptual field.
 
-The model reads each sentence once and stages at most one WFF, which may be a
+The default allowance permits one tree, which may be a
 [complex WFF](plans/2026-12-10-complex-wff-and-fork-retirement.md).
 `remember` records the tree at the root and leaves STM intact. When the
-operator loop ends, LTM stores that tree without joining any further clauses.
+operator loop ends, LTM stores the staged roots with their operand links.
+With an allowance above one, LTM keeps distinct roots without inserting
+a conjunction.
 The model assigns credit to the choices made during reading by comparing
 the remembered WFF with the empty WFF.
 
@@ -280,7 +302,7 @@ STM is an adjunct to cognition, and operates it.
 | Operator | Definition |
 | --- | --- |
 | `act` | Write the activation on the graph to motor cortex, as one stroke. Strokes accumulate over the rounds, and motor cortex writes to the output when the sentence closes. STM is left untouched. |
-| `remember` | Stage the selected WFF for LTM with its existing `.state`. Score its reconstruction of the opening conceptual field. Repeated calls fail and leave the staged root unchanged. |
+| `remember` | Stage the selected WFF for LTM with its existing `.state`. Score its reconstruction of the opening conceptual field. Reject an open or already recorded root, or a full sentence allowance. |
 | `done` | End the operator loop for the current sentence. |
 
 ### Value operations
@@ -344,7 +366,7 @@ A loop operator takes no operands. It acts on the sentences in the batch for whi
 | `dequeue` | The root | A root | STM and cognitive activation |
 | `apply` | The root | A root | STM, activation |
 | `act` | The live symbols | Room in motor cortex | Motor cortex |
-| `remember` | The selected WFF | Nonempty STM and an unused memory slot for this sentence | Staged WFF and STM remembered flag |
+| `remember` | The selected WFF | A closed, unrecorded root and an unused sentence slot | Staged WFF and STM remembered flag |
 | `conceptualize` | The buffer | Percepts in the buffer | Activation |
 | `visualize` | The field, or the root | Nothing | STM, activation |
 | `imagine` | The field | Nothing | STM, activation |
@@ -372,7 +394,14 @@ The next generation work is to test exact recovery versus semantic replay for th
 
 In the proposed curried reading, `helps(Alec)` still takes one argument. It can accept `Bea` on a later tick at the same conceptual order as `helps`. Here arity counts unfilled argument places. The temporal arity described under **Nouns and verbs** counts the ticks a concept reads. A further application need not raise the verb or its next operand.
 
-[Item 1.0](plans/2026-12-11-stm-roots-in-cognition.md) proposes that both the verbal tree and the object tree live in cognition. The verbal tree serves as the scratchpad for constructing the object tree. Its unfinished phrases are themselves cognitive objects, typically around Order 1. STM holds ordered references to active roots of both trees. MTM manages their temporary nodes.
+The first [Item 1.0 milestone](plans/2026-12-11-stm-roots-in-cognition.md)
+uses the verbal tree as the working formula for building the object tree.
+Their roots may share operands. MTM reclaims a temporary seat only after the
+last reference is released. The [root tests](../test/test_item10_stm_roots.py)
+compare suspended and uninterrupted application, change the final object,
+exchange the roles and reuse released seats. The [pending cue
+test](../test/test_operator_catalogue.py) checks that the waiting operator
+survives. Parallel execution of recalled trees remains a later experiment.
 
 #### Sentence syntax
 
@@ -468,7 +497,7 @@ For Item 1.0, use the focused cognitive root as that cue. Keep the durable LTM
 index in MTM across close and reactivate the referenced tree with its ordered
 operands, evidence lanes and `.state`. STM then needs only a focus handle.
 Protect referenced entries through Sleep. Retrieving a root should neither
-bind it automatically nor spend the sentence's one `remember` opportunity.
+bind it automatically nor consume a `remember` slot.
 
 ### Thoughts
 
