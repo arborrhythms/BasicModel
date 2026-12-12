@@ -48,7 +48,7 @@ def recall_diagnostics(model):
                                                retained_fields=retained),
             identity=dict(name=name, status=identity['status'], reasons=identity['reasons']),
             immediate=_text_row(model, [Question(name, name)]),
-            delayed=_text_row(model, [cases[0]]))
+            delayed=_text_row(model, [cases[0]], previous_input=True))
     return result
 
 

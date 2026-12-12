@@ -166,11 +166,14 @@ def test_unscripted_chooser_attempts_parthood_questions(tmp_path, monkeypatch):
         before_train = assess_math_examples(model, train_cases)
         before_test = assess_math_examples(model, test_cases)
 
+        before_ops = dict(op_counts)
+        op_counts.clear()
         optimizer = model.getOptimizer(lr=0.003)
         supervised = [replace(c, answer=torch.tensor([[c.answer]])) for c in train_cases]
         for _ in range(4):
             teach(model, supervised, optimizer)
 
+        practice_ops = dict(op_counts)
         op_counts.clear()
         after_train = assess_math_examples(model, train_cases)
         after_test = assess_math_examples(model, test_cases)
@@ -187,13 +190,18 @@ def test_unscripted_chooser_attempts_parthood_questions(tmp_path, monkeypatch):
 
         summary = dict(
             before_train=_metrics(before_train),
+            before_test=_metrics(before_test),
+            before_ops=before_ops, practice_ops=practice_ops,
             after_train=_metrics(after_train),
             after_test=_metrics(after_test),
             eval_ops=dict(op_counts),
         )
         print('UNSCRIPTED_CHOOSER_PARTHOOD:', summary)
         assert summary['after_train']['n'] == len(train_cases)
-        assert all(isinstance(v, float) and torch.isfinite(torch.tensor(v)) for v in summary['after_train']['returned'])
+        for split in ('before_train', 'before_test', 'after_train', 'after_test'):
+            values = summary[split]['returned']
+            assert len(values) == summary[split]['n']
+            assert all(isinstance(v, float) and torch.isfinite(torch.tensor(v)) for v in values)
     finally:
         model.End()
 

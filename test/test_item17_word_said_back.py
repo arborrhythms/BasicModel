@@ -35,6 +35,8 @@ def test_space_is_a_native_percept(tmp_path, monkeypatch, eager_reading):
 
 def command_trial(model, pairs, rounds, *, probes=None):
     """Teach paired texts and evaluate with one common, target-free inference question."""
+    from Assessment import begin_echo_lesson
+    begin_echo_lesson(model)
     data = model.inputSpace.data
     data.has_supervised_outputs = True
     data.text_answers = {'train': [], 'validation': []}
@@ -70,6 +72,7 @@ def command_trial(model, pairs, rounds, *, probes=None):
     return answers
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_the_answer_depends_on_the_spoken_request(tmp_path, monkeypatch, eager_reading):
     model = model_for(tmp_path, monkeypatch)
     # The request's words reach the tree only at a round that enqueues

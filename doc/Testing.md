@@ -776,6 +776,136 @@ terminates the worker and its children and returns failure. Linux enforcement
 is sampled, without the additional macOS kernel cap. Unsupported platforms
 fail before running tests.
 
+## X17 learning gates on CPU, 2026-12-12
+
+These are individual unseeded runs based on `a19bdf1653`. They measure progress
+toward Item 1.1. None establishes convergence across initializations.
+
+### Voluntary speech and delayed recall
+
+Run the small probe and the unscripted relation experiment from `basicmodel`.
+
+```sh
+export BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 PYTHONPATH=bin:test
+.venv/bin/python -u test/item11_learning_gates.py
+.venv/bin/python -m pytest -s test/test_item135_parthood_loop.py::test_unscripted_chooser_attempts_parthood_questions
+```
+
+The probe uses a fresh model with the taught word cut, a six-round budget,
+`look enqueue act done` and the ordinary chooser. The observer counts choices
+without supplying actions. Nomination precedes three passes over Ash, Bay,
+Fern and Dale, one optimizer update per word at 0.0003. The transfer probe
+uses the 19 age-chart words without teaching them. The four recall cases
+cross Ash and Bay with both questions in the early lesson. Each has a
+separate preceding observation. Both training and assessment use
+`What.past` with no answer table. The control used the same probe and
+assessment harness with the baseline networks and sentence credit.
+
+| Exact responses or actions | Base | X17 |
+| --- | --- | --- |
+| Practiced echo, passes 0, 1, 2, 3 (of 4) | 0, 0, 0, 0 | 0, 4, 4, 4 |
+| Final practiced evaluation, act / look / done | 0 / 24 / 4 | 4 / 20 / 4 |
+| Age-chart transfer | 0/19 | 0/19 |
+| Transfer, act / look / done | 0 / 114 / 19 | 19 / 95 / 19 |
+| Delayed recall, passes 0, 1, 2 (of 4) | 0, 0, 0 | 4, 0, 0 |
+
+The untrained scores tied. The cost of immediately choosing `done` raised
+every other score together, leaving `look` first. With no stroke the byte
+decoder supplied no gradient for choosing to act. The added training loss
+compares the score of `act` with the strongest alternative before and after
+the target's unit count is reached. This assumes one stroke per unit of the
+student's cut, with one stroke for scalar answers. Learned feedback from the
+last stroke lets the chooser change its next decision. Neither the target
+nor its length enters inference. A first experiment rewarding presence alone
+produced 24 strokes for four inputs, all incorrect.
+
+In a separate trace with the same question after Ash and Bay, the maximum
+absolute difference at the first question round was 0 for current, primed
+and observed symbols and 0.025085141882300377 for previous symbols. The
+motor read now has a trainable, initially zero coefficient on that prior
+field. With the chooser changes alone, delayed recall was 0/4 at every
+measurement. With that coefficient, the four correct answers before
+practice regressed to four copies of “What” after each practice pass. The
+ability to produce a stroke has not solved selection of its content.
+
+### Unscripted parthood
+
+The same six balanced training questions were presented four times.
+The two held-out questions were `cd cd` and `gh cd`. The threshold is
+strictly greater than 0.5 and the exact test uses the existing 0.5/255
+tolerance. Scores below cover all eight evaluation questions.
+
+| Measurement | Base after practice | X17 before practice | X17 after practice |
+| --- | --- | --- | --- |
+| Training threshold / exact | 3/6, 3/6 | 3/6, 3/6 | 3/6, 0/6 |
+| Held-out threshold / exact | 1/2, 1/2 | 1/2, 1/2 | 1/2, 0/2 |
+| Held-out values in order | 0, 0 | 0, 0 | 0.18275801837444305, 0.18530216813087463 |
+| look / act / part / done | 512 / 0 / 0 / 8 | 512 / 0 / 0 / 8 | 504 / 8 / 0 / 8 |
+
+X17 sampled `part` 39 times and `act` 40 times during practice. These
+are menu draws, including potentially inapplicable choices. In evaluation
+the chooser never enqueued an operand or selected `part`. The test verifies
+that every question returned a finite scalar. Its passing result does not
+certify discovery of parthood. The original silent response got all negative
+examples exactly right, which explains the drop in exact accuracy.
+
+### SyntheticMath course
+
+Running `bin/SyntheticMath.py --seed "$RANDOM" --facts 1 --rounds 1 --through 'number names'`
+with the default Basic model on CPU reproduced the limit recorded in
+`todo.md`. Word boundaries rose from 0/57 to 57/57. Echo was 0/19 before
+and 0/19 after the lesson, matching the earlier 0/19 baseline. Even the
+practiced words (ru, sa, li) scored 0/3. All responses were empty.
+The small six-round probe and the 19-word practice test therefore cannot
+stand in for course progression.
+
+### Existing echo and conditional speech tests
+
+The three original files collected 13 tests on the base commit, with
+7 passes and 6 failures. The two grammar echo tests stopped on a missing
+`walk emitted` record from the retired generation path. Measuring
+`reverseOutput().texts` against the batch output instead exposed the
+next failure. The default echo fixture had **no enabled tree operators**.
+On a separate diagnostic run after repairing the observer,
+both tests scored 0/19 on every pass with that menu. The fixtures now
+call the ordinary `begin_echo_lesson`. No action is supplied by that call.
+
+| Exact answers by pass starting at pass 0 | Original or closed-menu diagnostic | With the motor menu open |
+| --- | --- | --- |
+| Bare words, 19 practiced | 0, 0, 0, 0 | 0, 19, 0, 0 at the configured rate |
+| Marked words, 19 practiced | 0, 0, 0, 0 | 0, 15, 15, 15 at the configured rate |
+| Two-word sentences, 6 practiced | 0, 0, 0, 0 | 0, 5, 0, 5 |
+| Spoken requests, four cases at passes 0 and 6 | 2, 2 | 2, 2 |
+
+At 0.001 the bare-word run reached perfect echo and then repeated words.
+A margin loss with zero gradient once the correct decision won scored
+0, 0, 0, 0 out of 19. Keeping the smooth loss and reducing the rate to
+0.0003 gave 0, 19, 19, including two successive perfect passes. The
+synthetic echo stage now caps its step size at that rate and restores
+the caller's rates before further teaching. The grammar echo test and
+probe use the same rate.
+
+A second fresh bare-word run at 0.0003 also scored 0, 19, 19.
+The marked-word run at that rate scored 0, 19, 18, 18. On both final
+passes “5.” became “5” in reconstruction as well as speech. The
+marked-word assertion still fails.
+
+The two-word test admitted the sentences as whole units. Its final
+error on “There is.” also appeared in reconstruction, which returned “Here is.” This
+experiment did not demonstrate multi-stroke output. The two reconstruction-only
+tests scored 19/19 on passes 0 and 1 both before and after the chooser
+changes. The capacity test now counts 16 available motor slots and 4096
+text positions for the eight-byte sentence “This is.” It previously counted zero retired walk
+slots and the one-byte silent output as the capacity.
+
+The spoken-request test returned four empty strings at both measurements.
+Only the two requests for silence were correct. An untaught cut treated
+“say Felix” as one nine-byte unit. Using the learned word cut still left
+the two requested words missing. The one-look assertion also remains open.
+With a one-operator budget, spending it on `look` leaves no round for
+a voluntary `act`.
+
+
 ## Evidence and reports
 
 Each bounded invocation writes its run record, the receipt, into a new

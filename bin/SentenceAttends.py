@@ -562,6 +562,7 @@ class LoopOperators(NamedTuple):
     # it is read from (:meth:`Attends.output_readings`) of every column it can
     # be painted in. ``None`` where the looks kept no STM.
     answer: tuple | None = None
+    motor_choices: tuple | None = None
 
 
 
@@ -1652,8 +1653,17 @@ class Attends:
         first = history.logits[0].softmax(-1)[:, 1]
         answer = (None if self._painted is None else
                   (self._painted[3], int(self._painted[0].shape[1])))
+        motor_choices = None
+        if self._painted is not None and getattr(self, '_motor_output', False) and self.model.training:
+            chooser = self.walk.chooser
+            if chooser._tree_menu_columns.numel():
+                start = (2 + len(chooser.fragment_kinds) + self._rule_columns(chooser)
+                         + chooser._push_menu_column.numel())
+                column = start + self.model.languageSpace.TREE_OPERATORS.index('act')
+                motor_choices = (history.logits, history.action, history.proposal, column)
         return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.),
-                             failed=getattr(self, '_failed_ops', None), answer=answer)
+                             failed=getattr(self, '_failed_ops', None), answer=answer,
+                             motor_choices=motor_choices)
 
     def begin(self, stack=None):
         """Open the path's looks: the opening's wide look, its forecasts and
@@ -1990,6 +2000,9 @@ class Attends:
         attention = s.attention_network(cog, held_stack)
         encoded = attention.encoded
         if record is not None:
+            from Proprioception import rows as record_rows
+            stroke = encoded.proprio[:, record_rows(rounds.history.logits.shape[-1])['stroke']]
+            attention = attention._replace(scores=s.attention_network.with_stroke(attention.scores, stroke))
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
             encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         rounds, operator, rows, rule, push, tree = rounds.choose(

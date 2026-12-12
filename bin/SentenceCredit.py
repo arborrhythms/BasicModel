@@ -36,3 +36,27 @@ def segment_score_function(probabilities, scale, mask, difference):
                         probabilities=probabilities.detach(), scale=scale)
 
 
+def motor_presence(choices, lengths):
+    """Train speech and silence from the number of requested output units.
+
+    At each sampled decision the canvas prefix is fixed. An unfilled answer
+    needs another stroke eventually, while excess strokes incur a cost.
+    Average the two portions separately so long runs do not swamp short ones.
+    """
+    logits, action, proposal, column = choices
+    painted = (action == column).long()
+    prior = painted.cumsum(0) - painted
+    live = (proposal > 0) & (action >= 0) & (lengths >= 0)[None] & logits[..., column].isfinite()
+    pending = prior < lengths[None]
+    scores = logits.float()
+    others = torch.cat((scores[..., :column], scores[..., column+1:]), -1)
+    competitor = others.amax(-1)
+    live = live & competitor.isfinite()
+    margin = torch.where(live, scores[..., column] - competitor, 0.)
+    # Compare against the best competing score, as in greedy evaluation.
+    # The menu remains intact, including inapplicable operators.
+    def average(value, mask):
+        return torch.where(mask, value, 0.).sum(0) / mask.sum(0).clamp_min(1)
+    need = average(torch.nn.functional.softplus(-margin), live & pending)
+    extra = average(torch.nn.functional.softplus(margin), live & ~pending)
+    return need + extra
