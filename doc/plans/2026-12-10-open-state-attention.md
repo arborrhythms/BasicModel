@@ -247,3 +247,11 @@ To replace, in [the STM spec](2026-12-09-stm-cognition-and-bind.md#state-as-the-
 > | --- | --- | --- |
 > | For | Support admitted | Support missed |
 > | Against | Opposition admitted | Opposition missed |
+
+## Review note (`6a84898ab0`, 2026-12-12)
+
+Commit `6a84898ab0` rewrote `Salience.rows_asked_lanes` and `Salience.salience` ([Salience.py](../../bin/Salience.py)) so salience uses `sigma.back_rows(..., charted=True)` on both lanes (passing `silent` past inputs on the against lane), replaces per-occurrence normalization / `through_the_reading` / `where_share` with `occ_state = occ_lanes.amax(0)`, and sets occurrence admission to **`events = occ_state.amax(-1)`** rather than the lane sum above.
+
+Open items tracked under **C2** in [todo](../../todo.md):
+- Confirm with Alec whether sensory-cortex admission stays **`sum`** of the two lanes (as specified here and in [ModelLoop](../ModelLoop.md#state)) or changes to **`amax`**.
+- Verify whether calling `sigma.back_rows` on `q[..., 1]` with `silent` mixes positive/negative Sigma weights on the against lane, and prune dead `back_presence_lanes` / `through_the_reading` / `where_share` helpers once settled.

@@ -284,3 +284,13 @@ None at this date. Three were raised and settled on 2026-12-11: the delimiter co
 - How rows of the first Π are reserved for proprioception, and how values written to them enter the percept layer without a look.
 - What `read_look(opening=True)` and `owner._open_read()` do that an ordinary look does not. Acceptance check 13 is the guard.
 - Whether a request with no place selects every place on the ordinary path, as the open look needs.
+
+## Review note (`6a84898ab0`, 2026-12-12)
+
+Code review of `6277bc299a`–`6a84898ab0` surfaced five concrete items queued under **C1–C2** in [todo](../../todo.md):
+
+1. **R1 (`bin/Proprioception.py:39`):** `OWN = int(TheXMLConfig.get('architecture.attentionPercepts'))` is evaluated at module import time, freezing `OWN` if a run or test swaps XML configuration later. Make it dynamic or model-bound.
+2. **R2 (`bin/Salience.py:266,431`):** `6a84898ab0` changed admission to `occ_state.amax(-1)` (contradicting the lane-sum rule in [State attention](2026-12-10-open-state-attention.md) and breaking pinned `test_item11_state_and_wff.py` / `test_ltm_consolidation.py` assertions) and routed both lanes through `sigma.back_rows`.
+3. **R3 (`SharedEncoding` asymmetry):** `SharedEncoding.forward` packs `percepts` (`PERCEPT_SEATS=256`, silently truncating past 256), which only `RequestRead` reads; `AttentionNetwork` ignores `encoded.percepts`, and `MotorNetwork` ignores `encoded.percepts`, `encoded.fields`, and `encoded.tail` while re-encoding `symbols` itself. Also check `Models.py:2725`, where `shared_encoding` is owned solely by the `attention` optimizer group while `AttentionNetwork` (`compose_lesson`) and `MotorNetwork` (`output`) depend on it.
+4. **R4 (Check 10 vs Stage 2a proprioception):** When `Memory.ModelState.last_where` (and private `request_state` / `last_stroke`) moves into proprioception, `act` will read `encoded.proprio`, creating a conflict with `test_attention_look_act.py` Check 10 (*"`act`'s stroke does not change when only the place of the last look changes"*) that must be updated alongside Stage 2a.
+5. **R5 (Delimiter-as-STM-leaf ripple):** `BaseModel._stage_mixing_grammar_leaf_mask` in `6a84898ab0` treats native byte delimiters as STM stack leaves in addition to returning delimiter percepts, breaking four delimiter/surface tests and shifting expectations in five more. Needs Alec's confirmation before finalizing test updates.

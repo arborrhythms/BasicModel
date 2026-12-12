@@ -1,6 +1,17 @@
 # Time, proprioception and implicit raising
 
-*Specification, 2026-12-11. **Mostly not built.** An Item 1.1 deliverable, to be built in conjunction with [Attention, `look` and `act`](2026-12-10-attention-look-act.md); the sequence between the two is open ([Order of work](#order-of-work)). It records Alec's rulings of 2026-12-11, made during the review of `95c9d23a2b` ([Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md#after-the-review-of-95c9d23a2b-2026-12-11)). The review began with the `.when` stamped on a row of LTM. Removing that stamp needs proprioception, and removing the explicit raising of orders, which read the stamp, needs the candidates refactored.*
+*Specification, 2026-12-11. **Steps 1–3 built (`b1543c9236`–`fb15594289`); Steps 4–8 and `ModelState` proprioception fold-in remain.** An Item 1.1 deliverable, built alongside [Attention, `look` and `act`](2026-12-10-attention-look-act.md); remaining work is partitioned across **C1**, **C3**, and **X11–X14** in [todo](../../todo.md). It records Alec's rulings of 2026-12-11, made during the review of `95c9d23a2b` ([Complex WFFs and fork retirement](2026-12-10-complex-wff-and-fork-retirement.md#after-the-review-of-95c9d23a2b-2026-12-11)). The review began with the `.when` stamped on a row of LTM. Removing that stamp needs proprioception, and removing the explicit raising of orders, which read the stamp, needs the candidates refactored.*
+
+## Build status as of `6a84898ab0` (2026-12-12)
+
+| Area | Status as of `6a84898ab0` | Next queue |
+| --- | --- | --- |
+| Steps 1–3: no LTM `.when` stamp, `_clause_end_state` stamps nothing, age readers migrated, Sleep-only forgetting & pre-save Sleep | **Built** (`b1543c9236`–`fb15594289`) | Verify expectation 4-wire trade-off (**C1**) |
+| Proprioception modality (`WhereRegistry` `'proprioception'`, `now`, `attentionPercepts`, order-zero Σ `proprioceptive_input`) | **Partially built** (`b1543c9236`–`6a84898ab0`) | Fold `ModelState` / `request_state` / `last_stroke` into proprioception, fix `Proprioception.OWN` (**C1**) |
+| Step 4: candidates take part in the graph + delayed activations | **Not built** | **X13** (`codex/candidates-in-graph`) |
+| Step 5: field form of Π | **Not built** | **X14** (`codex/field-form-pi`) |
+| Step 6–7: Sleep LTM consolidation & explicit-raising removal | **Not built** | **C3** (after **X13–X14**) |
+| Step 8: `query` → `recall` rename + MTM recall caching | **Not built** | **X12** (`codex/recall-rename-and-suite-cleanup`) |
 
 Where a form is Claude's proposal and not Alec's ruling, it says so.
 
