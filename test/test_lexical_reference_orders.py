@@ -207,3 +207,20 @@ def test_order_zero_reference_agrees_before_and_after_admission(ambiguous):
         assert orders.tolist() == [0]
     assert _concept_alloc_of(cs).next_id == next_id
     torch.testing.assert_close(cs.similarity_codebook.W, bank, rtol=0, atol=0)
+
+
+def test_inventory_order_uses_row_boundaries_and_preserves_unseated_references():
+    from ReferenceContext import ReferenceBank, ReferenceTypes, inventory_orders
+
+    rows = torch.tensor([[-1, 0, 2, 3, 4, 5]])
+    ends = torch.tensor([3, 3, 5])
+    expected = torch.tensor([[-1, 0, 0, 2, 2, -1]])
+    assert torch.equal(inventory_orders(rows, ends), expected)
+    ids = torch.arange(10, 16)[None]
+    points = torch.rand(1, 6, 4)
+    types = ReferenceTypes(ids, rows[..., None], ids[..., None], points[:, :, None], ends)
+    bank = ReferenceBank(ids, points, ids > 0, ids < 0, points[:, 0], ids[:, 0] < 0,
+                         types=types, concept_rows=rows, ends=ends, orders=torch.ones_like(rows))
+    assert torch.equal(types.orders.squeeze(-1), expected)
+    assert torch.equal(bank.denoted_orders, torch.tensor([[1, 0, 0, 2, 2, -1]]))
+    assert torch.equal(bank.detached().denoted_orders, bank.denoted_orders)

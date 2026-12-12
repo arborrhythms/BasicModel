@@ -64,13 +64,13 @@ def reachable(source, bank, like):
     if bank is not None:
         valid = bank.valid[:B].to(like.device)
         ids = torch.where(valid, bank.ids[:B].to(like.device), -1)
-        orders = (torch.full_like(ids, -1) if bank.orders is None
-                  else torch.where(valid, bank.orders[:B].to(like.device), -1))
+        orders = (torch.full_like(ids, -1) if bank.denoted_orders is None
+                  else torch.where(valid, bank.denoted_orders[:B].to(like.device), -1))
         groups.append((fit(bank.values[:B]), ids, orders, torch.zeros_like(ids)))
         types = bank.types
         if types is not None:
             ids = types.identities[:B].to(like.device)
-            orders = torch.where(ids >= 0, types.orders.to(like.device).expand_as(ids), -1)
+            orders = torch.where(ids >= 0, types.orders[:B].to(like.device), -1)
             groups.append((fit(types.values[:B].flatten(1, 2)), ids.flatten(1), orders.flatten(1),
                            torch.zeros_like(ids.flatten(1))))
     return tuple(torch.cat(parts, 1) for parts in zip(*groups))

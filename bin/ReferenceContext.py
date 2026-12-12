@@ -75,7 +75,7 @@ class OrderReference(NamedTuple):
 def denoted_order(rule, operand_orders, operand_ids, alloc):
     """Read the order of what the composition denotes, preserving unknown.
 
-    Tensor orders are native lookups staged before the compiled word loop.
+    Tensor orders are derived from the staged inventory rows.
     Scalar leaves can read the allocator directly. An unknown (-1) is not
     coerced to an event: joins and lowering retain that lack of a witness.
     """
@@ -85,6 +85,15 @@ def denoted_order(rule, operand_orders, operand_ids, alloc):
         identity = identities[0]
         identity = identity.identity if isinstance(identity, OrderReference) else identity
         return alloc.order_of(identity)
+    if alloc is not None and identities:
+        operands = list(orders)
+        for index, pointer in enumerate(identities[:len(orders)]):
+            identity = pointer.identity if isinstance(pointer, OrderReference) else pointer
+            if isinstance(identity, int) and identity > 0:
+                seated = alloc.seated_order(identity)
+                if seated is not None:
+                    operands[index] = seated
+        orders = tuple(operands)
     name = getattr(rule, 'method_name', None) or getattr(rule, 'rule_name', None)
     relation = getattr(rule, 'relation_kind', None)
     head = int(getattr(rule, 'head_role', 0) or 0)
@@ -169,13 +178,13 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
         if references is not None and unary_rules[index].method_name == 'interpret':
             identity = references['unary_refs'][:, :, variant, 0]
             native = torch.full_like(value, -1)
-            if bank.orders is not None and bank.ids.shape[1]:
+            if bank.denoted_orders is not None and bank.ids.shape[1]:
                 native = torch.where(bank.ids[:, None] == identity[..., None],
-                                     bank.orders[:, None], -1).amax(-1)
+                                     bank.denoted_orders[:, None], -1).amax(-1)
             if bank.types is not None:
                 native = torch.maximum(native, torch.where(
                     bank.types.identities[:, None] == identity[..., None, None],
-                    bank.types.orders, -1).flatten(2).amax(-1))
+                    bank.types.orders[:, None], -1).flatten(2).amax(-1))
             value = torch.where(native >= 0, native, value)
         unary.append(value)
     return torch.cat((
@@ -238,9 +247,27 @@ def reference_requests(language, actions, *, leaf_orders=None, operation_refs=No
 class ReferenceTypes(NamedTuple):
     """Existing dictionary interpretations of the current sentence's words."""
     sources: torch.Tensor
-    orders: torch.Tensor
+    rows: torch.Tensor
     identities: torch.Tensor
     values: torch.Tensor
+    ends: torch.Tensor | None = None
+
+    @property
+    def orders(self):
+        # Legacy compact dictionaries supply an axis of order labels.
+        if self.ends is None:
+            return self.rows.expand_as(self.identities)
+        return inventory_orders(self.rows, self.ends)
+
+
+def inventory_orders(rows, ends):
+    """Read the containing half-open order block. Empty blocks own no rows."""
+    indices = torch.searchsorted(ends, rows.contiguous(), right=True)
+    return torch.where((rows >= 0) & (indices < ends.numel()), indices, -1)
+
+
+def inventory_ends(owner, like):
+    return like.new_tensor(owner._order_caps(), dtype=torch.long).cumsum(0)
 
 
 class ReferenceBank(NamedTuple):
@@ -261,6 +288,15 @@ class ReferenceBank(NamedTuple):
     literal_ids: object = None
     exclusions: object = None
     interpret_forced: bool | None = None
+    concept_rows: torch.Tensor | None = None
+    ends: torch.Tensor | None = None
+
+    @property
+    def denoted_orders(self):
+        if self.concept_rows is None:
+            return self.orders
+        native = inventory_orders(self.concept_rows, self.ends)
+        return torch.where(self.concept_rows >= 0, native, self.orders)
 
     @property
     def forces_interpretation(self):
@@ -306,7 +342,7 @@ def resolve_highest(value, identity, types, *, witness=False):
     associated = (identity[:, :, None, None] == types.identities[:, None]).any(-1)
     matching = (source | associated)[..., None] & (identity > 0)[:, :, None, None]
     matching = matching & (types.identities[:, None] > 0)
-    highest = torch.where(matching, types.orders[None, None, None, :], -1).amax((-2, -1))
+    highest = torch.where(matching, types.orders[:, None], -1).amax((-2, -1))
     return resolve_order(value, identity, highest, types, witness=witness)
 
 
@@ -326,7 +362,7 @@ def resolve_order(value, identity, order, types, *, witness=False):
     # Unknown requests remain -1 and cannot select a typed concept at 0.
     requested = torch.as_tensor(order, device=value.device).expand(batch, positions)
     matching = matching & (requested >= 0)[:, :, None, None]
-    matching = matching & (types.orders[None, None, None, :] == requested[:, :, None, None])
+    matching = matching & (types.orders[:, None] == requested[:, :, None, None])
     matching = matching & (types.identities[:, None] > 0)
     matching = matching.reshape(batch, positions, words * orders)
     found = matching.any(-1)
@@ -364,11 +400,11 @@ def resolve_operand(value, identity, position, *, mode, bank, live, active, orde
         # Admission belongs to the kept closing. A trial names no durable row.
         return value, torch.full_like(identity, -1), torch.zeros_like(active), torch.ones_like(active)
     own_valid = ((identity != -1) & (identity != 0)) & ~local & (mode not in ('pronoun', 'bind'))
-    if bank.orders is not None:
+    if bank.denoted_orders is not None:
         own_known = ((identity[:, :, None] == bank.ids[:, None])
-                     & (bank.orders[:, None] >= 0))
+                     & (bank.denoted_orders[:, None] >= 0))
         own_valid &= (~own_known.any(-1) |
-                      (own_known & (bank.orders[:, None] == requested[:, :, None])).any(-1))
+                      (own_known & (bank.denoted_orders[:, None] == requested[:, :, None])).any(-1))
     held = bank.valid
     earlier = live_ids[:, None, :] != identity[:, :, None]
     earlier &= ((live_ids[:, None, :] != -1) & (live_ids[:, None, :] != 0))
@@ -379,8 +415,8 @@ def resolve_operand(value, identity, position, *, mode, bank, live, active, orde
     values = torch.cat((value[:, :, None], bank.values[:, None].expand(B, P, C, D),
                         live_values[:, None].expand(B, P, K, D)), -2)
     held = held[:, None].expand(B, P, C)
-    if bank.orders is not None:
-        held = held & ((bank.orders[:, None] < 0) | (bank.orders[:, None] == requested[:, :, None]))
+    if bank.denoted_orders is not None:
+        held = held & ((bank.denoted_orders[:, None] < 0) | (bank.denoted_orders[:, None] == requested[:, :, None]))
     valid = torch.cat((own_valid[:, :, None], held, earlier), -1)
     relations = torch.cat((torch.zeros_like(own_valid[:, :, None]),
                           bank.relations[:, None].expand(B, P, C),
@@ -635,8 +671,8 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                                          bank.relations.flip(1)[:, None].expand(B, P, C),
                                          live_relations[:, None].expand(B, P, -1)), -1)
         held = bank.valid.flip(1)[:, None].expand(B, P, C)
-        if bank.orders is not None:
-            held_orders = bank.orders.flip(1)[:, None]
+        if bank.denoted_orders is not None:
+            held_orders = bank.denoted_orders.flip(1)[:, None]
             held = held & (member[:, :, None] | (held_orders < 0) | (held_orders == order[:, :, None]))
         available = torch.cat((own[:, :, None], held, earlier), -1)
         size = candidate_ids.shape[-1]
@@ -830,7 +866,7 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                     options.append(offer(point, identity, torch.zeros_like(active),
                                     active & interpretable & admitted, resolved=admitted,
                                     order=torch.where(identity[...,None,None] == bank.types.identities[:,None],
-                                        bank.types.orders, -1).amax((-2,-1))))
+                                        bank.types.orders[:, None], -1).amax((-2,-1))))
                     lexical_found |= admitted
                 elif bank.associations is not None and bank.associations.numel() and bank.ids.shape[1]:
                     available = ((identities[...,None,None] == bank.associations[:,0]) &

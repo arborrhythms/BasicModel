@@ -17198,6 +17198,9 @@ class ConceptualSpace(Space):
             name = ('equal' if right in alloc.singletons and right not in alloc.raised else
                     'part' if all(tag == SYMBOL for tag, _ in refs) else 'change')
             return denoted_order(SimpleNamespace(method_name=name), orders, refs, alloc)
+        row = self.symbol_seat(concept_id)
+        if row is not None:
+            return self._row_order(row)
         if int(concept_id) not in alloc.concepts:
             store = self._closed_clause_store()
             row = None if store is None else store.location(concept_id)
