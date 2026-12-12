@@ -138,16 +138,16 @@ def test_fixation_error_reaches_the_request_and_preserves_native_displacement(tm
             assert all(value is None for value in choices)
             gradients.append(tuple(float(g.abs().sum()) for g in (content, place, caller)))
         monkeypatch.setattr(OccurrenceCredit, 'register', capture)
-        observe, match = OccurrenceCredit.observe, Error.pyramid_match
+        observe, match = OccurrenceCredit.measure, Error.pyramid_match
         fields = []
-        def capture_observation(credit, anticipated, index):
+        def capture_observation(credit, anticipated, span, **kwargs):
             def capture_grid(put, wanted, axes=(1,)):
                 fields.append(wanted.detach())
                 return match(put, wanted, axes)
             with monkeypatch.context() as context:
                 context.setattr(Error, 'pyramid_match', staticmethod(capture_grid))
-                observe(credit, anticipated, index)
-        monkeypatch.setattr(OccurrenceCredit, 'observe', capture_observation)
+                return observe(credit, anticipated, span, **kwargs)
+        monkeypatch.setattr(OccurrenceCredit, 'measure', capture_observation)
         optimizer = model.getOptimizer(lr=.01)
         for _ in range(2):
             policy.clear()

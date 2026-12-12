@@ -50,8 +50,9 @@ def grounded_model(tmp_path, pool=4, inventory=None, load_data=False, field_slot
         _set_text(root, key, value)
     grammar = root.find('SymbolSpace/language/grammar')
     grammar.clear()
-    for name in ('pi', 'sigma'):
-        ET.SubElement(grammar, 'S').text = f'S = {name}(S)'
+    compose = ET.SubElement(ET.SubElement(grammar, 'Symbolic'), 'compose')
+    for tier, symbol, name in (('concepts', 'C', 'pi'), ('symbols', 'S', 'sigma')):
+        ET.SubElement(ET.SubElement(compose, tier), 'rule').text = f'{symbol} = {name}({symbol})'
     path = tmp_path / 'grounded.xml'
     tree.write(path)
     init_config(path=str(path), defaults_path=str(ROOT / 'data/model.xml'))

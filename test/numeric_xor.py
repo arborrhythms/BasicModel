@@ -24,6 +24,15 @@ def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, back
     # made before a later percept was admitted may read it.
     owner.admit_pending()
     sigma = owner.install_order_zero()
+    # The dense certificate needs the cross-place reads. Admission
+    # states each concept's own percept only, even with a full first Pi.
+    if owner.basic_full:
+        places = sorted(owner.basic_percepts.place_rows)
+        for place in places:
+            row = owner.concept_of_basic_percept(place)
+            for other in places:
+                if place != other:
+                    sigma.state_input(row, other)
     sigma.select_stated()
     # The readout and the order-zero Sigma's entries are fitted together by
     # Adam at a constant step (Alec, 2026-12-01: "Adam, please"), at most

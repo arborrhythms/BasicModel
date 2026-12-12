@@ -17,6 +17,16 @@ def _supply_source_reading(model, monkeypatch):
     from reading_fixtures import SourceOrder, take_no_rule
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     take_no_rule(model, monkeypatch)
+    # The grammar-free path scores the entire fixation bank, including
+    # letters. Supply the same word-level order to that menu as to compose.
+    import SentenceAttends
+    request = SentenceAttends.request_occurrences
+    def word_request(model, bank, query, own, eligible, field=None):
+        scores, activity = request(model, bank, query, own, eligible, field)
+        whole = (bank.span[:, :, None] == bank.where[:, None]).all(-1).any(-1)
+        ranked = -bank.span[..., 0].to(scores)
+        return ranked.masked_fill(~(eligible & whole), -torch.inf), activity
+    monkeypatch.setattr(SentenceAttends, 'request_occurrences', word_request)
 
 
 def test_working_tree_bulk_write_preserves_handles_and_duplicate_activity():
@@ -106,10 +116,11 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
     import ReadingMemory
     import SentenceField
 
-    model = _grammar_free_text_model(tmp_path, monkeypatch)
+    model = _grammar_free_text_model(tmp_path, monkeypatch, episodic_concepts=4)
     _supply_source_reading(model, monkeypatch)
     try:
-        nominate(model, ('This is Felix.', 'What is this?', 'Felix Felix.'))
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, ('This is Felix.', 'What is this?', 'Felix Felix.'))
         durable = model.symbolSpace.ltm_store
         owner = model._concept_owner()
         append, commit = Relations.append_occurrence, ReadingMemory.commit
@@ -269,7 +280,8 @@ def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkey
     model = _grammar_free_text_model(tmp_path, monkeypatch)
     _supply_source_reading(model, monkeypatch)
     try:
-        nominate(model, ('Felix', 'Felix Felix.'))
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, ('Felix', 'Felix Felix.'))
         state = model.conceptualSpace.stm.model_state
         observed, requested = [], []
         observe, units = state.observe, model.request_read.units

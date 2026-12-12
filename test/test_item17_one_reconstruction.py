@@ -33,7 +33,7 @@ def test_mm_xor_one_reconstruction_is_the_numeric_inverse_alone():
         m.End()
 
 
-def _grammar_free_text_model(tmp_path, monkeypatch):
+def _grammar_free_text_model(tmp_path, monkeypatch, *, episodic_concepts=None):
     """The small text model of the looks' tests with a grammar of no rule."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
@@ -41,7 +41,8 @@ def _grammar_free_text_model(tmp_path, monkeypatch):
     grammar.write_text('<?xml version="1.0"?>\n<grammar name="none">\n  <Symbolic>\n    <compose>\n    </compose>\n  </Symbolic>\n</grammar>\n')
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32, concept_rows=64,
-                                  training_overrides={'reconstructionPlacement': 'eager'}, grammar=grammar)
+                                  training_overrides={'reconstructionPlacement': 'eager'}, grammar=grammar,
+                                  episodic_concepts=episodic_concepts)
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     return model

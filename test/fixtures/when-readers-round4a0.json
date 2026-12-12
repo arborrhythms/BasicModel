@@ -270,12 +270,11 @@
       "file": "bin/Models.py",
       "function": "BasicModel._clause_end_state",
       "attributes": [
-        "when",
-        "when_encoding"
+        "when"
       ],
       "role": "shared chunk provenance",
       "previous_absolute_time": false,
-      "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
+      "now": "Carries the existing time band from the reading without stamping the clause again.",
       "line": 20444,
       "reads": "absolute"
     },
@@ -1547,14 +1546,14 @@
     },
     {
       "file": "bin/RequestRead.py",
-      "function": "RequestRead._load_from_state_dict",
+      "function": "SharedEncoding.stm",
       "attributes": [
         "when"
       ],
-      "role": "model-time reader",
+      "role": "shared STM encoding",
       "previous_absolute_time": false,
-      "now": "Restores the time projection from a checkpoint.",
-      "line": 333,
+      "now": "Projects the held node time band together with its place, activity and operator.",
+      "line": 300,
       "reads": "absolute"
     },
     {

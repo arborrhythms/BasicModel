@@ -126,7 +126,7 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
     from QueryWork import QueryWorkBudget
     from SentenceField import knowing
     # The one-word fixture repeated non for 31 rounds before the query.
-    model = native(tmp_path, monkeypatch, rules='look enqueue symbolize interpret')
+    model = native(tmp_path, monkeypatch, rules='look enqueue symbolize interpret', episodic_concepts=4)
     from taught_cut import install, taught_cut
     install(model, taught_cut())
     read_in_source_order(model, monkeypatch)
@@ -134,6 +134,7 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     committed = {}
     written_times = {}
+    written_bands = {}
     write = store.write_clause
     def recorded(clause, **kwargs):
         tick = model.present()
@@ -141,6 +142,7 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         if isinstance(row, int) and kwargs.get('stream', -1) >= 0:
             committed[kwargs['stream']] = row
             written_times[kwargs['stream']] = tick
+            written_bands[row] = store.entry_time(row).clone()
         return row
     monkeypatch.setattr(store, 'write_clause', recorded)
     commit = model._commit_sentence
@@ -161,7 +163,11 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         assert all(bool((store.episodic_concepts[index] >= 0).any()) for index in indices)
         assert indices[0] != indices[1]
         row = indices[0]
-        assert int(model.when_encoding.decode_index(store.entry_time(row))) == written_times[0]
+        # The idea carries its own time band. Subsequent writes and clock
+        # advances must preserve the original episode as well as the latest.
+        assert len(written_bands) >= 4
+        for index, band in written_bands.items():
+            torch.testing.assert_close(store.entry_time(index), band, atol=0, rtol=0)
         assert written_times[0] >= model._sentence_ticks[0]
         from ThoughtChunks import held
         from ThoughtReferences import bindings

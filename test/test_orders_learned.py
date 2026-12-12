@@ -68,7 +68,8 @@ def test_two_event_witnesses_raise_the_named_object_without_work(tmp_path, monke
     equal_close(cs, store, first, word)
     assert cs.interpret.forward(word) is None and alloc.order_of(word) == 0
     equal_close(cs, store, second, word)
-    assert not alloc.raised and not cs.definitions.objects(word)
+    parent, = cs.definitions.objects(word)
+    assert set(alloc.parts.parts((SYMBOL, parent))) == {(OCCURRENCE, first), (OCCURRENCE, second)}
     assert [alloc.parts.find((OCCURRENCE, member), (SYMBOL, word)) is not None
             for member in (first, second)] == [True, True]
     third = event(cs, store, 3)
@@ -102,12 +103,12 @@ def test_only_distinct_published_identities_raise(same_token, same_value, raises
                     kind=17, when=2)
     equal_close(cs, store, first, word)
     equal_close(cs, store, second, word)
-    assert not alloc.raised
-    third = event(cs, store, 3, order=1, value=.9, token=True)
-    equal_close(cs, store, third, word)
     result = cs.interpret.forward(word)
     assert (result is not None) == raises
+    third = event(cs, store, 3, order=1, value=.9, token=True)
+    equal_close(cs, store, third, word)
     if raises:
+        assert cs.interpret.forward(word) == result
         assert cs._row_order(cs._concept_row_of(result)) == 2
         assert set(alloc.parts.parts((SYMBOL, result))) == {(OCCURRENCE, m) for m in (first, second, third)}
 
@@ -123,12 +124,13 @@ def test_one_identity_equality_and_weak_testimony_do_not_raise(monkeypatch):
     equal_close(cs, store, first, word)
     assert not alloc.raised
     equal_close(cs, store, second, word, evidence=(.5, 0.))
-    equal_close(cs, store, event(cs, store, 3), word)
     assert not alloc.raised
+    equal_close(cs, store, event(cs, store, 3), word)
+    assert len(alloc.raised) == 1
 
 
 @pytest.mark.parametrize('name,orders,expected', [
-    ('change', (1, 0), 0), ('change', (2, 0), 1), ('change', (0, 0), 0),
+    ('change', (1, 0), 1), ('change', (2, 0), 2), ('change', (0, 0), 0),
     ('change', (-1, 0), -1), ('verb', (2, 0), 2),
     ('lower', (0, 2), 1), ('lower', (0, 1), 1), ('lower', (0, 0), 0),
     ('lower', (0, -1), -1), ('equal', (1, 3), 1),
@@ -241,7 +243,7 @@ def test_relation_handles_read_their_tagged_reference_orders():
     subject = event(cs, store, 1, order=2)
     predication = alloc.parts.add((OCCURRENCE, subject), (SYMBOL, whole))
     nested = alloc.parts.add((OCCURRENCE, subject), (RELATION, predication))
-    assert [cs._concept_source_order(row) for row in (taxonomy, equality, predication, nested)] == [2, 1, 1, 1]
+    assert [cs._concept_source_order(row) for row in (taxonomy, equality, predication, nested)] == [2, 1, 2, 2]
     # The resulting class is not a unit equality side merely because the
     # allocator exempts its first witnessed member from minimum support.
     alloc.singletons.add(whole)
@@ -281,7 +283,7 @@ def test_forgotten_first_equality_renews_its_existing_snapshot_seat():
     assert alloc.singleton_members[word][0] == (OCCURRENCE, second)
     assert alloc.singleton_members[word][2].data_ptr() == pointer
     equal_close(cs, store, third, word)
-    assert not alloc.raised
+    assert len(alloc.raised) == 1
     fourth = event(cs, store, 4)
     equal_close(cs, store, fourth, word)
     parent = cs.interpret.forward(word)

@@ -62,7 +62,7 @@ def presentation(model, texts, batch_size):
         delimiters = delimiters.tolist() if torch.is_tensor(delimiters) else None
         correct = []
         for b, text in enumerate(texts):
-            slots = [i for i, form in enumerate(forms[b]) if form]
+            slots = [i for i, form in enumerate(forms[b]) if form and form.strip()]
             expected = words(text)
             if [forms[b][i] for i in slots] != expected:
                 # A frozen fresh reader can see all the spans before MTM has
@@ -70,7 +70,7 @@ def presentation(model, texts, batch_size):
                 if 'pool_spans' in field:
                     raw = bytes(field['sentence_bytes'][b].tolist())
                     units = [raw[lo:hi].decode('utf8', 'surrogateescape')
-                             for lo, hi in field['pool_spans'][b].tolist() if hi > lo]
+                             for lo, hi in field['pool_spans'][b].tolist() if hi > lo and raw[lo:hi].strip()]
                     if units == expected:
                         correct.append(False)
                         continue

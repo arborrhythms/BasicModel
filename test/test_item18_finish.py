@@ -50,12 +50,16 @@ def scalar_answer(model, point, reference):
         held = model.resolveAnswer(understood, What.inference(0, prompt='alpha'))
         meaning = replace(ConceptualMeaning.from_description(point),
                           role_refs=(reference, None, None))
-        held = replace(held, conceptual_answer=meaning.roles[None], answer_meanings=((meaning,),))
+        from Understanding import SentenceEndState
+        held = replace(held, conceptual_answer=meaning.roles[None], row_sources=('grounded',),
+                       sentence_states=(SentenceEndState(meaning),),
+                       conditioning_context=None, answer_meanings=((meaning,),))
         # Spoken output requires an act emission (a6802ab33b; Alec,
         # 2026-12-07: "if act() is not voluntary chosen, no action
         # happens"): the act of the held answer is supplied.
         from test_output_walk import acted
-        return model.reverseOutput(understood, acted(model, held))
+        from generation_fixtures import standalone_answer
+        return standalone_answer(model, understood, acted(model, held), understood.sentence_records[-1].primed)
 
 
 def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
@@ -163,6 +167,7 @@ def memory_brick():
     owner = SimpleNamespace(_model=None, _concept_row_of=lambda cid: cid, _order_caps=lambda: (10,10,10),
                             _row_order=lambda cid: {10: 0, 20: 1, 30: 2}[cid],
                             components=SimpleNamespace(reference_close=None), mtm=MediumTermMemory())
+    owner._concept_allocator = SimpleNamespace(order_of=lambda cid, seen=None: owner._row_order(cid))
     store._concept_owner = lambda: owner
     for i in range(4):
         store.append_idea(torch.ones(_W), trust=1.)
@@ -413,10 +418,9 @@ def test_an_empty_query_concludes_its_unanswered_operand_not_the_request(monkeyp
     store = model.symbolSpace.ltm_store = __import__('Memory').Ideas(16, percept_width=0, capacity=32, relation_capacity=8192, address_domain='stm-v1', working=True)
     configure_model_index(model, store)
     cue = replace(ConceptualMeaning.from_description(torch.eye(16)[0]), role_refs=(part, None, None))
-    row = store.append_meaning(cue)
     with model._query_boundary_scope((0,)):
         context = model._thought_grammar_context(cue, row=0, work=QueryWorkBudget(256), continuation=None)
-        question = registry.form(operation, store.occurrence_of(row), context=context)
+        question = registry.form(operation, cue, context=context)
     def choose(root, active, actions, **kw):
         if kw.get('evidence') is not None:
             return None

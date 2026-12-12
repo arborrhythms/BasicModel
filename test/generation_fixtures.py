@@ -82,3 +82,22 @@ def undeclared_arguments(language):
     language._generate_binary_rules = ()
     language._generate_unary_rules = ()
     return native_policy(language)
+
+
+def standalone_answer(model, understanding, held, primed):
+    """Supply a concluded root and its lexical bank to the standalone walk.
+
+    A sentence record would route through the motor cortex. The root here
+    already includes all conditioning and is the operand under test.
+    """
+    from dataclasses import replace
+    from Generative import walk_bank
+    from Output import PreparedGeneration
+    source = replace(understanding, sentence_records=(), motor_cortex=None)
+    assert held.conditioning_context is None
+    materialized = model._materialize_answer_idea(source, held, held.questions)
+    root = materialized[0]
+    bank = walk_bank(model, root, primed)
+    object.__setattr__(held, 'generation', PreparedGeneration(
+        materialized, root, bank, None, torch.is_grad_enabled()))
+    return model.reverseOutput(source, held)
