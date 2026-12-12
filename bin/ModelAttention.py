@@ -530,73 +530,6 @@ def forecast_percept(model, active, *, history=None):
     return expectation.forecast(bank,len(active),completed=completed,history=history)
 
 
-class NativeReading:
-    """Percept forecasts, observations and their gradients for one speculative walk."""
-
-    def __init__(self, owner, opening, expected, loss):
-        self.owner = owner
-        self.history = opening.fork()
-        self.expected = expected.clone()
-        self.loss = loss.clone()
-        self.arrivals = {}
-
-    def publish(self, model):
-        model._percept_expected = self.expected
-        model._percept_arrival_loss = self.loss
-
-    @staticmethod
-    def select(model, paths, winners):
-        """Select the forecasts and their live losses for the retained rows."""
-        from SentenceCompose import select_rows
-        if all(path is paths[0] for path in paths):
-            paths[0].publish(model)
-            return
-        def choose(values):
-            value = values[0]
-            for index, other in enumerate(values[1:], 1):
-                value = select_rows(value, other, winners == index)
-            return value
-        model._percept_expected = choose([path.expected for path in paths])
-        model._percept_arrival_loss = choose([path.loss for path in paths])
-
-    @staticmethod
-    @torch.no_grad()
-    def commit(paths, winners):
-        """Advance the existing durable predictor only after a successful close."""
-        owner = paths[0].owner
-        groups = {}
-        for index, path in enumerate(paths):
-            # Output-only departures can share a reading. Combine their row
-            # masks without reading the selected path numbers back to Python.
-            rows = winners == index
-            groups[path] = groups[path] | rows if path in groups else rows
-        # The persistent owner receives only winning rows, in the same
-        # causal arrival order as one live walk. Candidate keys are execution
-        # metadata; whether an arrival is retained is a device predicate.
-        for key in sorted(set().union(*(path.arrivals for path in groups))):
-            active = torch.zeros_like(winners, dtype=torch.bool)
-            expected = torch.zeros_like(owner.last_expected[:len(active)])
-            observed = torch.zeros_like(expected)
-            for path, won in groups.items():
-                if key not in path.arrivals:
-                    continue
-                observation, forecast, seen = path.arrivals[key]
-                rows = won & seen
-                active = active | rows
-                expected = torch.where(rows[:, None], forecast[0].detach(), expected)
-                observed = torch.where(rows[:, None], observation, observed)
-                # Each path can have different provisional native keys.
-                admitted = forecast[1]
-                owner.known[admitted] = owner.known[admitted] | rows.any()
-            previous = getattr(owner, 'last_arrival', None)
-            owner.arrive((expected, winners[:0]), observed, active, sentence=True)
-            if previous is not None:
-                # A rejected suffix must not erase the last retained arrival.
-                # Context, known keys and the update count already use active.
-                owner.last_arrival['local_loss'] = torch.where(
-                    active.any(), owner.last_arrival['local_loss'], previous['local_loss'])
-
-
 def packed_percept(expectation, state, forecast, payload, native, index, rows):
     """One native percept per stream, including its forecast and local training loss."""
     history, predictions, losses = state
@@ -617,7 +550,7 @@ def place_percept(predictions, losses, index, rows, expected, local):
             losses.scatter(1, slot, loss[:, None]))
 
 
-def observe_percept(model, forecast, payload, sub, index, active, *, path=None, turn=None):
+def observe_percept(model, forecast, payload, sub, index, active):
     """Score this arrival against its own pre-observation forecast."""
     expectation = model.percept_expectation
     width = expectation.width
@@ -629,13 +562,8 @@ def observe_percept(model, forecast, payload, sub, index, active, *, path=None, 
     else:
         native = sub[1][:, int(index)]
     observed = native[..., :width]
-    if path is None:
-        arrival = expectation.arrive(forecast, observed, active, sentence=True)
-        local = expectation.last_arrival['local_loss']
-    else:
-        arrival, local = expectation.preview(path.history, forecast, observed, active)
-        key = (turn, -1) if per_batch else (turn, index)
-        path.arrivals[key] = (observed.detach(), (forecast[0].detach(), forecast[1]), active)
+    arrival = expectation.arrive(forecast, observed, active, sentence=True)
+    local = expectation.last_arrival['local_loss']
     # Different pages can reach one source word on different looks. A
     # later arrival updates only the streams that actually observed it.
     if per_batch:
