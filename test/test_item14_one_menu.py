@@ -55,8 +55,10 @@ def test_swap_needs_a_node_a_binary_rule_made():
     assert not need(NEED_BINARY_NODE, tree(2))
     assert not need(NEED_BINARY_NODE, tree(1, (2,)))
     assert need(NEED_BINARY_NODE, tree(2, (1,)))
-    # A unary root hides its binary child from a root swap.
-    assert not need(NEED_BINARY_NODE, tree(2, (1, 2)))
+    # Swap can address a held binary subtree below a unary root.
+    nested = tree(2, (1, 2))
+    assert need(NEED_BINARY_NODE, nested)
+    assert C.swap_node(nested, torch.ones(1, WIDTH)).item() == C.binary_roots(nested)[0].nonzero().item()
 
 
 def test_look_needs_a_word_left_in_the_input():

@@ -98,18 +98,16 @@ def test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient(kind):
         _case_state=(None, None, None, torch.full((1, 2, 8), .7), torch.ones(1, 2, dtype=torch.bool)))
     # Since the tables round the entries index their reading (ReadingIndex):
     # it reads the declared unary rule and accepts only a reading a walk can
-    # record, so a transposition needs two operands on the stack. The
-    # language therefore declares its one unary rule, the transposition
-    # stands where it is legal, and the rows are named by their role.
+    # record. A transposition addresses an already composed binary node.
     language = SimpleNamespace(_compose_unary_rules=(SimpleNamespace(method_name='generic'),),
-                               _compose_binary_rules=())
+                               _compose_binary_rules=(SimpleNamespace(method_name="conjunction"),))
     owner = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=0)), _reconstruction_stack=lambda: journal,
                             _concept_owner=lambda: None, languageSpace=language,
                             conceptualSpace=SimpleNamespace(stm=SimpleNamespace(
                                 strata=SimpleNamespace(capture=lambda *args, **kwargs: None))))
     actions = ([[0, -1, 0], [2, 0, -1], [0, -1, 1]] if kind == 0 else
-               [[0, -1, 0], [0, -1, 1], [3, -1, -1], [2, 0, -1]])
-    operation, = [row for row, action in enumerate(actions) if action[0] == 2]
+               [[0, -1, 0], [0, -1, 1], [1, 0, -1], [3, -1, 2]])
+    operation, = [row for row, action in enumerate(actions) if action[0] in (1, 2)]
     nonoperations = [row for row, action in enumerate(actions) if action[0] in (0, 3)]
     assert kind in [actions[row][0] for row in nonoperations]
     program = (torch.tensor([[0, 1]]), torch.tensor([actions]), torch.tensor([[0]]),

@@ -1425,30 +1425,6 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/Memory.py",
-      "function": "MTMTrialOverlay.lookup",
-      "attributes": [
-        "when"
-      ],
-      "role": "model-time reader",
-      "previous_absolute_time": false,
-      "now": "Reads time from a retained trial entry.",
-      "line": 4542,
-      "reads": "absolute"
-    },
-    {
-      "file": "bin/Memory.py",
-      "function": "MTMTrialOverlay.commit",
-      "attributes": [
-        "when"
-      ],
-      "role": "model-time reader",
-      "previous_absolute_time": false,
-      "now": "Commits the trial entry with its time.",
-      "line": 4562,
-      "reads": "absolute"
-    },
-    {
       "file": "bin/STMWorkspace.py",
       "function": "DecayingSTM.ideas_relations_dict",
       "attributes": [

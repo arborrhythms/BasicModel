@@ -142,13 +142,15 @@ def test_context_observer_cannot_bypass_refinement_before_assigning_a_kind():
     store = Spaces._concept_alloc_of(cs).layer()
     store.witnessed[[focal, context, alternative]] = True
     from FamiliarTier import observe_candidate
-    key = observe_candidate(cs, 1, {context: 1.}, focal=alternative)
+    observe_candidate(cs, 1, {context: 1.}, focal=alternative)
+    before = cs._concept_allocator.next_id
     for step in range(3):
         cs._model._training_step_count = step
         cs.observe_open_field(field.detach())
         assigned = [entry for entry in cs.mtm.entries.values() if entry.order == 2]
-        assert len(assigned) == (1 if step == 2 else 0)
-    assert {focal, alternative, context} <= set(assigned[0].support)
+        assert not assigned
+        assert cs._concept_allocator.next_id == before
+        assert bool(cs._refinement_raise_ready[focal].any()) == (step == 2)
 
 
 def test_releasing_one_batch_row_preserves_the_other_fields():

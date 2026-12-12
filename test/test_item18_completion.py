@@ -115,7 +115,7 @@ def test_stimulation_reads_positive_and_negative_meaning_lanes_independently():
 def test_thought_faces_have_exact_ltm_method_grants():
     from Queries import THOUGHT_EXECUTORS
     expected = dict(bind=('bind_reference',), isPart=('relation_evidence',),
-        isEqual=('relation_evidence',), infer=('relation_evidence','implication_rules'),
+        isEqual=('relation_evidence',), implies=('relation_evidence',), infer=('relation_evidence','implication_rules'),
         intuit=(), isTrue=('end_evidence','truth_evidence','resolve_description'),
         recall=('recall','resolve_description'), ask=('recall','resolve_description'))
     for name, descriptor in THOUGHT_EXECUTORS.items():

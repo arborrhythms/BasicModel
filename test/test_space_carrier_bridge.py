@@ -144,6 +144,11 @@ def test_legacy_duplicate_checkpoint_keys_migrate_to_single_owners(tmp_path):
     config = recon_bench._resolve_config("data/XOR_symbols.xml")
     original, *_ = recon_bench._build_model(config)
     checkpoint = tmp_path / "legacy-ownership.ckpt"
+    field_pi = original.conceptualSpaces[0].concept_parts_layer.field_pi[0]
+    with torch.no_grad():
+        field_pi.coordinates[0, 0] = 1
+        field_pi.exponents[0, 0] = .75
+        field_pi.candidate_gain[0] = .5
     original.save_weights(checkpoint)
     bundle = torch.load(checkpoint, map_location="cpu", weights_only=False)
     current = bundle["state_dict"]
@@ -198,7 +203,7 @@ def test_legacy_duplicate_checkpoint_keys_migrate_to_single_owners(tmp_path):
     from IndependentComponents import _unpack_state
     def compare(actual, expected):
         if torch.is_tensor(expected):
-            torch.testing.assert_close(actual, expected)
+            torch.testing.assert_close(actual, expected, msg=lambda message: f"{key}: {message}")
         elif isinstance(expected, dict):
             assert actual.keys() == expected.keys()
             for name in expected:

@@ -55,6 +55,9 @@ def test_91_reading_and_free_generation_take_the_mapped_words_form(
         else:
             rows, atoms = source._ar_grammar_object_rows, source._ar_grammar_object_atoms
         assert (rows == row).any()
+        # Admitting the other words in this presentation can rederive the
+        # word's native form. The comprehension operand uses that opening.
+        expected = owner.similarity_codebook.lookup_rows(owner._concept_row_of(word))[:width].detach()
         torch.testing.assert_close(atoms[rows == row][..., :width],
             expected.expand(int((rows == row).sum()), -1), rtol=0, atol=0)
         assert not owner.similarity_codebook.lookup_rows(row)[:width].any()

@@ -222,6 +222,8 @@ def test_getparameters_byte_identical_when_inactive():
     cs = with_definitions(Spaces.ConceptualSpace([nP, _D], [64, _D], [64, _D]))
     # No admitted word: forced interpret now activates feature parameters.
     expected = (*cs.params, *cs.components.parameters(), *cs.intuit_map.parameters(),
+                *(() if cs.idea_stack is None else cs.idea_stack.parameters()),
+                *(() if cs.concept_expectation is None else cs.concept_expectation.parameters()),
                 *cs.intuition.parameters())
     assert [id(p) for p in cs.getParameters()] == list(dict.fromkeys(map(id, expected)))
 

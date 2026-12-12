@@ -188,8 +188,11 @@ def test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above(tm
         field[what_row, 0, 0, 0], field[place_row, 0, 0, 0] = x_what, x_place
         # Before the coverage: each symbol passes its own concept its ask.
         together = Salience.salience(owner, bank, alone(what_row, place_row), field=field).events
-        apart = (Salience.salience(owner, bank, alone(what_row), field=field).events
-                 + Salience.salience(owner, bank, alone(place_row), field=field).events)
+        # The occurrence takes the greatest read on each lane before
+        # averaging the two lanes for admission.
+        apart = torch.maximum(
+            Salience.salience(owner, bank, alone(what_row), field=field).state,
+            Salience.salience(owner, bank, alone(place_row), field=field).state).mean(-1)
         torch.testing.assert_close(together, apart)
         table = _concept_alloc_of(owner).symbol_table()
         table.admit(what_row, table.brought[place_row], w)
@@ -357,12 +360,21 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
         # in the test only.
         from test_item14_tree_operators import supplied
         supplied(model, monkeypatch, ['act'])
-        requests, word_request = [], SentenceAttends.word_request
+        requests = []
 
-        def kept_request(*args, **kwargs):
-            # Small enough that no occurrence's share reaches its own
-            # activity, which bounds it (and there passes no gradient).
-            request = (word_request(*args, **kwargs) / 64).detach().requires_grad_()
+        def kept_request(model_, concepts, index):
+            # Choose an interior perceptual request in this model's learned
+            # coordinates. A fixed conceptual amplitude can invert to more
+            # than the occurrence owns, or to its absent polarity.
+            owner = model_._concept_owner()
+            target = int(concepts[0, index[0]])
+            percept = owner.basic_percepts.words[target]
+            sigma = owner.order_zero
+            value = sigma.value.new_tensor([[[[.25, 0.]]]])
+            zero = owner._read_percept_lanes(value, [percept], range(sigma.nOutput),
+                publish=False, keep=False)[:, :, 0]
+            request = torch.cat((zero, zero.new_zeros(owner.nVectors - len(zero), 1, 2)))
+            request = request.detach().requires_grad_()
             requests.append(request)
             return request
         monkeypatch.setattr(SentenceAttends, 'word_request', kept_request)

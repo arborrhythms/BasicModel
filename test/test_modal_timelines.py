@@ -330,7 +330,10 @@ def test_fixed_query_reads_event_order_and_never_asserts_the_question(monkeypatc
     _,second,idea_row,_=close(f,recording(f,tree,(first,)),(first,),position=1,evidence=(.7,0.))
     token,entry=next(iter(f.cs.mtm.entries.items()))
     reader=ThoughtLTMCapability(store=lambda:f.store,equal=lambda a,b:1.,tau_id=.9)
-    for n,query_tree,expected in ((2,('change',subject,'move'),actual_row),(3,tree,idea_row)):
+    # Applying a predicate preserves the subject order. Request an actual
+    # event by lowering the bound individual from one to zero.
+    actual_query = ('change', ('lower_unary', subject), 'move')
+    for n,query_tree,expected in ((2,actual_query,actual_row),(3,tree,idea_row)):
         c,_,row,written=close(f,recording(f,query_tree,(second,)),(second,),position=n,question=True)
         question=closing_question(c.meaning,c,store=f.store,written_rows=written)
         assert bindings(question)['_query_event'][2] == c.order
@@ -497,7 +500,8 @@ def test_bound_idea_has_both_value_and_retained_identity_reference(monkeypatch,m
     reading=f.store.raw_meaning_of(f.store.location(mention)).role_refs[0]
     root=f.store.raw_meaning_of(row).role_refs[0]
     assert f.cs.mtm.token_of(mention)==token and f.cs.mtm.token_of(root)==token
-    assert (clause.order > 0) == modal
+    assert clause.order == 1
+    assert clause.identity['alternative'] == modal
     assert f.store.order_of_row(row) == f.store.order_of_row(f.store.location(mention))
 
 

@@ -81,11 +81,14 @@ def test_58_the_sparse_sigma_is_the_full_one_on_the_lessons_readings():
         if c in cpos and r in rpos and weight != 0.:
             start.setdefault((cpos[c], rpos[r]), weight)
     print(f'\nlesson: {len(concepts)} concepts on {len(rows)} rows, {S.shape[0]} readings')
-    # A mark is a word (2e73d15cbe), so the lesson's readings hold more rows
-    # together: its missing entries need more than the sixteen places the
-    # table had (20 as read today), and a table that drops what it needs
-    # does not follow the full matrix. The trial's table is sized for them.
+    # A missing gradient can only connect a supervised concept to a
+    # present input in the same reading. Bound the table by that support
+    # before training. Larger vocabularies can need more than 32 entries.
+    possible = (M.ne(0).T[:, :, None] & S.ne(0)[None]).any(1)
+    for c, r in protected:
+        possible[c, r] = False
+    table = int(possible.sum())
     for lam in (.001, .01, .1):
         full, sparse = run(S, T, M, concepts=len(concepts), start=start, protected=protected,
-                           lam=lam, lr=LR, steps=300, table=32)
+                           lam=lam, lr=LR, steps=300, table=table)
         _certify('lesson', compare(full, sparse, S, small=SMALL, effect=EFFECT), lam)

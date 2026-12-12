@@ -54,12 +54,13 @@ def test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read()
     from LookNetwork import LookNetwork
     read = LookNetwork(6, 8)
     with torch.no_grad():
-        read.ask.bias.fill_(-4.)
+        read.set_ask_start(-4.)
     x = read.encoding.of(read.given(torch.rand(2, 6, 2), torch.rand(2, 6, 2)))
     assert x.fields.shape == (2, 4 * 6)
     units = read.units(x)
     request = read.request(units)
-    assert request.shape == (6, 2, 2) and not request[..., 1].any()
+    assert request.shape == (6, 2, 2)
+    torch.testing.assert_close(request[..., 1], torch.full((6, 2), torch.sigmoid(torch.tensor(-4.)).item()))
     torch.testing.assert_close(request[..., 0], torch.full((6, 2), torch.sigmoid(torch.tensor(-4.)).item()))
     # The request is a logistic of a linear read: a cost on it reaches the
     # read's top and, once the top is not nothing, the units below it.

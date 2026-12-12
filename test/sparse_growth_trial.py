@@ -66,8 +66,10 @@ class Sparse:
 
     def __init__(self, concepts, rows, start, protected, lam, lr, table):
         self.concepts, self.rows = int(concepts), int(rows)
-        self.values = dict(start)
         self.protected = set(protected)
+        # A declared zero is already seated and learns without shrinkage.
+        self.values = dict.fromkeys(self.protected, 0.)
+        self.values.update(start)
         self.lam, self.lr, self.table = float(lam), float(lr), int(table)
         self.written = self.removed = self.dropped = self.needed = 0
 
@@ -133,7 +135,7 @@ class Sparse:
                 self.written += 1
 
     def entries(self):
-        return dict(self.values)
+        return {key: value for key, value in self.values.items() if value != 0.}
 
 
 def run(S, T, M, *, concepts, start, protected, lam, lr, steps, table):

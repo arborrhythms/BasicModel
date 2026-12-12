@@ -132,6 +132,7 @@ class TestBasicModelGrammarConfiguration(unittest.TestCase):
         method_names = {rule.method_name
                         for rule in Language.TheGrammar.rules
                         if rule.method_name}
+        method_names.update(Language.TheGrammar.compose_operators)
         missing = self.REQUIRED_OPS - method_names
         self.assertEqual(missing, set(),
                          f"cfg-loaded grammar missing required "

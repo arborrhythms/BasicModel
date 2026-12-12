@@ -50,9 +50,15 @@ def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_pat
         cs=model.conceptualSpaces[0]
         # The taught names are columns of the order-zero Sigma; the orders
         # above keep their coefficients in the store.
-        for coefficients in (cs.order_zero.value, cs._concept_allocator.layer(0).values):
-            assert any(p is coefficients for p in groups['reconstruction'])
-            assert not any(p is coefficients for p in groups['output'])
+        # The answer trains the order-zero Sigma through the motor readout.
+        assert any(p is cs.order_zero.value for p in groups['output'])
+        assert not any(p is cs.order_zero.value for p in groups['reconstruction'])
+        # ConceptStore.values is a computed view. Check the actual leaves.
+        store = cs._concept_allocator.layer(0)
+        for sigma in store.orders:
+            for coefficients in (sigma.value, sigma.contrary):
+                assert any(p is coefficients for p in groups['reconstruction'])
+                assert not any(p is coefficients for p in groups['output'])
         assert all(any(p is q for q in groups['output'])
                    for p in model.outputSpace.field_readout.parameters())
     finally:

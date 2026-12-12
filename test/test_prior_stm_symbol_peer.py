@@ -219,7 +219,8 @@ def test_fixed_symbolic_loop_preserves_reference_and_raises_order_each_pass():
 
 def test_word_push_then_object_reference_replacement_is_cs_owned_and_masked():
     batch, capacity, dim = 2, 3, 5
-    stm = ShortTermMemory(batch=batch, capacity=capacity, concept_dim=dim)
+    from Memory import STMChunks
+    stm = ShortTermMemory(batch=batch, capacity=capacity, concept_dim=dim, order_caps=(10, 10, 1, 1))
     stm.begin_forward(batch, dtype=torch.float32)
     initial = stm.state
     gate = torch.tensor([[True], [False]])
@@ -236,8 +237,9 @@ def test_word_push_then_object_reference_replacement_is_cs_owned_and_masked():
 
     torch.testing.assert_close(resolved[0][0, 0], object_idea[0])
     assert int(resolved[1][0]) == 1
-    assert int(resolved[2][0, 0]) == 2
-    assert int(resolved[3][0, 0]) == 0
+    assert int(STMChunks.orders(resolved)[0, 0]) == 2
+    assert int(resolved[STMChunks.EXPRESSION][0, 0]) == -1
+    assert torch.equal(resolved[STMChunks.BLOCK_ENDS], initial[STMChunks.BLOCK_ENDS])
     assert int(resolved[4][0, 0]) == 20
     assert float(resolved[5][0, 0]) == pytest.approx(0.5)
     # The inactive row is unchanged through both the deposit and resolution.

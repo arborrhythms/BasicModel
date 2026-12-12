@@ -56,7 +56,12 @@ def test_assessment_uses_the_returned_answer_and_preserves_the_model(tmp_path, m
             value = None if result[0] is None else result[0].outputPred
             spelling = None if value is None or value.is_floating_point() else bytes(
                 value.detach().reshape(-1).tolist()).rstrip(b'\0').decode('latin1')
-            returned.append((question.where, m.inputSpace.data.text_answers['train'][question.where], spelling))
+            data = m.inputSpace.data
+            if data.text_answers is None:
+                assert not data.has_supervised_outputs and question.where == 1
+                returned.append((len(returned), data.train_input[0], spelling))
+            else:
+                returned.append((question.where, data.text_answers['train'][question.where], spelling))
             return result
         monkeypatch.setattr(m, 'runBatch', observe)
         report = assess_age(m, all_rows=False)

@@ -80,6 +80,9 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
         ltm_capacity=32,
     )
     try:
+        # These presentations supply only input. Their reconstruction loss
+        # owns the candidate parameters and must produce the observed step.
+        monkeypatch.setattr(model.inputSpace.data, "has_supervised_outputs", False)
         owner = model._concept_owner()
         cand_layers = model._active_candidate_layers(owner)
         assert cand_layers

@@ -262,14 +262,14 @@ def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
         asked = []
         read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=.01))
         model.End()
-        original = SentenceAttends.attend
-        def requested(model, units):
-            request = original(model, units)
+        original = model.look_network.look
+        def requested(encoded, active=None):
+            request = original(encoded, active)
             if request.requires_grad:
                 request.retain_grad()
             asked.append(request)
             return request
-        monkeypatch.setattr(SentenceAttends, 'attend', requested)
+        monkeypatch.setattr(model.look_network, 'look', requested)
         read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=0.))
         model.End()
         rows = torch.tensor(sorted(concept.values()))
@@ -318,18 +318,18 @@ def looked_at(model, monkeypatch, text):
     from test_item18_expect import read
     _, concept = places_of(model)
     rows = torch.tensor(sorted(concept.values()))
-    asked, original_request = [], SentenceAttends.attend
-    def requested(model, units):
-        request = original_request(model, units)
+    asked, original_request = [], model.look_network.look
+    def requested(encoded, active=None):
+        request = original_request(encoded, active)
         asked.append(dict(places=[round(float(request[rows, 0, 0].max()), 4),
                                   round(float(request[rows, 0, 0].min()), 4)],
                           each=[round(float(v), 4) for v in request[rows, 0, 0].tolist()]))
         return request
-    monkeypatch.setattr(SentenceAttends, 'attend', requested)
+    monkeypatch.setattr(model.look_network, 'look', requested)
     with torch.no_grad():
         read(model, text)
     model.End()
-    monkeypatch.setattr(SentenceAttends, 'attend', original_request)
+    monkeypatch.setattr(model.look_network, 'look', original_request)
     return asked
 
 

@@ -216,26 +216,25 @@ def test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_wor
         owner=model.percept_expectation
         parameters=tuple(owner.parameters())
         assert {id(p) for p in parameters} <= {id(p) for group in optimizer.param_groups for p in group['params']}
-        arrive=owner.arrive
+        # The packed loop carries history functionally and books live
+        # updates at commit. Observe its forecast boundary before commit.
+        arrive=owner.read_arrival
         checks=[]
-        def observed_arrival(*args,**kwargs):
-            assert not torch.compiler.is_compiling()
+        def observed_arrival(history, forecast, observed, active):
             others=tuple(p for p in model.parameters() if id(p) not in {id(q) for q in parameters})
             versions=tuple(p._version for p in others)
-            count=int(owner.updates)
-            before=owner.history(len(args[2])).fork()
-            result=arrive(*args,**kwargs)
+            before=history.fork()
+            result=arrive(history, forecast, observed, active)
             assert versions==tuple(p._version for p in others)
-            if int(owner.updates) != count:
-                checks.append((int(owner.updates),result.expected.clone()))
+            for expected,actual in zip(before,history,strict=True):
+                torch.testing.assert_close(actual,expected,rtol=0,atol=0)
+            if bool(active.any()):
+                checks.append(int(owner.updates))
             else:
-                # Fixed candidate schedules also visit discarded arrivals.
-                # Count the live updates as before, and check every no-op.
-                assert not bool(args[2].any())
-                for expected,actual in zip(before,owner.history(len(args[2])),strict=True):
+                for expected,actual in zip(before[:4],result[2][:4],strict=True):
                     torch.testing.assert_close(actual,expected,rtol=0,atol=0)
             return result
-        monkeypatch.setattr(owner,'arrive',observed_arrival)
+        monkeypatch.setattr(owner,'read_arrival',observed_arrival)
         score=model._sentence_path_cost
         costs=[]
         def checked_cost(*args,**kwargs):
@@ -256,7 +255,7 @@ def test_native_sentence_local_boundary_ownership_loss_identity_and_compiled_wor
         present(model,split='train',optimizer=optimizer,batch_size=1)
         assert graphs and checks and costs
         assert len(checks)==int(owner.updates)
-        assert [count for count,_ in checks]==list(range(1,len(checks)+1))
+        assert checks==list(range(len(checks)))
         for audit in costs:
             torch.testing.assert_close(audit['residual_loss'],audit['full_loss'],rtol=2e-6,atol=2e-6)
         assert all(p.grad is None for p in parameters)

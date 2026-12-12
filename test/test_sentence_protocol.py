@@ -60,8 +60,10 @@ def test_no_mid_sentence_reopening_even_under_conflict(monkeypatch):
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
-def test_repeated_word_is_not_reminted():
+def test_repeated_word_is_not_reminted(monkeypatch):
     model=_make_model();model.eval()
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
     # MTM nominates the form on its concept_mint_count-th reading (sigma-pi
     # §21, rule 20); a form that stands twice in a sentence is read once.
     from nomination_fixtures import readings_before_nomination

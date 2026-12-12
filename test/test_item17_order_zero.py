@@ -289,7 +289,7 @@ def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
     expected_keys = {'order_zero.value', 'order_zero.contrary',
                      'order_zero.held', 'order_zero.table', 'order_zero.stated'}
     if getattr(sigma, 'n_candidates', 0) > 0:
-        expected_keys.add('order_zero.candidate_weight')
+        expected_keys.update(('order_zero.candidate_weight', 'order_zero.candidate_gain'))
     assert keys == expected_keys
     assert not hasattr(sigma, 'pivotless') and not hasattr(sigma, 'common') and bool((sigma.held < 0).all())
     for row in range(sigma.nOutput):

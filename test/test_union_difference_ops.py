@@ -212,8 +212,8 @@ def test_grammar_config_declares_sum_product(tmp_path):
         xml = f.read()
     xml = xml.replace(
         "</compose>",
-        "        <C>sum(C, C)</C>\n"
-        "        <C>product(C, C)</C>\n      </compose>", 1)
+        "        <rule>C = sum(C, C)</rule>\n"
+        "        <rule>C = product(C, C)</rule>\n      </compose>", 1)
     cfg = tmp_path / "arith_grammar.xml"
     cfg.write_text(xml)
     init_config(path=str(cfg),
@@ -225,7 +225,7 @@ def test_grammar_config_declares_sum_product(tmp_path):
              if r.method_name in ("sum", "product")]
     assert {r.method_name for r in rules} == {"sum", "product"}, (
         Language.TheGrammar.rules)
-    # Direct-tag grammar style: lhs category C, arity 2 (the rule-level
+    # Both productions have lhs category C and arity 2 (the rule-level
     # space_role tag follows the section default; the LAYER's own space_role
     # stays CS).
     assert all(r.lhs == "C" and r.arity == 2 for r in rules), rules

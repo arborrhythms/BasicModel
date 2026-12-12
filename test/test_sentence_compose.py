@@ -14,7 +14,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         architecture_overrides={'ltmConsolidation': True, 'conceptLayers': 2, 'omissionTarget': 1})
     # Completion is a fixture for this causal mechanism test. Both winners
     # must leave a real predecessor, regardless of the untrained chooser.
-    _select_completed_binary_path(model, operation='conjunction')
+    _select_completed_binary_path(model, operation='compound')
     # Since the loop of looks a word is perceived when it arrives at a look,
     # so which words arrive, and when, is the chooser's draw. The words are
     # read in source order here so the count of perceptions is fixed.
@@ -75,7 +75,7 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     # The push of each word is supplied in the test only: the loop forces none.
     from reading_fixtures import take_binary_rules
-    take_binary_rules(model, monkeypatch, operation='conjunction')
+    take_binary_rules(model, monkeypatch, operation='compound')
     original = model._sentence_train_step
     def step(loss):
         events.append(('step', float(loss.detach())))

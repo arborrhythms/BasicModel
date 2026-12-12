@@ -70,10 +70,8 @@ def _recorded(build):
 
 def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other():
     """The stopping gate's model (``MM_xor.xml``, with basicFullMatrices),
-    §12.1 and §9.17.5.11. No row is read against. MTM reserves the
-    conjunction's row and writes no link: each place's concept holds its own
-    admitted entry once and reads no unstated cross-entry on the other place's
-    row."""
+    §12.1 and §9.17.5.11. No row is read against. MTM holds the joint observation
+    and each place's concept learns a link to the other place."""
     import numeric_xor
     (model, _prediction, error), readings = _recorded(numeric_xor.fit)
     owner = model._concept_owner()
@@ -88,10 +86,14 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
     print(dict(error=error, calls=readings.calls, readings=len(readings.seen), learned_across=across))
     assert error < 1e-6
     assert report == [] and float(lanes[..., 1].abs().max()) == 0.
-    assert basic.full and list(basic.conjunctions.values()) == [tuple(places)]
+    assert basic.full and not basic.conjunctions
+    joint = ('field', tuple(sorted((row, 0) for row in concepts)))
+    pair, = (entry for entry in owner.mtm.entries.values()
+             if entry.refinement.get('literal_key') == joint)
+    assert set(pair.support) == set(concepts) and min(pair.support.values()) > 0
     assert len(places) == 2 and all(sigma.inputs_read(c)[0] == p for c, p in zip(concepts, places))
     assert all(W(c, p) != 0. for c, p in zip(concepts, places))
-    assert all(value == 0. for value in across)
+    assert all(abs(value) > 1e-3 for value in across)
 
 
 def test_a_link_is_learned_below_zero_at_order_zero():

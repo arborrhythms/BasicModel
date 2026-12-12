@@ -8,9 +8,7 @@ from test_item16_naming import naming_model
 from test_item16_scene_field import known, present
 
 
-@torch.random.fork_rng(devices=[])
 def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, monkeypatch):
-    torch.manual_seed(13)
     model = naming_model(tmp_path, monkeypatch)
     use_eager_reading(monkeypatch)
     cases = [dict(text='two', scene=None), dict(text='', scene=[[3, 2, 0, 50]]),
@@ -20,6 +18,9 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
     def presentations():
         previous, arrivals = [], []
         for first, second in ((0, 1), (1, 0), (2, 3), (3, 2)):
+            # Each observed transition starts a fresh stream. The closing
+            # state of an unrelated pair must not prime its first cue.
+            model.dispatch_per_row_reset([True])
             present(model, [cases[first]], train=False)
             previous.append(opening_symbol_reading(owner, owner._concept_delay_opening).clone())
             present(model, [cases[second]], train=False)
@@ -36,13 +37,24 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
         active = torch.ones(train_before.shape[1], dtype=torch.bool, device=train_before.device)
         optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
         # Replay only the two observed fields. No labels or referents enter the objective.
-        for _ in range(1200):
+        # Rare native readings can have less than .02 total activation
+        # across the entire bank. Replay until the training predictions
+        # distinguish every partner before testing the fresh observations.
+        seats = predictor._bank_addresses
+        training = train_after[seats].transpose(0, 1)
+        self_pair = torch.eye(len(cases), device=training.device, dtype=torch.bool)
+        for step in range(8192):
             loss, live = opening_transition_loss(predictor, train_before, train_after, active)
             optimizer.zero_grad()
             loss[live].mean().backward()
             optimizer.step()
+            if (step + 1) % 128 == 0:
+                with torch.no_grad():
+                    fitted = predictor.predict_sequence(train_before[seats].transpose(0, 1), 1)[:, 0]
+                    errors = torch.cdist(fitted.flatten(1), training.flatten(1))
+                    if bool((errors.diagonal() < errors.masked_fill(self_pair, torch.inf).amin(1)).all()):
+                        break
         with torch.no_grad():
-            seats = predictor._bank_addresses
             forecast = predictor.predict_sequence(cue[seats].transpose(0, 1), 1)[:, 0]
             candidates = observed[seats].transpose(0, 1)
             distance = torch.cdist(forecast.flatten(1), candidates.flatten(1))

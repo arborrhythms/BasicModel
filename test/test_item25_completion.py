@@ -776,7 +776,7 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
         chunk_journal=ChunkJournal((), rules))
     owner._symbol_space = SimpleNamespace(conceptualSpace=SimpleNamespace(
         _model=SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(when_start=None)))))
-    scope_owner = ClauseScope((), rules)
+    scope_owner = owner.clause_scope = ClauseScope((), rules)
     marker = scope_owner.unary_interpret
     allocation = dict(shape=list(marker.shape), pointer=marker.data_ptr(),
                       bytes=marker.numel()*marker.element_size(), scope_width=14)

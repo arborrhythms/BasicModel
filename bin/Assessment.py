@@ -331,42 +331,33 @@ def _attention_trace(model):
     """Observe each look's request and what it returned, without choosing
     or replaying an act."""
     from SentenceAttends import Attends
-    walks, current = [], []
+    walks = []
     run = Attends.run
-
-    def observed_request(module, args, result):
-        if current:
-            asked = (result[..., 0] > 0).nonzero().tolist()
-            current[-1]['requests'].append(asked)
 
     def observed_run(path, *args, **kwargs):
         if path.model is not model:
             return run(path, *args, **kwargs)
         state = path.walk
         item = dict(requests=[], limit=state.limit.tolist(), spans=state.spans.tolist())
-        current.append(item)
-        try:
-            result = run(path, *args, **kwargs)
-            item.update(actions=result.actions.tolist(), accepted=result.accepted.tolist(),
-                        descended=result.descended.tolist(), looks=result.looks.tolist(), turns=[
-                            dict(extent=field['extent'].tolist(), active=field['active'].tolist(),
-                                 surprise=None if field['surprise'] is None else field['surprise'].tolist(),
-                                 word=decision['index'].tolist(), pushed=decision['word'].tolist())
-                            for field,decision in zip(path.fields[1:],path.decisions)])
-            walks.append(item)
-            return result
-        finally:
-            current.pop()
+        result = run(path, *args, **kwargs)
+        # Both supplied and free requests are in the kept walk. A module
+        # hook misses supplied requests and can count speculative calls.
+        item['requests'] = [(d['request'][..., 0] > 0).nonzero().tolist()
+                            for d in path.decisions if 'request' in d]
+        item.update(actions=result.actions.tolist(), accepted=result.accepted.tolist(),
+                    descended=result.descended.tolist(), looks=result.looks.tolist(), turns=[
+                        dict(extent=field['extent'].tolist(), active=field['active'].tolist(),
+                             surprise=None if field['surprise'] is None else field['surprise'].tolist(),
+                             word=decision['index'].tolist(), pushed=decision['word'].tolist())
+                        for field,decision in zip(path.fields[1:],path.decisions)])
+        walks.append(item)
+        return result
 
-    reader = getattr(model, 'request_read', None)
-    hook = reader.register_forward_hook(observed_request) if reader is not None else None
     Attends.run = observed_run
     try:
         yield walks
     finally:
         Attends.run = run
-        if hook is not None:
-            hook.remove()
 
 
 def _references(meaning):

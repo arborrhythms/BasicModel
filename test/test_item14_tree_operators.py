@@ -35,10 +35,12 @@ def supplied(model, monkeypatch, after):
     def round_choice(key, can_look, **options):
         push = pushing(chooser, options, can_look)
         action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
-        if not bool(push.any() | can_look.any()) and left:
+        open_rows = options['open_rows']
+        if bool(open_rows.any()) and not bool(push.any() | can_look.any()) and left:
             name = left.pop(0)
-            assert bool(options['tree_open'][:, names.index(name)].all()), name
-            action = torch.full_like(action, push_action(chooser, options) + 1 + names.index(name))
+            legal = options['tree_open'][:, names.index(name)]
+            assert bool(legal[open_rows].all()), name
+            action = torch.where(open_rows, push_action(chooser, options) + 1 + names.index(name), action)
         options['replay_action'] = action
         return choose_look(key, can_look, **options)
 
