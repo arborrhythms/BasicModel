@@ -118,6 +118,18 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     # The concept field read here is the carrier handed to the symbols'
     # publication (the symbols' leg itself holds no concept).
     published = []
+    # Capture the input at the actual Sigma read. The published field can
+    # include proprioception and the previous step's delayed activations.
+    cs = model._concept_owner()
+    reads = []
+    def capture(fn):
+        def read(lanes, inputs, rows):
+            result = fn(lanes, inputs, rows)
+            reads.append((fn, lanes.detach().clone(), inputs))
+            return result
+        return read
+    for name in ('order_zero_field', '_order_zero_filtered'):
+        monkeypatch.setattr(cs, name, capture(getattr(cs, name)))
     native_publish = model._publish_reading_symbols
     monkeypatch.setattr(model, '_publish_reading_symbols',
                         lambda carrier: (published.append(carrier), native_publish(carrier))[1])
@@ -147,16 +159,9 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     # present there, and no more; untaught, its entries are at the random
     # start, signed, so it reads a little of every row present, for or
     # against. A concept above order zero publishes nothing there.
-    perception, sigma = cs._percept_field, cs.order_zero
+    sigma = cs.order_zero
     n0 = sigma.nOutput
-    inputs = [key[1] for key in perception.keys]
-    # With the unit delay (item 1.4) the read also reads each row one step
-    # back, an input of its own whose entry is at the random start as every
-    # other: the rows' presences with what is one step back, as the read was
-    # given them (every stream at once, as the delay keeps them).
-    presences = perception.values.to(evidence)
-    read, at = (cs.delayed_percepts(presences, inputs, publish=False, keep=False)
-                if cs.percept_delay else (presences, inputs))
+    fn, read, at = next(item for item in reads if item[1].shape[1:3] == evidence.shape[1:3])
     checked = 0
     for b, text in enumerate(texts):
         reading = bytes(inp[b].reshape(-1).long().tolist()).split(b'\0', 1)[0]
@@ -183,7 +188,7 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
                 for e, (lo, hi) in enumerate(where[b].tolist()):
                     if word.encode() not in reading[lo:hi]:
                         presence = read[:, b:b + 1, e:e + 1]
-                        expected = cs.order_zero_field(presence, at, [address])[0, 0, 0].detach()
+                        expected = fn(presence, at, [address])[0, 0, 0].detach()
                         torch.testing.assert_close(evidence[indices, b, e].reshape(-1, 2),
                             expected.expand(int(indices.sum()), 2), msg=str((configuration, text, word, lo, hi)))
                         checked += 1

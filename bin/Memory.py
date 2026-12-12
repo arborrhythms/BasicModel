@@ -690,7 +690,8 @@ class STMChunks:
 
     @staticmethod
     def binary_roots(state):
-        return (state[STMChunks.STACK] >= 0) & (state[STMChunks.CHILDREN][..., 1] >= 0)
+        """All live binary subtrees, including those below a vine root."""
+        return STMChunks.held(state) & (state[STMChunks.CHILDREN][..., 1] >= 0)
 
     @staticmethod
     def swap_node(state, query):

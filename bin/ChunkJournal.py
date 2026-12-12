@@ -314,15 +314,12 @@ class ChunkJournal(nn.Module):
         left,right = self.operands(scope,selected)
         head = torch.where((rule[:,0] == 2)[:,None],right,left)
         event = rule[:,4].bool() | rule[:,5].bool() | rule[:,7].bool()
-        post = rule[:,8].bool() & (left[:,EVENT] > 0)
         modal = torch.where(event,right[:,MODAL].bool() & rule[:,4].bool(),head[:,MODAL].bool()) | rule[:,8].bool()
         timeline = torch.where(event,left[:,TIMELINE],head[:,TIMELINE])
         timeline = torch.where(modal,torch.ones_like(timeline),timeline)
-        unlowered = torch.where(rule[:,4].bool(),left[:,UNLOWERED],selected.order)
-        unlowered = torch.where(post,left[:,UNLOWERED],unlowered)
-        order = torch.where(rule[:,4].bool() & (modal | (right[:,TIMELINE] > 0)),unlowered,selected.order)
-        order = torch.where(post,unlowered,order)
-        return selected._replace(order=order,timeline=torch.stack((timeline,modal.long(),head[:,EVENT],unlowered),-1))
+        # Modality changes the timeline, never the grammar result's order.
+        return selected._replace(timeline=torch.stack(
+            (timeline, modal.long(), head[:, EVENT], selected.order), -1))
 
     @staticmethod
     def _publish_core(state, identity, timeline, value, active, percept_band, *, witness=False):

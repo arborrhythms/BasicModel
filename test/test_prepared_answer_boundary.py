@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from What import What
+from generation_fixtures import standalone_answer
 from test_output_path_supervised import _native_answer_model
 from test_output_walk import _capture_program_probe, _stop
 from nomination_fixtures import nominated_forms
@@ -12,8 +13,11 @@ def _given_idea(derivation, codes):
     """Supply an answer's content and occupancy together, independently of a question."""
     from dataclasses import replace
     from Meaning import ConceptualMeaning
-    return replace(derivation, conceptual_answer=codes,
-        answer_meanings=tuple((ConceptualMeaning.from_description(row[0]),) for row in codes))
+    from Understanding import SentenceEndState
+    meanings = tuple(ConceptualMeaning.from_description(row[0]) for row in codes)
+    return replace(derivation, conceptual_answer=codes, conditioning_context=None,
+        sentence_states=tuple(SentenceEndState(value) for value in meanings),
+        answer_meanings=tuple((value,) for value in meanings))
 
 
 def _with_identity_bank(model, understanding, codes):
@@ -49,7 +53,7 @@ def _with_identity_bank(model, understanding, codes):
                    surface_present=bank.surface_present[:, :1].expand(-1, count),
                    primitive_support=bank.primitive_support[:, :1].expand(-1, count, -1),
                    forms=codes[..., :bank.forms.shape[-1]], form_wholes=None)
-    return replace(understanding, sentence_records=(replace(record, primed=bank),))
+    return bank
 
 
 @pytest.mark.parametrize("output_loop", [False, True])
@@ -141,8 +145,8 @@ def test_prepared_answer_generates_more_words_than_the_captured_input(tmp_path, 
                 return scores
             language.generate_policy_logits = fixed
             codes = torch.cat((leaves, halves))[None].expand(2, -1, -1)
-            understanding = _with_identity_bank(model, understanding, codes)
-            construction = model.reverseOutput(understanding, held)
+            bank = _with_identity_bank(model, understanding, codes)
+            construction = standalone_answer(model, understanding, held, bank)
             lengths = (construction.concepts.abs().amax(-1) > 0).sum(-1)
         input_lengths = model.inputSpace._word_active_mask.sum(-1).tolist()
         assert input_lengths == [1, 1]
@@ -198,9 +202,9 @@ def test_prepared_concept_handoff_cuts_answer_state_gradient(tmp_path, monkeypat
         form = model._concept_owner().similarity_codebook.mereology.percept_event_width
         source[..., form + (source.shape[-1] - form) // 2:] = 0
         source.requires_grad_()
-        understanding = _with_identity_bank(model, understanding, source[:, :1].detach())
+        bank = _with_identity_bank(model, understanding, source[:, :1].detach())
         held = _given_idea(resolved, source)
-        construction = model.reverseOutput(understanding, held)
+        construction = standalone_answer(model, understanding, held, bank)
         loss = construction.percepts.square().mean()
         gradient = torch.autograd.grad(loss, source, allow_unused=True, retain_graph=True)[0]
         assert gradient is not None, 'the default shares the answer trunk'
@@ -228,7 +232,14 @@ def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, m
             operator = language._generate_binary_ops[index]
             form_width = operator.meaning_layout[0]
             marker = torch.full((2, held.conceptual_answer.shape[-1]), .5)
+            # Equal evidence lanes cancel at the percept inverse. Give
+            # both terminals stronger affirmative than negative evidence.
+            lane = (marker.shape[-1] - form_width) // 2
+            marker[:, form_width + lane:] = .375
             leaf = marker.clone()
+            # Different supports make a change in meaning observable
+            # after normalizing the relative weights of the two words.
+            leaf[:, form_width:form_width + lane // 2] = .4375
             marker[:, :form_width] = 0
             leaf[:, :form_width] = 0
             marker[:, 0] = .6
@@ -240,7 +251,7 @@ def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, m
             # marker and content, not an invented balanced split, are recovered.
             torch.testing.assert_close(children[0], marker, rtol=0, atol=0)
             torch.testing.assert_close(children[1], leaf, rtol=0, atol=0)
-            understanding = _with_identity_bank(model, understanding, torch.stack((marker, leaf), 1))
+            bank = _with_identity_bank(model, understanding, torch.stack((marker, leaf), 1))
             threshold = ((parent-.5).norm(dim=-1).min()
                          + torch.stack([(child-.5).norm(dim=-1).max() for child in children]).max()) / 2
             assert all(bool(((child-.5).norm(dim=-1) < threshold).all()) for child in children)
@@ -258,7 +269,8 @@ def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, m
             return scores
 
         monkeypatch.setattr(language, "generate_policy_logits", one_split)
-        construction = model.reverseOutput(understanding, _given_idea(held, state))
+        held = _given_idea(held, state)
+        construction = standalone_answer(model, understanding, held, bank)
         assert (construction.concepts.abs().amax(-1) > 0).sum(-1).tolist() == [2, 2]
         loss = construction.percepts.sum()
         parameters = tuple(operator.parameters())
@@ -289,45 +301,40 @@ def test_what_reconstructs_then_resolves_then_realizes(tmp_path, monkeypatch):
     model._chart_compose_per_word = lambda: None
     model.eval()
     events = []
-    factory = model._compiled_reconstruct
-    resolve = model.resolveAnswer
+    reconstruct = model._sentence_path_cost
+    resolve = model._resolve_answer
     realize = model.reverseOutput
-    private_resolve = model._resolve_answer
-    phase = ["understand"]
+    prepared = []
 
-    def compilation():
-        compiled = factory()
+    def reconstruction(*args, **kwargs):
+        cost, rebuilt, observation = reconstruct(*args, **kwargs)
+        assert rebuilt is not None
+        events.append("reconstruct")
+        return cost, rebuilt, observation
 
-        def reconstruct(*args, **kwargs):
-            assert phase[0] == "understand"
-            events.append("reconstruct")
-            return compiled(*args, **kwargs)
-        return reconstruct
-
-    def prepare(understanding, questions):
-        assert understanding.input_reconstruction is not None
+    def prepare(understanding, questions, **kwargs):
+        # The single path resolves its closed thoughts in place. ask()
+        # then consumes that construction without a second resolution.
         assert events == ["reconstruct"]
+        assert kwargs["selected_thoughts"] is not None
+        result = resolve(understanding, questions, **kwargs)
+        prepared.append(result)
         events.append("resolve")
-        phase[0] = "resolve"
-        result = resolve(understanding, questions)
-        phase[0] = "prepared"
         return result
 
-    def checked_private(*args, **kwargs):
-        assert phase[0] == "resolve", "sentence paths must not resolve queries"
-        return private_resolve(*args, **kwargs)
-
-    def generate(understanding, derivation):
-        assert phase[0] in ("prepared", "generated")
+    def generate(understanding, derivation, **kwargs):
+        if events[-1] == "resolve":
+            assert derivation is prepared[0]
+        else:
+            # The retained output is detached at the sentence boundary.
+            assert derivation is model._last_answer_construction.derivation
+            torch.testing.assert_close(derivation.conceptual_answer,
+                                       prepared[0].conceptual_answer, rtol=0, atol=0)
         events.append("generate")
-        phase[0] = "generate"
-        result = realize(understanding, derivation)
-        phase[0] = "generated"
-        return result
+        return realize(understanding, derivation, **kwargs)
 
-    monkeypatch.setattr(model, "_compiled_reconstruct", compilation)
-    monkeypatch.setattr(model, "resolveAnswer", prepare)
-    monkeypatch.setattr(model, "_resolve_answer", checked_private)
+    monkeypatch.setattr(model, "_sentence_path_cost", reconstruction)
+    monkeypatch.setattr(model, "_resolve_answer", prepare)
     monkeypatch.setattr(model, "reverseOutput", generate)
     try:
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).

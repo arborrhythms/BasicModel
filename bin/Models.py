@@ -7171,6 +7171,11 @@ class BasicModel(BaseModel):
         # The batch's backward and step have read its graph. What the model
         # keeps of the batch keeps its values and drops the graph; what
         # nothing reads after the batch is let go.
+        # The prefix is reusable only inside this sentence. Its key keeps
+        # the STM tensors alive, including their backward graph.
+        network = getattr(self, 'attention_network', None)
+        if network is not None:
+            network.__dict__.pop('_prefix_cache', None)
         from SentenceBoundary import released
         teacher = self.__dict__.get('teacher')
         if teacher is not None:
@@ -15621,7 +15626,10 @@ class BasicModel(BaseModel):
                     words = [value if value is not None else bytes(
                         byte_rows[stream, position][byte_mask[stream, position]].tolist())
                         for value, position in zip(words, positions)]
-            if any(value is None for value in words) or b" ".join(words).decode("utf8") != lesson["text"]:
+            # SourceOrder retains separator leaves when reading a field.
+            # Only supply implicit spaces for word-only programs.
+            separator = b"" if any(word and word.isspace() for word in words) else b" "
+            if any(value is None for value in words) or separator.join(words).decode("utf8") != lesson["text"]:
                 raise ValueError("grammar lesson text does not match its captured forward words")
             lessons.append(lesson)
             teacher_words.append(words_view)
@@ -24484,8 +24492,9 @@ class BasicModel(BaseModel):
                 choose_operation = compile_word_brick(choose_operation, initial_phase=compose_choice_phase)
                 apply_language_choice = compile_word_brick(apply_language_choice)
         if sentence_transactions and not canonical:
-            from Spaces import word_column as _word_column, write_word_column
-            # Each row's concept at its own word, written in place by row.
+            from Spaces import word_column as _word_column
+            # Gather saves the prior slab for backward. Scattering onto the
+            # same tensor would make that saved input own its own graph.
             self._per_word_contributions = words.new_zeros(B, width, concept_dim)
             def stage_cs_sub(word, gate, index, live, current_sub):
                 p = index.reshape(-1).expand(B)
@@ -24505,7 +24514,8 @@ class BasicModel(BaseModel):
                 atom = (_word_column(atoms, p) if torch.is_tensor(atoms)
                         else event.new_zeros(B, concept_dim))
                 prior = _word_column(self._per_word_contributions, p)
-                write_word_column(self._per_word_contributions, p, torch.where(gate, event[:, 0], prior))
+                self._per_word_contributions = self._tensor_write_word_column(
+                    self._per_word_contributions, p, torch.where(gate, event[:, 0], prior).to(prior))
                 lanes = signed_lanes(activation.reshape(B))
                 payload = (event, orders, row, lanes.sum(-1).reshape_as(activation), obj, obj_order,
                            atom, gate, gate, *empty_feedback, lanes)

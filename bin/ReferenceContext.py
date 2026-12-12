@@ -104,10 +104,10 @@ def denoted_order(rule, operand_orders, operand_ids, alloc):
             return torch.where(order >= max(0, -delta), order + delta, -1)
         return order + delta if order >= max(0, -delta) else -1
 
-    def lower(order, *, kind=False):
+    def determiner_order(order):
         if torch.is_tensor(order):
-            return torch.where(order >= (2 if kind else 0), (order-1).clamp_min(0), order)
-        return max(0, order-1) if order >= (2 if kind else 0) else order
+            return torch.where(order >= 2, (order-1).clamp_min(0), order)
+        return max(0, order-1) if order >= 2 else order
 
     if name == 'bind':
         # The off-stack identity is the second operand. The dummy retains
@@ -127,14 +127,13 @@ def denoted_order(rule, operand_orders, operand_ids, alloc):
     if relation in ('part', 'whole', 'kind') or name in ('part', 'whole', 'kind', 'assertPart', 'isPart'):
         return orders[0 if relation == 'whole' or name == 'whole' else -1]
     if getattr(rule, 'determiner_mode', None) is not None or name in ('lower', 'lower_unary', 'definite_unary'):
-        return lower(orders[head-1 if head and head <= len(orders) else -1], kind=True)
+        return determiner_order(orders[head-1 if head and head <= len(orders) else -1])
     if len(orders) == 1:
         return orders[0]
     if getattr(rule, 'clause_form', None) == 'S' or name == 'change':
-        subject = orders[0]
-        vp = identities[1] if len(identities) > 1 else None
-        timeline = vp.timeline if isinstance(vp, OrderReference) else False
-        return torch.where(timeline, subject, lower(subject)) if torch.is_tensor(timeline) else subject if timeline else lower(subject)
+        # Applying the predicate consumes arity. Only an explicit
+        # grammar operation changes the subject's abstraction order.
+        return orders[0]
     if getattr(rule, 'clause_form', None) == 'VP' or name == 'verb':
         return orders[0]
     if head and name not in ('sum', 'intersection', 'union', 'conjunction', 'disjunction', 'product'):

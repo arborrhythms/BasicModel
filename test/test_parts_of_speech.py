@@ -50,8 +50,9 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
     from test_item18_expect import CANONICAL_READING
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=2, word_buckets='16', concept_meaning_width=8,
                                   language_overrides={'rulesAvailable': CANONICAL_READING + ' -marker'})
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    from reading_fixtures import SourceOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_binary_rules(model, monkeypatch)
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = True
     model.inputSpace.data.train_input = ['a red cat', 'the blue dog']
@@ -62,26 +63,24 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
     from nomination_fixtures import nominated_forms
     nominated_forms(model, ['a red cat', 'the blue dog'])
     monkeypatch.setattr(model.inputSpace.data, 'grammar_lessons', {'train': [
-        dict(text='a red cat', tree=['surface',0,['add',1,2]], waits=True),
-        dict(text='the blue dog', tree=['surface',0,['add',1,2]], waits=True)]}, raising=False)
+        dict(text='a red cat', tree=['surface',0,['surface',1,['add',2,['surface',3,4]]]], waits=True),
+        dict(text='the blue dog', tree=['surface',0,['surface',1,['add',2,['surface',3,4]]]], waits=True)]}, raising=False)
     parts = model.languageSpace.parts_of_speech
     # This certificate isolates kept membership and lexical head flow.
     # Round C's independent priming certificate checks the added forecast.
     monkeypatch.setattr(parts, 'expected_arguments',
         lambda read, like: like.new_zeros(like.shape[0],len(parts.arguments)))
-    events, lessons, initial = [], [], {}
+    events, lessons = [], []
     initial_views = {}
     stage = model._stage_reconstruction_teacher
     def seeded_stage():
         # Distinct, arbitrary prior classes expose an incorrect head gather.
         # This is fixture initialization, before either reading/annotation.
-        if not initial:
+        if not initial_views:
             words = model.inputSpace._ar_word_concept_ids
             for i, word in enumerate(sorted(set(words[words>=0].flatten().tolist()))):
                 parts.add(word,parts.arguments[i], parts.order_of(word))
             place_types(parts.owner)
-            initial.update({int(word): parts.similarities(int(word)).clone().cpu()
-                            for word in words[words>=0].unique().tolist()})
             initial_views.update(view_counts(parts))
         stage()
     monkeypatch.setattr(model,'_stage_reconstruction_teacher',seeded_stage)
@@ -102,6 +101,9 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
     monkeypatch.setattr(GrammarLessons, 'compose_loss', annotation)
     commit = model._commit_sentence
     def committed(state, sid, active, observation):
+        # The forward uses batched argument_scores. Keep its lexical
+        # inputs before commit teaches the argument concepts.
+        lexical = model._occupation_word_table.detach().cpu().clone()
         before = len(events)
         winners = [snapshot(observation['entries'][b])
                    if bool(active[b]) else None for b in range(len(active))]
@@ -116,30 +118,18 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
             torch.testing.assert_close(program.word_ids,winner.word_ids,rtol=0,atol=0)
             # Independent host replay compares every kept decision's input
             # distributions with the words its actual program carries.
-            source = model.inputSpace._ar_word_concept_ids[b].tolist()
+            # SourceOrder preserves positions, including the two separate
+            # occurrences of the delimiter with the same word identity.
             words = winner.word_ids.tolist()
-            places = sorted(source.index(word) for word in words)
-            positions = {word:places.index(source.index(word)) for word in words}
-            stack, trees = [], {}
-            for kind, op, position in winner.actions.tolist():
-                if kind == 0:
-                    span = (positions[words[position]],)
-                    stack.append(span); trees[span] = words[position]
-                elif kind == 1:
-                    rule = model.languageSpace._compose_binary_rules[op]
-                    if rule.method_name == 'bind':
-                        continue  # The other operand is an off-stack field.
-                    right, left = stack.pop(), stack.pop()
-                    span = left + right
-                    trees[span] = (rule, left, right)
-                    stack.append(span)
-                elif kind == 3:
-                    stack[-2:] = reversed(stack[-2:])
+            assert len(words) == 5
+            # A captured decision can precede an operand that did not
+            # survive the final forest. Replay in decision order.
+            trees = {(i,): i for i in range(len(words))}
             for state in states:
                 def carried(span):
                     tree = trees[span]
                     if isinstance(tree, int):
-                        result = initial.get(tree, torch.zeros(len(parts.arguments))).clone()
+                        result = lexical[b, tree].clone()
                     else:
                         rule, left, right = tree
                         mask = flow_mask(rule)
@@ -155,6 +145,10 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
                 for i,span in enumerate(state['spans']):
                     expected_probability = carried(span)
                     torch.testing.assert_close(state['kwargs']['occupation'][b,i].cpu(),expected_probability,rtol=0,atol=0)
+                if state['kind'] == 1 and state['stack_arity'] == 2:
+                    left, right = state['spans']
+                    rule = model.languageSpace._compose_binary_rules[state['operation']]
+                    trees[left + right] = (rule, left, right)
         return result
     monkeypatch.setattr(model,'_commit_sentence',committed)
     with prompt_need(model,['what is red ?','what is blue ?']):
@@ -171,7 +165,8 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
             if kind < 0:
                 break
             if kind == 0:
-                stack.append((int(program.word_ids[position]),))
+                word = int(program.word_ids[position])
+                stack.append((word,) if word >= 0 else ())
                 continue
             operation = (unary if kind == 2 else binary)[local]
             name = operation.surface_name or operation.method_name
