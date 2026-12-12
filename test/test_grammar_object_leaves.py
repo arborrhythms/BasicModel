@@ -16,7 +16,7 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
         from test_compiled_word_chunk import _tiny_canonical_model
         # Repeated bind and non exhausted the budget after the first word.
         model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', batch_size=4,
-            language_overrides={'rulesAvailable': 'attend enqueue symbolize interpret'})
+            language_overrides={'rulesAvailable': 'look enqueue symbolize interpret'})
         model.reconstruct_in_loop = False
         model._tensor_peer_while_eager = True
         model._chart_compose_per_word = lambda: None
@@ -30,7 +30,7 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
             from reading_fixtures import force_absolute_reading
             force_absolute_reading(model)
     # Every real word is read: the looks are supplied in source order,
-    # attend while a word is left (an untaught chooser need not read on), the
+    # look while a word is left (an untaught chooser need not read on), the
     # enqueue after each look (the loop forces none, item 1.4), then done.
     from reading_fixtures import SourceOrder, take_no_rule
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)

@@ -97,14 +97,14 @@ predicted into existence. The shipped defaults are two zero gains
 selection prime is separate from the gains, and
 a nonzero gain must first pass the zero-gain
 [parity configuration](../test/fixtures/item4-parity.json), which keeps
-prediction enabled, turns off the selection prime of compose and of `attend`
+prediction enabled, turns off the selection prime of compose and of `look`
 and restores uniform eligible alternatives ($\varphi = 1$). The
 expectation prime is not capped, in binding menus or elsewhere
 (`OperationSelectionLayer.prime_bias` is the uncapped, detached prior): the
 form cue and the expectation are legitimate non-uniform priors over
 referents.
 
-The percept residual that `attend` reads is the signed residual against the
+The percept residual that `look` reads is the signed residual against the
 last arrival's expectation (`attention_residual`, scaled by
 `perceptExpectationGain`); the perceptual moments are maintained but unread,
 and codebook lookup reads the original coordinates. Prediction-error salience
@@ -212,7 +212,7 @@ the `attention` of `Expectation.gain_field`, and the look's forecast is its
 `expected`. What the look returns beyond the forecast is the **excess**, and
 what was forecast beyond what it returns is the **omission**, row by row and
 lane by lane, each summed over the rows only after the split; these are the
-surprise `attend` reads. The forecast and both numbers are detached.
+surprise `look` reads. The forecast and both numbers are detached.
 
 At the opening glance each word gets its pair from a forecast with that word
 left out, all words in one batch. In "This is Felix." `Felix` is forecast from
@@ -220,9 +220,9 @@ left out, all words in one batch. In "This is Felix." `Felix` is forecast from
 excess, a new name with much. A later look records its own pair in the
 sentence's record (`_sentence_look_fields`) and replaces a word's latest pair
 only when the look returns that one word; a look over several words reads the
-sum of its words' latest pairs. `attend` reads the pairs through two columns
+sum of its words' latest pairs. `look` reads the pairs through two columns
 of its context projection that start at zero (`AttentionContext.project`), so
-an untaught `attend` asks as it would without them. The comparison is reported and is
+an untaught `look` asks as it would without them. The comparison is reported and is
 not a cost: expectation is taught stage by stage at each look, by what the
 look brings at each order. The concept and basic percept targets both pool the
 for and against lanes within the same looked-at extent. Both stages use the

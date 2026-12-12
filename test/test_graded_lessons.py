@@ -224,7 +224,7 @@ def test_course_restores_last_passed_cohort_and_reviews_all_three_stages(tmp_pat
     def table(models, spec):
         assert set(models) == {'M0', 'MA1', 'MA2', 'MA3'}
         assert all(Path(row['checkpoint']).is_file() for row in models.values())
-        return {'rows': [{'rule': 'attend'}], 'readings': {
+        return {'rows': [{'rule': 'look'}], 'readings': {
             label: dict(status='complete') for label in models}}
     monkeypatch.setattr(eval_operators, 'operator_table', table)
     assert educate.run(config, tmp_path/'continued', ROOT, 1, resume_course=output) == 'course complete'

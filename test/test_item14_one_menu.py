@@ -59,7 +59,7 @@ def test_swap_needs_a_node_a_binary_rule_made():
     assert not need(NEED_BINARY_NODE, tree(2, (1, 2)))
 
 
-def test_attend_needs_a_word_left_in_the_input():
+def test_look_needs_a_word_left_in_the_input():
     assert need(NEED_WORD, tree(0), words_left=1)
     assert not need(NEED_WORD, tree(3), words_left=0)
 
@@ -109,7 +109,7 @@ def test_the_language_space_gives_each_operator_its_need(built):
 
     def kind(name):
         return {int(k) for k in kinds[names.index(name)].nonzero().flatten()}
-    assert kind('attend') == {NEED_WORD}
+    assert kind('look') == {NEED_WORD}
     assert kind('done') == {NEED_NOTHING}
     assert kind('apply') == {NEED_END}
     assert kind('nothing') == {NEED_NOTHING}
@@ -144,7 +144,7 @@ def test_one_chooser_scores_every_operator_reading_the_same_tree(built):
     menu = language.menu(state, torch.tensor([1]))
     assert menu['scores'].shape == (1, len(language.rule_names))
     assert torch.isfinite(menu['scores']).all()
-    assert menu['needs'][0, language.rule_names.index('attend')]
+    assert menu['needs'][0, language.rule_names.index('look')]
     assert menu['needs'][0, language.rule_names.index('apply')]
     assert torch.equal(torch.isfinite(menu['logits']), menu['needs'])
     # What every operator reads is the tree's read: the same read, the same

@@ -303,7 +303,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
                             "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
                             "isomorphicIdentity referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought at a completed boundary']
-    controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.ATTEND_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
+    controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
     assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
     listed = [op.text for op in grammar.findall('.//compose/operator')]
@@ -380,7 +380,7 @@ LINKED_BEHAVIOR = {
     'define': 'test_74_define_writes_two_parts_and_counts_their_witnesses',
     'infer inferBackward': 'test_backward_writes_unknown_question_then_forward_uses_filled_premise',
     'intuit': 'test_intuit_deposits_its_intuited_basic_block_then_closes',
-    'attend': 'test_each_look_records_its_request_and_the_where_and_code_of_its_word',
+    'look': 'test_each_look_records_its_request_and_the_where_and_code_of_its_word',
     'enqueue': 'test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts',
     'dequeue': 'test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing',
     'apply': 'test_apply_presents_the_oldest_entry_and_removes_it',

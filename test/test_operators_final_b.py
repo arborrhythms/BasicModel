@@ -97,28 +97,28 @@ def forced_prefix_certificate():
         with selected_action(module, torch.where(depth>1,binary.index(1),stop)):
             return original_forward(module,x,**kw)
     ruled = {}
-    def pushed(module, key, can_attend, **options):
+    def pushed(module, key, can_look, **options):
         # The certificate prescribes a completed reading of both words:
         # each word a look takes is pushed at the round after it.
         from reading_fixtures import push_action, pushing
-        push = pushing(module, options, can_attend)
+        push = pushing(module, options, can_look)
         given = options.get('replay_action')
-        given = torch.full_like(can_attend, -1, dtype=torch.long) if given is None else given
+        given = torch.full_like(can_look, -1, dtype=torch.long) if given is None else given
         # With both words on the tree the round takes the rule it is
         # offered (the grammar's one, disjunction) once, then done.
         rules = options.get('rules')
         looks = 2 + len(module.fragment_kinds)
         took = ruled.get('took')
-        took = torch.zeros_like(can_attend) if took is None or took.shape != can_attend.shape else took & ~can_attend
+        took = torch.zeros_like(can_look) if took is None or took.shape != can_look.shape else took & ~can_look
         names = [getattr(getattr(op, 'gl', op), 'rule_name', '') for op in module.ops]
         column = names.index('disjunction')
-        taking = torch.zeros_like(can_attend) if rules is None else rules[:, column] & ~can_attend & ~push & ~took
+        taking = torch.zeros_like(can_look) if rules is None else rules[:, column] & ~can_look & ~push & ~took
         ruled['took'] = took | taking
         rule = torch.where(taking, looks + column, -1)
         supplied = torch.where(push, push_action(module, options),
-                               torch.where(can_attend, 0, torch.where(rule >= 0, rule, 1)))
+                               torch.where(can_look, 0, torch.where(rule >= 0, rule, 1)))
         options['replay_action'] = torch.where(given < 0, supplied, given)
-        return original_round(module, key, can_attend, **options)
+        return original_round(module, key, can_look, **options)
     def capture(m,state,sid,active,*args):
         texts,unavailable=m.reconstruct_grammar_sentence(state,sid,active)
         bank=m._sentence_primed_bank; root=state[1][6][:,sid]

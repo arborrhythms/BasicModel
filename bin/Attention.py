@@ -76,7 +76,7 @@ class RoundHistory(NamedTuple):
     def choice(self, turn):
         values = {name: column[turn] for name, column in zip(self._fields, self)}
         action = values['action']
-        return dict(values, attend=action == 0, looks=(action == 0) | (values['fragment'] >= 0))
+        return dict(values, look=action == 0, looks=(action == 0) | (values['fragment'] >= 0))
 
 
 class ComposeRounds(NamedTuple):
@@ -144,7 +144,7 @@ class ComposeRounds(NamedTuple):
         else:
             ends = ~(rows | (rule >= 0) | push | (tree >= 0) | (reverse >= 0))
             failed = torch.zeros_like(rows)
-        choice = dict(choice, action=torch.where(ends, 1, choice['action']), attend=choice['attend'] & ~ends,
+        choice = dict(choice, action=torch.where(ends, 1, choice['action']), look=choice['look'] & ~ends,
                       close=ends | choice['action'].eq(1),
                       looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
                       rule=rule, push=push, tree=tree, reverse=reverse, failed=failed)

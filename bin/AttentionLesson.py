@@ -128,7 +128,7 @@ def looks_in_order(looks):
 @contextmanager
 def supplied_reading(model, parts):
     """Read each sentence by the supplied sequence of requests, each for the
-    next named word's concept, in place of ``attend``'s: a reading given,
+    next named word's concept, in place of ``look``'s: a reading given,
     not left to the draw among equals."""
     reading = _reading(parts)
     old = getattr(model, '_attention_supplied_reading', None)

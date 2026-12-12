@@ -98,7 +98,7 @@ class STMChunks:
     node is held when it is on the vine or a child of a held node
     (:meth:`held`); nothing is held off the tree. The root is the head of
     the vine (:meth:`root`): ``act``, ``apply`` and ``dequeue`` remove it
-    (:meth:`dequeue`), and ``attend``/``cognize`` decay STM recency by ``1/8``
+    (:meth:`dequeue`), and ``look``/``cognize`` decay STM recency by ``1/8``
     per tick (:meth:`tick_decay`). ``NAMED``
     marks a node that holds its identity's value: the mention a publication
     named (``ChunkJournal.publish``) or an identity given to the tree with
@@ -126,7 +126,7 @@ class STMChunks:
     OPERATOR = 20
     # Wordline state quadrature coordinate (``[B, C, 2]``).
     STATE = 21
-    # Linear recency activation in [0, 1], decaying by 1/8 per attend/cognize tick.
+    # Linear recency activation in [0, 1], decaying by 1/8 per look/cognize tick.
     RECENCY = 22
     # Whether ``remember`` has recorded the node as a clause (``[B, C]``, 0 or
     # 1). Set on the root alone; a node a rule or an arrival makes is cleared
@@ -806,7 +806,7 @@ class STMChunks:
 
     @staticmethod
     def request_view(state):
-        """The whole stack as ``attend`` reads it, ``[B, capacity * (width +
+        """The whole stack as ``look`` reads it, ``[B, capacity * (width +
         6) + 1]``, detached. Entries are taken newest first by stack
         position; for each, its value (BUFFER), its occupancy (one where an
         entry is at that position), its order and grammar order (each plus

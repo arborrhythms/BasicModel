@@ -147,19 +147,19 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
             with monkeypatch.context() as reading:
                 painted_flag = [0]
 
-                def interleave_act(key, can_attend, **options):
-                    push = pushing(chooser, options, can_attend)
-                    action = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
-                    if bool(can_attend.any()) and not bool(push.any()) and painted_flag[0] > 0:
+                def interleave_act(key, can_look, **options):
+                    push = pushing(chooser, options, can_look)
+                    action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
+                    if bool(can_look.any()) and not bool(push.any()) and painted_flag[0] > 0:
                         action = torch.full_like(action, push_action(chooser, options) + 1 + names.index('act'))
                         painted_flag[0] = 0
                     elif bool(push.any()):
                         painted_flag[0] = 1
-                    elif not bool(can_attend.any()) and painted_flag[0] > 0:
+                    elif not bool(can_look.any()) and painted_flag[0] > 0:
                         action = torch.full_like(action, push_action(chooser, options) + 1 + names.index('act'))
                         painted_flag[0] = 0
                     options['replay_action'] = action
-                    return orig_choose(key, can_attend, **options)
+                    return orig_choose(key, can_look, **options)
 
                 reading.setattr(chooser, 'choose_look', interleave_act)
                 batch = echo(model, index, text, train=False, optimizer=None)

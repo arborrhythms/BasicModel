@@ -3,7 +3,7 @@
 The seventh pass tried it in tests, (i) by the transposes as built and (ii)
 by the ways back. Ported in the eighth pass, which built (ii) in the source
 (:func:`Salience.salience`, ``BasicPercepts.attended``): the transposes and
-``where_match`` are gone, and the request attend gives is itself bounded
+``where_match`` are gone, and the request look gives is itself bounded
 (``OperationSelectionLayer.attend``). (a) keeps both ways of the scratch
 toy; (b) and (c) measure the looks as built. The tables are printed; the
 assertions are only that each ran.

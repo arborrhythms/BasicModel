@@ -78,7 +78,7 @@ def test_unified_attention_shares_single_pass_and_gradient_with_chooser(tmp_path
         op_layer.zero_grad(set_to_none=True)
         reader.zero_grad(set_to_none=True)
 
-        choice, units = op_layer.attend_and_score(
+        choice, units = op_layer.look_and_score(
             reader,
             opened=opened,
             memory=memory,

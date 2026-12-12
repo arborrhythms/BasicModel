@@ -1443,9 +1443,9 @@ class Grammar:
 
     def _read_loop_operators(self, section_dict, list_name):
         """The loop operators a list declares by ``<operator>name</operator>``:
-        ``attend``, ``enqueue``, the tree operators, ``done`` and the
+        ``look``, ``enqueue``, the tree operators, ``done`` and the
         delimiters. They are not rules of the chart; the one loop holds each
-        whatever the grammar declares (``LanguageSpace.ATTEND_OPERATORS``,
+        whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``,
         ``LanguageSpace.TREE_OPERATORS``), so a list only says where an
         operator is listed."""
         if not isinstance(section_dict, dict):
@@ -1453,7 +1453,7 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done', 'enqueue', *LanguageSpace.TREE_OPERATORS)
+        unknown = [name for name in names if name not in ('look', 'done', 'enqueue', *LanguageSpace.TREE_OPERATORS)
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<{list_name}> declares operators the loop does not have: {unknown}')
@@ -6989,7 +6989,7 @@ def configured_not_trying_cost():
 
 
 # What an operator needs to be on a round's menu (plan 2026-12-03, 3.2), one
-# column each: nothing (``done``); a word left in the input (``attend``, a
+# column each: nothing (``done``); a word left in the input (``look``, a
 # fragment); one node on the vine (a unary rule, ``interpret``, a unary
 # thought operator, ``query``); two nodes on the vine (a binary rule, a binary
 # thought operator); a node a binary rule made (swap); a node in the tree
@@ -7095,7 +7095,7 @@ class OperationSelectionLayer(nn.Module):
         super().__init__()
         # The compose loop's fragment operators, ``(name, seat)``
         # (FragmentRead.kinds), each with a row of the tool table after
-        # attend's and done's.
+        # look's and done's.
         self.fragment_kinds = tuple(fragments)
         # The budget's code holds no learned state; kept out of the modules.
         object.__setattr__(self, '_budget_encoding', budget_encoding())
@@ -7122,7 +7122,7 @@ class OperationSelectionLayer(nn.Module):
         self.register_buffer('_reference_leaf', torch.tensor([
             getattr(op, 'rule_name', None) in LEAF_READINGS for op in declared
         ], dtype=torch.bool), persistent=False)
-        # attend's and done's rows of the scorer's tool table, two of its
+        # look's and done's rows of the scorer's tool table, two of its
         # reserved rows past the rules (the fourth is the thought phase's),
         # then one row for each fragment.
         looks = 2 + len(self.fragment_kinds)
@@ -7218,7 +7218,7 @@ class OperationSelectionLayer(nn.Module):
     def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
                        tree_columns=None, reverse_columns=None):
         """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
-        columns of ``attend``, ``done`` and each fragment (``look_columns``),
+        columns of ``look``, ``done`` and each fragment (``look_columns``),
         the table rows of the generate walk's choices (``generate_rows``,
         none where not given), the menu columns of the compose rules, the
         binary rules and then the unary ones (``rule_columns``; where not
@@ -7398,15 +7398,15 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
-    def choose_look(self, key, can_attend, *, replay_action=None, delimiter_context=None,
+    def choose_look(self, key, can_look, *, replay_action=None, delimiter_context=None,
                     prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
                     reverse_open=None, loop_context=None, learned_legality=False, open_rows=None,
                     attention_units=None, precomputed_menu=None, draw=False):
-        """The compose loop's operator at one round: ``attend`` (action 0,
+        """The compose loop's operator at one round: ``look`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
         returned words are read as one node, :mod:`FragmentRead`).
-        ``attend`` and each fragment can be taken where ``can_attend`` ``[B]``
+        ``look`` and each fragment can be taken where ``can_look`` ``[B]``
         (a word is left) and it runs; ``done`` can always be taken where it
         runs. Their scores are their columns of the round's menu
         (:meth:`menu_scores`), the one chooser scoring every operator on the
@@ -7447,8 +7447,8 @@ class OperationSelectionLayer(nn.Module):
         ``replay_action`` (``-1`` where none) takes the action it names. Every
         fragment is scored when it is available, with no self-target loss term.
         Returns
-        the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
-        made: attend or a fragment), ``fragment`` (``k``, ``-1`` where none),
+        the choice: ``action``, ``look`` ``[B]`` bool, ``looks`` (a look is
+        made: look or a fragment), ``fragment`` (``k``, ``-1`` where none),
         ``enqueue`` ``[B]`` bool, ``tree`` (the tree operator's place in
         ``TREE_OPERATORS``, ``-1`` where none),
         ``eligible`` (more than one could be taken), ``probability`` of the
@@ -7457,16 +7457,16 @@ class OperationSelectionLayer(nn.Module):
         be taken masks them); and ``rule`` (``j``, ``-1`` where none) with
         ``rule_kind`` (1 binary, 2 unary, 0 none) and ``rule_local`` (its
         place among its kind's rules)."""
-        runs_attend, runs_done = self.operator_runs('attend'), self.operator_runs('done')
-        row_open = can_attend if not learned_legality else (
-            torch.ones_like(can_attend) if open_rows is None else open_rows.to(can_attend.device))
-        attend_legal = row_open if runs_attend is None else row_open & runs_attend
-        done_legal = torch.ones_like(can_attend) if runs_done is None else runs_done.expand_as(can_attend)
+        runs_look, runs_done = self.operator_runs('look'), self.operator_runs('done')
+        row_open = can_look if not learned_legality else (
+            torch.ones_like(can_look) if open_rows is None else open_rows.to(can_look.device))
+        look_legal = row_open if runs_look is None else row_open & runs_look
+        done_legal = torch.ones_like(can_look) if runs_done is None else runs_done.expand_as(can_look)
         if done_open is not None:
             done_legal = done_legal | done_open
         owner = getattr(self, '_rule_owner', None)
         K = len(self.fragment_kinds)
-        fragments_run = (can_attend.new_ones(K) if owner is None else owner.available_fragments())
+        fragments_run = (can_look.new_ones(K) if owner is None else owner.available_fragments())
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
@@ -7490,7 +7490,7 @@ class OperationSelectionLayer(nn.Module):
                 except TypeError:
                     menu = self.menu_scores(key, prefix)
         scores = menu.index_select(-1, self._look_menu_columns)
-        legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
+        legal = torch.cat((torch.stack((look_legal, done_legal), -1),
                            row_open[:, None] & fragments_run[None]), -1)
         looks = legal.shape[-1]
         done_only = self._done_only
@@ -7564,20 +7564,20 @@ class OperationSelectionLayer(nn.Module):
         reverse = torch.where(action >= reverses, action - reverses, -1)
         rule = torch.where((action >= looks) & (action < pushes), action - looks, -1)
         binary = rule < self.r_reduce
-        return dict(action=action, attend=action.eq(0), close=action.eq(1), looks=action.eq(0) | (fragment >= 0),
+        return dict(action=action, look=action.eq(0), close=action.eq(1), looks=action.eq(0) | (fragment >= 0),
                     fragment=fragment, push=push, tree=tree, reverse=reverse, eligible=eligible,
                     probability=probabilities.gather(1, action[:, None])[:, 0],
                     proposal=proposal, logits=logits, scores=scores, rule=rule,
                     rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
                     rule_local=torch.where(rule < 0, 0, torch.where(binary, rule, rule - self.r_reduce)))
 
-    def attend_and_score(self, request_read, *, opened, memory, found, state=None, stack=None,
-                         symbols=None, can_attend=None, **choose_kwargs):
+    def look_and_score(self, request_read, *, opened, memory, found, state=None, stack=None,
+                       symbols=None, can_look=None, **choose_kwargs):
         """Run one shared sensory attention encoding and score all loop operators over it."""
         units = request_read.encode_round(opened, memory, found, state, stack)
         key = self.tree_read(stack, symbols)
-        attend_mask = found if can_attend is None else can_attend
-        choice = self.choose_look(key, attend_mask, attention_units=units, **choose_kwargs)
+        look_mask = found if can_look is None else can_look
+        choice = self.choose_look(key, look_mask, attention_units=units, **choose_kwargs)
         return choice, units
 
     def thought_logits(self, active, requests, *, operators=None, tree=None):
@@ -12218,9 +12218,9 @@ class LanguageSpace(nn.Module):
             self.register_buffer("_generate_rule_keys", torch.tensor(keys, dtype=torch.long))
         self._configure_rule_availability()
 
-    # The compose loop's two operators: ``attend`` (one look) and ``done``
+    # The compose loop's two operators: ``look`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
-    ATTEND_OPERATORS = ('attend', 'done')
+    LOOK_OPERATORS = ('look', 'done')
     OPERATOR_ALIASES = {'close': 'done'}
 
     @classmethod
@@ -12232,7 +12232,7 @@ class LanguageSpace(nn.Module):
     # the motor field and emits it (:meth:`SentenceAttends.Attends._generate`),
     # ``apply`` presents it to cognition, ``dequeue`` compiles the head treelet
     # in cognition into the temporary Pi pool and removes it from STM (with
-    # ``1/8`` STM recency decay on ``attend``/``cognize`` replacing ``next``).
+    # ``1/8`` STM recency decay on ``look``/``cognize`` replacing ``next``).
     # ``visualize`` projects either the active symbolic field or the focused STM
     # root top-down into the attended sensory buffer without consuming the tree;
     # ``extend`` illuminates parts (``.reverse()``) and wholes (``.forward()``);
@@ -12261,11 +12261,11 @@ class LanguageSpace(nn.Module):
     def _configure_rule_availability(self):
         """One running flag for each operator the model holds, by its name:
         the compose rules and the walk's generate rules (§19.135, 6), the
-        compose loop's ``attend`` and ``done``, ``interpret``, each thought
+        compose loop's ``look`` and ``done``, ``interpret``, each thought
         operator of the grammar's ``<thought>`` section, the tree's
         ``next`` and ``enqueue``. An operator
         that does not run is never taken: a rule is on neither the compose
-        chooser's menu nor the walk's, ``attend``, ``done`` and ``enqueue`` are
+        chooser's menu nor the walk's, ``look``, ``done`` and ``enqueue`` are
         not chosen at a round, and a thought
         operator is not a thought candidate. The key
         ``SymbolSpace.language.rulesAvailable`` names the operators that run
@@ -12293,7 +12293,7 @@ class LanguageSpace(nn.Module):
                 self.delimiter_binding = nn.Embedding(256, len(delimiters))
             self.delimiter_effect = nn.Parameter(torch.zeros(len(delimiters), operations.d_model))
         grammar_names = tuple(rule.method_name for rules in groups for rule in rules)
-        common = (*self.ATTEND_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
+        common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = grammar_names + common
         names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *delimiters,
@@ -12370,7 +12370,7 @@ class LanguageSpace(nn.Module):
     def _configure_menu(self, names, fragments, operations):
         """One menu of every operator of :attr:`rule_names`, scored by the one
         chooser, and what each needs (plan 2026-12-03, 3.1 and 3.2). A rule
-        keeps its row of the chooser's tool table, and ``attend``, ``done``
+        keeps its row of the chooser's tool table, and ``look``, ``done``
         and each fragment theirs; a name only the generate walk has takes the
         row of its first choice; every other operator (``interpret`` where no
         compose rule has it, each thought operator, ``act``, the
@@ -12398,7 +12398,7 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_TREE] = True
             if name in ('act', 'dequeue', 'apply', 'remember'):
                 kinds[i, NEED_END] = True
-            if name == 'attend' or name in kinds_of_fragments:
+            if name == 'look' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
             if name == self.ENQUEUE_OPERATOR:
                 kinds[i, NEED_PENDING] = True
@@ -12416,7 +12416,7 @@ class LanguageSpace(nn.Module):
         for i, name in enumerate(names):
             if name in binary or name in unary or name == 'interpret' or name in kinds_of_fragments or name in delimiters:
                 declare(i, RULE_WRITES)
-            if name == 'attend':
+            if name == 'look':
                 declare(i, LOOK_WRITES)
             if name == self.ENQUEUE_OPERATOR:
                 declare(i, PUSH_WRITES)
@@ -12462,7 +12462,7 @@ class LanguageSpace(nn.Module):
         tools = len(chooser.tool_embedding)
         own = [name for name in names
                if name not in binary and name not in unary and name not in generate
-               and name not in ('attend', 'done') and name not in kinds_of_fragments]
+               and name not in ('look', 'done') and name not in kinds_of_fragments]
         # Old menu embeddings are positional. Append the new controls after every old row.
         added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS, 'remember')]
         own = [name for name in own if name not in added] + added
@@ -12478,7 +12478,7 @@ class LanguageSpace(nn.Module):
                 rows.append(offset + binary.index(name))
             elif name in unary:
                 rows.append(offset + len(binary) + unary.index(name))
-            elif name == 'attend':
+            elif name == 'look':
                 rows.append(looks[0])
             elif name == 'done':
                 rows.append(looks[1])
@@ -12488,7 +12488,7 @@ class LanguageSpace(nn.Module):
                 rows.append(tools + len(own) + first[name])
             else:
                 rows.append(tools + own.index(name))
-        columns = [names.index('attend'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
+        columns = [names.index('look'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
         operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own),
                                   rule_columns=[names.index(name) for name in (*binary, *unary)],
                                   push_column=names.index(self.ENQUEUE_OPERATOR),

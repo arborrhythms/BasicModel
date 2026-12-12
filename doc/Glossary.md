@@ -331,7 +331,7 @@ one structure, read by `Taxonomy.capture_taxonomy`.
 **Application and cognitive round.** In STM execution, `apply` presents one reference to the current operation. The operation can hold that reference for its next operand. `cognize` advances the recurrent CS and SS state by one mental step. A pair of operand presentations can share a step. The [model loop](ModelLoop.md#expected-stm-traversal-for-comprehension) specifies where the pump occurs.
 
 **Operator.** One thing the loop can choose in a round. An operator is
-classified by what it acts on: the sensory cortex (`attend`, `analyse`,
+classified by what it acts on: the sensory cortex (`look`, `analyse`,
 `synthesize`), the cognitive graph over all orders (`cognize`, `imagine`,
 `intuit`, `wholes`, `parts`, `lift`, `lower`), Sigma and Pi at one level
 (`conceptualize`, `visualize`, `symbolize`, `interpret`), an *idea* (the
@@ -342,7 +342,7 @@ for their side effect: `act` writes to motor cortex, `remember` writes to
 LTM, `done` closes the row. Each operator, that is each round, has a small
 cost. The [model loop](ModelLoop.md) defines each; the
 [operator catalogue](OperatorCatalogue.md) gives its spelling and its test.
-`apply` replaces the former `think`, and there is no `next`: `attend`
+`apply` replaces the former `think`, and there is no `next`: `look`
 highlights the root in STM that the model is working on.
 
 **Cognize, imagine.** The two general operations on the graph. `cognize` is
@@ -419,10 +419,10 @@ store.
 **Look cycle.** The one update of the conceptual field at each look, the
 opening being look zero (Alec, 2026-11-27): the delayed set, decayed; up
 through the structure, each order's new activation met by expectation; down
-through it, masked by `attend`'s prediction (no mask while attention is
+through it, masked by `look`'s prediction (no mask while attention is
 fully open); and what is left kept as the delayed set for the next look.
 The spread of priming is that up-and-down traversal, and is no step of its
-own. The observed field is kept beside it, unchanged, as the unit delay. What is left, the trace, is what the request of `attend` reads of the
+own. The observed field is kept beside it, unchanged, as the unit delay. What is left, the trace, is what the request of `look` reads of the
 looks before (`RequestRead.prime`).
 
 **Idea.** One conceptual point (intension) at *any* conceptual order (`0, 1, 2, …`),
@@ -445,7 +445,7 @@ they need from its two ends and their places. *(Canonical technical term for wha
 **STM.** Short-term memory: the decaying-activation chunks held while a
 sentence is read and thought about in a single-parent tree (`DecayingSTM` /
 `STMChunks`). The head is the live chunk with highest recency (`1.0` on enqueue
-or attend, decaying by `1/8` per cognition tick). In the source:
+or look, decaying by `1/8` per cognition tick). In the source:
 `ShortTermMemory` (with working idea/relation rows in `Ideas` / `Relations`).
 A tree is moved, never copied, and operators act on the head alone. STM is
 an adjunct to cognition, and operates it: `enqueue` adds the active node and
@@ -495,7 +495,7 @@ relations. It is recalled by content inner product or metadata query and
 projected into cognition / STM.
 `remember` stores an idea in LTM and is charged in proportion to how far the
 intension fails to reconstruct the conceptual field. It neither writes `.state` nor strips it: the two lanes
-written at `attend` are by then part of the idea's concepts, and the idea is
+written at `look` are by then part of the idea's concepts, and the idea is
 stored as it stands (Alec, 2026-12-10).
 
 ## Attention
@@ -505,10 +505,10 @@ perceptual field by a saliency map from attended concepts, which will filter
 on both the what/where of conceptual space, and carries those selected
 percepts into the activation space on all existing concepts". In the model the filter is a number from 0 to 1 at each percept
 of the sentence, and the first look of a sentence takes all of it at once.
-There is one act of attention, `attend`; nothing forbids an act, and what was
+There is one act of attention, `look`; nothing forbids an act, and what was
 read is lowered, not removed.
 
-**Request.** What `attend` gives: a mask over all concepts, on two lanes.
+**Request.** What `look` gives: a mask over all concepts, on two lanes.
 The for lane, what is looked for, is learned. The against lane, what is
 looked away from, is fixed at nothing in the source (`RequestRead.request`);
 by design it is learned as well (see *State*). It starts at the concept "words" alone. A look carries it down the
@@ -518,19 +518,19 @@ onto where it is.
 **Open attention, focussed attention.** The two kinds of round. The one
 open round reads the whole input broadly: nothing is masked, no operator is
 chosen, nothing reaches STM, and no `.state` is set. Each focussed round
-chooses one operator from one menu; when the operator is `attend`, the look
+chooses one operator from one menu; when the operator is `look`, the look
 is narrowed by the request. In animal cognition the open look uses the
 current observation alone; otherwise the delayed state takes part.
 
 **Attention network.** One network, evaluated once per round, that both
-chooses the round's operator and, for `attend`, gives the request. It reads
+chooses the round's operator and, for `look`, gives the request. It reads
 cognition present and primed, whether words remain, the last place, STM and
 the temporary pools, and gives one score per operator and the sensory
 request. In the source: `AttentionNetwork`; see [Attention](Attention.md).
 
 **State.** `.state` is the trace attention leaves on a percept. `.where` and
 `.when` are stamped when a percept is produced; `.state` is stamped when it
-meets the observer, at `attend` (Alec, 2026-12-10). It is the percept's *use*
+meets the observer, at `look` (Alec, 2026-12-10). It is the percept's *use*
 at that time: how much the concepts then active use it as positive evidence,
 and how much as negative. The two are kept in separate lanes, each from 0 to
 1, and are never netted. Nothing on both is unattended, the open round; the
@@ -590,7 +590,7 @@ alone reads these wires; no concept has a weight of its own on one.
 
 **Expectation.** A guess at the network's activation, computed in the
 architecture, on the structure's own Pi, Not and Sigma. It is built in and
-turned on by a parameter of the model. It is made at each `attend()`: "we want
+turned on by a parameter of the model. It is made at each `look()`: "we want
 to expect perceptual and symbolic activation and then learn that stage by
 stage as we move over the orders". At each order what was
 expected is compared with what arrives there, and it is not trained through

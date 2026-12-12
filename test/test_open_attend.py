@@ -2,7 +2,7 @@
 attention from concepts; the open pass"): the request is over concepts and
 goes down by the model's way back (:func:`Salience.reverse`), which the
 reconstruction takes too (:func:`FieldReverse._reverse_core`); the first
-top-down step of a sentence is ``attend`` with attention fully open."""
+top-down step of a sentence is ``look`` with attention fully open."""
 import torch
 
 import Salience

@@ -1,4 +1,4 @@
-"""``attend``'s read of the conceptual field (sigma-pi §21, rule 80; round
+"""``look``'s read of the conceptual field (sigma-pi §21, rule 80; round
 6d, eleventh pass): one network every use shares, its request a mask in 0
 to 1 at the concepts' rows; the
 field placed at the concepts' rows and the last look's field spread once."""
@@ -29,7 +29,7 @@ def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient():
     assert torch.equal(scores(readings=2), torch.zeros(2))
 
 
-def test_attend_selects_two_times_at_one_place_and_loads_an_older_read():
+def test_look_selects_two_times_at_one_place_and_loads_an_older_read():
     from types import SimpleNamespace
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES, muxed
     from RequestRead import RequestRead, spatial_match
@@ -139,7 +139,7 @@ def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, 
     model = build(tmp_path, monkeypatch)
     try:
         nominate(model, ('This', 'is', 'This is'))
-        # The budget counts all operations. Schedule two attend rounds so a
+        # The budget counts all operations. Schedule two look rounds so a
         # retain or done choice cannot consume the second observation. The
         # model still requests and selects both fixation locations itself.
         from test_item14_single_output import forced_looks

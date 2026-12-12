@@ -22,7 +22,7 @@ def _model(tmp_path, monkeypatch, rules=None):
 def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, monkeypatch):
     # Repeated bind used the remaining rounds after one word. Let the
     # supplied pair form a surface after both words arrive.
-    model = _model(tmp_path, monkeypatch, rules='attend enqueue symbolize interpret surface')
+    model = _model(tmp_path, monkeypatch, rules='look enqueue symbolize interpret surface')
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     registries = []
@@ -142,18 +142,18 @@ def test_reversed_candidate_reads_keep_native_field_order_without_teacher(tmp_pa
     # (reading_fixtures.push_where_offered).
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser.trial_choices = []
-    def read(key, can_attend, **options):
+    def read(key, can_look, **options):
         # This reading deliberately declines the first push it is offered
         # and looks again; every later one is taken. The other rounds are
         # the chooser's.
-        push = pushing(chooser, options, can_attend)
+        push = pushing(chooser, options, can_look)
         if push.any().item():
             chooser.trial_choices.append(None)
         given = options.get('replay_action')
-        given = torch.full_like(can_attend, -1, dtype=torch.long) if given is None else given
+        given = torch.full_like(can_look, -1, dtype=torch.long) if given is None else given
         supplied = torch.full_like(given, push_action(chooser, options) if len(chooser.trial_choices) > 1 else 0)
         options['replay_action'] = torch.where(push & (given < 0), supplied, given)
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
     monkeypatch.setattr(chooser,'choose_look',read)
     try:
         inputs = model.inputSpace.prepInput(['alpha beta', 'beta alpha'])

@@ -13,7 +13,7 @@ def _tiny_chooser(d_model=16):
     op_bin = torch.nn.Linear(2 * d_model, d_model, bias=False)
     op_un = torch.nn.Linear(d_model, d_model, bias=False)
     chooser = OperationSelectionLayer(d_model=d_model, ops=(op_bin,), unary_ops=(op_un,))
-    # Menu layout: rules (0, 1), attend (2), done (3), enqueue (4), tree (5..8)
+    # Menu layout: rules (0, 1), look (2), done (3), enqueue (4), tree (5..8)
     n_tree = 4
     offset = chooser.chooser.n_copy
     tool_count = len(chooser.chooser.tool_embedding)
@@ -43,7 +43,7 @@ def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
 
     B = 2
     key = torch.zeros(B, 16)
-    can_attend = torch.tensor([False, False])
+    can_look = torch.tensor([False, False])
     open_rows = torch.tensor([True, False])
     push_open = torch.tensor([False, False])
     tree_open = torch.zeros(B, 4, dtype=torch.bool)
@@ -54,10 +54,10 @@ def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
     ])
 
     rounds = ComposeRounds.empty(key, 4, 9)
-    # Force row 0 to pick illegal 'attend' (0); row 1 is closed (open_rows=False -> forced done=1).
+    # Force row 0 to pick illegal 'look' (0); row 1 is closed (open_rows=False -> forced done=1).
     replay = torch.tensor([0, 0])
     after, choice, rows, rule, push, tree = rounds.choose(
-        chooser, key, can_attend,
+        chooser, key, can_look,
         open_rows=open_rows, push_open=push_open, tree_open=tree_open,
         rules=rules, loop_context=ctx, learned_legality=True, replay_action=replay,
     )
@@ -79,25 +79,25 @@ def test_loop_context_receives_grad_and_reduces_illegal_prob():
 
     key = torch.zeros(2, 16)
     ctx = torch.tensor([
-        [1., 0., 1., 0.0, 0., 0.],   # attend is legal
-        [0., 0., 1., 0.25, 1., 1.],  # attend is illegal; done is right
+        [1., 0., 1., 0.0, 0., 0.],   # look is legal
+        [0., 0., 1., 0.25, 1., 1.],  # look is illegal; done is right
     ])
-    can_attend = torch.tensor([True, False])
+    can_look = torch.tensor([True, False])
     open_rows = torch.tensor([True, True])
 
     with torch.no_grad():
         init_probs = chooser.choose_look(
-            key, can_attend, loop_context=ctx, learned_legality=True, open_rows=open_rows,
+            key, can_look, loop_context=ctx, learned_legality=True, open_rows=open_rows,
         )["logits"].softmax(-1)
     init_illegal = float(init_probs[1, 0])
 
     for _ in range(40):
         opt.zero_grad()
         out = chooser.choose_look(
-            key, can_attend, loop_context=ctx, learned_legality=True, open_rows=open_rows,
+            key, can_look, loop_context=ctx, learned_legality=True, open_rows=open_rows,
         )
         probs = out["logits"].softmax(-1)
-        # Encourage attend when words_left (row 0), penalize illegal attend when ~words_left (row 1)
+        # Encourage look when words_left (row 0), penalize illegal look when ~words_left (row 1)
         loss = -probs[0, 0].log() + 4.0 * probs[1, 0] - probs[1, 1].log()
         loss.backward()
         if chooser.loop_context_proj.weight.grad is not None:
@@ -109,7 +109,7 @@ def test_loop_context_receives_grad_and_reduces_illegal_prob():
     assert grad_norm > 0.0
     with torch.no_grad():
         final_probs = chooser.choose_look(
-            key, can_attend, loop_context=ctx, learned_legality=True, open_rows=open_rows,
+            key, can_look, loop_context=ctx, learned_legality=True, open_rows=open_rows,
         )["logits"].softmax(-1)
     assert float(final_probs[1, 0]) < init_illegal * 0.25
     assert float(final_probs[0, 0]) > float(final_probs[1, 0])

@@ -5,7 +5,7 @@ from test_item14_single_output import running
 
 
 def test_sixteen_unbound_delimiters_receive_grammar_credit(tmp_path, monkeypatch):
-    model = running(tmp_path, monkeypatch, 'attend done Delimiter1 Delimiter16')
+    model = running(tmp_path, monkeypatch, 'look done Delimiter1 Delimiter16')
     try:
         language = model.languageSpace
         assert language.delimiter_names == tuple(f'Delimiter{i}' for i in range(1, 17))
@@ -31,7 +31,7 @@ def test_sixteen_unbound_delimiters_receive_grammar_credit(tmp_path, monkeypatch
 
 
 def test_positional_checkpoints_restore_the_flags_of_the_named_operators(tmp_path, monkeypatch):
-    model = running(tmp_path, monkeypatch, 'attend Delimiter2')
+    model = running(tmp_path, monkeypatch, 'look Delimiter2')
     try:
         language = model.languageSpace
         fragment_names = tuple(n for n, _ in language._fragment_kinds)
@@ -70,7 +70,7 @@ def test_each_delimiter_can_supply_its_own_context():
         torch.testing.assert_close(result[1], previous[1])
 
 def test_old_tree_flags_and_chooser_embeddings_keep_their_places(tmp_path, monkeypatch):
-    model = running(tmp_path, monkeypatch, 'attend dequeue remember')
+    model = running(tmp_path, monkeypatch, 'look dequeue remember')
     try:
         language = model.languageSpace
         chooser = language.language_layer.operation_layer.chooser

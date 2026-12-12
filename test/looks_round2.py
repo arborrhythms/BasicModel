@@ -385,7 +385,7 @@ def where_match(share, request_forward=None, *, form='a'):
 
 def look(trial, bank, request, *, activity=None, mode='weights', form='a', apply='once',
          create_graph=False, Uw=None, what_rule='times'):
-    """One attend: the salience map onto the what and the where, the
+    """One look: the salience map onto the what and the where, the
     intersection, and the way up again. ``apply='once'`` puts the where
     match on a token's reading once (rule 39); ``'inside'`` on each event
     at its own place, before the products. ``what_rule='times'`` takes an

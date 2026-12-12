@@ -440,18 +440,6 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/ReferenceClose.py",
-      "function": "ReferenceClose.accessible",
-      "attributes": [
-        "when"
-      ],
-      "role": "working identity history",
-      "previous_absolute_time": false,
-      "now": "Only differences or their ranks enter retention and reference comparisons.",
-      "line": 228,
-      "reads": "difference"
-    },
-    {
       "file": "bin/ScalarPercepts.py",
       "function": "join",
       "attributes": [
@@ -1156,18 +1144,6 @@
       "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
       "line": 309,
       "reads": "absolute"
-    },
-    {
-      "file": "bin/ThoughtSnapshot.py",
-      "function": "ThoughtSnapshot.keep",
-      "previous_absolute_time": false,
-      "reads": "absolute",
-      "now": "Selects each stream's retained field and transports its original stamp.",
-      "line": 187,
-      "attributes": [
-        "when",
-        "when_band"
-      ]
     },
     {
       "file": "bin/WhereRegistry.py",

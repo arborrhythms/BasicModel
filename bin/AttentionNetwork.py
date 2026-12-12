@@ -12,7 +12,7 @@ shared Attention MLP forward pass per round:
    - geometric ``.where`` single-dispatch on the subjective ``+z`` axis
      (``F.linear(rr.where(h_op), where_codes) * op_where_scale``), where
      attending to an operation's ``.where`` location selects its execution and
-     attending to ``attend`` directs the sensory field query;
+     attending to ``look`` directs the sensory field query;
    - the shared hidden-state operator head (``op_head``, ``op_bias``) plus
      associative ``TreeRead.read_scores`` over pending STM prefix nodes.
 3. ``sensory_request(h)`` emits the sensory field query ``(ask, where, where_end,

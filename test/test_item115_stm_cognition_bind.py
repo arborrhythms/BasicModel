@@ -39,7 +39,7 @@ def _occ(occ_id: int, intension: torch.Tensor, *, tick: int, where_val: float,
     }
 
 
-def test_check1_enqueue_attend_vs_enqueue_dequeue_attend():
+def test_check1_enqueue_look_vs_enqueue_dequeue_look():
     """Check 1: both advance 1 tick; dequeue is inverse of enqueue and transfers head symbol back to CognitiveState."""
     B, V_base, K_bind, D = 1, 16, 4, 8
     opened = torch.zeros(B, V_base, 2)
@@ -53,12 +53,12 @@ def test_check1_enqueue_attend_vs_enqueue_dequeue_attend():
     stm_a, slot_a = DecayingSTM.enqueue(stm0, None, intension=leaf, evidence=ev, symbol=sym3, tick=torch.tensor([1]))
     assert int(slot_a[0]) >= 0
 
-    # Branch A: enqueue -> attend (chunk stays in STM and decays by 1/8; base cognition unchanged)
+    # Branch A: enqueue -> look (chunk stays in STM and decays by 1/8; base cognition unchanged)
     stm_after_a = DecayingSTM.tick_decay(stm_a)
     assert float(stm_after_a.recency[0, slot_a[0]]) == pytest.approx(0.875)
     assert float(cog0.bind_slice.abs().sum()) == 0.0
 
-    # Branch B: enqueue -> dequeue -> attend (head symbol transfers back into darkened CognitiveState, no Pi pool)
+    # Branch B: enqueue -> dequeue -> look (head symbol transfers back into darkened CognitiveState, no Pi pool)
     dark_cog = CognitiveState.from_open(torch.zeros(B, V_base, 2), bind_slots=K_bind)
     stm_after_dq, cog_after_dq, desc = DecayingSTM.dequeue_to_cognitive(stm_a, dark_cog)
     assert bool(desc["valid"][0]) and not bool(DecayingSTM.roots_mask(stm_after_dq).any())
@@ -68,7 +68,7 @@ def test_check1_enqueue_attend_vs_enqueue_dequeue_attend():
     assert not bool(stm_after_b.valid.any())
 
 
-def test_check2_attend_two_occurrences_enqueue_reverse_order():
+def test_check2_look_two_occurrences_enqueue_reverse_order():
     """Check 2: attending o1 then o2 and enqueuing in reverse order preserves each occurrence's .when and .where."""
     B, D = 1, 8
     stm = DecayingSTM.empty(B, width=D)
@@ -177,7 +177,7 @@ def test_check5_two_boxes_same_look_only_moved_box_binds_motion():
     assert pools.binding_slot_of(0, 30) == -1
 
 
-def test_check6_eight_tick_decay_release_and_attend_refresh():
+def test_check6_eight_tick_decay_release_and_look_refresh():
     """Check 6: unattended chunk releases at 8th tick; attending at 4th tick refreshes for 8 ticks more."""
     B, D = 1, 6
     stm0, slot_t = DecayingSTM.enqueue(
@@ -198,7 +198,7 @@ def test_check6_eight_tick_decay_release_and_attend_refresh():
     s = DecayingSTM.tick_decay(s)
     assert not bool(s.valid[0, slot])
 
-    # Part B: advance 4 ticks, then attend -> becomes head with recency 1.0, .where/.when unchanged, lasts 8 more ticks.
+    # Part B: advance 4 ticks, then look -> becomes head with recency 1.0, .where/.when unchanged, lasts 8 more ticks.
     s = stm0
     for _ in range(4):
         s = DecayingSTM.tick_decay(s)
@@ -427,7 +427,7 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
 
 
 def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, monkeypatch):
-    """End-to-end live-loop check on BasicModel: attend 1/8 recency decay,
+    """End-to-end live-loop check on BasicModel: look 1/8 recency decay,
     dequeue() returning STM concept directly back to CognitiveState (after nothing() darkens),
     and bind() -> BindSymbolLinks refcount/scheduled-delete + CognitiveState.bind_slice -> AttentionNetwork."""
     from Language import LanguageSpace
@@ -445,7 +445,7 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         concept_rows=64,
         dimension=16,
         ltm_capacity=64,
-        language_overrides={"rulesAvailable": "attend done enqueue dequeue apply cognize nothing everything"},
+        language_overrides={"rulesAvailable": "look done enqueue dequeue apply cognize nothing everything"},
         architecture_overrides={"stmSentenceReset": True},
     )
     try:
@@ -477,31 +477,31 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
                 pool_carry=pool_carry, rem_carry=rem_carry,
             )
 
-        def scripted(key, can_attend, **options):
+        def scripted(key, can_look, **options):
             nonlocal pushed_once
-            push = pushing(chooser, options, can_attend)
+            push = pushing(chooser, options, can_look)
             push_col = int(push_action(chooser, options))
             tree_open = options["tree_open"]
             if bool(push.any()) and not pushed_once:
                 pushed_once = True
-                action = can_attend.long().new_full(can_attend.shape, push_col)
+                action = can_look.long().new_full(can_look.shape, push_col)
             elif pushed_once and "nothing" in script:
                 script.remove("nothing")
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + nothing_idx)
+                action = can_look.long().new_full(can_look.shape, push_col + 1 + nothing_idx)
             elif pushed_once and "dequeue" in script and bool(tree_open[0, deq_idx]):
                 script.remove("dequeue")
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + deq_idx)
+                action = can_look.long().new_full(can_look.shape, push_col + 1 + deq_idx)
             elif pushed_once and "cognize" in script:
                 script.remove("cognize")
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + cog_idx)
+                action = can_look.long().new_full(can_look.shape, push_col + 1 + cog_idx)
             elif not script:
-                action = torch.ones_like(can_attend, dtype=torch.long)
-            elif bool(can_attend.any()):
-                action = torch.zeros_like(can_attend, dtype=torch.long)
+                action = torch.ones_like(can_look, dtype=torch.long)
+            elif bool(can_look.any()):
+                action = torch.zeros_like(can_look, dtype=torch.long)
             else:
-                action = torch.ones_like(can_attend, dtype=torch.long)
+                action = torch.ones_like(can_look, dtype=torch.long)
             options["replay_action"] = action
-            return choose_look(key, can_attend, **options)
+            return choose_look(key, can_look, **options)
 
         monkeypatch.setattr(Attends, "_choose_round", spy_round)
         monkeypatch.setattr(chooser, "choose_look", scripted)
@@ -592,7 +592,7 @@ def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantizat
         concept_rows=64,
         dimension=16,
         ltm_capacity=64,
-        language_overrides={"rulesAvailable": "attend done apply nothing"},
+        language_overrides={"rulesAvailable": "look done apply nothing"},
         architecture_overrides={"stmSentenceReset": True},
     )
     try:
@@ -625,23 +625,23 @@ def test_live_loop_novel_apply_lights_pass_through_symbol_without_base_quantizat
             self.compose_state = (seeded_open, *self.compose_state[1:])
             return orig_body(self)
 
-        def scripted(key, can_attend, **options):
+        def scripted(key, can_look, **options):
             from reading_fixtures import push_action
             push_col = int(push_action(chooser, options))
             if "nothing" in script:
                 script.remove("nothing")
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + nothing_idx)
+                action = can_look.long().new_full(can_look.shape, push_col + 1 + nothing_idx)
             elif "apply" in script:
                 script.remove("apply")
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + apply_idx)
+                action = can_look.long().new_full(can_look.shape, push_col + 1 + apply_idx)
             elif not script:
-                action = torch.ones_like(can_attend, dtype=torch.long)
-            elif bool(can_attend.any()):
-                action = torch.zeros_like(can_attend, dtype=torch.long)
+                action = torch.ones_like(can_look, dtype=torch.long)
+            elif bool(can_look.any()):
+                action = torch.zeros_like(can_look, dtype=torch.long)
             else:
-                action = torch.ones_like(can_attend, dtype=torch.long)
+                action = torch.ones_like(can_look, dtype=torch.long)
             options["replay_action"] = action
-            return choose_look(key, can_attend, **options)
+            return choose_look(key, can_look, **options)
 
         monkeypatch.setattr(Attends, "_run_compose_loop_body", wrapped_body)
         monkeypatch.setattr(chooser, "choose_look", scripted)

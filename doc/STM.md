@@ -34,9 +34,9 @@ are in play; LTM is the one durable history of ideas and relations, read by
 content, with each idea named by its time.
 
 All state is in one of these memories. STM is the state within a sentence:
-the state of `attend` and of everything that changes from word to word. Its
+the state of `look` and of everything that changes from word to word. Its
 eight entries are a stack on which the sentence's tree is built, a shift at
-each `attend` and the grammar's reduces after it, down to the one or two
+each `look` and the grammar's reduces after it, down to the one or two
 roots the grammar allows. LTM is the state between sentences: it is written
 at a sentence's end and is cold, so what is wanted from it is brought into
 STM before it is used. The one exception is the unit delay
@@ -403,7 +403,7 @@ interprets; the earlier placements stay as the occupied slots with their
 **Attention and STM.** A look asks for concepts and returns them by what the
 sentence's percepts are and where they stand
 ([Architecture](Architecture.md#one-attention),
-[Language](Language.md#the-looks)). STM is what moves the request: `attend`
+[Language](Language.md#the-looks)). STM is what moves the request: `look`
 asks for the word level in general and changes the place it asks for from the
 state of STM, so as to find the next word not yet read. Its inputs
 (`RequestRead`) are the sentence's open field, the trace the looks before
@@ -574,7 +574,7 @@ Attention is content based in every mode: what reaches STM is chosen by what
 the percepts are and where they stand, and nothing selects by a position or a
 time alone. Serial reading is not a separate regime: a sentence's looks start
 with the open run, the whole sentence at once, and each later look is one call
-of `attend` ([Language](Language.md#the-looks)).
+of `look` ([Language](Language.md#the-looks)).
 
 **CS$\to$PS: the look.** The concepts a look asks for are carried down to the
 sentence's percept bank as the salience map, and an event is in the look to

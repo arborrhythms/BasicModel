@@ -30,17 +30,17 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
     opened = set()
     ordinary = chooser.choose_look
 
-    def demonstrate(key, can_attend, **options):
+    def demonstrate(key, can_look, **options):
         if options.get('replay_action') is not None:
-            return ordinary(key, can_attend, **options)
-        retain = pushing(chooser, options, can_attend)
-        action = torch.where(can_attend, 0, 1)
+            return ordinary(key, can_look, **options)
+        retain = pushing(chooser, options, can_look)
+        action = torch.where(can_look, 0, 1)
         rules = options.get('rules')
         if not opened and can_demonstrate(options, pending_column, 1) and not retain.any():
             action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + pending_column)
             opened.add('operator')
         options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
-        choice = ordinary(key, can_attend, **options)
+        choice = ordinary(key, can_look, **options)
         if rules is not None and choice['eligible'].any():
             columns = torch.cat((chooser._look_menu_columns, chooser._rule_menu_columns,
                                  chooser._push_menu_column, chooser._tree_menu_columns))

@@ -79,7 +79,7 @@ class Observer:
         self.walk_steps = []
         self.word_driven = []
         self.in_attention = 0
-        self.attend_count = 0
+        self.look_count = 0
         lanes_seen = []
         activity = SentenceAttends.word_activity
         def observed_activity(field, concepts, known, extent, own, bank):
@@ -98,7 +98,7 @@ class Observer:
         native_run = Attends.run
         def measured_path(path, **kwargs):
             state = path.walk
-            before = self.attend_count
+            before = self.look_count
             arrivals = []
             lanes_seen.append({})
             try:
@@ -125,15 +125,15 @@ class Observer:
                     drawn=int(result.alternatives[b].sum()),
                     known_against=sum(1 for _, (f, a) in known if a > f),
                     known_both=sum(1 for _, (f, a) in known if f > 0 and a > 0)))
-            self.walk_steps.append(self.attend_count - before)
+            self.walk_steps.append(self.look_count - before)
             self.calls.append(dict(actions=result.actions.tolist(), looks=result.looks.tolist()))
-            self.word_driven.append(dict(looks=len(path.fields), attend_calls=self.attend_count - before,
+            self.word_driven.append(dict(looks=len(path.fields), look_calls=self.look_count - before,
                                          words=arrivals, streams=streams))
             return result
         patch.setattr(Attends, 'run', measured_path)
         attend = SentenceAttends.attend
         def attending(*args, **kwargs):
-            self.attend_count += 1
+            self.look_count += 1
             self.in_attention += 1
             try:
                 return attend(*args, **kwargs)

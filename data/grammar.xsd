@@ -215,7 +215,7 @@
     </xs:simpleContent>
   </xs:complexType>
 
-  <!-- <operator> lists an operator of the one loop (attend, enqueue, the
+  <!-- <operator> lists an operator of the one loop (look, enqueue, the
        tree operators, done, the delimiters) that is not a rule.
        <percepts>, <concepts> and <symbols> in compose or generate hold rules
        of that list tagged with the space that runs them (space_role

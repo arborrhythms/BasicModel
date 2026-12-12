@@ -121,7 +121,7 @@ def test_formals_are_renamed_per_operator_and_the_list_names_the_face():
                       'Analyze': {'rule': ['U, U = synthesize(U)', 'U, U = boundary(U)']}},
         'Symbolic': {
             'start': [{'_': 'part.O1', 'name': 'relative_truth'}, 'S'],
-            'compose': {'operator': 'attend',
+            'compose': {'operator': 'look',
                         'rule': ['O1 = part(I1, I2)', 'F = union(F)', 'O1, O2 = swap(I1, I2)',
                                  {'_': 'O1 = whole(I1, I2)', 'family': 'part', 'permutation': 'I2,I1'},
                                  {'_': 'O1 = symbolize(I1)', 'head': 'I1'}]},
@@ -132,7 +132,7 @@ def test_formals_are_renamed_per_operator_and_the_list_names_the_face():
         'Synthesize': {'rule': ['U = synthesize.forward(U, U)']},
         'Analyze': {'rule': ['U, U = synthesize.analyze(U)', 'U, U = boundary.reverse(U)']}}
     assert symbolic['start'] == [{'_': 'part_argout1', 'name': 'relative_truth'}, 'S']
-    assert symbolic['compose'] == {'operator': 'attend', 'rule': [
+    assert symbolic['compose'] == {'operator': 'look', 'rule': [
         'part_argout1 = part.forward(part_argin1, part_argin2)',
         'F = union.forward(F)',
         'swap_argout1, swap_argout2 = swap.forward(swap_argin1, swap_argin2)',
@@ -150,9 +150,9 @@ def test_formals_are_renamed_per_operator_and_the_list_names_the_face():
 def test_a_loop_operator_listed_in_thought_is_read_as_a_listing(tmp_path):
     grammar = Grammar()
     grammar.load_from_grammar_file(_grammar(tmp_path, (
-        '<Symbolic><compose><operator>attend</operator><rule>O1 = not(I1)</rule></compose>'
+        '<Symbolic><compose><operator>look</operator><rule>O1 = not(I1)</rule></compose>'
         '<thought><operator>parts</operator><rule>O1 = not(I1)</rule></thought></Symbolic>')))
-    assert grammar.compose_operators == ('attend',)
+    assert grammar.compose_operators == ('look',)
     assert grammar.thought_operators == ('parts',)
     with pytest.raises(ValueError, match='<thought> declares operators the loop does not have'):
         Grammar().load_from_grammar_file(_grammar(tmp_path, (

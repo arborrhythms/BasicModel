@@ -18,7 +18,7 @@ answers = []
 
 
 def supplied(model, monkeypatch, after):
-    """Supply each round's operator: ``attend`` while a word is left, the
+    """Supply each round's operator: ``look`` while a word is left, the
     ``enqueue`` of each unit at the round after it, then the tree operators
     named in ``after`` one a round, then ``done``. Returns the tree as each
     round's choice read it."""
@@ -32,15 +32,15 @@ def supplied(model, monkeypatch, after):
     answers.clear()
     names = model.languageSpace.TREE_OPERATORS
 
-    def round_choice(key, can_attend, **options):
-        push = pushing(chooser, options, can_attend)
-        action = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
-        if not bool(push.any() | can_attend.any()) and left:
+    def round_choice(key, can_look, **options):
+        push = pushing(chooser, options, can_look)
+        action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
+        if not bool(push.any() | can_look.any()) and left:
             name = left.pop(0)
             assert bool(options['tree_open'][:, names.index(name)].all()), name
             action = torch.full_like(action, push_action(chooser, options) + 1 + names.index(name))
         options['replay_action'] = action
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
 
     def recorded(self, state, rounds, inputs, held_stack, *args, **kwargs):
         trees.append(held_stack)
@@ -70,7 +70,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything imagine noun verb'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything imagine noun verb'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -326,7 +326,7 @@ def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch)
     from test_item18_expect import lesson
     for gone in ('retain', 'drop', 'push', 'think', 'next'):
         with pytest.raises(ValueError, match='rulesAvailable'):
-            lesson(tmp_path, monkeypatch, f'attend done {gone}').End()
+            lesson(tmp_path, monkeypatch, f'look done {gone}').End()
 
 
 def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, monkeypatch, eager_reading):
@@ -384,7 +384,7 @@ def test_motor_cortex_retains_each_streams_emitted_percepts_and_gradients():
     assert not first.grad[:, 0].any() and not second.grad[:, 1].any()
 
 
-@pytest.mark.parametrize("rules", ["attend enqueue done", "* -act done enqueue"])
+@pytest.mark.parametrize("rules", ["look enqueue done", "* -act done enqueue"])
 def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, eager_reading, rules):
     from What import What
     from test_item17_places import nominate
@@ -562,7 +562,7 @@ def acting(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item17_places import nominate
     from test_item18_expect import lesson, read
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue apply visualize'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply visualize'), taught_cut())
     nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
     trees, seen = supplied(model, monkeypatch, []), []
     end = Attends.end

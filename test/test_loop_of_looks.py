@@ -75,15 +75,15 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     events, extents = [], []
     declined = False
 
-    def optional(key, can_attend, **options):
+    def optional(key, can_look, **options):
         nonlocal declined
-        push = pushing(chooser, options, can_attend)
+        push = pushing(chooser, options, can_look)
         if leave_first and not declined and bool(push.any()):
             push = torch.zeros_like(push)
             declined = True
         options['replay_action'] = torch.where(push, push_action(chooser, options),
-                                               torch.where(can_attend, 0, 1))
-        return choose_look(key, can_attend, **options)
+                                               torch.where(can_look, 0, 1))
+        return choose_look(key, can_look, **options)
 
     # Each round of the loop hands its word to the grammar
     # (``Attends.compose_state``), which perceives it (``packed_percept``).
@@ -129,7 +129,7 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         # A word looked at and not pushed is asked for again at the next look.
         assert words == [0,2,4]
         # The two delimiters are read as any unit is, each at its own look.
-        # The looks are the rounds that took attend; a word's push is the
+        # The looks are the rounds that took look; a word's push is the
         # round after its look, and makes no look.
         path, = walked
         history = path._compose_rounds.history

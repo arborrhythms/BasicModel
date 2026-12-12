@@ -326,7 +326,7 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     place of the two joined (a look's cycle weighs it against what was
     expected, :func:`RequestRead.prime`); ``mask`` ``[N, B, 1]`` in [0, 1],
     where given, multiplies what each node receives on the way down
-    (``attend``'s prediction)."""
+    (``look``'s prediction)."""
     N = graph.size if graph.node_capacity is None else graph.node_capacity
     source = observed.new_zeros(N, *observed.shape[1:])
     source[:min(len(observed), graph.concepts)] = observed[:graph.concepts]

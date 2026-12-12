@@ -343,7 +343,7 @@ def test_begin_echo_lesson_include_act_and_scalar_modalities(tmp_path, monkeypat
     from test_item14_single_output import running
     from test_item17_places import model_for
 
-    echo_model = running(tmp_path, monkeypatch, 'attend')
+    echo_model = running(tmp_path, monkeypatch, 'look')
     try:
         raised = begin_echo_lesson(echo_model, include_act=True)
         assert set(raised) == {'enqueue', 'done', 'act'}

@@ -371,7 +371,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     from test_motor_cortex import _small_model
     from test_item17_places import nominate
 
-    model = _small_model(tmp_path, monkeypatch, rules="attend done enqueue act")
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
     try:
         nominate(model, ("alpha", "beta"))
         # Start with a visible stroke so the supervised step exercises paint
@@ -385,15 +385,15 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         choose = chooser.choose_look
         act = model.languageSpace.TREE_OPERATORS.index('act')
         strokes = []
-        def read_and_speak(key, can_attend, **options):
-            push = pushing(chooser, options, can_attend)
-            action = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
-            if not strokes and not bool((can_attend | push).any()):
+        def read_and_speak(key, can_look, **options):
+            push = pushing(chooser, options, can_look)
+            action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
+            if not strokes and not bool((can_look | push).any()):
                 assert bool(options['tree_open'][:, act].all())
                 action = torch.full_like(action, push_action(chooser, options) + 1 + act)
                 strokes.append(True)
             options['replay_action'] = action
-            return choose(key, can_attend, **options)
+            return choose(key, can_look, **options)
         monkeypatch.setattr(chooser, 'choose_look', read_and_speak)
 
         symbols = []

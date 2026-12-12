@@ -85,7 +85,7 @@
 <text x='39' y='918' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>when_time, when_code</text>
 <text x='39' y='936' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>root_at(stream, tick) → kept head</text>
 <line x1='26' y1='947' x2='360' y2='947' stroke='#2980b9' stroke-width='1'/>
-<text x='39' y='967' text-anchor='start' font-size='14' fill='#2980b9' font-weight='bold'>Whole stack read by attend</text>
+<text x='39' y='967' text-anchor='start' font-size='14' fill='#2980b9' font-weight='bold'>Whole stack read by look</text>
 <text x='39' y='988' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>STMChunks.request_view(state)</text>
 <text x='39' y='1006' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>newest first, followed by depth</text>
 <rect x='502' y='556' width='334' height='335' fill='white' fill-opacity='1.0' rx='3' stroke='#16a085' stroke-width='1.5'/>

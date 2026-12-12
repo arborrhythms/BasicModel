@@ -43,7 +43,7 @@ def test_imagine_conceptualize_cognize_and_think_project_without_operator_knowle
     from test_item17_places import nominate
     from test_item18_expect import lesson
 
-    rules = 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize intersection union part'
+    rules = 'look done enqueue act dequeue apply conceptualize visualize parts wholes cognize intersection union part'
     model = install(lesson(tmp_path, monkeypatch, rules), taught_cut())
     try:
         nominate(model, ('alpha', 'beta'))
@@ -120,7 +120,7 @@ def test_unscripted_chooser_attempts_parthood_questions(tmp_path, monkeypatch):
         prompt: str | None = None
         context: tuple = ()
 
-    rules = 'attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize intersection union part'
+    rules = 'look done enqueue act dequeue apply conceptualize visualize parts wholes cognize intersection union part'
     model = install(lesson(tmp_path, monkeypatch, rules), taught_cut())
     try:
         words = ('ab', 'cd', 'ef', 'gh')
@@ -133,11 +133,11 @@ def test_unscripted_chooser_attempts_parthood_questions(tmp_path, monkeypatch):
         tree_names = model.languageSpace.TREE_OPERATORS
         op_counts = Counter()
 
-        def spy_choose(key, can_attend, **options):
-            res = choose_look(key, can_attend, **options)
+        def spy_choose(key, can_look, **options):
+            res = choose_look(key, can_look, **options)
             act_id = int(res['action'][0])
             if act_id == 0:
-                op_counts['attend'] += 1
+                op_counts['look'] += 1
             elif act_id == 1:
                 op_counts['done'] += 1
             elif bool(res['push'][0]):

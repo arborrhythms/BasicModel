@@ -35,10 +35,10 @@ def test_a_round_takes_an_offered_rule_and_no_other(monkeypatch):
     look; with nothing that can be taken ``done`` is."""
     chooser = layer(monkeypatch)
     key = torch.randn(4, 2)
-    can_attend = torch.tensor([True, True, False, False])
+    can_look = torch.tensor([True, True, False, False])
     # Rows: both rules offered; none; the unary rule alone; none.
     rules = torch.tensor([[True, True], [False, False], [False, True], [False, False]])
-    choice = chooser.choose_look(key, can_attend, rules=rules)
+    choice = chooser.choose_look(key, can_look, rules=rules)
     assert choice['logits'].shape == (4, 4) and choice['scores'].shape == (4, 4)
     menu = chooser.menu_scores(key)
     torch.testing.assert_close(choice['scores'][:, 2:], menu.index_select(-1, chooser._rule_menu_columns),
@@ -53,15 +53,15 @@ def test_a_round_takes_an_offered_rule_and_no_other(monkeypatch):
     assert open_[2, 0].item() is False and open_[2, 3].item() is True and open_[2, 2].item() is False
     assert int(choice['action'][3]) == 1 and int(choice['rule'][3]) == -1
     # A rule the replay names is taken where it is offered: no look, no done.
-    taken = chooser.choose_look(key, can_attend, rules=rules, replay_action=torch.tensor([2, -1, 3, -1]))
+    taken = chooser.choose_look(key, can_look, rules=rules, replay_action=torch.tensor([2, -1, 3, -1]))
     assert taken['action'].tolist()[0] == 2 and taken['action'].tolist()[2] == 3
     assert taken['rule'].tolist()[0] == 0 and taken['rule'].tolist()[2] == 1
     assert taken['rule_kind'].tolist()[0] == 1 and taken['rule_local'].tolist()[0] == 0
     assert taken['rule_kind'].tolist()[2] == 2 and taken['rule_local'].tolist()[2] == 0
-    assert not taken['looks'][0] and not taken['looks'][2] and not taken['attend'][0]
+    assert not taken['looks'][0] and not taken['looks'][2] and not taken['look'][0]
     assert taken['fragment'].tolist()[0] == -1
     # Without the offer the round's choice is what it was: no rule's column.
-    plain = chooser.choose_look(key, can_attend)
+    plain = chooser.choose_look(key, can_look)
     assert plain['logits'].shape == (4, 2) and plain['rule'].eq(-1).all()
     torch.testing.assert_close(plain['scores'], choice['scores'][:, :2], rtol=0, atol=0)
 
@@ -245,14 +245,14 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
         monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
         choose_look = chooser.choose_look
 
-        def greedy(key, can_attend, **options):
+        def greedy(key, can_look, **options):
             rules = options.get('rules')
             if rules is not None and options.get('replay_action') is None:
                 options['replay_action'] = torch.where(rules.any(-1), looks + rules.long().argmax(-1), -1)
                 # A push is taken before a rule: the unit is on the tree first.
-                options['replay_action'] = torch.where(pushing(chooser, options, can_attend),
+                options['replay_action'] = torch.where(pushing(chooser, options, can_look),
                                                        push_action(chooser, options), options['replay_action'])
-            return choose_look(key, can_attend, **options)
+            return choose_look(key, can_look, **options)
 
         monkeypatch.setattr(chooser, 'choose_look', greedy)
     try:

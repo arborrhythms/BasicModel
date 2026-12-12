@@ -1,6 +1,6 @@
 """Item 1.1 verification suite:
 
-1. Two-lane (sought, avoided) admission and ``.state`` stamping at ``attend()``.
+1. Two-lane (sought, avoided) admission and ``.state`` stamping at ``look()``.
 2. Percept-side ``.state`` muxing into first-Pi concepts and the 4 use/presence cases.
 3. Learnable ``RequestRead.ask_against`` with strict legacy checkpoint compatibility.
 4. Complex WFF ``remember()`` keeping sibling STM fragments without writing sidecar state.
@@ -122,8 +122,8 @@ def test_two_lane_back_presence_and_salience_admit_avoided_and_conflict():
     assert float(strengths[0].detach().sum()) > 0.0
 
 
-def test_attend_stamps_state_into_first_pi_and_four_use_cases():
-    """attend() stamps (sought, avoided) onto bank.table so first Pi muxes .state into concepts."""
+def test_look_stamps_state_into_first_pi_and_four_use_cases():
+    """look() stamps (sought, avoided) onto bank.table so first Pi muxes .state into concepts."""
     basis = torch.eye(4, dtype=torch.float32)
     basic = BasicPercepts(SimpleNamespace(_basis=basis), 4, 0, 16, parallel_state=True, parallel_state_width=2)
     row = basic.promote(basic.reserve((0,), ()))
@@ -476,23 +476,23 @@ def _script_tree_ops(model, monkeypatch, plan):
     choose_look = chooser.choose_look
     seen, taken = [], []
 
-    def scripted(key, can_attend, **options):
-        push = pushing(chooser, options, can_attend)
+    def scripted(key, can_look, **options):
+        push = pushing(chooser, options, can_look)
         push_col = int(push_action(chooser, options))
         if len(taken) < 2 and bool(push.any()):
             taken.append('enqueue')
-            action = can_attend.long().new_full(can_attend.shape, push_col)
+            action = can_look.long().new_full(can_look.shape, push_col)
         elif len(taken) >= 2 and len(taken) - 2 < len(plan):
             name = plan[len(taken) - 2]
             taken.append(name)
-            action = can_attend.long().new_full(
-                can_attend.shape, push_col + 1 + LanguageSpace.TREE_OPERATORS.index(name))
-        elif bool(can_attend.any()):
-            action = torch.zeros_like(can_attend, dtype=torch.long)
+            action = can_look.long().new_full(
+                can_look.shape, push_col + 1 + LanguageSpace.TREE_OPERATORS.index(name))
+        elif bool(can_look.any()):
+            action = torch.zeros_like(can_look, dtype=torch.long)
         else:
-            action = torch.ones_like(can_attend, dtype=torch.long)
+            action = torch.ones_like(can_look, dtype=torch.long)
         options["replay_action"] = action
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
 
     orig_choose_round = Attends._choose_round
 
@@ -513,7 +513,7 @@ def _script_tree_ops(model, monkeypatch, plan):
 
 def test_loop_remember_leaves_stm_and_one_clause_writes_no_wff_row(tmp_path, monkeypatch):
     """STM untouched; one clause, no WFF row; the residual reaches the round."""
-    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember")
+    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember")
     from test_item17_places import nominate
     from test_item18_expect import read
     try:
@@ -562,7 +562,7 @@ def test_segment_score_function_credits_each_round_with_its_own_difference():
 def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path, monkeypatch):
     """ΔC = (ℓ_1 − ℓ_0) + the cost of the rounds up to the remember; none after it. A second remember fails."""
     from SentenceAttends import REM_LOSS, REM_ROUND, REM_VALID
-    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember dequeue")
+    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue")
     from test_item17_places import nominate
     from test_item18_expect import read
     try:
@@ -1092,7 +1092,7 @@ def test_a_row_that_remembers_nothing_is_credited_against_the_batch(tmp_path, mo
     """K = 0: no clause to leave out. Every round of the row is given its
     loss of the empty WFF less the batch's mean loss, and the cost of its
     rounds, so an early done is not without a gradient."""
-    model = _remember_model(tmp_path, monkeypatch, "attend done enqueue remember dequeue")
+    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue")
     from test_item17_places import nominate
     from test_item18_expect import read
     try:

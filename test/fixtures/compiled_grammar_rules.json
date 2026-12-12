@@ -1716,7 +1716,7 @@
    "U,U -> synthesize.analyze(U)"
   ],
   "compose_operators": [
-   "attend",
+   "look",
    "enqueue",
    "dequeue",
    "apply",

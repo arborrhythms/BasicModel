@@ -6,8 +6,8 @@
 
 Each focused round runs `encode_round(...)` **once** over cognition (`CognitiveState`, including reserved tail seats for temporary `bind()` `Sigma` and `dequeue()` `Pi` pools), location state, and decaying short-term memory (`STM`) to produce a shared hidden state `h [B, width]`:
 
-1. **Menu single-dispatch (`dispatch_scores`):** Projects `h` (plus tree root key and loop context) onto the subjective `+z` `.where` axis (`WhereRegistry.operation_where_codes`), adds the linear operator head (`op_head`, `op_bias`) and associative `TreeRead.read_scores`, and selects the round's single operation (`attend`, `enqueue`, rule, `remember`, `act`, `done`, etc.). Attending to an operation's subjective `.where` coordinate selects its execution.
-2. **Sensory field request (`sensory_request`):** When `attend` runs, the exact same `h` emits the sensory query over normalized codebook inner products and `.where` / `.when` bands without a second trunk pass.
+1. **Menu single-dispatch (`dispatch_scores`):** Projects `h` (plus tree root key and loop context) onto the subjective `+z` `.where` axis (`WhereRegistry.operation_where_codes`), adds the linear operator head (`op_head`, `op_bias`) and associative `TreeRead.read_scores`, and selects the round's single operation (`look`, `enqueue`, rule, `remember`, `act`, `done`, etc.). Attending to an operation's subjective `.where` coordinate selects its execution.
+2. **Sensory field request (`sensory_request`):** When `look` runs, the exact same `h` emits the sensory query over normalized codebook inner products and `.where` / `.when` bands without a second trunk pass.
 
 ## Inputs to Attention
 
@@ -39,7 +39,7 @@ Each focused round runs `encode_round(...)` **once** over cognition (`CognitiveS
 | --- | --- | --- |
 | `h` | `[B, width]` | Reused by both heads within the same round. |
 | `dispatch_scores` | `[B, R]` | Unmasked log-probabilities/scores over all `R` menu operations: `F.linear(rr.where(h_op), where_codes) * op_where_scale + op_head(h_op) + op_bias + TreeRead.read_scores`. Passed to `ComposeRounds.choose` after legality masking (`tree_open`, `rules`, `push_open`, `done_open`). |
-| `sensory_request` | `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` | Sensory cortex query: `ask` (`sigmoid(normalized_inner_product + ask_bias)` on `for`, `0` on `against`), plus `.where` start, `.where` end, and `.when` bands for `mapped_look` when `attend` is chosen. |
+| `sensory_request` | `[V + 2*WHERE_WIRES + WHEN_WIRES, B, 2]` | Sensory cortex query: `ask` (`sigmoid(normalized_inner_product + ask_bias)` on `for`, `0` on `against`), plus `.where` start, `.where` end, and `.when` bands for `mapped_look` when `look` is chosen. |
 
 ## Optimizer Ownership & Direct LTM Remember
 

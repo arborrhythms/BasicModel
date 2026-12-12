@@ -167,7 +167,7 @@ def test_native_attention_keeps_every_complete_letter_run(tmp_path,monkeypatch,e
     model._tensor_peer_while_eager=True
     model._chart_compose_per_word=lambda:None
     # The subject is the looks and their words: the reading is supplied in
-    # source order, attend while a word is left (an untaught chooser need
+    # source order, look while a word is left (an untaught chooser need
     # not read on), the enqueue after each look, then done.
     from reading_fixtures import SourceOrder, take_no_rule
     monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)

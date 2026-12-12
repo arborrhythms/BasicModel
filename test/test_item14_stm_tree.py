@@ -192,7 +192,7 @@ def test_the_root_is_the_head_of_the_vine():
 
 
 def test_tick_decay_and_lowest_recency_root():
-    """``attend`` and ``cognize`` linearly decay STM recency by ``1/8`` per tick,
+    """``look`` and ``cognize`` linearly decay STM recency by ``1/8`` per tick,
     and full-STM replacement evicts the lowest-recency root (and its subtree)."""
     state = empty()
     gate = torch.tensor([True, False])
@@ -270,8 +270,8 @@ def test_kept_close_leaves_one_node():
 def test_apply_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
     from Language import Grammar, LanguageSpace
     from test_item17_places import model_for
-    listed = Grammar._read_loop_operators(SimpleNamespace(), {'operator': ['attend', 'done', 'apply']}, 'compose')
-    assert listed == ('attend', 'done', 'apply')
+    listed = Grammar._read_loop_operators(SimpleNamespace(), {'operator': ['look', 'done', 'apply']}, 'compose')
+    assert listed == ('look', 'done', 'apply')
     assert 'apply' in LanguageSpace.TREE_OPERATORS
     assert 'next' not in LanguageSpace.TREE_OPERATORS
     model = model_for(tmp_path, monkeypatch)

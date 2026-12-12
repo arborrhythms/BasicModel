@@ -21,7 +21,7 @@ def test_native_carrier_contract_replaces_traversal_switch(name,grammatical,eage
     model=_fresh_model(str(Path(_PROJECT)/'data'/name))[0]
     # The loop forces no enqueue (item 1.4) and an untaught chooser need not
     # read on: the looks and their words are supplied, in source order,
-    # attend while a word is left, the enqueue after each look, then done.
+    # look while a word is left, the enqueue after each look, then done.
     from reading_fixtures import SourceOrder, take_no_rule
     monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
     take_no_rule(model,monkeypatch)

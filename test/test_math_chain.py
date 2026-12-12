@@ -120,7 +120,7 @@ def test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged(tmp_path, m
     # the reading it charges to the meters.
     config = tmp_path / 'math.xml'
     config.write_text(_with_language((ROOT / 'data/MM_math_chain.xml').read_text(),
-                                     'attend enqueue symbolize interpret pending compound'))
+                                     'look enqueue symbolize interpret pending compound'))
     model = build_model(config)
     data = model.inputSpace.data
     texts, labels, addresses = flatten(MathChainCorpus().counting()[:2], supplied=False)

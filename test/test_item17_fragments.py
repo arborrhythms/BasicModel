@@ -91,13 +91,13 @@ def take_fragment(model, monkeypatch, name='lowerFragment'):
     kind = [n for n, _ in layer.fragment_kinds].index(name)
     original = layer.choose_look
 
-    def choose(key, can_attend, **options):
+    def choose(key, can_look, **options):
         if options.get('replay_action') is None:
-            push = pushing(layer, options, can_attend)
-            take = can_attend & ~push
+            push = pushing(layer, options, can_look)
+            take = can_look & ~push
             if bool(take.any()):
                 options['replay_action'] = torch.where(take, 2 + kind, -1)
-        return original(key, can_attend, **options)
+        return original(key, can_look, **options)
 
     monkeypatch.setattr(layer, 'choose_look', choose)
 
@@ -144,7 +144,7 @@ def test_50b_an_untaught_chooser_gives_no_fragment_more_than_another_operator(tm
         keys = torch.randn(256, layer.d_model)
         can = torch.ones(len(keys), dtype=torch.bool)
         # With the default flags no fragment runs, and done does not: the
-        # untaught model takes attend at every state.
+        # untaught model takes look at every state.
         with torch.no_grad():
             choice = layer.choose_look(keys, can)
         legal = torch.isfinite(choice['logits']).all(0)
@@ -160,8 +160,8 @@ def test_50b_an_untaught_chooser_gives_no_fragment_more_than_another_operator(tm
         assert legal.tolist() == [True, False] + [True] * K
         mean = probability.mean(0)[legal]
         taken = torch.bincount(choice['action'], minlength=2 + K)
-        print('mean probability, attend then each fragment:', [round(float(p), 4) for p in mean])
-        print('times taken over 256 states, attend then each fragment:', taken[legal].tolist())
+        print('mean probability, look then each fragment:', [round(float(p), 4) for p in mean])
+        print('times taken over 256 states, look then each fragment:', taken[legal].tolist())
         uniform = 1. / int(legal.sum())
         assert bool((mean <= 2 * uniform).all()) and bool((mean >= uniform / 2).all())
         assert bool((mean[1:] <= 2 * mean[0]).all())
@@ -327,7 +327,7 @@ def test_50g_the_tokens_of_rulesAvailable_raise_the_fragments(tmp_path, monkeypa
             language = model.languageSpace
             kinds = [name for name, _ in language._fragment_kinds]
             found[rules] = {name for name, on in zip(kinds, language.available_fragments().tolist()) if on}
-            assert bool(language.runs('attend')) and bool(language.runs('interpret'))
+            assert bool(language.runs('look')) and bool(language.runs('interpret'))
             assert language.fragments_run() == bool(found[rules])
         finally:
             model.End(); model.symbolSpace.soft_reset()

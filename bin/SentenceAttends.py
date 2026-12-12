@@ -1,7 +1,7 @@
 """A sentence's looks: each a request carried down onto the sentence's
 percept bank, read up again, and what it returns handed to the grammar.
 
-A look (§21, rules 34, 37, 39, 79 and 80): the request is ``attend``'s read
+A look (§21, rules 34, 37, 39, 79 and 80): the request is ``look``'s read
 of the conceptual field (:mod:`RequestRead`), over concepts; an occurrence's
 activity is its salience, the request carried down by the model's way back
 (:func:`Salience.reverse`), capped at its own activity. Reading the bank with that activity gives
@@ -276,7 +276,7 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     word = torch.where(known & inside & has_match & (concept > 0), concept, -torch.inf)
     # If unsupervised updates drove every known word's concept evidence down to
     # zero while it still lies inside the look's extent with perceptual presence,
-    # fall back to perceptual presence so attend() does not spin out the budget.
+    # fall back to perceptual presence so look() does not spin out the budget.
     fallback = torch.where(known & inside & has_match & (presence > 0) & (concept >= 0),
                            presence.to(torch.float32), -torch.inf)
     word = torch.where(torch.isfinite(word).any(-1, keepdim=True), word, fallback)
@@ -595,7 +595,7 @@ class AttendBuffer(NamedTuple):
     # (:meth:`Attends._generate`), side by side, and how many
     # (:meth:`Memory.STMChunks.paint`). ``None`` where the path has no tree.
     painted: tuple | None = None
-    # The ``(sought, avoided)`` ``.state`` stamped at the last ``attend()``
+    # The ``(sought, avoided)`` ``.state`` stamped at the last ``look()``
     # look, ``[B, 2]``, or ``None``. Zero at open attention.
     state: torch.Tensor | None = None
 
@@ -605,7 +605,7 @@ class Attends:
 
     def __init__(self, model, walk, sid, present, *, forget=None):
         self.model, self.walk, self.sid, self.present = model, walk, sid, present
-        # One choice of the compose loop at each round (attend or done),
+        # One choice of the compose loop at each round (look or done),
         # and one decision at each look taken.
         self._opening = None
         self._field_count = self._decision_count = 0
@@ -1721,7 +1721,7 @@ class Attends:
         from RequestRead import prepare_place_axes
         prepare_place_axes(bank)
         from Attention import ComposeRounds
-        # A round of the one loop chooses among attend, done, each fragment,
+        # A round of the one loop chooses among look, done, each fragment,
         # where the loop applies them the compose rules, push, and the
         # tree's operators.
         self._compose_rounds = ComposeRounds.empty(
@@ -2389,7 +2389,7 @@ class Attends:
     @staticmethod
     def _seen(observation, bank, lit, activity, previous, rows=None):
         """What a look has seen, shared by the open
-        look and every look after its ``attend``: the rows of the first Pi
+        look and every look after its ``look``: the rows of the first Pi
         its map lit most (:func:`returned`),
         and the place observed, the extent of the occurrences it passed (a
         look that then takes an occurrence observes that occurrence's place

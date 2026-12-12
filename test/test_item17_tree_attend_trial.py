@@ -741,7 +741,7 @@ def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_pa
     from the sentence's bank at that word's reading (``Places.readings``).
     Printed, at each look: the word taken and the request. Ported (eleventh
     pass): the STM and the field the context read at each look are no
-    longer read by ``attend`` (rule 80), so they are not printed here."""
+    longer read by ``look`` (rule 80), so they are not printed here."""
     from Places import readings
     from test_item17_places import model_for, nominate, observe_runs
     from test_item18_expect import read

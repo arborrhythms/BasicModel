@@ -277,7 +277,7 @@ def where_match(layer, bank, request, *, at='percept'):
 
 
 def look(layer, bank, request, *, dim='inside', at='percept', sigma='weights'):
-    """One attend: ask, pull back onto two domains, intersect, go up.
+    """One look: ask, pull back onto two domains, intersect, go up.
 
     ``dim='inside'`` applies the where match to each percept's activity
     before the products; ``dim='once'`` applies it once to a token's

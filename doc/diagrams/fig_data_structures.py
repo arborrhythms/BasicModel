@@ -101,7 +101,7 @@ def make():
         ("Working ideas and ordered relations", ["strata.idea_stores → IdeaStack (STM0)", "strata.recent_stores → STM0",
           "_thought_stores → STM0", "STM0.parts → STM1"]),
         ("Attention state · ModelState", ["last_where: last native span", "when_time, when_code", "root_at(stream, tick) → kept head"]),
-        ("Whole stack read by attend", ["STMChunks.request_view(state)", "newest first, followed by depth"]),
+        ("Whole stack read by look", ["STMChunks.request_view(state)", "newest first, followed by depth"]),
     ))
     mtm_end = class_box(body, MIDDLE, bottom, "MTM", "MediumTermMemory", TEAL, (
         ("Retained identities", ["entries → Token", "names → Name", "capacity, horizon"]),

@@ -225,7 +225,7 @@ def test_55_served_truths_forget_nothing_and_sleep_brings_the_store_down(truth_m
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize(('conversation', 'truth_model'),
-    [(conversation, 'attend enqueue symbolize interpret conjunction') for conversation in (False, True)],
+    [(conversation, 'look enqueue symbolize interpret conjunction') for conversation in (False, True)],
     indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
     from Extension import Context, Node

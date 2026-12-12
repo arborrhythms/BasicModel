@@ -26,7 +26,7 @@ from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 from test_item18_expect import lesson  # noqa: E402
 
 
-def _small_model(tmp_path, monkeypatch, *, rules="attend done enqueue act remember dequeue apply"):
+def _small_model(tmp_path, monkeypatch, *, rules="look done enqueue act remember dequeue apply"):
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     return _tiny_canonical_model(
@@ -106,7 +106,7 @@ def test_motor_network_owned_by_output_and_checkpoint_compatible(tmp_path, monke
     import Models
 
     orig_load = Models.BaseModel.load_weights
-    model = lesson(tmp_path, monkeypatch, "attend done enqueue act")
+    model = lesson(tmp_path, monkeypatch, "look done enqueue act")
     try:
         opt = model.getOptimizer()
         opt_ids = {id(p) for pg in opt.param_groups for p in pg["params"]}
@@ -145,7 +145,7 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
     from reading_fixtures import push_action, pushing
     from test_item17_places import nominate
 
-    model = _small_model(tmp_path, monkeypatch, rules="attend done enqueue remember act")
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue remember act")
     try:
         nominate(model, ("alpha", "beta"))
         rows = _known_rows(model)
@@ -157,15 +157,15 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
         names = model.languageSpace.TREE_OPERATORS
         script = ["remember", "act", "act"]
 
-        def scripted_choice(key, can_attend, **options):
-            push = pushing(chooser, options, can_attend)
-            action = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
-            if not bool(push.any() | can_attend.any()) and script:
+        def scripted_choice(key, can_look, **options):
+            push = pushing(chooser, options, can_look)
+            action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
+            if not bool(push.any() | can_look.any()) and script:
                 op = script.pop(0)
                 assert bool(options["tree_open"][:, names.index(op)].all()), op
                 action = torch.full_like(action, push_action(chooser, options) + 1 + names.index(op))
             options["replay_action"] = action
-            return orig_choose(key, can_attend, **options)
+            return orig_choose(key, can_look, **options)
 
         # Inject a live-cognition symbol (row_b) omitted from STM/WFF right after remember() clears STM.
         orig_act = Attends._act

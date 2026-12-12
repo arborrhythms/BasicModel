@@ -52,7 +52,7 @@ def world_model(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson
     from test_item17_places import nominate
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue act dequeue visualize'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue visualize'), taught_cut())
     nominate(model, WORDS)
     read, spares = list(WORDS), list(SPARES)
     while True:

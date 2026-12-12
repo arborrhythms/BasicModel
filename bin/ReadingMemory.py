@@ -527,7 +527,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
 
 def read(model, bank, concepts):
     """One round at a time, by the compose loop's rule (``Attends._run_compose_loop``):
-    ``attend`` (one look) or ``done`` is taken in each row, until every row
+    ``look`` (one look) or ``done`` is taken in each row, until every row
     has taken ``done``, the store is full or nothing is found."""
     from LookForecast import OccurrenceCredit
     from BasicPercepts import what_of, when_of

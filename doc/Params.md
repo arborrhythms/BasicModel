@@ -78,7 +78,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `eventLevelSpeech` | boolean | false | Descend the final sentence field to order-zero events before rendering speech. |
 | `ergodic` | bool | `false` | Ergodic exploration: eligible layers use `W_eff = bias * W + var * noise`; `bias`/`var` are gradient-energy buffers, not Adam parameters. See [Ergodic.md](Ergodic.md). |
 | `naive` | bool | `false` | Materialise `W_eff` densely in `InvertibleLinearLayer`. Slower; debugging only. `false` uses sequential L / D / U triangular solves. |
-| `attentionBudget` | nonnegative int | `64` | One allowance for the rounds of a sentence's loop, symbol recall and thought attention. Each round spends one turn, whatever it takes: `attend`, the `enqueue` of the unit a look took, or a rule. The compiled native memory reader runs a `torch.while_loop` until the active streams finish or spend their allowance. The sentence grammar that shifts and reduces words on the STM stack still uses a fixed number of rounds when compiled, masking each stream after `done`. Grammatical word composition itself costs no look. Zero disables looks and thought work while retaining ordinary word composition for the VP-only control. |
+| `attentionBudget` | nonnegative int | `64` | One allowance for the rounds of a sentence's loop, symbol recall and thought attention. Each round spends one turn, whatever it takes: `look`, the `enqueue` of the unit a look took, or a rule. The compiled native memory reader runs a `torch.while_loop` until the active streams finish or spend their allowance. The sentence grammar that shifts and reduces words on the STM stack still uses a fixed number of rounds when compiled, masking each stream after `done`. Grammatical word composition itself costs no look. Zero disables looks and thought work while retaining ordinary word composition for the VP-only control. |
 | `placeCapacity` | positive int | `1024` | Room for the places met, each a row of where wires with its cone and count. It is no more than the percept capacity and no less than 16. The host path grows it where more are met; a compiled region does not, and a place met there beyond the room is not kept. |
 | `thoughtSearchExhaustion` | positive int | `1` | Consecutive completed region queries with no candidate before conclude is legal despite free variables or missing evidence. At that closing, source-supported forward referents are provisionally minted; regions without source evidence stay question rows. A query cut short by the budget is not a completed empty search. |
 | `bindingDepth` | nonnegative int | `1` | Number of constructed percept/concept binding layers, with live recurrence between them; model capacity, not an attention work allowance. Exactly one WholeSpace is shared by these stages; its property inventory and where slice do not multiply with this depth. |
@@ -205,8 +205,8 @@ Training loop and I/O.
 | `certainty` | bool | `false` | Per-neuron certainty tracking in ergodic layers. Allows individual neurons to transition exploration $\to$ exploitation at different rates. |
 | `wordExpectation` | bool | `true` | Enables explicit word-bank reads of the shared symbol predictor. |
 | `sentenceExpectation` | bool | `true` | Enables the field read during the read of a sentence (`SymbolField`) and its residuals. It makes no estimate of a sentence. Explicit `false` bypasses that read while understanding and the single What memory remain available. |
-| `expectationPrime` | bool | `true` | Enables the selection prime in compose and in `attend` independently of attenuation. Off only in the declared parity configuration (`test/fixtures/item4-parity.json`); prediction, residuals and retention stay enabled. |
-| `perceptExpectationGain` | float in `[0,1]` | `0` | Scales the detached signed percept residual `attend` reads through its context projection. The forward content is the exact attended observation; this knob does not attenuate it. |
+| `expectationPrime` | bool | `true` | Enables the selection prime in compose and in `look` independently of attenuation. Off only in the declared parity configuration (`test/fixtures/item4-parity.json`); prediction, residuals and retention stay enabled. |
+| `perceptExpectationGain` | float in `[0,1]` | `0` | Scales the detached signed percept residual `look` reads through its context projection. The forward content is the exact attended observation; this knob does not attenuate it. |
 | `symbolExpectationGain` | float in `[0,1]` | `0` | Attenuation strength $g$ of the word and field reads: what was predicted is dimmed toward the floor $1 - g$, and 0 leaves content whole. See [Expectation](ExpectationRetention.md). |
 | `perceptExpectationRate` | float in `(0,1]` | `0.05` | Moment EMA rate after the first external observation; padding, evaluation and speculative trials do not update it. It sets no optimizer rate: the percept expectation's parameters move in the sentence's one optimizer step. |
 | `expectationOmissionThreshold` | float in `[0,1]` | `0.5` | Minimum for-lane omission confidence for the conceived absence thought. |
@@ -541,7 +541,7 @@ Grammar infrastructure (SyntacticLayers, TruthLayer). Lives outside
 | `equalityWitnessCapacity` | positive int | `8192` | Fixed `SymbolSpace` first-equality-witness row reservation in `ConceptAllocator.singleton_values`; independent of relation storage. Snapshots use the actual conceptual width. No live resizing. |
 | `downwardGeneration` | bool | `false` | Emit a codebook head via `SymbolSpace.reconstruct()` and stash on `self._predicted_head`. |
 | `language.interpretation` | float | `0.5` | Soft-interpolation weight between forward and generation directions. |
-| `language.rulesAvailable` | string | `* -done` | The operators that run at the start, by name, separated by spaces: the compose and generate rules, the compose loop's `attend` and `done`, `interpret`, and each thought operator. `*` is every one, empty is none, `-name` leaves one out. In the compose loop the tree's operators `next`, `dequeue`, `imagine` and `act` are not among those `*` names: each runs there where it is named or its age opens it (an untaught chooser offered them takes them in place of the next word). An operator that does not run is never taken. At each round of the compose loop one operator is taken: `attend` (one look) while a word is left, or `done` (the sentence closes); where `done` does not run, `attend` is taken while it can be, then `done`. `LanguageSpace.make_available` raises a flag; the flags are saved with the model. |
+| `language.rulesAvailable` | string | `* -done` | The operators that run at the start, by name, separated by spaces: the compose and generate rules, the compose loop's `look` and `done`, `interpret`, and each thought operator. `*` is every one, empty is none, `-name` leaves one out. In the compose loop the tree's operators `next`, `dequeue`, `imagine` and `act` are not among those `*` names: each runs there where it is named or its age opens it (an untaught chooser offered them takes them in place of the next word). An operator that does not run is never taken. At each round of the compose loop one operator is taken: `look` (one look) while a word is left, or `done` (the sentence closes); where `done` does not run, `look` is taken while it can be, then `done`. `LanguageSpace.make_available` raises a flag; the flags are saved with the model. |
 
 The `<language><grammar>` block names a grammar file
 (`<grammar>complete.grammar</grammar>`) or holds a grammar written as a
@@ -962,16 +962,16 @@ cycle"): the trace one look back reduced by `primingDecay` (the share kept);
 the look's observed field risen through the structure (`ConceptSpread`, fan
 up), each concept's new activation met by expectation, the delayed set there,
 by the gain of the field reads (`symbolExpectationGain`); and descended (share
-down) masked by `attend`'s prediction for the look, carried down to the
+down) masked by `look`'s prediction for the look, carried down to the
 concepts (no mask at the opening, attention fully open). With `primingDecay`
 zero, `symbolExpectationGain` zero and attention open it is the field spread
-once. The request of `attend` reads the trace in place of the last look's
+once. The request of `look` reads the trace in place of the last look's
 field spread once, and the trace carries on into the next sentence's opening.
 The sentence's path keeps its own, which is kept at the
 sentence's end. A hard reset clears what is kept, the opening's field and the
 trace, so nothing is one step back across a document's boundary. On by
 default (Alec, 2026-11-27).
-The request of `attend` also reads the state of the parse, the whole STM
+The request of `look` also reads the state of the parse, the whole STM
 stack (plan §9.6, 1: "just pass the whole stack"), as the last look's shift
 and reduces left it, and at a sentence's first look as the sentence begins.
 Each of the `stmCapacity` stack positions, the top first, gives its entry's

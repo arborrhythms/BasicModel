@@ -5,7 +5,7 @@ from test_item14_single_output import running
 
 
 def test_a_walk_can_choose_output_twice_after_assessment_opens_it(tmp_path, monkeypatch):
-    model = running(tmp_path, monkeypatch, 'attend done')
+    model = running(tmp_path, monkeypatch, 'look done')
     try:
         language = model.languageSpace
         assert 'act' in language.generate_operators
@@ -34,7 +34,7 @@ def test_symbolize_then_interpret_change_an_object_reference_before_each_output(
     from OutputOccurrences import symbol_references
     from test_definition_rows import admit
 
-    model = running(tmp_path, monkeypatch, 'attend done act')
+    model = running(tmp_path, monkeypatch, 'look done act')
     try:
         language = model.languageSpace
         pairs = [admit(model, word) for word in ('cat', 'dog')]

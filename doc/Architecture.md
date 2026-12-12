@@ -425,7 +425,7 @@ edge values) — the codebook row/content stays live and keeps tracking
 perception; only its DEFINITION is fixed.
 
 **Priming is read by attention's context.** The priority surface enters a look
-only through the attention context (`AttentionContext.context`) that `attend`
+only through the attention context (`AttentionContext.context`) that `look`
 maps to its request ([One attention](#one-attention)); it changes which
 concepts are asked for, and never distorts an activation. Rows a reading
 admits write back through `prime_seen`. `primingDecay` sets the seen decay.
@@ -878,12 +878,12 @@ evidence against. Attention dims; it does not cut: what lies away from where
 the request looks is lowered by degree, by the radius and the magnitude of
 what asks, with no floor.
 
-**The request** is the output of `attend`: a mask over all concepts, on the
+**The request** is the output of `look`: a mask over all concepts, on the
 two lanes, and learned. It names a place in the tree of concepts, and the
-more particular the concept asked for, the fewer words it selects. `attend`'s
+more particular the concept asked for, the fewer words it selects. `look`'s
 map starts small on every concept and is taught from what it reads; no
 concept is declared for it to ask for.
-`attend` reads four things and maps them to the request (`RequestRead`):
+`look` reads four things and maps them to the request (`RequestRead`):
 the sentence's open field; the trace, which is what the looks before left
 ("The look cycle" below); the place of the last look; and the vine of the STM
 tree as the last look's shift and reduces left it, each of its entries, the
@@ -898,7 +898,7 @@ grammar's tests. A look with the same request gives the same result whatever
 was looked at before it; what was looked at before reaches a look only
 through the request, by the trace and the stack.
 
-**A walk has one act of attention, `attend`** ("you can
+**A walk has one act of attention, `look`** ("you can
 just use attend() , I don't see a need for explicit focus and unfocus
 operators"). There is no focus and no unfocus, and no rule forbids a walk an
 act: a rule that removes a walk's loop to pass a measure "seems very
@@ -983,7 +983,7 @@ interpreted is lowered in the bank's activity over its extent. Every look is
 perceived and conceptualized, whether or not it returns a word.
 
 A sentence has one loop of looks (`SentenceAttends.Attends.run`). The first look
-is the open run; each later look is one call of `attend`, and what follows
+is the open run; each later look is one call of `look`, and what follows
 from it (the look perceived, the grammar's option to interpret, the word
 composed as it arrives) is done before the next, so words arrive in the order
 they are interpreted. The loop is part of the sentence's one path ("Whole
@@ -991,7 +991,7 @@ paths and concept episodes" below); nothing is tried beside it.
 
 **What a look teaches.** The gradient of a look's selection lands on the
 request, on which concepts are asked for and on what produces that asking,
-and `attend` exposes to the error the weights that read the where. The
+and `look` exposes to the error the weights that read the where. The
 mereology's entries of the first Pi and the weights that read the what take
 none of it, so that perception keeps its one teacher. The reconstruction
 teaches location too: the bytes put back are built through a conjunction of
@@ -1005,7 +1005,7 @@ here given what was seen elsewhere. A look's activity is the `attention` of
 `Expectation.gain_field`, and the look's forecast is its `expected`: there is
 one gain field for attention and expectation. Its excess (what was read
 beyond what was expected) and its omission (what was expected beyond what was
-read) are the look's surprise. The request of `attend` does not read the
+read) are the look's surprise. The request of `look` does not read the
 surprise itself: the same gain field meets each concept's new activation
 with what was expected of it in the look cycle below, and the request reads
 the trace that cycle leaves. The comparison is detached and books no loss.
@@ -2700,7 +2700,7 @@ so meaning cannot be written through a percept-only effect.
 
 A forecast can influence which question the model asks. Once the opening
 request is fixed, the answer must come from the present observation. The
-opening `attend()` selects percepts by the request’s `.where` and `.when`.
+opening `look()` selects percepts by the request’s `.where` and `.when`.
 Only current evidence (`z⁰`) propagates through the learned weights on the
 for and against lanes. `reverse()` reconstructs percepts from the concepts
 supported by that look. For a missing-content lesson, withhold the target
@@ -2732,10 +2732,10 @@ proportion to how much it narrows.
 **Attention dims; it does not cut.** A look selects by what it asks for and
 by where that is found, and lowers by degree what lies away from it
 ([One attention](#one-attention)). It does not decide alone which words
-matter: `attend` asks for the word level in general, and every word is read.
+matter: `look` asks for the word level in general, and every word is read.
 A word that no look returns is a word missing from the reconstruction, which
 the path comparison charges and credits to the walk's choices. Priming and
-each look's excess and omission against its forecast reach `attend` through
+each look's excess and omission against its forecast reach `look` through
 the attention context. *Both* in a reading stands across the rows of its
 basic percepts; a single word's row is for or against, so *both* enters a
 leaf only by composition.
@@ -3429,7 +3429,7 @@ Thought reads the scored reference plan through a temporary composition view. Th
 
 A grammar file declares three kinds of operator, and what a file declares
 decides what runs. The examination operators are attention's one act,
-`attend`, which acts on the request's two lanes, and the grammar decision to
+`look`, which acts on the request's two lanes, and the grammar decision to
 `interpret` ([One attention](#one-attention)); the loop of looks runs in every
 file that declares one. Field operators are `intersection`, `union` and
 `not`, with one definition of their logic on the two lanes: the weighted

@@ -409,16 +409,16 @@ def _native_step_comparison(tmp_path, monkeypatch):
             names = list(operation.op_names) + list(operation.unary_names)
             assert len(operation.op_names) == chooser.r_reduce
             walk, observed = {}, []
-            def round_choice(key, can_attend, **options):
+            def round_choice(key, can_look, **options):
                 rules = options.get('rules')
                 if rules is None:
-                    return choose_look(key, can_attend, **options)
+                    return choose_look(key, can_look, **options)
                 if not walk or walk.get('closed'):
                     walk.update(closed=False, pushed=[0] * batch,
                                 queue=[[] for _ in range(batch)], closing=[False] * batch)
                 looks = 2 + len(chooser.fragment_kinds)
-                push, pushes = pushing(chooser, options, can_attend), push_action(chooser, options)
-                action = torch.ones_like(can_attend, dtype=torch.long)
+                push, pushes = pushing(chooser, options, can_look), push_action(chooser, options)
+                action = torch.ones_like(can_look, dtype=torch.long)
                 for b in range(batch):
                     words, close = route(b)
                     queue = walk['queue'][b]
@@ -427,18 +427,18 @@ def _native_step_comparison(tmp_path, monkeypatch):
                         queue[:] = words.get(walk['pushed'][b], ())
                         action[b] = pushes
                         continue
-                    if not queue and not bool(can_attend[b]) and not walk['closing'][b]:
+                    if not queue and not bool(can_look[b]) and not walk['closing'][b]:
                         walk['closing'][b] = True
                         queue[:] = close
                     if queue:
                         column = names.index(queue.pop(0))
                         assert bool(rules[b, column]), (b, names[column], walk['pushed'][b])
                         action[b] = looks + column
-                    elif bool(can_attend[b]):
+                    elif bool(can_look[b]):
                         action[b] = 0
                 walk['closed'] = all(walk['closing']) and not any(walk['queue']) and bool((action == 1).all())
                 options['replay_action'] = action
-                return choose_look(key, can_attend, **options)
+                return choose_look(key, can_look, **options)
             patch.setattr(chooser, 'choose_look', round_choice)
             observe = model._sentence_observation
             def capture(*a,**k):

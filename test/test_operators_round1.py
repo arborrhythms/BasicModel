@@ -7,8 +7,8 @@ import pytest
 import torch
 
 
-def test_attend_gives_a_request_over_concepts_on_two_lanes():
-    """``attend``'s request is the read of the conceptual field
+def test_look_gives_a_request_over_concepts_on_two_lanes():
+    """``look``'s request is the read of the conceptual field
     (``RequestRead.request``, rule 80): for each concept row and stream, how
     far it is asked for, in 0 to 1, and asked against by nothing. Under the
     concept rows the request names a place as a start half and an extent

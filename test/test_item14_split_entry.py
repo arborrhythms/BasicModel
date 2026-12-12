@@ -353,7 +353,7 @@ def test_interpret_split_recovers_the_unique_word_of_a_seated_object(tmp_path, m
     from SentenceAttends import split_entry
     from test_item17_places import nominate
     from test_item18_expect import lesson
-    model = lesson(tmp_path, monkeypatch, 'attend enqueue symbolize interpret')
+    model = lesson(tmp_path, monkeypatch, 'look enqueue symbolize interpret')
     try:
         nominate(model, ('a',))
         owner = model._concept_owner()
@@ -387,7 +387,7 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
     from test_item18_expect import lesson, read
     from reading_fixtures import push_action, pushing, use_eager_reading
     use_eager_reading(monkeypatch)
-    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue lift'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue lift'), taught_cut())
     try:
         language = model.languageSpace
         layer = model._stm_reducer()
@@ -423,17 +423,17 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
         choose_look = layer.choose_look
         triggered = [False]
 
-        def round_choice(key_in, can_attend, **options):
-            push = pushing(layer, options, can_attend)
-            action = torch.where(push, push_action(layer, options), torch.where(can_attend, 0, 1))
-            if not bool(push.any() | can_attend.any()) and not triggered[0]:
+        def round_choice(key_in, can_look, **options):
+            push = pushing(layer, options, can_look)
+            action = torch.where(push, push_action(layer, options), torch.where(can_look, 0, 1))
+            if not bool(push.any() | can_look.any()) and not triggered[0]:
                 assert options.get('reverse_open') is not None
                 assert bool(options['reverse_open'][:, unary_rev].all())
                 triggered[0] = True
                 offset = push_action(layer, options) + 1 + options['tree_open'].shape[-1] + unary_rev
                 action = torch.full_like(action, offset)
             options['replay_action'] = action
-            return choose_look(key_in, can_attend, **options)
+            return choose_look(key_in, can_look, **options)
 
         monkeypatch.setattr(layer, 'choose_look', round_choice)
         with torch.no_grad():

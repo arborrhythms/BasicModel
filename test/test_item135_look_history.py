@@ -80,7 +80,7 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
     saved = RoundHistory(*columns)
     assert torch.equal(saved.action, replay)
     assert saved.choice(0)['fragment'].tolist() == [0, -1]
-    assert saved.choice(1)['attend'].tolist() == [True, False]
+    assert saved.choice(1)['look'].tolist() == [True, False]
     assert saved.choice(2)['looks'].tolist() == [False, False]
     assert saved.eligible.tolist() == [[True, True], [True, False], [False, False]]
     for t in range(3):

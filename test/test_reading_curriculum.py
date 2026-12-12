@@ -212,7 +212,7 @@ def test_curriculum_gate_counts_one_word_only_for_active_rows(tmp_path,monkeypat
     from test_reverse_traversal import _select_completed_binary_path
     from attention_curriculum_gates import present
     # Repeated lift prevented the second word from reaching the field.
-    model = _model(tmp_path, monkeypatch, rules='attend enqueue symbolize interpret surface')
+    model = _model(tmp_path, monkeypatch, rules='look enqueue symbolize interpret surface')
     # The reading and its rounds are supplied: the words in the text's
     # order, each pushed, and a binary rule wherever one is offered.
     from reading_fixtures import SourceOrder, take_binary_rules

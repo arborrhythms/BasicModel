@@ -167,7 +167,7 @@ def test_graph_intersection_union_and_overlap_with_visualize(tmp_path, monkeypat
     assert float(viz_rel["score"].item()) > 0.0
 
     # Via Attends._field_step + visualize() so cognition/LTM can read graph overlap back as input.
-    rules = "attend done enqueue act dequeue apply conceptualize visualize parts wholes cognize extend intend intersection union conjunction disjunction part"
+    rules = "look done enqueue act dequeue apply conceptualize visualize parts wholes cognize extend intend intersection union conjunction disjunction part"
     model = lesson(tmp_path, monkeypatch, rules)
     try:
         nominate(model, ("wheel", "pedal", "wing", "hull"))
@@ -237,7 +237,7 @@ def test_conjunction_disjunction_on_ideas_in_complete_grammar(tmp_path, monkeypa
     model = lesson(
         tmp_path,
         monkeypatch,
-        "attend done enqueue act dequeue apply conceptualize visualize extend intend intersection union conjunction disjunction",
+        "look done enqueue act dequeue apply conceptualize visualize extend intend intersection union conjunction disjunction",
     )
     try:
         assert "conjunction" in model.languageSpace.rule_names

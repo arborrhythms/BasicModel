@@ -95,8 +95,8 @@ def test_each_operator_is_on_the_seats_its_grammar_declares(built):
     names = language.rule_names
     assert seats.shape == (len(names), len(speech.arguments))
     assert torch.equal(seats[names.index('part')], takes[part])
-    # attend and done take no argument of the grammar.
-    assert not seats[names.index('attend')].any() and not seats[names.index('done')].any()
+    # look and done take no argument of the grammar.
+    assert not seats[names.index('look')].any() and not seats[names.index('done')].any()
 
 
 def test_the_tree_is_read_in_prefix_order_each_node_on_its_seats(built):

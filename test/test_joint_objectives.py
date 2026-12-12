@@ -291,7 +291,7 @@ def test_real_sentence_roots_and_final_ends_have_same_canonical_roles(tmp_path, 
     ])
     # This probes the closing layout on a completed derivation: the reading
     # is supplied in source order, a binary rule taken wherever one is
-    # offered and no unary rule. The loop's rounds choose among attend,
+    # offered and no unary rule. The loop's rounds choose among look,
     # enqueue, the rules and done (572b84e38b), unmasked by legality, so
     # replacing the rule scores alone no longer closes a sentence.
     from reading_fixtures import SourceOrder, take_binary_rules

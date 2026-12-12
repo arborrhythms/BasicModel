@@ -1,4 +1,4 @@
-"""Item 1.4: ``attend`` reads the state of the parse, the whole STM stack
+"""Item 1.4: ``look`` reads the state of the parse, the whole STM stack
 (plan §9.6, 1: "just pass the whole stack"). The request at a look reads
 the stack as the last look's shift and reduces left it, through its own
 weight, which starts at zero."""

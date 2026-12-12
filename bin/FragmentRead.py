@@ -4,8 +4,8 @@ result of a composing operation.
 The compose loop holds one operator for each composing operation of the
 grammar that has one result seat (:func:`kinds`): ``<op>Fragment``, whose part
 of speech is the seat ``<op>_argout1``. The round's chooser takes it as it
-takes ``attend`` and ``done`` (:meth:`OperationSelectionLayer.choose_look`).
-At its round the look is made as ``attend`` makes it. The unread known words
+takes ``look`` and ``done`` (:meth:`OperationSelectionLayer.choose_look`).
+At its round the look is made as ``look`` makes it. The unread known words
 the look returned (:func:`run`) give the order-zero field of those words
 alone (:func:`knowing`); the idea stack reads it to one idea (:func:`read`),
 as it reads a sentence's open field (``IdeaRead``). The word taken arrives as

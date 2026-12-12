@@ -101,7 +101,7 @@ and its optimizer. Each sentence makes one optimizer step.
 | reconstruction | perception codebooks, conceptual definitions, the compose and generate operators, the compose chooser, and every parameter no other owner claims | the input and order-zero reconstruction losses and compose lessons; the chooser rewards (owner `chooser`) use the same parameter set |
 | expectation | the conceptual components (`IndependentComponents`, including the bind resolver `reference_close`), the shared `ActivationPredictor` (`_inter_predictor`) and word predictor, `expect`'s spread on the structure's own Pi, Not and Sigma (`ConceptSpread`; it has no map of its own), the read from a field to one point (`idea_stack`) and the percept predictor (`PerceptExpectation`: context and moments update at each arrival, and its parameters receive the accumulated arrival error once, in the sentence's update) | expectation terms whose targets and sources are detached, so a predictor never trains what it predicts; `expect` by omission (`expectation.concepts`); the read to a point by the kept sentence's idea (`expectation.idea`); also `expectation.bind_score_function` |
 | output | output space, answer attention and record reader, the conceptual space's `IntuitionLayer` and the generate policy; named output concepts also own their sparse coefficients | supplied-answer costs; the generate policy also takes the generate lessons (owner `generate_lesson`) |
-| attention | `attend`'s map, from the understood prefix to the request over all concepts | The reading lesson teaches the request. |
+| attention | `look`'s map, from the understood prefix to the request over all concepts | The reading lesson teaches the request. |
 
 **Sides.** The reading's clause credit is
 `output.clause_score_function`, owner
@@ -325,7 +325,7 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
 ## A look's gradient and the where pathway
 
 - **The salience map is a gradient read in the forward.** A look's request,
-  `attend`'s mask over all concepts on two lanes, is carried down through the
+  `look`'s mask over all concepts on two lanes, is carried down through the
   matrices of the way up as a gradient of the asked concepts by the
   sentence's percepts, taken from the open run. Each Sigma is passed by its
   effective weights (a weight on a value less `notScale` times one on the
@@ -339,7 +339,7 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
   where wires ([Architecture](Architecture.md#one-attention)).
 - **What a look teaches.** The gradient of a look's
   selection lands on the request, on which concepts are asked for and on what
-  produces that asking, and `attend` exposes to the error the network's
+  produces that asking, and `look` exposes to the error the network's
   weights that read the where. The mereology's entries of the first Pi and
   the weights that read the what take none of it, so that perception keeps
   its one teacher, reconstruction.

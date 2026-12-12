@@ -3309,11 +3309,11 @@ chose, but based on the needs/offers that rule some possibilities out
 explicitly, only some can be chosen." A round of the loop is one operation
 taken from that menu:
 
-- `attend()` can be taken by Animus or by Basic. Conceptual activation
+- `look()` can be taken by Animus or by Basic. Conceptual activation
   directs it, and what it lands on is what is seen. A word is what a look
   finds where the attended place holds text; nothing arrives except by a
   look.
-- `output()` can be taken with no `attend()` before it, "since there will
+- `output()` can be taken with no `look()` before it, "since there will
   always be a round of open attention, per Chapa Chokyi Sengye" (the open
   pass of the section above).
 - "All mental operations count against the budget, attend() as well as
@@ -3470,7 +3470,7 @@ can be compared with a thing seen elsewhere.
   positive z axis, and the registry's refusal of shared places is the blind
   spot.
 - **A loop that acts.** `output()` is an operation of the same menu as
-  `attend()`.
+  `look()`.
 
 What it does not hold: an output does not change what is next seen. Until
 that circle is closed there is no contingency between act and sight, and

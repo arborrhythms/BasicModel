@@ -377,7 +377,7 @@ input roles name formals: `head="I1"`, `reference="I2"`,
 `permutation="I2,I1"`.
 
 **Loop operators.** `<operator>name</operator>` lists a loop operator
-(`attend`, `enqueue`, the tree operators, `done`, the delimiters) in a list
+(`look`, `enqueue`, the tree operators, `done`, the delimiters) in a list
 (`Grammar._read_loop_operators`, `bin/Language.py:1444`). The listing does
 not start a loop: the one loop holds every operator the model has.
 `complete.grammar` lists `parts` in `<thought>` ("parts(x) does not return an
@@ -394,7 +394,7 @@ catalogue.
 
 A sentence is read by one loop of looks (`SentenceAttends.Attends.run`). The
 first look is the open run, in which the whole sentence is read at once; each
-later look is one call of `attend`. A look is content based: it asks for
+later look is one call of `look`. A look is content based: it asks for
 concepts, and what it returns is found by what the sentence's percepts are
 and where they stand. It is not made of the word intervals the input is
 split into, and no place is given to it as a number ("If
@@ -414,7 +414,7 @@ is this.
 - **A look is an activity over the bank.** An event is in a look to the
   degree that both what it is and where it stands are salient. What is not
   active is absent on both lanes and is never evidence against.
-- **The request** is the output of `attend`: a mask over all concepts, on
+- **The request** is the output of `look`: a mask over all concepts, on
   two lanes, and learned. It names a place in the tree of concepts, and the
   more particular the concept asked for, the fewer words it selects. It
   starts small on every concept and is taught from what it reads; no
@@ -433,9 +433,9 @@ is this.
   set. The salience map selects the level and the where selects the word.
   The grammar's option at a look is over this set.
 
-`attend` gives the mask over concepts, carries it down as the salience map
+`look` gives the mask over concepts, carries it down as the salience map
 onto what and where, intersects them, runs the way up and hands the
-returned set to the grammar. No order of reading is built in. `attend` asks
+returned set to the grammar. No order of reading is built in. `look` asks
 for the word level in general and moves the place it asks for from the
 state of STM, so as to find the next word not yet read; reading the words of
 a sentence in order is taught by the reading lesson
@@ -443,11 +443,11 @@ a sentence in order is taught by the reading lesson
 with the same request gives the same result whatever was looked at before
 it; the looks before reach it through the request, which reads the trace
 they left and the vine of the STM tree
-([Architecture](Architecture.md#one-attention)). A walk has one act of attention, `attend` ("you can
+([Architecture](Architecture.md#one-attention)). A walk has one act of attention, `look` ("you can
 just use attend() , I don't see a need for explicit focus and unfocus
 operators"): moving on to the next word is a request, and so is returning
 to the whole sentence. The current focus supplies context for the next request, which can move
-to an occurrence in either direction. `attend` and the field operators
+to an occurrence in either direction. `look` and the field operators
 `intersection`, `union` and `not` act on the request's two lanes; none of
 them acts on an interval of the input. Attention has no act that accepts a
 word. What the walk has done is kept as concepts in the slots of episodic
@@ -471,7 +471,7 @@ operators of the model's inventory whatever the grammar declares
 
 Every look is perceived and conceptualized, whether or not it returns a
 word: the concepts of every order are given from its activity, and its field
-is kept beside the sentence's own. Then, before `attend` acts again, the
+is kept beside the sentence's own. Then, before `look` acts again, the
 grammar has its option. The attention MLP requests concepts, and their
 evidence at the eligible occurrences supplies the scores for a softmax.
 Training samples one occurrence from those probabilities. Evaluation takes
@@ -939,7 +939,7 @@ conceptual identities live in ConceptualSpace.
 One chooser scores every operator. `MLPTransformChooser` scores an operator
 from the state it reads, a candidate result, role context, its row of the
 chooser's table and position. Its table has a row for each compose rule and for
-`attend`, `done` and each fragment, a row for each operator of the inventory
+`look`, `done` and each fragment, a row for each operator of the inventory
 that has none of these (each thought operator, `act`, the delimiters,
 `next`, `dequeue`), and a row for each choice of the generate walk (`extend`, `table`).
 It is the only chooser of acts ("The Transform chooser should be
@@ -979,12 +979,12 @@ the sentence's looks left it (`ModelState.field_activation`,
 `rule_available` is up and what it reads exists, a comparison on the row's tree
 and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
-binary rule made anywhere in the tree, `attend` and a fragment a word left, a
+binary rule made anywhere in the tree, `look` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `query`, two
 for a binary one), a generate rule and `next` a node in
 the tree, `act`, `think`, `dequeue` and `imagine` an entry on the vine, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two
-entries, a unary rule on its last. The compose loop reads `attend`, `done` and
+entries, a unary rule on its last. The compose loop reads `look`, `done` and
 the fragments from this menu (`choose_look`), and the compose rounds' chooser
 offers its rules at the end of the vine and swap where the tree has a node a
 binary rule made (`swap_ready`).
@@ -1324,7 +1324,7 @@ and has the rest commented out.
   unit range. A difference floors at zero on each lane, and a quotient by
   zero is silent. Arithmetic on numerals remains thought by chained
   successor ([Training](Training.md)).
-- **Attention finds a word for grammar.** `attend` asks for concepts, and
+- **Attention finds a word for grammar.** `look` asks for concepts, and
   the look returns a set of concepts at their tokens. Where that set holds
   a word concept a later round may `enqueue` the selected occurrence onto the
   tree ([The looks](#the-looks)).

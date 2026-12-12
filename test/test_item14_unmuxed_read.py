@@ -10,8 +10,8 @@ the slots alone. The slow measurement (test 8) is
 import torch
 
 
-def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32, cut=None, rules='attend'):
-    """The small model of the looks' tests with ``attend`` and ``done``
+def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32, cut=None, rules='look'):
+    """The small model of the looks' tests with ``look`` and ``done``
     running (``rules``, the operators that run), each of ``texts`` read as
     often as nominates its forms; ``cut``, a cut taught by the lesson of
     words first (``taught_cut``)."""
@@ -350,7 +350,7 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     text = 'This is Felix'
     from taught_cut import taught_cut
     model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut(),
-                       rules='attend enqueue act done')
+                       rules='look enqueue act done')
     try:
         supervise(model, monkeypatch, [text])
         # The looks, the push of each unit, act, then done, forced

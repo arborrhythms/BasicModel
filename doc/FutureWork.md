@@ -2356,7 +2356,7 @@ need some record of having examined a particular place, and feedback about
 the both/neither over symbols so we know if we should attend() by zooming in
 or out (just as the thought operators for that). That can be future work."
 
-What exists. A look is one `attend`: a request over concepts carried down
+What exists. A look is one `look`: a request over concepts carried down
 onto the sentence's field of percepts and read up again
 (`SentenceAttends.look`). A word that was interpreted is lowered in the bank's
 own activity over its extent (`SentenceAttends.lower`); nothing else records
@@ -2371,12 +2371,12 @@ has done and what came of it, kept as conceptual activation in the slots of
 episodic memory, "so that you are not just bolting on memory and structures
 to the algorithm": the concept of the act, the concepts of its place and the
 concepts of what it returned. The chooser reads it, and what it does with it
-is learned. A walk has one act of attention, `attend`, with no focus and no
+is learned. A walk has one act of attention, `look`, with no focus and no
 unfocus; a focused state is context from which focus moves on to the right.
 Attention is taught by successive approximation, with lessons that each need
 a narrower focus than the one before.
 
-To specify: how both and neither over symbols reach `attend`, and which way
+To specify: how both and neither over symbols reach `look`, and which way
 each points (in or out); behaviours that last, as chains of acts replayed
 from STM or LTM and in the end held as concepts (Alec, 2026-11-20: "I would
 expect long-term behaviors to be learned as behavior chains that can be
@@ -2422,7 +2422,7 @@ What is open.
 - **`conjunction`** narrows, which suits two evidence pairs that meet; where
   it joins two kinds ("cats and dogs") it should perhaps join.
 - **`preposition`** passes its object's set through, unsettled.
-- **Attention's act**, `attend`, has no field use decided.
+- **Attention's act**, `look`, has no field use decided.
 - Several of the pass-throughs (`surface`, `sign`, `bind`, `lift`, `swap`,
   `generic`) are proposals that have not been confirmed.
 
@@ -2532,7 +2532,7 @@ but I'm not clear that is necessary or even beneficial."
 Two crossings of what the model has. The first: the idea of a question
 is matched against semantic memory today; it could also be matched
 against episodic memory. The second: attention's request is a set of
-concepts chosen by `attend`; it could also be primed by what semantic
+concepts chosen by `look`; it could also be primed by what semantic
 memory returns for the sentence so far. Neither is designed. Before
 either is, show a reading that fails without it.
 
@@ -2672,7 +2672,7 @@ different looks should retain the times of their own last observations.
 
 **Let a look visualize what it attended.** A second option is to run the
 existing inverse from the narrowed conceptual field on each successful
-`attend()`. Compare the percepts it puts back with the observed input at
+`look()`. Compare the percepts it puts back with the observed input at
 their native places, using the reconstruction pyramid. This would teach
 the way back from the concept formed by the look. The existing expectation
 cost grades what the request anticipated before the observation arrived.

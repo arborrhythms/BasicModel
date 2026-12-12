@@ -17,7 +17,7 @@ def test_echo_lesson_scores_the_answer_at_its_byte_offset(tmp_path, monkeypatch)
         assert data[case.answer.place:].split(b' ')[0] == case.answer.encode()
 
     target = next(case.answer for case in cases if case.answer.place > 0)
-    model = running(tmp_path, monkeypatch, 'attend done')
+    model = running(tmp_path, monkeypatch, 'look done')
     try:
         nominate(model, (str(target),))
         emitted = torch.zeros(1, 1, 16, dtype=torch.long)

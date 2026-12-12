@@ -3,8 +3,8 @@
 Implements the physical decaying-activation STM specification:
 - Each chunk is a small single-parent tree living in fixed-shape ``[B, C, ...]``
   tensors (no shifting, no copying, no reference counts).
-- Each root holds a recency activity starting at ``1.0`` on enqueue or attend,
-  decaying by ``1/8`` on each cognition tick (``attend`` / ``cognize``), and
+- Each root holds a recency activity starting at ``1.0`` on enqueue or look,
+  decaying by ``1/8`` on each cognition tick (``look`` / ``cognize``), and
   releasing its subtree when recency reaches zero.
 - The head chunk is the live root with highest recency; incoming bottom-up
   attention replaces the lowest-recency chunk when at capacity or no free node

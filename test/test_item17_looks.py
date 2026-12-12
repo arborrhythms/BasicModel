@@ -279,7 +279,7 @@ def test_34_done_lowers_only_the_selected_occurrences():
 
 
 def start_request(model, B=1):
-    """``attend``'s request as the read starts (rule 80): its tops at
+    """``look``'s request as the read starts (rule 80): its tops at
     nothing, so it is the request's start on every concept whatever it
     reads."""
     import SentenceAttends
@@ -349,7 +349,7 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     from test_item18_expect import read
     from taught_cut import taught_cut
     # The untaught row repeated ask after its first look.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend enqueue symbolize interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look enqueue symbolize interpret')
     # Each word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random), so that every word is found.
     from symbol_fixtures import brought_at_one
@@ -379,7 +379,7 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
         model.End()
 
 
-def test_39_one_gain_field_gives_the_surprise_attend_reads():
+def test_39_one_gain_field_gives_the_surprise_look_reads():
     """The surprise is the excess and the omission of one gain field, the
     look's activity its attention and its forecast its expected; the old
     difference and the floor key are named nowhere a look reads."""
@@ -611,7 +611,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     from reading_fixtures import SourceOrder, take_no_rule
     from taught_cut import taught_cut
     # Repeated bind left no turn for the supplied unknown word.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend enqueue symbolize interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look enqueue symbolize interpret')
     try:
         # 33 (a).
         registry = model.where_registry

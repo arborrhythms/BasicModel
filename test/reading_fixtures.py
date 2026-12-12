@@ -459,17 +459,17 @@ class SourceOrder:
 
 def push_action(chooser, options):
     """The action number of ``enqueue`` at a round: the last of the choice,
-    after attend, done, each fragment and the rules the round is offered."""
+    after look, done, each fragment and the rules the round is offered."""
     rules = options.get('rules')
     return 2 + len(chooser.fragment_kinds) + (0 if rules is None else rules.shape[-1])
 
 
-def pushing(chooser, options, can_attend):
+def pushing(chooser, options, can_look):
     """The rows a supplied round pushes: those ``enqueue`` is offered, where it
     runs."""
     offered = options.get('push_open')
     if offered is None or not chooser._push_menu_column.numel():
-        return torch.zeros_like(can_attend)
+        return torch.zeros_like(can_look)
     runs = chooser.operator_runs('enqueue')
     return offered if runs is None else offered & runs
 
@@ -480,12 +480,12 @@ def pushing_rounds(chooser):
     chooser's."""
     choose_look = chooser.choose_look
 
-    def round_choice(key, can_attend, **options):
-        push = pushing(chooser, options, can_attend)
+    def round_choice(key, can_look, **options):
+        push = pushing(chooser, options, can_look)
         given = options.get('replay_action')
-        given = torch.full_like(can_attend, -1, dtype=torch.long) if given is None else given
+        given = torch.full_like(can_look, -1, dtype=torch.long) if given is None else given
         options['replay_action'] = torch.where(push & (given < 0), push_action(chooser, options), given)
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
     return round_choice
 
 
@@ -522,17 +522,17 @@ def take_named_rules(model, monkeypatch, names):
     unary = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
     columns = [chooser.r_reduce + unary.index(name) for name in names]
 
-    def round_choice(key, can_attend, **options):
+    def round_choice(key, can_look, **options):
         rules = options.get('rules')
         if options.get('replay_action') is None:
             looks = 2 + len(chooser.fragment_kinds)
-            push = pushing(chooser, options, can_attend)
-            action = torch.where(can_attend, 0, 1)
+            push = pushing(chooser, options, can_look)
+            action = torch.where(can_look, 0, 1)
             if rules is not None:
                 for column in reversed(columns):
                     action = torch.where(rules[:, column], looks + column, action)
             options['replay_action'] = torch.where(push, push_action(chooser, options), action)
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
 
@@ -551,17 +551,17 @@ def take_binary_rules(model, monkeypatch, operation=None):
     columns = [column for column, name in enumerate(binary)
                if (name == operation if operation is not None else name not in ('swap', 'bind'))]
 
-    def round_choice(key, can_attend, **options):
+    def round_choice(key, can_look, **options):
         rules = options.get('rules')
         if options.get('replay_action') is None:
             looks = 2 + len(chooser.fragment_kinds)
-            push = pushing(chooser, options, can_attend)
-            action = torch.where(can_attend, 0, 1)
+            push = pushing(chooser, options, can_look)
+            action = torch.where(can_look, 0, 1)
             if rules is not None:
                 for column in reversed(columns):
                     action = torch.where(rules[:, column], looks + column, action)
             options['replay_action'] = torch.where(push, push_action(chooser, options), action)
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
 
@@ -578,23 +578,23 @@ def take_offered_rules(model, monkeypatch):
     choose_look = chooser.choose_look
     held, offers = {}, []
 
-    def round_choice(key, can_attend, **options):
+    def round_choice(key, can_look, **options):
         rules = options.get('rules')
         if rules is not None and options.get('replay_action') is None:
             looks = 2 + len(chooser.fragment_kinds)
             took, could = held.get('took'), held.get('could')
-            if took is None or took.shape != can_attend.shape:
-                took, could = torch.zeros_like(can_attend), torch.ones_like(can_attend)
-            push = pushing(chooser, options, can_attend)
+            if took is None or took.shape != can_look.shape:
+                took, could = torch.zeros_like(can_look), torch.ones_like(can_look)
+            push = pushing(chooser, options, can_look)
             # The close begins where no word is left: one rule more there.
-            took = took & ~(could & ~can_attend)
+            took = took & ~(could & ~can_look)
             offered = rules.any(-1) & ~took & ~push
             options['replay_action'] = torch.where(push, push_action(chooser, options), torch.where(
-                offered, looks + rules.long().argmax(-1), torch.where(can_attend, 0, 1)))
-            held['took'] = torch.where(push, took, torch.where(offered, True, took & ~can_attend))
-            held['could'] = can_attend.clone()
+                offered, looks + rules.long().argmax(-1), torch.where(can_look, 0, 1)))
+            held['took'] = torch.where(push, took, torch.where(offered, True, took & ~can_look))
+            held['could'] = can_look.clone()
             offers.append(rules.clone())
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
     return offers
@@ -602,20 +602,20 @@ def take_offered_rules(model, monkeypatch):
 
 def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
-    and their words alone: ``attend`` while a word is left, the ``enqueue`` of
+    and their words alone: ``look`` while a word is left, the ``enqueue`` of
     each unit a look takes at the round after it, then ``done``; no compose
     rule is taken."""
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
 
-    def round_choice(key, can_attend, **options):
-        push = pushing(chooser, options, can_attend)
-        supplied = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
+    def round_choice(key, can_look, **options):
+        push = pushing(chooser, options, can_look)
+        supplied = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
         # Rounds a caller already named keep their action; the free ones
         # (``-1``) are supplied.
         given = options.get('replay_action')
         options['replay_action'] = supplied if given is None else torch.where(given < 0, supplied, given)
-        return choose_look(key, can_attend, **options)
+        return choose_look(key, can_look, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)

@@ -89,13 +89,13 @@ def observe(model, monkeypatch):
     return seen
 
 
-def test_a_with_only_attend_running_the_answer_is_one_output(tmp_path, monkeypatch, eager_reading):
+def test_a_with_only_look_running_the_answer_is_one_output(tmp_path, monkeypatch, eager_reading):
     from test_item17_echo import echo, answer_text
     from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'attend')
+    model = running(tmp_path, monkeypatch, 'look')
     try:
         language = model.languageSpace
-        assert bool(language.runs('attend')) and not bool(language.runs('interpret'))
+        assert bool(language.runs('look')) and not bool(language.runs('interpret'))
         assert language.answers_once()
         nominate(model, ('This', 'is', 'Felix', 'This is Felix'))
         supervise(model, monkeypatch, ['Felix'])
@@ -144,7 +144,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
     from test_item17_echo import echo
     from test_item17_places import nominate
     from test_item14_tree_operators import supplied
-    model = running(tmp_path, monkeypatch, 'attend enqueue act done', architecture={'attendedPercepts': 8})
+    model = running(tmp_path, monkeypatch, 'look enqueue act done', architecture={'attendedPercepts': 8})
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix'])
@@ -186,7 +186,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
 
 
 def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_reading):
-    """With ``attend``, ``enqueue`` and ``done`` running, the answer of a path
+    """With ``look``, ``enqueue`` and ``done`` running, the answer of a path
     with no look and of one with one look whose unit is pushed
     (``forced_looks``, in the test only) is one output
     (``Output.single_output``) and no walk. The field it reverses
@@ -201,7 +201,7 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
     from Assessment import begin_echo_lesson
     from test_item17_echo import echo
     from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'attend')
+    model = running(tmp_path, monkeypatch, 'look')
     try:
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
@@ -250,13 +250,13 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
 
 def test_d_the_assessment_raises_done_for_the_echo_lesson(tmp_path, monkeypatch):
     from Assessment import begin_echo_lesson
-    model = running(tmp_path, monkeypatch, 'attend')
+    model = running(tmp_path, monkeypatch, 'look')
     try:
         language = model.languageSpace
         assert not bool(language.runs('done'))
         assert begin_echo_lesson(model) == ('enqueue', 'done')
-        assert bool(language.runs('done')) and bool(language.runs('attend'))
-        assert language.answers_once(), 'attend and done alone: still one output'
+        assert bool(language.runs('done')) and bool(language.runs('look'))
+        assert language.answers_once(), 'look and done alone: still one output'
         assert begin_echo_lesson(model) == ()
     finally:
         model.End()
@@ -265,7 +265,7 @@ def test_d_the_assessment_raises_done_for_the_echo_lesson(tmp_path, monkeypatch)
 @pytest.mark.slow
 def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
     """A measurement, not a gate: on a model whose running operators are
-    ``attend`` and ``done``, the echo lesson's cases (``ECHO_WORDS`` words,
+    ``look`` and ``done``, the echo lesson's cases (``ECHO_WORDS`` words,
     each at its three places) are read before and after ``ROUNDS`` rounds
     of the model's own training step. Printed: the answer's cost (A) on
     each case, how often a look lands on the word to be said, how often
@@ -282,7 +282,7 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
     rounds = int(os.environ.get('ROUNDS', '3'))
     lesson = echo_lesson()[:3 * count]
     row = next(cases for age, _, cases in chart() if age == 1.0)
-    model = running(tmp_path, monkeypatch, 'attend')
+    model = running(tmp_path, monkeypatch, 'look')
     try:
         assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, tuple(case.text for case in row) + tuple(case.text for case in lesson))
@@ -346,9 +346,9 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
 @pytest.mark.slow
 def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, eager_reading):
     """A measurement, not a gate (plan §9.17.2, the note): on a model whose
-    running operators are ``attend`` and ``done``, with no training, inputs
+    running operators are ``look`` and ``done``, with no training, inputs
     of 1 to 16 of the 1.00 row's words, each read twice: once as the model
-    reads (its first look is ``attend``'s, untaught), once with a reading
+    reads (its first look is ``look``'s, untaught), once with a reading
     supplied whose first look is on one chosen word
     (``AttentionLesson.supplied_reading``). From each reading the single
     output (``Output.single_output``) is made from the opening's wide look
@@ -372,7 +372,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
     lengths = (1, 2, 3, 4, 6, 8, 12, 16)
     inputs = [[words[(n + k) % len(words)] for k in range(n)] for n in lengths]
     chosen = [n // 2 for n in lengths]
-    model = running(tmp_path, monkeypatch, 'attend', words=16, width=128)
+    model = running(tmp_path, monkeypatch, 'look', words=16, width=128)
     try:
         assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, tuple(words) + tuple(' '.join(row) for row in inputs))
@@ -471,7 +471,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
 
 def forced_looks(monkeypatch):
     """Attends forced from outside, for a measurement only: while the dict
-    returned holds ``looks``, ``attend`` is taken until that many looks are
+    returned holds ``looks``, ``look`` is taken until that many looks are
     made, each unit a look takes is pushed at the round after it (where
     ``enqueue`` runs; no unit is, while it holds ``enqueue`` false), and ``done``
     is taken after; while it holds ``order``,
@@ -538,7 +538,7 @@ def _one_look(tmp_path, monkeypatch, *, push):
     from test_item17_echo import echo
     from test_item17_places import nominate
     text = 'This is Felix'
-    model = running(tmp_path, monkeypatch, 'attend')
+    model = running(tmp_path, monkeypatch, 'look')
     try:
         assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, ('This', 'is', 'Felix', text))
@@ -615,9 +615,9 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
     """A measurement, not a gate (plan §9.17.5.10, test 8; the measure of
     §9.17.5.6 again). On text of ``WORDS`` (16) of the 1.00 row's words, the
     same input in and out, on a model whose running operators are
-    ``attend`` and ``done``, with no training: the answer's charge
+    ``look`` and ``done``, with no training: the answer's charge
     (``SentenceField.answer_charge`` of the whole input at its place) of
-    the single output with no look, with one untaught look (``attend``'s
+    the single output with no look, with one untaught look (``look``'s
     request, ``forced_looks`` in the test only), and with one look whose
     request is one word's symbol (``SentenceAttends.word_request``).
     Printed beside each: the share of the input's word bytes put back right,
@@ -636,7 +636,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
     row = [words[j % len(words)] for j in range(count)]
     text = ' '.join(row)
     at = count // 2
-    model = running(tmp_path, monkeypatch, 'attend', words=count, width=1 << (len(text) - 1).bit_length())
+    model = running(tmp_path, monkeypatch, 'look', words=count, width=1 << (len(text) - 1).bit_length())
     try:
         assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, tuple(words))

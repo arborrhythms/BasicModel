@@ -26,7 +26,7 @@ def rounds(monkeypatch):
 @pytest.mark.usefixtures('taught_models')
 def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
     """Each look is a round of the one loop: the rounds recorded hold one
-    attend for each look and end with done. A round between may push the
+    look for each look and end with done. A round between may push the
     unit the last look took or take a compose rule (step 4, iii): it makes
     no look, and its turn takes no word."""
     from test_item18_expect import READING, lesson, read
@@ -59,7 +59,7 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
 def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed_by_done(
         tmp_path, monkeypatch):
     """With the reading operators (``test_item18_expect.READING``) running: the words are read to the end and the
-    sentence is closed by done. A round takes attend while a word is left,
+    sentence is closed by done. A round takes look while a word is left,
     the push of the unit a look took (supplied: an untaught chooser may
     never push), or a compose rule the grammar can take at that round (step 4,
     iii: the model chooses when to compose), and the last takes done."""
@@ -69,7 +69,7 @@ def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed
     push_where_offered(model, monkeypatch)
     try:
         language = model.languageSpace
-        assert bool(language.runs('attend')) and bool(language.runs('interpret'))
+        assert bool(language.runs('look')) and bool(language.runs('interpret'))
         assert not bool(language.runs('done'))
         paths = rounds(monkeypatch)
         read(model, 'alpha gamma beta')
@@ -89,7 +89,7 @@ def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed
 
 
 def test_d_with_done_running_the_round_is_chosen_and_recorded(tmp_path, monkeypatch):
-    """With done raised, the compose chooser chooses between attend and done
+    """With done raised, the compose chooser chooses between look and done
     at a round where both can be taken, no fragment running; the choice and
     its probability are recorded."""
     from test_item18_expect import lesson, read

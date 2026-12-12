@@ -145,7 +145,7 @@
     <placeCapacity>1024</placeCapacity>
     <!-- Retain both overlapping meaning lanes at the mask input. -->
     <hetTolerance>1</hetTolerance>
-    <!-- attend's read of the conceptual field (rule 80): its rectified
+    <!-- look's read of the conceptual field (rule 80): its rectified
          units, shared by the request and the word said; and the
          sharpness of a look's softmax share over the unread words. -->
     <requestReadWidth>64</requestReadWidth>
@@ -635,7 +635,7 @@
       <interpretation>0.5</interpretation>
       <!-- The operators that run at the start, by name, separated by
            spaces: the compose and generate rules, the compose loop's
-           attend, done, enqueue and fragments (lowerFragment and so on, one
+           look, done, enqueue and fragments (lowerFragment and so on, one
            for each composing operation with a result), interpret, and each
            thought operator. "*" is every one that is not a fragment,
            "*Fragment" every fragment, empty is none; "-name" or

@@ -133,7 +133,7 @@ def _finished(monkeypatch):
 
 def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
         tmp_path, monkeypatch, eager_reading):
-    """With ``attend`` and ``done`` running, a sentence read with no look
+    """With ``look`` and ``done`` running, a sentence read with no look
     and read with one look that finds nothing (both forced from outside, in
     the test only): the first takes ``done`` alone and pays MAX_N; the
     second does not, and costs less. Each pays C(O) on its answer's length
@@ -144,7 +144,7 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
     from test_item14_single_output import running, forced_looks
     from test_item17_echo import echo
     from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'attend', architecture={'minimalWFF': 8})
+    model = running(tmp_path, monkeypatch, 'look', architecture={'minimalWFF': 8})
     try:
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
@@ -178,14 +178,14 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
 
 
 def test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done(tmp_path, monkeypatch, eager_reading):
-    """With ``attend`` and ``done`` running, the cost of not trying on a
+    """With ``look`` and ``done`` running, the cost of not trying on a
     sentence has a gradient on the compose chooser's weights, and a step
     against it lowers the probability the first round puts on ``done``."""
     from Assessment import begin_echo_lesson
     from What import What
     from test_item14_single_output import running
     from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'attend')
+    model = running(tmp_path, monkeypatch, 'look')
     try:
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))

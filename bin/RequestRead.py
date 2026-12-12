@@ -492,7 +492,7 @@ class RequestRead(nn.Module):
 
 
 def install(model):
-    """The read of ``attend``, where the model reads by looks; and the mask
+    """The read of ``look``, where the model reads by looks; and the mask
     input's tolerance."""
     from util import TheXMLConfig
     from AttentionObjective import tolerate_heterogeneity
@@ -662,7 +662,7 @@ def prime(model, owner, observed, before=None, rows=None, asked=None, *, graph=N
        new keeps its weight; it is joined with the delayed set, which rises
        with it;
     3. down, masked by attention: what descends to each concept is
-       multiplied by ``asked`` ``[B, V, 2]``, ``attend``'s prediction at the
+       multiplied by ``asked`` ``[B, V, 2]``, ``look``'s prediction at the
        look carried down to the concepts (:func:`Salience.concepts_asked`),
        its greater lane, in [0, 1]; with no ``asked`` (the opening,
        attention fully open) nothing is masked;

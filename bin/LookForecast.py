@@ -2,7 +2,7 @@
 vertical spread on the structure (:mod:`ConceptSpread`). A look's extent is
 the readings it holds, ``[B, readings]``; what it brings against what was
 expected is one gain field (:func:`Expectation.gain_field`), whose excess
-and omission are the surprise ``attend`` reads."""
+and omission are the surprise ``look`` reads."""
 from contextlib import contextmanager
 
 import torch

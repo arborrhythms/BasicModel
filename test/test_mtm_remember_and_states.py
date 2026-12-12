@@ -31,7 +31,7 @@ def _small_model(
     monkeypatch,
     *,
     batch_size=1,
-    rules_available="attend done enqueue remember",
+    rules_available="look done enqueue remember",
     architecture_overrides=None,
 ):
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -79,7 +79,7 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         _small_model(
             tmp_path,
             monkeypatch,
-            rules_available="attend done enqueue remember dequeue",
+            rules_available="look done enqueue remember dequeue",
             architecture_overrides={
                 "stmSentenceReset": True,
             },
@@ -104,26 +104,26 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         choose_round = Attends._choose_round
         orig_attends_run = Attends.run
 
-        def scripted_choice(key, can_attend, **options):
-            push = pushing(chooser, options, can_attend)
+        def scripted_choice(key, can_look, **options):
+            push = pushing(chooser, options, can_look)
             push_col = int(push_action(chooser, options))
             step = plan[len(taken)] if len(taken) < len(plan) else None
             if "remember" in taken:
                 open_after.append(bool(options["tree_open"][0, remember_idx]))
             if step == "enqueue" and bool(push.any()):
                 taken.append(step)
-                action = can_attend.long().new_full(can_attend.shape, push_col)
+                action = can_look.long().new_full(can_look.shape, push_col)
             elif step in ("remember", "dequeue"):
                 if step == "remember":
                     assert bool(options["tree_open"][0, remember_idx]), "remember must be legal on a new root"
                 taken.append(step)
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + names.index(step))
-            elif bool(can_attend.any()):
-                action = torch.zeros_like(can_attend, dtype=torch.long)
+                action = can_look.long().new_full(can_look.shape, push_col + 1 + names.index(step))
+            elif bool(can_look.any()):
+                action = torch.zeros_like(can_look, dtype=torch.long)
             else:
-                action = torch.ones_like(can_attend, dtype=torch.long)
+                action = torch.ones_like(can_look, dtype=torch.long)
             options["replay_action"] = action
-            return choose_look(key, can_attend, **options)
+            return choose_look(key, can_look, **options)
 
         def inspect_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
                           pool_carry=None, rem_carry=None):
@@ -192,7 +192,7 @@ def test_remember_legality_needs_a_root_not_remembered_as_it_stands(tmp_path, mo
         _small_model(
             tmp_path,
             monkeypatch,
-            rules_available="attend done enqueue remember",
+            rules_available="look done enqueue remember",
             architecture_overrides={"stmSentenceReset": True},
         ),
         taught_cut(),
@@ -207,10 +207,10 @@ def test_remember_legality_needs_a_root_not_remembered_as_it_stands(tmp_path, mo
         remembers = 0
         rooted = False
 
-        def check_legality(key, can_attend, **options):
+        def check_legality(key, can_look, **options):
             nonlocal rootless_illegal, remembered_illegal, remembers, rooted
             legal = bool(options["tree_open"][0, remember_idx])
-            push = pushing(chooser, options, can_attend)
+            push = pushing(chooser, options, can_look)
             push_col = int(push_action(chooser, options))
             # remember is legal exactly when STM holds a root it has not
             # recorded: never before a push, and never again on the root that
@@ -222,16 +222,16 @@ def test_remember_legality_needs_a_root_not_remembered_as_it_stands(tmp_path, mo
                 remembered_illegal += 1
             if legal:
                 remembers += 1
-                action = can_attend.long().new_full(can_attend.shape, push_col + 1 + remember_idx)
+                action = can_look.long().new_full(can_look.shape, push_col + 1 + remember_idx)
             elif bool(push.any()):
                 rooted = True
-                action = can_attend.long().new_full(can_attend.shape, push_col)
-            elif bool(can_attend.any()):
-                action = torch.zeros_like(can_attend, dtype=torch.long)
+                action = can_look.long().new_full(can_look.shape, push_col)
+            elif bool(can_look.any()):
+                action = torch.zeros_like(can_look, dtype=torch.long)
             else:
-                action = torch.ones_like(can_attend, dtype=torch.long)
+                action = torch.ones_like(can_look, dtype=torch.long)
             options["replay_action"] = action
-            return choose_look(key, can_attend, **options)
+            return choose_look(key, can_look, **options)
 
         monkeypatch.setattr(chooser, "choose_look", check_legality)
         with torch.no_grad():
@@ -247,7 +247,7 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
     model = _small_model(
         tmp_path,
         monkeypatch,
-        rules_available="attend done enqueue remember",
+        rules_available="look done enqueue remember",
     )
     try:
         att_net = model.attention_network

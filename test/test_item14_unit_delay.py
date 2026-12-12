@@ -460,7 +460,7 @@ def test_a_hard_reset_clears_what_is_one_step_back(tmp_path, monkeypatch):
 
 # The unit delay steps once a look (Alec, 2026-11-27; plan §9.5): "the
 # opening is look zero", openings are compared with openings, and the
-# request of ``attend`` reads the field the looks have primed (the trace)
+# request of ``look`` reads the field the looks have primed (the trace)
 # in place of its ``memory`` input.
 
 def _looks_recorded(monkeypatch, model):
@@ -555,7 +555,7 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
     at the first look what the opening's cycle left from present evidence, and at look k what the cycle of look k-1 left:
     the trace before it decayed, the field observed at look k-1 risen
     through the structure and met by expectation, and descended masked by
-    what ``attend`` asked at look k-1 (:func:`RequestRead.prime`); so it
+    what ``look`` asked at look k-1 (:func:`RequestRead.prime`); so it
     holds what look k-1 observed. (The request reads once more after the
     last look, to stop.)"""
     from test_item18_expect import read
@@ -566,7 +566,7 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
         paths = _looks_recorded(monkeypatch, model)
         read(model, 'delta gamma beta alpha')
         path = paths[0]
-        # The looks are the rounds that took attend. A round that pushes the
+        # The looks are the rounds that took look. A round that pushes the
         # word a look took, or a rule's round at the close, makes no look.
         at = [i for i, looked in enumerate(path['looked']) if looked]
         looks = len(at)
@@ -663,8 +663,8 @@ def test_the_cycle_with_nothing_delayed_and_attention_open_is_the_field_spread_o
     assert float(once.sum()) > float(observed.sum()) and torch.equal(cycle, once)
 
 
-def test_what_attend_predicted_masks_the_way_down():
-    """(a) ``attend``'s prediction is a mask on the way down (Alec,
+def test_what_look_predicted_masks_the_way_down():
+    """(a) ``look``'s prediction is a mask on the way down (Alec,
     2026-11-27: "modified by attend() on the way down (unless attention is
     fully open, since attention is a mask)"). ``A`` holds ``x`` and ``y``;
     ``x`` is observed. Attention fully open, ``y`` is reached on the way

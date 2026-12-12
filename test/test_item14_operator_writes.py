@@ -11,7 +11,7 @@ and the percept store. Only what the operator declares may change.
 Run here: every compose rule of the grammar, its kernel (the candidate it
 computes) and its application to a row's tree. Checked against their own
 declaration, not yet run one by one: the thought operators (their executors'
-``write_scope``), ``attend``, ``next``, ``done`` and the generate rules; they
+``write_scope``), ``look``, ``next``, ``done`` and the generate rules; they
 are run by this test when the loop applies them (hand-off items 4 to 7).
 """
 import hashlib
@@ -119,7 +119,7 @@ def test_every_operator_of_the_menu_declares_what_it_writes(built):
     assert declared['done'] == frozenset()
     assert declared['nothing'] == {STORE_ACTIVATION}
     assert declared['everything'] == {STORE_ACTIVATION}
-    assert declared['attend'] == {STORE_STM, STORE_ACTIVATION}
+    assert declared['look'] == {STORE_STM, STORE_ACTIVATION}
     rules = [rule.method_name for group in (language._compose_binary_rules, language._compose_unary_rules)
              for rule in group]
     thoughts = {operation.semantic_id for operation in Language.TheGrammar.thought_operations}

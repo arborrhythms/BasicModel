@@ -47,7 +47,7 @@ There are no separate explore and exploit passes. On each round one operator loo
 
 #### Expected STM traversal for comprehension
 
-Words arrive by `attend` and enter STM by `enqueue`. `attend` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` keeps the constructed clause without clearing the fragments that later clauses share, and `act` writes what is active to motor cortex.
+Words arrive by `look` and enter STM by `enqueue`. `look` also highlights the root in STM that the model is working on, so no separate operator steps through the chunks. `dequeue` returns a finished node to cognition and removes it from STM, `remember` keeps the constructed clause without clearing the fragments that later clauses share, and `act` writes what is active to motor cortex.
 
 ### System2 Operations
 
@@ -55,7 +55,7 @@ Thought runs only on a closed sentence. One episode works on the sentence's ques
 
 ## Attention
 
-One network, evaluated once per round, both chooses the round's operator and, when that operator is `attend`, says where to look. The full specification is in [Attention](Attention.md); the lists below summarize it.
+One network, evaluated once per round, both chooses the round's operator and, when that operator is `look`, says where to look. The full specification is in [Attention](Attention.md); the lists below summarize it.
 
 ### Inputs
 
@@ -75,11 +75,11 @@ One network, evaluated once per round, both chooses the round's operator and, wh
 
 - ***h***, to both heads — The shared hidden state of the round.
 - **Operator scores**, to the chooser — One score per operator on the menu. The chooser masks them for legality and takes one. An operator is selected by attending to its place on the `.where` axis.
-- **Sensory request**, to the look — Used when `attend` is chosen: what to ask for, and the `.where` start, `.where` end and `.when` of the look.
+- **Sensory request**, to the look — Used when `look` is chosen: what to ask for, and the `.where` start, `.where` end and `.when` of the look.
 
 ## State
 
-`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `attend`. `attend` attends to `.state` as it does to `.where` and `.when`.
+`.where` and `.when` are stamped when a percept is produced. `.state` is stamped when a percept meets the observer, that is at `look`. `look` attends to `.state` as it does to `.where` and `.when`.
 
 - **Presence** — An unsigned scalar on the percept, on the way up and on the way back. A percept is never negative.
 - **Sign** — Belongs to the edge. One presence counts for a concept that reads it by a positive weight and against a concept that reads it by a negative one.
@@ -88,13 +88,13 @@ One network, evaluated once per round, both chooses the round's operator and, wh
   - `[1, 0]` — open only to its counting for.
   - `[0, 1]` — open only to its counting against.
   - `[1, 1]` — open to how it is.
-- **Request** — `attend` gives two learned lanes on every concept: openness to evidence for it, and to evidence against it.
+- **Request** — `look` gives two learned lanes on every concept: openness to evidence for it, and to evidence against it.
 - **The way back** — A lane travels only its own routes. A percept's first value is the greatest request for support among the concepts it supports, and its second the greatest request for opposition among the concepts it opposes, each scaled by the strength of the route relative to the row's strongest on that lane. Nothing is netted.
 - **Filter** — The percept's presence reaches a concept's for pile capped by the first value (`min(s₀, x)`) and its against pile capped by the second (`min(s₁, x)`). Attention adds no evidence and reweighs none: it selects which percepts enter and, for each, which way of counting may pass.
 - **Admission** — A percept enters the sensory cortex by the sum of its two values.
 - **Open attention** — The open round is the unfiltered case, `[1, 1]` everywhere, and a request of `1` on everything reproduces it. A focussed look is charged for failing to reconstruct the open-attention field, so a one-sided look is possible and costs something.
 - **Collapse** — `measure` applied to a concept's lanes. What the two share is cancelled, and the remainder is certainty. Focus builds certainty by choosing which evidence to admit; the open round is the reference that shows what was left out.
-- **Memory** — `remember` neither writes `.state` nor strips it. The pair is written on the percept at `attend`, passes into the concepts with everything else, and is transformed as the concepts combine. `remember` stores the idea as it stands.
+- **Memory** — `remember` neither writes `.state` nor strips it. The pair is written on the percept at `look`, passes into the concepts with everything else, and is transformed as the concepts combine. `remember` stores the idea as it stands.
 - **One `.state`** — There is no label that names a reading. Two readings differ in `.state` only where they were reached by different looks.
 - **`architecture.openStateAttention`** — On by default. Off, every percept is read at `[1, 1]`; the pairs are still written.
 
@@ -118,7 +118,7 @@ An operator is classified by what it acts on. Ideas and fields are the two sides
 
 | Kind | Acts on | Operators |
 | --- | --- | --- |
-| Sensory | The sensory cortex | `attend`, `analyse`, `synthesize` |
+| Sensory | The sensory cortex | `look`, `analyse`, `synthesize` |
 | Graph | The cognitive graph, over all orders | `cognize`, `imagine`, `intuit`, `wholes`, `parts`, `extend`, `intend`, `lift`, `lower` |
 | Level | Σ and Π at one level | `conceptualize`, `visualize`, `symbolize`, `interpret` |
 | Idea | The intension of a concept | `conjunction`, `disjunction`, mereological operators, identities, `noun`, `verb`, `implies`, arithmetic |
@@ -129,11 +129,11 @@ Three operators, `act`, `remember` and `done`, compute nothing new and exist for
 
 ### Sensory operators
 
-`attend` fills the sensory cortex from the input. The graph operator `imagine` fills it from the other side, from the active conceptual state. `analyse` and `synthesize` guide the percepts in work they already do with primitive guidance.
+`look` fills the sensory cortex from the input. The graph operator `imagine` fills it from the other side, from the active conceptual state. `analyse` and `synthesize` guide the percepts in work they already do with primitive guidance.
 
 | Operator | Definition |
 | --- | --- |
-| `attend` | Fill the sensory cortex from the input: one look at one place. Alternatively, highlight the root in STM that the model is working on. `attend` pumps cognition one step and advances `.when`; this is the tick. |
+| `look` | Fill the sensory cortex from the input: one look at one place. Alternatively, highlight the root in STM that the model is working on. `look` pumps cognition one step and advances `.when`; this is the tick. |
 | `analyse` | Tell the percepts when to divide wholes. Not yet a loop operator in the code. |
 | `synthesize` | Tell the percepts when to combine parts. Not yet a loop operator in the code. |
 
@@ -145,7 +145,7 @@ These act on the graph over all its orders.
 
 | Operator | Definition |
 | --- | --- |
-| `cognize` | The general bottom-up operation: activity rises through the orders, with the previous state as its delayed input. It does not involve thinking. It is the pump that `attend` drives, and can serve as the tick. |
+| `cognize` | The general bottom-up operation: activity rises through the orders, with the previous state as its delayed input. It does not involve thinking. It is the pump that `look` drives, and can serve as the tick. |
 | `imagine` | The general top-down operation: activity falls from the active concepts through every order and fills the sensory cortex. |
 | `intuit` | The pump of `cognize` at the basic level only. It may prove unnecessary if `cognize` is always called. |
 | `wholes` | The whole function over all orders. |
@@ -256,7 +256,7 @@ STM is an adjunct to cognition, and operates it.
 | Operator | Definition |
 | --- | --- |
 | `act` | Write the activation on the graph to motor cortex, as one stroke. Strokes accumulate over the rounds, and motor cortex writes to the output when the sentence closes. STM is left untouched. |
-| `remember` | Store the idea at the root in LTM, as it stands. It neither writes `.state` nor strips it: the two lanes written at `attend` are by then part of the idea's concepts. It may be called once for each clause of a complex WFF, and incurs a loss in proportion to how far the WFF fails to reconstruct the open-attention conceptual field. |
+| `remember` | Store the idea at the root in LTM, as it stands. It neither writes `.state` nor strips it: the two lanes written at `look` are by then part of the idea's concepts. It may be called once for each clause of a complex WFF, and incurs a loss in proportion to how far the WFF fails to reconstruct the open-attention conceptual field. |
 | `done` | Close the row. |
 
 ### Value operations
@@ -295,7 +295,7 @@ A loop operator takes no operands. It acts on the rows of the batch that chose i
 
 | Operator | Reads | Requires | Writes |
 | --- | --- | --- | --- |
-| `attend` | The sensory request | Nothing | STM, activation |
+| `look` | The sensory request | Nothing | STM, activation |
 | `enqueue` | The unit in the buffer | A unit in the buffer, and room in STM or an entry to evict | STM, activation |
 | `dequeue` | The root | A root | STM |
 | `apply` | The root | A root | STM, activation |

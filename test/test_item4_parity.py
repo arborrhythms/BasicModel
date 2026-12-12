@@ -33,7 +33,7 @@ def test_parity_configuration_removes_selection_prime_without_muting_the_predict
         assert head.expectation_enabled and 'word' in head.enabled_levels
         assert not model.expectation_prime_enabled
         # Ported (eleventh pass): the context's projection that read the
-        # order prime is gone; attend reads the conceptual field (rule 80),
+        # order prime is gone; look reads the conceptual field (rule 80),
         # so no prime reaches the request. The selection prime is the STM
         # reducer's ``_expectation_prime`` behind ``expectation_prime_enabled``;
         # RequestRead's own ``prime`` (item 1.4) is the cycle of a look, a
