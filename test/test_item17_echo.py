@@ -20,7 +20,7 @@ supplied answer enters only the cost (A); a measure takes no step
 R and A (the exploit path's `parts`), the input word each look took,
 the extents of the last look's slots, whether the
 sentence's state has a meaning (`entry.meaning`), the answer's meanings and
-its source (`derivation`), and what the output walk emitted. Taught by the
+its source (`derivation`), and what the output field emitted. Taught by the
 model's own training step on the same pairs, round by round, until every
 text is echoed in two rounds running or for ``ROUNDS`` rounds (3 by
 default; the measure's patience, no bar of a gate). A start is drawn afresh
@@ -30,6 +30,7 @@ import os
 import pytest
 import torch
 
+from Assessment import begin_echo_lesson
 from test_item17_own_reading import COUNTING
 from test_item17_places import LESSON, model_for, nominate, words_of
 
@@ -70,12 +71,11 @@ def answer_text(value):
 
 class Observed:
     """Reads, never writes: the reconstruction's text, the answer's
-    resolution, the walk's emitted words and the sentence's two costs."""
+    resolution, the emitted words and the sentence's two costs."""
     def __init__(self, model, monkeypatch):
         import SentenceField
-        from OutputOccurrences import Generated
         self.row = {}
-        one, resolve, texts = SentenceField.reconstruction, model._resolve_answer, Generated.texts
+        one, resolve, reverse = SentenceField.reconstruction, model._resolve_answer, model.reverseOutput
         import SentencePath
         finish = SentencePath.finish
 
@@ -95,10 +95,10 @@ class Observed:
             self.row['answer source'] = getattr(derivation, 'row_sources', None)
             return result
 
-        def emitted(generation, surface):
-            words = texts(generation, surface)
-            self.row.setdefault('walk emitted', []).append((generation.counts.tolist(), words))
-            return words
+        def emitted(*args, **kw):
+            result = reverse(*args, **kw)
+            self.row['emitted'] = result.texts
+            return result
 
         def finished(*args, **kw):
             path = finish(*args, **kw)
@@ -108,7 +108,7 @@ class Observed:
             return path
         monkeypatch.setattr(SentenceField, 'reconstruction', reconstructed)
         monkeypatch.setattr(model, '_resolve_answer', resolved)
-        monkeypatch.setattr(Generated, 'texts', emitted)
+        monkeypatch.setattr(model, 'reverseOutput', emitted)
         monkeypatch.setattr(SentencePath, 'finish', finished)
         from SentenceAttends import Attends
         run = Attends.run
@@ -117,6 +117,9 @@ class Observed:
             result = run(path, *args, **kw)
             # The first path's looks: the input's word each look took
             # (its index, -1 for none) and the extents of the last look's slots.
+            if path._painted is not None:
+                self.row['canvas slots'] = path._painted[0].shape[1]
+                self.row['strokes'] = path._painted[3].tolist()
             if 'looks' not in self.row:
                 self.row['looks'] = [int(d['index'].reshape(-1)[0]) for d in path.decisions]
                 where = getattr(path.fields[-1]['field'], 'where', None) if path.fields else None
@@ -166,11 +169,13 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
         # The same words in every cell: each nominated alone and with its mark.
         nominate(model, WORDS + tuple(w + '.' for w in WORDS))
         if grammar:
+            begin_echo_lesson(model)
             data = model.inputSpace.data
             monkeypatch.setattr(data, 'has_supervised_outputs', True)
             monkeypatch.setattr(data, 'text_answers', {'train': list(texts), 'validation': []})
         observed = Observed(model, monkeypatch)
-        optimizer = model.getOptimizer()
+        from SyntheticMath import ECHO_LEARNING_RATE
+        optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE if grammar else None)
         rounds = int(os.environ.get('ROUNDS', '3'))
         running, curve, echoed = 0, [], 0
         for r in range(rounds + 1):
@@ -183,7 +188,7 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
                 with torch.no_grad():
                     answer = read_once(model, index, word, answered=grammar, train=False, optimizer=optimizer)
                 if grammar:
-                    assert observed.row['walk emitted'][-1][1] == (answer,)
+                    assert observed.row['emitted'] == (answer,)
                 said = answer if grammar else observed.row.get('reconstruction')
                 echoed += said == word
                 if 'R, A' in observed.row:
@@ -211,6 +216,7 @@ def test_one_look_says_only_the_word_it_read(tmp_path, monkeypatch, eager_readin
     sentence = 'This is Felix.'
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix.', sentence))
+        begin_echo_lesson(model)
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': [sentence], 'validation': []})
@@ -258,6 +264,7 @@ def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch):
     use_eager_reading(monkeypatch)
     try:
         nominate(model, one + two + lesson)
+        begin_echo_lesson(model)
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': list(two), 'validation': []})
@@ -293,7 +300,7 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
     as it runs, against what two words need: the looks taken, the open
     field's slots, the rows held in STM at a compose round (against `stmCapacity`), the leaves
     under the idea, the answer's meanings and their roles, the output
-    walk's slots and budget, and the output buffer's places. Read only;
+    canvas slots and operator budget, and the output buffer's places. Read only;
     asserts that none is short of two words (two words and the mark: the
     buffer, the bytes of the sentence), and says which is."""
     import SentenceField
@@ -364,7 +371,7 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
         observed.row.clear()
         with torch.no_grad():
             batch = echo(model, 0, sentence, train=False, optimizer=model.getOptimizer())
-        emitted = observed.row.get('walk emitted', [])
+        text_start, text_end = model.where_registry._ranges['text']
         # The words the cut makes; the delimiters (the space, the closing
         # mark) are no words.
         raw = sentence.encode()
@@ -379,9 +386,9 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
             'leaves under the idea': held.get('leaves', 0),
             "answer's meanings": held.get('meanings', 0),
             "answer's roles": held.get('roles', 0),
-            "output walk's slots": max((sum(c) for c, _ in emitted), default=0),
-            "output walk's budget": int(model._walk_budget()),
-            "output buffer's places": 0 if batch is None or batch.outputPred is None else int(batch.outputPred.shape[-1]),
+            "motor canvas slots": observed.row['canvas slots'],
+            "operator budget": int(model.attention_budget),
+            "output buffer's places": text_end - text_start,
         }
         model.End()
         # One meaning may hold every role, and a rule may have put two STM

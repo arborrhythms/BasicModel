@@ -168,6 +168,20 @@ def answer_cost(model, construction, thoughts, questions, active, registry, *, s
     values = [answer.what if answer.available else None for answer in answers]
     active = active & active.new_tensor([answer.available for answer in answers])
     cost = model._output_target_cost(construction, values)
+    loop = getattr(model, '_sentence_operators', None)
+    choices = getattr(loop, 'motor_choices', None)
+    if choices is not None and model.training and supplied:
+        from SentenceCredit import motor_presence
+        # A text target has the units of the learner's own cut. Numeric
+        # answers also need a stroke, even at intensity zero. No target
+        # is consulted during the reading or the motor projection.
+        lengths = torch.tensor([
+            len(model.wholeSpace.unit_spans_of_bytes(v.encode())) if isinstance(v, str) and v
+            else 0 if isinstance(v, str) else 1 if torch.is_tensor(v) else -1
+            for v in values], device=active.device)
+        presence = motor_presence(choices, lengths.masked_fill(~active, -1))
+        registry.add('output.motor_presence', answer_part(model.languageSpace, presence),
+                     category='output', objective='chooser', side='A')
     from BindingAnswers import cost as binding_cost
     from ThoughtAnswer import accepted
     thoughts = dict(thoughts)

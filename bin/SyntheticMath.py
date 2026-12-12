@@ -288,7 +288,24 @@ def prepare_word_boundaries(model, seed, rounds):
     return dict(before=before, passed=passed, total=len(probes))
 
 
+# Larger updates in the short echo lesson can turn a single correct
+# stroke into repeated strokes on subsequent passes.
+ECHO_LEARNING_RATE = 3e-4
+
+
 def prepare_echo(model, optimizer, *, seed, count, rounds):
+    """Limit only the early motor lesson's step size, retaining optimizer state."""
+    rates = [(group, group['lr']) for group in getattr(optimizer, 'param_groups', ())]
+    try:
+        for group, rate in rates:
+            group['lr'] = min(rate, ECHO_LEARNING_RATE)
+        return _prepare_echo(model, optimizer, seed=seed, count=count, rounds=rounds)
+    finally:
+        for group, rate in rates:
+            group['lr'] = rate
+
+
+def _prepare_echo(model, optimizer, *, seed, count, rounds):
     """Measure single-word echo on the student, teaching only while it is missing."""
     from AgeChart import Question
     from Assessment import ECHO_OPERATORS, _text_row, assess_word_echo, begin_echo_lesson, present_context
@@ -334,6 +351,22 @@ def prepare_echo(model, optimizer, *, seed, count, rounds):
                 language.sync_enabled_tree_ops()
         # Practice the same response through the operator inventory used at assessment.
         teach(model, familiar, optimizer)
+
+
+def practice_recall(model, optimizer, cases, *, rounds):
+    """Measure delayed recall before and after each pass with What.past.
+
+    Keep this diagnostic separate from the echo and arithmetic passing bars.
+    Each case supplies one previous observation and one question.
+    """
+    from Assessment import _text_row, begin_echo_lesson
+    from pretrain_to_age import teach
+    begin_echo_lesson(model)
+    cases = tuple(cases)
+    for attempt in range(rounds + 1):
+        if attempt:
+            teach(model, cases, optimizer, previous_input=True)
+        yield _text_row(model, cases, previous_input=True)
 
 
 def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-1]):

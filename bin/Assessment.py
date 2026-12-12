@@ -518,7 +518,7 @@ def present_context(model, texts):
             model.post_tick_compact()
 
 
-def _answer(model, case, index, answers, inputs, state, *, timing=None):
+def _answer(model, case, index, answers, inputs, state, *, timing=None, previous_input=False):
     """Present a supervised pair. The target belongs to Data.what alone."""
     from What import What
     with preserved(model, state):
@@ -526,10 +526,21 @@ def _answer(model, case, index, answers, inputs, state, *, timing=None):
         _sync_device(model)
         t0 = time.perf_counter()
         present_context(model, case.context)
-        data.has_supervised_outputs = True
-        data.train_input = inputs
-        data.text_answers = {'train': answers}
-        question = What.supervised(index, split='train', prompt=case.prompt)
+        if previous_input:
+            # Use the same two-sentence document and past question as Teacher.
+            # The answer table must not supply the word from the previous input.
+            if len(case.context) != 1 or case.context[0] != case.answer:
+                raise ValueError('delayed recall requires one preceding answer presentation')
+            data.has_supervised_outputs = False
+            data.train_input = [case.context[0], case.text]
+            data.source_addresses = {'train': [dict(document=0, sentence=i) for i in range(2)]}
+            data.text_answers = None
+            question = What.past(1, prompt=case.prompt)
+        else:
+            data.has_supervised_outputs = True
+            data.train_input = inputs
+            data.text_answers = {'train': answers}
+            question = What.supervised(index, split='train', prompt=case.prompt)
         source = model.inputSpace.prepInput([case.text])
         batch, _ = model.runBatch(train=False, optimizer=None, batchSize=1, split='train',
             questions=(question,), batch_override=(source, torch.empty(1, 0, device=source.device)))
@@ -564,7 +575,7 @@ def _xor_result(model, pairs=None):
         return dict(status='passed' if mse < xor_mse_bar() else 'failed', returned=actual.tolist(), mse=mse)
 
 
-def _text_row(model, cases):
+def _text_row(model, cases, *, previous_input=False):
     from Spaces import SentenceTooLong
     records = []
     inputs = [case.text for case in cases]
@@ -578,7 +589,8 @@ def _text_row(model, cases):
         expected = '\0' * place + case.answer if place else case.answer
         record = dict(input=case.text, prompt=case.prompt, context=case.context, expected=expected)
         try:
-            record['returned'] = _answer(model, case, index, answers, inputs, state, timing=timing)
+            record['returned'] = _answer(model, case, index, answers, inputs, state, timing=timing,
+                                         previous_input=previous_input)
         except SentenceTooLong as error:
             record['unavailable'] = str(error)
         records.append(record)
@@ -695,7 +707,8 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None):
                 result = (_xor_result(model, cases) if xor_model else
                           dict(status='unavailable', reason='requires the two-input XOR presentation'))
             elif cases and text_model:
-                result = _text_row(model, cases)
+                result = (_text_row(model, cases, previous_input=True) if name == 'one word'
+                          else _text_row(model, cases))
             else:
                 result = dict(status='unavailable', reason='requires ' + ('text input' if cases else 'the two-input XOR presentation'))
             rows.append(dict(age=years, measure=name, **result))

@@ -113,6 +113,10 @@ class MotorNetwork(nn.Module):
         )
         self.select_bias = nn.Parameter(self.first.weight.new_full((1,), 3.0))
         self.emit_bias = nn.Parameter(self.first.weight.new_full((1,), -10.0))
+        # The summary of the priming trace does not identify the prior
+        # observation. Let the motor query weight that field in the same
+        # symbol basis. Start at the current field for existing checkpoints.
+        self.previous_gain = nn.Parameter(self.first.weight.new_zeros(self.width))
         self.where_head = nn.Linear(self.width, WHERE_WIRES, device=device, dtype=dtype)
         nn.init.zeros_(self.where_head.weight)
         nn.init.zeros_(self.where_head.bias)
@@ -228,8 +232,12 @@ class MotorNetwork(nn.Module):
 
         select_w = torch.sigmoid(logits + self.select_bias.to(logits))
         emit_w = torch.sigmoid(logits + self.emit_bias.to(logits))
-        sym_for = sym_base[:, :V, 0].to(logits).clamp(0.0, 1.0)
-        sym_against = sym_base[:, :V, 1].to(logits).clamp(0.0, 1.0)
+        evidence = sym_base[:, :V].to(logits)
+        previous = getattr(cognitive_state, 'previous', None)
+        if previous is not None:
+            gain = torch.tanh(F.linear(h, self.previous_gain[None])).to(logits)
+            evidence = evidence + gain[..., None] * previous[:, :V].to(logits)
+        sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
         motor_for = (sym_for * select_w + emit_w).clamp(0.0, 1.0)
         motor_against = (sym_against * select_w).clamp(0.0, 1.0)
         motor_concepts = torch.stack((motor_for, motor_against), dim=-1)

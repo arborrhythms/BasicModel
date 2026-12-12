@@ -10,6 +10,7 @@ writes each round as rows of proprioception and reads the next.
 ```
 h        = relu(first(cognition summaries, proprioceptive rows) + stm_proj(STM embedding))
 scores   = op_head · h + op_bias + read_scores(pending structure)
+           + stroke_feedback · last_stroke
 percepts = sigmoid(write · h + write_bias)
 ```
 
@@ -79,6 +80,11 @@ class AttentionNetwork(nn.Module):
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
+        # Direct feedback from the last stroke to every action. Both the
+        # hidden proprioception projection and the menu head start silent,
+        # so their product cannot learn a transition on the first update.
+        from architecture import WHERE_WIRES
+        self.stroke_feedback = nn.Parameter(torch.zeros(menu_size, WHERE_WIRES))
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
@@ -225,6 +231,12 @@ class AttentionNetwork(nn.Module):
                 op_layer._menu_seats,
             ).to(device=scores.device, dtype=scores.dtype)
         return scores
+
+    def with_stroke(self, scores, stroke):
+        """The same menu, conditioned on the recorded motor location."""
+        weight = self.stroke_feedback[:scores.shape[1]]
+        feedback = F.linear(stroke.to(weight), weight)
+        return scores + F.pad(feedback.to(scores), (0, scores.shape[1] - weight.shape[0]))
 
     def forward(self, cognitive_state, stm):
         """One round of Attention, from the cognitive state and the STM
