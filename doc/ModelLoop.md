@@ -362,18 +362,18 @@ S1 → mereology(S, S)
 mereology(A, B)
    → part(A, B)
    | convenience(A, B)
-   | boundary(A, B)
-   | referentialIdentity(A, B)
 
 convenience(A, B)
    → whole(A, B)
    | overlap(A, B)
    | underlap(A, B)
    | complement(A, B)
+   | boundary(A, B)
    | connected(A, B)
    | internalIdentity(A, B)
    | externalIdentity(A, B)
    | isomorphicIdentity(A, B)
+   | referentialIdentity(A, B)
 ```
 
 At `S0`, `intersection` and `union` combine activity in the perceptual field.
@@ -405,15 +405,18 @@ and both evidence lanes when combining or comparing these fields.
 | `overlap(A, B)` | Common witnesses of `part(X, A)` and `part(X, B)`. |
 | `underlap(A, B)` | Common witnesses of `part(A, X)` and `part(B, X)`. |
 | `complement(A, B)` | Given `part(A, B)`, the parts of B left after removing A. The second operand is the whole. |
+| `boundary(A, B)` | A and B share a boundary if and only if some whole W has A and B as parts and has no other part. |
+| `connected(A, B)` | A and B overlap or share a boundary. |
 | `internalIdentity(A, B)` | The parts of A and B agree in both directions. |
 | `externalIdentity(A, B)` | The wholes of A and B agree in both directions. |
 | `isomorphicIdentity(A, B)` | `conjunction(internalIdentity(A, B), externalIdentity(A, B))` |
-| `connected(A, B)` | A and B overlap or share a boundary. This also uses the boundary test. |
+| `referentialIdentity(A, B)` | A and B are the same reference, or their referents are recursively identical under this rule. |
 
-Two cases need more information. Selecting a `boundary` among common wholes
-requires the test for nothing lying between the operands. `referentialIdentity`
-follows references. Two objects can agree in all represented parts and wholes
-without sharing a referent. Both operations remain in the mereology family.
+For `boundary`, start with the common wholes given by `underlap(A, B)`. Keep
+each W whose represented constituent parts are exactly A and B. One such W
+suffices, even if a larger common whole also contains C. This reading counts
+the immediate constituents of W, so a part of A does not itself count as a
+third constituent of W.
 
 **Parthood, typing and implication.** Read `part(A, B)` in English operand order,
 “A is part of B.” For “A is a B,” keep the token first and raise the type before
@@ -431,6 +434,22 @@ generalizations. The raising belongs to the second operand. Recording the
 implication does not fire the consequent. The converse of `part(A, lift(B))`
 is written `whole(lift(B), A)`. Successor may use the same token–type construction.
 Its precise operands remain open.
+
+**Graph reference is implication.** When R refers to T, the directed edge
+from the reference to its referent has the same form as implication.
+
+```text
+reference(R, T) ≡ implies(R, T) ≡ part(R, lift(T))
+```
+
+For example, two distinct references R and S can both imply the same referent T.
+Following those edges establishes `referentialIdentity(R, S)`. A single edge
+from R to T expresses the reference itself. It does not equate R with T.
+
+**Equality ties nodes.** When cognition establishes `A = B`, it ties the nodes
+for A and B. The tie is symmetric. For example, R and S may both refer to T
+while remaining distinct expressions. If equality is established between R
+and S themselves, the tie joins R and S.
 
 **Before adoption.** Check that executing the field operations reconstructs the
 event without requiring a single consolidated concept. Verify that the grammar
