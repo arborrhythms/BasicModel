@@ -8674,7 +8674,7 @@ class SelectedSigma(Layer):
                         pairs.append((sym, j // self.K))
         device = self.value.device
         indices = torch.tensor(pairs, dtype=torch.long, device='cpu').reshape(-1, 2)
-        unique, group = indices.unique(dim=0, return_inverse=True) if pairs else (indices, indices[:, 0])
+        unique, group = indices.unique(dim=0, return_inverse=True) if pairs else (indices, indices.new_empty(0))
         order = torch.argsort(unique[:, 1], stable=True)
         counts = torch.bincount(unique[:, 1], minlength=self.nOutput)
         start = torch.cat((counts.new_zeros(1), counts.cumsum(0)))
@@ -8691,7 +8691,7 @@ class SelectedSigma(Layer):
         )
         self._pile_pairs_cpu = unique
         unique_syms, sym_at = (unique[:, 0].unique(return_inverse=True)
-                               if len(unique) else (unique[:, 0], unique[:, 0]))
+                               if len(unique) else (unique.new_empty(0), unique.new_empty(0)))
         self._pile_unique_symbols = (unique_syms.to(device), sym_at.to(device))
         self._back_lanes_cache = None
         return self._pile_indices
@@ -8855,8 +8855,10 @@ class SelectedSigma(Layer):
             routes = torch.where(held, 0., routes)
         norms = sums.new_zeros(sums.shape[0], 1, routes.shape[-1]).index_add(0, rows, routes.square())
         norm_floor = 2.0 ** -44 if sums.dtype != torch.float16 else 2.0 ** -6
-        normalized = target / torch.where(norms > norm_floor, norms, 1.)
-        sent = (normalized[rows] * routes).sum(-1)
+        # A single route at full presence must invert to exactly one.
+        # Divide its squared weight by the same product used in the norm.
+        denominator = torch.where(norms > norm_floor, norms, 1.)
+        sent = ((target[rows] * routes) / denominator[rows]).sum(-1)
         recovered = sums.new_zeros(len(symbols), sent.shape[1]).index_add(0, at, sent)
         pos = torch.searchsorted(symbols, asked).clamp_max(len(symbols) - 1)
         found = torch.where((symbols[pos] == asked)[:, None], recovered[pos], 0.)
@@ -19844,25 +19846,11 @@ class Error:
         sums in each cell, summed over cells and channels; the levels are
         weighed ``1/2`` at ``L``, halving up to ``1/2^L`` at levels 1 and 0.
         Returns the match ``K`` and the input's total amount, ``[B]``."""
-        put, wanted = put.clamp_min(0), wanted.clamp_min(0)
-        for axis in axes:
-            size = 1 << max(0, (max(put.shape[axis], wanted.shape[axis]) - 1).bit_length())
-            pads = lambda t: [0, 0] * (t.ndim - 1 - axis) + [0, size - t.shape[axis]]
-            put, wanted = F.pad(put, pads(put)), F.pad(wanted, pads(wanted))
-        total = wanted.flatten(1).sum(-1)
-        levels = max(put.shape[axis].bit_length() - 1 for axis in axes)
-        match = lambda: torch.minimum(put, wanted).flatten(1).sum(-1)
-        if levels == 0:
-            return match(), total
-        K = match() / 2
-        for level in range(levels - 1, -1, -1):
-            for axis in axes:
-                if put.shape[axis] > 1:
-                    shape = list(put.shape)
-                    shape[axis:axis + 1] = [shape[axis] // 2, 2]
-                    put, wanted = put.reshape(shape).sum(axis + 1), wanted.reshape(shape).sum(axis + 1)
-            K = K + match() / (1 << (levels - level + 1 if level else levels))
-        return K, total
+        from PyramidMatch import compiled_match, match
+
+        if torch.compiler.is_compiling():
+            return compiled_match(put, wanted, list(axes))
+        return match(put, wanted, axes)
 
     def pyramid(self, name, put, wanted, *, axes=(1,), **options):
         """Register the error of a content put back against the input's as

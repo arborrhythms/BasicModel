@@ -102,3 +102,46 @@ def test_the_time_of_one_call():
         for _ in range(10):
             Error.pyramid_match(put, wanted)
         print(f'{name}: {places} places x 128 channels, one call {1000 * (time.perf_counter() - begin) / 10:.2f} ms')
+
+
+def test_compiled_pyramid_reuses_forward_and_backward_across_widths():
+    from functorch.compile import make_boxed_func
+    from torch._dynamo.backends.common import aot_autograd
+    graphs = []
+
+    def capture(graph, inputs):
+        graphs.append(graph)
+        return make_boxed_func(graph.forward)
+
+    compiled = torch.compile(Error.pyramid_match, backend=aot_autograd(
+        fw_compiler=capture, bw_compiler=capture), fullgraph=True)
+    for n, m in ((4, 6), (7, 5), (8, 9), (17, 13)):
+        # Ties, negatives and unequal lengths exercise the derivatives of
+        # minimum and clamp, including partial cells at the right edge.
+        put, wanted = (torch.arange(3 * width, dtype=torch.float64).remainder(7).sub(2)
+                       .reshape(1, width, 3).requires_grad_() for width in (n, m))
+        for field in (put, wanted):
+            torch._dynamo.mark_dynamic(field, 1)
+        actual = compiled(put, wanted)
+        expected = reference(put[0], wanted[0])
+        for batch_value, scalar in zip(actual, expected, strict=True):
+            torch.testing.assert_close(batch_value[0], scalar, rtol=0, atol=0)
+        def gradients(values):
+            return torch.autograd.grad(values[0] * .75 - values[1] * .125, (put, wanted))
+
+        torch.testing.assert_close(gradients(actual), gradients(expected), rtol=0, atol=0)
+    assert len(graphs) == 2  # one forward, one backward for all four width pairs
+
+
+
+def test_compiled_pyramid_preserves_integral_counts_and_mixed_gradients():
+    compiled = torch.compile(Error.pyramid_match, backend='aot_eager', fullgraph=True, dynamic=True)
+    for width in (1, 5, 9):
+        counts = torch.arange(width, dtype=torch.int32).reshape(1, width, 1)
+        amount = counts.to(torch.float64).add(.5).requires_grad_()
+        for fields in ((counts, counts), (counts, amount), (amount, counts)):
+            actual, expected = compiled(*fields), Error.pyramid_match(*fields)
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+            if actual[0].requires_grad:
+                grad = lambda pair: torch.autograd.grad(sum(pair).sum(), amount)[0]
+                torch.testing.assert_close(grad(actual), grad(expected), rtol=0, atol=0)
