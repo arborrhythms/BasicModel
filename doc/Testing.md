@@ -817,6 +817,21 @@ baseline. Their counts overlap the default suite.
   new parthood arms painted strokes but missed the required yes/no pair.
   The structural results alone do not qualify either lesson.
 
+### Proper parthood and spoken answers
+
+The native learner learned to repeat “yes” and “no” after one pass over the two words. In a separate relational lesson with familiar words, before practice it returned “part” on all six practice and all three held-out questions. After each of four passes every answer on both splits was empty. The post-Sleep held-out score was 0/3. The narrower three-arm exam also missed the positive and its converse whether `imagine` was withheld, available from the start, or introduced halfway through. Each arm selected `act` on both held-out inputs.
+
+The directional diagnostic used six balanced practice cases and six separate balanced held-out cases. The reciprocal pair asks “ef part ab ef” and “ab ef part ef” over the same multiset of words. The partial-overlap and disjoint controls keep their positive partner’s whole and match its operand lengths. For each of three evaluations, before practice and after one and two passes, the diagnostic repeated the first held-out case against the same restored state. That repeat agreed exactly on every observed field and decision.
+
+| Maximum absolute difference between the reciprocal cases, over the path | Before practice | After one pass | After two passes |
+| --- | ---: | ---: | ---: |
+| Percept representation | 0.018713 | 0.010930 | 0.011294 |
+| Encoded cognitive fields | 0.000036 | 0.018101 | 0.000076 |
+| STM encoding | 0 | 0 | 0 |
+| Action menu | 0.000000019 | 0.000020072 | 0.000000276 |
+
+All 21 observed paths (three evaluations × six held-out cases plus their repeat) took `act` once at the opening, chose `look` 63 times, then chose `done`. Each painted one stroke and returned an empty string. None enqueued an operand, composed a relation, or chose `imagine`. Scores across the six distinct cases were 0/6 at each checkpoint. At the opening before practice, both reciprocal cases had identical encoded inputs and action menus. Later differences in the input and attention state never reached a second stroke. This was one unseeded run with no supplied reading or action policy.
+
 ## X18 integrated CPU checks
 
 The [original CPU sweep](plans/2026-12-12-cpu-sweep-a19bdf1653.md) predates

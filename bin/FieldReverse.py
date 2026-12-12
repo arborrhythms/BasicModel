@@ -477,8 +477,19 @@ def spelling_scores(held, kept, inventory):
         # Equally supported forms compete on the code match alone. When
         # none has positive evidence the mixture still supplies the match.
         support = held.index_select(0, spelled).permute(1, 2, 0).to(dtype).clamp_min(0.)
-        peak = support.amax(-1, keepdim=True)
-        return torch.maximum(isolated, nested) + (support - peak) / peak.clamp_min(1.)
+        # Match the same two hypotheses in the native row basis too.
+        # Correlated learned codes can conceal which rows were active. The
+        # row-space cosine counts each constituent once, regardless of its
+        # code norm, and normalizes wholes by the size of their support.
+        magnitude = support.norm(dim=-1, keepdim=True)
+        part_support = held.index_select(0, parts).permute(1, 2, 0).to(dtype).clamp_min(0.)
+        pooled = support.index_add(-1, wholes, part_support)
+        size = codes.new_ones(len(codes)).index_add(0, wholes, codes.new_ones(len(wholes)))
+        norm = magnitude.clamp_min(1e-8)
+        single = (isolated + support / norm) / 2
+        combined = (nested + pooled / (norm * size.sqrt())) / 2
+        return torch.where(magnitude > 0, torch.maximum(single, combined),
+                           torch.maximum(isolated, nested))
 
 
 def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None, concepts=None):
