@@ -403,6 +403,10 @@ def test_43_kept_sentence_field_retains_its_occurrence_reference(tmp_path, monke
         # training); the lesson's episodes are forgotten, its weights kept.
         present(model, ['alpha'] * 16, model.getOptimizer(lr=1e-3))
         model.symbolSpace.ltm_store.reset()
+        # Keep the leaf at the close as well as during composition. An
+        # additional inference can produce a different, derived meaning.
+        from meaning_fixtures import replay_thought_plan
+        replay_thought_plan(model, monkeypatch, lambda *args, **kwargs: None)
         inputs = model.inputSpace.prepInput(['alpha'])
         model.runBatch(train=False, batchSize=1, split='runtime',
                        batch_override=(inputs, torch.zeros(1, 1, 0)))

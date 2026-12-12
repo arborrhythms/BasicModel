@@ -53,7 +53,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `done` | A. End the operator loop for the current sentence. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
 | `recall` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
 | `exist` | S2. The evidence the description itself carries. | [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py) |
-| `is-a`, `has-a` | S2. Graded containment; written as a Π or a Σ relation. | [test_directed_definition_queues_one_bridge](../test/test_item18_operators_a.py) |
+| `is-a`, `has-a` | S2. Graded containment; written as a Π or a Σ relation. | [test_directed_definition_keeps_one_edge_for_sleep](../test/test_item18_operators_a.py) |
 | `define` | S2. Equality of the two codes; both directions written. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |
 | `infer`, `inferBackward` | S2. A rule applied to a premise; a rule's antecedent sought as a subgoal. | [test_backward_writes_unknown_question_then_forward_uses_filled_premise](../test/test_thought_infer.py) |
 | `intuit` | S2. The learned intuition deposits into the knowing field. | [test_intuit_deposits_its_intuited_basic_block_then_closes](../test/test_item18_shared_expectation.py) |

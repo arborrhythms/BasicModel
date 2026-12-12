@@ -11,13 +11,18 @@ from test_item16_scene_field import known, present
 
 
 def _cognize_round(owner, prior_opening):
-    """Run one focused cognitive round over the opening field and update post-cognition delay."""
+    """Let order one cognize the previous opening and retain the other orders' opening values."""
     opened = owner._concept_delay_opening[:, :, None, :]
     with torch.no_grad():
         post = IntensionProcess.process(
             owner, opened, previous=prior_opening,
             include_wholes=True, include_parts=False,
         ).squeeze(2)
+        # Multiple orders can otherwise encode the same prefix independently
+        # in this one upwards pass. The intervention trains and tests the
+        # first lift with all other delay coordinates held at the opening.
+        lo, hi = owner.order_slice(1)
+        post = torch.cat((opened[:lo, :, 0], post[lo:hi], opened[hi:, :, 0]))
         if getattr(owner, '_concept_delay_post', None) is not None:
             owner._concept_delay_post.copy_(post)
     return post
@@ -59,12 +64,16 @@ def test_exchange_order_one_after_b_swaps_the_exit_from_a(tmp_path, monkeypatch)
                 oz_opt.zero_grad()
                 loss_oz.backward()
                 oz_opt.step()
-        first_order = seats[predictor._bank_orders == 1]
-        assert len(first_order) >= 8 and owner.percept_delay
+        first_order_seats = seats[predictor._bank_orders == 1]
+        assert len(first_order_seats) >= 8 and owner.percept_delay
+        # Delay buffers are in physical concept coordinates. Exchange the
+        # whole native order, including concepts without a principal symbol.
+        lower, upper = owner.order_slice(1)
+        first_order = slice(lower, upper)
 
         # Wire a small distributed pool of Order-1 rows to read B currently and P/Q delayed,
         # leaving their weights at their random initialization and relying on native placement codes.
-        pool = first_order[:8].tolist()
+        pool = first_order_seats[:8].tolist()
         book = owner.similarity_codebook
         derived = getattr(book, 'mereology', None)
         with torch.no_grad():
@@ -120,11 +129,18 @@ def test_exchange_order_one_after_b_swaps_the_exit_from_a(tmp_path, monkeypatch)
                     cur_post = _cognize_round(owner, prev_open)
                     if step_idx == 2:
                         # Entry A -> next step will be C or D, conditioned on B's post-cognition state.
-                        b_open, b_post = prev_open.clone(), prev_post.clone()
+                        b_post = prev_post.clone()
                         a_open = cur_open.clone()
                     elif step_idx == 3:
                         episodes.append((b_post, a_open, cur_open.clone()))
                     prev_open, prev_post = cur_open, cur_post
+
+        # P and Q may distinguish the target through order one only.
+        # A differing opening would let the predictor identify its exit
+        # without using the exchanged memory at all.
+        torch.testing.assert_close(episodes[0][0][:lower], episodes[1][0][:lower], atol=0., rtol=0.)
+        torch.testing.assert_close(episodes[0][0][upper:], episodes[1][0][upper:], atol=0., rtol=0.)
+        torch.testing.assert_close(episodes[0][1], episodes[1][1], atol=0., rtol=0.)
 
         # Train the shared symbol predictor on the observed A -> C/D transitions conditioned on B's post-cognition field.
         ep_reads = [
@@ -179,7 +195,7 @@ def test_exchange_order_one_after_b_swaps_the_exit_from_a(tmp_path, monkeypatch)
                         prev_open = cur_open
                     torch.testing.assert_close(owner._concept_delay_post[first_order], histories[index])
                     if exchange:
-                        owner._concept_delay_post.index_copy_(0, first_order, histories[1 - index])
+                        owner._concept_delay_post[first_order].copy_(histories[1 - index])
                     previous = opening_symbol_reading(owner, owner._concept_delay_post)[seats].transpose(0, 1).clone()
                     show('a', False)
                     current = opening_symbol_reading(owner, owner._concept_delay_opening)[seats].transpose(0, 1)

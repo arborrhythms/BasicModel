@@ -112,6 +112,21 @@ def test_stimulation_reads_positive_and_negative_meaning_lanes_independently():
     torch.testing.assert_close(field.evidence[:, 0, 0], torch.tensor([[.3, .8], [0., 0.]]))
 
 
+def test_thought_records_accept_each_native_executors_evidence_kind():
+    from dataclasses import replace
+    from Meaning import ConceptualMeaning
+    from Queries import THOUGHT_EXECUTORS
+    from Thoughts import ThoughtRecord
+
+    meaning = ConceptualMeaning.from_description(torch.ones(8))
+    for operation, descriptor in THOUGHT_EXECUTORS.items():
+        record = ThoughtRecord(1, 0, 'thought', 0, meaning,
+                               operation=operation, evidence_kind=descriptor.evidence_kind)
+        assert record.evidence_kind == descriptor.evidence_kind
+    with pytest.raises(ValueError, match='unknown thought evidence kind'):
+        replace(record, evidence_kind='unregistered')
+
+
 def test_thought_faces_have_exact_ltm_method_grants():
     from Queries import THOUGHT_EXECUTORS
     expected = dict(bind=('bind_reference',), isPart=('relation_evidence',),

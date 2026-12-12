@@ -14,8 +14,16 @@ import math
 import torch
 
 from Meaning import ConceptualMeaning, _freeze_metadata, require_sentence_tensor
-from Queries import ThoughtResult
+from Queries import THOUGHT_EXECUTORS, ThoughtResult
 from What import LTMSlot, WhatSlotOperation
+
+
+# Native operations declare the evidence they can put in the chronology.
+# Keep additional evidence emitted by individual results and older records.
+_RECORD_EVIDENCE_KINDS = frozenset(d.evidence_kind for d in THOUGHT_EXECUTORS.values()) | {
+    "fact", "question", "observation", "estimate", "concept-codebook", "implication",
+    "conceptual-presence", "pervasion",
+}
 
 
 @dataclass(frozen=True)
@@ -111,22 +119,8 @@ class ThoughtRecord:
                                     "thought semantic delta must be finite and non-negative")
         elif not math.isfinite(float(raw_delta)) or raw_delta < 0:
             raise ValueError("thought semantic delta must be finite and non-negative")
-        if self.evidence_kind not in (
-            "unverified",
-            "inference",
-            "fact",
-            "question",
-            "observation",
-            "estimate",
-            "taxonomy",
-            "meronymy",
-            "retrieval",
-            "concept-codebook",
-            "conceptual-identity",
-            "subgoal", "definition", "implication", "containment", "truth",
-            "presence", "conceptual-presence", "gain", "reference", "intuition", "pervasion",
-        ):
-            raise ValueError("unknown thought evidence kind")
+        if self.evidence_kind not in _RECORD_EVIDENCE_KINDS:
+            raise ValueError(f"unknown thought evidence kind {self.evidence_kind!r}")
         if self.result is not None:
             if not isinstance(self.result, ThoughtResult):
                 raise TypeError("thought result requires a checked ThoughtResult")

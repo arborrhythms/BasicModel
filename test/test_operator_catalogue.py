@@ -423,7 +423,7 @@ LINKED_BEHAVIOR = {
     'extend intend': 'test_extend_illuminates_parts_and_wholes_without_sibling_bleed',
     'intersection union': 'test_graph_intersection_union_and_overlap_with_visualize',
     'nothing everything': 'test_nothing_and_everything_darken_and_illuminate_field',
-    'is-a has-a': 'test_directed_definition_queues_one_bridge',
+    'is-a has-a': 'test_directed_definition_keeps_one_edge_for_sleep',
     'act': 'test_act_reads_live_symbols_without_popping_stm',
     'imagine': 'test_imagine_falls_through_every_order_and_fills_the_sensory_buffer',
     'noun verb': 'test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs',
