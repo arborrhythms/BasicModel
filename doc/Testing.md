@@ -2125,3 +2125,82 @@ The rerun with the additional same-opening probe regression passed
 25/25 in `20261213-073623-0a091d` (218.4 s, 1.95 GiB peak). Across
 the four final targeted runs, 162 passed, zero failed and zero skipped.
 The full default sweep was not run.
+
+### Sigma placement and monotonicity audit
+
+2026-12-13, CPU, one OpenMP and MKL thread. These are offline diagnostics.
+No change to live placement, the optimizer, evidence subtraction or negation.
+Run from the checkout with `BASICMODEL_DEVICE=cpu`.
+
+```sh
+.venv/bin/python bin/probe_concept_movement.py --model data/MM_early.xml
+.venv/bin/python bin/probe_concept_monotonicity.py --model data/MM_early.xml --resume "$CHECKPOINT"
+```
+
+Both programs accept an optional compatible checkpoint. The movement runs
+started from the two untrained SharedEncoding students. Each learned eleven
+simultaneous pairs in a fresh order. After reload the probe held all learned
+weights fixed and replaced only anonymous Sigma positions, separately by
+order. Symbols supplied scalar evidence and had no positions. This tests
+the immediate effect of placement on the first opening. It does not test
+the effects of retraining with a new rule or the final motor answer.
+
+For each Sigma head, take the strongest positive response at the common
+instant. In the Pi variant use its principal symbol's positive response.
+Center each head across the eleven observations. Take the mean pair product
+of the deviations, zeroing the diagonal. At each of eleven simultaneous
+steps add 0.1 times the sum of the coefficients times the corresponding
+peer-minus-self directions. Retain the existing radius. No unit cube
+constraint was added. The balanced variant lowers the larger of each row's
+positive and negative totals to match the smaller. The gain control divides
+the entire coefficient matrix by the largest absolute row sum, when nonzero.
+
+| Order-zero movement signal | Mean cosine of seats 1 / 2 | Total displacement 1 / 2 |
+| --- | ---: | ---: |
+| Initial positions | 0.659728 / 0.659728 | 0 / 0 |
+| Current training rule | 0.954213 / 0.948828 | 3.214 / 3.117 |
+| Centered Sigma | 0.659729 / 0.659746 | 0.000071 / 0.000367 |
+| Balanced Sigma | 0.659729 / 0.659728 | 0.000046 / 0.000057 |
+| Balanced Sigma with shared gain | 0.658306 / 0.658584 | 0.476 / 0.312 |
+| Centered Pi | 0.659729 / 0.659730 | 0.000002 / 0.000018 |
+| Balanced Pi with shared gain | 0.659728 / 0.659728 | 0 / 0 |
+
+Displacement is the Frobenius norm of the change in the 64 head positions.
+At each order with an outgoing Pi, all 4,032 off-diagonal Pi coefficients
+were positive in both runs. Equalizing the two totals therefore gave zero
+movement. With the Sigma gain control, cycling the intensity observations
+through the ten wrong pairings changed the final positions by an average
+of 0.499 and 0.343. The control was sensitive to the pairing, but neither
+student gained a correct nearest match at Pi over the initial positions.
+For every rule, the nearest intensity to each word was correct for 1/11
+and 2/11 words respectively. Mean matched minus mismatched cosine at Pi
+was below 0.000001 in magnitude. These are similarity probes, not naming
+scores.
+
+**Monotonicity fails without an explicit negate call.** Two separate
+checkpoints after eleven paired presentations gave counterexamples on
+seated inputs at orders zero, one and two. On the first student's
+order-one full row 55, holding input 50 and the bias at one and raising
+input 71 from 0.138206 to 0.414618 lowered support from 0.005565 to
+0.003519. Of 5,056 full order-one weights on occupied preceding-order
+columns, 2,498 and 2,530 were negative. The signed linear combination in
+`SparseSigma4._sums` permits inhibition before tanh.
+
+With the same factors present, both field Pi layers, Pi4 and
+`Sigma4(nonneg=True)` showed no decreases in the sampled ordered inputs.
+The default standalone signed Sigma4 also admitted decreases. A change of
+support is different. `ConceptEvidence.colocate` omits an absent factor.
+At the same instant, an existing factor of 0.8 yields 0.8 alone, 0.2 with
+a new factor of 0.25 and 0.4 when that factor rises to 0.5.
+
+The coordinate order of the positions requires its own check. Both updates
+moved (1, 1) to about (1.03471, 0.96404) while (1, 2) stayed fixed in
+the four-head example in the monotonicity probe. This breaks an initial
+containment even with equal attraction and repulsion. Preserving an order
+under a read and maintaining it during learning are distinct requirements.
+
+Bounded CPU run `20261213-113354-9a2b2b` passed 126/126 cases, zero
+failures or skips (16.0 s worker, 0.45 GiB peak). This covers 114
+documentation checks and 12 placement, fixed-support Pi, positive Sigma
+and negation checks. The two probes separately report counterexamples to
+the broader monotonicity claim. The full default sweep was not run.
