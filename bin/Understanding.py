@@ -380,7 +380,6 @@ class ConceptualField:
     # readings]``, where the field was read by the order-zero Sigma: the
     # way back reads it where the chart saturates (NumericPercepts.reverse).
     sums: Any = None
-    candidates: Any = None
     what: Any = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
@@ -402,8 +401,6 @@ class ConceptualField:
         object.__setattr__(value, 'said', self.said)
         object.__setattr__(value, 'primed', None)
         object.__setattr__(value, 'sums', None)
-        object.__setattr__(value, 'candidates', None if self.candidates is None else
-                           self.candidates * weights[None, :, :, None])
         return value
 
     def detached(self):

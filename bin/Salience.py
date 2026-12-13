@@ -92,7 +92,8 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     values = torch.where(concepts >= 0, concepts, 0.)
     if not getattr(store, '_thing_columns', False) or not len(store.orders):
         return (values, torch.zeros_like(values)) if return_delayed else values
-    if not torch.compiler.is_compiling() and not store.nnz:
+    if not torch.compiler.is_compiling() and not store.nnz and not any(
+            hasattr(layer, 'full_start') for layer in store.orders):
         return (values, torch.zeros_like(values)) if return_delayed else values
     V, B = values.shape[:2]
     device = values.device
@@ -114,17 +115,20 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     compiling = torch.compiler.is_compiling()
     delayed_trace = values.new_zeros(N + 1, *values.shape[1:]) if return_delayed else None
     for order, sigma in reversed(list(zip(store._order_of_sigma, store.orders))):
-        if not compiling and not sigma.nnz:
+        full = hasattr(sigma, 'full_start')
+        if not compiling and not sigma.nnz and not full:
             continue
         layout = sigma._compact_layout(device)
         act_rows = layout['act_out_rows']
+        if full:
+            act_rows = torch.cat((act_rows, sigma.candidate_indices() + sigma.full_start))
         if not act_rows.shape[0]:
             continue
         lo = store.order_start(order)
         target_act = values.index_select(0, lo + act_rows)
         active_act = target_act.detach().amax(-1) > 0
-        cols = layout['act_uniq_owners']
-        delayed_cur = (_get_delayed() if (has_delayed and layout['act_has_delayed'])
+        cols = torch.arange(store.nInput, device=device) if full else layout['act_uniq_owners']
+        delayed_cur = (_get_delayed() if (has_delayed and (full or layout['act_has_delayed']))
                        else previous)
         lanes_sub = store.column_lanes_of(cols, values, delayed_cur)
         use_four_route = (not sigma.negation.scale) or (getattr(sigma, 'four_routes', None) is not None)
@@ -145,7 +149,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             else:
                 difference = wanted.to(log_dtype) - stand.to(log_dtype)
             difference = difference.to(values.dtype)
-            if transpose or not layout['held_uniq_owners'].shape[0]:
+            if full or transpose or not layout['held_uniq_owners'].shape[0]:
                 # Pivot-free Sigma, explicit transpose mode, or missing held pivots falls back to normalized transpose.
                 changed_cols, changed_vals = sigma.back_lanes(
                     signed_lanes(torch.where(active_act, difference, 0.)), act_rows)

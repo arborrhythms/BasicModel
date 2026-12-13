@@ -202,34 +202,42 @@ def join(model, sid, field):
         lanes[-1, :, 0, 0] = lanes.new_tensor([value is not None for value in values])
     if rows and owner.percept_delay:
         owner.delayed_percepts(lanes, rows, present_only=True)
-    dense = field.candidates
-    if dense is not None:
-        # Text and scalar share one Sigma. Keep the separate readings
-        # for attribution, joining them for the next order's symbol Pi.
-        sigma = owner.order_zero
-        scale = sigma.candidate_weight[:, rows].norm(dim=0).clamp_min(1e-8)
-        right = sigma.candidate_rows(lanes / scale[:, None, None, None], rows)
-        dense = torch.cat((dense, right.to(dense)), 2)
+    # Read the scalar with the same Sigma and the same inventory as text.
+    from SentenceField import inventory
     scalar = reading(owner, points)
-    # An actual scalar belongs to the opening's half-open interval.
-    # A zero is observed. Only a missing input has no interval.
+    caps = owner._field_caps()
+    # A declared collection can be present only in the scalar modality.
+    # Merge those identities into the packed order-zero block before
+    # applying the shared Sigma. Preserve all higher-order addresses.
+    ids, text = field.concept_ids, field.evidence
+    if len(scalar.concept_ids):
+        zero = ids[:caps[0]]
+        extra = scalar.concept_ids[~torch.isin(scalar.concept_ids, zero)]
+        if len(extra):
+            if ids.ndim == 2:
+                extra = extra[:, None].expand(-1, B)
+            ids = torch.cat((zero, extra, ids[caps[0]:]))
+            text = torch.cat((text[:caps[0]], text.new_zeros(len(extra), *text.shape[1:]), text[caps[0]:]))
+            caps = (caps[0] + len(extra), *caps[1:])
+    addresses = inventory(owner, replace(field, concept_ids=ids))
+    if addresses.ndim == 1:
+        addresses = addresses[:, None].expand(-1, B)
+    native = owner.order_zero_field(lanes, rows, addresses)
+    for i, cid in enumerate(scalar.concept_ids):
+        native = torch.where((ids.reshape(len(ids), -1) == cid)[..., None, None],
+                             scalar.evidence[i:i+1], native)
+    E = field.evidence.shape[2]
+    evidence = torch.cat((text, native.to(text)), 2)
+    width = owner.basic_percepts.width
     scalar_when = field.when.new_tensor([
         [[tick, tick + 1]] if value is not None else [[-1, -1]] for value in values])
-    # The modalities share concept identities, but retain separate readings.
-    ids = sorted({int(cid) for source in (field, scalar) for cid in source.concept_ids.flatten() if int(cid) >= 0})
-    E = field.evidence.shape[2]
-    evidence = field.evidence.new_zeros(len(ids), B, E+1, 2)
-    for batch in range(B):
-        for source, target in ((field, slice(0, E)), (scalar, slice(E, E+1))):
-            column = source.concept_ids if source.concept_ids.ndim == 1 else source.concept_ids[:, batch]
-            for index, cid in enumerate(column.tolist()):
-                if cid >= 0:
-                    evidence[ids.index(cid), batch, target] = source.evidence[index, batch]
-    width = owner.basic_percepts.width
     left = field.what if field.what is not None else points.new_zeros(B, E, width)
     what = torch.cat((left, points[..., :width].to(left)), 1)
     wires = None if field.wires is None else torch.cat(
         (field.wires, where.to(field.wires).expand(B, 1, -1) * (scalar_when[..., :1] >= 0)), 1)
-    return ConceptualField(field.concept_ids.new_tensor(ids), evidence,
+    joined = ConceptualField(ids, evidence,
         torch.cat((field.where, scalar.where), 1),
-        torch.cat((field.when, scalar_when), 1), None, wires=wires, candidates=dense, what=what)
+        torch.cat((field.when, scalar_when), 1), None, wires=wires, what=what)
+    updated, _, _ = owner._compose_at_rows(evidence[:caps[0]], caps, addresses, packed=True,
+                                          reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2))
+    return replace(joined, evidence=updated, what=None)

@@ -15046,6 +15046,36 @@ class ConceptualSpace(Space):
     #: factor at the floor.
     INTUIT_ROW_START = 2
 
+    def seat_full_rows(self):
+        """Give dense receptive fields ordinary concept rows and principal symbols.
+
+        No vocabulary or observation is involved. Addresses are fixed before
+        the first optimizer, compiled read or checkpoint load.
+        """
+        store = self._concept_allocator.layer(0)
+        if not self.order_zero.n_candidates or not hasattr(store, 'field_pi'):
+            return
+        for sigma in (self.order_zero, *store.orders):
+            order = sigma.candidate_order
+            pi = store.field_pi[order]
+            lo, hi = self.order_slice(order)
+            count = sigma.n_candidates
+            if not count:
+                continue
+            first = lo + store._row_next.get(lo, 0)
+            if first + count > hi or any(r in store._tensor_row_keys for r in range(first, first + count)):
+                raise ValueError(f'no room for full receptive fields at order {order}')
+            ids = self._new_concepts(count, context='initial layer population')
+            for row, cid in enumerate(ids, first):
+                self._declare_concept_row(order, cid, seat=row)
+            sigma.seat_candidates(order, first)
+            sigma.full_start = first - lo
+            if order:
+                sigma.source_range = self.order_slice(order - 1)
+            if pi.n_candidates:
+                pi.seat_candidates(order, first)
+                pi.full_start = first - lo
+
     def install_order_zero(self):
         """Order zero after its Pi: the Sigma (``order_zero``) over the basic
         percepts' values, each from 0 to 1, by the order-zero concepts, each
@@ -15073,7 +15103,6 @@ class ConceptualSpace(Space):
         else:
             sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
                                   nonlinear=self.nonlinear)
-        sigma.seat_candidates(0, int(self.nVectors))
         sigma.enable_stated()
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
@@ -15527,8 +15556,7 @@ class ConceptualSpace(Space):
         """
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
-        options = dict(candidate_inputs=(lanes, inputs)) if sigma.n_candidates else {}
-        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, presence=True, **options)
+        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, presence=True)
 
     def add_concept_feature(self, row, tower, feature, *, negated=False):
         """A declared member of an order-zero concept. A literal on a basic
@@ -16005,6 +16033,9 @@ class ConceptualSpace(Space):
         inputs = set(percepts)
         sigma = getattr(self, 'order_zero', None)
         rows = {row for row, source in sigma.entry_pairs() if source in inputs} if sigma is not None else set()
+        for layer in (sigma, *store.orders):
+            if hasattr(layer, 'full_start'):
+                rows.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates))
         parents = {}
         behind = self._behind_of(store)
         for target, column in store._index:
@@ -16090,6 +16121,9 @@ class ConceptualSpace(Space):
         names, live = seated_names(_concept_alloc_of(self), S, rows_t)
         blocks = self._order_caps()[:orders]
         blocks = tuple(blocks) + (0,) * (orders - len(blocks))
+        for sigma in (self.order_zero, *store.orders):
+            if hasattr(sigma, 'full_start'):
+                reached[sigma.candidate_start:sigma.candidate_start + sigma.n_candidates] = True
         reached = reached & live[:, None]
         # Orders above the configured reading depth have no field seat.
         reached[sum(blocks):] = False
@@ -16375,8 +16409,7 @@ class ConceptualSpace(Space):
         """Return both lanes of filtered ``order_zero`` concepts using ``[min(s_0, x), min(s_1, x)]``."""
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
-        options = dict(candidate_inputs=(lanes, inputs)) if sigma.n_candidates else {}
-        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True, **options)
+        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, filtered_presence=True)
 
     def _read_percept_rows(self, perception, rows, *, publish, keep, present_only=False, row_filter=None,
                            proprio=None):
@@ -16765,16 +16798,24 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
-    def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None):
+    def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None, support=None):
         """Pool selected seats per source order, independently for each stream.
 
-        Temporary products feed back through their coordinate weights and
-        the same codes. The bias and delayed columns bypass the field.
+        Full and indexed products share the symbol columns. The bias and
+        delayed columns bypass the field.
         """
         from Symbols import FieldPi
         ids = torch.arange(store.nInput, device=field.device)
         columns = store.column_lanes_at(ids, field, addresses, delayed)
         codes = self._field_codes(rows=addresses).transpose(0, 1).to(field).clamp(0, 1)
+        # A live field supplies its own magnitude. Read the same direction
+        # for each occupied seat, independently of a durable trust radius.
+        geometry = getattr(self.similarity_codebook, 'mereology', None)
+        if geometry is not None and geometry.meaning_pairs:
+            start = geometry.percept_event_width
+            direction = geometry.positive_directions(addresses.clamp_min(0)).to(field)
+            codes = torch.cat((codes[..., :start], direction,
+                               codes[..., start + geometry.meaning_pairs:]), -1)
         results = []
         lo = 0
         for order, layer in enumerate(store.field_pi):
@@ -16789,21 +16830,15 @@ class ConceptualSpace(Space):
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
-            symbols, dense = layer(pooled, columns[lo:hi])
-            if dense is not None:
-                weights = layer.candidate_weight.to(field).clamp_min(0)
-                routes = (codes @ weights.T) * valid[..., None]
-                candidates = dense * layer.candidate_gain.to(field)[:, None, None, None]
-                # Matmul may return bf16 routes under autocast while the
-                # candidate gains retain the field dtype in the native loop.
-                feedback = torch.einsum('sbk,kblp->sblp', routes.to(candidates), candidates)
-                symbols = symbols + store._gather_field_rows(feedback, addresses - lo,
-                                                            ids[:hi-lo], hi-lo)
+            symbols, _ = layer(pooled, columns[lo:hi])
+            if support is not None and order == 0:
+                from ConceptEvidence import colocate
+                symbols = colocate(symbols, support)
             results.append(symbols)
             lo = hi
         return torch.cat((*results, columns[lo:])), ids
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None, support=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -16814,7 +16849,7 @@ class ConceptualSpace(Space):
         store = _concept_alloc_of(self).layer(0)
         if getattr(store, '_thing_columns', False):
             width = end - start
-            if width <= 0 or not len(store.orders) or (not torch.compiler.is_compiling() and not store.nnz):
+            if width <= 0 or not len(store.orders):
                 return field.new_zeros(max(width, 0), *field.shape[1:])
             B = field.shape[1]
             addresses = addresses.to(field.device)
@@ -16824,7 +16859,7 @@ class ConceptualSpace(Space):
             per_order = []
             compiling = torch.compiler.is_compiling()
             for order, sigma in zip(store._order_of_sigma, store.orders):
-                if not compiling and not sigma.nnz:
+                if not compiling and not sigma.nnz and not hasattr(sigma, 'full_start'):
                     continue
                 if target_order is not None and order != target_order:
                     continue
@@ -16846,27 +16881,19 @@ class ConceptualSpace(Space):
                 return delayed_holder[0]
 
             delayed = _get_delayed() if (has_delayed and has_delayed_cols) else previous
-            # Dense rows see every seated concept, even when no sparse row
-            # has yet acquired its delayed column. Keep their rows transient.
-            pi = store.symbol_table.pi
-            candidate_options = {}
+            # A full row sees all legal columns, including delayed
+            # ones without sparse entries. All rows use the same symbols.
             field_columns = None
             if hasattr(store, 'field_pi'):
-                field_columns, candidate_ids = self._field_pi_columns(
-                    store, field, addresses, _get_delayed(), target_order, bands)
-                values_sub = field_columns.index_select(0, cols)
-                candidate_options['candidate_inputs'] = (field_columns, candidate_ids)
+                field_columns, all_cols = self._field_pi_columns(
+                    store, field, addresses, _get_delayed(), target_order, bands, support)
+                if any(hasattr(s, 'full_start') for s, _ in per_order):
+                    cols = all_cols
+                    values_sub = field_columns
+                else:
+                    values_sub = field_columns.index_select(0, cols)
             else:
                 values_sub = store.column_lanes_at(cols, field, addresses, delayed)
-            if pi.n_candidates:
-                ids = torch.arange(store._room, device=field.device)
-                concepts = store._gather_field_rows(field, addresses, ids, store._room)
-                symbols = pi(concepts, ids, (), include_candidates=True)
-                candidate_ids = torch.arange(store.nInput, device=field.device)
-                columns = store.column_lanes_at(candidate_ids, field, addresses, _get_delayed())
-                present = columns[:store._room] + pi.candidate_feedback(symbols, ids)
-                candidate_values = torch.cat((present, columns[store._room:]))
-                candidate_options['candidate_inputs'] = (candidate_values, candidate_ids)
             obs_cache = {}
 
             def _obs_for(sigma_layer):
@@ -16890,7 +16917,7 @@ class ConceptualSpace(Space):
             total = field.new_zeros(width, *field.shape[1:])
             for sigma, local in per_order:
                 total = total + sigma(values_sub, cols, local, stream_rows=True, paired=True,
-                                      observer_values=_obs_for(sigma), **candidate_options)
+                                      observer_values=_obs_for(sigma))
             return total
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
@@ -16936,8 +16963,9 @@ class ConceptualSpace(Space):
 
     def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None):
         """Read each higher order at the seats selected for this look."""
-        from ConceptEvidence import symbols, placement
+        from ConceptEvidence import symbols, placement, coincidence
         bands = placement(self, reading, a_0)
+        support = (coincidence(reading.when) if reading is not None and reading.when is not None else None)
         ly = _concept_alloc_of(self).layer(0)
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         n0 = int(a_0.shape[0])
@@ -16967,7 +16995,7 @@ class ConceptualSpace(Space):
                 continue
             end = start + count
             rows = torch.arange(start, end, device=field.device)
-            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous, target_order=k, bands=bands)
+            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous, target_order=k, bands=bands, support=support)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)

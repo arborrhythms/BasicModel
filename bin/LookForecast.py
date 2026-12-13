@@ -390,7 +390,7 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request, field=None, previous=None, *, attended=None, candidates=None, activity=None):
+    def forecast(self, request, field=None, previous=None, *, attended=None, activity=None):
         """Reverse the focused concept field onto the attended percept rows,
         then locate the prediction with the look's place and time request."""
         from LookNetwork import spatial_match
@@ -422,18 +422,6 @@ class OccurrenceCredit:
             positive = support > 0
             gain = torch.where(positive, selected / torch.where(positive, support, 1.), 0.)
             what = (actual.clamp(0., 1.) * gain.clamp(0., 1.)).amax(-1).T
-        if candidates is not None:
-            # Unnamed sensory rows have no sparse concept column. Decode
-            # the current candidate state through the same Sigma that read
-            # it. The request's overall gain applies to these as a group.
-            # As above, keep the evidence fixed while teaching the request.
-            from CandidateField import reverse as reverse_candidates
-            with torch.no_grad():
-                decoded = reverse_candidates(self.owner.order_zero, candidates[:, 0],
-                                             len(self.owner.basic_percepts.index))
-                sensory = decoded.index_select(0, self.bank.row_ids).T.clamp(0., 1.)
-            gain = request[:rows, :, 0].mean(0)[:, None]
-            what = torch.maximum(what, sensory.to(what) * gain)
         if attended is not None:
             ids = self.bank.row_ids
             kept = (ids[None, :, None] == attended[:, None, :]).any(-1)

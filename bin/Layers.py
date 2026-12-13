@@ -935,8 +935,7 @@ class Layer(nn.Module):
         if k <= 0:
             raise ValueError("n_candidates must be positive")
         self.n_candidates = k
-        # Standalone layers reserve their own tail. The concept store
-        # assigns disjoint intervals above its entire permanent inventory.
+        # The model binds each full row to a physical seat at construction.
         self.candidate_order = getattr(self, 'candidate_order', 0)
         self.candidate_start = self.nOutput
         if device is None or dtype is None:
@@ -987,12 +986,6 @@ class Layer(nn.Module):
 
     def candidate_indices(self):
         return self.candidate_seats - self.candidate_start
-
-    def candidate_symbols(self, products, pi):
-        """The anonymous columns extend the sparse symbol inventory locally."""
-        local = pi.candidate_indices()
-        weights = self.candidate_columns.index_select(1, local).to(products)
-        return F.linear(products.movedim(0, -1), weights).movedim(-1, 0)
 
     def candidate_rows(self, values, inputs):
         """Dense rows over a selected [input, ...] field, without padding it.
@@ -1058,6 +1051,8 @@ class Layer(nn.Module):
         """Promote positive concentrated candidate rows into sparse layer entries."""
         if not getattr(self, "n_candidates", 0) or getattr(self, "candidate_weight", None) is None:
             return []
+        if hasattr(self, 'full_start'):
+            raise RuntimeError('a seated layer cannot copy a full row to a new identity')
         weights_det = self.candidate_weight.detach()
         if weights_det.numel() == 0 or float(weights_det.clamp_min(0.0).amax()) < float(min_weight):
             return []
@@ -9670,18 +9665,33 @@ class OrderFieldPi(Layer):
         return row, k
 
     def forward(self, field, stated):
-        """Return permanent symbols and temporary products separately."""
-        from Symbols import FieldPi
+        """A coordinate contributes its evidence in proportion to membership.
+
+        A unit membership is an ordinary product factor and zero is the
+        identity. Fractional membership uses the first Pi's weighted
+        product (BasicPercepts.read_where) in either storage layout.
+        """
+        def product(x, weight):
+            power = weight.clamp_min(0)
+            # At full membership follow the ordinary exponent derivative.
+            powered = x.clamp_min(torch.finfo(x.dtype).tiny).pow(power)
+            factor = torch.where(power < 1, 1 - power * (1 - x),
+                                 torch.where(x > 0, powered, 0.))
+            return factor.prod(-1) * power.any(-1)
+
         indices = self.coordinates
         values = field[..., indices.clamp_min(0)]
-        weights = self.exponents.to(field).clamp_min(0) * (indices >= 0)
-        logs = values.clamp_min(torch.finfo(field.dtype).tiny).log()
-        product = (logs * weights).sum(-1).exp()
-        missing = ((values == 0) & (weights > 0)).any(-1) | ~weights.any(-1)
-        permanent = product.masked_fill(missing, 0).movedim(-1, 0)
+        weights = self.exponents.to(field) * (indices >= 0)
+        permanent = product(values, weights).movedim(-1, 0)
         active = (indices[:, 0] >= 0).view(-1, *([1] * (stated.ndim - 1)))
-        dense = FieldPi.product(field, self.candidate_weight) if self.n_candidates else None
-        return torch.where(active, permanent, stated), dense
+        symbols = torch.where(active, permanent * field.any(-1), stated)
+        if not self.n_candidates:
+            return symbols, None
+        dense = product(field.unsqueeze(-2), self.candidate_weight.to(field)).movedim(-1, 0) * field.any(-1)
+        if not hasattr(self, 'full_start'):
+            return symbols, dense
+        ids = self.candidate_indices() + self.full_start
+        return symbols.index_copy(0, ids, dense.to(symbols)), None
 
     def _load_from_state_dict(self, state_dict, prefix, *args):
         # Pre-field checkpoints contain no coordinate weights. Start with
@@ -9689,8 +9699,6 @@ class OrderFieldPi(Layer):
         if not any(key.startswith(prefix) for key in state_dict):
             state_dict = dict(state_dict)
             state_dict.update(self.state_dict(prefix=prefix))
-        if hasattr(self, 'anonymous_codes'):
-            state_dict.setdefault(prefix + 'anonymous_codes', self.anonymous_codes.detach().clone())
         super()._load_from_state_dict(state_dict, prefix, *args)
 
 
@@ -10034,17 +10042,6 @@ class ConceptStore(Layer):
             if start <= row < end:
                 return order, sigma, row - start
         return None
-
-    def sigma_seat_codes(self, sigma):
-        """Concept coordinates of a Sigma bank at its single source order.
-
-        The per-order field owns the coordinate table, including at the
-        terminal order where there is no further symbol product to read it.
-        """
-        bank = self.field_pi[sigma.candidate_order]
-        if sigma.candidate_start != bank.sigma_start:
-            raise ValueError('Sigma seats are outside their conceptual order')
-        return bank.anonymous_codes.index_select(0, sigma.candidate_indices())
 
     def order_sigma(self, order):
         """The Sigma of ``order``, or ``None``."""
@@ -10528,8 +10525,6 @@ class ConceptStore(Layer):
             if getattr(sigma, 'n_candidates', 0) > 0 and getattr(sigma, 'candidate_weight', None) is not None:
                 entry['candidate_weight'] = sigma.candidate_weight.detach().cpu().clone()
                 entry['candidate_gain'] = sigma.candidate_gain.detach().cpu().clone()
-                if hasattr(sigma, 'candidate_columns'):
-                    entry['candidate_columns'] = sigma.candidate_columns.detach().cpu().clone()
             orders[int(order)] = entry
         return dict(orders=orders, store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT})
 
@@ -10557,7 +10552,7 @@ class ConceptStore(Layer):
             if held is None:
                 sigma.clear()
                 continue
-            if set(held) - {'contrary', 'common', 'candidate_weight', 'candidate_gain', 'candidate_columns', 'four_routes'} != {'table', 'value', 'held'}:
+            if set(held) - {'contrary', 'common', 'candidate_weight', 'candidate_gain', 'four_routes'} != {'table', 'value', 'held'}:
                 raise ValueError(self.REFUSED)
             if 'four_routes' in held and (held['four_routes'] < 0).any():
                 raise ValueError(self.REFUSED)
@@ -10571,10 +10566,6 @@ class ConceptStore(Layer):
                 gain = held.get('candidate_gain', torch.zeros_like(sigma.candidate_gain))
                 if gain.shape != sigma.candidate_gain.shape:
                     raise ValueError(self.REFUSED)
-                if 'candidate_columns' in held:
-                    if not hasattr(sigma, 'candidate_columns') or held['candidate_columns'].shape != sigma.candidate_columns.shape:
-                        raise ValueError('candidate column checkpoint width mismatch')
-                    cand_updates.append((sigma.candidate_columns, held['candidate_columns']))
                 cand_updates.extend(((sigma.candidate_weight, held['candidate_weight']), (sigma.candidate_gain, gain)))
             targets += [(sigma.table, held['table']), (sigma.value, held['value']), (sigma.held, held['held'])]
             lists.append((sigma, held))
@@ -10629,16 +10620,7 @@ class ConceptStore(Layer):
                 OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0, device)
                 for order, room in enumerate(layer._blocks))
             for order, pi in enumerate(layer.field_pi):
-                # Sigma concept seats and Pi symbol seats are distinct.
-                # Empty order blocks reserve no tensors or learned weights.
-                pi.sigma_start = n + 2 * order * count
-                pi.seat_candidates(order, pi.sigma_start + count)
-                if count and layer._blocks[order]:
-                    pi.anonymous_codes = nn.Parameter(torch.rand(count, field_width, device=device) / math.sqrt(count))
-            for sigma in layer.orders:
-                if sigma.n_candidates:
-                    sigma.seat_candidates(sigma.candidate_order, layer.field_pi[sigma.candidate_order].sigma_start)
-                    sigma.candidate_columns = nn.Parameter(torch.eye(count, device=device))
+                pi.candidate_order = order
         # The structural sidecar saves it with the table (its record).
         table.pi._sidecar_owned = True
         layer.add_module('symbol_pi', table.pi.to(device) if device is not None else table.pi)

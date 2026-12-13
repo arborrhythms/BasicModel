@@ -1994,3 +1994,58 @@ worker, 2.04 GiB peak). The one failure in the unmuxed-read test needed
 a named place alongside its declared words. Using the existing
 `declared_places` test fixture, that case passed unchanged assertions
 in `20261213-040923-3c2488` (10.7 s worker, 1.16 GiB peak).
+
+### Full receptive fields in ordinary Sigma and Pi rows
+
+2026-12-13, CPU with one OpenMP and MKL thread. The early model now
+reserves 64 ordinary rows per constructed order (7,489 seats in place of
+7,297). The old separate candidate channels have been removed. Use a fresh
+checkpoint for this layout. No migration of the earlier trained student
+was tested.
+
+Ran `bin/verify_number_naming.py --model data/MM_early.xml --resume
+../freshfull.ckpt --save ../fullnames2.ckpt --rounds 3 --review` with an
+untrained student. The initial scores were 0/11 intensity to word and 1/11
+word to intensity. After practice both were 0/11, and both remained 0/11
+after reload. Assessment gave 0.00 before and after reload. The learning
+gate failed (173.39 s, peak RSS 2,850,144,256 bytes). By cue, three words
+and zero scalar outputs repeated exactly. The assessments independently
+shuffle cues and run with different prior context, so this does not isolate
+a serialization effect.
+
+On the restored student, `bin/probe_symbol_colocation.py` found equal
+intervals [367, 368) for both modalities in all eleven pairs. Swapping
+intensity changed the readings, Pi and Sigma responses by median relative
+amounts 0.419639, 0.034207 and 0.109781. Mean matched and mismatched cosines
+were 0.994353 and 0.994352 at Pi and 0.911397 and 0.912988 at Sigma.
+Coincidence and active placement did not yield selective number naming.
+
+For a control, two independent model instances loaded the first trained
+checkpoint. Each answered the same newly shuffled set of eleven cues per
+direction twice via `assess_math_examples`. All 22 outputs repeated exactly
+within and between these loads. This tests repeatability of restored
+inference, leaving the difference from the live student open.
+
+After removing the unused temporary feedback path, a second three-round
+run from the same initial checkpoint with fresh lesson draws gave the same
+initial, trained and restored scores and ages (226.23 s, peak RSS
+2,745,679,872 bytes). No individual answer repeated exactly across the
+live and restored assessments. All eleven pairs again occupied [367, 368).
+Median relative swaps were 0.161128 at the readings, 0.035144 at Pi and
+0.005856 at Sigma. Matched versus mismatched cosine was 0.959617 versus
+0.925011 at Pi and 0.998075 versus 0.996201 at Sigma. The Pi separation
+in this run diminished at Sigma and did not carry through to output.
+
+Bounded CPU run `20261213-050653-901b0e` passed all 39 attention,
+sentence-training and consolidation cases with zero failures or skips
+(245.0 s worker, 2.50 GiB peak).
+With `RUN_SLOW=1`, run `20261213-051152-322ef4` passed all 56 selected
+candidate, placement, symbol, sensory, retention, motor and evidence
+checks (66.2 s worker, 2.14 GiB peak). Run `20261213-051136-60c229`
+passed all three sentence fullgraph checks and 114 documentation checks
+(184.0 s worker, 3.39 GiB peak). Across these three focused runs, 212
+passed, zero failed and zero skipped. The full default suite was not run.
+The compiled checks initially failed while building sparse reverse routing
+inside capture. Host staging now prepares that layout even when a full
+row has no indexed neighbors. The packed Pi credit test retains its exact
+expected outputs and routes the coefficient through a regular Sigma edge.

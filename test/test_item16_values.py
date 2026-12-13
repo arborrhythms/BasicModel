@@ -120,9 +120,9 @@ def test_v2_input_in_0_to_1():
     image, *_ = _build_model('data/MM_image.xml')
     given = torch.tensor(([0.] + _GRID) * 22)[:784].reshape(1, 28, 28)
     first = image.numeric_percepts.read(given)
-    assert first.candidates.abs().sum() > 0
+    assert first.evidence.abs().sum() > 0
     assert not image._concept_owner()._concept_allocator.brought
-    silent = replace(first, candidates=torch.zeros_like(first.candidates))
+    silent = replace(first, evidence=torch.zeros_like(first.evidence))
     assert not bool(image.numeric_percepts.reverse(silent).any())
     _recur(image, given)
     # The way back reads each concept's own row: its weight on the row that

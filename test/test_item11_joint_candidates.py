@@ -1,9 +1,8 @@
-"""Anonymous seats participate in ordinary symbols before any admission."""
+"""Ordinary Pi and Sigma seats, with indexed or full receptive fields."""
 from pathlib import Path
+import secrets
 
 import torch
-
-from CandidateField import order_fields
 from Models import BaseModel
 from data import Data
 
@@ -15,188 +14,145 @@ def student():
     return model
 
 
-def test_each_candidate_has_one_local_seat_and_one_order():
-    model = student()
-    try:
-        owner = model._concept_owner()
-        store = owner._concept_allocator.layer(0)
-        optimizer = model.getOptimizer()
-        params = {id(p) for group in optimizer.param_groups for p in group['params']}
-        for layer in model._active_candidate_layers(owner):
-            seats = layer.candidate_seats
-            assert len(seats) == len(set(seats.tolist())) == layer.n_candidates
-            assert seats.min() >= layer.nOutput
-        assert owner.order_zero.candidate_order == 0
-        occupied = set(range(store.nOutput))
-        for layer in (owner.order_zero, *store.orders, *store.field_pi):
-            if not layer.n_candidates:
-                continue
-            assert occupied.isdisjoint(layer.candidate_seats.tolist())
-            occupied.update(layer.candidate_seats.tolist())
-        for sigma in (owner.order_zero, *store.orders):
-            codes = store.sigma_seat_codes(sigma)
-            assert codes.shape == (sigma.n_candidates, owner.outputShape[1])
-            assert id(store.field_pi[sigma.candidate_order].anonymous_codes) in params
-        for order, sigma in zip(store._order_of_sigma, store.orders, strict=True):
-            assert sigma.candidate_order == order
-            assert id(sigma.candidate_columns) in params
-            pi = store.field_pi[order - 1]
-            assert pi.candidate_order == order - 1
-            assert id(pi.anonymous_codes) in params
-        before = dict(store._tensor_row_keys)
-        x = torch.rand(owner.order_zero.n_candidates, 2, 1, 2, requires_grad=True)
-        levels = order_fields(owner, x)
-        assert len(levels) == 1 + len(store.orders)
-        assert before == store._tensor_row_keys
-        for upper in levels[1:]:
-            assert torch.isfinite(upper).all() and upper.abs().sum() > 0
-        grads = torch.autograd.grad(levels[-1].sum(), (x, store.field_pi[0].candidate_weight,
-                                                      store.orders[0].candidate_columns))
-        assert all(torch.isfinite(g).all() and g.abs().sum() > 0 for g in grads)
-        # Changing the field of a peer stream must leave this one alone.
-        other = x.detach().clone()
-        other[:, 1].uniform_()
-        torch.testing.assert_close(order_fields(owner, other)[-1][:, 0], levels[-1][:, 0])
-    finally:
-        model.End()
-
-
-def test_candidate_pi_geometry_and_sigma_columns_survive_reload(tmp_path):
-    model = student()
-    try:
-        owner = model._concept_owner()
-        store = owner._concept_allocator.layer(0)
-        x = torch.rand(owner.order_zero.n_candidates, 1, 1, 2)
-        with torch.no_grad():
-            store.orders[0].candidate_columns.uniform_()
-            store.field_pi[0].anonymous_codes.uniform_()
-            expected = order_fields(owner, x)
-            seated = [(sigma.candidate_seats.clone(), store.sigma_seat_codes(sigma).clone())
-                      for sigma in (owner.order_zero, *store.orders)]
-            model.save_weights(str(tmp_path / 'student.ckpt'))
-    finally:
-        model.End()
-    fresh = student()
-    try:
-        assert fresh.load_weights(str(tmp_path / 'student.ckpt'), require_match=True)
-        owner = fresh._concept_owner()
-        store = owner._concept_allocator.layer(0)
-        for sigma, (ids, codes) in zip((owner.order_zero, *store.orders), seated, strict=True):
-            assert torch.equal(sigma.candidate_seats, ids)
-            torch.testing.assert_close(store.sigma_seat_codes(sigma), codes)
-        actual = order_fields(owner, x)
-        for a, b in zip(actual, expected, strict=True):
-            torch.testing.assert_close(a, b)
-    finally:
-        fresh.End()
-
-
-def test_two_simultaneous_readings_activate_one_pi_in_a_changing_field():
-    """The same Pi must see support from either reading in each stream."""
+def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order():
+    from CognitiveState import CognitiveState
     from Understanding import ConceptualField
     model = student()
     try:
         owner = model._concept_owner()
         store = owner._concept_allocator.layer(0)
-        pi = store.field_pi[0]
-        count = owner.order_zero.n_candidates
-        # Isolate one ordinary product with two coordinate factors. Vary all
-        # other seats independently. This tests routing, not discovery.
-        with torch.no_grad():
-            pi.anonymous_codes[:, :2].zero_()
-            pi.anonymous_codes[:2, :2].copy_(torch.eye(2))
-            pi.candidate_weight[:3].zero_()
-            pi.candidate_weight[:2, :2] = torch.eye(2)
-            pi.candidate_weight[2, :2] = 1.
-            # The first two symbols are recognized separately. The third
-            # would falsely fire if we merged raw conceptual coordinates.
-            joint = store.field_pi[1]
-            joint.anonymous_codes[:, :2].zero_()
-            joint.anonymous_codes[:2, :2].copy_(torch.eye(2))
-            joint.candidate_weight[0].zero_()
-            joint.candidate_weight[0, :2] = 1.
-            for sigma in store.orders[:2]:
-                sigma.candidate_columns.copy_(torch.eye(count))
-        readings = torch.rand(count, 3, 2, 2)
-        readings[:2].zero_()
-        readings[0, :2, 0, 0] = .6
-        readings[1, 1:, 1, 0] = .8
-        blank = torch.zeros(3, 2, 2, dtype=torch.long)
-        field = ConceptualField(torch.full((1,), -1), torch.zeros(1, 3, 2, 2),
-                                blank, blank + torch.tensor([5, 6]), None)
-        levels = order_fields(owner, readings.requires_grad_(), field=field)
-        assert not levels[1][2, :, :, 0].any()
-        response = levels[2][0, :, 0, 0]
-        torch.testing.assert_close(response, torch.tensor([0., .48, 0.]))
-        gradient, = torch.autograd.grad(response.sum(), readings)
-        assert gradient[0, 1, 0, 0] > 0 and gradient[1, 1, 1, 0] > 0
-        # Touching intervals, missing readings and empty intervals never join.
-        for interval in ([6, 7], [-1, -1], [5, 5]):
-            field.when[1, 1] = torch.tensor(interval)
-            assert not order_fields(owner, readings, field=field)[2][0, :, :, 0].any()
-        field.when[1] = torch.tensor([[4, 6], [5, 7]])
-        overlapped = order_fields(owner, readings, field=field)[2]
-        torch.testing.assert_close(overlapped[0, 1, :, 0], torch.tensor([0., .48]))
+        params = {id(p) for group in model.getOptimizer().param_groups for p in group['params']}
+        occupied = set()
+        assert 'candidates' not in CognitiveState._fields
+        assert 'candidates' not in ConceptualField.__dataclass_fields__
+        for order, sigma in enumerate((owner.order_zero, *store.orders)):
+            pi = store.field_pi[order]
+            seats = sigma.candidate_seats
+            lo, hi = owner.order_slice(order)
+            assert len(seats) == len(set(seats.tolist())) == sigma.n_candidates
+            assert lo <= seats.min() and seats.max() < hi
+            assert occupied.isdisjoint(seats.tolist())
+            occupied.update(seats.tolist())
+            for seat in seats.tolist():
+                identity = owner.concept_id_at_row(seat)
+                assert identity is not None and store.symbol_table.of(identity) == seat
+            assert id(sigma.candidate_weight) in params
+            assert sigma.candidate_weight.shape == (len(seats), sigma.nInput)
+            if pi.n_candidates:
+                assert torch.equal(pi.candidate_seats, seats)
+                assert id(pi.candidate_weight) in params
+                assert pi.candidate_weight.shape == (len(seats), pi.nInput)
     finally:
         model.End()
 
 
-def test_terminal_sigma_coordinates_participate_without_an_extra_order():
-    from CandidateField import compose
-
+def test_paired_lesson_updates_shared_placement_and_survives_reload(tmp_path, monkeypatch):
+    from SyntheticMath import examples
+    from pretrain_to_age import teach
+    import IntuitionField
     model = student()
     try:
         owner = model._concept_owner()
         store = owner._concept_allocator.layer(0)
-        top = store.orders[-1]
-        terminal = store.field_pi[top.candidate_order]
-        assert terminal.n_candidates == 0
-        # New feedback gains start silent. Exercise the learned path with
-        # nonzero gains and a positive field, keeping the actual topology.
-        with torch.no_grad():
-            for pi in store.field_pi:
-                if pi.n_candidates:
-                    pi.candidate_gain.fill_(.5)
-            top.candidate_gain.fill_(.5)
-        x = torch.rand(owner.order_zero.n_candidates, 2, 1, 2)
-        gradient, = torch.autograd.grad(compose(owner, x).sum(), terminal.anonymous_codes)
-        assert torch.isfinite(gradient).all() and gradient.abs().sum() > 0
-    finally:
-        model.End()
-
-
-def test_paired_lesson_word_and_intensity_reach_pi_on_the_same_tick(monkeypatch):
-    import secrets
-    import CandidateField
-    from SyntheticMath import examples
-    from pretrain_to_age import teach
-
-    model = student()
-    try:
-        model.set_present(37)
+        geometry = owner.similarity_codebook.mereology
+        seats = [sigma.candidate_seats.clone() for sigma in (owner.order_zero, *store.orders)]
+        initial = geometry.placement.clone()
+        names = dict(store._tensor_row_keys)
         seen = []
-        original = CandidateField.compose
+        original = IntuitionField.observed
+        compose = owner._compose_at_rows
+        muxed = []
 
-        def capture(owner, values, *, field=None, reading=None):
-            if field is not None and values is field.candidates:
-                # The scalar occupies the final reading. A zero level
-                # still supplies a place even though it has no value row.
+        def inspect(*args, **kwargs):
+            reading = kwargs.get('reading')
+            if getattr(reading, 'what', None) is not None:
+                assert reading.what[:, :-1].any()
+                muxed.append(model.present())
+            return compose(*args, **kwargs)
+
+        monkeypatch.setattr(owner, '_compose_at_rows', inspect)
+
+        def capture(cs, field):
+            knowing, rows = original(cs, field)
+            if cs is owner and field.where.shape[1] > 1:
                 tick = model.present()
                 assert int(owner._percept_delay_tick) == tick
-                assert field.when.shape[1] >= 2
                 assert field.when[0].tolist() == [[tick, tick + 1]] * field.when.shape[1]
-                assert values[:, 0, :-1].any() and values[:, 0, -1].any()
-                assert field.what.shape == (*field.when.shape[:2], owner.basic_percepts.width)
-                assert field.what[:, :-1].any()
+                assert tick in muxed
+                assert all(knowing[0, group].any() for group in seats)
+                basic = field.evidence[torch.isin(rows.flatten(), seats[0])]
+                assert basic[:, 0, :-1].any() and basic[:, 0, -1].any()
                 seen.append(tick)
-            return original(owner, values, field=field, reading=reading)
+            return knowing, rows
 
-        monkeypatch.setattr(CandidateField, 'compose', capture)
+        monkeypatch.setattr(IntuitionField, 'observed', capture)
         cases = examples('number names', 'train', secrets.randbits(63), 11, model.inputSpace.scene_shape)
         paired = [case for case in cases if case.task == 'paired word and feeling']
         assert len(paired) == 11
         teach(model, paired, model.getOptimizer())
         assert len(seen) == len(set(seen)) == 11
+        assert names == store._tensor_row_keys
+        for group in seats:
+            assert geometry.placement_witnesses[group].gt(0).all()
+            assert not torch.equal(initial[group], geometry.placement[group])
+        held = geometry.placement.clone(), geometry.placement_witnesses.clone()
+        weights = [layer.candidate_weight.detach().clone() for layer in model._active_candidate_layers(owner)]
+        model.save_weights(str(tmp_path / 'student.ckpt'))
+    finally:
+        model.End()
+    fresh = student()
+    try:
+        assert fresh.load_weights(str(tmp_path / 'student.ckpt'), require_match=True)
+        restored = fresh._concept_owner()
+        bank = restored.similarity_codebook.mereology
+        assert names == restored._concept_allocator.layer(0)._tensor_row_keys
+        assert torch.equal(bank.placement, held[0]) and torch.equal(bank.placement_witnesses, held[1])
+        for expected, layer in zip(weights, fresh._active_candidate_layers(restored), strict=True):
+            assert torch.equal(expected, layer.candidate_weight)
+    finally:
+        fresh.End()
+
+
+def test_full_and_indexed_pi_have_identical_values_and_credit():
+    from Layers import OrderFieldPi
+    pi = OrderFieldPi(3, 2, 1)
+    pi.seat_candidates(0, 1)
+    pi.full_start = 1
+    with torch.no_grad():
+        pi.coordinates[0, :2] = torch.tensor([0, 2])
+        pi.exponents[0, :2] = torch.tensor([.4, 1.])
+        pi.candidate_weight[0] = torch.tensor([.4, 0., 1.])
+    x = torch.rand(2, 3, 2, 3, requires_grad=True)
+    values, extra = pi(x, x.new_zeros(2, 2, 3, 2))
+    assert extra is None
+    torch.testing.assert_close(values[0], values[1])
+    torch.testing.assert_close(values[1], (.6 + .4*x[..., 0]) * x[..., 2])
+    sparse, full = torch.autograd.grad(values.sum(), (pi.exponents, pi.candidate_weight))
+    torch.testing.assert_close(sparse[0, :2], full[0, [0, 2]])
+    assert full.abs().sum() > 0
+
+
+def test_common_column_read_propagates_credit_across_orders_and_isolates_streams():
+    model = student()
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        layers = (owner.order_zero, *store.orders)
+        rows = torch.cat([layer.candidate_seats for layer in layers])
+        caps = tuple(layer.n_candidates for layer in layers)
+        x = torch.rand(5, 2, 1, 2, requires_grad=True)
+        def read(v):
+            zero = owner.order_zero_field(v, range(5), layers[0].candidate_seats)
+            return owner._compose_at_rows(zero, caps, rows, packed=True)[0]
+        y = read(x)
+        loss = y[-caps[-1]:, 0].square().sum()
+        params = [layer.candidate_weight for layer in (*layers, *store.field_pi) if layer.n_candidates]
+        dx, *gradients = torch.autograd.grad(loss, [x, *params])
+        assert dx[:, 0].any() and not dx[:, 1].any()
+        assert all(torch.isfinite(g).all() and g.abs().sum() > 0 for g in gradients)
+        other = x.detach().clone()
+        other[:, 1].uniform_()
+        torch.testing.assert_close(y[:, 0], read(other)[:, 0])
     finally:
         model.End()
 
@@ -212,30 +168,6 @@ def test_named_symbol_requires_a_common_instant_for_all_factors():
     when = torch.tensor([[[1, 2], [1, 4], [2, 3]], [[1, 3], [1, 4], [2, 3]]])
     lanes, names = cs.symbol_lanes(evidence, torch.tensor([a, b]), when=when)
     torch.testing.assert_close(lanes[names == a][:, 0], torch.tensor([0., .48]))
-
-
-def test_feedback_only_reaches_coincident_readings_and_trains_zero_gain():
-    from CandidateField import compose
-    from Understanding import ConceptualField
-    model = student()
-    try:
-        owner = model._concept_owner()
-        pi = owner._concept_allocator.layer(0).field_pi[0]
-        x = torch.rand(owner.order_zero.n_candidates, 1, 3, 2, requires_grad=True)
-        when = torch.tensor([[[1, 2], [1, 3], [2, 3]]])
-        field = ConceptualField(torch.full((1,), -1), torch.zeros(1, 1, 3, 2),
-                                torch.zeros_like(when) + torch.tensor([0, 1]), when, None)
-        with torch.no_grad():
-            pi.candidate_gain.zero_()
-        gain, = torch.autograd.grad(compose(owner, x, field=field).sum(), pi.candidate_gain)
-        assert torch.isfinite(gain).all() and gain.abs().sum() > 0
-        with torch.no_grad():
-            pi.candidate_gain.fill_(.5)
-        response = compose(owner, x, field=field)
-        gradient, = torch.autograd.grad(response[:, :, 0].sum(), x)
-        assert not gradient[:, :, 2].any()
-    finally:
-        model.End()
 
 
 def test_weaker_symbol_activation_contributes_only_during_overlap():
@@ -267,35 +199,54 @@ def test_percept_pi_multiplies_native_vectors_and_activation():
     torch.testing.assert_close(act.flatten(), torch.tensor([.43, 0.]))
 
 
-def test_concept_pi_reads_native_what_place_and_time_as_separate_factors():
+def test_opening_mux_and_temporal_product_have_no_cross_time_gradient():
+    from ConceptEvidence import coincidence, colocate, mux, placement
     from Understanding import ConceptualField
     model = student()
     try:
         owner = model._concept_owner()
-        store = owner._concept_allocator.layer(0)
-        pi = store.field_pi[0]
         width = owner.basic_percepts.width
         registry = owner.where_registry
         clock = width + registry.grid.shape[-1]
-        where = registry.intervals('text', torch.tensor([[0], [1], [0]]))
-        when = torch.tensor([[[1, 2]], [[1, 2]], [[100, 101]]])
-        what = torch.zeros(3, 1, width)
-        what[:, :, 0] = .4
-        field = ConceptualField(torch.tensor([-1]), torch.zeros(1, 3, 1, 2),
-                                where, when, None, what=what)
-        x = torch.zeros(owner.order_zero.n_candidates, 3, 1, 2)
-        x[0, :, 0, 0] = .5
+        where = registry.intervals('text', torch.tensor([[0, 1, 0]]))
+        when = torch.tensor([[[1, 2], [1, 2], [100, 101]]])
+        what = torch.zeros(1, 3, width)
+        what[..., 0] = .4
+        x = torch.full((1, 1, 3, 2), .5, requires_grad=True)
+        field = ConceptualField(torch.tensor([-1]), x, where, when, None, what=what)
+        pooled = torch.zeros(1, 3, 2, owner.outputShape[1])
+        y = mux(pooled, x, placement(owner, field, x), width, sensory=True)
+        torch.testing.assert_close(y[0, :, 0, 0], torch.full((3,), .2))
+        torch.testing.assert_close(y[0, :, 0, width + 2], registry.band(where[0, :, 0])[:, 2] * .5)
+        torch.testing.assert_close(y[0, :, 0, clock + 2], model.when_encoding.encode(when[0, :, 0])[:, 2] * .5)
+        pi = owner._concept_allocator.layer(0).field_pi[0]
         with torch.no_grad():
-            pi.anonymous_codes[:, 0].zero_()
-            pi.candidate_weight[:3].zero_()
-            pi.candidate_weight[0, 0] = 1
-            pi.candidate_weight[1, width + 2] = 1
-            pi.candidate_weight[2, clock + 2] = 1
-            store.orders[0].candidate_columns.copy_(torch.eye(len(x)))
-        y = order_fields(owner, x, field=field)[1][:3, :, 0, 0]
-        torch.testing.assert_close(y[0], torch.full((3,), .2))
-        torch.testing.assert_close(y[1], registry.band(where[:, 0, 0])[:, 2] * .5)
-        torch.testing.assert_close(y[2], model.when_encoding.encode(when[:, 0, 0])[:, 2] * .5)
-        assert y[1, 0] != y[1, 1] and y[2, 0] != y[2, 2]
+            pi.candidate_weight[0].zero_()
+            pi.candidate_weight[0, 0] = 1.
+        symbols, _ = pi(y, x.new_zeros(pi.nOutput, 1, 3, 2))
+        response = colocate(symbols[pi.full_start:pi.full_start + 1], coincidence(when))
+        torch.testing.assert_close(response[0, 0, :, 0], torch.tensor([.04, .04, .2]))
+        gradient, = torch.autograd.grad(response[0, 0, 0, 0], x)
+        assert gradient[0, 0, :2, 0].gt(0).all() and not gradient[:, :, 2].any()
+    finally:
+        model.End()
+
+
+def test_upper_request_uses_full_and_indexed_symbol_columns():
+    from Salience import above
+    model = student()
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        upper = store.orders[0]
+        lower = owner.order_zero.candidate_start
+        with torch.no_grad():
+            upper.candidate_weight.zero_()
+            upper.candidate_weight[0, lower] = 1.
+        request = torch.zeros(owner.nVectors, 1, 1, 2)
+        request[upper.candidate_start, 0, 0, 0] = .6
+        returned = above(owner, request)
+        torch.testing.assert_close(returned[lower, 0, 0, 0], torch.tensor(.6))
+        assert not returned[lower+1, 0].any()
     finally:
         model.End()

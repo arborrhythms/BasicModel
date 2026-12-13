@@ -1822,6 +1822,24 @@ class BaseModel(Mereology, nn.Module):
         nw, nn = canonical_shape(section)
         return nw + nn
 
+    def _layer_reservations(self, grammar):
+        from PartsOfSpeech import order_reservations
+        fixed = order_reservations(grammar)
+        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) < 4:
+            return fixed
+        count = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+        depth = max(len(fixed), self.concept_order_limit + 1)
+        allocation = str(TheXMLConfig.space('ConceptualSpace', 'orderAllocation')).strip()
+        if allocation == 'geometric':
+            active = [i <= self.concept_order_limit or bool(fixed[i]) for i in range(depth)]
+        else:
+            widths = tuple(map(int, allocation.split()))
+            if len(widths) != depth:
+                raise ValueError('orderAllocation requires one width per order')
+            active = [widths[i] > 0 or (i < len(fixed) and bool(fixed[i])) for i in range(depth)]
+        return tuple((fixed[i] if i < len(fixed) else 0) + (count if active[i] else 0)
+                     for i in range(depth))
+
     def _concept_inventory_rows(self, configured, reservations):
         """The constructed concept rows for the configured ``nVectors`` of
         the ConceptualSpace. Under the geometric taper it is the room of
@@ -1832,7 +1850,10 @@ class BaseModel(Mereology, nn.Module):
         seats of order zero among them and those above on top."""
         allocation = str(TheXMLConfig.space('ConceptualSpace', 'orderAllocation')).strip()
         if allocation != 'geometric':
-            return int(configured) + sum(reservations[1:])
+            from PartsOfSpeech import order_reservations
+            from Language import TheGrammar
+            fixed = order_reservations(TheGrammar)
+            return int(configured) + sum(reservations) - (fixed[0] if fixed else 0)
         if self.concept_order_limit == 0:
             return int(configured) + sum(reservations)
         from Spaces import ConceptualSpace
@@ -2629,6 +2650,7 @@ class BaseModel(Mereology, nn.Module):
         # entire preallocated reserve. Future masked checkpoints overwrite it
         # with their persisted active prefix.
         self._configure_aligned_active_codebooks()
+        self._concept_owner().seat_full_rows()
         from LookNetwork import install as install_look_network
         install_look_network(self)
         from AttentionNetwork import install as install_attention_network
@@ -2785,86 +2807,18 @@ class BaseModel(Mereology, nn.Module):
                 candidates.append(layer)
         return tuple(candidates)
 
-    def _promote_layer_candidates(self, *, optimizer=None):
-        """Promote concentrated layer-resident candidates into sparse entries between sentences."""
-        owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
-        if owner is None or getattr(owner, '_online_learning_frozen', False):
-            return ()
-        store = getattr(owner, 'concept_parts_layer', None)
-        if store is None:
-            alloc = getattr(owner, '_concept_allocator', None)
-            if alloc is not None and callable(getattr(alloc, 'layer', None)):
-                store = alloc.layer(0)
-        promoted = []
-        held_cache = None
-
-        def _held():
-            nonlocal held_cache
-            if held_cache is None:
-                held_cache = set(store._row_holds()) if store is not None else set()
-            return held_cache
-
-        tbl = None if store is None else getattr(store, 'symbol_table', None)
-        sym_pi = None if tbl is None else getattr(tbl, 'pi', None)
-        for order, layer in enumerate(getattr(store, 'field_pi', ())):
-            if not layer.n_candidates:
-                continue
-            lo = sum(store._blocks[:order])
-            # Preserve stated principals. Coordinate numbers must never
-            # be admitted as concept addresses in the membership table.
-            free = (r for r in (layer.coordinates[:, 0] < 0).nonzero().flatten().tolist()
-                    if not tbl.is_made(lo + r))
-            res = layer.promote_candidates(free, optimizer=optimizer)
-            if res:
-                promoted.append(('field_pi_' + str(order), res))
-        if sym_pi is not None and getattr(sym_pi, 'n_candidates', 0) > 0:
-            def _free_sym_rows():
-                cap = min(int(tbl.capacity), int(sym_pi.nOutput))
-                for r in range(cap):
-                    if not tbl._made[r]:
-                        yield r
-            res = sym_pi.promote_candidates(_free_sym_rows(), optimizer=optimizer)
-            if res:
-                promoted.append(('symbol_pi', res))
-
-        if store is not None:
-            blocks = tuple(getattr(store, '_blocks', ()))
-            oz = getattr(owner, 'order_zero', None)
-            if oz is not None and getattr(oz, 'n_candidates', 0) > 0 and blocks:
-                def _free_oz_rows():
-                    held = _held()
-                    for r in range(min(int(blocks[0]), int(oz.nOutput))):
-                        if r not in held:
-                            yield r
-                res = oz.promote_candidates(_free_oz_rows(), optimizer=optimizer)
-                if res:
-                    promoted.append(('order_zero', res))
-
-            for order_id, sigma in zip(getattr(store, '_order_of_sigma', ()), getattr(store, 'orders', ())):
-                if getattr(sigma, 'n_candidates', 0) <= 0:
-                    continue
-                offset = sum(blocks[:int(order_id)])
-                width = blocks[int(order_id)] if int(order_id) < len(blocks) else int(sigma.nOutput)
-                def _free_order_rows(_off=offset, _w=width, _cap=int(sigma.nOutput)):
-                    held = _held()
-                    for r in range(_off, min(_off + _w, _off + _cap)):
-                        if r not in held:
-                            yield r - _off
-                res = sigma.promote_candidates(_free_order_rows(), optimizer=optimizer)
-                if res:
-                    promoted.append((f'order_{order_id}', res))
-
-        basic_pi = getattr(getattr(owner, 'basic_percepts', None), 'pi', None)
-        if basic_pi is not None and getattr(basic_pi, 'n_candidates', 0) > 0:
-            def _free_basic_rows():
-                start = int(getattr(basic_pi, 'n_rows', 0))
-                stop = min(int(getattr(basic_pi, 'active_out', basic_pi.nOutput)), int(basic_pi.nOutput))
-                for r in range(start, stop):
-                    yield r
-            res = basic_pi.promote_candidates(_free_basic_rows(), optimizer=optimizer)
-            if res:
-                promoted.append(('basic_pi', res))
-        return tuple(promoted)
+    def _place_observations(self):
+        """Apply one shared placement step after the successful training step."""
+        owner = self._concept_owner()
+        if getattr(owner, '_online_learning_frozen', False):
+            return
+        from ConceptPlacement import embed_opening
+        from ConceptEvidence import coincidence, simultaneous
+        for rows, evidence, when in getattr(self, '_placement_openings', ()):
+            if when is not None:
+                evidence = simultaneous(evidence, coincidence(when))
+            embed_opening(owner, evidence, evidence.ne(0).any((0, 2, 3)), rows=rows)
+        self._placement_openings = []
 
     def _adopt_fresh_parameters(self, optimizer):
         """Join lazily enabled readers/predictors before their first backward."""
@@ -3032,7 +2986,7 @@ class BaseModel(Mereology, nn.Module):
             # The last Sigma still owns coordinates even without an outgoing Pi.
             terminal = (pi for pi in getattr(store, 'field_pi', ()) if not pi.n_candidates)
             for _cand_layer in (*self._active_candidate_layers(_owner), *terminal):
-                for name in ('candidate_weight', 'candidate_gain', 'anonymous_codes', 'candidate_columns'):
+                for name in ('candidate_weight', 'candidate_gain'):
                     parameter = getattr(_cand_layer, name, None)
                     if parameter is None:
                         continue
@@ -9464,6 +9418,9 @@ class BasicModel(BaseModel):
                     _l0._stated()
                     for _s in _l0.orders:
                         _s._compact_layout(device)
+                        # Full rows route demand even with no indexed places.
+                        # Prepare the empty or mixed transpose before capture.
+                        _s._back_lanes_layout(device)
                     _l0._active_owner_cols(device)
                 _l0.spread_indices(int(_space.nVectors), device)
                 _l0.concept_rows(torch.empty(0, dtype=torch.long, device=device))
@@ -9598,8 +9555,7 @@ class BasicModel(BaseModel):
                             for sentence_loss in deferred_losses:
                                 self._sentence_train_step(sentence_loss)
                                 self._single_sentence_steps += 1
-                            if self.__dict__.pop('_deferred_layer_candidate_promote', False):
-                                self._promote_layer_candidates(optimizer=self._sentence_optimizer)
+                                self._place_observations()
                             self.__dict__.pop('_deferred_growth_commits', None)
                             deferred_meters = self.__dict__.pop('_deferred_meter_requires', ())
                             for meters, looks_t in deferred_meters:
@@ -9621,7 +9577,6 @@ class BasicModel(BaseModel):
                             self.__dict__.pop('_sentence_backward_done', None)
                             self.__dict__.pop('_deferred_sentence_losses', None)
                             self.__dict__.pop('_deferred_growth_commits', None)
-                            self.__dict__.pop('_deferred_layer_candidate_promote', None)
                             self.__dict__.pop('_deferred_meter_requires', None)
                             self._compiled_ref_banks = None
                             self._compiled_ref_types_host = None
@@ -15734,6 +15689,7 @@ class BasicModel(BaseModel):
         self._kept_path_output = None
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
+        self._placement_openings = []
         self._sentence_opening_costs = {}
         self._sentence_look_fields = {}
         self._sentence_done_fields = {}
@@ -16718,6 +16674,8 @@ class BasicModel(BaseModel):
                 optimizer.step()
                 _fineweb_step_performed = True
             self._project_sentence_parameters(optimizer)
+            if _fineweb_step_performed and getattr(self, '_placement_openings', None):
+                self._place_observations()
             from ActionLearning import record as record_steps
             record_steps(self, step_before)
             self._assert_finite_train_state("after optimizer.step")
@@ -18098,8 +18056,7 @@ class BasicModel(BaseModel):
         nvec_concept = self._nvec("ConceptualSpace", nConcepts)
         nvec_whole_properties = self._nvec("WholeSpace", nSymbols)
         nvec_output  = self._nvec("OutputSpace",     nOutput)
-        from PartsOfSpeech import order_reservations
-        self.nConceptCodes = self._concept_inventory_rows(nvec_concept, order_reservations(TheGrammar))
+        self.nConceptCodes = self._concept_inventory_rows(nvec_concept, self._layer_reservations(TheGrammar))
         # Symbols are downstream references into the conceptual inventory;
         # they do not allocate a second learned prototype table. Preserve the
         # historical attribute name for consumers that ask for reference
@@ -18327,11 +18284,10 @@ class BasicModel(BaseModel):
             # so the C-space_role PiLayer input width is just nInputDim.
             # Grammar declarations have explicit concept seats from construction.
             # Add their fixed reservation before any tensor/optimizer is built.
-            from PartsOfSpeech import order_reservations as grammar_reservations
             # Thought VPs already consume the configured inventory. Include
             # those declared order-zero seats before tapering the free rows;
             # the compose argument/operator reservations are additional seats.
-            order_reservations = grammar_reservations(TheGrammar)
+            order_reservations = self._layer_reservations(TheGrammar)
             stage_space_concept = [self._concept_inventory_rows(stage_space_concept[0], order_reservations),
                                    stage_space_concept[1]]
             cs = ConceptualSpace(
@@ -22258,7 +22214,6 @@ class BasicModel(BaseModel):
         if alloc is not None:
             alloc.symbol_table()
             alloc.layer(0)._indices(input_data.device)
-        self.__dict__['_deferred_layer_candidate_promote'] = False
         self.__dict__['_deferred_meter_requires'] = []
         sentence_meters = getattr(self, '_attention_meters', ())
         self.__dict__['_compiled_attention_spent'] = torch.tensor(
@@ -23325,11 +23280,10 @@ class BasicModel(BaseModel):
                     sentence_loss = surrogate(single_costs, self._sentence_reconstruction_strength)
                     if torch.compiler.is_compiling():
                         self.__dict__.setdefault('_deferred_sentence_losses', []).append(sentence_loss)
-                        self.__dict__['_deferred_layer_candidate_promote'] = True
                     else:
                         self._sentence_train_step(sentence_loss)
                         self._single_sentence_steps += 1
-                        self._promote_layer_candidates(optimizer=self._sentence_optimizer)
+                        self._place_observations()
                         if looks is not None:
                             looks.release_training_path()
                     self._single_sentence_objectives = None

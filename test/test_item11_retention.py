@@ -43,7 +43,12 @@ def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypat
     from data import Data
     from Models import BaseModel
     from ReferenceLedger import ReferenceLedger
-    from CandidateField import read, reverse
+    from Salience import rows_asked
+    def read(owner):
+        current, previous = owner._delay_state('percept')
+        count = len(owner.basic_percepts.index)
+        return owner.order_zero_field(torch.stack((current[:count], previous[:count]), 2),
+                                      range(count), range(owner.order_zero.nOutput)).permute(1, 2, 0, 3)
     from Assessment import present_context
     from AgeChart import early_lessons
     from pretrain_to_age import teach
@@ -77,7 +82,7 @@ def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypat
         torch.testing.assert_close(first, previous)
         assert not torch.equal(now, previous)
         sigma = owner.order_zero
-        restored = reverse(sigma, previous, len(owner.basic_percepts.index))
+        restored = rows_asked(sigma, range(len(owner.basic_percepts.index)), previous.transpose(0, 1), charted=True)
         assert restored.amax() > 0
         gradient, = torch.autograd.grad(now.square().mean() + (now * previous).sum(), sigma.candidate_weight)
         assert gradient.abs().sum() > 0

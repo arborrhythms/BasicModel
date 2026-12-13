@@ -124,6 +124,17 @@ def _normalized_linear(q, weights, inv_norm):
     return F.linear(q, w) * inv_norm[None, :]
 
 
+def live_codes(codebook, rows):
+    """Current direction for an activation, without changing stored trust."""
+    values = codebook.W[:rows].detach()
+    geometry = getattr(codebook, 'mereology', None)
+    if geometry is None or not geometry.meaning_pairs:
+        return values
+    start = geometry.percept_event_width
+    direction = geometry.placement[:rows].detach()
+    return torch.cat((values[:, :start], direction, values[:, start + geometry.meaning_pairs:]), -1)
+
+
 class _CodebookNormalizedLinear(torch.autograd.Function):
     """Normalized codebook projection without pinning a large `W` snapshot in autograd."""
 
@@ -134,7 +145,7 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
         ctx.input_dtype = q.dtype
         ctx.compute_dtype = torch.bfloat16 if _is_bf16_compute(q) else q.dtype
         ctx.save_for_backward(inv_norm)
-        W = codebook.W[:rows].detach()
+        W = live_codes(codebook, rows)
         if (W.device != q.device or W.dtype != ctx.compute_dtype) and W.numel() > _PROJECTION_TILE_ELEMENTS:
             return _tiled_normalized_linear_fwd(q, W, inv_norm)
         if W.device != q.device or W.dtype != q.dtype:
@@ -146,7 +157,7 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
         if not ctx.needs_input_grad[0]:
             return None, None, None, None
         (inv_norm,) = ctx.saved_tensors
-        W = ctx.codebook.W[:ctx.rows].detach()
+        W = live_codes(ctx.codebook, ctx.rows)
         if (W.device != grad_out.device or W.dtype != ctx.compute_dtype) and W.numel() > _PROJECTION_TILE_ELEMENTS:
             grad_q = _tiled_normalized_linear_bwd(grad_out, W, inv_norm, ctx.compute_dtype).to(ctx.input_dtype)
             return grad_q, None, None, None
@@ -171,7 +182,7 @@ class _CodebookBank:
         cb = self._codebook_ref() if self._codebook_ref is not None else None
         if cb is None or getattr(cb, 'W', None) is None:
             raise RuntimeError(f'{type(self).__name__} geometry mode requires an active codebook')
-        raw_W = cb.W[:self.rows].detach()
+        raw_W = live_codes(cb, self.rows)
         # Keep large banks native. The mixed-precision centroid casts only the
         # active tile, and the request projection owns its own operand dtype.
         dev_type = device.type if hasattr(device, 'type') else str(device).split(':', 1)[0]
@@ -184,7 +195,9 @@ class _CodebookBank:
             W = raw_W.to(device=device, dtype=bank_dtype, copy=raw_W.numel() <= 4_000_000)
             inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
             return W, inv_norm
-        key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
+        geometry = getattr(cb, 'mereology', None)
+        key = (cb.W.data_ptr(), cb.W._version,
+               geometry.placement._version if geometry is not None else None, device, dtype)
         cached = self._inv_norm_cache
         if cached is not None and cached[0] == key:
             return cached[1], cached[2]
@@ -278,11 +291,6 @@ class SharedEncoding(_CodebookBank, nn.Module):
             self.fields_width = 4 * self.rows
             self.stm_width = STMChunks.request_width(*self.stack)
 
-        from util import TheXMLConfig
-        self.dense_width = (4 * int(TheXMLConfig.get('architecture.candidateNodes', default=8))
-                            if language is not None and int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4 else 0)
-        self.fields_width += self.dense_width
-
     def clear_caches(self):
         """Release the cached codebook rows and field summaries."""
         self._inv_norm_cache = None
@@ -314,7 +322,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
             self._field_cache[slot] = (key, field, centroids, masses)
         return centroids, masses
 
-    def given(self, symbols, primed, candidates=None):
+    def given(self, symbols, primed):
         """The two fields' summaries ``[B, fields_width]``: the centroids of
         ``symbols`` and of ``primed``, then their log masses."""
         if self.concept_dim > 0:
@@ -323,10 +331,6 @@ class SharedEncoding(_CodebookBank, nn.Module):
             fields = torch.cat((now, before, mass_now, mass_before), dim=-1)
         else:
             fields = torch.cat((symbols.flatten(1), primed.flatten(1)), -1)
-        if self.dense_width:
-            dense = (fields.new_zeros(len(fields), self.dense_width) if candidates is None
-                     else candidates.flatten(1).to(fields))
-            fields = torch.cat((fields, dense), -1)
         return fields
 
     def stm(self, stack, like):
@@ -393,7 +397,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         """The round's :class:`Encoded` from the :class:`CognitiveState` and
         the STM tree ``stack``."""
         base = cognitive_state.effective_base
-        fields = self.given(cognitive_state.symbols[:, :base, :], cognitive_state.primed[:, :base, :], getattr(cognitive_state, 'candidates', None))
+        fields = self.given(cognitive_state.symbols[:, :base, :], cognitive_state.primed[:, :base, :])
         tail = (self._tail_features(cognitive_state, fields.device, fields.dtype)
                 if int(cognitive_state.bind_slots) > 0 else None)
         proprio = cognitive_state.proprio_slice[..., 0] if int(cognitive_state.proprio_slots) else None

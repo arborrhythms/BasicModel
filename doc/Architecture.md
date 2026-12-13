@@ -730,32 +730,11 @@ SS:  no atomic forward operator; hosts write-required grammar ops
 Per-stage feedback is absent at the substrate; grammar dispatch over STM
 provides the recurrent character via the signal router.
 
-**The familiar tier** (gated
-`attentionPromotion`, default off): candidates and identities share
-`MediumTermMemory`'s entries, transient ids, access clock, capacity,
-eviction and checkpoint. Each candidate retains a bounded sparse support
-and its evidence-weighted centroid in conceptual width. At the open end
-of the sentence, every present word bracket is read once, before grammar
-narrows attention. Positive field rows join lexical rows for the one
-`prime_seen` step; that same field opens or updates
-candidates, including conjunctions of witnessed rows, without
-minting. A candidate never re-mints what exists: when its support is one
-witnessed row, or it matches a witnessed row of its order by the same literal
-or the same support, the observation is a use of that row (an access, with
-`cover_members` merging any added members by maximum) and opens nothing. The
-literal route (`observe_native_cases`) opens candidates only for located
-conjunctions that are not lexical forms, so a word's object comes from its
-defining clause or the recurrence of its mentions, never from the word's own
-letters. `PrependedSymbols.stage` carries these familiar entries beside
-pending identities. At the kept end, activated references advance MTM's
-clock; after placement, `promote_candidates` applies one recurrence rule:
-`conceptMintCount` observations within the horizon, outside the both corner.
-Both readings retain candidate refinement and wait. A defining equality
-or IS clause can promote its pending subject at that kept close. Neither
-route supplies a grammatical order. Explicit raises and promoted
-candidates share `cover_members`: sigma edges merge by maximum; the class is
-placed by its context like any concept and carries no perceptual form.
-Transient occurrence members wait for a durable symbol.
+**Familiarity and identity.** The model assigns anonymous rows and their
+principal symbols when it constructs the layers. MTM can retain an
+experience for recall. A repetition count does not create a new seat.
+The post-attention opening supplies activations for same-order placement.
+An anonymous seat has no lexical label merely because a word was present.
 
 See [Spaces.md Section "Sigma / Pi ownership"](Spaces.md#sigma-pi-ownership)
 for the cognitive rationale and the migration trail.
@@ -1961,31 +1940,33 @@ taught as it is read, bounded by one, and the echo tests
 (`test/test_item17_echo.py`) stand. What the word means is taught by the
 pass.
 
-**Candidate nodes.** A row's sparse entries stand beside a few candidate
-nodes with full receptive fields; nomination is theirs. "The way a concept
-reads a column (of symbols?) is just the sparse sigma with several
-admissibility rows that are fully interconnected", and for the Pis: "We have
-nomination for pi's that have nomination/candidate/admissibility nodes
-(let's call them candidate nodes, with full receptive fields)." A candidate
-node reads everything of the level below; what it learns to weigh is admitted
-as sparse entries of a row. Item 1.2's scouts (`SparsePi4.enable_scouts`,
-`SparseSigma4.enable_scouts`, `check_promote`; landed 2026-12-07, called by
-nothing, with defects listed under "Open issues" in `todo.md`) are dense rows
-of this shape; that they are the candidate nodes is Claude's reading. With
-candidate nodes a concept reads its columns through its Sigma alone: the
-floating symbols, which point at a column so that the wiring could move
-them, have no use left (Claude's reading).
+**Full receptive fields in the ordinary layers (2026-12-13).**
+In the Sigma-Pi 4 sentence model, `architecture.candidateNodes` reserves
+full rows within each constructed order. A full Sigma row has an ordinary
+inventory identity and a principal symbol from construction. A full Pi
+uses the corresponding symbol column. A terminal order has no further
+upward product. The number of rows available for subsequent declarations
+is unchanged. An anonymous row has no vocabulary entry or named object.
 
-The candidates of a layer compete: "Candidate rows (several) might be
-adversarial, which would allow a winner to have a field of expertise. Please
-use your judgment on the size of the pool." Claude's judgment: eight
-candidate nodes for each Sigma and each Pi, at every order
-(`architecture.candidateNodes`), and at each replay only the candidate that
-answers most takes the step, so each comes to answer for a region of the
-level below. Eight dense rows over the level below cost as many numbers as
-the layer's own sparse entries where it has as many rows as inputs (eight
-times the inputs, against the rows times eight), so the pool at most doubles
-a layer.
+The full and indexed weights are stored separately. Both supply the same
+pre-chart Sigma sums, symbol columns, two-lane field and unit delay.
+A contemporaneous full Sigma reads the preceding order. It can also read
+the bias and delayed inputs when those columns exist. A coordinate Pi
+takes a product of weighted factors in either layout. Membership w below
+one contributes 1 − w + wx for coordinate x, unit membership contributes
+x, and a stronger entry contributes x raised to w. An empty field is silent.
+The full rows keep their addresses when weights go to zero. The model
+does not copy a concentrated row into another identity or reset it at
+sentence boundaries.
+
+Before priming, the model retains the opening's detached activations and
+physical addresses until the training step. `ConceptPlacement.embed_opening`
+uses coincident activations within each stream and order to update ordinary
+placement directions from one snapshot. Frozen positions remain fixed.
+A live read uses the direction and its current activation. Durable trust
+still determines the stored radius. Look, attention and motor control
+receive the ordinary cognitive field. The post-attention location of a
+concept is distinct from the sensory address of its observation.
 
 **Replay teaches over the concept and its symbol.** "M0s are currently
 concepts. If we want to teach is-a and has-a, we will need to teach over the
@@ -2328,23 +2309,10 @@ application)". There are two ways up, one for each layer of an order:
   then B, many times, B's Sigma comes to hold an entry on A, which is the
   membership A → B. Nothing declares it.
 
-Both are the work of the candidate nodes above. Over a Sigma, a candidate
-looks for strong membership: a delayed concept that several parts, the
-concepts before it, entail strongly is promoted to an entry. Over a Pi, a
-periodic check nominates edges by location, the candidates finding what
-correlates by multiplying within one conceptual space.
-
-The candidates are to be refactored to that end (Alec, 2026-12-11).
-Candidates "are parts of the sparse sigmas that are full rows; they exist in
-that way so that they can detect connection patterns that sparse connections
-would miss, and promote them". They "learn in the context of regular graph
-processing", and "their progress is monitored and handled periodically": no
-loss of their own drives them.
-A candidate of a Sigma is a concept and a candidate of a Pi is a symbol.
-It takes part in the graph in order to learn, and it is managed and promoted
-to a sparse receptive field once it finds one. The orders above read it, "at
-least because the higher orders have candidates with full receptive fields
-also".
+A full Sigma row learns the strength of membership from ordinary task
+credit, including credit on delayed inputs. Its principal Pi participates
+in the next order. Both keep their addresses as their weights change.
+Packing a concentrated full row into sparse storage is future work.
 
 **What a Pi reads** (Alec, 2026-12-11; the form is Claude's proposal). A Pi
 is to measure both which concepts are active and where they lie, by reading
@@ -2355,18 +2323,10 @@ coordinates of that field. A row with weight on coordinates several concepts
 share is a region of sameness, raised by any of them. A row with weight on
 coordinates that different concepts supply needs them all, which is
 co-occurrence. A full candidate row is then as wide as the conceptual space
-and not as wide as the count of concepts. As built, the symbols' Pi reads
-one input for each concept's row (`Symbols.SymbolTable`), its activation and
-not its place.
-
-As built (`BasicModel._register_layer_candidate_loss`,
-`_promote_layer_candidates`), the candidates of the symbols' Pi and of each
-Sigma above order zero are driven once at a sentence's close, on the symbols
-active there, toward firing under a penalty on their weights; one whose
-weight has gathered on a few inputs becomes a row between sentences. They
-read no delayed concept, so what they find is what is active together at the
-close and not what follows what. The candidates of the percepts' Pi and of
-the Sigma of order zero are penalized and not driven.
+regardless of the number of concepts. The coordinate product supplies
+the ordinary symbol column. Named symbol products operate on scalar
+activations. A product can respond to both modalities without learning
+which word belongs to which intensity.
 
 What is said once is not yet learned. It is kept in LTM, where recall reads
 it, and consolidation replays it in Sleep until the network has learned it
@@ -2374,10 +2334,9 @@ it, and consolidation replays it in Sleep until the network has learned it
 network and not a second graph beside it.
 
 The work is specified in [Time, proprioception and implicit raising](plans/2026-12-11-time-proprioception-and-implicit-raising.md).
-The explicit paths that stand in the code today
-([Class membership and the counted raise](#class-membership-and-the-counted-raise),
-MTM's promotions of identities and candidates, the raise on a stalled
-reading) are to be removed in favour of these two.
+The [counted raise](#class-membership-and-the-counted-raise) describes
+the earlier design. The live sentence path has no separate candidate loss
+or end-of-sentence promotion.
 
 #### Both, absence and XOR
 

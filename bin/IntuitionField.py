@@ -27,6 +27,10 @@ def open_field(model, field, *, bracket=None):
     model._intuition_bracket = bracket
     with torch.no_grad():
         owner._observed_knowing[:len(knowing)].copy_(knowing.detach())
+        if getattr(model, '_sentence_training', False):
+            # Keep the packed observations, before priming or a subsequent
+            # look overwrites the public surface. Delay writes until commit.
+            model._placement_openings.append((rows.detach(), field.evidence.detach(), field.when))
     return field
 
 

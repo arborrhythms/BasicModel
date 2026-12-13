@@ -24,7 +24,7 @@ from torch.nn import functional as F
 from BasicPercepts import WHERE_WIRES
 from LookNetwork import (
     _CodebookNormalizedLinear,
-    _PROJECTION_TILE_ELEMENTS,
+    _CodebookBank,
     _normalized_linear,
 )
 
@@ -67,36 +67,6 @@ def paint_canvas(canvas, stroke):
     )
 
 
-def _complete_activity(sigma, activity, dense_stroke):
-    """Complete the sparse motor inverse on percepts lacking a sparse read.
-
-    Remove the known contribution in the candidate basis before solving
-    for the remaining sensory coordinates. With no occupied slots this
-    reduces to the full candidate inverse.
-    """
-    from CandidateField import reverse
-    count = activity.shape[0]
-    # The held pivots are only a subset of the sparse inverse. Retain
-    # every native input read by the table, including off-diagonal ones.
-    sources = sigma.owner_table().flatten()
-    destinations = torch.where((sources >= 0) & (sources < count), sources, count)
-    held = torch.zeros(count + 1, dtype=torch.bool, device=sources.device).scatter_(0, destinations, True)[:count]
-    weights = F.normalize(sigma.candidate_weight[:, :count], dim=0)
-    known = torch.where(held[:, None], activity.clamp(0, 1), 0.)
-    explained = F.linear(known.T.to(weights), weights).to(dense_stroke)
-    # Sparse and dense activations can differ in magnitude, or one can
-    # be absent. Subtract only their common component. Subtracting a
-    # sparse estimate from zero would invent negative candidate evidence.
-    signed = dense_stroke[..., 0] - dense_stroke[..., 1]
-    overlap = (signed * explained).sum(-1, keepdim=True)
-    energy = explained.square().sum(-1, keepdim=True)
-    share = (overlap / energy.clamp_min(1e-8)).clamp(0, 1)
-    residual = torch.stack((dense_stroke[..., 0] - share * explained,
-                            dense_stroke[..., 1]), -1)
-    extra = reverse(sigma, residual, count, support=~held)
-    return torch.where(held[:, None], activity, extra.to(activity))
-
-
 class MotorNetwork(nn.Module):
     """One or two Sigma-Pi layers over cognition and the shared STM read.
 
@@ -115,7 +85,7 @@ class MotorNetwork(nn.Module):
         self.width = int(width)
         self.concept_dim = int(concept_dim)
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
-        self._codebook_cache = None
+        self._inv_norm_cache = None
 
         depth = TheXMLConfig.get('architecture.motorLayers', default=1)
         if str(depth) not in ('1', '2'):
@@ -145,9 +115,6 @@ class MotorNetwork(nn.Module):
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
-        # Temporal contrast is measured in unit-normalized candidate
-        # coordinates. All receptive fields start at neutral pressure.
-        self.pressure = nn.Parameter(torch.zeros(32, self.query_width))
         self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
         self.current_gain = nn.Parameter(torch.zeros(self.query_width))
         self.where_scale = nn.Parameter(torch.zeros(WHERE_WIRES))
@@ -156,32 +123,9 @@ class MotorNetwork(nn.Module):
 
     def clear_caches(self):
         """Release cached codebook weights and inverse norms."""
-        self._codebook_cache = None
+        self._inv_norm_cache = None
 
-    def _codebook_weights_and_inv_norm(self, device, dtype):
-        cb = self._codebook_ref() if self._codebook_ref is not None else None
-        if cb is None or getattr(cb, 'W', None) is None:
-            raise RuntimeError('MotorNetwork geometry mode requires an active codebook')
-        raw_W = cb.W[:self.rows].detach()
-        dev_type = device.type if hasattr(device, 'type') else str(device).split(':', 1)[0]
-        bf16 = (dtype == torch.bfloat16) or (
-            torch.is_autocast_enabled(dev_type)
-            and torch.get_autocast_dtype(dev_type) == torch.bfloat16
-        )
-        bank_dtype = raw_W.dtype if (bf16 and raw_W.numel() > _PROJECTION_TILE_ELEMENTS) else dtype
-        if torch.compiler.is_compiling():
-            W = raw_W.to(device=device, dtype=bank_dtype)
-            inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
-            return W, inv_norm
-        key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
-        cached = self._codebook_cache
-        if cached is not None and cached[0] == key:
-            return cached[1], cached[2]
-        W = raw_W.to(device=device, dtype=bank_dtype)
-        inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
-        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W and bank_dtype == dtype) else W
-        self._codebook_cache = (key, cached_W, inv_norm)
-        return cached_W, inv_norm
+    _codebook_weights_and_inv_norm = _CodebookBank._codebook_weights_and_inv_norm
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         self.adopt_checkpoint(state_dict, prefix)
@@ -307,31 +251,7 @@ class MotorNetwork(nn.Module):
             pitch = (grid[1] - grid[0]).float().norm() / math.sqrt(WHERE_WIRES)
             offset = offset.to(grid_fallback) * pitch
         stroke_where = grid_fallback + offset
-        dense = getattr(cognitive_state, 'candidates', None)
         pressure = q.new_ones(B, 1)
-        if dense is not None:
-            now, delayed = dense.to(logits).unbind(1)
-            # A signed change of source strength and a decision to make
-            # a quieter stroke are independent. Use overlapping radial
-            # features of the change in the two observations, multiplied
-            # by the same Sigma-Pi query as the other source gains.
-            change = (now - delayed).flatten(1).norm(dim=-1, keepdim=True)
-            bands = torch.arange(self.pressure.shape[0], device=q.device, dtype=q.dtype)
-            # Piecewise linear interpolation keeps an update local to
-            # adjacent distances. Softmax tails leaked a gradient into
-            # every band, even during an exact repeat.
-            location = (change * math.sqrt(now.shape[1])).clamp_max(len(bands) - 1)
-            profile = (1 - (location - bands).abs()).clamp_min(0)
-            adjustment = (profile * F.linear(drive, self.pressure)).sum(-1, keepdim=True)
-            pressure = (1 + adjustment).clamp_min(0)
-            query = q if q.shape[1] >= now.shape[1] else q.repeat(1, math.ceil(now.shape[1] / q.shape[1]))
-            weight = torch.sigmoid(query[:, :now.shape[1]] + self.select_bias)
-            shift = torch.tanh(F.linear(drive, self.current_gain[None])).to(logits)
-            gain = 1 + shift * delayed.ne(0).any(-1).any(-1, keepdim=True)
-            stroke = (gain[..., None] * now + previous_gain[..., None] * delayed) * weight[..., None]
-            if native_unit is not None:
-                stroke = torch.stack((stroke, torch.zeros_like(stroke)), 2)
-            motor_concepts = torch.cat((motor_concepts, stroke), 1)
         if return_pressure:
             return motor_concepts, stroke_where, pressure
         return motor_concepts, stroke_where
@@ -365,8 +285,6 @@ class MotorNetwork(nn.Module):
             native_unit=native_unit, return_pressure=True,
         )
         n_vectors = int(owner.nVectors)
-        if getattr(cognitive_state, 'candidates', None) is not None:
-            dense_stroke = motor_concepts[:, n_vectors:, 0]
         V = int(motor_concepts.shape[1])
         if V < n_vectors:
             motor_concepts = F.pad(motor_concepts, (0, 0, 0, 0, 0, n_vectors - V))
@@ -374,8 +292,6 @@ class MotorNetwork(nn.Module):
             motor_concepts = motor_concepts[:, :n_vectors]
         lit = reverse(owner, motor_concepts.transpose(0, 1), rows, charted=True, present_only=True)
         activity = lit.amax(2)
-        if getattr(cognitive_state, 'candidates', None) is not None:
-            activity = _complete_activity(sigma, activity, dense_stroke)
         percepts, strength = strongest(rows, activity)
         # Keep the chosen addresses even at zero pressure. The cursor and
         # time band record an executed stroke independently of its intensity.

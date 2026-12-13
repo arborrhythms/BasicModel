@@ -4,7 +4,6 @@ import torch
 
 def test_numeric_rows_reach_candidates_without_creating_any_concepts():
     from recon_bench import _build_model
-    from CandidateField import read
     model, *_ = _build_model('data/MM_xor.xml')
     owner = model._concept_owner()
     before = set(owner._concept_allocator.concepts)
@@ -20,7 +19,8 @@ def test_numeric_rows_reach_candidates_without_creating_any_concepts():
         assert owner._percept_field.values.any()
         current, _ = owner._delay_state('percept')
         assert current[list(basic.promoted_rows)].amax(-1).all()
-        candidates = read(owner)
+        candidates = owner.order_zero_field(current[:len(basic.index)].unsqueeze(2),
+                                             range(len(basic.index)), owner.order_zero.candidate_seats)
         assert candidates.abs().sum() > 0
         grad, = torch.autograd.grad(candidates.square().sum(), owner.order_zero.candidate_weight)
         assert grad[:, list(basic.promoted_rows)].abs().sum(0).gt(0).all()

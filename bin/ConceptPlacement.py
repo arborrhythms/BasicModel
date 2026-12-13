@@ -27,7 +27,7 @@ def positions(owner):
 
 
 @torch.no_grad()
-def embed_opening(owner, activity, present):
+def embed_opening(owner, activity, present, *, rows=None):
     """Rotate concepts toward their coactive peers and sampled peers toward their antipode.
 
     Each stream and reading supplies its own context. Every update uses the
@@ -47,14 +47,27 @@ def embed_opening(owner, activity, present):
     # In-place unit-direction geometric update must stay float32 under AMP autocast.
     with torch.autocast(device_type=table.device.type, enabled=False):
         strength = activity.detach().to(table.dtype).amax(-1) * present[None, :, None].to(table)
-        start = 0
+        if rows is not None:
+            if rows.ndim == 1:
+                rows = rows[:, None].expand(-1, strength.shape[1])
+            # Only occupied seats need temporary space, even for a large
+            # reserved inventory. A spare slot absorbs packing padding.
+            addresses = rows.new_tensor(occupied)
+            lookup = rows.new_full((owner.nVectors + 1,), len(occupied))
+            lookup[addresses] = torch.arange(len(occupied), device=rows.device)
+            packed = strength.new_zeros(len(occupied) + 1, *strength.shape[1:])
+            packed.scatter_reduce_(0, lookup[rows][..., None].expand_as(strength), strength, 'amax')
+            strength = packed
+        offset = start = 0
         for width in owner._order_caps():
-            rows = [row for row in occupied if start <= row < start + width]
+            block = [row for row in occupied if start <= row < start + width]
             start += width
-            if len(rows) < 2:
+            selected = strength[offset:offset + len(block)] if rows is not None else strength[block]
+            offset += len(block)
+            if len(block) < 2:
                 continue
-            at = torch.tensor(rows, device=table.device)
-            weights = strength.index_select(0, at).reshape(len(rows), -1).T.to(table)
+            at = torch.tensor(block, device=table.device)
+            weights = selected.reshape(len(block), -1).T.to(table)
             direction = normalize(table.index_select(0, at), dim=-1)
             context = weights @ direction
             # O(readings * rows), without a matrix of every pair of concepts.
@@ -70,7 +83,7 @@ def embed_opening(owner, activity, present):
                 target = -normalize(context.index_select(0, samples), dim=-1).repeat_interleave(negatives, dim=0)
                 delta.index_add_(0, sampled, repel * target.to(delta.dtype))
                 mass.index_add_(0, sampled, mass.new_full(sampled.shape, repel))
-            writable = torch.tensor([row not in frozen for row in rows], device=table.device)
+            writable = torch.tensor([row not in frozen for row in block], device=table.device)
             move = (mass > 0) & writable
             # Preserve the trusted radius. Only the unit direction is trained.
             original = table.index_select(0, at)
