@@ -124,6 +124,9 @@ class BindSymbolLinks(nn.Module):
     def reachable(children, starts):
         """Follow ordered edges downwards, even when a child has many parents."""
         B, N = starts.shape
+        if starts.device.type == 'mps' and starts.dtype == torch.bool and children.dtype == torch.long:
+            from MetalNumerics import reachable
+            return reachable(children, starts)
         if not torch.compiler.is_compiling() and 0 < N <= 32:
             # On small eager trees compute the transitive closure on the
             # device. Include self loops so each square doubles the covered

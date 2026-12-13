@@ -158,3 +158,21 @@ def test_break_census_ignores_preamble_and_counts_repeated_breaks():
            "Graph break (user stack suppressed due to duplicate graph break) in user code at "
            "loop.py:12\nGraph Break Reason: item\n")
     assert _graph_break_reasons(log) == {"loop.py:12 | item": 2}
+
+
+def test_packing_inside_checkpoint_reuses_region_and_preserves_strided_gradients():
+    from SentenceAttends import _packed_look_field
+    from torch.utils.checkpoint import checkpoint
+    from torch._dynamo.testing import CompileCounter
+    counter = CompileCounter()
+    region = torch.compile(lambda value: value.square().sum(), backend=counter, fullgraph=True)
+    for tail in (7, 29, 13):
+        state = torch.randn(8, 64 + tail, 2, requires_grad=True)
+        view = state[:, :64].transpose(0, 1)[:, :, None]
+        result = checkpoint(lambda value: region(_packed_look_field(value)), view,
+                            use_reentrant=False, preserve_rng_state=False)
+        expected = state[:, :64].contiguous().square().sum()
+        torch.testing.assert_close(result, expected, rtol=0, atol=0)
+        torch.testing.assert_close(torch.autograd.grad(result, state), torch.autograd.grad(expected, state),
+                                   rtol=0, atol=0)
+    assert counter.frame_count == 1

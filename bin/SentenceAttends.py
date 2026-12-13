@@ -294,6 +294,11 @@ def word_activity(field, concepts, known, extent, own, bank, general=False, elig
     return torch.where(returned.any(-1, keepdim=True), word, unknown)
 
 
+def _packed_look_field(field):
+    """Normalize B,V layout for the compiled narrow region, inside recompute."""
+    return field.transpose(0, 1).contiguous().transpose(0, 1)
+
+
 def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None,
            return_state=False, proprio=None):
     """Read the requested field at the current field ``field`` and score the
@@ -1990,9 +1995,9 @@ class Attends:
             # that row stride to Dynamo specializes the look on the last
             # sentence's occurrence count, even at identical base shapes.
             memory = memory.contiguous()
-            current = current.contiguous()
-            if observed is not None:
-                observed = observed.contiguous()
+            # Leave current and observed as views until the checkpoint.
+            # Saving separate contiguous copies here pins two dense fields
+            # per look until backward. The forecast accepts strided inputs.
         where, observations, history = inputs.where, inputs.observations, inputs.history
         primed = None if observed is None else (observed, memory)
         turn = state.taken
@@ -2051,6 +2056,10 @@ class Attends:
                     kw['previous'] = opt.pop(0)
                 if has_proprio:
                     kw['proprio'] = opt.pop(0)
+                if regions:
+                    cur = _packed_look_field(cur)
+                    if has_previous:
+                        kw['previous'] = _packed_look_field(kw['previous'])
                 lf, ext, wds, lkd, lt, perc, inv, lstate = narrow_field(
                     model, bank, req, own_in, concepts, known, unread, cur, **kw)
                 has_wires = lf.wires is not None
@@ -2077,6 +2086,10 @@ class Attends:
             wires = out_t[5] if has_wires else cached_wires
             look_field = ConceptualField(cids, evidence, fwhere, fwhen, fpercepts, wires)
         else:
+            if regions:
+                current = _packed_look_field(current)
+                if previous is not None:
+                    previous = _packed_look_field(previous)
             look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
                 model, bank, request, own, concepts, state.known, unread, current,
                 field_caps=self._native_field_caps, return_state=True,
@@ -2180,6 +2193,10 @@ class Attends:
                             torch._dynamo.maybe_mark_dynamic(look_field.evidence, dim)
                     if torch.is_tensor(inventory_rows) and inventory_rows.ndim >= 1 and inventory_rows.shape[0] >= 2:
                         torch._dynamo.maybe_mark_dynamic(inventory_rows, 0)
+                # The spread graph sees a fixed base stride as well. This
+                # short-lived copy is outside the saved checkpoint inputs.
+                if primed is not None:
+                    primed = (primed[0].contiguous(), primed[1])
                 unit, own, memory, primed, fragment_leaf = s.look_fn(
                     model, owner, bank, state, where,
                     look_field, inventory_rows, extent, words, rows, index, found,

@@ -1760,3 +1760,19 @@ saving is reproducible. No saving has been measured.
 
 Superseded runner evidence and earlier test rounds are recorded in
 [DevelopmentHistory](DevelopmentHistory.md).
+
+### Sentence stalls follow-up on 8bab492543
+
+Bounded CPU run 20261212-213634-4218a6 passed 44/44 including slow
+parity checks. The local Metal reachability probe also matched CPU traversal.
+MPS uses a device queue for transitive reachability and runs the narrow
+fullgraph FX region with ATen dispatch to avoid the reported fused backward
+buffer limit. This fallback still needs an ArborStudio training measurement.
+
+A CPU B=8 steady run with one warm brick and three measured bricks gave
+0.232 sentences/s under shared load. Dynamo recorded 17 warm graphs
+then 0, 5 and 4 new graphs. The preceding all-mode probe recorded no breaks
+and 3,360 CPU scalar reads over the profiled batch. These reads include
+ordinary CPU bookkeeping. They do not measure Metal synchronization.
+Shape recompilation and Python round dispatch remain. The run does not
+establish a speedup or a stall-free MPS loop.

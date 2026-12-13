@@ -8769,7 +8769,13 @@ class BasicModel(BaseModel):
         first_region = True
         def _compile_region(fn):
             nonlocal first_region
-            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend)
+            # The sparse look has a backward with over 31 outputs on Metal.
+            # Keep the entire Dynamo graph, but dispatch its ATen operators
+            # separately on MPS. Inductor can otherwise fuse the recompute
+            # beyond the kernel argument limit even with an IO fusion cap.
+            backend = ('eager' if _is_inductor and device_type == 'mps'
+                       and fn is SentenceAttends.narrow else _region_backend)
+            compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=backend)
             first_region = False
             return compiled
         for _cs in (getattr(self, "conceptualSpaces", None) or ()):

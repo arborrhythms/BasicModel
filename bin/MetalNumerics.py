@@ -40,3 +40,19 @@ def activity_update(current: torch.Tensor, increments: torch.Tensor) -> torch.Te
 @activity_update.register_fake
 def _(current, increments):
     return torch.empty_like(current, memory_format=torch.contiguous_format)
+
+
+@torch.library.custom_op('basicmodel::metal_reachable', mutates_args=(), device_types='mps')
+def reachable(children: torch.Tensor, starts: torch.Tensor) -> torch.Tensor:
+    """Follow two ordered links per node, with no frontier reads on the CPU."""
+    seen = torch.empty_like(starts, memory_format=torch.contiguous_format)
+    if seen.numel():
+        queue = torch.empty_like(seen, dtype=torch.int32)
+        shader('reachable').reachable(seen, queue, children.contiguous(), starts.contiguous(),
+                                      starts.shape[1], threads=[starts.shape[0]])
+    return seen
+
+
+@reachable.register_fake
+def _(children, starts):
+    return torch.empty_like(starts, memory_format=torch.contiguous_format)

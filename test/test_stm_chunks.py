@@ -282,3 +282,20 @@ def test_descendant_closure_keeps_shared_edges_cycles_and_empty_starts(size):
     expected = torch.ones_like(start)
     expected[2] = False
     assert torch.equal(BindSymbolLinks.reachable(children, start), expected)
+
+
+@pytest.mark.device('mps' if torch.backends.mps.is_available() else 'cpu')
+def test_metal_descendants_match_cpu_on_a_full_pool():
+    from TemporaryPools import BindSymbolLinks
+    links = torch.randint(-1, 512, (8, 512, 2), device='cpu')
+    start = torch.rand(8, 512, device='cpu') > .95
+    start[0] = False
+    # A long path, a shared descendant and a cycle.
+    start[1] = False
+    start[1, 0] = True
+    links[1, :-1, 0] = torch.arange(1, 512)
+    links[1, -1, 0] = 0
+    device = 'mps' if torch.backends.mps.is_available() else 'cpu'
+    actual = BindSymbolLinks.reachable(links.to(device), start.to(device)).cpu()
+    assert actual[1].all() and not actual[0].any()
+    assert torch.equal(BindSymbolLinks.reachable(links, start), actual)
