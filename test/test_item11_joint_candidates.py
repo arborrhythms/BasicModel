@@ -20,6 +20,8 @@ def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order():
     model = student()
     try:
         owner = model._concept_owner()
+        assert model.shared_encoding.order_caps == tuple(w for w in owner._order_caps() if w)
+        assert model.shared_encoding.fields_width == 4 * (owner.concept_dim + 1) * len(model.shared_encoding.order_caps)
         store = owner._concept_allocator.layer(0)
         params = {id(p) for group in model.getOptimizer().param_groups for p in group['params']}
         occupied = set()
@@ -248,5 +250,61 @@ def test_upper_request_uses_full_and_indexed_symbol_columns():
         returned = above(owner, request)
         torch.testing.assert_close(returned[lower, 0, 0, 0], torch.tensor(.6))
         assert not returned[lower+1, 0].any()
+    finally:
+        model.End()
+
+
+def test_shared_encoding_keeps_independent_sigma_coordinates_mass_and_credit():
+    from LookNetwork import SharedEncoding
+    bank = torch.nn.Module()
+    bank.W = torch.tensor([[1., 0.], [0., 1.], [1., 0.], [0., 1.]])
+    reader = SharedEncoding(4, concept_dim=2, codebook=bank, order_caps=(2, 0, 2))
+    now = torch.rand(3, 4, 2, requires_grad=True)
+    trace = torch.rand_like(now)
+    result = reader.given(now, trace)
+    assert result.shape == (3, reader.fields_width) == (3, 24)
+    centers, masses = result[:, :16].reshape(3, 2, 2, 2, 2), result[:, 16:].reshape(3, 2, 2, 2)
+    for slot, field in enumerate((now, trace)):
+        for order, block in enumerate(field.split(2, dim=1)):
+            mass = block.sum(1)
+            torch.testing.assert_close(masses[:, slot, order], mass.log1p())
+            torch.testing.assert_close(centers[:, slot, order],
+                                       block.transpose(1, 2) / mass[..., None].clamp_min(1.))
+    credit, = torch.autograd.grad(centers[:, 0, 1, :, 0].sum() + masses[:, 0, 1].sum(), now)
+    assert not credit[:, :2].any() and credit[:, 2:].abs().sum() > 0
+    # Missing upper rows and explicit zero evidence must agree.
+    torch.testing.assert_close(reader.given(now[:, :2], trace[:, :2]),
+                               reader.given(torch.nn.functional.pad(now[:, :2], (0, 0, 0, 2)),
+                                            torch.nn.functional.pad(trace[:, :2], (0, 0, 0, 2))))
+    # Rotate the upper basis by a quarter turn. Only its coordinates rotate.
+    rotation = torch.tensor([[0., 1.], [-1., 0.]])
+    bank.W[2:] = bank.W[2:] @ rotation
+    rotated = reader.given(now, trace)
+    expected = centers.detach().clone()
+    expected[:, :, 1] = expected[:, :, 1] @ rotation
+    torch.testing.assert_close(rotated[:, :16], expected.flatten(1))
+    torch.testing.assert_close(rotated[:, 16:], result[:, 16:])
+
+
+def test_probe_reads_the_pi_that_supplied_the_opening_sigma():
+    from probe_symbol_colocation import opening, _State
+    from Layers import signed_lanes
+    model = student()
+    try:
+        store = model._concept_owner()._concept_allocator.layer(0)
+        sigma = store.orders[0]
+        state = _State(model)
+        for cue in ('three', dict(text='three', scalar=75/255)):
+            observed = opening(model, state, cue)
+            pi = observed['pi']
+            net = pi[..., 0] - pi[..., 1]
+            torch.testing.assert_close(observed['reduced'], signed_lanes(net))
+            # At opening the delayed columns are silent. Reconstruct the
+            # full rows directly from the probe's Pi and the bias.
+            weights = sigma.candidate_weight
+            sums = torch.einsum('ij,jbk->ibk', weights[:, :len(pi)], net)
+            sums = sums + weights[:, sigma._bias_column, None, None]
+            actual = observed['sigma'].narrow(0, sigma.full_start, sigma.n_candidates)
+            torch.testing.assert_close(actual, signed_lanes(sums.tanh()))
     finally:
         model.End()

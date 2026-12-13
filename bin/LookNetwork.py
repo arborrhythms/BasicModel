@@ -241,7 +241,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
     from the cognitive state and STM (:class:`Encoded`):
 
     - the summaries of the two fields Attention reads, ``symbols`` and
-      ``primed``: for each lane the centroid of the lit rows against the
+      ``primed``: for each order and lane the centroid of the lit rows against the
       codebook and the log of their mass (:meth:`given`);
     - the binding seats' summary, proprioception's rows and the percepts'
       rows, as the state holds them. The percepts have ``percept_seats``
@@ -258,7 +258,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
     :meth:`Memory.STMChunks.request_view`, with no learned part."""
 
     def __init__(self, rows, device=None, stack=(0, 0), concept_dim=0, codebook=None, language=None,
-                 percept_seats=PERCEPT_SEATS):
+                 percept_seats=PERCEPT_SEATS, order_caps=None):
         super().__init__()
         from Memory import STMChunks
         from BasicPercepts import WHERE_WIRES, WHEN_WIRES
@@ -279,7 +279,13 @@ class SharedEncoding(_CodebookBank, nn.Module):
         self.percept_width = 3 * self.percept_seats
         self.stm_node = None
         if self.concept_dim > 0:
-            self.fields_width = 4 * self.concept_dim + 4
+            # Physical inventory boundaries are fixed at construction. Empty
+            # orders have no geometry and consume no input parameters.
+            caps = (self.rows,) if order_caps is None else tuple(order_caps)
+            if not caps or min(caps) < 0 or sum(caps) != self.rows:
+                raise ValueError('order capacities must partition the concept inventory')
+            self.order_caps = tuple(width for width in caps if width)
+            self.fields_width = len(self.order_caps) * 4 * (self.concept_dim + 1)
             nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
             self.stm_width = 0
             if nodes > 0:
@@ -297,9 +303,8 @@ class SharedEncoding(_CodebookBank, nn.Module):
         self._field_cache = {}
 
     def _summary(self, field, slot):
-        """One field's centroids ``[B, 2 * concept_dim]`` and log masses
-        ``[B, 2]``. A field that carries no gradient is summarised once
-        for as long as it and the codebook stand."""
+        """One field's centroids and log masses, flattened in order then lane.
+        Cache gradient-free summaries while field and codebook are unchanged."""
         W, inv_norm = self._codebook_weights_and_inv_norm(field.device, field.dtype)
         B = field.shape[0]
         V = min(field.shape[1], W.shape[0])
@@ -312,12 +317,23 @@ class SharedEncoding(_CodebookBank, nn.Module):
             cached = self._field_cache.get(slot)
             if cached is not None and cached[0] == key:
                 return cached[2], cached[3]
-        lanes = field[:, :V].permute(2, 0, 1)
-        mass = lanes.sum(-1)
-        scaled = (lanes / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-        centroids = _centroid(scaled.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
-        centroids = centroids.permute(1, 0, 2).flatten(1)
-        masses = torch.log1p(mass.clamp_min(0.).T)
+        # Only combine coordinates in the same Sigma space. Even the
+        # normalizing mass belongs to one order. A shortened live prefix
+        # leaves zero summaries for orders beyond it.
+        lanes = field[:, :V].transpose(1, 2)
+        centers, totals = [], []
+        start = 0
+        for width in self.order_caps:
+            stop = start + width
+            block = lanes[..., start:stop]
+            mass = block.sum(-1)
+            scaled = block / mass.clamp_min(1.)[..., None] * inv_norm[:V][start:stop]
+            center = _centroid(scaled.flatten(0, 1), W[:V][start:stop])
+            centers.append(center.reshape(B, 2 * self.concept_dim))
+            totals.append(mass)
+            start = stop
+        centroids = torch.cat(centers, dim=-1)
+        masses = torch.log1p(torch.cat(totals, dim=-1).clamp_min(0.))
         if key is not None:
             self._field_cache[slot] = (key, field, centroids, masses)
         return centroids, masses
@@ -613,7 +629,8 @@ def install(model):
         # The encoding the three networks share is the model's, and no
         # network's own.
         model.shared_encoding = SharedEncoding(
-            int(owner.nVectors), device='cpu', language=getattr(model, 'languageSpace', None), **shape).to(device)
+            int(owner.nVectors), device='cpu', order_caps=owner._order_caps(),
+            language=getattr(model, 'languageSpace', None), **shape).to(device)
         model.look_network = LookNetwork(
             int(owner.nVectors), width, device='cpu', encoding=model.shared_encoding, **shape).to(device)
     with torch.no_grad():

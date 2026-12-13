@@ -2013,6 +2013,10 @@ and zero scalar outputs repeated exactly. The assessments independently
 shuffle cues and run with different prior context, so this does not isolate
 a serialization effect.
 
+**Measurement correction.** The isolated-word Pi comparisons below
+included an untimed refinement pass. The [same-opening measurements](#sharedencoding-by-sigma-order)
+supersede those Pi cosines. The naming scores and Sigma measurements stand.
+
 On the restored student, `bin/probe_symbol_colocation.py` found equal
 intervals [367, 368) for both modalities in all eleven pairs. Swapping
 intensity changed the readings, Pi and Sigma responses by median relative
@@ -2049,3 +2053,75 @@ The compiled checks initially failed while building sparse reverse routing
 inside capture. Host staging now prepares that layout even when a full
 row has no indexed neighbors. The packed Pi credit test retains its exact
 expected outputs and routes the coefficient through a regular Sigma edge.
+
+### SharedEncoding by Sigma order
+
+2026-12-13, CPU, one OpenMP and MKL thread. Each lane of each current
+and primed order has its own centroid and mass. The three blocks in
+`data/MM_early.xml` contain 4,175, 2,195 and 1,119 rows. The input to the
+three readers grew from 708 to 2,124 features. The previous input weights
+are incompatible. No checkpoint conversion was attempted.
+
+Ran `bin/verify_number_naming.py` with `--rounds 3 --review` on two
+independently initialized students, saving and restoring each. Both
+started at 0/11 for intensity to word and 1/11 for word to intensity.
+Both scored 0/11 each way immediately after practice. Restored results:
+
+| Student | Intensity to word | Word to intensity | Age before and after reload | Seconds | Peak RSS in bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2/11 | 0/11 | 0.00 | 224.27 | 2,716,549,120 |
+| 2 | 0/11 | 0/11 | 0.00 | 205.97 | 2,703,425,536 |
+
+Student 1 answered every intensity with “five” or “three”. These scores
+do not demonstrate reliable naming.
+
+The probe now ignores the untimed refinement read between the text opening
+and observation. It retains the timed recomposition when an intensity
+joins the text. For each of the four trained checkpoints below, the
+order-one full rows were reconstructed from the recorded order-zero Pi
+lanes, subtracting counterevidence, applying the full weights and bias,
+then tanh and the two-lane split. The result matched the observed Sigma
+for every isolated cue. The delayed inputs were silent at opening.
+
+Mean cosine of the eleven matched pairs minus mean cosine of the 110
+mismatches, measured on isolated cues with the same opening at each stage:
+
+| Student | Pi | After subtraction | Weighted sum without bias | With bias | Observed Sigma |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous 1 | 0.000112 | -0.006097 | -0.003442 | -0.001306 | -0.001591 |
+| Previous 2 | 0.031251 | 0.001816 | 0.001001 | 0.002440 | 0.001874 |
+| Separate orders 1 | -0.000026 | 0.001475 | 0.000853 | -0.00000004 | -0.00000007 |
+| Separate orders 2 | 0.000038 | -0.000005 | -0.000021 | 0.000076 | -0.000031 |
+
+On the earlier second student the largest decrease occurred at lane
+subtraction. Neither new student showed a comparable advantage at Pi.
+The first new student's mean word response norm went from 4.155 at Pi
+to 0.000817 after subtraction. The weighted signal had norm 0.00540
+before bias and 11.77 with bias. On the second, the corresponding norms
+were 4.758, 0.276, 18.58 and 35.85. This variation cautions against
+attributing all four outcomes to the same operation. The shared reader
+operates downstream of the opening measured here.
+
+A separate unseeded replay from the first initial checkpoint traced
+`optimizer.step` for the 22 presentations of one number-names lesson.
+The first upper Sigma's full weight matrix used momentum 0.9 at 0.0003.
+The fourth update (intensity to word) had gradient norm 354.70, including
+169.49 on the bias column alone. That column's norm rose from 0.01745
+to 0.05171 on the step and reached 0.44335 by the end of the lesson,
+while the current-symbol weights went from 1.05685 to 1.33085.
+Isolate the origin of these large updates before changing the evidence
+algebra. This trace had its own draw and does not reproduce a particular
+step of either three-round training run.
+
+CPU with `RUN_SLOW=1` passed 20/20 attention, look and act cases in
+`20261213-073130-91661f` (227.8 s, 2.38 GiB peak) and 3/3 fullgraph
+cases in `20261213-073130-a178d3` (187.5 s, 4.19 GiB peak). The
+documentation checks passed 114/114 in `20261213-073706-13ea7b`
+(15.3 s, 0.43 GiB peak). The first ownership run
+`20261213-073126-e82375` passed 23/24. Its lexical identity comparison
+assumed prior readings created identities. The fixture now declares
+the four XOR forms and requires a positive handle before comparing them.
+The rerun with the additional same-opening probe regression passed
+25/25 in `20261213-073623-0a091d` (218.4 s, 1.95 GiB peak). Across
+the four final targeted runs, 162 passed, zero failed and zero skipped.
+The full default sweep was not run.

@@ -18,9 +18,12 @@ def opening(model, state, stimulus):
     records = {}
     original = IntuitionField.observed
     columns = owner._field_pi_columns
-    def inspect_columns(*args, **kwargs):
-        result = columns(*args, **kwargs)
-        if not records.get('complete') and args[4] == 1:
+    def inspect_columns(layer, field, addresses, delayed, target_order, bands=None, support=None):
+        result = columns(layer, field, addresses, delayed, target_order, bands, support)
+        # A refinement pass can intervene before observed(). It has no
+        # timed reading. Keep the most recent timed composition instead,
+        # including the scalar join when it supersedes the text opening.
+        if not records.get('complete') and target_order == 1 and support is not None:
             records['pi'] = result[0][:store._blocks[0]].detach().clone()
         return result
 
@@ -44,13 +47,24 @@ def opening(model, state, stimulus):
         model.understand(model.inputSpace.prepInput([stimulus]))
     if 'pi' not in records or 'sigma' not in records:
         raise ValueError('probe needs order zero and a higher Sigma')
+    if records['pi'].shape[1:] != records['sigma'].shape[1:]:
+        raise ValueError('Pi and Sigma must describe the same opening')
+    if store.orders[0].negation.scale:
+        # Compare in the same two-lane coordinates after the signed
+        # reduction, before the upper Sigma's projection and bias.
+        from Layers import signed_lanes
+        pi = records['pi']
+        records['reduced'] = signed_lanes(pi[..., 0] - pi[..., 1])
     return records
 
 
 def compare(records):
     """Compare paired cues with every off-diagonal cue and a cyclic swap."""
     result = {}
-    for key in ('readings', 'pi', 'sigma'):
+    stages = ['readings', 'pi', 'sigma']
+    if 'reduced' in records[0]['word']:
+        stages.insert(2, 'reduced')
+    for key in stages:
         def matrix(group):
             # All valid readings in these single-tick probes share an instant.
             return torch.stack([row[group][key].amax(2).flatten().double().cpu() for row in records])
@@ -61,12 +75,14 @@ def compare(records):
             for row in records])
         summary = dict(median_relative_swap=float(change.median()))
         # An isolated word and scalar may have different numbers of readings.
-        if key in ('pi', 'sigma'):
+        if key != 'readings':
             names, values = matrix('word'), matrix('scalar')
             similarities = normalize(names) @ normalize(values).T
             mask = torch.eye(len(records), dtype=torch.bool)
             summary.update(matched=float(similarities.diag().mean()),
-                           mismatched=float(similarities[~mask].mean()))
+                           mismatched=float(similarities[~mask].mean()),
+                           mean_word_norm=float(names.norm(dim=1).mean()),
+                           mean_scalar_norm=float(values.norm(dim=1).mean()))
         result[key] = summary
     result['paired_intervals'] = [row['pair']['when'] for row in records]
     return result

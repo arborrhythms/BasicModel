@@ -227,12 +227,20 @@ Standing rules:
        at every order, with stable identities across practice and reload.
        Two runs from one fresh checkpoint scored 0/11 in each direction
        after three rounds with review and again after reload. All eleven
-       intervals coincided in both runs. Probe why the second run's Pi
-       similarity gap (0.034606) shrank to 0.001874 at Sigma. Isolate
+       intervals coincided in both runs. The corrected second run's Pi
+       similarity gap was 0.031251 before lane subtraction. Isolate
        training state from cue order. Repeated fresh loads of the first
        checkpoint reproduced 22/22 outputs on identical cues, although
        the pre-save and restored responses differed. Recheck earlier rungs
        with the expanded inventory. See the [CPU measurements](doc/Testing.md#full-receptive-fields-in-ordinary-sigma-and-pi-rows).
+     - **SharedEncoding now separates Sigma orders.** Two fresh students
+       scored 2/11 and 0/11 intensity to word after reload, both 0/11 in
+       reverse and age 0.00. The first gave only “five” or “three”.
+       Check why paired practice fails to give a consistent matched-pair
+       advantage at Pi. Measure both lanes before subtracting them and
+       separate bias from input when comparing Sigma responses. Look and
+       motor queries still share coordinates across orders. See the
+       [corrected measurements](doc/Testing.md#sharedencoding-by-sigma-order).
    - **Item 1.1 architecture & integration complete through `2026-12-12` (`59de59f249`..`b974e096ab`):** Landed Claude **C1–C2** (`Salience` unclamped mean, `Proprioception.CarriedState`, unified `SharedEncoding`, `RequestRead` → `LookNetwork`, pushed delimiters, trial retirement) and Codex **X11–X14**, **C3** (field-form Π + Sleep LTM consolidation + explicit raising retired), **S0/S1 grammar**, **Teacher/Cloud lessons**, and **X11 non-loop / X12 cleanup**. Remaining work is queued in **X15–X17** (Codex) and **T1** (Claude test sweeps) above.
    - **Precise `.state` & State attention (`architecture.openStateAttention`, on by default; [ModelLoop](doc/ModelLoop.md#state), [State attention spec](doc/plans/2026-12-10-open-state-attention.md)):** **integrated (`6c5260f505`).** `.state` is the two evidence lanes `(sought, avoided)` written at `look()`; salience uses the Sigma inverse per lane by magnitude and admits occurrences by the unclamped lane mean (`occ_state.mean(-1)`); dead `back_presence_lanes`/`through_the_reading`/`where_share` removed.
    - **One loop, single-tree `remember()`, & explore/exploit tear-out ([ModelLoop](doc/ModelLoop.md#one-loop-and-complex-wffs), [Complex WFFs and fork retirement](doc/plans/2026-12-10-complex-wff-and-fork-retirement.md)):** **integrated (`8b6a9d36e9`..`9f9e496fd3`).** LTM joins nothing (`rem_cap = 1`, one tree per sentence); all explore/exploit and trial machinery (`SentenceFork`, `WalkTrials`, `trial_overlay`, deleted-trial tests) retired; compiled-run WFF persistence verified.

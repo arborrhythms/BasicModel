@@ -1968,6 +1968,17 @@ still determines the stored radius. Look, attention and motor control
 receive the ordinary cognitive field. The post-attention location of a
 concept is distinct from the sensory address of its observation.
 
+**Reading several orders.** `SharedEncoding` forms separate summaries
+for the current and primed fields. Within each field, each constructed
+order with capacity has its own two evidence lanes. Each lane sums the
+unit directions weighted by activation, divides by its own total mass
+clamped below at one, and reports the logarithm of one plus that mass.
+The reader concatenates the summaries in inventory order. An unlit order
+contributes zeros. A change in one order cannot dilute another order's
+centroid. Attention, look and act receive this same concatenation. Their
+learned weights can combine information from several orders. The request
+and motor heads still score rows with a common query across orders.
+
 **Replay teaches over the concept and its symbol.** "M0s are currently
 concepts. If we want to teach is-a and has-a, we will need to teach over the
 concept and the pass-through symbol." A has-a is an entry of the kind's
