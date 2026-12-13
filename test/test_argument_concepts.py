@@ -132,7 +132,6 @@ def test_higher_order_context_cannot_move_word_meanings_forms_or_radii():
     parent = speech._direction(speech.concepts['group_argin1']).clone()
     context = torch.zeros(cs.nVectors)
     context[cs._concept_row_of(speech.concepts['group_argin1'])] = 1.
-    bank.mereology.negative_count = 0
     bank.mereology.place_rows(rows, context, b'other-order')
     after = bank.mereology.placement[rows]
     torch.testing.assert_close(after, before, rtol=0, atol=0)
@@ -210,7 +209,6 @@ def test_ordinary_nested_classes_place_within_each_order_without_a_grammar_catal
     target = direction(cs, upper).clone()
     forms = bank.lookup_rows(torch.tensor(rows))[:, :3].clone()
     radii = bank.trust.lengths.clone()
-    bank.mereology.negative_count = 0  # No same-order negative update in this check.
     first_before = direction(cs, first).clone()
     context = torch.zeros(cs.nVectors)
     context[cs._concept_row_of(upper)] = 1.
@@ -337,7 +335,6 @@ def test_revised_boundary_scope_preserves_absent_members_and_objects(monkeypatch
     before=bank.mereology.placement.clone()
     context = torch.zeros(cs.nVectors)
     context[cs._concept_row_of(b)] = 1.
-    bank.mereology.negative_count = 0
     bank.mereology.placement[cs._concept_row_of(a)] = torch.tensor([1.,0.,0.,0.])
     bank.mereology.placement[cs._concept_row_of(b)] = torch.tensor([0.,1.,0.,0.])
     before=bank.mereology.placement.clone()

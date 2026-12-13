@@ -385,37 +385,43 @@ there, `MereologicalCodes.observe_close` places the rows active in the
 sentence's field. Each codebook seat holds a unit for-lane
 direction `placement[r]`, a witness count and a 32-byte content key; the for
 lane of the cached meaning is that direction scaled by the row's trust radius,
-so an unplaced row reads zero. A first placement starts from `identity_code`
-of the content key (a word's bytes, or a key pinned when a concept is minted),
-a private SHA-256 draw that uses no global random state. One subgradient step
-of
+so an unplaced row reads zero. A seat starts with its own direction. Symbols have no
+location. Their Pi weights describe which inputs distinguish their principals.
 
-$$J(q)=\sum_{i\in C} a_i\,\frac{\mathrm{meet}(q,c_i)}{\mathrm{mass}(c_i)}-\lambda\sum_{n\in N}\frac{\mathrm{meet}(q,n)}{\mathrm{mass}(n)}$$
+For an opening, let $a_i$ be the positive evidence for head $i$ in one
+stream at one instant. Within an order of $N$ occupied seats, let $m_{pi}$
+be parent Sigma $p$'s positive weight on the current symbol of $i$, divided
+by the sum of absolute current weights on occupied seats. This excludes
+bias and delay. Let $u_i$ describe the positive Pi exponents normalized
+to unit length, or the stated symbol's normalized input weights when
+there is no field product. Field coordinates and stated inputs are
+distinct bases. A plain principal has only its own input.
 
-then moves it, on the for lane only: $C$ are the placed rows of its own order
-active in the sentence's field at every order, a token's types among them
-(`FieldProjection.close`), at activation $a_i>0$, $N$ up to
-`placementNegatives` (5) placed rows of its own order with zero activation, drawn
-by a generator seeded from the sentence's content key, meet is the
-coordinatewise minimum summed, mass is the coordinate sum, and $\lambda$ is
-`placementNegativeWeight` (1.0). The subgradient of a meet is 1 where
-$q_j<c_j$, and the update is
-$q\leftarrow\mathrm{normalize}(\max(0,\,q+\eta\,\partial J/\partial q))$ with
-$\eta$ = `placementRate` (0.1). All rows of one close step from one snapshot,
-so seat order cannot matter; a raised class is stepped by its context like
-any other concept. This is skip-gram's objective
-(Levy and Goldberg 2014; Qiu et al. 2018) read from the model's own registered
-co-occurrence, in conceptual space's metric.
+$$
+d_i = \sum_j a_i a_j \left(\sum_p m_{pi}m_{pj}
+- \frac{1-u_i^T u_j}{N}\right)(q_j-q_i).
+$$
 
-Activation and location are one quantity at two time scales: activation is a
-short-term position in conceptual space, and location is that position made
-long-term, as the hippocampal predictive map is learned from transient
-activation (Stachenfeld, Botvinick and Gershman 2017). Training location
-therefore needs both halves, co-activated concepts drawn together and never
-co-activated ones pushed apart: attraction alone collapses the codes, so the
-negatives are the brake. `collapse_audit` measures it: the mean meet ratio
-against the registered context should rise while the ratio against fixed
-audit negatives does not.
+Shared parents collect heads in proportion to participation. Differences
+in symbolic composition disperse them. A terminal order can disperse
+without a parent. Identical positions have zero displacement from each
+other, so this rule alone cannot recover every collapsed configuration.
+The calculation groups terms by input and parent to avoid storing all
+pairs. It sums over readings, divides by the largest count of active
+readings for a head with peers, then caps each displacement at unit norm.
+The step adds `placementRate` times that displacement to the old direction,
+clips negative coordinates and renormalizes, preserving the radius.
+Both lanes witness an observation. Only positive evidence attracts or
+disperses. Absent and frozen heads keep their places.
+
+At a kept sentence close, `MereologicalCodes.place_rows` excludes full
+receptive fields from the additional named-context update. For the other
+rows the meet-ratio subgradient compares the active context with the mean
+over **all** placed inactive peers of that order, weighted by the same
+total context mass. An empty context makes no move. Explicit class and
+definition groups retain their same-order centroid pull. No step samples
+negative examples. The collapse audit uses the complete placed inactive
+population as its reference.
 
 **Frozen concepts (`freeze_concept` / `_frozen_concepts`).**
 A concept's relational structure can be FROZEN: no FORMING of new edges, no

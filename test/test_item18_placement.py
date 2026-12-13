@@ -35,10 +35,9 @@ def test_91_observed_formal_membership_is_also_a_field_definition():
     assert context[row] == torch.tanh(store.values[entries[0]].detach())
 
 
-def test_91_one_step_uses_only_context_and_negatives_of_the_rows_order():
+def test_91_one_step_uses_only_context_and_background_of_the_rows_order():
     from test_priming_diffusion import class_fixture
     cs, codes, (a, b, parent), _ = class_fixture()
-    codes.negative_count = 0
     codes.placement[a] = torch.tensor([1., 0.])
     codes.placement[parent] = torch.tensor([0., 1.])
     codes.placement_witnesses[parent] = 1
@@ -47,10 +46,7 @@ def test_91_one_step_uses_only_context_and_negatives_of_the_rows_order():
     context[parent] = 1.
     codes.place_rows([a], context, b'certificate-91')
     torch.testing.assert_close(codes.placement, before, rtol=0, atol=0)
-    codes.negative_count = cs.nVectors
-    negatives = codes._negatives(a, torch.zeros_like(context),
-                                codes.placement_witnesses > 0, b'certificate-91')
-    assert parent not in negatives.tolist()
+    assert parent not in codes.collapse_audit([a])['rows'][0]['inactive']
 
 
 def test_91_classes_have_no_form_and_are_placed_by_the_same_context():

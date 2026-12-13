@@ -1168,8 +1168,6 @@
       <xs:element name="meaningWidth" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="placementRate" type="nonNegativeFloat" minOccurs="0" default="0.1"/>
       <xs:element name="objectStartNeighbours" type="xs:positiveInteger" default="3" minOccurs="0"/>
-      <xs:element name="placementNegatives" type="xs:nonNegativeInteger" minOccurs="0" default="5"/>
-      <xs:element name="placementNegativeWeight" type="nonNegativeFloat" minOccurs="0" default="1.0"/>
       <xs:element name="primingBridgeCapacity" type="xs:nonNegativeInteger" minOccurs="0"/>
       <!-- Reading drift tolerance: 15 degrees by default; three documents promote. -->
       <xs:element name="trustViews" type="xs:double" minOccurs="0"/>

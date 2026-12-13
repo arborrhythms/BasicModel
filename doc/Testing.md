@@ -2280,3 +2280,43 @@ head separately and places no limit on how many heads can favor one input.
 Bounded CPU run `20261213-120638-26098e` passed 127/127 checks with
 zero failures or skips (20.6 s worker, 0.44 GiB peak), including 114
 documentation checks. The full default suite was not run.
+
+### Sigma attraction and Pi dispersion without sampling
+
+On 2026-12-13 two untrained MM_early checkpoints each received five
+independently shuffled rounds on CPU. Each round used eleven paired lessons
+and eleven isolated prompts. The baseline arm uses the production rule,
+with no experimental row budget or projection.
+
+```sh
+BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python bin/probe_graded_membership.py --resume "$student" --arms baseline --rounds 5
+```
+
+Mean pairwise cosine across 64 full Sigma heads per order, measured after
+the isolated prompts. Movement is the Frobenius norm of the change from the
+initial placement. The last column counts heads sharing the most frequent
+largest absolute input weight, including inhibitory inputs, after round five.
+
+| Student | Order | Initial | Round 1 | Round 5 | Movement | Shared input |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 0.659728 | 0.659726 | 0.658677 | 0.015053 | 56/64 |
+| 1 | 1 | 0.652055 | 0.652055 | 0.651102 | 0.012523 | 64/64 |
+| 1 | 2 | 0.641738 | 0.641737 | 0.638083 | 0.043137 | 64/64 |
+| 2 | 0 | 0.659728 | 0.659725 | 0.659197 | 0.010632 | 60/64 |
+| 2 | 1 | 0.652055 | 0.652053 | 0.651047 | 0.011807 | 64/64 |
+| 2 | 2 | 0.641738 | 0.641737 | 0.640005 | 0.022931 | 64/64 |
+
+Neither student's order-zero full heads changed during the generic
+sentence-close update. All reported geometry and weight statistics matched
+exactly after reload. Both students scored **1/11 intensity to word and
+1/11 word to intensity** after reload. Positions stayed separated with
+little movement. This does not establish specialization or lasting
+resistance to collapse. The comparison with the previous experiment
+changes both opening placement and the close update.
+
+Bounded CPU run `20261213-121840-1e26fa` passed 169 checks with 0 failures
+and 0 skips (53.9 s worker, 1.69 GiB peak). The complete Item 1.8 round C
+continuation file passed 10/10 in `20261213-121937-16f3ae` (9.3 s worker,
+0.46 GiB peak), including one check shared with the first run. The full
+default suite was not run.

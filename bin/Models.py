@@ -12403,8 +12403,8 @@ class BasicModel(BaseModel):
         """Situate each order's parked sibling slab against its own row pool.
 
         The source preserves the order axis before the conceptual decode.
-        Gradients can cross membership edges as evidence, but neither a
-        negative sample nor a nearest-row assignment crosses an order.
+        Gradients can cross membership edges as evidence, but nearest-row
+        assignment stays within an order.
         """
         cs = getattr(self, "_cs_parallel_slab_cs", None) or self.conceptualSpace
         cb = getattr(cs, "similarity_codebook", None)
@@ -12434,7 +12434,7 @@ class BasicModel(BaseModel):
                     assign = torch.einsum('bnd,vd->bnv', F.normalize(slab,dim=-1),
                                           F.normalize(pool,dim=-1)).argmax(-1)
                 window = pool[assign]
-            value = conceptual_sbow_loss_codes(window, pool=pool, scale=1., errors=errors)
+            value = conceptual_sbow_loss_codes(window, scale=1., errors=errors)
             if value is not None:
                 losses.append(value)
         return None if not losses else torch.stack(losses).mean()

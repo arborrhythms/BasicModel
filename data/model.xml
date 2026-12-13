@@ -755,8 +755,6 @@
     <meaningWidth>128</meaningWidth>
     <placementRate>0.1</placementRate>
     <objectStartNeighbours>3</objectStartNeighbours>
-    <placementNegatives>5</placementNegatives>
-    <placementNegativeWeight>1.0</placementNegativeWeight>
     <!-- Zero retains the complete bridge reservation; a positive capacity
          bounds the sparse 32-destination blocks and raises on exhaustion.
          The lesser of this and the complete reservation is held. -->

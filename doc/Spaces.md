@@ -885,16 +885,14 @@ A symbol has no code: it is two unsigned rows of a Pi, one on each lane, and
 is held in tensors apart from the concepts. The orthographic Lexicon (below)
 keeps a sign, as form content.
 
-A concept's meaning direction is placed, not optimized: at each
-kept close a placed row takes one meet-ratio subgradient step toward its
-context, with negatives drawn deterministically from the
-row's content key as a brake against collapse, and is renormalized in the
-positive cube (`MereologicalCodes.place_rows`). A raised class is placed by
-its context like any concept. The context is the field at every order: what
-is present and what the folds give from it, so a present token brings its
-types (`FieldProjection.close`). It is taken before any weighting by the
-likeness of places, so no place is moved by a value computed from places, and
-a step moves a row only relative to rows of its own order.
+Placement changes the direction of a Sigma head within its own order.
+At each opening, simultaneous activations weight two forces. Shared parent
+membership draws heads together and differences between Pi constituents
+push them apart. A symbol supplies evidence without taking a position.
+The [placement rule](Architecture.md) preserves each head's trusted radius.
+Full receptive fields receive no second sentence-wide context update.
+For named rows, the kept close compares the active context with the
+entire placed inactive background of that order. No examples are sampled.
 
 A symbol is also not a synonym for a concept or a whole. A concept is a
 kind, a signed value a Sigma gives; a symbol is a thing, a row of a Pi over
@@ -908,10 +906,8 @@ step back.
 ### SBOW Situates Concepts, Not Percepts {#percept-sbow}
 
 The `conceptual_sbow_loss_codes` path in [`bin/embed.py`](../bin/embed.py)
-situates concept codes by substitutability on the non-serial path. The
-canonical serial path places meanings instead (above): sentence context
-attracts each observed concept and deterministic negatives repel it, without
-making the dictionary optimizer-owned.
+uses the leave-one-out context on the non-serial path. It draws no
+random examples. The serial path places meanings from the field as above.
 
 Percepts are deliberately not SBOW-situated:
 
