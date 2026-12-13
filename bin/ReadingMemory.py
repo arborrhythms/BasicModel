@@ -508,9 +508,10 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
              *history):
         slot = turn.reshape(1)
         encoded = Encoded(fields, tail, proprio, percepts, stm)
-        request = reader.look(encoded, active)
+        request, intension = reader.look_intension(encoded, active)
         previous = looked.transpose(0, 1)[:, :, None]
-        scores, activity = request_occurrences(model, bank, request, own, left & active[:, None], previous)
+        scores, activity = request_occurrences(model, bank, request, own, left & active[:, None], previous,
+                                               intension=intension)
         index = select_occurrence(occurrence_probabilities(scores), sample=model.training)
         index = torch.where(active, index, -1)
         found = index >= 0
@@ -520,7 +521,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         episode = select(field, episode_width, found)
         record = (index, scores[batch, seats].detach().clamp(0, 1), field.wires[:, 0], *episode)
         if grade:
-            anticipated = credit.forecast(request, previous, attended=attended)
+            anticipated = credit.forecast(request, previous, attended=attended, intension=intension)
             record = (*record, *_occurrence_observe_core(credit.observed, bank.span, bank.activity,
                        bank.surface_width, anticipated, torch.where(found[:, None], where, -1)))
         saved = tuple(column.index_copy(0, slot, value[None].to(column))

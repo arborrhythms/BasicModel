@@ -13,21 +13,23 @@ from torch.nn import functional as F
 def member_centroids(codes, placed, members, ordered):
     """Read raw member means until every member has a placement witness.
 
-    Once placed, each distinct concept contributes its normalized direction
+    Once placed, each distinct concept contributes its [0, 1]^d structural code
     in identity order, including when a group lists the same member twice.
     """
     vectors = codes[members]
-    directions = F.normalize(codes[ordered], dim=-1)
-    established = directions.sum(-2) / ordered.shape[-1]
+    established = codes[ordered].clamp(0., 1.).sum(-2) / ordered.shape[-1]
     return torch.where(placed[members].all(-1, keepdim=True), established, vectors.mean(-2))
 
 
 def placement_step(q, context, weights, *, rate=.1):
-    """One meet-ratio subgradient step, in the positive conceptual coordinates."""
+    """One meet-ratio subgradient step in the [0, 1]^d mereological lattice."""
     gradient = torch.zeros_like(q)
     if len(context):
-        gradient += ((q < context).to(q) * (weights / context.sum(-1).clamp_min(1e-12))[:, None]).sum(0)
-    moved = F.normalize((q + rate * gradient).clamp_min(0), dim=-1)
+        positive = (q < context).to(q)
+        negative = ((q > 0) & (context > 0)).to(q)
+        direction = torch.where(weights[:, None] >= 0, positive, negative)
+        gradient += (direction * (weights / context.sum(-1).clamp_min(1e-12))[:, None]).sum(0)
+    moved = (q + rate * gradient).clamp(0., 1.)
     return torch.where(gradient.any(), moved, q)
 
 
@@ -293,12 +295,12 @@ class MereologicalCodes(nn.Module):
 
     @staticmethod
     def _validate_placement(codes, witnesses):
-        norms = codes.norm(dim=-1)
         tolerance = max(1e-5, 8 * torch.finfo(codes.dtype).eps)
         if (not bool(torch.isfinite(codes).all())
                 or bool((witnesses < 0).any())
-                or bool(((norms > 1e-6) & ((norms - 1).abs() > tolerance)).any())):
-            raise ValueError('invalid placement directions or witness counts')
+                or (codes.numel() and (bool((codes < -tolerance).any())
+                                       or bool((codes > 1. + tolerance).any())))):
+            raise ValueError('invalid placement coordinates or witness counts')
 
     def _load_from_state_dict(self, state, prefix, *args, **kwargs):
         if self.property_width:
@@ -535,9 +537,14 @@ class MereologicalCodes(nn.Module):
         return audit(self.owner.basic_percepts, before=before, after=after)
 
     @torch.no_grad()
+    def structural_codes(self, rows):
+        """Return the unnormalized [0, 1]^d structural code for mereological reads and FieldPi."""
+        return self.placement[rows].clamp(0., 1.)
+
+    @torch.no_grad()
     def positive_directions(self, rows):
-        """Render the native positive cone; the signed place itself stays intact."""
-        return F.normalize(self.placement[rows].clamp_min(0), dim=-1)
+        """Unit direction for the trust-scaled similarity cache W (radius = trust.lengths)."""
+        return F.normalize(self.placement[rows].clamp(0., 1.), dim=-1)
 
     def positive_codes(self, rows):
         """The for-lane cache is derived from placement and its trusted radius."""

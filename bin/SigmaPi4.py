@@ -1224,16 +1224,51 @@ class SparseSigma4(SelectedSigma):
         if int(n_candidates) > 0:
             self.enable_candidates(int(n_candidates), device=self.value.device, dtype=self.value.dtype)
 
-    def _full_weights(self, inputs):
+    def enable_candidates(self, n_candidates: int = 8, *, device=None, dtype=None) -> None:
+        """Enable non-negative two-channel ``(w⁺, w⁻)`` dense candidate rows."""
+        from Layers import bound_weights
+        super().enable_candidates(n_candidates, device=device, dtype=dtype)
+        with torch.no_grad():
+            self.candidate_weight.abs_()
+        w_neg = torch.randn(self.candidate_weight.shape, device=self.candidate_weight.device,
+                            dtype=self.candidate_weight.dtype).abs() * self._candidate_init_scale()
+        self.candidate_against = nn.Parameter(w_neg)
+        bound_weights(self.candidate_weight, 0.)
+        bound_weights(self.candidate_against, 0.)
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        if (getattr(self, 'candidate_against', None) is not None
+                and prefix + 'candidate_weight' in state_dict
+                and prefix + 'candidate_against' not in state_dict):
+            legacy = state_dict[prefix + 'candidate_weight']
+            state_dict[prefix + 'candidate_weight'] = legacy.relu()
+            state_dict[prefix + 'candidate_against'] = (-legacy).relu()
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
+
+    def _full_weights_lanes(self, inputs):
+        """Non-negative two-channel ``(w⁺, w⁻)`` full candidate weights on legal inputs."""
+        from Layers import weight_read
         ids = torch.as_tensor(inputs, device=self.candidate_weight.device, dtype=torch.long)
-        w = self.candidate_weight.index_select(1, ids.clamp(0, self.nInput-1))
+        clamped = ids.clamp(0, self.nInput - 1)
         valid = (ids >= 0) & (ids < self.nInput)
         if hasattr(self, 'source_range'):
             # Same-tick symbols come from the preceding order. The bias
             # and the store's unit-delay columns are outside that block.
             lo, hi = self.source_range
             valid = valid & (((ids >= lo) & (ids < hi)) | (ids >= self._bias_column))
-        return w * valid
+        w_pos = weight_read(self.candidate_weight, 0.).clamp_min(0.).index_select(1, clamped) * valid
+        neg_param = getattr(self, 'candidate_against', None)
+        if neg_param is None:
+            w_neg = torch.zeros_like(w_pos)
+        else:
+            w_neg = weight_read(neg_param, 0.).clamp_min(0.).index_select(1, clamped) * valid
+        return w_pos, w_neg
+
+    def _full_weights(self, inputs):
+        w_pos, w_neg = self._full_weights_lanes(inputs)
+        return w_pos - w_neg
 
     def _sums(self, values, inputs, rows, stream_rows, *, piles=False,
               reduce_lanes=False, signed_input=False, filtered_presence=False):
@@ -1243,12 +1278,14 @@ class SparseSigma4(SelectedSigma):
         if not hasattr(self, 'full_start'):
             return sparse
         # Both layouts contribute pre-chart sums to SelectedSigma.read_lanes.
-        w = self._full_weights(inputs).to(values)
         def project(x, weights):
             return F.linear(x.movedim(0, -1), weights).movedim(-1, 0)
         if piles:
-            dense = project(values, w.relu()) + project(values.flip(-1), (-w).relu())
+            w_pos, w_neg = self._full_weights_lanes(inputs)
+            w_pos, w_neg = w_pos.to(values), w_neg.to(values)
+            dense = project(values, w_pos) + project(values.flip(-1), w_neg)
         else:
+            w = self._full_weights(inputs).to(values)
             x = values[..., 0] - values[..., 1] if reduce_lanes else values
             dense = project(x, w)
         local = torch.as_tensor(rows, device=values.device, dtype=torch.long) - self.full_start
@@ -1271,29 +1308,81 @@ class SparseSigma4(SelectedSigma):
             return sparse
         return self._complete_inverse(sparse, sums[..., 0] - sums[..., 1], inputs, known, support)
 
+    def back_rows_lanes(self, sums, inputs, known=None):
+        """Two-channel non-negative inverse ``[R, ..., 2]`` preserving ``(sought, avoided)``
+        without subtracting ``for - against``: ``w⁺ᵀ`` maps sought→sought and avoided→avoided,
+        while ``w⁻ᵀ`` maps sought→avoided and avoided→sought."""
+        ids = torch.as_tensor(inputs, device=sums.device, dtype=torch.long)
+        if not len(ids):
+            return sums.new_zeros(0, *sums.shape[1:])
+        # 1. Sparse indexed entries via SelectedSigma's two-lane normalized transpose.
+        active = torch.arange(self.nOutput, device=sums.device)
+        if self.four_routes is not None or not self.negation.scale:
+            cols, sparse_out = super().back_lanes(sums, active, known)
+            # Gather requested input rows cleanly from sparse_out.
+            pos = torch.searchsorted(cols, ids.clamp(0, self.nInput - 1))
+            in_bounds = (pos < len(cols)) & (ids >= 0) & (ids < self.nInput)
+            matched = in_bounds & (cols[pos.clamp_max(max(0, len(cols) - 1))] == ids) if len(cols) else torch.zeros_like(in_bounds)
+            out = sums.new_zeros(len(ids), *sums.shape[1:])
+            if len(cols):
+                gathered = sparse_out.index_select(0, pos.clamp_max(len(cols) - 1))
+                out = torch.where(matched.reshape(-1, *([1] * (out.ndim - 1))), gathered.to(out), out)
+        else:
+            silent = None if known is None else (torch.zeros_like(known[0]), known[1])
+            sought = super().back_rows(sums[..., 0], ids, known)
+            avoided = super().back_rows(sums[..., 1], ids, silent)
+            out = torch.stack((sought.abs(), avoided.abs()), -1)
+        # 2. Full candidate rows via non-negative two-channel lane-swap transpose.
+        if hasattr(self, 'full_start'):
+            w_pos, w_neg = self._full_weights_lanes(ids)
+            w_pos, w_neg = w_pos.to(sums), w_neg.to(sums)
+            rows = torch.arange(self.full_start, self.full_start + self.n_candidates, device=sums.device)
+            dense = sums.index_select(0, rows)
+            if known is not None:
+                supplied, held = known
+                held_t = torch.as_tensor(held, device=sums.device)
+                mask = ~torch.isin(ids, held_t)
+                w_pos, w_neg = w_pos * mask, w_neg * mask
+                # Subtract known contributions from the dense targets.
+                kp, kn = self._full_weights_lanes(held_t)
+                kp, kn = kp.to(sums), kn.to(sums)
+                sup_lanes = supplied if supplied.shape[-1] == 2 else torch.stack((supplied, torch.zeros_like(supplied)), -1)
+                contrib = (F.linear(sup_lanes.movedim(0, -1), kp)
+                           + F.linear(sup_lanes.flip(-1).movedim(0, -1), kn)).movedim(-1, 0)
+                dense = (dense - contrib).clamp_min(0.)
+            denom = (w_pos.square() + w_neg.square()).sum(1)
+            norm = torch.where(denom > 0, denom, 1.).reshape(-1, *([1] * (dense.ndim - 1)))
+            demand = dense / norm
+            projected = (F.linear(demand.movedim(0, -1), w_pos.T)
+                         + F.linear(demand.flip(-1).movedim(0, -1), w_neg.T)).movedim(-1, 0)
+            out = out + projected.to(out)
+        return out
+
     def back_lanes(self, sums, active_rows, known=None):
         cols, result = super().back_lanes(sums, active_rows, known)
         if not hasattr(self, 'source_range'):
             return cols, result
-        # The same squared-row-normalized transpose as SelectedSigma.
-        # Dense columns and sparse entries accumulate into one demand.
+        # The same squared-row-normalized transpose as SelectedSigma using
+        # strictly non-negative (w⁺, w⁻) with lane-swap symmetry.
         lo, hi = self.source_range
         ids = torch.cat((torch.arange(lo, hi, device=sums.device),
                          torch.arange(self._bias_column + 1, self.nInput, device=sums.device)))
-        w = self._full_weights(ids).to(sums)
+        w_pos, w_neg = self._full_weights_lanes(ids)
+        w_pos, w_neg = w_pos.to(sums), w_neg.to(sums)
         if known is not None:
             supplied, held = known
             held = torch.as_tensor(held, device=sums.device)
-            w = w * ~torch.isin(ids, held)
+            keep = ~torch.isin(ids, held)
+            w_pos, w_neg = w_pos * keep, w_neg * keep
             sums = sums - self.sums(supplied, held, active_rows, piles=True)
         rows = self.candidate_indices() + self.full_start
         packed = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)
         dense = packed.index_select(0, rows)
-        denom = w.square().sum(1)
+        denom = (w_pos.square() + w_neg.square()).sum(1)
         norm = torch.where(denom > 0, denom, 1.).reshape(-1, *([1] * (dense.ndim - 1)))
         demand = dense / norm
-        projected = F.linear(demand.movedim(0, -1), w.relu().T)
-        projected = projected + F.linear(demand.flip(-1).movedim(0, -1), (-w).relu().T)
+        projected = F.linear(demand.movedim(0, -1), w_pos.T)
+        projected = projected + F.linear(demand.flip(-1).movedim(0, -1), w_neg.T)
         out = sums.new_zeros(self.nInput, *sums.shape[1:]).index_add(0, cols, result.to(sums))
         return torch.arange(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
 

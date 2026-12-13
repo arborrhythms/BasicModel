@@ -222,7 +222,7 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
             if args[-1] is not None and torch.is_grad_enabled():
                 errors = result[1][5]
                 first = errors[0].sum()
-                gradient, = torch.autograd.grad(first, model.look_network.where.bias, retain_graph=True)
+                gradient, = torch.autograd.grad(first, model.look_network.ask.weight, retain_graph=True)
                 assert gradient.isfinite().all() and gradient.abs().sum() > 0
             captured.append((result, args[3].detach().clone()))
             return result

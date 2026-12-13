@@ -47,9 +47,10 @@ import torch
 
 @dataclass(frozen=True)
 class SalienceMap:
-    events: torch.Tensor                  # [B, occurrences] each occurrence's salience (sum of lanes)
+    events: torch.Tensor                  # [B, occurrences] each occurrence's salience (mean of lanes)
     state: torch.Tensor | None = None     # [B, occurrences, 2] unsigned (for, against) pair
     row_lanes: torch.Tensor | None = None # [R, B, 2] unsigned (for, against) per row
+    where_when: torch.Tensor | None = None # [B, WHERE_WIRES + WHEN_WIRES, 2] cognition-inverted event band
 
 
 def concepts_asked(owner, request, previous=None):
@@ -283,6 +284,8 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
     if charted and sigma.nonlinear:
         from Layers import bounded_atanh, EPS_LOG
         q = bounded_atanh(q, EPS_LOG)
+    if not sigma.negation.scale and hasattr(sigma, 'back_rows_lanes'):
+        return sigma.back_rows_lanes(q, rows, known).clamp(0., 1.)
     # Each lane goes back by the Sigma's own way back. A basic percept has
     # presence and nothing against, so what is known of the inputs one step
     # back is known on the for lane and is nothing on the other.
@@ -419,12 +422,54 @@ def asked_rows(owner, rows, request, field=None, previous=None):
     return reverse(owner, _at_concepts(owner, request), rows, previous=previous)[:, :, 0]
 
 
-def asked_rows_lanes(owner, rows, request, field=None, previous=None):
-    """Two-lane unsigned ``(for, against)`` openness ``[R, B, 2]`` per basic percept row."""
+def event_band_asked(owner, down, *, intension=None):
+    """Two-lane ``[.where | .when]`` band ``[B, WHERE_WIRES + WHEN_WIRES, 2]``
+    illuminated by inverting the concept ask ``down`` ``[V, B, 2]`` through
+    cognition (order-0 form bands + OrderFieldPi event exponents) together with
+    the intension's own ``[.where | .when]`` coordinates when provided."""
+    from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+    cb = getattr(owner, 'similarity_codebook', None)
+    mereology = getattr(cb, 'mereology', None) if cb is not None else None
+    band_w = WHERE_WIRES + WHEN_WIRES
+    if mereology is None or mereology.percept_event_width < mereology.percept_width + band_w:
+        return None
+    pw = mereology.percept_width
+    pew = pw + band_w
+    B = down.shape[1]
+    band = down.new_zeros((B, band_w, 2))
+    # 1. Order-0 concept forms carry learned [.where | .when] wires.
+    if cb is not None and getattr(cb, 'W', None) is not None and down.shape[0]:
+        v0 = min(int(down.shape[0]), int(owner._order_caps()[0]) if hasattr(owner, '_order_caps') else int(down.shape[0]),
+                 int(cb.W.shape[0]))
+        if v0 > 0:
+            w_band = cb.W[:v0, pw:pew].detach().to(down)
+            d0 = down[:v0].clamp_min(0.)
+            mass = d0.sum(0, keepdim=True).clamp_min(1.)
+            band = band + torch.einsum('vbl,vw->bwl', d0 / mass, w_band)
+    # 2. Order-0 FieldPi exponents read muxed [.where | .when] coordinates.
+    alloc = getattr(owner, '_concept_allocator', None)
+    store = alloc.layer(0) if alloc is not None and hasattr(alloc, 'layer') else None
+    field_pis = getattr(store, 'field_pi', None) if store is not None else None
+    if field_pis and len(field_pis) > 0:
+        pi0 = field_pis[0]
+        if hasattr(pi0, 'full_start') and pi0.candidate_weight.shape[1] >= pew:
+            lo = int(pi0.full_start)
+            hi = min(lo + int(pi0.n_candidates), int(down.shape[0]))
+            if hi > lo:
+                w_pi = pi0.candidate_weight[:hi - lo, pw:pew].clamp_min(0.).to(down)
+                d_pi = down[lo:hi].clamp_min(0.)
+                mass_pi = d_pi.sum(0, keepdim=True).clamp_min(1.)
+                band = band + torch.einsum('vbl,vw->bwl', d_pi / mass_pi, w_pi)
+    # 3. The two-lane intension itself lives in [.what | .where | .when | .meaning].
+    if intension is not None and intension.shape[1] >= pew:
+        band = band + intension[:, pw:pew, :].to(band)
+    return band
+
+
+def _asked_concepts_and_rows(owner, rows, request, field=None, previous=None):
+    """Return ``(row_lanes [R, B, 2], down_concepts [V, B, 2])`` without collapsing lanes."""
     geometry = getattr(owner, '_look_geometry', None)
     if geometry is not None and geometry.rows.device == request.device:
-        # Keep the inverse and the nonlinear chart on admitted seats. Only
-        # order zero needs physical row addresses for the final Sigma solve.
         from Layers import bounded_atanh, EPS_LOG
         compact = geometry.take(request)
         if field is not None:
@@ -432,34 +477,55 @@ def asked_rows_lanes(owner, rows, request, field=None, previous=None):
             compact = compact + both[..., None]
         down = above(owner, compact[:, :, None], charted=True, previous=previous, geometry=geometry)
         sigma = owner.order_zero
-        if sigma.nonlinear:
-            down = bounded_atanh(down, EPS_LOG)
-        zero = geometry.expand_rows(down, sigma.nOutput)
-        return rows_asked_lanes(sigma, rows, zero, known=past(owner, zero[..., 0]))[:, :, 0, :]
+        down_zero = bounded_atanh(down, EPS_LOG) if sigma.nonlinear else down
+        zero = geometry.expand_rows(down_zero, sigma.nOutput)
+        row_lanes = rows_asked_lanes(sigma, rows, zero, known=past(owner, zero[..., 0]))[:, :, 0, :]
+        full_down = geometry.expand_rows(down[:, :, 0, :], owner.nVectors)
+        return row_lanes, full_down
+    req = request
     if field is not None:
-        both = both_of(field, len(request)).to(request)
-        request = request + torch.stack((both, both), -1)
-    return reverse_lanes(owner, _at_concepts(owner, request), rows, charted=True, previous=previous)[:, :, 0, :]
+        both = both_of(field, len(req)).to(req)
+        req = req + torch.stack((both, both), -1)
+    concepts = _at_concepts(owner, req)
+    down = above(owner, concepts, charted=True, previous=previous)
+    row_lanes = rows_asked_lanes(owner.order_zero, rows, down, charted=True,
+                                 known=past(owner, down[..., 0]))[:, :, 0, :]
+    return row_lanes, down[:, :, 0, :]
 
 
-def salience(owner, bank, request, *, field=None, previous=None):
-    """The salience map of ``request`` ``[V, B, 2]`` (each concept's two
-    lanes: asked for, asked against) over every occurrence of ``bank``.
+def asked_rows_lanes(owner, rows, request, field=None, previous=None):
+    """Two-lane unsigned ``(for, against)`` openness ``[R, B, 2]`` per basic percept row."""
+    return _asked_concepts_and_rows(owner, rows, request, field, previous)[0]
 
-    Salience is the inverse of the way up: the request goes down the
-    Sigmas (:func:`asked_rows_lanes`), and each row gives every occurrence
-    it reads its own value times its read of that occurrence, the factor
-    the way up reads it by (:func:`rows_read`). Each lane travels alone and
-    nothing is netted: an occurrence's ``.state`` is the greatest across
-    rows on each lane, and its admission ``events`` the mean of the two, so
-    evidence for and evidence against both count, each in proportion."""
+
+def salience(owner, bank, request, *, field=None, previous=None, intension=None, activity=None):
+    """The salience map of ``request`` ``[V, B, 2]`` (and optional conceptual
+    ``intension`` ``[B, concept_dim, 2]``) inverted through cognition over every
+    occurrence of ``bank``, illuminating ``.what``, ``.where``, ``.when``, and
+    both ``.state`` lanes ``(for, against)`` without netting."""
     rows = getattr(bank, 'row_ids', None)
     if rows is None:
         rows = bank.rows
-    row_lanes = asked_rows_lanes(owner, rows, request, field, previous)
+    row_lanes, down = _asked_concepts_and_rows(owner, rows, request, field, previous)
     read = rows_read(owner.basic_percepts, bank).to(row_lanes)
     occ_lanes = (row_lanes[:, :, None, :] * read[..., None]).clamp_min(0.)
     occ_state = (occ_lanes.amax(0) if occ_lanes.shape[0] else
                  row_lanes.new_zeros(read.shape[1], read.shape[2], 2)).clamp(0., 1.)
+    band = event_band_asked(owner, down, intension=intension)
+    if band is not None and read.shape[2] > 0:
+        from LookNetwork import spatial_match
+        for_loc = spatial_match(bank, band[..., 0], activity=activity)
+        against_loc = spatial_match(bank, band[..., 1], activity=activity)
+        for_gate = 2. * torch.sigmoid(for_loc)
+        against_gate = 2. * torch.sigmoid(against_loc)
+        gate = torch.stack((for_gate, against_gate), -1)
+        # Neutral (band == 0 -> gate == 1) is an exact identity; gate < 1
+        # suppresses distractors toward 0 before pooling, and gate > 1 smoothly
+        # lifts toward 1 without hard-clamp gradient saturation.
+        occ_state = torch.where(
+            gate >= 1.,
+            occ_state + (1. - occ_state) * (gate - 1.),
+            occ_state * gate,
+        )
     events = occ_state.mean(-1)
-    return SalienceMap(events, state=occ_state, row_lanes=row_lanes)
+    return SalienceMap(events, state=occ_state, row_lanes=row_lanes, where_when=band)

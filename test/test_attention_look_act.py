@@ -56,7 +56,7 @@ def _networks():
     act = MotorNetwork(V, 8, encoding=shared, concept_dim=D, codebook=book)
     with torch.no_grad():
         for weight in (attention.op_head, attention.op_bias, attention.stm_proj.weight, attention.proprio_proj.weight,
-                       attention.write.weight, look.stm_proj.weight, look.proprio_proj.weight, look.where.weight,
+                       attention.write.weight, look.stm_proj.weight, look.proprio_proj.weight, look.ask_against.weight,
                        look.ask.weight, act.stm_scale, act.proprio_scale, act.where_scale):
             weight.normal_()
         for module in (attention.first, look.first):

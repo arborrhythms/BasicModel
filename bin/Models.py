@@ -2986,7 +2986,7 @@ class BaseModel(Mereology, nn.Module):
             # The last Sigma still owns coordinates even without an outgoing Pi.
             terminal = (pi for pi in getattr(store, 'field_pi', ()) if not pi.n_candidates)
             for _cand_layer in (*self._active_candidate_layers(_owner), *terminal):
-                for name in ('candidate_weight', 'candidate_gain'):
+                for name in ('candidate_weight', 'candidate_against', 'candidate_gain'):
                     parameter = getattr(_cand_layer, name, None)
                     if parameter is None:
                         continue
@@ -4832,7 +4832,8 @@ class BaseModel(Mereology, nn.Module):
 
         retired_attention = [key for key in state if key.startswith(
             ('candidate_attention.', 'attention_context.', 'request_start.',
-             'look_network.say.', 'look_network.second.', 'look_network.place.'))]
+             'look_network.say.', 'look_network.second.', 'look_network.place.',
+             'look_network.where.', 'look_network.where_end.', 'look_network.when.'))]
         attention_transforms = {}
         # Earlier checkpoints appended the previously predicted word to this input.
         first_key = 'look_network.first.weight'

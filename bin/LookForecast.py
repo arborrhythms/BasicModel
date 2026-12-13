@@ -390,11 +390,11 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request, field=None, previous=None, *, attended=None, activity=None):
+    def forecast(self, request, field=None, previous=None, *, attended=None, activity=None, intension=None):
         """Reverse the focused concept field onto the attended percept rows,
-        then locate the prediction with the look's place and time request."""
+        then locate the prediction with the cognition-inverted event band."""
         from LookNetwork import spatial_match
-        from Salience import reverse
+        from Salience import event_band_asked, reverse
         rows = self.owner.nVectors
         # Predict the percept content before accepting the fixation. The
         # current activated field is already charted by the forward read.
@@ -426,7 +426,14 @@ class OccurrenceCredit:
             ids = self.bank.row_ids
             kept = (ids[None, :, None] == attended[:, None, :]).any(-1)
             what = what * kept
-        where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent, activity=activity)
+        if request.shape[0] > rows:
+            direction = request[rows:, :, 0].T
+        elif intension is not None:
+            band = event_band_asked(self.owner, request[:rows], intension=intension)
+            direction = (band[..., 0] - band[..., 1]) if band is not None else request.new_empty((request.shape[1], 0))
+        else:
+            direction = request.new_empty((request.shape[1], 0))
+        where = spatial_match(self.bank, direction, choose_extent=self.choose_extent, activity=activity)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 
     def measure(self, anticipated, span, *, _core_fn=None):

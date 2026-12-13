@@ -8,6 +8,7 @@
        competing readings. This setting also applies to input reversal. -->
   <architecture>
     <candidateNodes>64</candidateNodes>
+    <collapseEveryOrder>no</collapseEveryOrder>
     <reconstructionWhatSharpness>4</reconstructionWhatSharpness>
     <inputIntensity>1</inputIntensity><sceneShape>8 8 8</sceneShape>
     <bindingDepth>3</bindingDepth><conceptLayers>3</conceptLayers>

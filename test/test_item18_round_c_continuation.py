@@ -15,9 +15,9 @@ def test_unplaced_concepts_start_at_their_own_seed_and_keep_their_position():
     concept = owner.new_concept(order=1)
     row = owner._concept_row_of(concept)
     before = owner.similarity_codebook.W[row].detach().clone()
-    torch.testing.assert_close(before.norm(), torch.tensor(1.))
+    assert bool(((before >= 0) & (before <= 1)).all()) and float(before.norm()) > 0.
     generator = torch.Generator().manual_seed(concept)
-    expected = torch.nn.functional.normalize(torch.randn(8, generator=generator).abs(), dim=0)
+    expected = (torch.randn(8, generator=generator).abs() / math.sqrt(8)).clamp(0., 1.)
     torch.testing.assert_close(before, expected)
     cover_members(owner, concept, {owner._concept_row_of(cid): 1. for cid in members})
     torch.testing.assert_close(owner.similarity_codebook.W[row], before)
@@ -168,8 +168,8 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     assert read(owner, row=0, work=QueryWorkBudget(64)) is None
     field = knowing(model)
     address = (field.concept_ids == parent).nonzero().item()
-    # The parent's Sigma sums its members' values, .8 of a and -.2 of b.
-    torch.testing.assert_close(field.evidence[address,0,0], torch.tensor([math.tanh(.6),0.]))
+    # Two-channel non-negative Sigma keeps both lanes un-collapsed: .8 for (a) and .2 against (b).
+    torch.testing.assert_close(field.evidence[address,0,0], torch.tensor([math.tanh(.8), math.tanh(.2)]))
     trial.restore(effects_only=True)
     torch.testing.assert_close(knowing(model).evidence, field.evidence)
     trial.restore()
@@ -204,8 +204,8 @@ def test_explicit_identity_fold_keeps_its_own_seed_and_the_extension_separate():
     identity = mint(owner, atoms[0])
     row = owner._concept_row_of(identity)
     torch.testing.assert_close(owner.similarity_codebook.trust.content[row], atoms[0])
-    torch.testing.assert_close(torch.nn.functional.normalize(owner.similarity_codebook.W[row],dim=0),
-                               seed(identity, atoms[0]))
+    torch.testing.assert_close(torch.nn.functional.normalize(owner.similarity_codebook.W[row], dim=0),
+                               torch.nn.functional.normalize(seed(identity, atoms[0]), dim=0))
 
 
 def test_declared_arguments_and_operators_keep_their_id_seed_without_invented_views():

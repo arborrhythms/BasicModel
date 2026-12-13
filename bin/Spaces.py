@@ -15099,10 +15099,13 @@ class ConceptualSpace(Space):
             sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
                                   nonlinear=self.nonlinear)
         sigma.enable_stated()
+        if not sigma.negation.scale:
+            sigma.enable_four_route()
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
-        for parameter in (sigma.value, sigma.contrary):
+        for parameter in (sigma.value, sigma.contrary, *(
+                (sigma.four_routes,) if sigma.four_routes is not None else ())):
             self.params.append(parameter)
             parameter.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
         return sigma
@@ -16808,7 +16811,7 @@ class ConceptualSpace(Space):
         geometry = getattr(self.similarity_codebook, 'mereology', None)
         if geometry is not None and geometry.meaning_pairs:
             start = geometry.percept_event_width
-            direction = geometry.positive_directions(addresses.clamp_min(0)).to(field)
+            direction = geometry.structural_codes(addresses.clamp_min(0)).to(field)
             codes = torch.cat((codes[..., :start], direction,
                                codes[..., start + geometry.meaning_pairs:]), -1)
         results = []
@@ -16825,10 +16828,14 @@ class ConceptualSpace(Space):
             if bands is not None:
                 from ConceptEvidence import mux
                 pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
-            symbols, _ = layer(pooled, columns[lo:hi])
+            stated_cols = columns[lo:hi]
             if support is not None and order == 0:
-                from ConceptEvidence import colocate
-                symbols = colocate(symbols, support)
+                from ConceptEvidence import simultaneous
+                # Pool coincident readings at each instant before OrderFieldPi so
+                # cross-modal (word + pixel) coordinates meet in one monotone Pi.
+                pooled = simultaneous(pooled.permute(3, 0, 1, 2), support).permute(1, 2, 3, 0)
+                stated_cols = simultaneous(stated_cols, support)
+            symbols, _ = layer(pooled, stated_cols)
             results.append(symbols)
             lo = hi
         return torch.cat((*results, columns[lo:])), ids

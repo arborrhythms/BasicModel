@@ -48,11 +48,11 @@ def test_layout_lesson_context_rises_without_background_collapse(monkeypatch, tm
 
 
 def test_meet_step_uses_candidate_mass_without_sampling():
-    q = F.normalize(torch.tensor([1., 2., 0.]), dim=0)
+    q = torch.tensor([.3, .7, 0.])
     context = torch.tensor([[.8, .6, 0.]])
     weights = torch.tensor([2.])
     gradient = (q < context[0]).float() * 2/context.sum()
-    expected = F.normalize((q + .1*gradient).clamp_min(0), dim=0)
+    expected = (q + .1*gradient).clamp(0., 1.)
     torch.testing.assert_close(placement_step(q, context, weights), expected)
 
 
@@ -170,7 +170,7 @@ def test_a_seed_is_drawn_on_the_processor_whatever_the_default_device():
     from ConceptPlacement import seed
     like = torch.zeros(3, 7)
     generator = torch.Generator(device='cpu').manual_seed(11)
-    before = F.normalize(torch.randn(like.shape, generator=generator).abs(), dim=-1)
+    before = (torch.randn(like.shape, generator=generator).abs() / math.sqrt(like.shape[-1])).clamp(0., 1.)
     torch.testing.assert_close(seed(11, like), before, rtol=0, atol=0)
     if not torch.backends.mps.is_available() and not torch.cuda.is_available():
         return

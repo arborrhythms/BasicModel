@@ -122,6 +122,13 @@ def main():
     if args.paired_rounds is not None:
         if args.paired_rounds < 1:
             parser.error('paired rounds must be positive')
+        if not args.checkpoint.exists():
+            args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            fresh = student(args.model, None)
+            try:
+                save_checkpoint(fresh, str(args.checkpoint))
+            finally:
+                fresh.End()
         rng = secrets.SystemRandom()
         orders = [rng.sample(range(11), 11) for _ in range(args.paired_rounds)]
         print(json.dumps(dict(orders=orders)), flush=True)

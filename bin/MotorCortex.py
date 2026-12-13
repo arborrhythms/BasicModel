@@ -125,6 +125,7 @@ class MotorNetwork(nn.Module):
         """Release cached codebook weights and inverse norms."""
         self._inv_norm_cache = None
 
+    _geometry = None
     _codebook_weights_and_inv_norm = _CodebookBank._codebook_weights_and_inv_norm
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):

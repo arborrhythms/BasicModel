@@ -1356,10 +1356,8 @@ class BasicPercepts(nn.Module):
                 # the product of its members' (:meth:`read_where`).
                 held = self.field_weights(list(members)).detach()
                 self.entries.begin('field_entries', self._where_seat(row), held.amax(0))
-            elif self.full:
-                # Dense conjunctions start at the same native vector Pi.
-                held = self.what_weights(list(members)).detach()
-                self.entries.begin('what_entries', row, held.prod(0))
+            # Non-place basic conjunctions are activation-only Pi (a * b) over
+            # their members' activations, not Hadamard vector products (u * v).
             self.revision += 1
         if word is not None and self.words.get(int(word)) != row:
             self.words[int(word)] = row
@@ -2110,10 +2108,12 @@ class BasicPercepts(nn.Module):
             return self.value_codes.new_zeros(self.width)
         members = self.conjunctions.get(int(row))
         if members is not None:
-            # A conjunction is a pointwise Pi in the native percept
-            # space. Place-only members constrain the location separately.
-            vectors = [self.code(member) for member in members if member not in self.place_rows]
-            return torch.stack(vectors).prod(0) if vectors else self.value_codes.new_zeros(self.width)
+            # Basic conjunctions combine scalar activations (a * b) via Pi,
+            # leaving native .what vectors on their constituent percepts.
+            vc = getattr(self, 'value_codes', None)
+            if vc is not None:
+                return vc.new_zeros(self.width)
+            return torch.zeros_like(self.code(members[0])) if members else torch.zeros(getattr(self, 'width', 0))
         return torch.cat(self.subspace_bounds(int(row)))
 
     @torch.no_grad()
@@ -2181,9 +2181,11 @@ class BasicPercepts(nn.Module):
         """The keys of a basic percept's members in the percept tower: its
         run of parts and each of its wholes. A value percept has none."""
         if int(row) in self.conjunctions:
-            # Under ``basicFullMatrices`` a conjunction holds its own weights
-            # and has no sparse entry.
-            return [] if self.full else [('bp', member) for member in self.conjunctions[int(row)]]
+            # Place conjunctions under ``basicFullMatrices`` use ``read_where``;
+            # content conjunctions always combine member activations via Pi.
+            if self.full and int(row) in self.place_rows:
+                return []
+            return [('bp', member) for member in self.conjunctions[int(row)]]
         if int(row) in self.place_rows:
             return []
         parts, wholes = self.occurrences[int(row)]
@@ -2777,7 +2779,23 @@ class BasicPercepts(nn.Module):
             if self.full:
                 where_meta = getattr(bank, 'where_meta', None)
                 events = self.read_where(own, rows, where_meta=where_meta)
-                values = self.read_where(by_reading(own), rows, where_meta=where_meta)
+                if self.conjunctions:
+                    non_place = [n for n, r in enumerate(rows) if r in self.conjunctions and r not in self.place_rows]
+                    if non_place:
+                        lanes = list(events)
+                        members = [('bp', r) for r in rows]
+                        for n in non_place:
+                            lanes[n] = self.pi(torch.stack(lanes), (rows[n],), members)[0]
+                        events = torch.stack(lanes)
+                values = self.read_where(by_reading(events), rows, where_meta=where_meta)
+                if self.conjunctions:
+                    non_place = [n for n, r in enumerate(rows) if r in self.conjunctions and r not in self.place_rows]
+                    if non_place:
+                        lanes = list(values)
+                        members = [('bp', r) for r in rows]
+                        for n in non_place:
+                            lanes[n] = self.pi(torch.stack(lanes), (rows[n],), members)[0]
+                        values = torch.stack(lanes)
             else:
                 if not self.conjunctions:
                     events = own
@@ -3090,7 +3108,15 @@ class BasicPercepts(nn.Module):
             value = torch.tensor([self.is_value(row) for row in rows], device=wide.device)
             lanes = lanes * ~(value[:, None, None, None] & wide[None, ..., None])
         if self.full:
-            return self.read_where(lanes, rows)
+            lanes = self.read_where(lanes, rows)
+            non_place = [n for n, r in enumerate(rows) if r in self.conjunctions and r not in self.place_rows]
+            if not non_place:
+                return lanes
+            lanes = list(lanes)
+            members = [('bp', r) for r in rows]
+            for n in non_place:
+                lanes[n] = self.pi(torch.stack(lanes), (rows[n],), members)[0]
+            return torch.stack(lanes)
         lanes = list(lanes)
         members = [('bp', r) for r in rows]
         for n, row in enumerate(rows):

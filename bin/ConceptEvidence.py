@@ -106,15 +106,11 @@ def simultaneous(values, support):
 
 
 def colocate(products, support):
-    """Multiply the scalar activations of each symbol at a shared instant.
-
-    An absent symbol supplies no factor. A present symbol contributes both
-    lanes, including a zero pole. An empty product supplies no evidence.
-    """
+    """Multiply the scalar activations of each symbol across readings active
+    at a shared instant, preserving monotonicity across zero."""
     if products.shape[2] <= 1:
         return simultaneous(products, support)
-    present = products.ne(0).any(-1, keepdim=True)
-    factors = support[None, ..., None] & present.unsqueeze(2)
+    factors = support[None, ..., None]
     return torch.where(factors, products.unsqueeze(2), 1.).prod(3) * factors.any(3)
 
 

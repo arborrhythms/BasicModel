@@ -1,4 +1,5 @@
-"""Initial places and same-order pulls; membership never copies a position."""
+"""Initial places and same-order pulls in [0, 1]^d; preserves graded parthood."""
+import math
 import torch
 from torch.nn.functional import normalize
 
@@ -9,15 +10,17 @@ def _draw(identity, shape):
 
 
 def seed(identity, like):
-    return normalize(_draw(identity, like.shape).abs(), dim=-1).to(like)
+    scale = math.sqrt(max(1, like.shape[-1]))
+    return (_draw(identity, like.shape).abs() / scale).clamp(0., 1.).to(like)
 
 
 def reserved_seeds(identities, like):
     """Take the ordinary identity-seeded draws to the device in one transfer."""
     if not len(identities):
         return like.new_empty((0, *like.shape))
+    scale = math.sqrt(max(1, like.shape[-1]))
     draws = torch.stack([_draw(identity, like.shape) for identity in identities])
-    return normalize(draws.abs(), dim=-1).to(like)
+    return (draws.abs() / scale).clamp(0., 1.).to(like)
 
 
 def positions(owner):
@@ -42,8 +45,13 @@ def _profiles(store, order, at, start, width, table):
     products = table.new_empty((len(at), 0))
     projections = []
     if hasattr(parent, 'full_start'):
-        current = parent.candidate_weight.index_select(1, at).to(table)
-        parents = normalize(current, p=1, dim=1).relu()
+        current = parent.candidate_weight.index_select(1, at).to(table).clamp_min(0.)
+        neg = getattr(parent, 'candidate_against', None)
+        if neg is not None:
+            mass = current.sum(1, keepdim=True) + neg.index_select(1, at).to(table).clamp_min(0.).sum(1, keepdim=True)
+            parents = current / mass.clamp_min(1e-12)
+        else:
+            parents = normalize(current, p=1, dim=1).relu()
 
     symbols = getattr(store, 'symbol_table', None)
     covered = symbols is not None and symbols.covered
@@ -158,15 +166,14 @@ def opening_moves(owner, activity, present, *, rows=None):
                 continue
             at = torch.tensor(block, device=table.device)
             weights = selected[..., 0].reshape(len(block), -1).T.to(table)
-            direction = normalize(table.index_select(0, at), dim=-1)
+            original = table.index_select(0, at).clamp(0., 1.)
             profiles = _profiles(store, order, at, start - width, width, table)
-            delta = _motion(direction, weights, *profiles)
+            delta = _motion(original, weights, *profiles)
             writable = torch.tensor([row not in frozen for row in block], device=table.device)
             observed = selected.any((1, 2, 3)) & writable
             move = observed & weights.gt(0).any(0) & delta.ne(0).any(1)
-            original = table.index_select(0, at)
-            moved = normalize((direction + rate * delta).relu(), dim=-1)
-            moves.append((at, moved * original.norm(dim=-1, keepdim=True), move, observed))
+            moved = (original + rate * delta).clamp(0., 1.)
+            moves.append((at, moved, move, observed))
     return moves
 
 
@@ -220,7 +227,7 @@ def identity_start(owner, identity, words):
     if objects:
         value = table[[owner._concept_row_of(cid) for cid in sorted(objects)]].mean(0)
         if bool(value.norm() > 0):
-            table[row].copy_(normalize(value, dim=-1))
+            table[row].copy_(value.clamp(0., 1.))
     derived = getattr(owner.similarity_codebook, 'mereology', None)
     if derived is not None:
         derived.placement_dirty[row] = True

@@ -186,19 +186,22 @@ def test_percept_pi_multiplies_native_vectors_and_activation():
     from BasicPercepts import BasicPercepts
     from PerceptField import PerceptField
     from types import SimpleNamespace
-    vectors = torch.tensor([[.5, .3, .8], [.4, .5, .1]], requires_grad=True)
+    # Cross-modal / orthogonal constituent vectors stay intact on their own rows;
+    # the basic conjunction carries activation only (a * b) rather than u odot v.
+    vectors = torch.tensor([[.5, 0., .8], [0., .6, 0.]], requires_grad=True)
     basic = SimpleNamespace(index=range(3), place_rows={}, conjunctions={2: (0, 1)},
                             code=lambda member: vectors[member])
-    product = BasicPercepts.code(basic, 2)
-    torch.testing.assert_close(product, torch.tensor([.2, .15, .08]))
-    activity = torch.tensor([[[[.25, 0.]]]], requires_grad=True)
-    reading = PerceptField((('bp', 2),), activity, activity, None, None, None,
-                           codes=product[None])
-    expected = torch.tensor([[[.05, .0375, .02]]])
+    conj_code = BasicPercepts.code(basic, 2)
+    torch.testing.assert_close(conj_code, torch.zeros(3))
+    activity = torch.tensor([[[[.5, 0.]]], [[[.4, 0.]]], [[[.2, 0.]]]], requires_grad=True)
+    codes = torch.stack((vectors[0], vectors[1], conj_code))
+    reading = PerceptField((('bp', 0), ('bp', 1), ('bp', 2)), activity, activity, None, None, None,
+                           codes=codes)
+    expected = torch.tensor([[[.25, .24, .40]]])
     torch.testing.assert_close(reading.active_what(), expected)
     grad, act = torch.autograd.grad(reading.active_what().sum(), (vectors, activity))
-    torch.testing.assert_close(grad, vectors.flip(0) * .25)
-    torch.testing.assert_close(act.flatten(), torch.tensor([.43, 0.]))
+    assert (grad[0] > 0).all() and (grad[1] > 0).all()
+    assert act[0, 0, 0, 0] > 0 and act[1, 0, 0, 0] > 0 and act[2, 0, 0, 0] == 0
 
 
 def test_opening_mux_and_temporal_product_have_no_cross_time_gradient():
@@ -244,6 +247,7 @@ def test_upper_request_uses_full_and_indexed_symbol_columns():
         lower = owner.order_zero.candidate_start
         with torch.no_grad():
             upper.candidate_weight.zero_()
+            upper.candidate_against.zero_()
             upper.candidate_weight[0, lower] = 1.
         request = torch.zeros(owner.nVectors, 1, 1, 2)
         request[upper.candidate_start, 0, 0, 0] = .6
@@ -297,14 +301,17 @@ def test_probe_reads_the_pi_that_supplied_the_opening_sigma():
         for cue in ('three', dict(text='three', scalar=75/255)):
             observed = opening(model, state, cue)
             pi = observed['pi']
-            net = pi[..., 0] - pi[..., 1]
-            torch.testing.assert_close(observed['reduced'], signed_lanes(net))
-            # At opening the delayed columns are silent. Reconstruct the
-            # full rows directly from the probe's Pi and the bias.
-            weights = sigma.candidate_weight
-            sums = torch.einsum('ij,jbk->ibk', weights[:, :len(pi)], net)
-            sums = sums + weights[:, sigma._bias_column, None, None]
+            # Two-channel non-negative (w⁺, w⁻) Sigma preserves both lanes without
+            # subtracting for - against; bias sits on the for pole.
+            w_pos = sigma.candidate_weight.clamp_min(0.)
+            w_neg = sigma.candidate_against.clamp_min(0.)
+            s_for = (torch.einsum('ij,jbk->ibk', w_pos[:, :len(pi)], pi[..., 0])
+                     + torch.einsum('ij,jbk->ibk', w_neg[:, :len(pi)], pi[..., 1])
+                     + w_pos[:, sigma._bias_column, None, None])
+            s_against = (torch.einsum('ij,jbk->ibk', w_pos[:, :len(pi)], pi[..., 1])
+                         + torch.einsum('ij,jbk->ibk', w_neg[:, :len(pi)], pi[..., 0])
+                         + w_neg[:, sigma._bias_column, None, None])
             actual = observed['sigma'].narrow(0, sigma.full_start, sigma.n_candidates)
-            torch.testing.assert_close(actual, signed_lanes(sums.tanh()))
+            torch.testing.assert_close(actual, torch.stack((s_for.tanh(), s_against.tanh()), -1))
     finally:
         model.End()

@@ -196,7 +196,7 @@ def _lit_state(occ_state, activity):
 
 
 def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=False, previous=None,
-                field_caps=None, return_state=False, proprio=None):
+                field_caps=None, return_state=False, proprio=None, intension=None, return_band=False):
     """One look over ``bank`` with the occurrences' own activity ``own``
     ``[B, occurrences]`` at the current field ``field`` ``[V, B, readings,
     2]``: the returned field, the look's activity over the occurrences, and
@@ -226,7 +226,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
             attended = _lit_state(state, activity) if open_state else own.new_zeros((len(own), 2))
             return reading[0], activity, lit_rows(reading[1]), reading, attended
         return reading[0], activity, lit_rows(reading[1]), reading
-    sal = salience(owner, bank, request, field=field, previous=previous)
+    sal = salience(owner, bank, request, field=field, previous=previous, intension=intension, activity=own)
     share = sal.events
     activity = bounded(share, own)
     if (basic is not None and getattr(basic, 'state_entries', None) is not None
@@ -236,8 +236,12 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
     row_filter = sal.row_lanes if open_state else None
     reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps, row_filter=row_filter,
                         proprio=proprio)
+    if return_state and return_band:
+        return reading[0], activity, lit_rows(reading[1]), reading, _attended_state(sal, activity), sal.where_when
     if return_state:
         return reading[0], activity, lit_rows(reading[1]), reading, _attended_state(sal, activity)
+    if return_band:
+        return reading[0], activity, lit_rows(reading[1]), reading, sal.where_when
     return reading[0], activity, lit_rows(reading[1]), reading
 
 
@@ -297,52 +301,48 @@ def word_activity(field, concepts, known, extent, own, bank, general=False, elig
 
 
 def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None,
-           return_state=False, proprio=None):
+           return_state=False, proprio=None, intension=None):
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
     rows = model.look_network.rows
-    general = len(request) > rows
-    # A located hypothesis has the query's spatial log weight and the
-    # returned whole's content evidence. Apply the spatial weight once.
-    # Feeding it through the percept detector as well could hide a real
-    # occurrence before its evidence is compared to the expectation.
+    has_tail = len(request) > rows
     options = {} if previous is None else dict(previous=previous)
     if field_caps is not None:
         options['field_caps'] = field_caps
     if proprio is not None:
         options['proprio'] = proprio
+    if intension is not None:
+        options['intension'] = intension
     if return_state:
         options['return_state'] = True
-        field, activity, lit, reading, look_state = mapped_look(
-            model, bank, request[:rows], own, field, **options)
+        field, activity, lit, reading, look_state, sal_band = mapped_look(
+            model, bank, request[:rows], own, field, return_band=True, **options)
     else:
-        field, activity, lit, reading = mapped_look(model, bank, request[:rows], own, field, **options)
+        field, activity, lit, reading, sal_band = mapped_look(
+            model, bank, request[:rows], own, field, return_band=True, **options)
         look_state = None
+    direction = (request[rows:, :, 0].T if has_tail
+                 else (sal_band[..., 0] - sal_band[..., 1] if (intension is not None and sal_band is not None) else None))
+    general = has_tail or direction is not None
     width = concepts.shape[1]
     held = extent_of(bank, activity, field.evidence.shape[2])
     extent = held[:, :width] & eligible.any(-1, keepdim=True)
     evidence = word_activity(field, concepts, known, extent, own, bank, general, eligible)
     if general:
         from LookNetwork import spatial_match
-        prior = spatial_match(bank, request[rows:, :, 0].T, readings=field.evidence.shape[2], activity=own)
+        prior = spatial_match(bank, direction, readings=field.evidence.shape[2], activity=own)
         evidence = evidence + prior[:, :width]
     scores = evidence.masked_fill(~eligible, -torch.inf)
     if general:
-        # Keep the field under the same spatial constraint for the following
-        # look. Eligibility and the production of evidence preceded this cap.
-        # Word eligibility governs the word choices. Other observed readings
-        # (including image pixels) also participate in the next field.
         valid_sup = torch.cat((scores.isfinite(), held[:, width:]), 1)
         located = prior.masked_fill(~valid_sup, -torch.inf)
         best = torch.where(valid_sup.any(1, keepdim=True), located.amax(1, keepdim=True), 0.)
         strength = (located - best).exp()
         field = field.scaled_at_locations(strength)
-        # The retained percepts carry location too. Apply the request before
-        # pooling repeated percept identities across their distinct occurrences.
         observed = reading[1]
         if observed.events.shape[2]:
-            locations = spatial_match(bank, request[rows:, :, 0].T, activity=own)
+            locations = spatial_match(bank, direction, activity=own)
             if observed.index is not None:
                 locations = locations.gather(1, observed.index.clamp_min(0))
             valid = observed.spans[..., 1] > observed.spans[..., 0]
@@ -385,19 +385,24 @@ def open_look(model, sid):
     return reconstruction(model, model._sentence_open_fields[int(sid)])
 
 
-def request_occurrences(model, bank, request, own, eligible, field=None):
+def request_occurrences(model, bank, request, own, eligible, field=None, *, intension=None):
     """The neural request's scores at every observed occurrence of the
     sentence, its map made at the current field ``field`` ``[V, B, readings,
     2]`` as a look's is."""
     from LookNetwork import spatial_match
     from Salience import salience
     rows = model.look_network.rows
-    share = salience(model._concept_owner(), bank, request[:rows], field=field).events
+    sal = salience(model._concept_owner(), bank, request[:rows], field=field, intension=intension, activity=own)
+    share = sal.events
     activity = bounded(share, own)
     score = activity
     responsive = score > 0
     if request.shape[0] > rows:
         prior = spatial_match(bank, request[rows:, :, 0].T)
+        responsive = responsive | (prior > 0)
+        score = score + prior
+    elif intension is not None and sal.where_when is not None:
+        prior = spatial_match(bank, sal.where_when[..., 0] - sal.where_when[..., 1], activity=own)
         responsive = responsive | (prior > 0)
         score = score + prior
     live = eligible & (own > 0)
@@ -815,8 +820,7 @@ class Attends:
         # At each round: whether the row pushed and the unit it pushed.
         decisions = dict(pushed=flag.new_zeros(budget, batch), word=ids.new_full((budget, batch), -1))
         if Attends._should_record_look_requests(self.model):
-            from BasicPercepts import WHERE_WIRES, WHEN_WIRES
-            request_width = s.read.rows + (2 * WHERE_WIRES + WHEN_WIRES if self.supplied is None else 0)
+            request_width = s.read.rows
             decisions['request'] = score.new_zeros(budget, request_width, batch, 2)
         if s.fragments:
             decisions.update(fragment_kind=ids.new_full((budget, batch), -1), fragment=flag.new_zeros(budget, batch, words))
@@ -2129,11 +2133,12 @@ class Attends:
                 if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 1)
         target = None
+        intension = None
         if self.supplied is not None:
             target = self._supplied(state)
             request = word_request(model, concepts, target)
         else:
-            request = read.look(encoded, rows)
+            request, intension = read.look_intension(encoded, rows)
         # The forecast is made by the same map as the look, at the same field.
         current = current.transpose(0, 1)[:, :, None]
         previous = None if observed is None else observed.transpose(0, 1)
@@ -2144,7 +2149,7 @@ class Attends:
             own_rows = own_rows.contiguous()
         anticipated = (None if self.look_credit is None else
                        self.look_credit.forecast(request, current, previous, attended=attended,
-                                                 activity=own))
+                                                 activity=own, intension=intension))
         unread = live & ~state.accepted & rows[:, None]
         if regions and unread.ndim >= 2 and unread.shape[1] >= 2:
             torch._dynamo.maybe_mark_dynamic(unread, 1)
@@ -2153,7 +2158,8 @@ class Attends:
             model, bank, request, own, concepts, state.known, unread, current,
             field_caps=self._native_field_caps, return_state=True,
             **({} if previous is None else dict(previous=previous)),
-            **({} if own_rows is None else dict(proprio=own_rows)))
+            **({} if own_rows is None else dict(proprio=own_rows)),
+            **({} if intension is None else dict(intension=intension)))
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)

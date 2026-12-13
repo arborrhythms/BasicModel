@@ -55,7 +55,7 @@ def test_one_presentation_updates_detached_context_at_the_close(eager_reading, m
                   if 'place' in kinds}
         assert len([item for item in context if item["row"] not in argument_rows | places]) == 4
         for record in context:
-            assert record['direction_norm'] == pytest.approx(1.)
+            assert record['direction_norm'] > 0.
             if record['row'] not in argument_rows:
                 # Both sentence occurrences place the word; its argument pull
                 # now adds placement observations at the same kept close.

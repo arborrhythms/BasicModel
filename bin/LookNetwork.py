@@ -506,10 +506,7 @@ class LookNetwork(_CodebookBank, nn.Module):
         # activity and what the last look lit of it, sought and avoided.
         self.percept_proj = silent(encoding.percept_width)
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
-        self.where = nn.Linear(self.width, WHERE_WIRES, device=device)
-        self.where_end = nn.Linear(self.width, WHERE_WIRES, device=device)
-        self.when = nn.Linear(self.width, WHEN_WIRES, device=device)
-        for top in (self.ask, self.ask_against, self.where, self.where_end, self.when):
+        for top in (self.ask, self.ask_against):
             nn.init.zeros_(top.weight)
             if top.bias is not None:
                 nn.init.zeros_(top.bias)
@@ -583,12 +580,21 @@ class LookNetwork(_CodebookBank, nn.Module):
             hidden = torch.where(rows[:, None], hidden, torch.zeros_like(hidden))
         return hidden
 
-    def request(self, h):
+    def intension(self, h):
+        """Two-lane intension ``[B, concept_dim, 2]`` in conceptual space (or None when flat)."""
+        if self.concept_dim <= 0:
+            return None
+        return torch.stack((self.ask(h), self.ask_against(h)), -1)
+
+    def request(self, h, *, intension=None):
         """The request ``[V, B, 2]``: learned sought and avoided lanes over concepts."""
         if self.concept_dim > 0:
             W, inv_norm = self._codebook_weights_and_inv_norm(h.device, h.dtype)
-            q = self.ask(h)
-            q_against = self.ask_against(h)
+            if intension is None:
+                q = self.ask(h)
+                q_against = self.ask_against(h)
+            else:
+                q, q_against = intension.unbind(-1)
             if self._geometry is None and not torch.compiler.is_compiling() and W.numel() > 4_000_000:
                 cb = self._codebook_ref()
                 logits = _CodebookNormalizedLinear.apply(q, cb, self.rows, inv_norm) + self.ask_bias
@@ -607,15 +613,26 @@ class LookNetwork(_CodebookBank, nn.Module):
         return request
 
     def forward(self, units, rows=None):
-        """One query over concept evidence and the native location band,
-        ``[V + 2 * WHERE_WIRES + WHEN_WIRES, B, 2]``. ``rows`` ``[B]`` bool:
-        the rows that make a look; the request of every other row is zero
-        on every lane."""
-        location = torch.cat((self.where(units), self.where_end(units), self.when(units)), dim=-1).T
-        request = torch.cat((self.request(units), torch.stack((location, torch.zeros_like(location)), -1)))
+        """One query over concept evidence ``[V, B, 2]`` derived solely from the
+        two-lane intension. ``rows`` ``[B]`` bool masks inactive streams to zero."""
+        request = self.request(units)
         if rows is not None:
             request = torch.where(rows[None, :, None], request, torch.zeros_like(request))
         return request
+
+    def look_intension(self, encoded, rows=None):
+        """Return ``(request [V, B, 2], intension [B, concept_dim, 2] | None)``."""
+        units = self.units(encoded, rows)
+        intent = self.intension(units)
+        if rows is not None and intent is not None:
+            intent = torch.where(rows[:, None, None], intent, torch.zeros_like(intent))
+        if type(self).look is LookNetwork.look and 'look' not in self.__dict__:
+            request = self.request(units, intension=intent)
+            if rows is not None:
+                request = torch.where(rows[None, :, None], request, torch.zeros_like(request))
+        else:
+            request = self.look(encoded, rows)
+        return request, intent
 
     def look(self, encoded, rows=None):
         """The whole request of one round (:meth:`forward`), formed for the
@@ -706,9 +723,15 @@ def spatial_match(bank, direction, *, readings=None, choose_extent=True, activit
     score = direction.new_zeros((len(direction), size))
     if not direction.shape[-1]:
         return score
-    position, extent = direction[:, :2 * WHERE_WIRES].split(WHERE_WIRES, -1)
+    if direction.shape[-1] >= 2 * WHERE_WIRES:
+        position, extent = direction[:, :2 * WHERE_WIRES].split(WHERE_WIRES, -1)
+        time = direction[:, 2 * WHERE_WIRES:]
+    else:
+        position = direction[:, :min(WHERE_WIRES, direction.shape[-1])]
+        extent = position
+        time = direction[:, WHERE_WIRES:] if direction.shape[-1] > WHERE_WIRES else direction.new_empty((len(direction), 0))
     axes = bank.place_axes if bank.place_axes is not None else place_axes(bank)
-    if axes is not None:
+    if axes is not None and position.shape[-1] == WHERE_WIRES:
         start, end = axes[0 if readings is None else 1]
         if activity is not None and bank.span.shape[1]:
             # A consumed occurrence has no activity. Express both the
@@ -724,7 +747,6 @@ def spatial_match(bank, direction, *, readings=None, choose_extent=True, activit
         score = (start[:, :size] * position[:, None]).sum(-1)
         if choose_extent:
             score = score + (end[:, :size] * extent[:, None]).sum(-1)
-    time = direction[:, 2 * WHERE_WIRES:]
     if time.shape[-1] and getattr(bank, 'table', None) is not None:
         band = when_of(bank.table, bank.width)[..., 0] if readings is None else bank.when_band
         if band is not None:

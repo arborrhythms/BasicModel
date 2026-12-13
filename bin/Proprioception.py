@@ -256,10 +256,14 @@ def adopt_inputs(state, prefix, inputs, own):
         return False
     saved = weight.shape[1]
     grown, first_own = inputs - saved, saved - own
-    wide = weight.new_zeros((weight.shape[0], inputs))
-    wide[:, :first_own] = weight[:, :first_own]
-    wide[:, inputs - own:] = weight[:, first_own:]
-    state[prefix + 'candidate_weight'] = wide
+    for wname in ('candidate_weight', 'candidate_against'):
+        w = state.get(prefix + wname)
+        if not torch.is_tensor(w) or w.ndim != 2 or w.shape[1] != saved:
+            continue
+        wide = w.new_zeros((w.shape[0], inputs))
+        wide[:, :first_own] = w[:, :first_own]
+        wide[:, inputs - own:] = w[:, first_own:]
+        state[prefix + wname] = wide
     for name in ('table', 'stated', 'held'):
         reads = state.get(prefix + name)
         if not torch.is_tensor(reads):
