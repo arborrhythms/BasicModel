@@ -814,6 +814,21 @@ def train_hierarchy(
     groups = (positive_weight > 0).long() + (negative_weight > 0).long()
     kind_weights = row_weights * total_weight / (groups * group_weight)
 
+    # Infer nuisance directions from the crossed training observations.
+    # Within a noun, some basic coordinates change with state while some
+    # kinds remain invariant. The same comparison across nouns at a fixed
+    # state gives the complementary directions. Use only observed pairs.
+    basic_change = basic_train[:, None, 0] != basic_train[None, :, 0]
+    kind_change = kinds_train[:, None, 0] != kinds_train[None, :, 0]
+    nuisance, invariant = [], []
+    for groups_seen in zip(*data['hierarchy_labels']):
+        together = torch.tensor([[left == right for right in groups_seen] for left in groups_seen])
+        nuisance.append((together[..., None] & basic_change).any((0, 1)))
+        invariant.append(~(together[..., None] & kind_change).any((0, 1)))
+    nuisance = torch.stack(nuisance)[:, None, None]
+    invariant = torch.stack(invariant)[:, None, None]
+    n_atomic = min(hierarchy.n_features, hierarchy.n_concepts)
+
     for _ in range(steps):
         noisy_basic = sample_noise(basic_train, scale=0.015625)
         concepts, kinds = hierarchy.encode(noisy_basic)
@@ -834,6 +849,22 @@ def train_hierarchy(
             + 0.0078125 * hierarchy.stage_up_1.l1_penalty()
         )
         loss = loss_basic + 0.5 * loss_kinds + loss_sparse
+        # Calibrate the existing atomic seats and downward map as a
+        # denoising autoencoder throughout the native phenomenal cube.
+        # These unlabeled coordinates supply no noun, kind or verb target.
+        strength = torch.empty_like(basic_train[:, 0]).uniform_(world.lo, world.hi)
+        calibration = torch.stack((strength, 1 - strength), dim=1)
+        calibrated, _ = hierarchy.encode(calibration)
+        rebuilt = hierarchy.extend(calibrated).basic
+        loss = loss + _chart_mse(calibrated[..., :n_atomic], calibration[..., :n_atomic])
+        loss = loss + _chart_mse(rebuilt, calibration)
+        # Preserve the clean kind estimate under continuous variation
+        # along its observed nuisance directions. The varied points have
+        # no supervision on any of their other kinds.
+        varied = torch.where(nuisance, calibration[None], noisy_basic[None])
+        _, varying_kinds = hierarchy.encode(varied)
+        difference = cube_chart(varying_kinds, bounded=False) - cube_chart(kinds.detach(), bounded=False)[None]
+        loss = loss + (difference.square() * invariant).mean()
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -867,14 +898,26 @@ def train_intransitive_verbs(
             after_pt, _ = hierarchy.encode(after_basic)
 
         opt = torch.optim.Adam(op.parameters(), lr=lr)
+        # A rotation can fit every observed action while erasing a
+        # coordinate that was constant across its subjects. Teach the
+        # operator to transport continuous variation on all axes that
+        # remain unchanged in the observed transitions.
+        stable = (before_basic == after_basic).all(dim=(0, 1))
         for _ in range(steps):
+            strength = torch.empty_like(before_basic[:, 0]).uniform_(world.lo, world.hi)
+            probes = torch.stack((strength, 1 - strength), dim=1)
+            varied = torch.where(stable, probes, before_basic)
+            with torch.no_grad():
+                varied_pt, _ = hierarchy.encode(varied)
+            carried = hierarchy.extend(op.compose(varied_pt)).basic
+            retention = _chart_mse(torch.where(stable, carried, varied), varied)
             composed_pt = op.compose(before_pt)
             ext = hierarchy.extend(composed_pt)
             loss_pt = _chart_mse(composed_pt, after_pt)
             loss_basic = _chart_mse(ext.basic, after_basic)
             loss_kinds = _chart_mse(ext.kinds, after_kinds)
             loss_sparse = 0.03125 * op.sparsity_penalty()
-            loss = loss_pt + loss_basic + 0.5 * loss_kinds + loss_sparse
+            loss = loss_pt + loss_basic + 0.5 * loss_kinds + loss_sparse + retention
             opt.zero_grad()
             loss.backward()
             opt.step()
