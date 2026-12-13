@@ -92,12 +92,13 @@ def open_field(model, sid, a0, prepared_prime=None):
     if perception is not None and getattr(getattr(owner, 'order_zero', None), 'n_candidates', 0):
         from CandidateField import readings
         from dataclasses import replace
-        field = replace(field, candidates=readings(owner.order_zero, perception))
+        field = replace(field, candidates=readings(owner.order_zero, perception),
+                        what=perception.active_what(), wires=getattr(owner, '_cs_field_wires', None))
     from ScalarPercepts import join
     field = join(model,sid,field)
     if field.candidates is not None:
         from CandidateField import compose
-        field = replace(field, candidates=compose(owner, field.candidates, field=field))
+        field = replace(field, candidates=compose(owner, field.candidates, field=field), what=None)
     from IntuitionField import open_field as intuit
     field = intuit(model, field)
     # After the read up, one priming round: the values after it are the

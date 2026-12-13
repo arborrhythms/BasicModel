@@ -708,7 +708,6 @@ class BasicPercepts(nn.Module):
     #: Entries of the first Pi allocated for each row, on average.
     ENTRIES_PER_ROW = 16
     #: The size of the keyed draw that raises a conjunction above its members.
-    INCREMENT = .1
     def __init__(self, native, identity_width, property_width, capacity, *,
                  parallel_state=None, parallel_state_width=None, open_state_attention=None):
         super().__init__()
@@ -1358,13 +1357,9 @@ class BasicPercepts(nn.Module):
                 held = self.field_weights(list(members)).detach()
                 self.entries.begin('field_entries', self._where_seat(row), held.amax(0))
             elif self.full:
-                # A conjunction of whats begins at its members' weights: the
-                # greatest of their parts and the least of their wholes, so
-                # that its read is the least of theirs (:func:`held_at`).
+                # Dense conjunctions start at the same native vector Pi.
                 held = self.what_weights(list(members)).detach()
-                iw = self.identity_width
-                self.entries.begin('what_entries', row,
-                                   torch.cat((held[:, :iw].amax(0), held[:, iw:].amin(0))))
+                self.entries.begin('what_entries', row, held.prod(0))
             self.revision += 1
         if word is not None and self.words.get(int(word)) != row:
             self.words[int(word)] = row
@@ -2115,12 +2110,10 @@ class BasicPercepts(nn.Module):
             return self.value_codes.new_zeros(self.width)
         members = self.conjunctions.get(int(row))
         if members is not None:
-            # The greatest over its members' codes and a small draw keyed to
-            # the row, so that it lies above each member and is not their sum.
-            greatest = torch.stack([self.code(member) for member in members]).amax(0)
-            draw = torch.rand(greatest.shape, device='cpu',
-                              generator=torch.Generator(device='cpu').manual_seed(int(row)))
-            return (greatest + self.INCREMENT * draw.to(greatest)).clamp(max=1.)
+            # A conjunction is a pointwise Pi in the native percept
+            # space. Place-only members constrain the location separately.
+            vectors = [self.code(member) for member in members if member not in self.place_rows]
+            return torch.stack(vectors).prod(0) if vectors else self.value_codes.new_zeros(self.width)
         return torch.cat(self.subspace_bounds(int(row)))
 
     @torch.no_grad()
@@ -2358,7 +2351,9 @@ class BasicPercepts(nn.Module):
         for n, row in enumerate(rows):
             if row in self.place_rows:
                 result[n, self.identity_width:] = 1.
-            elif row not in self.conjunctions:
+            elif row in self.conjunctions:
+                result[n] = self.code(row).detach().to(result)
+            else:
                 code = next(kept)
                 result[n] = code.detach().to(result)
         return result.clamp(0., 1.)
@@ -2604,6 +2599,14 @@ class BasicPercepts(nn.Module):
         if not torch.compiler.is_compiling() and bank.table.grad_fn is not None:
             object.__setattr__(bank, 'table', bank.table.detach())
 
+    def _content_codes(self, bank):
+        """Place-only rows have wildcard bounds for recognition but no .what."""
+        ids = getattr(bank, 'row_ids', None)
+        if ids is None:
+            return bank.codes
+        located = (self.place_mask | self.where_mask).index_select(0, ids)
+        return bank.codes.masked_fill(located[:, None], 0.)
+
     def read_bank(self, bank, activity=None, look=None, *, fixation=None):
         """The basic percepts of a bank's readings over a look's table
         (``look``, or every occurrence, :func:`attended`), each occurrence
@@ -2637,7 +2640,7 @@ class BasicPercepts(nn.Module):
             else:
                 where, when, band, scope, token = fixation_aperture(bank, look, fixation)
             return PerceptField(bank.row_keys, scoped_max(events, scope), events, look.span,
-                where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids)
+                where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids, codes=self._content_codes(bank))
         if bank.values is not None and bank.image_offset is None:
             if activity is not None:
                 bank = replace(bank, activity=activity)
@@ -2645,7 +2648,7 @@ class BasicPercepts(nn.Module):
             indices = torch.arange(bank.token.shape[1], device=bank.token.device)
             return PerceptField(bank.row_keys, self.read_values(bank, events), events, bank.span,
                 bank.where, bank.when, when_band=bank.when_band, reading=bank.token,
-                index=torch.where(bank.token >= 0, indices, -1), row_tensor=bank.row_ids)
+                index=torch.where(bank.token >= 0, indices, -1), row_tensor=bank.row_ids, codes=self._content_codes(bank))
         if bank.image_offset is not None:
             O_text, K_text, R_text = bank.image_offset
             text_bank = replace(
@@ -2733,7 +2736,7 @@ class BasicPercepts(nn.Module):
                 bank.where.to(sentence.where), bank.when.to(sentence.when),
                 sentence.percept_where,
                 None if sentence.when_band is None else bank.when_band.to(sentence.when_band),
-                boundaries, sentence.parts, reading, index, sentence.narrowed,
+                boundaries, sentence.parts, reading, index, sentence.narrowed, codes=self._content_codes(bank),
             )
         basis = bank.read_basis if look is None else None
         if look is None:
@@ -2799,7 +2802,7 @@ class BasicPercepts(nn.Module):
             row_keys = bank.row_keys if getattr(bank, 'row_keys', None) is not None else tuple(('bp', row) for row in rows)
         return PerceptField(row_keys, values, events, look.span,
             where, when, None, band, boundaries, None, token, look.index, scope is not None,
-            row_tensor=getattr(bank, 'row_ids', None))
+            row_tensor=getattr(bank, 'row_ids', None), codes=self._content_codes(bank))
 
     def intensity_what(self, values):
         """Look up intensity codes without admitting a new level.

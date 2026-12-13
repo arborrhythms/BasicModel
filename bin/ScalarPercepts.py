@@ -225,6 +225,11 @@ def join(model, sid, field):
             for index, cid in enumerate(column.tolist()):
                 if cid >= 0:
                     evidence[ids.index(cid), batch, target] = source.evidence[index, batch]
+    width = owner.basic_percepts.width
+    left = field.what if field.what is not None else points.new_zeros(B, E, width)
+    what = torch.cat((left, points[..., :width].to(left)), 1)
+    wires = None if field.wires is None else torch.cat(
+        (field.wires, where.to(field.wires).expand(B, 1, -1) * (scalar_when[..., :1] >= 0)), 1)
     return ConceptualField(field.concept_ids.new_tensor(ids), evidence,
         torch.cat((field.where, scalar.where), 1),
-        torch.cat((field.when, scalar_when), 1), None, candidates=dense)
+        torch.cat((field.when, scalar_when), 1), None, wires=wires, candidates=dense, what=what)

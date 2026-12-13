@@ -129,7 +129,7 @@ def bound_content(owner, percepts, previous=None, field_caps=None, *, opening=Fa
                                     present_only=opening, row_filter=row_filter, proprio=proprio)
     if opening and owner.percept_delay:
         previous = zero.new_zeros(owner.nVectors, zero.shape[1], 2)
-    knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous)
+    knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts)
     return knowing, binding, zero.detach(), acts, selected
 
 
@@ -2320,7 +2320,7 @@ class Attends:
             previous_candidates = inputs.state.candidates
             live = previous_candidates
             if perceived.values.shape[2]:
-                candidates = compose(owner, readings(owner.order_zero, perceived))
+                candidates = compose(owner, readings(owner.order_zero, perceived), reading=perceived)
                 current_candidates = candidates[:, stream, index.clamp_min(0)].transpose(0, 1)
                 live = torch.stack((current_candidates, previous_candidates[:, 0]), 1)
             after = after._replace(state=after.state._replace(candidates=live))

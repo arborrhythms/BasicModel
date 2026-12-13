@@ -5,6 +5,7 @@ form IDs, output bytes or a newly allocated sparse concept. The inverse
 uses the same receptive fields as the read.
 """
 import torch
+from ConceptEvidence import coincidence, colocate, mux, placement, simultaneous
 from torch.nn import functional as F
 
 
@@ -52,7 +53,7 @@ def readings(sigma, perception):
     return sigma.candidate_rows(values / scale[:, None, None, None], columns)
 
 
-def order_fields(owner, values, *, field=None):
+def order_fields(owner, values, *, field=None, bands=None):
     """Read anonymous seats without borrowing sparse inventory addresses.
 
     Each source order has its own fixed local extension. Its candidate
@@ -65,11 +66,12 @@ def order_fields(owner, values, *, field=None):
     store = owner._concept_allocator.layer(0)
     layers = getattr(store, 'field_pi', ())
     lower = owner.order_zero
-    from ConceptEvidence import coincidence, colocate, simultaneous
     levels = [values]
     support = None
     if field is not None:
         from SentenceField import inventory
+        if bands is None:
+            bands = placement(owner, field, values)
         addresses = inventory(owner, field)
         if addresses.ndim == 1:
             addresses = addresses[:, None].expand(-1, values.shape[1])
@@ -102,6 +104,7 @@ def order_fields(owner, values, *, field=None):
         # Recognize each reading in its own conceptual space first.
         # Only the scalar lanes of identified symbols cross readings.
         pooled = FieldPi.field(coordinates, lanes)
+        pooled = mux(pooled, lanes, bands, owner.basic_percepts.width, sensory=order == 1)
         products = FieldPi.product(pooled, pi.candidate_weight)
         if order == 1 and support is not None:
             products = colocate(products, support)
@@ -112,10 +115,11 @@ def order_fields(owner, values, *, field=None):
     return tuple(levels)
 
 
-def compose(owner, values, *, field=None):
+def compose(owner, values, *, field=None, reading=None):
     """Descend the same Pi routes into the originating candidate seats."""
     store = owner._concept_allocator.layer(0)
-    levels = order_fields(owner, values, field=field)
+    bands = placement(owner, field if reading is None else reading, values)
+    levels = order_fields(owner, values, field=field, bands=bands)
     feedback = levels[-1]
     if len(levels) > 1:
         # The last order still contributes a conceptual field. Project
@@ -127,6 +131,7 @@ def compose(owner, values, *, field=None):
         signed = feedback[..., 0] - feedback[..., 1]
         lanes = torch.stack((signed.relu(), (-signed).relu()), -1)
         pooled = FieldPi.field(codes, lanes)
+        pooled = mux(pooled, lanes, bands, owner.basic_percepts.width)
         response = F.linear(pooled, F.normalize(codes, p=1, dim=1)).movedim(-1, 0)
         gain = top.candidate_gain.to(response).reshape(-1, *([1] * (response.ndim - 1)))
         feedback = feedback * (1 + (response * gain).tanh())
@@ -143,7 +148,6 @@ def compose(owner, values, *, field=None):
         correction = torch.einsum('ij,j...->i...', routes, weighted)
         if at == 0 and field is not None and field.when is not None:
             # Return only corrections from instants inside this reading.
-            from ConceptEvidence import coincidence
             mask = coincidence(field.when).transpose(1, 2).to(correction)
             # Average signed feedback, including at zero where a newly
             # initialized gain must still receive a gradient.

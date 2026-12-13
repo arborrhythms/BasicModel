@@ -16765,7 +16765,7 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
-    def _field_pi_columns(self, store, field, addresses, delayed, target_order):
+    def _field_pi_columns(self, store, field, addresses, delayed, target_order, bands=None):
         """Pool selected seats per source order, independently for each stream.
 
         Temporary products feed back through their coordinate weights and
@@ -16786,6 +16786,9 @@ class ConceptualSpace(Space):
             valid = (addresses >= lo) & (addresses < hi)
             lanes = field * valid[..., None, None]
             pooled = FieldPi.field(codes, lanes)
+            if bands is not None:
+                from ConceptEvidence import mux
+                pooled = mux(pooled, lanes, bands, self.basic_percepts.width, sensory=order == 0)
             symbols, dense = layer(pooled, columns[lo:hi])
             if dense is not None:
                 weights = layer.candidate_weight.to(field).clamp_min(0)
@@ -16800,7 +16803,7 @@ class ConceptualSpace(Space):
             lo = hi
         return torch.cat((*results, columns[lo:])), ids
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None, bands=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -16850,7 +16853,7 @@ class ConceptualSpace(Space):
             field_columns = None
             if hasattr(store, 'field_pi'):
                 field_columns, candidate_ids = self._field_pi_columns(
-                    store, field, addresses, _get_delayed(), target_order)
+                    store, field, addresses, _get_delayed(), target_order, bands)
                 values_sub = field_columns.index_select(0, cols)
                 candidate_options['candidate_inputs'] = (field_columns, candidate_ids)
             else:
@@ -16916,6 +16919,7 @@ class ConceptualSpace(Space):
         inventory = self._field_inventory_rows(a_0.device)
         field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory,
                                                       packed=hasattr(self, '_cs_field_caps'),
+                                                      reading=getattr(self, '_percept_field', None) if publish else None,
                                                       previous=(a_0.new_zeros(self.nVectors, a_0.shape[1], 2)
                                                                 if publish and self.percept_delay else None))
         self._publish_levels(acts, selected)
@@ -16930,9 +16934,10 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_level_rows', list(selected))
         object.__setattr__(self, '_cs_wave_qe', None)
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None):
         """Read each higher order at the seats selected for this look."""
-        from ConceptEvidence import symbols
+        from ConceptEvidence import symbols, placement
+        bands = placement(self, reading, a_0)
         ly = _concept_alloc_of(self).layer(0)
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         n0 = int(a_0.shape[0])
@@ -16962,7 +16967,7 @@ class ConceptualSpace(Space):
                 continue
             end = start + count
             rows = torch.arange(start, end, device=field.device)
-            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous, target_order=k)
+            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous, target_order=k, bands=bands)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)

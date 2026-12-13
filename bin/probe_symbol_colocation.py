@@ -23,7 +23,7 @@ def opening(model, state, stimulus):
         result = pool(codes, lanes)
         if 'pooled' not in records:
             records['lanes'] = lanes[:owner.order_zero.n_candidates].detach().clone()
-            records['pooled'] = result.detach().clone()
+
         return result
 
     sigma = store.orders[0]
@@ -32,6 +32,7 @@ def opening(model, state, stimulus):
     def multiplied(field, exponents):
         result = product(field, exponents)
         if 'local_pi' not in records:
+            records['pooled'] = field.detach().clone()
             records['local_pi'] = result.detach().clone()
         return result
 
@@ -49,9 +50,9 @@ def opening(model, state, stimulus):
             records['basis_error'] = float((explicit - actual).abs().max())
         return raised
 
-    def observe(cs, values, *, field=None):
+    def observe(cs, values, *, field=None, reading=None):
         if records or field is None:
-            return compose(cs, values, field=field)
+            return compose(cs, values, field=field, reading=reading)
         records['when'] = field.when[0].tolist()
         records['named_activity'] = bool(field.evidence.any())
         # Keep the actual readings apart to measure the effect of pooling.
@@ -59,7 +60,7 @@ def opening(model, state, stimulus):
         with patch.object(FieldPi, 'field', staticmethod(pooled)), \
                 patch.object(FieldPi, 'product', staticmethod(multiplied)), \
                 patch.object(sigma, 'candidate_symbols', projected):
-            return compose(cs, values, field=field)
+            return compose(cs, values, field=field, reading=reading)
 
     with preserved(model, state), patch.object(CandidateField, 'compose', observe):
         model.dispatch_per_row_reset([True])

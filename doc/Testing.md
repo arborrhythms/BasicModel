@@ -1936,3 +1936,61 @@ finished with 34 passed, 5 failed and no skips (57.7 s worker,
 and certificates a and c found no learned symbol columns or operator
 classes in their lesson. These tests still require populated permanent
 rows. No automatic nomination was restored or assertion relaxed.
+
+### Concept formation with native percept and scalar symbol products
+
+This revision supersedes the bounded symbol union in the preceding run.
+A conjunction of content percepts now has the pointwise product of its
+members' vectors. Its recognition supplies the activation. Equivalently
+with unit exponents, (a × u) ⊙ (b × v) = (a × b) × (u ⊙ v). A place's
+wildcard recognition bounds supply no content. For a dense learned row
+the product initializes its trainable weights. Sparse conjunctions read
+the current member codes. Distinct alternative percept rows contribute
+their activated vectors by addition at Sigma.
+
+In MM_early the live conceptual field contains 128 content coordinates,
+12 place coordinates, four clock coordinates and 32 meaning coordinates.
+The order-zero content adds the activated percept vectors to the learned
+content, bounded at one. Each pole's strongest seat activity scales the
+shared location and clock once. The next Pi reads that field. Higher
+orders get the symbol activations and their own concept coordinates.
+The symbol itself has no vector or location. The two scalar lanes multiply
+independently. At the temporal join, a symbol silent on both lanes is
+absent. When present, a zero on one lane contributes a zero on that lane.
+The tests exercise 0.6 × 0.2 = 0.12 with derivatives 0.2 and 0.6.
+
+The explicit mask is a separate eligibility rule. For each valid start t
+in a stream, a reading [s,e) participates when 0 ≤ s ≤ t < e. Neither a
+matching place nor similar content can override a disjoint time. Muxing
+the time code makes time available to learned weights. The mask still
+excludes disjoint times even when every clock weight is zero.
+
+Two unseeded CPU students started from the same earlier press2 age-1.00
+checkpoint and ran three rounds each with review using the naming verifier
+above. Both began at 0/11 intensity to word and 1/11 word to intensity.
+Every one of the 22 isolated answers reproduced exactly in a fresh model
+after save and reload, as did each reassessed age.
+
+| Run | Intensity to word | Word to intensity | Reassessed age | Seconds | Peak RSS (bytes) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1/11 (seven) | 0/11 | 0.00 | 114.25 | 2,989,965,312 |
+| 2 | 2/11 (zero, ten) | 0/11 | 0.70 | 131.17 | 3,098,492,928 |
+
+Both verifier runs exited 1. The colocation probe on the two reloaded
+students found 11/11 coincident presentations in each. Changing only
+intensity gave a median relative change of 24.323% and 20.269% at the
+joined symbol stage. The mean cosine for isolated matches versus
+mismatches was 0.991102 versus 0.991874 and 0.989392 versus 0.989189.
+The larger response to intensity is measurable. Its specificity for the
+right word has yet to be demonstrated.
+
+CPU run `20261213-040511-a41b16` with `RUN_SLOW=1` passed 7/7 including
+the sentence fullgraph checks (149.4 s worker, 3.11 GiB peak). The
+order-zero percept geometry check `20261213-040533-943505` passed 1/1
+(23.2 s worker, 1.19 GiB peak).
+
+Run `20261213-040441-ad481b` passed 41 of 42 with no skips (262.6 s
+worker, 2.04 GiB peak). The one failure in the unmuxed-read test needed
+a named place alongside its declared words. Using the existing
+`declared_places` test fixture, that case passed unchanged assertions
+in `20261213-040923-3c2488` (10.7 s worker, 1.16 GiB peak).

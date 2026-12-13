@@ -177,7 +177,7 @@ def test_paired_lesson_word_and_intensity_reach_pi_on_the_same_tick(monkeypatch)
         seen = []
         original = CandidateField.compose
 
-        def capture(owner, values, *, field=None):
+        def capture(owner, values, *, field=None, reading=None):
             if field is not None and values is field.candidates:
                 # The scalar occupies the final reading. A zero level
                 # still supplies a place even though it has no value row.
@@ -186,8 +186,10 @@ def test_paired_lesson_word_and_intensity_reach_pi_on_the_same_tick(monkeypatch)
                 assert field.when.shape[1] >= 2
                 assert field.when[0].tolist() == [[tick, tick + 1]] * field.when.shape[1]
                 assert values[:, 0, :-1].any() and values[:, 0, -1].any()
+                assert field.what.shape == (*field.when.shape[:2], owner.basic_percepts.width)
+                assert field.what[:, :-1].any()
                 seen.append(tick)
-            return original(owner, values, field=field)
+            return original(owner, values, field=field, reading=reading)
 
         monkeypatch.setattr(CandidateField, 'compose', capture)
         cases = examples('number names', 'train', secrets.randbits(63), 11, model.inputSpace.scene_shape)
@@ -222,7 +224,7 @@ def test_feedback_only_reaches_coincident_readings_and_trains_zero_gain():
         x = torch.rand(owner.order_zero.n_candidates, 1, 3, 2, requires_grad=True)
         when = torch.tensor([[[1, 2], [1, 3], [2, 3]]])
         field = ConceptualField(torch.full((1,), -1), torch.zeros(1, 1, 3, 2),
-                                torch.zeros_like(when), when, None)
+                                torch.zeros_like(when) + torch.tensor([0, 1]), when, None)
         with torch.no_grad():
             pi.candidate_gain.zero_()
         gain, = torch.autograd.grad(compose(owner, x, field=field).sum(), pi.candidate_gain)
@@ -241,6 +243,59 @@ def test_weaker_symbol_activation_contributes_only_during_overlap():
     when = torch.tensor([[[2, 4], [3, 4], [4, 5], [-1, -1]]])
     x = torch.tensor([[[[.6, 0.], [.2, 0.], [.9, 0.], [1., 1.]]]], requires_grad=True)
     joint = colocate(x, coincidence(when))
-    torch.testing.assert_close(joint[0, 0, :, 0], torch.tensor([.6, .68, .9, 0.]))
+    torch.testing.assert_close(joint[0, 0, :, 0], torch.tensor([.6, .12, .9, 0.]))
     gradient, = torch.autograd.grad(joint[0, 0, 1, 0], x)
-    torch.testing.assert_close(gradient[0, 0, :, 0], torch.tensor([.8, .4, 0., 0.]))
+    torch.testing.assert_close(gradient[0, 0, :, 0], torch.tensor([.2, .6, 0., 0.]))
+
+
+def test_percept_pi_multiplies_native_vectors_and_activation():
+    from BasicPercepts import BasicPercepts
+    from PerceptField import PerceptField
+    from types import SimpleNamespace
+    vectors = torch.tensor([[.5, .3, .8], [.4, .5, .1]], requires_grad=True)
+    basic = SimpleNamespace(index=range(3), place_rows={}, conjunctions={2: (0, 1)},
+                            code=lambda member: vectors[member])
+    product = BasicPercepts.code(basic, 2)
+    torch.testing.assert_close(product, torch.tensor([.2, .15, .08]))
+    activity = torch.tensor([[[[.25, 0.]]]], requires_grad=True)
+    reading = PerceptField((('bp', 2),), activity, activity, None, None, None,
+                           codes=product[None])
+    expected = torch.tensor([[[.05, .0375, .02]]])
+    torch.testing.assert_close(reading.active_what(), expected)
+    grad, act = torch.autograd.grad(reading.active_what().sum(), (vectors, activity))
+    torch.testing.assert_close(grad, vectors.flip(0) * .25)
+    torch.testing.assert_close(act.flatten(), torch.tensor([.43, 0.]))
+
+
+def test_concept_pi_reads_native_what_place_and_time_as_separate_factors():
+    from Understanding import ConceptualField
+    model = student()
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        pi = store.field_pi[0]
+        width = owner.basic_percepts.width
+        registry = owner.where_registry
+        clock = width + registry.grid.shape[-1]
+        where = registry.intervals('text', torch.tensor([[0], [1], [0]]))
+        when = torch.tensor([[[1, 2]], [[1, 2]], [[100, 101]]])
+        what = torch.zeros(3, 1, width)
+        what[:, :, 0] = .4
+        field = ConceptualField(torch.tensor([-1]), torch.zeros(1, 3, 1, 2),
+                                where, when, None, what=what)
+        x = torch.zeros(owner.order_zero.n_candidates, 3, 1, 2)
+        x[0, :, 0, 0] = .5
+        with torch.no_grad():
+            pi.anonymous_codes[:, 0].zero_()
+            pi.candidate_weight[:3].zero_()
+            pi.candidate_weight[0, 0] = 1
+            pi.candidate_weight[1, width + 2] = 1
+            pi.candidate_weight[2, clock + 2] = 1
+            store.orders[0].candidate_columns.copy_(torch.eye(len(x)))
+        y = order_fields(owner, x, field=field)[1][:3, :, 0, 0]
+        torch.testing.assert_close(y[0], torch.full((3,), .2))
+        torch.testing.assert_close(y[1], registry.band(where[:, 0, 0])[:, 2] * .5)
+        torch.testing.assert_close(y[2], model.when_encoding.encode(when[:, 0, 0])[:, 2] * .5)
+        assert y[1, 0] != y[1, 1] and y[2, 0] != y[2, 2]
+    finally:
+        model.End()

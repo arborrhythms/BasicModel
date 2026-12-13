@@ -208,15 +208,15 @@ def test_a_percept_never_given_to_a_concept_reads_zero():
 
 def test_the_mereological_order_of_the_lesson_percepts(lesson):
     """§18.24, certificate 18: every basic percept's code is at or above each
-    part's and at or below each whole's; a conjunction's code is above each
-    member's; no code is its bytes' sum."""
+    part's and at or below each whole's; a conjunction multiplies its members'
+    codes in the same space. No code is its bytes' sum."""
     basic = lesson['basic']
     checked = 0
     for row in range(len(basic.index)):
         code = basic.code(row)
         if row in basic.conjunctions:
-            for member in basic.conjunctions[row]:
-                assert bool((code >= basic.code(member)).all())
+            factors = torch.stack([basic.code(member) for member in basic.conjunctions[row]])
+            torch.testing.assert_close(code, factors.prod(0))
             checked += 1
             continue
         if row in basic.place_rows:
