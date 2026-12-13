@@ -543,6 +543,10 @@ class LookInputs(NamedTuple):
         proprioceptive record."""
         return self._replace(state=cog.stored())
 
+    def next_round(self):
+        """Freeze cognition including the opening, retaining this round's receipts."""
+        return self._replace(state=self.state.detached())
+
     def stands(self, before, rows):
         """A row that made no look at this round (``rows`` false) reads at
         its next look what its last look left: its field, its trace, its
@@ -1421,6 +1425,11 @@ class Attends:
                 slots = (word_at, closed + closing.long(), failed_ops)
             else:
                 slots = (word_at, closed, failed_ops)
+            # The chooser, look and act have consumed this round's live
+            # encoding. Keep the objective/history and brush-stroke graphs,
+            # but do not chain a new round through the entire concept bank.
+            inputs = inputs.next_round()
+            rounds = rounds._replace(seats=rounds.seats.detach())
             scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer,
                                            pool_carry=pool_carry, rem_carry=rem_carry)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
@@ -1659,6 +1668,9 @@ class Attends:
         if bank is None:
             return
         from LookNetwork import prepare_place_axes
+        if not torch.compiler.is_compiling():
+            from ConceptGeometry import prepare_geometry
+            prepare_geometry(model, owner)
         prepare_place_axes(bank)
         from Attention import ComposeRounds
         # A round of the one loop chooses among look, done, each fragment,
@@ -2037,59 +2049,11 @@ class Attends:
         if regions and unread.ndim >= 2 and unread.shape[1] >= 2:
             torch._dynamo.maybe_mark_dynamic(unread, 1)
         narrow_field = s.narrow_fn
-        ckpt_narrow = getattr(model, '_checkpoint_narrow', None)
-        use_ckpt_narrow = (len(rows) > 4) if ckpt_narrow is None else bool(ckpt_narrow)
-        if (use_ckpt_narrow and not s.compiling and torch.is_grad_enabled()
-                and (request.requires_grad or current.requires_grad or own.requires_grad
-                     or (previous is not None and previous.requires_grad))):
-            from torch.utils.checkpoint import checkpoint
-            from Understanding import ConceptualField
-            _meta = []
-            captured = [False]
-            field_caps = self._native_field_caps
-            known = state.known
-            has_previous, has_proprio = previous is not None, own_rows is not None
-
-            def _narrow_ckpt(req, cur, own_in, *opt):
-                if regions and captured[0] and not torch.compiler.is_compiling():
-                    owner._mark_owner_sparse_dynamic(own_in.device)
-                kw = {'field_caps': field_caps, 'return_state': True}
-                opt = list(opt)
-                if has_previous:
-                    kw['previous'] = opt.pop(0)
-                if has_proprio:
-                    kw['proprio'] = opt.pop(0)
-                lf, ext, wds, lkd, lt, perc, inv, lstate = narrow_field(
-                    model, bank, req, own_in, concepts, known, unread, cur, **kw)
-                has_wires = lf.wires is not None
-                if not captured[0]:
-                    captured[0] = True
-                    _meta.append((
-                        lf.concept_ids.detach() if torch.is_tensor(lf.concept_ids) else lf.concept_ids,
-                        lf.where.detach() if torch.is_tensor(lf.where) else lf.where,
-                        lf.when.detach() if torch.is_tensor(lf.when) else lf.when,
-                        lf.percepts.detach() if torch.is_tensor(lf.percepts) else lf.percepts,
-                        ext.detach() if torch.is_tensor(ext) else ext,
-                        perc,
-                        inv.detach() if torch.is_tensor(inv) else inv,
-                        has_wires,
-                        None if lf.wires is None else lf.wires.detach(),
-                    ))
-                return ((lf.evidence, wds, lkd, lt, lstate, lf.wires) if has_wires
-                        else (lf.evidence, wds, lkd, lt, lstate))
-
-            ckpt_args = (request, current, own, *(t for t in (previous, own_rows) if t is not None))
-            out_t = checkpoint(_narrow_ckpt, *ckpt_args, use_reentrant=False, preserve_rng_state=False)
-            cids, fwhere, fwhen, fpercepts, extent, perceived, inventory_rows, has_wires, cached_wires = _meta.pop()
-            evidence, words, looked, lit, look_state = out_t[:5]
-            wires = out_t[5] if has_wires else cached_wires
-            look_field = ConceptualField(cids, evidence, fwhere, fwhen, fpercepts, wires)
-        else:
-            look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
-                model, bank, request, own, concepts, state.known, unread, current,
-                field_caps=self._native_field_caps, return_state=True,
-                **({} if previous is None else dict(previous=previous)),
-                **({} if own_rows is None else dict(proprio=own_rows)))
+        look_field, extent, words, looked, lit, perceived, inventory_rows, look_state = narrow_field(
+            model, bank, request, own, concepts, state.known, unread, current,
+            field_caps=self._native_field_caps, return_state=True,
+            **({} if previous is None else dict(previous=previous)),
+            **({} if own_rows is None else dict(proprio=own_rows)))
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)

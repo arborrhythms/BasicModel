@@ -100,19 +100,66 @@ def _aligned(gradient, rows, parameter):
     return result.index_add_(0, torch.searchsorted(rows, gradient.indices()[0]), gradient.values())
 
 
-def backward(model, costs, optimizer, strength, *, scale=1.):
-    """Two reverse traversals and one accumulated gradient for the existing step."""
-    parameters = tuple(dict.fromkeys(p for group in optimizer.param_groups for p in group['params'] if p.requires_grad))
-    objectives = sides(costs, strength)
+def _disjoint_writers(parameters, reconstruction, answer):
+    """Prove disjointness on this step's graph without reading tensor data.
+
+    Optimizer groups describe who steps each tensor. They do not determine
+    which objectives can reach it through a shared encoder. Follow the live
+    edges to optimizer leaves, keeping the node wrappers alive while visiting
+    them. A custom backward can decline to supply a gradient on a reachable
+    edge, so this proof is conservative and reports no writers itself.
+    """
+    if not all(p.is_leaf for p in parameters):
+        return None
+    leaves = {id(p) for p in parameters}
+    owners = {}
+    for side, cost in (('A', answer), ('R', reconstruction)):
+        pending = [torch.autograd.graph.get_gradient_edge(cost).node]
+        seen = set()
+        while pending:
+            node = pending.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            parameter = getattr(node, 'variable', None)
+            if id(parameter) in leaves:
+                key = id(parameter)
+                if key in owners and owners[key] != side:
+                    return None
+                owners[key] = side
+            for parent, _ in node.next_functions:
+                if parent is not None and parent not in seen:
+                    pending.append(parent)
+    return owners
+
+
+def _gradients(parameters, reconstruction, answer):
+    if reconstruction is not None and answer is not None:
+        owners = _disjoint_writers(parameters, reconstruction, answer)
+        if owners is not None:
+            # Both roots seed the same engine run. Keep the original sparse
+            # gradients and allow unused leaves to remain inactive.
+            combined = torch.autograd.grad((answer, reconstruction), parameters, allow_unused=True)
+            return ((g, None) if g is None or owners[id(p)] == 'R' else (None, g)
+                    for p, g in zip(parameters, combined, strict=True))
+
     def gradients(value, retain):
         return ((None,) * len(parameters) if value is None else
                 torch.autograd.grad(value, parameters, retain_graph=retain, allow_unused=True))
-    a_gradients = gradients(objectives['A'], objectives['R'] is not None)
-    r_gradients = gradients(objectives['R'], False)
+    a = gradients(answer, reconstruction is not None)
+    r = gradients(reconstruction, False)
+    return zip(r, a, strict=True)
+
+
+def backward(model, costs, optimizer, strength, *, scale=1.):
+    """One backward for disjoint writers, separate gradients for projection otherwise."""
+    parameters = tuple(dict.fromkeys(p for group in optimizer.param_groups for p in group['params'] if p.requires_grad))
+    objectives = sides(costs, strength)
+    gradients = _gradients(parameters, objectives['R'], objectives['A'])
     metadata = units(model)
     receipt = model.__dict__.setdefault('_projection_epoch', {})
     writers = model.__dict__.setdefault('_projection_writers', {})
-    for index, (p, r, a) in enumerate(zip(parameters, r_gradients, a_gradients)):
+    for index, (p, (r, a)) in enumerate(zip(parameters, gradients, strict=True)):
         if r is None and a is None:
             continue
         writers.setdefault(id(p), set()).update(name for name, gradient in (('R', r), ('A', a)) if gradient is not None)

@@ -360,14 +360,21 @@ def stage_input(model):
     # write. Narrowing's learned choice is outside this no-gradient read.
     with torch.no_grad():
         model._open_read=read_code_field(keys,live)
-        model._last_gist=(model._open_read*live[...,None]).sum(1)/live.sum(1).clamp_min(1)[:,None]
+        unit_counts = live.sum(1)
+        model._last_gist=(model._open_read*live[...,None]).sum(1)/unit_counts.clamp_min(1)[:,None]
         poles=native_word_poles(model,spans,forms,known)
         model._attention_native_poles=poles
-    live_width = max(1, int(occupied_width(live)))
+    # The last occupied column sizes word storage. Only actual units count
+    # towards the batch's turn allowance, including on rows with gaps.
+    # Transfer both scalars together at the existing sizing boundary.
+    width, max_units = torch.stack((occupied_width(live),
+        unit_counts.amax() if B else unit_counts.new_zeros(()))).tolist()
+    live_width = max(1, width)
+    budget = min(model.attention_budget, 4 * max_units + 8)
     model._attention_word_concepts=torch.where(known,concepts,-1)
     from Memory import ShortTermMemory
     stm = getattr(model.conceptualSpace, 'stm', model.conceptualSpace)
-    history = ShortTermMemory.reserve_look_history(stm, keys, B, model.attention_budget)
+    history = ShortTermMemory.reserve_look_history(stm, keys, B, budget)
     def opening(*, sentence=None, spent_override=None):
         reading_spans=spans[:, :live_width]
         if sentence is not None:
@@ -377,7 +384,7 @@ def stage_input(model):
                  if spent_override is None else spent_override.to(spans))
         limit=spans.new_tensor([meter.spent + meter.remaining for meter in model._attention_meters])-spent
         return SentenceReading(chooser, keys[:, :live_width], reading_spans, known[:, :live_width],
-            poles[:, :live_width], limit.clamp(0, model.attention_budget), W, history,
+            poles[:, :live_width], limit.clamp(0, budget), W, history, action_width=model.attention_budget,
             delimiters=delimiters[:, :live_width])
     model._attention_spans=spans
     model._attention_forms=(forms,ids,keys,live)

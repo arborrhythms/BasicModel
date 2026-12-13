@@ -64,12 +64,14 @@ def _at_concepts(owner, request):
     """``request`` ``[V, B, 2]`` at every concept row, one reading, ``[V,
     B, 1, 2]``."""
     V = owner.nVectors
+    if len(request) >= V:
+        return request[:V, :, None]
     own = request.new_zeros(V, *request.shape[1:])
     own[:min(V, len(request))] = request[:V]
     return own[:, :, None]
 
 
-def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False):
+def above(owner, concepts, *, charted=False, previous=None, return_delayed=False, transpose=False, geometry=None):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -84,20 +86,22 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
     Where no concept's value differs from its read, every row keeps its
     own value. Every weight it passes keeps its gradient.
 
+    With sentence ``geometry``, input and output are bucketed. Sigma and
+    Pi still name physical seats. An unseated source contributes zero.
     When ``return_delayed`` is true, also returns ``delayed_trace``
     ``[V, B, readings, 2]`` holding the inverse contributions targeted at
     delayed concept columns without Python loops or host synchronization."""
     from Layers import NotLayer, bounded_atanh, signed_lanes, EPS_LOG
     store = owner._concept_allocator.layer(0)
     values = torch.where(concepts >= 0, concepts, 0.)
-    if not getattr(store, '_thing_columns', False) or not len(store.orders):
+    if not len(values) or not getattr(store, '_thing_columns', False) or not len(store.orders):
         return (values, torch.zeros_like(values)) if return_delayed else values
     if not torch.compiler.is_compiling() and not store.nnz:
         return (values, torch.zeros_like(values)) if return_delayed else values
     V, B = values.shape[:2]
     device = values.device
     N = store.nOutput
-    if V != N:
+    if geometry is None and V != N:
         raise ValueError('the way down reads every concept row of the store')
     has_delayed = True if store.__dict__.get('_delayed_columns') else False
     delayed_holder = [previous]
@@ -106,6 +110,18 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         if delayed_holder[0] is None and has_delayed:
             delayed_holder[0] = owner.delayed_concepts(torch.arange(N, device=device), B, device)
         return delayed_holder[0]
+
+    def read_rows(ids, room):
+        if geometry is None:
+            return values.index_select(0, ids)
+        local = geometry.inverse.index_select(0, ids)
+        read = values.index_select(0, local.clamp_max(V - 1))
+        return torch.where((local < V)[:, None, None, None], read, 0.)
+
+    def columns(ids, delayed):
+        if geometry is None:
+            return store.column_lanes_of(ids, values, delayed)
+        return store._columns_from_rows(ids, values, read_rows, delayed)
 
     room = store._room
     pi = store.symbol_table.pi
@@ -121,12 +137,12 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
         if not act_rows.shape[0]:
             continue
         lo = store.order_start(order)
-        target_act = values.index_select(0, lo + act_rows)
+        target_act = read_rows(lo + act_rows, N)
         active_act = target_act.detach().amax(-1) > 0
         cols = layout['act_uniq_owners']
         delayed_cur = (_get_delayed() if (has_delayed and layout['act_has_delayed'])
                        else previous)
-        lanes_sub = store.column_lanes_of(cols, values, delayed_cur)
+        lanes_sub = columns(cols, delayed_cur)
         use_four_route = (not sigma.negation.scale) or (getattr(sigma, 'four_routes', None) is not None)
         if use_four_route:
             stand = sigma.sums(lanes_sub, cols, act_rows, piles=True)
@@ -170,7 +186,7 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             pos = torch.searchsorted(cols, c_cols).clamp_max(cols.shape[0] - 1)
             held_sub = lanes_sub.index_select(0, pos)
         else:
-            held_sub = store.column_lanes_of(c_cols, values, None)
+            held_sub = columns(c_cols, None)
         given_sub = (held_sub + c_vals).clamp_min(0.)
         # The symbols' Pi undone in the log domain, from each active symbol's
         # lanes as they stand to the lanes given (in float32 for reduced precision).
@@ -185,14 +201,17 @@ def above(owner, concepts, *, charted=False, previous=None, return_delayed=False
             transpose=transpose or use_four_route or (not layout['held_uniq_owners'].shape[0]),
         )
         if in_rows.shape[0]:
-            if compiling:
+            if compiling or geometry is not None:
                 valid = (in_rows >= 0) & (in_rows < room)
-                moved_full = values.new_zeros(room + 1, *values.shape[1:], dtype=log_dtype).index_add(
-                    0, torch.where(valid, in_rows, room), moved_sub.to(log_dtype))[:room]
-                own = values[:room]
+                width = room if geometry is None else V
+                local = (in_rows if geometry is None else
+                         geometry.inverse.index_select(0, in_rows.clamp(0, N - 1)))
+                moved_full = values.new_zeros(width + 1, *values.shape[1:], dtype=log_dtype).index_add(
+                    0, torch.where(valid, local, width), moved_sub.to(log_dtype))[:width]
+                own = values[:width]
                 updated = torch.exp((torch.log(own.to(log_dtype).clamp_min(tiny)) + moved_full).clamp(-88.0, 40.0)).to(own.dtype)
                 updated = torch.where(moved_full == 0, own, updated)
-                values = torch.cat((updated, values[room:]))
+                values = updated if geometry is not None else torch.cat((updated, values[room:]))
             else:
                 own_sub = values.index_select(0, in_rows)
                 moved_log = moved_sub.to(log_dtype)
@@ -254,8 +273,9 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None):
         if not len(rows):
             return concepts.new_zeros(0, *concepts.shape[1:-1], 2)
     n = min(len(concepts), sigma.nOutput)
-    q = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
-    q[:n] = concepts[:n].clamp_min(0.)
+    q = concepts[:n].clamp_min(0.)
+    if n < sigma.nOutput:
+        q = torch.cat((q, q.new_zeros(sigma.nOutput - n, *q.shape[1:])))
     if charted and sigma.nonlinear:
         from Layers import bounded_atanh, EPS_LOG
         q = bounded_atanh(q, EPS_LOG)
@@ -377,10 +397,9 @@ def both_of(field, V):
     concept beyond the field."""
     from ConceptEvidence import symbols
     concepts = symbols(field.detach())
-    width = min(len(concepts), V)
-    lanes = concepts.new_zeros(V, *concepts.shape[1:])
-    lanes[:width] = concepts[:width]
-    return lanes.amin(-1)
+    if len(concepts) >= V:
+        return concepts[:V].amin(-1)
+    return torch.cat((concepts.amin(-1), concepts.new_zeros(V - len(concepts), concepts.shape[1])))
 
 
 def asked_rows(owner, rows, request, field=None, previous=None):
@@ -398,6 +417,21 @@ def asked_rows(owner, rows, request, field=None, previous=None):
 
 def asked_rows_lanes(owner, rows, request, field=None, previous=None):
     """Two-lane unsigned ``(for, against)`` openness ``[R, B, 2]`` per basic percept row."""
+    geometry = getattr(owner, '_look_geometry', None)
+    if geometry is not None and geometry.rows.device == request.device:
+        # Keep the inverse and the nonlinear chart on admitted seats. Only
+        # order zero needs physical row addresses for the final Sigma solve.
+        from Layers import bounded_atanh, EPS_LOG
+        compact = geometry.take(request)
+        if field is not None:
+            both = both_of(geometry.take(field.detach()), len(compact)).to(compact)
+            compact = compact + both[..., None]
+        down = above(owner, compact[:, :, None], charted=True, previous=previous, geometry=geometry)
+        sigma = owner.order_zero
+        if sigma.nonlinear:
+            down = bounded_atanh(down, EPS_LOG)
+        zero = geometry.expand_rows(down, sigma.nOutput)
+        return rows_asked_lanes(sigma, rows, zero, known=past(owner, zero[..., 0]))[:, :, 0, :]
     if field is not None:
         both = both_of(field, len(request)).to(request)
         request = request + torch.stack((both, both), -1)

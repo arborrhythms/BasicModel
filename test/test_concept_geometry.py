@@ -1,0 +1,119 @@
+"""Compact look and salience preserve occupied physical seats and gradients."""
+from types import SimpleNamespace
+
+import torch
+
+from ConceptGeometry import prepare_geometry
+from LookNetwork import LookNetwork
+
+
+def _fixture():
+    book = torch.nn.Module()
+    book.register_buffer('W', torch.randn(41, 8))
+    reader = LookNetwork(41, 6, concept_dim=8, codebook=book)
+    with torch.no_grad():
+        reader.ask.weight.normal_()
+        reader.ask_against.weight.normal_()
+    layer = SimpleNamespace(_tensor_row_keys=dict.fromkeys((1, 5, 11, 30, 31, 32)))
+    owner = SimpleNamespace(nVectors=41, similarity_codebook=book, _order_caps=lambda: (12, 18, 3, 8),
+                            _concept_allocator=SimpleNamespace(_layers={0: layer}))
+    return SimpleNamespace(look_network=reader), owner, layer
+
+
+def test_sparse_look_projection_and_centroid_fullgraph_gradients():
+    model, owner, layer = _fixture()
+    reader = model.look_network
+    ids = torch.tensor(list(layer._tensor_row_keys))
+    h = torch.randn(3, 6, requires_grad=True)
+    evidence = torch.rand(3, len(ids), 2, requires_grad=True)
+    field = evidence.new_zeros(3, reader.rows, 2).index_copy(1, ids, evidence)
+
+    def read(units, present):
+        return reader.request(units), reader.given(present, present[:, :18])
+
+    def gradients(result):
+        return torch.autograd.grad(sum(x.square().sum() for x in result),
+                                   (h, evidence, reader.ask.weight, reader.ask_against.weight),
+                                   retain_graph=True)
+
+    request, given = read(h, field)
+    expected = request.index_select(0, ids), given
+    dead = torch.ones(reader.rows, dtype=torch.bool)
+    dead[ids] = False
+    owner.similarity_codebook.W[dead] = float('nan')
+    prepare_geometry(model, owner)
+    # 3 -> 4, empty order, 3 capped at 3, empty order.
+    assert reader._geometry.rows.numel() == 7
+    assert reader._codebook_weights_and_inv_norm(h.device, h.dtype)[0].shape == (7, 8)
+    for call in (read, torch.compile(read, fullgraph=True, backend='eager')):
+        actual, summary = call(h, field)
+        assert not actual[dead].count_nonzero()
+        observed = actual.index_select(0, ids), summary
+        torch.testing.assert_close(observed, expected)
+        torch.testing.assert_close(gradients(observed), gradients(expected))
+
+
+def test_empty_inventory_then_equal_count_reseat_rebinds_cached_projection():
+    model, owner, layer = _fixture()
+    reader = model.look_network
+    h = torch.rand(1, reader.width)
+    field = torch.rand(1, reader.rows, 2)
+    layer._tensor_row_keys.clear()
+    prepare_geometry(model, owner)
+    assert not reader.request(h).count_nonzero()
+    assert not reader.given(field, field).count_nonzero()
+    for seat in (7, 40):
+        layer._tensor_row_keys.clear()
+        layer._tensor_row_keys[seat] = 1
+        prepare_geometry(model, owner)
+        assert reader.request(h).any(dim=(1, 2)).nonzero().flatten().tolist() == [seat]
+        torch.testing.assert_close(reader.given(field, field)[:, -2:], torch.log1p(field[:, seat]))
+        torch.testing.assert_close(reader._inv_norm_cache[1], owner.similarity_codebook.W[[seat]])
+
+
+def test_upper_order_salience_matches_dense_values_and_gradients():
+    import Salience
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+
+    owner = _cs(nS=32, order=3)
+    word, cat, dog, green = [_mint_row(owner, order, owner.new_concept()) for order in (0, 1, 1, 2)]
+    weigh(owner, owner.add_concept_edge(cat, word), 0.7, negated=True)
+    weigh(owner, owner.add_concept_edge(green, cat), 0.6)
+    reader = LookNetwork(owner.nVectors, 6, concept_dim=16, codebook=owner.similarity_codebook)
+    prepare_geometry(SimpleNamespace(look_network=reader), owner)
+    geometry = reader._geometry
+    values = torch.rand(4, 2, 1, 2, requires_grad=True)
+    dense = values.new_zeros(owner.nVectors, 2, 1, 2).index_copy(0, torch.tensor([word, cat, dog, green]), values)
+    expected = Salience.above(owner, dense, charted=True)
+    compact = Salience.above(owner, geometry.take(dense), charted=True, geometry=geometry)
+    actual = geometry.expand_rows(compact, owner.nVectors)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(torch.autograd.grad(actual.sum(), values, retain_graph=True),
+                               torch.autograd.grad(expected.sum(), values))
+
+
+def test_look_salience_over_physical_rows_and_an_upper_order():
+    import Salience
+    from basic_fixtures import feature
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+
+    owner = _cs(nS=64, order=3)
+    word, cat, green = [_mint_row(owner, order, owner.new_concept()) for order in (0, 1, 2)]
+    feature(owner, word, 'ps', 17, size=1.)
+    weigh(owner, owner.add_concept_edge(cat, word), 0.7, negated=True)
+    weigh(owner, owner.add_concept_edge(green, cat), 0.6)
+    reader = LookNetwork(owner.nVectors, 6, concept_dim=16, codebook=owner.similarity_codebook)
+    ids = torch.tensor([word, cat, green])
+    values = torch.rand(3, 2, 2, requires_grad=True)
+    request = values.new_zeros(owner.nVectors, 2, 2).index_copy(0, ids, values * 0.2)
+    field = torch.rand(16, 2, 3, 2) * 0.02
+    rows = torch.tensor([0, 1, 2, 3])
+    expected = Salience.asked_rows_lanes(owner, rows, request, field)
+    prepare_geometry(SimpleNamespace(look_network=reader), owner)
+    actual = Salience.asked_rows_lanes(owner, rows, request, field)
+    assert actual.count_nonzero()
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(torch.autograd.grad(actual.sum(), values, retain_graph=True),
+                               torch.autograd.grad(expected.sum(), values))

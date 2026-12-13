@@ -156,7 +156,7 @@ class ComposeRounds(NamedTuple):
 class SentenceReading:
     """One path's reading of a sentence, advanced look by look."""
     def __init__(self, chooser, keys, spans, known, poles, limit, width, history, *,
-                 delimiters=None):
+                 delimiters=None, action_width=None):
         self.chooser, self.keys, self.spans = chooser, keys, spans
         self.known, self.native_poles, self.limit = known, poles, limit
         # The units the cut stands alone.
@@ -166,6 +166,7 @@ class SentenceReading:
         self.descended = torch.zeros_like(known)
         self.values = torch.zeros_like(keys)
         actions, alternatives, probabilities = history
+        self.action_width = actions.shape[1] if action_width is None else action_width
         self.history = LookHistory(spans.new_zeros((), dtype=torch.long), actions.clone(),
                                    alternatives.clone(), probabilities.clone())
         self.taken = 0
@@ -188,8 +189,12 @@ class SentenceReading:
         W = self.known.shape[1]
         _, actions, alternatives, probabilities = self.history
         looks = actions.ge(0).sum(1)
+        # Keep public replay columns at their configured width. The live
+        # compose loop only carries the turns admitted for this batch.
+        padding = (0, self.action_width - actions.shape[1])
         reading = Reading(self.values, self.accepted, self.descended,
-            actions.clone(), alternatives.clone(), probabilities.clone(),
+            F.pad(actions, padding, value=-1), F.pad(alternatives, padding),
+            F.pad(probabilities, padding),
             self.poles, looks)
         pad = self.width - W
         return reading._replace(values=F.pad(reading.values, (0, 0, 0, pad)),
