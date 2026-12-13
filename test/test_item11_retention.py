@@ -88,3 +88,50 @@ def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypat
         assert not owner._concept_allocator.word_descriptions
     finally:
         model.End()
+
+
+def test_math_review_keeps_delayed_targets_out_of_the_supervised_table(monkeypatch):
+    from types import SimpleNamespace
+    import Assessment
+    import pretrain_to_age
+    import SyntheticMath
+    from AgeChart import early_lessons
+
+    student = SimpleNamespace(
+        inputSpace=SimpleNamespace(scene_shape=(4, 4, 1), reads_text=True, reads_intensity=True),
+        answers_text=True, answers_intensity=True, getOptimizer=object)
+    calls = []
+    monkeypatch.setattr(SyntheticMath, 'prepare_echo', lambda *a, **kw: [dict(status='passed')])
+    monkeypatch.setattr(Assessment, 'assess_math_examples', lambda *a: [dict(correct=False)])
+    def record(model, cases, optimizer, *, previous_input=False):
+        calls.append((previous_input, cases))
+    monkeypatch.setattr(pretrain_to_age, 'teach', record)
+    result = SyntheticMath.teach_course(student, facts_per_round=1, rounds=2,
+                                        through='number names', review=True)
+    assert result['first_unmet'] == 'number names'
+    training = early_lessons('train')
+    assert len(calls) == 8
+    for i in range(2):
+        numeric, echo, forms, delayed = calls[4*i:4*i+4]
+        names = {q.context[0] for q in training['one word']}
+        assert not echo[0] and len(echo[1]) == 4
+        assert all(not q.context and q.text == q.answer and q.text in names for q in echo[1])
+        assert not numeric[0] and all(hasattr(q, 'task') for q in numeric[1])
+        assert forms == (False, training['recognise a form'][4*i:4*i+4])
+        assert delayed == (True, training['one word'][4*i:4*i+4])
+
+
+def test_sampled_failed_draw_receives_its_existing_illegal_charge():
+    from types import SimpleNamespace
+    from SentenceAttends import Attends
+
+    eligible = torch.ones(1, 3, dtype=torch.bool)
+    columns = dict(failed=torch.tensor([[True, False, True]]),
+                   proposal=torch.tensor([[2., 2., 0.]]))
+    menu = SimpleNamespace(learned_legality=True, illegal_operator_cost=.25)
+    path = SimpleNamespace(model=SimpleNamespace(languageSpace=menu),
+                           _clause_returns=lambda cost: (torch.zeros(1, 3), eligible),
+                           round_column=columns.__getitem__)
+    charge, mask = Attends.clause_credit(path, 0.)
+    assert torch.equal(mask, eligible)
+    torch.testing.assert_close(charge, torch.tensor([[.25, 0., 0.]]))

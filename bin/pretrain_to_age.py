@@ -29,6 +29,14 @@ def teach(model, cases, optimizer, *, previous_input=False):
     return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
 
 
+def review_batch(model, lessons, earlier, optimizer, start):
+    """Review a rotating group of prior training examples under their own questions."""
+    for prior in earlier:
+        group = lessons[prior]
+        offset = start % len(group)
+        teach(model, group[offset:offset+4], optimizer, previous_input=prior == 'one word')
+
+
 def rehearse(model, lessons, name, optimizer):
     """Mix in earlier training cases only. Each presentation keeps its own
     source and What relation. The held-out cast never enters the optimizer.
@@ -42,10 +50,7 @@ def rehearse(model, lessons, name, optimizer):
     # of current-input answers before the next delayed retrieval.
     for start in range(0, len(lessons[name]), 4):
         teach(model, lessons[name][start:start+4], optimizer)
-        for prior in earlier:
-            group = lessons[prior]
-            offset = start % len(group)
-            teach(model, group[offset:offset+4], optimizer, previous_input=prior == stages[0])
+        review_batch(model, lessons, earlier, optimizer, start)
 
 
 def recall_diagnostics(model):

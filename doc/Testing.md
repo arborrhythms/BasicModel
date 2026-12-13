@@ -1684,3 +1684,54 @@ saving is reproducible. No saving has been measured.
 
 Superseded runner evidence and earlier test rounds are recorded in
 [DevelopmentHistory](DevelopmentHistory.md).
+
+## Item 1.1 mental age on CPU, 2026-12-13
+
+Full checkout of `9677946698` on `codex/item11-mental-age`. For these
+experiments the early curriculum uses 64 order-zero candidates, six
+attention rounds and the same motor grammar during teaching and assessment.
+`Teacher.teach_stage` presents the context before a delayed question.
+The answer comes from `What.past`. Review interleaves four training cases
+from each earlier skill. Assessment cases never enter the review batch.
+No model seed was supplied.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+.venv/bin/python bin/pretrain_to_age.py --config data/MM_early.xml \
+  --target 1.00 --epochs 5 --review --output "$run"
+.venv/bin/python bin/SyntheticMath.py --model data/MM_early.xml \
+  --resume "$run/age-1.00.ckpt" --review --facts 4 --rounds 3 \
+  --through 'number names' --save "$run/math.ckpt"
+```
+
+Two independent runs during development of `b6ee83f84e` had identical
+`Assessment.assess_age(all_rows=False)` results. A dash means the chart
+stopped at the earlier unmet row. Both passed the 0.75 and 1.00 rows in
+the same assessment. No separate 0.75 checkpoint was awarded.
+
+| Measurement | Awarded age | Delayed | Forms | Echo | Felix |
+|---|---:|---:|---:|---:|---:|
+| Fresh student | 0.00 | 0/8 | — | — | — |
+| After recall practice | 0.70 | 8/8 | 4/8 | — | — |
+| Reload 0.70 | 0.70 | 8/8 | 4/8 | — | — |
+| After form practice with review | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 |
+| Reload 1.00 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 |
+
+| Run | Wall seconds | Maximum RSS bytes | Peak footprint bytes |
+|---|---:|---:|---:|
+| press2 | 192.77 | 2,877,374,464 | 2,236,091,296 |
+| press3 | 224.26 | 2,851,618,816 | 2,226,506,656 |
+
+Bounded CPU run `20261213-024100-666db4` passed 190/190 with no skips or
+failures. The worker took 125.7 s and peaked at 2.58 GiB. This covered
+retention, implicit candidates, concept code ownership, the word pool,
+sparse candidates, motor credit, pretraining to age, silence cost, sensory
+rows and documentation links.
+
+A short eager CPU timing check using `Assessment.measure_speed` on
+`MM_corpus_lessons.xml` ran four warmups and three cycles of “Felix.”,
+“This That”, “Alec helped Bea”, “Bea helped Alec”. In alternating order
+the base measured 0.987 and 0.908 sentences/s and the development branch
+1.164 and 1.093. Other workers were running. This compares all changes
+together and cannot isolate the cost of retiring count-based allocation.

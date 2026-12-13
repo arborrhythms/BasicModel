@@ -1625,6 +1625,17 @@ class Attends:
         sampled action even for a single stream.
         A menu without remember still pays for its rounds. With no answer
         either, compare the cost to the other active streams."""
+        credit = self._clause_returns(round_cost)
+        if credit is None or not getattr(self.model.languageSpace, 'learned_legality', False):
+            return credit
+        # SentencePath charges the integer failure count. Route each charge
+        # to its own sampled decision, including failed no-ops. Supplied
+        # choices have no policy gradient.
+        difference, eligible = credit
+        failed = self.round_column('failed') & (self.round_column('proposal') > 0)
+        return difference + failed.to(difference) * self.model.languageSpace.illegal_operator_cost, eligible
+
+    def _clause_returns(self, round_cost):
         construction = self.__dict__.pop('_answer_construction', None)
         records = getattr(self, '_remember_records', None)
         if self._compose_rounds is None or not self._round_count:
