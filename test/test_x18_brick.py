@@ -96,3 +96,65 @@ def test_symbol_arrival_reuses_graph_when_lane_producer_changes():
     assert counter.frame_count == 1
     field.loss().sum().backward()
     assert logits.grad is not None and lanes.grad is None
+
+
+def test_first_upper_concepts_keep_the_same_compiled_seat_layout():
+    from types import SimpleNamespace
+    from Spaces import ConceptualSpace
+    from FieldProjection import field_seats
+
+    blocks = (512, 128, 32)
+    owner = SimpleNamespace(_order_caps=lambda: blocks, _look_field_caps=lambda caps: caps)
+    bucket = ConceptualSpace._bucketed_look_field_caps
+    caps = bucket(owner, (9, 0, 0))
+    assert caps == bucket(owner, (17, 1, 2)) == (256, 64, 32)
+    assert bucket(owner, (300, 65, 32)) == blocks
+    reached = torch.zeros(sum(blocks), 2, dtype=torch.bool)
+    reached[2] = True
+    before, _ = field_seats(reached, blocks, 1, live_caps=caps)
+    assert (before[1:] == -1).all()
+    reached[515, 1] = True
+    after, _ = field_seats(reached, blocks, 1, live_caps=caps)
+    assert torch.equal(before[:, 0], after[:, 0])
+    assert after[256, 1] == 515 and (after[:, 1] >= 0).sum() == 2
+
+
+def test_prepared_charge_has_one_layout_before_and_after_form_admission(monkeypatch):
+    from types import SimpleNamespace
+    from SentenceField import contents, prepare_charge_forms
+    import Omission
+
+    monkeypatch.setattr(Omission, 'target', lambda model: None)
+    raw = torch.tensor([list(b'abaaba')])
+    codes = torch.rand(260, 4, dtype=torch.float64, requires_grad=True)
+    radix = SimpleNamespace(inverse_table=[bytes([i]) for i in range(256)],
+                            byte_rows=lambda: torch.arange(256),
+                            _basis=SimpleNamespace(lookup_rows=lambda ids: codes[ids]))
+    owner = SimpleNamespace(_staged_concepts_in=raw[:, None],
+                            perceptualSpace=SimpleNamespace(percept_store=radix))
+    field = SimpleNamespace(where=torch.tensor([[[0, raw.shape[1]]]]))
+    scope = torch.ones_like(raw, dtype=torch.bool)
+    amounts = torch.rand(1, raw.shape[1], 256, dtype=torch.float64, requires_grad=True)
+    for admission in ([], [b'zz'], [b'aba', b'ab', b'aa']):
+        radix.inverse_table.extend(admission)
+        prepared = prepare_charge_forms(owner, field)
+        assert prepared[1][1].shape == (64, 8)
+        expected = contents(radix, amounts, raw, scope, scope)
+        actual = contents(radix, amounts, raw, scope, scope, prepared_forms=prepared)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        for values in (actual, expected):
+            assert torch.isfinite(values[0]).all()
+        def gradients(result):
+            return torch.autograd.grad(result[0].sum(), (amounts, codes))
+        torch.testing.assert_close(gradients(actual), gradients(expected), rtol=0, atol=0)
+
+
+def test_break_census_ignores_preamble_and_counts_repeated_breaks():
+    from bench_sentence_speed import _graph_break_reasons
+
+    warning = "W1212 torch/_dynamo/backends/debugging.py:58] eager backend ignoring extra kwargs\n"
+    assert not _graph_break_reasons(warning)
+    log = (warning + "Graph break in user code at loop.py:12\nGraph Break Reason: item\n"
+           "Graph break (user stack suppressed due to duplicate graph break) in user code at "
+           "loop.py:12\nGraph Break Reason: item\n")
+    assert _graph_break_reasons(log) == {"loop.py:12 | item": 2}

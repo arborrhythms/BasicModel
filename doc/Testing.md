@@ -776,6 +776,82 @@ terminates the worker and its children and returns failure. Linux enforcement
 is sampled, without the additional macOS kernel cap. Unsupported platforms
 fail before running tests.
 
+## Sentence stalls on CPU, 2026-12-12
+
+Compared with `9677946698` on `math_chain`, B=8, CPU FP32, Dynamo's
+`eager` backend, `bench_sentence_speed.py --mode all --warmup-bricks 1 --measure-bricks 3`.
+Both revisions used the same freshly drawn benchmark seed and cut cache.
+For this local comparison only, the XML copied from `data/BasicModel.xml`
+set PartSpace's vector and basic percept capacities to 512, ConceptualSpace's
+vectors to 1024 and active prefix to 512, and LTM and relation capacities
+to 8192 and 4096. The tracked model configuration is unchanged. Concurrent
+CPU tests and a single pair of samples limit precision.
+
+| Metric | Main | Branch |
+| --- | ---: | ---: |
+| Warm-up graphs | 17 | 17 |
+| New graphs on the three steady bricks | 1, 7, 4 | 0, 5, 4 |
+| Steady sentences/s over 24 sentences | 0.242 | 0.247 |
+| Tensor reads in one eight-sentence training batch | 5514 | 3361 |
+| Reads per sentence, averaged over that batch | 689.25 | 420.125 |
+| Graph breaks | 0 | 0 |
+
+The recorded primary costs matched exactly on all seven bricks, including
+the three profiling bricks. All 25 tests in `test_sentence_fullgraph_regions.py`,
+`test_x18_brick.py`, `test_x18_seat_scores.py` and `test_pyramid_match.py`
+passed on CPU with `RUN_SLOW=1` (run `20261212-201431-3c5a13`). This includes
+the multi-look whole-sentence capture, variable-width forward and backward,
+and dense versus sparse seat-score gradients.
+
+The affected CPU selections covered 403 distinct cases across development
+snapshots. All passed on their latest run. The cross-brick memory case
+failed during cut training in `20261212-201548-aace0b` with nonfinite
+expectation content. It passed twice on rerun. The reverse-rule test
+hook was updated to verify the active operator list, then passed alongside
+the cross-brick case in `20261212-202703-2f2f50`. The three links to the
+parent repository's Ethics document resolved with that checkout present
+(114/114 documentation cases in `20261212-202748-9e3f09`).
+
+The graph-break subprocess records Dynamo break messages. The old parser
+counted a warning about the eager backend ignoring max-autotune as a break.
+The baseline log contained no break record. A graph capture can be a new
+region or a new specialization. It does not itself imply a graph break.
+
+The compiled bank reserves the first bucket for each existing order even
+before its first concept. Empty seats remain invalid. Changing the percept
+support width no longer requires one graph per width on this trace.
+Recompiles remain at changes in the closure plan, presence of symbols and
+compact sparse layout. The eager scheduler reads one batch of decisions
+per round to select branches and stop. The captured loop uses device
+control flow.
+
+The census wraps one entire `runBatch`, including training and work shared
+across the eight sentences. It counts calls on tensors, not individual
+elements or elapsed waits. All 3361 reads here were on CPU. They included
+1327 role-mask conversions, 587 frontier checks for large trees and 65
+eager scheduler reads. This cannot establish the number or duration of
+accelerator stalls. Use `host_reads.by_device` to separate devices on MPS.
+
+The full-size B=8 CPU BF16 warm-up took 226.034 s and captured 17 graphs.
+That diagnostic was stopped during the first steady brick. A separate
+full-size B=2 FP32 run on unmodified main raised an autograd version error
+for the 127105 by 1040 tensor during backward. Neither diagnostic contributes
+to the table.
+
+### ArborStudio measurement
+
+Run in a clean checkout with a free MPS device. Use separate output
+directories on main and the branch. Keep the same workload, cut cache
+and draw for a pair. Compare individual brick costs, time, graph counts,
+graph-break subprocess status, host reads by device and peak driver memory.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor MODEL_AMP=bf16 \
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.60 TORCH_LOGS=recompiles \
+.venv/bin/python bin/bench_sentence_speed.py --mode all --batch-size 8 \
+  --warmup-bricks 1 --measure-bricks 3 --output output/sentence-stalls
+```
+
 ## CPU checks after Alec’s attention and motor review, 2026-12-12
 
 Based on `818d665551`. Attention produced the menu and its own percepts

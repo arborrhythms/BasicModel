@@ -91,8 +91,9 @@ def extract(owner, meaning, *, work, seen=()):
     alloc = owner._concept_allocator
     layer = alloc.layer(0)
     plans = []
-    for slot in (0, 2) if int(meaning.role_mask.sum()) > 1 else (0,):
-        if not bool(meaning.role_mask[slot]):
+    occupied = meaning.role_mask_flags()
+    for slot in (0, 2) if sum(occupied) > 1 else (0,):
+        if not occupied[slot]:
             continue
         ref = meaning.role_refs[slot]
         if ref is not None and ref[0] == 'constituent':
@@ -257,8 +258,8 @@ def execute(owner, meaning, frames, *, row, work, premise):
     model = getattr(owner, '_model', None)
     entries = getattr(getattr(model, 'inputSpace', None), 'symbol_entries', None)
     if entries is not None:
-        for column in range(entries.prepend):
-            identity = int(entries.concept_ids[row, column])
+        identities = entries.concept_ids[row, :entries.prepend].tolist()
+        for column, identity in enumerate(identities):
             if identity == -1 or _without_concept(owner, ('sym',identity)):
                 continue
             work.require('payload')

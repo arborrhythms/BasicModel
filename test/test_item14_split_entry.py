@@ -411,9 +411,10 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
         calls = []
         orig_split = split_entry
 
-        def tracked_split(lang, stm, gate, choice_idx):
+        def tracked_split(lang, stm, gate, choice_idx, *, active_ops):
+            assert active_ops == sorted({i for i in choice_idx.tolist() if i >= 0})
             calls.append((gate.clone(), choice_idx.clone()))
-            return orig_split(lang, stm, gate, choice_idx)
+            return orig_split(lang, stm, gate, choice_idx, active_ops=active_ops)
 
         monkeypatch.setattr(SentenceAttends, 'split_entry', tracked_split)
         model.round_reverse_rules = True

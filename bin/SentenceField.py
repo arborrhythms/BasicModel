@@ -680,29 +680,19 @@ def prepare_charge_forms(model, field, *, hidden=True, text_width=None):
         out = F.pad(bytes_hidden, (0, max(0, scope.shape[1] - bytes_hidden.shape[1])))[:, :scope.shape[1]]
         asked = scope & ~out
     rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True)
-    if len(rows_of):
-        kept = found.nonzero(as_tuple=False).flatten()
-        rows_of = rows_of[kept]
-        spellings = spellings[kept]
-        found = found[kept]
-        cover = cover[:, :, kept]
-        Fn = int(len(rows_of))
-        if Fn > 0:
-            actual_L = max(1, int((spellings >= 0).sum(-1).max()))
-            L_bucket = max(8, 1 << (actual_L - 1).bit_length())
-            if spellings.shape[1] >= L_bucket:
-                spellings = spellings[:, :L_bucket]
-            else:
-                spellings = F.pad(spellings, (0, L_bucket - spellings.shape[1]), value=-1)
-            F_bucket = max(64, 1 << (Fn - 1).bit_length())
-            if F_bucket > Fn:
-                pad_n = F_bucket - Fn
-                rows_of = F.pad(rows_of, (0, pad_n), value=0)
-                spellings = F.pad(spellings, (0, 0, 0, pad_n), value=-1)
-                found = F.pad(found, (0, pad_n), value=False)
-                cover = F.pad(cover, (0, pad_n), value=0)
-        else:
-            spellings = spellings[:, :0]
+    # sentence_forms already packs present forms first in inventory
+    # order. Keep small banks on device, including the empty first brick.
+    # For larger inventories bound the work by the *observed* prefix.
+    count, width = spellings.shape
+    if count > 64 or width > 8:
+        lengths = (spellings >= 0).sum(-1)
+        count, width = torch.stack((found.sum(), (lengths * found).amax())).tolist()
+    seats = max(64, 1 << (max(count, 1) - 1).bit_length())
+    size = max(8, 1 << (max(width, 1) - 1).bit_length())
+    rows_of = F.pad(rows_of[:count], (0, seats - count))
+    found = F.pad(found[:count], (0, seats - count))
+    cover = F.pad(cover[:, :, :count], (0, seats - count))
+    spellings = F.pad(spellings[:count, :width], (0, size - width, 0, seats - count), value=-1)
     return byte_rows(radix).to(dev), (rows_of, spellings, found, cover), True
 
 

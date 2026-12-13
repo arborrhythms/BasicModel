@@ -16130,13 +16130,12 @@ class ConceptualSpace(Space):
         blocks = self._order_caps()[:len(raw)]
         bucketed = []
         for order, (count, block) in enumerate(zip(raw, blocks)):
-            if count <= 0:
-                bucketed.append(0)
-            else:
-                floor = 256 if order == 0 else 64
-                target = max(floor, int(count))
-                cap = 1 << (target - 1).bit_length()
-                bucketed.append(min(int(block), max(int(count), cap)))
+            # Reserve the first bucket even before this order has a
+            # reader. field_seats fills unoccupied rows with -1. Otherwise
+            # the first upper concept changes every downstream field width.
+            floor = 256 if order == 0 else 64
+            target = max(floor, int(count))
+            bucketed.append(min(int(block), 1 << (target - 1).bit_length()))
         return tuple(bucketed)
 
     def _bind_attended_concepts(self, active, rows_t, *, opening=True, previous=None, live_caps=None):
@@ -16267,6 +16266,9 @@ class ConceptualSpace(Space):
         def _md(t, d):
             if torch.is_tensor(t) and t.ndim > d and t.shape[d] >= 2:
                 torch._dynamo.maybe_mark_dynamic(t, d)
+        # Percept inventory and occurrence widths vary independently.
+        _md(getattr(bank, 'part_support', None), 0)
+        _md(getattr(bank, 'part_support', None), 2)
         _md(getattr(bank, 'row_ids', None), 0)
         _md(getattr(bank, 'codes', None), 0)
         _md(getattr(bank, 'scope', None), 1)

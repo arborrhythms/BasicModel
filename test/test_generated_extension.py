@@ -157,3 +157,49 @@ def test_batched_interpretation_preserves_leaf_ties_and_stream_choices(declared_
         grad, = torch.autograd.grad(actual.sum(), values)
         expected_grad, = torch.autograd.grad(reference.sum(), values)
         torch.testing.assert_close(grad, expected_grad, rtol=0, atol=0)
+
+
+def test_terminal_metadata_crosses_once_for_mixed_rows(monkeypatch):
+    from OutputOccurrences import _terminal_rows
+
+    selected = torch.tensor([[4, 3, 2], [1, 2, 3]])
+    emitted = torch.tensor([[True, True, False], [True, False, False]])
+    active = emitted & torch.tensor([[True], [False]])
+    scalar = selected == 1
+    starts = torch.tensor([[7, 0, 0], [0, 0, 0]])
+    naming = torch.tensor([False, True])
+    reads = []
+    tolist = torch.Tensor.tolist
+
+    def record(tensor):
+        reads.append(tensor.shape)
+        return tolist(tensor)
+
+    monkeypatch.setattr(torch.Tensor, 'tolist', record)
+    rows = _terminal_rows(selected, active, scalar, emitted, (starts, starts > 0), naming)
+    assert reads == [(2, 3, 7)]
+    assert rows[0][0] == [4, 1, 0, 1, 7, 1, 0]
+    assert rows[0][2] == [2, 0, 0, 0, 0, 0, 0]
+    assert rows[1][0] == [1, 0, 1, 1, 0, 0, 1]
+
+
+def test_batched_form_read_matches_each_live_leaf_and_code_gradient():
+    from OutputOccurrences import _form_strength
+
+    # Two words choose the same spelling. The reference and the padding
+    # retain unit strength, independently of the chosen form.
+    codes = torch.tensor([[[1., 1., 3.], [0., 0., 0.]],
+                          [[1., 0., 2.], [0., 0., 0.]]], requires_grad=True)
+    words = torch.tensor([[[2., 4., 3.], [-1., -2., 1.]],
+                          [[0., 0., 0.], [3., 4., 1.]]], requires_grad=True)
+    chosen = torch.tensor([[0, 0], [1, 0]])
+    ordinary = torch.tensor([[True, True], [False, False]])
+    actual = _form_strength(words, SimpleNamespace(codes=codes, meaning_start=2), chosen, ordinary)
+    form = codes[0, 0, :2]
+    expected = torch.ones_like(actual)
+    for w in range(2):
+        expected[0, w] = (words[0, w, :2] * form).sum() / form.square().sum()
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    leaves = words, codes
+    torch.testing.assert_close(torch.autograd.grad(actual.sum(), leaves),
+                               torch.autograd.grad(expected.sum(), leaves), rtol=0, atol=0)

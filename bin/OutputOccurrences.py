@@ -75,9 +75,10 @@ def object_identity(owner, reference):
         if location is None:
             return None
         meaning = store.meaning_of(location)
-        if int(meaning.role_mask.sum()) != 1:
+        roles = meaning.role_mask_flags()
+        if sum(roles) != 1:
             return None
-        reference = meaning.role_refs[int(meaning.role_mask.nonzero()[0])]
+        reference = meaning.role_refs[roles.index(True)]
     return None
 
 
@@ -112,6 +113,28 @@ def symbol_references(owner, references, like):
     return like.new_tensor(symbols), like.new_tensor(words)
 
 
+def _terminal_rows(selected, active, scalar, emitted, places, naming_rows):
+    """Cross into the Python lexical inventory once for the whole walk."""
+    empty = selected.new_zeros(())
+    starts, placed = places if places is not None else (empty, empty)
+    naming = empty if naming_rows is None else naming_rows.reshape(-1, 1)
+    columns = (selected, active, scalar, emitted, starts, placed, naming)
+    return torch.stack([value.to(selected).expand_as(selected) for value in columns], -1).tolist()
+
+
+def _form_strength(words, bank, chosen, ordinary):
+    """Read selected form amplitudes together, retaining the two gradient paths."""
+    width = bank.meaning_start or bank.codes.shape[-1]
+    form = bank.codes[..., :width].gather(1, chosen[..., None].expand(-1, -1, width))
+    # An unused candidate (padding, scalar or reference) must not introduce
+    # a nonfinite derivative through a zero denominator in the other branch.
+    form = form.masked_fill(~ordinary[..., None], 0.)
+    leaf = words[..., :width].masked_fill(~ordinary[..., None], 0.)
+    energy = form.square().sum(-1).clamp_min(torch.finfo(form.dtype).tiny)
+    amplitude = (leaf * form).sum(-1) / energy
+    return torch.where(ordinary, amplitude.to(words), 1.)
+
+
 def generated(model, words, counts, truncated, bank, trace, *, when=None, references=(), depths=None,
               places=None, delimiters=None, naming_rows=None):
     """The walk's leaves ``words`` ``[B, W, D]`` as a field of terminals.
@@ -125,23 +148,25 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     from SentenceUnderstanding import readback_scores
     owner = model._concept_owner()
     B, W, D = words.shape
-    scores = torch.stack([readback_scores(words[:, w], bank.codes, torch.ones_like(bank.weights),
+    neutral = torch.ones_like(bank.weights)
+    valid = bank.terminal_valid
+    scores = torch.stack([readback_scores(words[:, w], bank.codes, neutral,
         percept_width=bank.percept_width, meaning_start=bank.meaning_start) for w in range(W)], 1)
-    scores = scores.masked_fill(~bank.terminal_valid[:, None], -torch.inf)
-    best = bank.terminal_valid[:, None] & scores.eq(scores.amax(-1, keepdim=True))
+    scores = scores.masked_fill(~valid[:, None], -torch.inf)
+    best = valid[:, None] & scores.eq(scores.amax(-1, keepdim=True))
     # Priming adds graded evidence among the best; what is still equal is a draw.
     from FieldReverse import drawn
     chosen = drawn(bank.weights[:, None].expand_as(scores).masked_fill(~best, -torch.inf))
     selected = bank.rows.gather(1, chosen)
-    active = (torch.arange(W, device=words.device)[None] < counts[:, None]) & bank.terminal_valid.any(-1)[:, None]
-    selected = torch.where(active, selected, -1)
+    emitted = torch.arange(W, device=words.device)[None] < counts[:, None]
+    active = emitted & valid.any(-1)[:, None]
     from FieldProjection import extend
-    orders = selected.new_zeros(B, W)
+    orders = [[0] * W for _ in range(B)]
     for b, terminals in enumerate(references):
         for w, reference in enumerate(terminals[:W]):
             if reference is not None:
-                orders[b,w] = max(0, owner._concept_source_order(reference))
-    emitted = torch.arange(W, device=words.device)[None] < counts[:, None]
+                orders[b][w] = max(0, owner._concept_source_order(reference))
+    orders = selected.new_tensor(orders)
     emitted_points = words * emitted[..., None]
     extension_field, field = extend(owner, emitted_points, order=orders, with_wholes=True)
     scalar = torch.zeros_like(active)
@@ -150,43 +175,14 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         scalar = bare(owner, words)
     # Only full percept membership names a bare reading. Partial support
     # outside every collection supplies no word; ties keep inventory order.
-    lexical = selected.new_full(selected.shape, -1)
-    strength = words.new_ones(B, W)
+    terminals = _terminal_rows(selected, active, scalar, emitted, places, naming_rows)
     said = [[None] * W for _ in range(B)]
-    for b in range(B):
-        for w in range(min(W, int(counts[b]))):
-            reference = references[b][w] if references else None
-            identity = object_identity(owner, reference) if reference is not None else None
-            if reference is None and bool(scalar[b, w]):
-                eligible = owner.interpret.recognized_objects(field, batch=b, position=w)
-                identity = eligible[0] if eligible else None
-            ordinary = reference is None and not bool(scalar[b, w])
-            row = (int(selected[b, w]) if ordinary and bool(active[b, w]) else
-                   None if identity is None else owner._concept_row_of(identity))
-            if ordinary and row is not None:
-                identity = owner.concept_id_at_row(row)
-                # Identification presence belongs to form. The claim's two
-                # meaning lanes still belong to the independently scored field.
-                width = bank.meaning_start or bank.codes.shape[-1]
-                form = bank.codes[b, chosen[b, w], :width]
-                energy = form.square().sum()
-                strength[b, w] = (words[b, w, :width] * form).sum() / energy.clamp_min(
-                    torch.finfo(form.dtype).tiny)
-            raw = None if row is None else owner.word_surface_for_row(row)
-            active[b, w] = raw is not None
-            selected[b, w] = -1 if raw is None else row
-            if raw is None:
-                continue
-            word = (identity if identity in owner.definitions.word_ids or owner.interpret.no_object(identity)
-                    else owner.interpret.reverse(identity))
-            lexical[b, w] = word
-            if not ordinary:
-                said[b][w] = reference if reference is not None else ('sym', identity)
-    where = selected.new_zeros(B, W, 2)
+    # Lexical identity, start, end, active, ordinary form, anchored.
+    layout = [[[-1, 0, 0, 0, 0, 0] for _ in range(W)] for _ in range(B)]
     held = None if delimiters is None else delimiters.tolist()
     spelled = None if held is None else model.perceptualSpace.percept_store.inverse_table
     spoken = (None if held is None else
-              selected.new_full((B, W + 1, delimiters.shape[-1], 2), -1).tolist())
+              [[[(-1, -1)] * delimiters.shape[-1] for _ in range(W + 1)] for _ in range(B)])
     def say(b, gap, cursor):
         # A delimiter is a percept with no concept row, said at the cursor.
         for k, row in enumerate(held[b][gap] if held is not None else ()):
@@ -196,38 +192,66 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
             cursor += len(spelled[row])
         return cursor
     named_percepts = [[] for _ in range(B)]
-    anchored = torch.zeros_like(active)
-    for b in range(B):
+    scalar_field = None
+    for b, terminals_b in enumerate(terminals):
         cursor = say(b, 0, 0)
-        for w in range(min(W, int(counts[b]))):
-            if not bool(active[b, w]):
-                continue
-            raw = owner.word_surface_for_row(int(selected[b, w]))
+        for w, (chosen_row, available, bare_value, present, start, placed, naming) in enumerate(terminals_b):
+            if not present:
+                break
+            reference = references[b][w] if references else None
+            ordinary = reference is None and not bare_value
+            if ordinary:
+                if not available:
+                    continue
+                row = chosen_row
+                identity = owner.concept_id_at_row(row)
+            else:
+                if reference is None:
+                    if scalar_field is None:
+                        # The inventory checks full positive membership on
+                        # the host. Transfer those bits once per scalar batch.
+                        from types import SimpleNamespace
+                        scalar_field = SimpleNamespace(
+                            concept_ids=field.concept_ids.cpu(),
+                            evidence=(field.evidence[..., :1].detach() >= 1.).cpu())
+                    eligible = owner.interpret.recognized_objects(scalar_field, batch=b, position=w)
+                    identity = eligible[0] if eligible else None
+                else:
+                    identity = object_identity(owner, reference)
+                row = None if identity is None else owner._concept_row_of(identity)
+            raw = None if row is None else owner.word_surface_for_row(row)
             if raw is None:
-                raise ValueError('a generated terminal has no owned native surface')
-            # Each terminal follows the last, and the run held after it
-            # follows it. The idea's root carries one place, not its span.
-            where[b, w] = where.new_tensor((cursor, cursor + len(raw)))
-            if places is not None and bool(places[1][b, w]):
-                start = int(places[0][b, w])
-                where[b, w] = where.new_tensor((start, start + len(raw)))
-            reference = said[b][w]
-            emitted_word = reference is not None and reference == ('sym', int(lexical[b, w]))
-            if emitted_word or (reference is not None and naming_rows is not None and bool(naming_rows[b])):
+                continue
+            word = (identity if identity in owner.definitions.word_ids or owner.interpret.no_object(identity)
+                    else owner.interpret.reverse(identity))
+            if not ordinary:
+                reference = reference if reference is not None else ('sym', identity)
+                said[b][w] = reference
+            if not placed:
+                start = cursor
+            end = start + len(raw)
+            anchored = False
+            if reference is not None and (reference == ('sym', word) or naming):
                 # The grammar emitted an identified name. Supply the percepts
                 # of that spelling to the same native writer that says a delimiter.
                 radix = model.perceptualSpace.percept_store
-                start = int(where[b, w, 0])
                 form = radix.get_id(raw)
                 if form is not None:
                     named_percepts[b].append((form, start))
-                    anchored[b, w] = True
+                    anchored = True
                 else:
                     units = [radix.get_id(bytes([v])) for v in raw]
                     if all(unit is not None for unit in units):
                         named_percepts[b].extend((unit, start + i) for i, unit in enumerate(units))
-                        anchored[b, w] = True
-            cursor = say(b, w + 1, int(where[b, w, 1])) + cursor + len(raw) - int(where[b, w, 1])
+                        anchored = True
+            layout[b][w] = [word, start, end, 1, ordinary, anchored]
+            # Place a held delimiter after the actual word. Advance the
+            # sequential cursor by the widths only, even for a placed word.
+            cursor += len(raw) + (say(b, w + 1, end) - end)
+    recorded = selected.new_tensor(layout)
+    lexical, where = recorded[..., 0], recorded[..., 1:3].contiguous()
+    active, ordinary, anchored = recorded[..., 3:].bool().unbind(-1)
+    strength = _form_strength(words, bank, chosen, ordinary)
     spoken = None if spoken is None else torch.tensor(spoken, device=words.device).flatten(1, 2)
     wires = None
     if when is None:
@@ -251,9 +275,10 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     # reading after the Sigma. With small learned weights the latter
     # would invert to an arbitrarily large presence and saturate spelling.
     if hasattr(owner, 'basic_percepts'):
-        coordinates = {int(cid): index for index, cid in enumerate(field.concept_ids.tolist())}
+        ids = field.concept_ids if scalar_field is None else scalar_field.concept_ids
+        coordinates = {int(cid): index for index, cid in enumerate(ids.tolist())}
         sources = []
-        for cid in sorted(set(lexical.flatten().tolist())):
+        for cid in sorted({slot[0] for row in layout for slot in row}):
             percept = owner.basic_percepts.words.get(cid)
             if percept is not None and cid in coordinates:
                 row = owner.concept_of_basic_percept(percept)

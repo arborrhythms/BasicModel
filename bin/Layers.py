@@ -7437,7 +7437,9 @@ class SelectedSigma(Layer):
         self.depth_upper = self._depth(self.UPPER)
         self.depth_lower = self._depth(self.LOWER)
         cap = self.nOutput * self.K
-        self._upper_bound = _pow2_bound(upper_places.shape[0], cap)
+        # The first live sentence bank can grow past 64 upper edges
+        # within a brick. Reuse one reach workspace across that admission.
+        self._upper_bound = _pow2_bound(upper_places.shape[0], cap, floor=128)
         self._lower_bound = _pow2_bound(lower_places.shape[0], cap)
         self._live_bound = _pow2_bound(live_places.shape[0], cap)
         self._products = None
@@ -10067,7 +10069,9 @@ class ConceptStore(Layer):
         self._checked(row, col)
         row, col = self._raised(int(row), int(col))
         self._reader(row)
-        stated_cpu = self._cpu_buf('stated').clone()
+        # Probe one cached row. Repeated statements do not need a copy
+        # of the entire concept-by-input matrix.
+        stated_cpu = self._cpu_buf('stated')
         held = stated_cpu[row].tolist()
         symbol = int(col)
         if symbol in held:
@@ -10082,8 +10086,14 @@ class ConceptStore(Layer):
                 return None
             return self.state(tied, col)
         free_slot = held.index(-1)
-        stated_cpu[row, free_slot] = symbol
         self.stated[row, free_slot] = symbol
+        if self.stated.device.type == 'cpu':
+            # A prior removal may have cached a separate snapshot.
+            stated_cpu = self.stated.detach()
+        else:
+            if stated_cpu.is_inference() and not torch.is_inference_mode_enabled():
+                stated_cpu = stated_cpu.clone()
+            stated_cpu[row, free_slot] = symbol
         self._record_cpu_buf('stated', stated_cpu)
         self._owners_changed()
         self.select([row])

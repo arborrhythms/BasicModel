@@ -334,12 +334,27 @@ SIGMA4_EXCLUSIONS = frozenset({
 })
 
 
+def _graph_break_reasons(log):
+    """Count Dynamo break records, including repeated breaks with suppressed stacks."""
+    reasons = Counter()
+    # The preamble can contain ordinary compiler warnings with .py:line
+    # locations, even for a completely captured graph.
+    marker = r"Graph break(?: \(user stack suppressed due to duplicate graph break\))? in user code at "
+    for block in re.split(marker, log)[1:]:
+        location = block.partition("\n")[0].strip()
+        match = re.search(r"Reason:\s*(.+)", block)
+        reason = match.group(1).strip() if match else "unknown"
+        reasons[f"{location} | {reason[:120]}"] += 1
+    return reasons
+
+
 def _run_host_read_census(fn):
     methods = {
         name: getattr(torch.Tensor, name)
         for name in ("tolist", "item", "__bool__", "__int__", "__float__")
     }
     by_method = Counter()
+    by_device = Counter()
     by_site = Counter()
 
     def wrapped(name, orig):
@@ -355,6 +370,7 @@ def _run_host_read_census(fn):
             else:
                 site = f"?:0:?:{name}"
             by_method[name] += 1
+            by_device[self.device.type] += 1
             by_site[site] += 1
             return orig(self, *args, **kwargs)
 
@@ -379,6 +395,7 @@ def _run_host_read_census(fn):
     return out, {
         "total": int(sum(by_method.values())),
         "by_method": dict(by_method),
+        "by_device": dict(by_device),
         "top_sites": top_sites,
     }
 
@@ -793,16 +810,8 @@ def main():
         )
         raw_gb = proc.stderr + "\n" + proc.stdout
         (args.output / "graph_breaks.log").write_text(raw_gb)
-        reasons = Counter()
-        total_breaks = 0
-        for block in raw_gb.split("Graph break in user code at "):
-            first = block.splitlines()[0] if block.splitlines() else ""
-            if "Reason:" in block or ".py:" in first:
-                loc = first.strip()
-                m_reason = re.search(r"Reason:\s*(.+)", block)
-                reason = m_reason.group(1).strip() if m_reason else "unknown"
-                reasons[f"{loc} | {reason[:120]}"] += 1
-                total_breaks += 1
+        reasons = _graph_break_reasons(raw_gb)
+        total_breaks = sum(reasons.values())
         err_lines = [line for line in proc.stderr.splitlines() if line.strip()]
         graph_breaks_summary = {
             "compile_backend": gb_compile_backend,

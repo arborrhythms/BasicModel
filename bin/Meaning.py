@@ -118,7 +118,7 @@ def canonical_role_payload(payload, depth, layout, role_mask=None, *, concept_di
     ``role_mask`` is already in canonical order, not physical STM order.
     Only unoccupied padding may be non-finite; it has no semantic value.
     """
-    value, occupied = _role_layout(payload, depth, layout, role_mask, concept_dim)
+    value, occupied, _ = _role_layout(payload, depth, layout, role_mask, concept_dim)
     value = torch.where(occupied[:, None], value, torch.zeros_like(value))
     require_sentence_tensor(torch.isfinite(value).all(), "non-finite occupied meaning role", FloatingPointError)
     return value, occupied
@@ -144,8 +144,9 @@ def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
         value = F.pad(value, (0, 0, 0, 3 - depth))
     if role_mask is None:
         occupied = torch.arange(3, device=value.device) < depth
+        host_flags = (depth >= 1, depth >= 2, depth >= 3)
         if not torch.compiler.is_compiling():
-            occupied._role_mask_host = (depth >= 1, depth >= 2, depth >= 3)
+            occupied._role_mask_host = host_flags
     else:
         if not torch.is_tensor(role_mask) and hasattr(role_mask, "__len__") and len(role_mask) == 3:
             host_flags = tuple(bool(x) for x in role_mask)
@@ -167,7 +168,7 @@ def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
                     raise ValueError("occupied role has no supplied payload")
             else:
                 require_sentence_tensor(~occupied[depth:].any(), "occupied role has no supplied payload")
-    return value, occupied
+    return value, occupied, host_flags
 
 
 def _freeze_metadata(value):
@@ -267,21 +268,9 @@ class ConceptualMeaning:
     def __post_init__(self):
         if not torch.is_tensor(self.roles) or self.roles.ndim != 2 or self.roles.shape[0] != 3:
             raise ValueError("canonical meaning roles must have shape [3, concept_dim]")
-        raw_mask = self.role_mask
-        if raw_mask is None:
-            host_flags = (True, True, True)
-        elif not torch.is_tensor(raw_mask) and hasattr(raw_mask, "__len__") and len(raw_mask) == 3:
-            host_flags = tuple(bool(x) for x in raw_mask)
-        elif torch.is_tensor(raw_mask) and raw_mask.device.type == "cpu" and raw_mask.shape == (3,):
-            host_flags = tuple(bool(x) for x in raw_mask.tolist())
-        elif torch.is_tensor(raw_mask) and not torch.compiler.is_compiling():
-            cached_flags = getattr(raw_mask, "_role_mask_host", None)
-            host_flags = cached_flags if isinstance(cached_flags, tuple) and len(cached_flags) == 3 else None
-        else:
-            host_flags = None
-        roles, mask = _role_layout(self.roles, 3, "infix", raw_mask)
-        if host_flags is not None and not torch.compiler.is_compiling():
-            mask._role_mask_host = host_flags
+        # Layout already validates and snapshots the supplied mask. Reuse
+        # that same observation for reference and occupancy checks.
+        roles, mask, host_flags = _role_layout(self.roles, 3, "infix", self.role_mask)
         roles = torch.where(mask[:, None], roles, torch.zeros_like(roles))
         require_sentence_tensor(torch.isfinite(roles).all(), "non-finite occupied meaning role", FloatingPointError)
         if host_flags is not None:
@@ -373,7 +362,7 @@ class ConceptualMeaning:
 
     @classmethod
     def from_payload(cls, payload, *, depth, layout, role_mask=None, **metadata):
-        roles, occupied = _role_layout(payload, depth, layout, role_mask)
+        roles, occupied, _ = _role_layout(payload, depth, layout, role_mask)
         result = cls(roles, occupied, **metadata)
         if role_mask is None:
             object.__setattr__(result, "_role_mask_host", tuple(i < int(depth) for i in range(3)))

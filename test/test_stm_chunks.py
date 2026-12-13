@@ -268,3 +268,17 @@ def test_metadata_prefix_writes_preserve_the_constructed_stream_extent():
     assert shapes == extents()
     with pytest.raises(ValueError,match='provenance width'):
         memory._clause_state = torch.zeros(4,P,15,dtype=torch.long)
+
+
+@pytest.mark.parametrize("size", [1, 3, 8, 17, 32, 33])
+def test_descendant_closure_keeps_shared_edges_cycles_and_empty_starts(size):
+    from TemporaryPools import BindSymbolLinks
+    children = torch.full((3, size, 2), -1, dtype=torch.long)
+    children[:, :-1, 0] = torch.arange(1, size)
+    children[0, -1, 1] = 0
+    children[:, 0, 1] = size - 1
+    start = torch.zeros(3, size, dtype=torch.bool)
+    start[0, size // 2] = start[1, 0] = True
+    expected = torch.ones_like(start)
+    expected[2] = False
+    assert torch.equal(BindSymbolLinks.reachable(children, start), expected)

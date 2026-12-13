@@ -37,6 +37,34 @@ def test_vectorized_native_decode_matches_greedy_walk_without_resizing():
         radix.activity_decoder(torch.zeros(1, 41, dtype=torch.long), torch.ones(1, 41))
 
 
+def test_decode_reuses_one_graph_across_widths_and_new_spellings():
+    decoder = NativeDecode(6, 48, 4)
+    table = [b'ab', b'c']
+    decoder.sync(table)
+    graphs = []
+
+    def capture(graph, inputs):
+        graphs.append(graph)
+        return graph.forward
+
+    compiled = torch.compile(decoder, fullgraph=True, dynamic=True, backend=capture)
+    for width in (7, 13, 23, 37):
+        if width == 13:
+            table.extend([b'd\x00ef', b''])
+            decoder.sync(table)
+            assert decoder.lengths.tolist() == [2, 1, 4, 0, 0, 0]
+            assert decoder.spellings[2].tolist() == [100, 0, 101, 102]
+        rows = torch.arange(3 * width).reshape(3, width) % len(table)
+        strengths = torch.ones_like(rows, dtype=torch.float32)
+        assert torch.equal(compiled(rows, strengths), decoder(rows, strengths))
+    assert len(graphs) == 1
+    decoder.sync([b'x'])
+    assert decoder.lengths.tolist() == [1, 0, 0, 0, 0, 0]
+    assert decoder.spellings[0].tolist() == [120, 0, 0, 0]
+    with pytest.raises(OverflowError, match='spelling'):
+        decoder.sync([b'oversize'])
+
+
 def test_field_without_perception_keeps_its_gradient():
     value = torch.tensor([[[[.4, .2]]]], requires_grad=True)
     field = ConceptualField(torch.tensor([19]), value,

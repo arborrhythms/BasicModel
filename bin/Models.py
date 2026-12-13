@@ -22571,9 +22571,12 @@ class BasicModel(BaseModel):
             refresh_words(self, sid)
             word_slots = torch.arange(W, device=words.device)
             if not self.grammar_phases.vector:
+                # Word gates are fixed for the sentence. Transfer the schedule
+                # once instead of waiting for the device at every word.
+                live_words = None if torch.compiler.is_compiling() else active.any(0).tolist()
                 for w in range(W):
                     gate = active[:, w]
-                    if not torch.compiler.is_compiling() and not bool(gate.any()):
+                    if live_words is not None and not live_words[w]:
                         continue
                     index = word_slots[w]
                     from ModelAttention import forecast_percept, observe_percept

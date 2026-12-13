@@ -45,8 +45,8 @@ def staged_clauses(record):
     if len(tree) != len(REM_TREE) or valid.dtype != torch.bool:
         raise ValueError('a clause record holds nine tree fields and then its validity')
     return [[{name: value[b, k] for name, value in zip(REM_TREE, tree)}
-             for k in range(valid.shape[1]) if bool(valid[b, k])]
-            for b in range(valid.shape[0])]
+             for k, keep in enumerate(row) if keep]
+            for b, row in enumerate(valid.tolist())]
 import torch
 from torch.nn import functional as F
 
@@ -1198,7 +1198,8 @@ class Attends:
             return column.index_copy(0, turn, value[None])
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
-                       has_tree=True, has_reverse=True, word_active_ops=None, close_active_ops=None):
+                       has_tree=True, has_reverse=True, word_active_ops=None, close_active_ops=None,
+                       active_tree=None, reverse_ops=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry = loop_state
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded = scheduled
             state = object.__new__(SentenceReading)
@@ -1270,74 +1271,73 @@ class Attends:
                 word_at = torch.where(pushing, word, word_at)
             if has_tree:
                 names = self.model.languageSpace.TREE_OPERATORS
-                if buffer.painted is not None and (not capturing or 'act' in enabled_tree):
+                # The captured graph masks all enabled operators. Eager
+                # dispatch already knows the subset chosen by this batch.
+                operators = enabled_tree if capturing else active_tree
+                if buffer.painted is not None and 'act' in operators:
                     acting = tree == names.index('act')
-                    if acting_any := (capturing or bool(acting.any())):
-                        buffer = buffer._replace(
-                            painted=self._act(inputs, acting, buffer.painted,
-                                              pool_tail=_pool_tail_of(pool_carry), encoded=encoded)
-                        )
+                    buffer = buffer._replace(
+                        painted=self._act(inputs, acting, buffer.painted,
+                                          pool_tail=_pool_tail_of(pool_carry), encoded=encoded)
+                    )
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
                     rooted = STMChunks.root(stm) >= 0
                     # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
                     leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue')))
                     for name in self.model.languageSpace.FIELD_OPERATORS:
-                        if capturing and name not in enabled_tree:
+                        if name not in operators:
                             continue
                         selected = tree == names.index(name)
-                        if capturing or bool(selected.any()):
-                            inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
-                            if name == 'cognize':
-                                stm = STMChunks.tick_decay(stm, selected, decay=0.125)
-                    if not capturing or {'apply', 'dequeue'} & enabled_tree:
+                        inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
+                        if name == 'cognize':
+                            stm = STMChunks.tick_decay(stm, selected, decay=0.125)
+                    if {'apply', 'dequeue'} & operators:
                         applying = (tree == names.index('apply')) & rooted
                         dequeuing = (tree == names.index('dequeue')) & rooted
                         activating = applying | dequeuing
-                        if capturing or bool(activating.any()):
-                            root_slot = STMChunks.root(stm).clamp_min(0)
-                            root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
-                            root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
-                            root_order = STMChunks.parse_read(STMChunks.orders(stm), root_slot)
-                            root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
-                            root_act = STMChunks.parse_read(stm[STMChunks.ACTIVATIONS], root_slot)
-                            root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)
-                            root_left = STMChunks.parse_read(stm[STMChunks.CHILDREN], root_slot)[..., 0]
-                            presence = torch.stack((root_act, torch.zeros_like(root_act)), dim=-1)
-                            fallback_ev = root_truth.new_tensor((1.0, 0.0)).expand_as(root_truth)
-                            deq_ev = torch.where(
-                                root_truth.abs().sum(-1, keepdim=True) > 0,
-                                root_truth,
-                                torch.where(root_act.unsqueeze(-1) > 0, presence, fallback_ev),
-                            ).to(inputs.current)
-                            V_cur = inputs.current.shape[1]
-                            known_base = (root_row >= 0) & (root_row < V_cur) & ((root_named > 0) | (root_left < 0))
-                            direct_gate = dequeuing & known_base
-                            v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
-                            sym_mask = direct_gate[:, None, None] & (
-                                v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
+                        root_slot = STMChunks.root(stm).clamp_min(0)
+                        root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
+                        root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
+                        root_order = STMChunks.parse_read(STMChunks.orders(stm), root_slot)
+                        root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
+                        root_act = STMChunks.parse_read(stm[STMChunks.ACTIVATIONS], root_slot)
+                        root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)
+                        root_left = STMChunks.parse_read(stm[STMChunks.CHILDREN], root_slot)[..., 0]
+                        presence = torch.stack((root_act, torch.zeros_like(root_act)), dim=-1)
+                        fallback_ev = root_truth.new_tensor((1.0, 0.0)).expand_as(root_truth)
+                        deq_ev = torch.where(
+                            root_truth.abs().sum(-1, keepdim=True) > 0,
+                            root_truth,
+                            torch.where(root_act.unsqueeze(-1) > 0, presence, fallback_ev),
+                        ).to(inputs.current)
+                        V_cur = inputs.current.shape[1]
+                        known_base = (root_row >= 0) & (root_row < V_cur) & ((root_named > 0) | (root_left < 0))
+                        direct_gate = dequeuing & known_base
+                        v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
+                        sym_mask = direct_gate[:, None, None] & (
+                            v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
+                        )
+                        next_symbols = torch.where(
+                            sym_mask, torch.maximum(inputs.current, deq_ev[:, None, :]), inputs.current
+                        )
+                        inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols))
+                        novel_gate = activating & ~known_base
+                        if isinstance(pool_carry, tuple):
+                            from TemporaryPools import BindSymbolLinks
+                            refused = novel_gate & pool_carry[4].all(-1)
+                            leaving = leaving & ~refused
+                            failed_ops = failed_ops + refused.long()
+                            pool_carry = BindSymbolLinks.allocate_in_carry(
+                                pool_carry, novel_gate,
+                                intension=root_vec, order=root_order, evidence=deq_ev,
                             )
-                            next_symbols = torch.where(
-                                sym_mask, torch.maximum(inputs.current, deq_ev[:, None, :]), inputs.current
-                            )
-                            inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols))
-                            novel_gate = activating & ~known_base
-                            if isinstance(pool_carry, tuple):
-                                from TemporaryPools import BindSymbolLinks
-                                refused = novel_gate & pool_carry[4].all(-1)
-                                leaving = leaving & ~refused
-                                failed_ops = failed_ops + refused.long()
-                                pool_carry = BindSymbolLinks.allocate_in_carry(
-                                    pool_carry, novel_gate,
-                                    intension=root_vec, order=root_order, evidence=deq_ev,
-                                )
-                            else:
-                                composed_deq = dequeuing & ~known_base
-                                if capturing or bool(composed_deq.any()):
-                                    inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
-                    if not capturing or {'apply', 'dequeue'} & enabled_tree:
+                        else:
+                            composed_deq = dequeuing & ~known_base
+                            if 'dequeue' in operators:
+                                inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
                         stm = STMChunks.dequeue(stm, leaving)
-                    if rem_carry is not None and (not capturing or 'remember' in enabled_tree):
+                    if rem_carry is not None and 'remember' in operators:
                         rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover = rem_carry
                         # remember requires a closed root that it has not
                         # recorded as it stands, and room in the records.
@@ -1348,41 +1348,39 @@ class Attends:
                         remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(self.model, 'languageSpace', None))) & ~STMChunks.remembered(stm)
                                        & (rem_count < rem_cap))
                         remember_failed = chose_remember & ~remembering
-                        if capturing or bool(remembering.any()):
-                            clause = STMChunks.clause(stm)
-                            root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
-                            joined = remember_clause(
-                                rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
-                                symbol_decoder=s.codebook_w, gate=remembering,
-                            )
-                            rem_cover = joined['cover']
-                            slot_mask = remembering[:, None] & (
-                                torch.arange(rem_cap, device=remembering.device)[None] == rem_count[:, None]
-                            )
-                            def _keep(old, new):
-                                mask = slot_mask.reshape(*slot_mask.shape, *([1] * (old.ndim - 2)))
-                                return torch.where(mask, new[:, None].to(old.dtype), old)
-                            rem_tree = [_keep(old, clause[name]) for old, name in zip(
-                                rem_tree, ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when'))]
-                            rem_held = _keep(rem_held, clause['held'])
-                            rem_root = _keep(rem_root, clause['root'])
-                            rem_valid = rem_valid | slot_mask
-                            # ``rounds`` stands after this round's choice.
-                            rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
-                            after = F.pad(slot_mask, (1, 0))
-                            rem_loss = torch.where(after, joined['loss'].detach()[:, None].to(rem_loss), rem_loss)
-                            rem_count = rem_count + remembering.long()
-                            # STM keeps the clause: only the root's flag is set,
-                            # so later clauses of the WFF can share its parts.
-                            stm = STMChunks.mark_remembered(stm, remembering)
-                            rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover)
+                        clause = STMChunks.clause(stm)
+                        root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
+                        joined = remember_clause(
+                            rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
+                            symbol_decoder=s.codebook_w, gate=remembering,
+                        )
+                        rem_cover = joined['cover']
+                        slot_mask = remembering[:, None] & (
+                            torch.arange(rem_cap, device=remembering.device)[None] == rem_count[:, None]
+                        )
+                        def _keep(old, new):
+                            mask = slot_mask.reshape(*slot_mask.shape, *([1] * (old.ndim - 2)))
+                            return torch.where(mask, new[:, None].to(old.dtype), old)
+                        rem_tree = [_keep(old, clause[name]) for old, name in zip(
+                            rem_tree, ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when'))]
+                        rem_held = _keep(rem_held, clause['held'])
+                        rem_root = _keep(rem_root, clause['root'])
+                        rem_valid = rem_valid | slot_mask
+                        # ``rounds`` stands after this round's choice.
+                        rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
+                        after = F.pad(slot_mask, (1, 0))
+                        rem_loss = torch.where(after, joined['loss'].detach()[:, None].to(rem_loss), rem_loss)
+                        rem_count = rem_count + remembering.long()
+                        # STM keeps the clause: only the root's flag is set,
+                        # so later clauses of the WFF can share its parts.
+                        stm = STMChunks.mark_remembered(stm, remembering)
+                        rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_cover)
                         failed_ops = failed_ops + remember_failed.long()
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_reverse and getattr(self.model, 'round_reverse_rules', False):
                 stm, lang, feedback = grammar[2]
                 splitting = (reverse >= 0) & (STMChunks.root(stm) >= 0)
-                if capturing or bool(splitting.any()):
-                    stm = split_entry(self.model.languageSpace, stm, splitting, reverse)
+                stm = split_entry(self.model.languageSpace, stm, splitting, reverse, active_ops=reverse_ops)
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_word_rule or has_close_rule:
                 # A row that took a rule runs one round of the grammar, written
@@ -1449,29 +1447,22 @@ class Attends:
                 scheduled, _, reading, _, _, _, _, _, _, _ = loop_out
                 rows_r, rule_r, push_r, tree_r, rev_r = (
                     scheduled[3], scheduled[4], scheduled[5], scheduled[6], scheduled[8])
-                took = rule_r >= 0
-                closing = took & ~(s.live & ~reading[0]).any(-1)
-                word_rule_mask = took & ~closing
-                close_rule_mask = took & closing
-                flags = torch.cat((
-                    (self.present & ~scheduled[0].closed).any().long().reshape(1),
-                    rows_r.any().long().reshape(1),
-                    push_r.any().long().reshape(1),
-                    word_rule_mask.any().long().reshape(1),
-                    close_rule_mask.any().long().reshape(1),
-                    (tree_r >= 0).any().long().reshape(1),
-                    (rev_r >= 0).any().long().reshape(1),
-                    torch.where(word_rule_mask, rule_r, -1),
-                    torch.where(close_rule_mask, rule_r, -1),
+                # One compact transfer for eager sparse dispatch. Reuse the
+                # actual choices for tree and reverse operators as well as
+                # grammar rules. No per-operator device reductions or reads.
+                opened, looks, pushes, rules, remaining, trees, reverse = torch.stack((
+                    self.present & ~scheduled[0].closed, rows_r, push_r, rule_r,
+                    (s.live & ~reading[0]).any(-1), tree_r, rev_r,
                 )).tolist()
-                still_open, has_look, has_push, has_word_rule, has_close_rule, has_tree, has_reverse = (
-                    bool(flags[0]), bool(flags[1]), bool(flags[2]), bool(flags[3]), bool(flags[4]), bool(flags[5]),
-                    bool(flags[6]))
-                if not (still_open or has_look or has_push or has_word_rule or has_close_rule or has_tree or has_reverse):
+                has_look, has_push = any(looks), any(pushes)
+                word_rules = [r for r, left in zip(rules, remaining) if r >= 0 and left]
+                close_rules = [r for r, left in zip(rules, remaining) if r >= 0 and not left]
+                has_word_rule, has_close_rule = bool(word_rules), bool(close_rules)
+                active_tree = frozenset(self.model.languageSpace.TREE_OPERATORS[i] for i in trees if i >= 0)
+                reverse_ops = sorted({i for i in reverse if i >= 0})
+                has_tree, has_reverse = bool(active_tree), bool(reverse_ops)
+                if not (any(opened) or has_look or has_push or has_word_rule or has_close_rule or has_tree or has_reverse):
                     break
-                B_loop = len(rule_r)
-                word_rules = flags[7:7 + B_loop]
-                close_rules = flags[7 + B_loop:7 + 2 * B_loop]
                 word_active_ops = ((frozenset(r for r in word_rules if 0 <= r < r_reduce),
                                     frozenset(r - r_reduce for r in word_rules if r >= r_reduce))
                                    if has_word_rule else None)
@@ -1481,7 +1472,8 @@ class Attends:
                 loop_out = _body_step(loop_out, has_look=has_look, has_push=has_push,
                                       has_word_rule=has_word_rule, has_close_rule=has_close_rule,
                                       has_tree=has_tree, has_reverse=has_reverse,
-                                      word_active_ops=word_active_ops, close_active_ops=close_active_ops)
+                                      word_active_ops=word_active_ops, close_active_ops=close_active_ops,
+                                      active_tree=active_tree, reverse_ops=reverse_ops)
                 rounds_run += 1
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
@@ -2183,8 +2175,9 @@ class Attends:
                                state.descended, state.values, state.spans, extent, words, word_slots):
                         if torch.is_tensor(_t) and _t.ndim >= 2 and _t.shape[1] >= 2:
                             torch._dynamo.maybe_mark_dynamic(_t, 1)
-                    if torch.is_tensor(look_field.evidence) and look_field.evidence.ndim >= 3 and look_field.evidence.shape[2] >= 2:
-                        torch._dynamo.maybe_mark_dynamic(look_field.evidence, 2)
+                    for dim in (0, 2):
+                        if look_field.evidence.shape[dim] >= 2:
+                            torch._dynamo.maybe_mark_dynamic(look_field.evidence, dim)
                     if torch.is_tensor(inventory_rows) and inventory_rows.ndim >= 1 and inventory_rows.shape[0] >= 2:
                         torch._dynamo.maybe_mark_dynamic(inventory_rows, 0)
                 unit, own, memory, primed, fragment_leaf = s.look_fn(
@@ -2416,7 +2409,7 @@ def returned(bank, values):
     return strongest(bank.rows, values)
 
 
-def split_entry(language, stm, gate, choice):
+def split_entry(language, stm, gate, choice, *, active_ops=None):
     """A reverse rule on the STM tree: in each row of ``gate`` ``[B]`` with a
     root, the oldest entry's value is taken apart by ``.reverse()`` of the
     module of the rule ``choice`` ``[B]`` (an index of the generate faces,
@@ -2439,7 +2432,12 @@ def split_entry(language, stm, gate, choice):
     live = gate.reshape(-1).bool() & (root >= 0) & (choice >= 0) & (choice < len(ops))
     parent = STMChunks.parse_read(stm[STMChunks.BUFFER], root)
     left, right, split = parent, parent, torch.zeros_like(live)
-    indices = range(len(ops)) if torch.compiler.is_compiling() else choice[live].unique().tolist()
+    if torch.compiler.is_compiling():
+        indices = range(len(ops))
+    elif active_ops is not None:
+        indices = (index for index in active_ops if index < len(ops))
+    else:
+        indices = choice[live].unique().tolist()
     for index in indices:
         selected = live & (choice == index)
         # Another row's value never enters this module's graph.

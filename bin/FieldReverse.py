@@ -1,6 +1,5 @@
 """Order-zero evidence to native activity, without a position-by-vocabulary slab."""
 from dataclasses import dataclass
-import math
 
 import torch
 from torch import nn
@@ -27,6 +26,7 @@ class NativeDecode(nn.Module):
         self.register_buffer('spellings', torch.zeros(capacity, chunk_width, dtype=torch.uint8), persistent=False)
         self.register_buffer('lengths', torch.zeros(capacity, dtype=torch.long), persistent=False)
         self.register_buffer('positions', torch.arange(positions + 1), persistent=False)
+        self._jump_steps = int(positions).bit_length()
         self._table = None
         self._admitted = 0
 
@@ -36,12 +36,19 @@ class NativeDecode(nn.Module):
             self._table, self._admitted = table, 0
             self.lengths.zero_()
             self.spellings.zero_()
-        for row in range(self._admitted, len(table)):
-            raw = table[row]
-            if row >= len(self.lengths) or len(raw) > self.spellings.shape[1]:
+        start, stop = self._admitted, len(table)
+        if stop > start:
+            # Stage a single contiguous batch on the host. Copying every
+            # spelling and scalar length separately serializes admission.
+            runs = table[start:stop]
+            width = self.spellings.shape[1]
+            sizes = list(map(len, runs))
+            if stop > len(self.lengths) or max(sizes) > width:
                 raise OverflowError('native spelling exceeds decoder construction capacity')
-            self.spellings[row, :len(raw)] = torch.tensor(list(raw), dtype=torch.uint8, device=self.spellings.device)
-            self.lengths[row] = len(raw)
+            packed = bytearray().join(raw.ljust(width, b'\0') for raw in runs)
+            block = torch.frombuffer(packed, dtype=torch.uint8).reshape(len(runs), width)
+            self.spellings[start:stop].copy_(block, non_blocking=True)
+            self.lengths[start:stop].copy_(torch.tensor(sizes, device='cpu'), non_blocking=True)
         self._admitted = len(table)
 
     def forward(self, rows, strength):
@@ -60,7 +67,10 @@ class NativeDecode(nn.Module):
         # tensor steps, with no host loop over batches, bytes or native rows.
         jump = torch.cat(((pos[:, :W] + length.clamp_min(1)).clamp_max(W), pos[:, W:]), 1)
         origin = pos.clone()
-        for _ in range(max(1, math.ceil(math.log2(W + 1)))):
+        # After all paths reach W, further rounds can only write to
+        # the discarded sentinel. Give captured widths one loop bound.
+        steps = self._jump_steps if torch.compiler.is_compiling() else max(1, W.bit_length())
+        for _ in range(steps):
             origin = origin.scatter_reduce(1, jump, origin, reduce='amin', include_self=True)
             jump = jump.gather(1, jump)
         starts = torch.where(origin[:, :W] == 0, pos[:, :W], 0).cummax(1).values
@@ -196,15 +206,16 @@ def _spelling_inventory(basic):
         else:
             table[n, :len(raw)] = torch.tensor(list(raw), device='cpu')
     device = basic.value_codes.device
-    table = table.to(device)
+    # Witness definitions and the substring index are both host data.
+    # Finish them together before uploading the completed spelling table.
     if nested:
-        table.index_copy_(0, torch.tensor(seats, device=device), _assemble_definitions(nested, width, device))
+        table.index_copy_(0, torch.tensor(seats, device='cpu'), _assemble_definitions(nested, width, 'cpu'))
     # The forward read pools each admitted part once within the extent of
     # a reading. A reconstructed whole can therefore carry both its own
     # code and the codes of the percepts lying inside it.
     by_form = {}
     forms = []
-    for n, cells in enumerate(table.cpu().tolist()):
+    for n, cells in enumerate(table.tolist()):
         end = cells.index(-1) if -1 in cells else len(cells)
         raw = bytes(cells[:end])
         forms.append(raw)
@@ -223,7 +234,7 @@ def _spelling_inventory(basic):
             wholes.append(n)
             parts.append(part)
     pull = tuple(torch.tensor(indices, device=device, dtype=torch.long) for indices in (wholes, parts))
-    result = (rows, table, pull)
+    result = (rows, table.to(device), pull)
     basic.__dict__['_reconstruction_codebook'] = (key, result)
     return result
 
@@ -569,7 +580,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     if P:
         score = spelling_scores(held, kept, (spelled, pull))
         w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1).to(presence.dtype)
-        spelt = F.one_hot(table.clamp_min(0), 256).to(w) * (table >= 0)[..., None].to(w)   # [P, L, 256]
+        # Padding (-1) matches no byte. Avoid the integer one-hot slab
+        # and the value-range checks on its indices.
+        spelt = (table[..., None] == torch.arange(256, device=table.device)).to(w)
         offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
         choice = drawn(score.detach(), noise=rand_what)
     else:
@@ -719,10 +732,21 @@ def reverse(model, sub, field, *, _core_fn=None):
     alloc = getattr(cs, '_concept_allocator', None)
     if alloc is not None:
         alloc.layer(0)._symbol_members(dev)
-    rows_list = list(range(len(basic.index)))
-    rows_t = torch.arange(len(rows_list), dtype=torch.long, device=dev)
-    kept_what = basic.kept_percept(rows_list)[0]
-    whats = torch.tensor([row not in basic.place_rows for row in rows_list], dtype=torch.bool, device=dev)
+    count = len(basic.index)
+    rows_t = torch.arange(count, dtype=torch.long, device=dev)
+    if count and hasattr(basic, 'where_mask'):
+        # Only the what component of kept_percept is used. Its full
+        # matrix route already accepts device indices. Place conjunctions
+        # have no what code, but only place rows suppress presence.
+        whats = ~basic.place_mask[:count]
+        readable = whats & ~basic.where_mask[:count]
+        weights = (basic.what_weights(rows_t).to(basic.value_codes) if basic.full
+                   else basic.bank_codes(range(count)))
+        kept_what = torch.where(readable[:, None], weights, 0.)
+    else:
+        rows_list = list(range(count))
+        kept_what = basic.kept_percept(rows_list)[0]
+        whats = torch.tensor([row not in basic.place_rows for row in rows_list], dtype=torch.bool, device=dev)
     spelled_raw, table, pull = _spelling_inventory(basic)
     spelled_t = torch.tensor(spelled_raw, dtype=torch.long, device=dev)
     table = table.to(dev)

@@ -124,6 +124,19 @@ class BindSymbolLinks(nn.Module):
     def reachable(children, starts):
         """Follow ordered edges downwards, even when a child has many parents."""
         B, N = starts.shape
+        if not torch.compiler.is_compiling() and 0 < N <= 32:
+            # On small eager trees compute the transitive closure on the
+            # device. Include self loops so each square doubles the covered
+            # path length. Positive path counts are exact as a predicate,
+            # even under autocast. Larger pools keep the linear-space walk.
+            nodes = torch.arange(N, device=children.device)
+            left, right = children.unbind(-1)
+            links = ((left[..., None] == nodes) | (right[..., None] == nodes)
+                     | (nodes[:, None] == nodes))
+            for _ in range((N - 1).bit_length()):
+                matrix = links.float()
+                links = torch.bmm(matrix, matrix) > 0
+            return (starts[..., None] & links).any(1)
         edges = children.flatten(1)
         target = torch.where(edges >= 0, edges, N)
 
