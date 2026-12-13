@@ -7939,7 +7939,10 @@ class OperationSelectionLayer(nn.Module):
         b_index = bi[action % r_reduce] if r_reduce else torch.zeros_like(action)
         u_index = ui[(action - nb) % r_apply] if r_apply else torch.zeros_like(action)
         local_op = torch.where(is_binary, b_index, u_index)
-        chosen = candidates.gather(1, action[:, None, None].expand(B, 1, D)).squeeze(1)
+        # Advanced indexing saves only the two indices for backward.
+        # gather retains all unchosen vectors on every round.
+        streams = torch.arange(B, device=action.device)
+        chosen = candidates[streams, action]
         probability = probabilities.gather(1, action[:, None])
         is_bind = is_binary & binds[action.clamp_max(max(0,nb-1)) % max(1,r_reduce)] if r_reduce else torch.zeros_like(is_binary)
         position = torch.where(is_bind,(depth-1).clamp_min(0),position)
@@ -7985,8 +7988,7 @@ class OperationSelectionLayer(nn.Module):
                  reference_data.get('unary_record', torch.zeros_like(reference_data['unary']))), -2)
             operands = torch.cat((b_operands.reshape(B, nb, 2, D),
                                  u_operands.reshape(B, nu, 2, D), x.new_zeros(B, 1, 2, D)), 1)
-            routing['operands'] = operands.gather(
-                1, action[:, None, None, None].expand(B, 1, 2, D))[:, 0]
+            routing['operands'] = operands[streams, action]
             for label in ('refs', 'relations', 'resolved', 'requested_orders'):
                 b = reference_data['binary_' + label].reshape(B, nb, 2)
                 u = reference_data['unary_' + label].reshape(B, nu, 2)

@@ -340,6 +340,7 @@ def _run_host_read_census(fn):
         for name in ("tolist", "item", "__bool__", "__int__", "__float__")
     }
     by_method = Counter()
+    by_device = Counter()
     by_site = Counter()
 
     def wrapped(name, orig):
@@ -355,6 +356,7 @@ def _run_host_read_census(fn):
             else:
                 site = f"?:0:?:{name}"
             by_method[name] += 1
+            by_device[self.device.type] += 1
             by_site[site] += 1
             return orig(self, *args, **kwargs)
 
@@ -379,6 +381,7 @@ def _run_host_read_census(fn):
     return out, {
         "total": int(sum(by_method.values())),
         "by_method": dict(by_method),
+        "by_device": dict(by_device),
         "top_sites": top_sites,
     }
 

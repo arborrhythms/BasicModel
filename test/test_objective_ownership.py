@@ -126,3 +126,77 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         model.End()
         model.symbolSpace.soft_reset()
         torch._dynamo.reset()
+
+
+def test_disjoint_projection_uses_one_traversal_and_rechecks_live_edges(monkeypatch):
+    from GradientProjection import backward, receipt
+    model = torch.nn.Module()
+    model.conceptualSpaces = ()
+    model.reader = torch.nn.Parameter(torch.tensor([1., 2.]))
+    model.writer = torch.nn.Parameter(torch.tensor([3., 4.]))
+    model.idle = torch.nn.Parameter(torch.tensor(0.))
+    optimizer = torch.optim.SGD(model.parameters(), lr=.01)
+    # Inputs may be shared without making an optimizer leaf shared.
+    x = torch.tensor([1., 2.], requires_grad=True)
+    calls = []
+    grad = torch.autograd.grad
+
+    def counted(*args, **kwargs):
+        calls.append(kwargs.get('retain_graph', False))
+        return grad(*args, **kwargs)
+
+    monkeypatch.setattr(torch.autograd, 'grad', counted)
+    model.reader.grad = torch.tensor([.25, .5])
+    costs = dict(reconstruction=(x * model.reader).sum(),
+                 output=(x * model.writer).sum() + model.reader.detach().sum())
+    backward(model, costs, optimizer, 2., scale=4.)
+    assert calls == [False]
+    assert torch.equal(model.reader.grad, torch.tensor([8.25, 16.5]))
+    assert torch.equal(model.writer.grad, torch.tensor([4., 8.]))
+    assert model.idle.grad is None and x.grad is None
+    assert model._projection_writers == {id(model.reader): {'R'}, id(model.writer): {'A'}}
+    assert receipt(model)['reader']['fraction_projected'] == 0.
+
+    # With the same objective names and parameter groups, a new answer
+    # depends on the reader through a view. Project only its opposing part.
+    calls.clear()
+    optimizer.zero_grad(set_to_none=True)
+    backward(model, dict(reconstruction=model.reader[0],
+                         output=model.writer.sum() - 3 * model.reader.view(-1)[0] + model.reader[1]),
+             optimizer, 1.)
+    assert calls == [True, False]
+    assert torch.equal(model.reader.grad, torch.ones(2))
+    assert torch.equal(model.writer.grad, torch.ones(2))
+    assert model._projection_writers[id(model.reader)] == {'R', 'A'}
+    assert receipt(model)['reader']['fraction_projected'] == .5
+
+
+def test_disjoint_projection_preserves_sparse_rows_and_missing_gradients():
+    from GradientProjection import backward, receipt
+
+    class NoWriter(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx, x):
+            return x.clone()
+
+        @staticmethod
+        def backward(ctx, grad):
+            return None
+
+    model = torch.nn.Module()
+    model.conceptualSpaces = ()
+    model.similarity_codebook = torch.nn.Module()
+    weight = model.similarity_codebook.W = torch.nn.Parameter(torch.ones(5, 2))
+    model.answer = torch.nn.Parameter(torch.tensor(1.))
+    model.inactive = torch.nn.Parameter(torch.tensor(3.))
+    optimizer = torch.optim.SGD(model.parameters(), lr=.01)
+    rows = torch.tensor([1, 1, 4])
+    r = torch.nn.functional.embedding(rows, weight, sparse=True).sum()
+    backward(model, dict(reconstruction=r, output=model.answer + NoWriter.apply(model.inactive)),
+             optimizer, .5)
+    assert weight.grad.is_sparse
+    assert torch.equal(weight.grad.coalesce().indices(), torch.tensor([[1, 4]]))
+    assert torch.equal(weight.grad.coalesce().values(), torch.tensor([[1., 1.], [.5, .5]]))
+    assert model.inactive.grad is None and id(model.inactive) not in model._projection_writers
+    assert model.answer.grad == 1.
+    assert set(receipt(model)) == {'answer', '.similarity_codebook.W.row.1', '.similarity_codebook.W.row.4'}

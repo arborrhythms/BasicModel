@@ -9416,6 +9416,8 @@ class BasicModel(BaseModel):
         prepare_definition_fold_host(owner, device)
         from FormCentroids import prepare_host as prepare_form_centroids_host
         prepare_form_centroids_host(owner, device)
+        from ConceptGeometry import prepare_geometry
+        prepare_geometry(self, owner)
         _exp = getattr(getattr(self, 'symbolSpace', None), 'expectation', None)
         if _exp is not None:
             from ModelAttention import prepare_symbol_bank_host, stage_symbol_bank

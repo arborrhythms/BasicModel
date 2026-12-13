@@ -36,12 +36,19 @@ class NativeDecode(nn.Module):
             self._table, self._admitted = table, 0
             self.lengths.zero_()
             self.spellings.zero_()
-        for row in range(self._admitted, len(table)):
-            raw = table[row]
-            if row >= len(self.lengths) or len(raw) > self.spellings.shape[1]:
+        start, stop = self._admitted, len(table)
+        if stop > start:
+            # Stage a single contiguous batch on the host. Copying every
+            # spelling and scalar length separately serializes admission.
+            runs = table[start:stop]
+            width = self.spellings.shape[1]
+            sizes = list(map(len, runs))
+            if stop > len(self.lengths) or max(sizes) > width:
                 raise OverflowError('native spelling exceeds decoder construction capacity')
-            self.spellings[row, :len(raw)] = torch.tensor(list(raw), dtype=torch.uint8, device=self.spellings.device)
-            self.lengths[row] = len(raw)
+            packed = bytearray().join(raw.ljust(width, b'\0') for raw in runs)
+            block = torch.frombuffer(packed, dtype=torch.uint8).reshape(len(runs), width)
+            self.spellings[start:stop].copy_(block, non_blocking=True)
+            self.lengths[start:stop].copy_(torch.tensor(sizes, device='cpu'), non_blocking=True)
         self._admitted = len(table)
 
     def forward(self, rows, strength):
@@ -196,15 +203,16 @@ def _spelling_inventory(basic):
         else:
             table[n, :len(raw)] = torch.tensor(list(raw), device='cpu')
     device = basic.value_codes.device
-    table = table.to(device)
+    # Witness definitions and the substring index are both host data.
+    # Finish them together before uploading the completed spelling table.
     if nested:
-        table.index_copy_(0, torch.tensor(seats, device=device), _assemble_definitions(nested, width, device))
+        table.index_copy_(0, torch.tensor(seats, device='cpu'), _assemble_definitions(nested, width, 'cpu'))
     # The forward read pools each admitted part once within the extent of
     # a reading. A reconstructed whole can therefore carry both its own
     # code and the codes of the percepts lying inside it.
     by_form = {}
     forms = []
-    for n, cells in enumerate(table.cpu().tolist()):
+    for n, cells in enumerate(table.tolist()):
         end = cells.index(-1) if -1 in cells else len(cells)
         raw = bytes(cells[:end])
         forms.append(raw)
@@ -223,7 +231,7 @@ def _spelling_inventory(basic):
             wholes.append(n)
             parts.append(part)
     pull = tuple(torch.tensor(indices, device=device, dtype=torch.long) for indices in (wholes, parts))
-    result = (rows, table, pull)
+    result = (rows, table.to(device), pull)
     basic.__dict__['_reconstruction_codebook'] = (key, result)
     return result
 

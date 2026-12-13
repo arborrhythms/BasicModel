@@ -167,11 +167,20 @@ class _CodebookBank:
     """The codebook's rows and the inverse of their norms, as a reader of
     concepts holds them (``rows``, ``_codebook_ref``, ``_inv_norm_cache``)."""
 
+    _geometry = None
+
     def _codebook_weights_and_inv_norm(self, device, dtype):
         cb = self._codebook_ref() if self._codebook_ref is not None else None
         if cb is None or getattr(cb, 'W', None) is None:
             raise RuntimeError(f'{type(self).__name__} geometry mode requires an active codebook')
         raw_W = cb.W[:self.rows].detach()
+        if not torch.compiler.is_compiling():
+            key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
+            cached = self._inv_norm_cache
+            if cached is not None and cached[0] == key:
+                return cached[1], cached[2]
+        if self._geometry is not None:
+            raw_W = raw_W.index_select(0, self._geometry.rows)
         # Keep large banks native. The mixed-precision centroid casts only the
         # active tile, and the request projection owns its own operand dtype.
         dev_type = device.type if hasattr(device, 'type') else str(device).split(':', 1)[0]
@@ -184,15 +193,11 @@ class _CodebookBank:
             W = raw_W.to(device=device, dtype=bank_dtype, copy=raw_W.numel() <= 4_000_000)
             inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
             return W, inv_norm
-        key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
-        cached = self._inv_norm_cache
-        if cached is not None and cached[0] == key:
-            return cached[1], cached[2]
         W = raw_W.to(device=device, dtype=bank_dtype)
         inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
         # Snapshot small codebooks so in-place writes never bump the saved tensor version;
         # large codebooks avoid the ~500 MiB duplicate via _CodebookNormalizedLinear.
-        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W) else W
+        cached_W = W.clone() if (self._geometry is None and W.numel() <= 4_000_000 and W is raw_W) else W
         self._inv_norm_cache = (key, cached_W, inv_norm)
         return cached_W, inv_norm
 
@@ -289,7 +294,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         for as long as it and the codebook stand."""
         W, inv_norm = self._codebook_weights_and_inv_norm(field.device, field.dtype)
         B = field.shape[0]
-        V = min(field.shape[1], W.shape[0])
+        V = W.shape[0] if self._geometry is not None else min(field.shape[1], W.shape[0])
         key = None
         if not torch.compiler.is_compiling() and not field.requires_grad:
             autocast = (torch.get_autocast_dtype(W.device.type)
@@ -299,7 +304,10 @@ class SharedEncoding(_CodebookBank, nn.Module):
             cached = self._field_cache.get(slot)
             if cached is not None and cached[0] == key:
                 return cached[2], cached[3]
-        lanes = field[:, :V].permute(2, 0, 1)
+        if self._geometry is None:
+            lanes = field[:, :V].permute(2, 0, 1)
+        else:
+            lanes = self._geometry.take(field.transpose(0, 1)).permute(2, 1, 0)
         mass = lanes.sum(-1)
         scaled = (lanes / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
         centroids = _centroid(scaled.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
@@ -543,7 +551,7 @@ class LookNetwork(_CodebookBank, nn.Module):
             W, inv_norm = self._codebook_weights_and_inv_norm(h.device, h.dtype)
             q = self.ask(h)
             q_against = self.ask_against(h)
-            if not torch.compiler.is_compiling() and W.numel() > 4_000_000:
+            if self._geometry is None and not torch.compiler.is_compiling() and W.numel() > 4_000_000:
                 cb = self._codebook_ref()
                 logits = _CodebookNormalizedLinear.apply(q, cb, self.rows, inv_norm) + self.ask_bias
                 logits_against = _CodebookNormalizedLinear.apply(q_against, cb, self.rows, inv_norm) + self.ask_against_bias
@@ -555,7 +563,10 @@ class LookNetwork(_CodebookBank, nn.Module):
         else:
             asked = torch.sigmoid(self.ask(h)).transpose(0, 1)
             asked_against = torch.sigmoid(self.ask_against(h)).transpose(0, 1)
-        return torch.stack((asked, asked_against), -1)
+        request = torch.stack((asked, asked_against), -1)
+        if self._geometry is not None:
+            return self._geometry.expand_rows(request, self.rows)
+        return request
 
     def forward(self, units, rows=None):
         """One query over concept evidence and the native location band,

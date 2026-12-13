@@ -1,0 +1,229 @@
+<?xml version="1.0" ?>
+<model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:noNamespaceSchemaLocation="model.xsd">
+  <!-- Developmental capacity for ages 0.7 to 2.0. Assessment sets age.
+       Preserve BasicModel feature widths with smaller storage limits. Start with
+       4096 active concept rows and grow to 8192 within this checkpoint. -->
+  <architecture>
+    <!-- Keep traversal separate from the symbolic iteration budget. -->
+
+    <bindingDepth>4</bindingDepth>
+    <!-- Four native perceptual passes retain part and property codes in one
+         cube. CS guides later attention through membership attribution;
+         perceptual towers contain no learned fold layers. Aligned serial
+         binding retains the native PS and WS sources for reconstruction. -->
+    <conceptBinding>aligned</conceptBinding>
+    <conceptLayers>5</conceptLayers>
+    <!-- Let sentence length, rather than an arbitrary cap, determine parse
+         depth during the pilot.  This knob adds no parameters. -->
+    <syntacticOrder>0</syntacticOrder>
+
+    <mereologyRaise>true</mereologyRaise>
+    <!-- One generous word-axis storage capacity. The compiled tensor while
+         loop stops at the batch's last live column, so short batches do not
+         execute 64 word folds; using one shape also avoids bucket recompiles.
+         STM remains independently configurable at 8. -->
+    <serialObjectMeta>true</serialObjectMeta>
+    <!-- The historical whole-sentence prelude sends native PS/WS events
+         directly through the generic CS compatibility path. Keep it dark for
+         this model until it uses the same sparse concept-codebook activation
+         seam as the word recursion; otherwise it would reintroduce a hidden
+         136 -> 1000 coordinate pad before the aligned loop begins. -->
+    <sentenceProtocol>false</sentenceProtocol>
+    <occurrenceCapacity>64</occurrenceCapacity>
+    <!-- Fixed compiler input extent; words remain complete and PS still
+         reduces them into its configured eight live locations. P64 means at
+         most 64 radix/subword integer IDs per cold spelling, not 64 dense byte
+         vectors. As the trie learns longer chunks, the live masked count
+         contracts without changing this compiler shape. -->
+    <serialResidualPartCapacity>64</serialResidualPartCapacity>
+    <sigmaPi>butterfly</sigmaPi>
+
+    <!-- Allocate explicit capacity to contextual grammar routing. -->
+    <!-- Capacity is explicit without changing the existing architecture:
+         grammar width follows its feature width; thought-step width is 16.
+         Depth counts hidden layers, not thought iterations. These settings
+         do not enable thinking or change its policy-loss weight. -->
+    <transformChooserHidden>256</transformChooserHidden>
+    <transformChooserDepth>1</transformChooserDepth>
+    <whatThinkingHidden>16</whatThinkingHidden>
+    <whatThinkingDepth>1</whatThinkingDepth>
+    <requestReadWidth>256</requestReadWidth>
+    <!-- Resolve an owned answer before producing its words through the
+         declared generate grammar, the tied perceptual
+         inverse and OutputSpace. The curriculum selects questions; it never
+         supplies a surface interpreter or a word-to-operator dictionary. -->
+    <answerSynthesis>true</answerSynthesis>
+    <synthesisBindings>4</synthesisBindings>
+    <whatCurriculum>full</whatCurriculum>
+    <whatCurriculumDistance>1</whatCurriculumDistance>
+    <whatCurriculumRatio>0.25</whatCurriculumRatio>
+    <data>
+      <dataType>embedding</dataType>
+      <dataset>text</dataset>
+      <shardDir>data/fineweb</shardDir>
+      <!-- Objective source-address scope. It conditions Teacher lessons but
+           never replaces the model's subjective .where/.when bands. -->
+      <contextWhole>FineWeb-Edu 100B shuffle</contextWhole>
+      <numShards>1</numShards>
+      <maxDocs>2000</maxDocs>
+      <!-- Short developmental lessons use up to 64 words.
+           Exclude (never clip) the rare longer splitter records so every
+           admitted training example remains one complete sentence. -->
+      <maxSentenceWords>64</maxSentenceWords>
+    </data>
+
+    <training>
+      <numEpochs>1</numEpochs>
+      <!-- Each contiguous corpus stream reads one complete sentence per row
+           into a brick, and row-local soft reset closes each sentence boundary. -->
+      <batchSize>0</batchSize>
+      <!-- One CPU producer thread with a two-tick in-flight budget: one tick
+           consumed by the model while the next is buffered. -->
+      <numWorkers>2</numWorkers>
+      <learningRate>0.0005</learningRate>
+
+      <!-- The shared concept dictionary is an unconstrained parameter,
+           trained only by reconstruction; contextual rotation is retired. -->
+      <conceptualContextLearningRate>0</conceptualContextLearningRate>
+
+      <!-- FineWeb is unlabeled. Completed input sentences reconstruct once
+           through the identified compose derivation and shared transforms.
+           The rung-zero byte term audits exact indexed identity. Higher inverse
+           costs retain detached targets and witness addresses and live candidate codes.
+           The output head receives no fabricated answer labels. -->
+      <reconstructionScale>1.0</reconstructionScale>
+      <!-- Read-only agreement of weighted objectives per shared operator.
+           Output begins at a detached conclusion; tied weights still learn.
+           Three consecutive negative samples are named, never projected. -->
+      <branchDiagnosticsEvery>100</branchDiagnosticsEvery>
+      <teacherReconstruction>true</teacherReconstruction>
+      <reconstructInLoop>true</reconstructInLoop>
+      <reconstructionPlacement>compiled</reconstructionPlacement>
+      <reconstructionBasisLimit>16</reconstructionBasisLimit>
+      <!-- Production wording belongs to <generate>. Its ordinary policy
+           learns only when a separately supplied desired answer is present;
+           unlabeled FineWeb supplies reconstruction, not fabricated answers. -->
+      <outputPolicyWeight>1.0</outputPolicyWeight>
+      <leafDistillWeight>0.0</leafDistillWeight>
+      <!-- Keep the bounded local chooser objective available but outside this
+           production run for now. Its extra candidate re-score is paid on
+           every live fold; benchmark that pressure separately before
+           assigning a nonzero weight here. Reverse indices are constants;
+           the forward chooser retains its existing straight-through credit. -->
+
+      <!-- Joint input reconstruction and local symbol activation expectation.
+           Each external observation supplies its own detached activation target. -->
+      <sentenceExpectation>true</sentenceExpectation>
+      <perceptExpectationGain>0</perceptExpectationGain>
+      <symbolExpectationGain>0</symbolExpectationGain>
+      <expectationOmissionThreshold>0.5</expectationOmissionThreshold>
+      <perceptExpectationRate>0.05</perceptExpectationRate>
+      <expectationEpsilon>0.000001</expectationEpsilon>
+      <expectationSaturation>clip</expectationSaturation>
+      <expectationPrime>true</expectationPrime>
+      <symbolFieldLossWeight>0.1</symbolFieldLossWeight>
+
+      <autoload>false</autoload>
+      <autosave>true</autosave>
+      <checkpointEveryBatches>100</checkpointEveryBatches>
+    </training>
+    <!-- Geometry changes always start fresh. Keep the canonical checkpoint
+         beside this model file so XML and weights have the same stem/path. -->
+    <weightsPath>BasicModel_dev8192.ckpt</weightsPath>
+  </architecture>
+
+  <!-- Short developmental input has a 512-byte ceiling. -->
+  <InputSpace>
+    <nOutput>512</nOutput>
+    <nVectors>256</nVectors>
+    <nDim>512</nDim>
+  </InputSpace>
+
+  <!-- Eight instantaneous part percepts. WHAT is deliberately compact (128);
+       the trailing 8 event coordinates are the fixed where/when band.
+       Arbitrary cold-word constituents synthesize inside the word iteration
+       before entering this field. -->
+  <PartSpace>
+    <nInput>512</nInput>
+    <nInputDim>512</nInputDim>
+    <nVectors>4096</nVectors>
+    <basicPerceptCapacity>4096</basicPerceptCapacity>
+    <!-- Fixed physical reserve. Recurrence activates rows without replacing
+         the parameter or its optimizer state; exhaustion names nVectors. -->
+    <nDim>112</nDim>
+    <nOutput>8</nOutput>
+    <nOutputDim>112</nOutputDim>
+
+    <invertible>true</invertible>
+    <synthesis>meronomy</synthesis>
+    <chunkPromotionThreshold>2</chunkPromotionThreshold>
+  </PartSpace>
+
+  <ConceptualSpace>
+    <!-- Weak lasso on admitted Sigma input connections, not concept/percept
+         activations or biases. Applied once by row-local proximal Adam. -->
+    <nInput>8</nInput>
+    <!-- PS/WS sigma folds have already emitted conceptual codebook
+         activations here. The CS boundary itself is width-preserving. -->
+    <nInputDim>1008</nInputDim>
+    <!-- Concept and downstream symbol-reference inventory. This is independent
+         of PartSpace's allocated prefix, WholeSpace's small property basis,
+         and the eight simultaneously live CS/WS locations. All four aligned
+         subsymbolic folds address this one shared physical dictionary. -->
+    <nVectors>8192</nVectors>
+    <!-- Only this prefix participates in VQ initially.  The remaining rows
+         are an optimizer-owned reserve activated in power-of-two steps. -->
+    <activeVectors>4096</activeVectors>
+    <stmCapacity>8</stmCapacity>
+    <stmNodes>128</stmNodes>
+    <nDim>1008</nDim>
+    <!-- Round 4a: the 896-D complement contains 448 pole pairs. -->
+    <meaningWidth>896</meaningWidth>
+    <nOutput>8</nOutput>
+    <nOutputDim>1008</nOutputDim>
+
+    <invertible>true</invertible>
+  </ConceptualSpace>
+
+  <!-- WholeSpace is the independent upstream analysis/property peer. It
+       begins with a small ASCII-oriented property basis and contains no
+       concept or symbol rows. Its 1000-D input is recurrent conceptual
+       context; its native output remains 136-D and does not receive PS.
+       Dynamic property discovery may grow this inventory later at an explicit
+       optimizer/compiled-graph reset boundary. -->
+  <WholeSpace>
+    <analysis>meronomy</analysis>
+    <!-- Per-vector invertible membership coupling. This is not the optional
+         parallel CS mixing matrix and never mixes word/location slots. -->
+    <butterfly>true</butterfly>
+    <nInput>8</nInput>
+    <nInputDim>1008</nInputDim>
+    <nVectors>9</nVectors>
+    <nDim>112</nDim>
+    <nOutput>8</nOutput>
+    <nOutputDim>112</nOutputDim>
+
+    <invertible>true</invertible>
+  </WholeSpace>
+
+  <!-- Structural only for unlabeled FineWeb. The terminal head consumes CS
+       directly; WholeSpace is not an intermediate output producer. -->
+  <OutputSpace>
+    <nInput>8</nInput>
+    <nInputDim>1008</nInputDim>
+    <nVectors>1</nVectors>
+    <nDim>1</nDim>
+    <nOutput>1</nOutput>
+    <nOutputDim>1</nOutputDim>
+  </OutputSpace>
+
+  <SymbolSpace>
+    <ltmCapacity>16384</ltmCapacity>
+    <relationCapacity>8192</relationCapacity>
+    <episodicConcepts>0</episodicConcepts>
+    <language>
+      <grammar>complete.grammar</grammar>
+    </language>
+  </SymbolSpace>
+</model>

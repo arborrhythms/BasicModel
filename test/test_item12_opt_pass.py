@@ -183,14 +183,14 @@ def _build_pair_model(tmp_path, monkeypatch):
     return model
 
 
-def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
+def test_looks_narrow_without_recomputation_preserves_forward_and_gradients(tmp_path):
     import torch.utils.checkpoint as cp
     import util
 
-    def run_once(sub, flag):
+    def run_once(sub):
         with pytest.MonkeyPatch.context() as mp:
             sub.mkdir(parents=True, exist_ok=True)
-            torch.manual_seed(17)
+            torch.set_rng_state(draw)
             util.init_device("cpu")
             model = _build_pair_model(sub, mp)
             chooser = model._stm_reducer()
@@ -202,7 +202,6 @@ def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
                 mask[attend_col] = 20.0
                 return scores + mask
             mp.setattr(model.attention_network, "scores", biased_menu)
-            model._checkpoint_narrow = flag
             model._concept_owner()._checkpoint_occurrence_credit = False
             ckpt_calls = [0]
             orig_ckpt = cp.checkpoint
@@ -230,14 +229,14 @@ def test_looks_narrow_checkpoint_forward_and_grad_parity(tmp_path):
                 costs = model._last_path_comparison["costs"].detach().clone()
                 return costs, grads, ckpt_calls[0]
             finally:
-                model._checkpoint_narrow = None
                 model._concept_owner()._checkpoint_occurrence_credit = None
                 model.End()
                 model.symbolSpace.soft_reset()
 
-    c_off, g_off, calls_off = run_once(tmp_path / "off", False)
-    c_on, g_on, calls_on = run_once(tmp_path / "on", True)
-    assert calls_off == 0 and calls_on > 0
+    draw = torch.get_rng_state()
+    c_off, g_off, calls_off = run_once(tmp_path / "first")
+    c_on, g_on, calls_on = run_once(tmp_path / "repeat")
+    assert calls_off == 0 and calls_on == 0
     torch.testing.assert_close(c_on, c_off, rtol=0, atol=0)
     assert set(g_on) == set(g_off) and len(g_on) > 0
     for k in g_on:
@@ -473,3 +472,20 @@ def test_live_modules_gate_linalg_solves_behind_naive():
         tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
         walk(tree, False)
     assert not violations, f"Unguarded torch.linalg solve calls found: {violations}"
+
+
+def test_detach_only_carried_cognition():
+    from SentenceAttends import LookInputs
+    parts = [torch.randn(2, 4, 2, requires_grad=True) for _ in range(5)]
+    current, memory, observed, previous, opened = parts
+    history = object()
+    inputs = LookInputs.of(None, memory, observed, current, None, None, previous, history, opened=opened)
+    carried = inputs.next_round()
+    assert carried.history is history
+    loss = 0
+    for name in ('symbols', 'primed', 'observed', 'previous', 'opened'):
+        live, frozen = getattr(inputs.state, name), getattr(carried.state, name)
+        assert torch.equal(live, frozen) and not frozen.requires_grad
+        loss = loss + live.sum()
+    loss.backward()
+    assert all(torch.equal(part.grad, torch.ones_like(part)) for part in parts)

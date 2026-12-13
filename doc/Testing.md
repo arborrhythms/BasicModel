@@ -1684,3 +1684,63 @@ saving is reproducible. No saving has been measured.
 
 Superseded runner evidence and earlier test rounds are recorded in
 [DevelopmentHistory](DevelopmentHistory.md).
+
+### Architecture speed branch from 3b91fbfbcd
+
+This branch takes only batched native decoder staging, CPU spelling table
+construction and host-read counts by device from 8bab492543. The narrow
+checkpoint is gone. The next chooser receives detached cognitive fields,
+opening and seats. Within a round, the objective, percepts and brush strokes
+remain differentiable. Concept projections use admitted physical rows in
+per-order buckets. The public request still uses physical addresses.
+
+Gradient projection checks the current autograd edges for shared optimizer
+leaves before reverse traversal. A disjoint pair needs one engine call.
+The proof is repeated when the graph changes with the batch. A zero
+conflict counter alone cannot certify disjointness.
+
+The composer's live allowance is the smaller of its configured limit and
+four turns per unit of the longest row plus eight. Replay retains its
+configured shape. For short lessons at ages 0.7 to 2.0, the separate
+`data/BasicModel_dev4096.xml` and `data/BasicModel_dev8192.xml` checkpoints
+use half their concept capacity initially, 512 input bytes, up to 64 words,
+64 occurrences, 128 STM nodes, 16,384 LTM rows and 8,192 relation rows.
+These limits are for small lessons. Use the normal XML for longer inputs.
+
+ArborStudio verification remains open. Run from a full checkout, first with
+the developmental XML and again without the model argument for production.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor MODEL_AMP=bf16 \
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.60 .venv/bin/python bin/bench_sentence_speed.py \
+  --model data/BasicModel_dev4096.xml --batch-size 8 --mode all \
+  --warmup-bricks 1 --measure-bricks 2 --output output/arch-dev4096
+```
+
+Measure the Metal allocator, kernel buffer limit, graph breaks, device reads
+and steady throughput independently. Eager CPU graphs do not count as a
+compiled zero-break measurement.
+
+CPU batch scaling used `bench_sentence_speed.py --mode steady` on
+`math_chain`, V=4096, FP32, eager execution without compilation, two OpenMP
+threads, one warm-up brick and two measured bricks per batch size. The
+three runs shared a freshly drawn benchmark stream. Parallel CPU tests
+were active. Darwin reports both maximum resident bytes and peak footprint
+including compressed memory. These are distinct measures.
+
+| Batch | Steady sentences/s | Max RSS bytes | Peak footprint bytes |
+| ---: | ---: | ---: | ---: |
+| 8 | 0.936 | 7,756,152,832 | 7,983,570,648 |
+| 16 | 0.765 | 8,120,598,528 | 19,622,297,752 |
+| 32 | 0.597 | 8,557,641,728 | 63,251,039,480 |
+
+B=8 was fastest in this sample. The high footprint at B=32 makes it
+unsuitable for the first MPS trial. Even B=8 exceeded 6 GiB resident
+on this CPU. Neither the memory nor 10 sentences/s target was demonstrated.
+
+Bounded CPU receipt `20261212-214924-45a052` passed 92/92 with zero
+failures and zero skips, 268.0 worker seconds and 3.98 GiB peak worker
+memory. RUN_SLOW=1 included the fullgraph checks. The selection covered
+sentence regions, X18 brick and seat scores, pyramid matching, objective
+ownership, developmental budgets, geometry, attention, narrow gradients
+and carry detachment. Test memory is separate from benchmark memory.
