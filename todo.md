@@ -222,6 +222,15 @@ Standing rules:
      mismatches. Investigate where the model loses the association between
      each word and its intensity. Recheck both directions and prior age rungs
      after reload. See the [CPU results and probe measurements](doc/Testing.md#concept-formation-with-native-percept-and-scalar-symbol-products).
+     - **Post-open-attention placement audit.** In 22 paired openings across
+       both saved students, the first higher Sigma gave identical activations
+       for the word and intensity within each pair. The mux retained distinct
+       sensory places. All 22 had active anonymous candidates but zero active
+       rows in `placement_context()`. A separate 11-pair Teacher pass on the
+       first student never called that method or changed placement witnesses.
+       The optimizer moved the order-zero anonymous codes. Check how to use
+       post-attention activation for lasting same-order candidate placement
+       without promoting rows or overwriting the sensory addresses.
    - **Item 1.1 architecture & integration complete through `2026-12-12` (`59de59f249`..`b974e096ab`):** Landed Claude **C1–C2** (`Salience` unclamped mean, `Proprioception.CarriedState`, unified `SharedEncoding`, `RequestRead` → `LookNetwork`, pushed delimiters, trial retirement) and Codex **X11–X14**, **C3** (field-form Π + Sleep LTM consolidation + explicit raising retired), **S0/S1 grammar**, **Teacher/Cloud lessons**, and **X11 non-loop / X12 cleanup**. Remaining work is queued in **X15–X17** (Codex) and **T1** (Claude test sweeps) above.
    - **Precise `.state` & State attention (`architecture.openStateAttention`, on by default; [ModelLoop](doc/ModelLoop.md#state), [State attention spec](doc/plans/2026-12-10-open-state-attention.md)):** **integrated (`6c5260f505`).** `.state` is the two evidence lanes `(sought, avoided)` written at `look()`; salience uses the Sigma inverse per lane by magnitude and admits occurrences by the unclamped lane mean (`occ_state.mean(-1)`); dead `back_presence_lanes`/`through_the_reading`/`where_share` removed.
    - **One loop, single-tree `remember()`, & explore/exploit tear-out ([ModelLoop](doc/ModelLoop.md#one-loop-and-complex-wffs), [Complex WFFs and fork retirement](doc/plans/2026-12-10-complex-wff-and-fork-retirement.md)):** **integrated (`8b6a9d36e9`..`9f9e496fd3`).** LTM joins nothing (`rem_cap = 1`, one tree per sentence); all explore/exploit and trial machinery (`SentenceFork`, `WalkTrials`, `trial_overlay`, deleted-trial tests) retired; compiled-run WFF persistence verified.
