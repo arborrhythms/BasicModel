@@ -2204,3 +2204,79 @@ failures or skips (16.0 s worker, 0.45 GiB peak). This covers 114
 documentation checks and 12 placement, fixed-support Pi, positive Sigma
 and negation checks. The two probes separately report counterexamples to
 the broader monotonicity claim. The full default sweep was not run.
+
+### Does graded membership prevent collapse?
+
+CPU, 2026-12-13, single OpenMP and MKL threads, two untrained
+`MM_early.xml` checkpoints. Run `bin/probe_graded_membership.py` with
+`BASICMODEL_DEVICE=cpu` and optionally `--resume` on a compatible student.
+Each arm starts from the same saved state and receives the same randomly
+ordered eleven word–intensity pairs, then the eleven isolated intensities
+with word targets. Choices remain stochastic. The reverse naming direction
+is tested without direct word-to-intensity supervision. All changes are
+local to the probe. The ordinary training path remains unchanged.
+
+The budget is the sum of absolute legal input weights for each of the
+64 full Sigma rows per order. It includes available bias and delay inputs
+and unoccupied legal capacity. We rescale each nonzero row to unit L1
+before training and after optimizer steps. Sparse projection instead
+subtracts a common threshold from oversized magnitudes, flooring at zero
+and retaining the signs. Pi, indexed rows and objective routing are unchanged.
+
+For graded placement, two heads attract according to the dot product of
+their positive current-input weights plus that of their memberships in
+common full parents. Bias and delayed inputs do not count as membership.
+Multiply each pair's coefficient by both heads' positive opening
+activations. Apply the displacement toward peers from one snapshot within
+each order, preserving radii. No division by each head's own total pull.
+There is no explicit repulsion in this experimental rule. This tests a
+relative contribution to a whole, not a logical proof of parthood.
+
+Mean cosine between distinct order-zero full rows after reload, starting
+at 0.659728 in each student. Higher values mean more similar directions.
+
+| Training and placement | Student 1 | Student 2 |
+| --- | ---: | ---: |
+| Existing rules | 0.994039 | 0.994280 |
+| Unit L1, existing placement | 0.999683 | 0.999568 |
+| Sparse projection, existing placement | 0.752657 | 0.995514 |
+| Unit L1, graded opening, ordinary close | 0.977966 | 0.958399 |
+| Unit L1, graded opening, full rows excluded from close-time `place_rows` | 0.713931 | 0.669165 |
+
+All ten trials scored 1/11 in each naming direction after reload. Sparse
+projection on student 1 reduced median effective input count to one and
+left orders one and two at 0.997734 and 0.996921. L1 rescaling alone
+created no exact zeros. Median effective input count, computed as
+`1 / sum(p²)` for normalized magnitudes p, fell from about 5,380 to
+7.59 and 4.26 at order zero. Concentration alone does not ensure that
+different heads specialize in different signals.
+
+The instrumented repeat of the graded arm found three calls to
+`MereologicalCodes.place_rows` that changed order-zero directions for
+student 1. The first raised mean cosine from 0.659752 to 0.800607.
+Student 2 had two such calls. The second raised it from 0.662692 to
+0.957709. The last arm isolates that writer while keeping the rest of
+sentence close, training and memory intact. Order-zero displacement
+was 0.543 and 0.137 in Frobenius norm, but the higher orders barely
+moved. Low cosine alone is insufficient evidence of learning.
+
+In two further runs with fresh lesson orders, `--arms isolated --rounds 5`
+gave the following order-zero cosines. Each round comprised 22 presentations.
+
+| Student | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.6667 | 0.7580 | 0.8417 | 0.8802 | 0.8971 |
+| 2 | 0.6609 | 0.6657 | 0.6687 | 0.6721 | 0.6748 |
+
+The first student's order-zero movement reached 2.938 and the second's
+0.172. After round four, respectively 30 and 13 of 64 heads had their
+largest absolute coefficient on a single shared input. That statistic
+includes inhibitory coefficients. The five-round measurements survived
+reload exactly. Both students again scored 1/11 in each direction.
+This gives evidence of slower convergence of positions, with no guarantee
+of lasting separation or accurate naming. A row budget constrains each
+head separately and places no limit on how many heads can favor one input.
+
+Bounded CPU run `20261213-120638-26098e` passed 127/127 checks with
+zero failures or skips (20.6 s worker, 0.44 GiB peak), including 114
+documentation checks. The full default suite was not run.
