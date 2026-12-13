@@ -325,7 +325,7 @@ def state_eligible(clause):
         and not dict(clause.meaning.bindings).get('_question'))
 
 
-def preview(resolver, plan, clause, reading, *, stream, when):
+def preview(resolver, plan, clause, reading, *, stream, when, episode=None, retained=None):
     """The ordinary sentence departure includes every proposed link menu."""
     from ThoughtReferences import has_open_slots
     owner = resolver.components.owner
@@ -334,12 +334,13 @@ def preview(resolver, plan, clause, reading, *, stream, when):
     if clause is not None:
         _, arrivals = resolver._arrival_constituents(clause)
         state, _ = resolver._prepare(clause, plan, arrivals, preview=True)
+    witnesses = dict(episode=episode, retained=retained if state is clause else None)
     if state_eligible(state):
         # Grammar order describes the operation's result. A retained state
         # can carry a higher-order referent; use the occurrence writer's
         # order for both its trial menu and the eventual collection.
         from PartClosing import PartClosing
-        order = PartClosing(owner, resolver.store).occurrence_order(state)
+        order = PartClosing(owner, resolver.store).occurrence_order(state, **witnesses)
         if order < 0:
             raise ValueError('a state link requires a witnessed occurrence order')
         proposed.append((('state', 0), state.point, state.where, order))
@@ -351,7 +352,7 @@ def preview(resolver, plan, clause, reading, *, stream, when):
         record = node.identity
         if record is not None and record.get('event') is not None and not record.get('alternative'):
             proposed.append((('event', record['action']), record['result'], node.where,
-                             closing.event_order(node, context=state)))
+                             closing.event_order(node, context=state, **witnesses)))
         pending.extend((*node.children, *node.companions))
     if reading is not None and reading.word_ids is not None:
         for index, word in enumerate(reading.word_ids.tolist()):

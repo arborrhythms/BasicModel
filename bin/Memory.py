@@ -1879,6 +1879,11 @@ class Memory(MemoryStore, nn.Module):
         def _decode_referent(self, tag, value):
             return ('sym',value) if tag == SYMBOL else ('id',value) if tag == IDENTITY else ('ltm',self.address_domain,value) if tag == OCCURRENCE else None
 
+        def episode_order(self, concepts):
+            """Order of an unseated expression with no explicit order witness."""
+            alloc = self.owner()._concept_allocator
+            return max((alloc.order_of(cid) for cid in concepts.tolist() if cid >= 0), default=-1) + 1
+
         def order_of_row(self, row, seen=None, *, reference=Ellipsis):
             if reference is Ellipsis:
                 reference = self.referent_of(row)
@@ -1899,9 +1904,7 @@ class Memory(MemoryStore, nn.Module):
                     if stored >= 0:
                         return stored
                     if owner is not None and self.episodic_capacity:
-                        alloc = owner._concept_allocator
-                        orders = (alloc.order_of(cid) for cid in self.episodic_concepts[idx].tolist() if cid >= 0)
-                        return max(orders, default=-1) + 1
+                        return self.episode_order(self.episodic_concepts[idx])
                 return 0
             seen = set() if seen is None else set(seen)
             name = ('occurrence', self.address_domain, self.row_name(row))

@@ -68,3 +68,45 @@ def test_event_menus_include_earlier_links_of_the_same_kept_close():
         target=owner.link(Occurrence(store.occurrence_of(row),kind='event',
             selected=plan['link_choices']['event',action]),{},value=value,where=None,when=2,stream=0)
         assert (target == collection) == (action == 0)
+
+
+def test_state_link_selects_collection_of_kept_episode_order():
+    from ClauseRow import Clause
+    from Meaning import ConceptualMeaning
+    from MemoryLink import Occurrence, preview
+    from test_reference_close import fixture, known_concept, next_sentence
+
+    resolver, store, atoms = fixture(percept=True, episodic_concepts=1)
+    owner = resolver.components.owner
+    concept = known_concept(owner, atoms[-1], order=1)
+    episode = (torch.tensor([concept]), torch.ones(1))
+    point = atoms[-1]
+    clause = Clause(ConceptualMeaning.from_description(point), point=point, order=0)
+    collections = {}
+    for entry in (None, episode):
+        next_sentence(store)
+        row = store.write_clause(clause, episode=entry)
+        order = store.order_of_row(row)
+        collections[order] = owner.link(Occurrence(store.occurrence_of(row), kind='state', selected=None),
+            {}, value=point, where=None, when=len(store), stream=0)
+    assert set(collections) == {0, 2}
+
+    menus = []
+    def choose(choices, logits, **kwargs):
+        menus.append(tuple(choices))
+        return 0 if choices else None
+
+    resolver.select = choose
+    plan = dict(items=[], decisions=[], cost=point.new_zeros(()), stream=0)
+    next_sentence(store)
+    preview(resolver, plan, clause, None, stream=0, when=3, episode=episode)
+    assert menus == [(collections[2],)]
+    row = store.write_clause(clause, episode=episode)
+    address = store.occurrence_of(row)
+    assert owner._concept_source_order(address) == 2
+    selected = plan['link_choices']['state', 0]
+    target = owner.link(Occurrence(address, kind='state', selected=selected), {},
+                        value=point, where=None, when=3, stream=0)
+    assert target == collections[2]
+    assert address in owner.mtm.entries[target].occurrences
+    assert address not in owner.mtm.entries[collections[0]].occurrences

@@ -1133,7 +1133,8 @@ class ReferenceClose(nn.Module):
 
     from MemoryActivity import read_stream as _read_stream
     @_read_stream('stream')
-    def preview(self, clause, chunks, *, document=None, position=None, stream=None, reading=None):
+    def preview(self, clause, chunks, *, document=None, position=None, stream=None, reading=None,
+                episode=None, retained=None):
         """One decision per constituent, reading the retained chunk field."""
         records = self.accessible(chunks,stream=stream,include_pool=True)
         individuals = self.individuals(records)
@@ -1265,7 +1266,8 @@ class ReferenceClose(nn.Module):
         plan['individuals'] = individuals
         self._arrival_plan(clause, plan, individuals, stream=stream)
         from MemoryLink import preview as preview_links
-        preview_links(self, plan, clause, reading, stream=stream, when=position)
+        preview_links(self, plan, clause, reading, stream=stream, when=position,
+                      episode=episode, retained=retained)
         return plan
 
     @staticmethod

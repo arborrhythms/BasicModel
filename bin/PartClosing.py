@@ -285,7 +285,7 @@ class PartClosing:
                 marks.setdefault('_identity', identity)
         return marks
 
-    def occurrence_order(self, clause, *, context=None):
+    def occurrence_order(self, clause, *, context=None, episode=None, retained=None):
         """Read the native order this prepared occurrence will retain."""
         context = clause if context is None else context
         nodes, visited = [], set()
@@ -339,11 +339,36 @@ class PartClosing:
             names = tuple(marks.get('_forward_references', ()))
             if len(names) == 1 and names[0][0] == 0:
                 return self.owner._concept_source_order(names[0][1])
+            # A free expression can carry its own order in working memory.
+            # Otherwise the writer retains the operated episodic members.
+            if term is self._terms[id(context)]:
+                if (retained is not None and retained[1][0] == OCCURRENCE
+                        and self._can_consolidate(record, marks, episode)):
+                    source, (_, name) = retained
+                    index = source.index_of_row(name)
+                    if index is not None:
+                        witnessed = source._order_at(index)
+                        if witnessed >= 0:
+                            return witnessed
+                if episode is not None:
+                    return self.store.episode_order(episode[0])
+            if self.store.episodic_capacity and term.extension:
+                from EpisodicMemory import tree_entry
+                members, _ = tree_entry(self.store, term.extension)
+                return self.store.episode_order(members)
             return 0
         try:
             return order(self.prepare(clause), clause.meaning, set())
         finally:
             order = None  # the recursive reader would hold the clause in a cycle
+
+    @staticmethod
+    def _can_consolidate(record, marks, entry):
+        term = record['value']
+        return ('percept_value' not in record and term.operation != 'sign'
+                and not marks.get('_open_references')
+                and not (marks.keys() - {'_identity', '_evidence_pair', '_open_references'})
+                and (entry is not None or not term.extension))
 
     def _write_occurrence(self,record,*,pair,sentence,metadata,stream,surprise,stm_idea=None):
         term=record['value']
@@ -375,11 +400,7 @@ class PartClosing:
         destination = self.store if self.working is None else self.working
         first = len(destination)
         entry = getattr(self, 'episode', None) if sentence else None
-        if (stm_idea is not None and working is None
-                and 'percept_value' not in record and term.operation != 'sign'
-                and not marks.get('_open_references')
-                and not (marks.keys() - {'_identity', '_evidence_pair', '_open_references'})
-                and (entry is not None or not term.extension)):
+        if stm_idea is not None and working is None and self._can_consolidate(record, marks, entry):
             # A closed idea has no outstanding MTM teaching operands. The
             # selected STM row already contains the result of the numerical fold.
             row = destination.consolidate_idea(*stm_idea, pair, marks.get('_identity'), entry, surprise)
@@ -440,13 +461,13 @@ class PartClosing:
             return None
         return point
 
-    def event_order(self, clause, *, context):
+    def event_order(self, clause, *, context, **witnesses):
         record = self.prepare(clause)
         kind = self.entry_kind(record, sentence=clause is context, force=clause is not context)
         # A separate event is written from its point, without a referent.
         if self.event_point(clause, kind) is not None:
             return 0
-        return self.occurrence_order(clause, context=context)
+        return self.occurrence_order(clause, context=context, **witnesses)
 
     def _write(self,record,*,pair=(0.,0.),sentence=False,metadata=None,
                stream=-1,surprise=-1.,force=False,retained=None):

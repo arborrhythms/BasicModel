@@ -354,7 +354,7 @@ class PartsOfSpeech(nn.Module):
             self._cached_word_ids = previous
 
     def observe_kept(self, program, binary_rules, unary_rules, *, field=None, stream=0, placements=None,
-                     nodes=()):
+                     nodes=(), preview=False):
         """Teach the argument concepts from a kept program. ``nodes`` are
         the leaf positions that stand for a fragment (``FragmentRead``): no
         word fills a seat there."""
@@ -414,8 +414,9 @@ class PartsOfSpeech(nn.Module):
                            operators[at] if kind == 2 or field_bind else set().union(*operators[-2:]))
             current = descendants | {name}
             word_operands = [tuple(words[position] for position in carried) for carried in operands]
-            self.observe_use(name, word_operands)
-            self.observe_seat(name, word_operands)
+            if not preview:
+                self.observe_use(name, word_operands)
+                self.observe_seat(name, word_operands)
             for i, carried in enumerate(operands):
                 for position in carried:
                     occupied.setdefault(position, set()).add(f'{name}_argin{i+1}')
@@ -425,7 +426,8 @@ class PartsOfSpeech(nn.Module):
                 for word in carried)]
             for i, carried in enumerate(results):
                 for position in carried:
-                    self.add(words[position], f'{name}_argout{i+1}')
+                    if not preview:
+                        self.add(words[position], f'{name}_argout{i+1}')
                     occupied.setdefault(position, set()).add(f'{name}_argout{i+1}')
             if parse is not None:
                 carried_words[site], carried_operators[site] = results[0], current
@@ -436,11 +438,12 @@ class PartsOfSpeech(nn.Module):
                 stack[-2:] = results
                 operators[-2:] = [set(current) for _ in results]
 
-        if placements is None:
-            self._place_groups(words, occupied)
-        else:
-            placements.append((words, occupied))
-        return self._occupied_field(field, program, words, occupied, stream) if field is not None else None
+        if not preview:
+            if placements is None:
+                self._place_groups(words, occupied)
+            else:
+                placements.append((words, occupied))
+        return self._occupied_field(field, program, words, occupied, stream, preview=preview) if field is not None else None
 
     def _place_groups(self, words, occupied):
         owner = self.owner
@@ -468,7 +471,7 @@ class PartsOfSpeech(nn.Module):
         derived.place_groups(groups, key)
 
 
-    def _occupied_field(self, field, program, words, occupied, stream):
+    def _occupied_field(self, field, program, words, occupied, stream, *, preview=False):
         """Keep the word evidence and place; only the concept address changes."""
         from Understanding import ConceptualField
         source = field.concept_ids.tolist()
@@ -503,9 +506,10 @@ class PartsOfSpeech(nn.Module):
                 # The read is a copy: a view saved for backward and then
                 # overwritten would tie the graph to itself, never freed.
                 evidence[row, stream, at] = torch.maximum(evidence[row, stream, at].clone(), pair)
-                address = self.owner._concept_row_of(self.concepts[name])
-                observed = self.owner._observed_knowing
-                observed[stream, address] = torch.maximum(observed[stream, address], pair)
+                if not preview:
+                    address = self.owner._concept_row_of(self.concepts[name])
+                    observed = self.owner._observed_knowing
+                    observed[stream, address] = torch.maximum(observed[stream, address], pair)
         return ConceptualField(field.concept_ids.new_tensor(ids), evidence, places, times, field.percepts)
 
     @torch.no_grad()

@@ -62,7 +62,14 @@ def test_kept_arguments_are_located_at_the_words_that_filled_them():
     program.word_extents = program.symbol_where
     field = ConceptualField(torch.tensor(words), program.leaf_evidence[:,None,None].expand(-1,1,4,-1),
                            program.symbol_where[None], program.symbol_when[None], None)
+    uses = dict(speech.uses)
+    knowing = owner._observed_knowing.clone()
+    preview = speech.observe_kept(program, binary, (), field=field, stream=0, preview=True)
+    assert speech.uses == uses
+    torch.testing.assert_close(owner._observed_knowing, knowing)
     result = speech.observe_kept(program, binary, (), field=field, stream=0)
+    torch.testing.assert_close(preview.concept_ids, result.concept_ids)
+    torch.testing.assert_close(preview.evidence, result.evidence)
     lookup = {int(cid): i for i,cid in enumerate(result.concept_ids)}
     for word, names in ((2, ('modifier_argin1','modifier_argout1','verb_argin1','verb_argout1')),
                         (1, ('modifier_argin2',)), (0, ('modifier_argin2',)),

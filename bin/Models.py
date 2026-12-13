@@ -21541,11 +21541,30 @@ class BasicModel(BaseModel):
             resolver = self._concept_owner().components.reference_close
             from Occurrence import address_at
             plans = []
+            episode = None
+            if understanding_field is not None and resolver.store.episodic_capacity and any(clauses):
+                from SentenceField import kept_field
+                from EpisodicMemory import select
+                # Read the same bounded extension that the kept sentence writes,
+                # including the occupied argument seats. Preview teaches no seat.
+                with torch.no_grad():
+                    field = kept_field(understanding_field)
+                    speech = self.languageSpace.parts_of_speech
+                    fragments = getattr(self, '_sentence_fragment_leaves', None) or ()
+                    for b, program in enumerate(entries):
+                        if program is not None:
+                            field = speech.observe_kept(program, self.languageSpace._compose_binary_rules,
+                                self.languageSpace._compose_unary_rules, field=field, stream=b,
+                                nodes=fragments[b] if b < len(fragments) else (), preview=True)
+                    episode = select(field, resolver.store.episodic_capacity, active)
             for b, clause in enumerate(clauses):
                 document, position = address_at(self, b, int(sid))
+                kept = None if comprehensions is None else comprehensions[b]
                 plans.append(resolver.preview(clause,
                     tuple(value[b:b+1] for value in self.conceptualSpace.stm.state),
-                    document=document, position=position, stream=b, reading=entries[b]))
+                    document=document, position=position, stream=b, reading=entries[b],
+                    episode=None if episode is None else tuple(value[b] for value in episode),
+                    retained=None if kept is None or kept.root is None else (kept.store, kept.root)))
             result['reference_plans'] = plans
         return result
 

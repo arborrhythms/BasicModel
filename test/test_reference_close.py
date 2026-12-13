@@ -16,7 +16,7 @@ from part_fixtures import part_references, assert_part_references
 from nomination_fixtures import recurrent_word
 
 
-def fixture(*, percept=False):
+def fixture(*, percept=False, episodic_concepts=0):
     from test_cs_sparse_weights import _cs
     from IdentityRows import point
     from architecture import WHERE_WIRES, WHEN_WIRES
@@ -24,7 +24,8 @@ def fixture(*, percept=False):
     # it: 12 = 8 + 4 -> 20 = 16 + 4. A working store keeps its 12.
     width = WHERE_WIRES + WHEN_WIRES + 4 if percept else 12
     owner = _cs(nS=512, order=3, dim=width)
-    store = (LTM0(width, capacity=512, percept_width=WHERE_WIRES + WHEN_WIRES) if percept
+    store = (LTM0(width, capacity=512, percept_width=WHERE_WIRES + WHEN_WIRES,
+                  episodic_concepts=episodic_concepts) if percept
              else Ideas(width, capacity=512, relation_capacity=8192, address_domain='stm-v1', working=True))
     import weakref
     object.__setattr__(owner, "_clause_store_ref", weakref.ref(store))
