@@ -135,6 +135,56 @@ def test_duplicate_occupied_thought_address_fails_before_mutation():
         put(stm, value, when, 0, existing=True)
 
 
+def test_distinct_recalled_occurrences_at_focus_time_keep_independent_addresses():
+    model, registry, store, refs = setup()
+    stm = model.conceptualSpace.stm
+    focus = put(stm, idea(registry, refs[0]), row=0)
+    focus_when = bindings(focus)['_chunk_when']
+    original = store.slots.new_tensor(focus_when)
+    recalled = []
+    for reference in refs[1:]:
+        point = registry._payload(reference).clone()
+        point[store.when_start:store.when_start+4] = original
+        meaning = replace(ConceptualMeaning.from_description(point),
+                          role_refs=(reference, None, None))
+        row = store.append_meaning(meaning, trust=1.)
+        frame = store.row(row)
+        torch.testing.assert_close(frame['time'], original)
+        assert not store.push_recalled(frame, stream=0, work=QueryWorkBudget(32))
+        recalled.append((reference, frame['occurrence']))
+
+    by_address = dict(held(stm, 0))
+    assert read(stm, focus_when, 0).role_refs == focus.role_refs
+    for reference, occurrence in recalled:
+        address, = (when for when, value in by_address.items()
+                    if bindings(value).get('_rule_row') == occurrence)
+        assert address != focus_when
+        assert read(stm, address, 0).role_refs[0] == reference
+        slot = int(chunks.locate(stm.state, address, band=chunks.WHEN)[0])
+        torch.testing.assert_close(
+            stm.state[chunks.BUFFER][0, slot, store.when_start:store.when_start+4], original)
+        put(stm, with_slots(by_address[address], (), pair=(.6, .3)), address, 0, existing=True)
+        assert evidence_pair(read(stm, address, 0)) == pytest.approx((.6, .3))
+
+
+def test_thought_snapshot_after_external_stm_write_restores_actual_addresses():
+    from ThoughtSnapshot import ThoughtSnapshot
+    model, registry, store, refs = setup()
+    stm = model.conceptualSpace.stm
+    first = put(stm, idea(registry, refs[0]), row=0)
+    when = bindings(first)['_chunk_when']
+    slot = int(chunks.locate(stm.state, when, band=chunks.WHEN)[0])
+    changed = list(stm.state)
+    changed[chunks.TRUTH] = changed[chunks.TRUTH].clone()
+    changed[chunks.TRUTH][0, slot] = changed[chunks.TRUTH].new_tensor((.3, .6))
+    stm.set_state(tuple(changed))
+    # A snapshot can follow a sentence write before any thought has read it.
+    snapshot = ThoughtSnapshot(model)
+    put(stm, idea(registry, refs[1]), row=0)
+    snapshot.restore()
+    assert evidence_pair(read(stm, when, 0)) == pytest.approx((.3, .6))
+
+
 def test_membership_match_uses_the_existing_part_cache(monkeypatch):
     from Queries import ThoughtTaxonomyCapability
     from test_priming_diffusion import owner

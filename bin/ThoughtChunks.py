@@ -68,30 +68,32 @@ def _init_meta_cache(stm, state, batch):
     cache[key] = rows
 
 
-def _restamp_meta_cache(stm, state):
+def _cached_rows(stm, state):
+    key, _ = _meta_cache_key(state)
+    return _THOUGHT_META_CACHE.get(stm, {}).get(key)
+
+
+def _restamp_meta_cache(stm, state, rows):
     key, _ = _meta_cache_key(state)
     if key is None:
         return
     cache = _THOUGHT_META_CACHE.get(stm)
-    if not cache:
+    if cache is None or rows is None:
         return
-    _, latest_rows = next(reversed(cache.items()))
-    cache[key] = {r: (list(e[0]), [list(w) for w in e[1]], [list(t) for t in e[2]])
-                  for r, e in latest_rows.items()}
+    cache[key] = rows
     while len(cache) > 8:
         cache.pop(next(iter(cache)))
 
 
-def _update_meta_cache_slot(stm, state, row, slot_idx, when, pair):
+def _update_meta_cache_slot(stm, state, row, slot_idx, when, pair, previous):
     key, when_dtype = _meta_cache_key(state)
     if key is None:
         return
     cache = _THOUGHT_META_CACHE.get(stm)
-    if not cache:
+    if cache is None or previous is None:
         return
-    _, latest_rows = next(reversed(cache.items()))
     rows = {r: (list(e[0]), [list(w) for w in e[1]], [list(t) for t in e[2]])
-            for r, e in latest_rows.items()}
+            for r, e in previous.items()}
     entry = rows.get(row)
     if entry is not None:
         entry[0][slot_idx] = True
@@ -114,7 +116,7 @@ def _snapshot_meta_cache(stm):
     key = _meta_cache_key(state)[0] if state is not None else None
     rows = cache.get(key) if key is not None else None
     if rows is None:
-        _, rows = next(reversed(cache.items()))
+        return None
     return {r: (list(e[0]), [list(w) for w in e[1]], [list(t) for t in e[2]])
             for r, e in rows.items()}
 
@@ -264,8 +266,9 @@ def read(stm, when, row):
     gate = torch.arange(len(index), device=index.device) == row
     pair = _row_meta_host(stm, row)[2][slot_idx]
     next_state = chunks.read(state, index, gate)
+    previous = _cached_rows(stm, state)
     stm.set_state(next_state)
-    _restamp_meta_cache(stm, stm.state)
+    _restamp_meta_cache(stm, stm.state, previous)
     meaning = item[1].read()
     return with_slots(meaning, open_slots(meaning), pair=pair)
 
@@ -311,9 +314,10 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
         state, _ = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
             where=(-1.,) * WHERE_WIRES, when=when, truth=truth_val)
         slot_idx = int(avail_i)
+    previous = _cached_rows(stm, stm.state)
     meaning = retain(stm, meaning, when, row, slot_idx, pair=pair)
     stm.set_state(state)
-    _update_meta_cache_slot(stm, stm.state, row, slot_idx, None if existing else when, pair)
+    _update_meta_cache_slot(stm, stm.state, row, slot_idx, None if existing else when, pair, previous)
     return meaning
 
 

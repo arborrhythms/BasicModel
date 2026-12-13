@@ -151,17 +151,20 @@ class EntryRead:
         if len(already):
             missing.append('held_in_stm')
             return tuple(dict.fromkeys(missing))
-        # Only LTM0 owns an episodic time. A relation is a semantic read
-        # whose STM view takes the time of that read, like a new thought.
-        if relation:
-            from ThoughtChunks import _next_when
-            when = point.new_tensor(_next_when(stm, stream))
-        else:
-            when = frame['time'].to(point)
-        if self.when_start is not None:
-            point[self.when_start:self.when_start+4] = when
         if not bool(chunks.room(state)[stream]):
             return ('stm_tree_full',)
+        from ThoughtChunks import _cached_rows, _next_when, _row_meta_host
+        # An idea keeps the time wires of its source. Its STM address can
+        # reuse those wires only while they identify a single occupied node.
+        # Different occurrences can have the same sensory time.
+        read, whens, _, _ = _row_meta_host(stm, stream)
+        occupied = {tuple(stamp) for live, stamp in zip(read, whens) if live}
+        source_when = None if relation else frame['time'].to(state[chunks.WHEN])
+        when = source_when
+        while when is None or tuple(when.tolist()) in occupied:
+            when = state[chunks.WHEN].new_tensor(_next_when(stm, stream))
+        if self.when_start is not None:
+            point[self.when_start:self.when_start+4] = when if relation else source_when
         if cache:
             missing.extend(self.recall_identities((frame,), work=work, stream=stream))
         token = owner.mtm.token_of(occurrence)
@@ -193,7 +196,8 @@ class EntryRead:
         idx_val = int(index[stream])
         retain(stm, meaning, when_vals, stream,
                idx_val, pair=frame['evidence'])
+        previous = _cached_rows(stm, stm.state)
         stm.set_state(state)
         from ThoughtChunks import _update_meta_cache_slot
-        _update_meta_cache_slot(stm, stm.state, stream, idx_val, when_vals, frame['evidence'])
+        _update_meta_cache_slot(stm, stm.state, stream, idx_val, when_vals, frame['evidence'], previous)
         return tuple(dict.fromkeys(missing))
