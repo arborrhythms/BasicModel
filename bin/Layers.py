@@ -10065,6 +10065,12 @@ class ConceptStore(Layer):
         A full row extends onto its tied concept (:meth:`tied_for`); full at the
         top order increments ``statement_drops`` and returns ``None``."""
         self._checked(row, col)
+        if self._thing_columns and self.__dict__.get('_delayed_columns'):
+            from OrderPolicy import validate_dependency
+            source = self.delayed_of_column(col)
+            if source is not None:
+                validate_dependency(self.row_order(row), self.row_order(source),
+                                    ramified=self.ramified_orders)
         row, col = self._raised(int(row), int(col))
         self._reader(row)
         stated_cpu = self._cpu_buf('stated').clone()
@@ -10106,6 +10112,8 @@ class ConceptStore(Layer):
         if below < order - 1:
             return row, self.column_of_row(self.raise_ladder(source, order - 1))
         if below >= order:
+            if not self.ramified_orders and order > 0:
+                return row, self.delayed_column(source)
             return self.raise_ladder(row, below + 1), col
         return row, col
 
@@ -10496,6 +10504,8 @@ class ConceptStore(Layer):
                               missing_keys, unexpected_keys, error_msgs):
         if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
             raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
+        from OrderPolicy import validate_stated
+        validate_stated(self, state_dict.get(prefix + 'stated'))
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
@@ -10508,6 +10518,8 @@ class ConceptStore(Layer):
             raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         if set(saved) != {'orders', 'store'}:
             raise ValueError(self.REFUSED)
+        from OrderPolicy import validate_stated
+        validate_stated(self, saved['store'].get('stated'))
         targets = [(getattr(self, name), saved['store'][name]) for name in self._KEPT]
         lists = []
         cand_updates = []
@@ -10567,6 +10579,8 @@ class ConceptStore(Layer):
         if symbols < 1:
             raise ValueError('the concept store needs room for its symbols')
         layer = cls(symbols + 1 + (n if delayed else 0), n, blocks=blocks, device=device)
+        from OrderPolicy import ramified
+        layer.ramified_orders = ramified()
         layer._thing_columns = True
         layer._room = symbols
         layer._delayed_columns = bool(delayed)

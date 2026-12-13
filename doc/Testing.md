@@ -1744,3 +1744,21 @@ memory. RUN_SLOW=1 included the fullgraph checks. The selection covered
 sentence regions, X18 brick and seat scores, pyramid matching, objective
 ownership, developmental budgets, geometry, attention, narrow gradients
 and carry detachment. Test memory is separate from benchmark memory.
+
+### Item 1.0 ordered STM execution from 9677946698
+
+The CPU checks cover storing role-reversed clauses, Sleep and reload, direct
+recall, pin release, grammar admission, order derivation and serial versus
+batched execution. The execution fixture has ten nodes, three ticks, two
+active streams and one idle stream. Twenty eager iterations measured 1,309.5
+active streams/s serially and 2,314.2 batched, with five versus two calls
+each to Σ and Π. Each schedule used one full graph across zero, one, two
+and four selected roots. These are kernel measurements. No end-to-end
+sentence rate or full-suite result is implied. The concurrent schedule
+remains opt-in as described in the [rollout plan](plans/2026-12-12-item10-recalled-trees.md#branch-implementation-and-rollout).
+
+Bounded CPU receipt `20261212-214450-0a5648` passed all 250 cases in
+13 modules with zero failures and zero skips. The worker peaked at 2.41 GiB
+and ran for 406.3 seconds. This includes the STM roots and document link
+suites, direct recall, order policy, grammar contracts, root execution,
+tree operations, state and WFFs, identity, compiled pushes and sparse weights.

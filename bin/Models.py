@@ -8744,6 +8744,15 @@ class BasicModel(BaseModel):
             fwd["word_part_capacity"] = capacity
         return capacity
 
+    def enable_root_execution(self, *, concurrent=False, ticks=1):
+        """Opt into ordered STM execution. Serial is the reference schedule."""
+        from RootExecution import RootExecutor
+        if not isinstance(ticks, int) or ticks < 1:
+            raise ValueError('root execution requires a positive tick budget')
+        self.root_executor = RootExecutor.from_language(self.languageSpace)
+        self.root_ticks = ticks
+        self.concurrent_roots = bool(concurrent)
+
     def _enable_sentence_regions(self, compile_backend, device_type):
         """Compile the verified fullgraph tensor regions for this model."""
         _is_inductor = compile_backend in ("auto", "inductor")
@@ -22114,7 +22123,7 @@ class BasicModel(BaseModel):
                     continue
                 # The writer plans before it writes, and writes nothing
                 # where the store has not the room.
-                if (store.write_wff(clauses, trust=observation['incoming_trust'],
+                if (store.write_wff(clauses, trust=observation['incoming_trust'], owner=self._concept_owner(),
                                     limit=self.memories_per_sentence) is None
                         and not store.__dict__.get('_writes_deferred', False)):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1

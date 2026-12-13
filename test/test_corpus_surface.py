@@ -57,7 +57,7 @@ def test_native_surface_dispatch_keeps_nested_counts_and_inverts(postposed):
             from Spaces import LanguageOperationChoice
             state = list(model.conceptualSpace.CSLang.state)
             state[chunks.BUFFER][0, :2] = torch.cat((marker, content))
-            state[chunks.STACK][0, :2] = torch.tensor([0, 1])
+            state[chunks.ROOTS][0, :2] = torch.tensor([0, 1])
             state[chunks.DEPTH][0] = 2
             choice = LanguageOperationChoice(marker, torch.tensor([3]), torch.tensor([0]),
                 torch.tensor([indices['swap']]), torch.tensor([True]), torch.ones(1),

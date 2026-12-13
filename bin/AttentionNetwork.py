@@ -186,7 +186,7 @@ class AttentionNetwork(nn.Module):
         if torch.compiler.is_compiling():
             return node_rows(language, stm)
         arguments = getattr(getattr(language, 'parts_of_speech', None), '_value_arguments', None)
-        fields = (0, STMChunks.CHILDREN, STMChunks.OPERATOR, STMChunks.STACK, STMChunks.DEPTH)
+        fields = (0, STMChunks.CHILDREN, STMChunks.OPERATOR, STMChunks.ROOTS, STMChunks.DEPTH)
         if (any(stm[field].is_inference() for field in fields)
                 or (torch.is_tensor(arguments) and arguments.is_inference())):
             return node_rows(language, stm)

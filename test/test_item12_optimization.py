@@ -466,7 +466,7 @@ def test_deferred_round_log_matches_immediate_recording():
     b_list = list(base)
     b_list[STMChunks.DEPTH] = torch.tensor([2, 3], device=dev)
     # The vine counts from the head: the last slot held is the newest.
-    b_list[STMChunks.STACK] = torch.tensor([[0, 1, -1, -1], [0, 1, 2, -1]], dtype=torch.long, device=dev)
+    b_list[STMChunks.ROOTS] = torch.tensor([[0, 1, -1, -1], [0, 1, 2, -1]], dtype=torch.long, device=dev)
     b_list[STMChunks.ROWS] = torch.tensor([[7, 8, -1, -1], [9, 10, 11, -1]], dtype=torch.long, device=dev)
     before_stm = tuple(b_list)
     after_stm = (before_stm[0], torch.tensor([1, 2], device=dev), *before_stm[2:])
@@ -545,10 +545,10 @@ def test_chunk_journal_and_stm_parse_core_parity():
         )
         # Second word so binary compose has two operands
         stm = (stm[0], torch.tensor([2, 2], device=device), *stm[2:])
-        stack = stm[STMChunks.STACK].clone()
+        stack = stm[STMChunks.ROOTS].clone()
         stack[:, 0] = 0
         stack[:, 1] = 1
-        stm = (*stm[:STMChunks.STACK], stack, *stm[STMChunks.STACK + 1:])
+        stm = (*stm[:STMChunks.ROOTS], stack, *stm[STMChunks.ROOTS + 1:])
 
         cand = torch.randn(B, D, device=device, requires_grad=True)
         operands = torch.randn(B, 2, D, device=device, requires_grad=True)
@@ -630,10 +630,10 @@ def test_chunk_journal_and_stm_parse_core_parity():
                         free_ids=free_ids, records=records, _regions=regions,
                     )
                     stm = (stm[0], torch.tensor([2, 2], device=mps), *stm[2:])
-                    stack = stm[STMChunks.STACK].clone()
+                    stack = stm[STMChunks.ROOTS].clone()
                     stack[:, 0] = 0
                     stack[:, 1] = 1
-                    stm = (*stm[:STMChunks.STACK], stack, *stm[STMChunks.STACK + 1:])
+                    stm = (*stm[:STMChunks.ROOTS], stack, *stm[STMChunks.ROOTS + 1:])
                     cand = torch.randn(B, D, device=mps, requires_grad=True)
                     operands = torch.randn(B, 2, D, device=mps, requires_grad=True)
                     refs = torch.tensor([[1, 2], [2, 1]], dtype=torch.long, device=mps)
@@ -726,7 +726,7 @@ def test_stm_buffer_stack_view_and_tree_read_parity():
     state_l = list(base)
     state_l[STMChunks.BUFFER] = buf
     state_l[STMChunks.DEPTH] = depths
-    state_l[STMChunks.STACK] = stack
+    state_l[STMChunks.ROOTS] = torch.tensor([[-1, -1, -1, -1], [1, -1, -1, -1], [1, 2, 0, -1]], device=dev)
     state = tuple(state_l)
 
     torch.testing.assert_close(STMChunks.buffer_stack_view(state), STMChunks.stack_view(state)[STMChunks.BUFFER])
@@ -805,8 +805,7 @@ def test_chunk_journal_percept_band_single_write_parity():
     s_l[STMChunks.WHEN] = torch.randn(B, places, 4, device=dev)
     s_l[STMChunks.DEPTH] = torch.tensor([2, 2], device=dev)
     # The vine counts from the head: slot 0 is the older, slot 1 the end.
-    s_l[STMChunks.STACK] = F.pad(torch.tensor([[0, 1, -1, -1], [0, 1, -1, -1]], dtype=torch.long, device=dev),
-                                 (0, places - cap), value=-1)
+    s_l[STMChunks.ROOTS] = torch.tensor([[0, 1, -1, -1], [0, 1, -1, -1]], dtype=torch.long, device=dev)
     stm = tuple(s_l)
 
     scope = ChunkJournal.empty_scope(stm[0])

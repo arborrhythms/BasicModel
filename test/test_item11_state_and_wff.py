@@ -167,11 +167,11 @@ def _stm_tree(values, children, vine, *, capacity=4, operators=None):
     for slot, (value, pair) in enumerate(zip(values, children)):
         state[STMChunks.BUFFER][0, slot] = value
         state[STMChunks.CHILDREN][0, slot] = torch.tensor(pair)
-        state[STMChunks.EXPRESSION][0, slot] = 0 if pair[0] < 0 else 1
+        state[STMChunks.ROWS][0, slot] = slot if pair[0] < 0 else -1
         if operators is not None:
             state[STMChunks.OPERATOR][0, slot] = operators[slot]
     for place, slot in enumerate(vine):
-        state[STMChunks.STACK][0, slot] = place
+        state[STMChunks.ROOTS][0, place] = slot
     state[STMChunks.DEPTH][0] = len(vine)
     return tuple(state)
 
@@ -320,7 +320,9 @@ def test_the_close_reads_a_record_by_its_named_places():
     from SentenceAttends import REM_TREE, REM_VALID, REM_ROUND, REM_LOSS, staged_clauses
     B, K, N, D = 2, 2, 4, 8
     tree = dict(nodes=torch.randn(B, K, N, D), children=torch.full((B, K, N, 2), -1),
-                operator=torch.full((B, K, N), -1), orders=torch.zeros(B, K, N, dtype=torch.long),
+                operator=torch.full((B, K, N), -1), rows=torch.full((B, K, N), -1),
+                rule=torch.full((B, K, N), -1), refs=torch.zeros(B, K, N, 2, 2, dtype=torch.long),
+                identity=torch.full((B, K, N), -1), heads=torch.zeros(B, K, N, 2, dtype=torch.long),
                 truth=torch.zeros(B, K, N, 2), where=torch.zeros(B, K, N, 4), when=torch.zeros(B, K, N, 4),
                 held=torch.zeros(B, K, N, dtype=torch.bool), root=torch.zeros(B, K, dtype=torch.long))
     tree['held'][..., 0] = True
@@ -375,7 +377,10 @@ def test_an_idea_that_carries_a_time_is_found_by_its_content_and_written_anew():
     assert ltm.write_wff([clause])['roots'] == (row + 1,) and len(ltm) == 2
 
 
-def test_one_tree_keeps_distinct_operand_times_and_unseated_orders():
+def test_one_tree_keeps_distinct_operand_times_and_seated_orders():
+    from test_cs_sparse_weights import _cs, _mint_row
+    from OrderContract import rule_id
+    import weakref
     for difference in ('time', 'order'):
         store = LTM0(24, capacity=8, percept_width=16, content_width=8)
         a = torch.randn(24)
@@ -383,8 +388,13 @@ def test_one_tree_keeps_distinct_operand_times_and_unseated_orders():
         if difference == 'time':
             b[store.when_start] += 1
         clause = _clause_of(_stm_tree([a, b, a + b], [(-1, -1), (-1, -1), (0, 1)], [2]))
-        if difference == 'order':
-            clause['orders'][1] = 2
+        owner = _cs(nS=64, order=3, dim=24)
+        store._concept_owner = weakref.ref(owner)
+        clause['rows'][0] = _mint_row(owner, 0, owner.new_concept())
+        clause['rows'][1] = (_mint_row(owner, 2, owner.new_concept())
+                             if difference == 'order' else clause['rows'][0])
+        clause['operator'][2] = 17
+        clause['rule'][2] = rule_id('part')
         root, = store.write_wff([clause])['roots']
         left, right = store.operands_of(root)
         assert left != right

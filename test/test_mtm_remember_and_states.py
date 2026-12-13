@@ -128,9 +128,10 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         def inspect_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
                           pool_carry=None, rem_carry=None):
             if rem_carry is not None:
-                count, nodes, valid = rem_carry[0], rem_carry[1], rem_carry[10]
+                from SentenceAttends import REM_VALID
+                count, nodes, valid = rem_carry[0], rem_carry[1], rem_carry[REM_VALID]
                 assert valid.shape[1] == 1          # one sentence is remembered in a row
-                assert nodes.shape[:3] == (1, valid.shape[1], held_stack[STMChunks.STACK].shape[1])
+                assert nodes.shape[:3] == (1, valid.shape[1], held_stack[STMChunks.ROWS].shape[1])
                 observed_records.append((
                     int(count[0].item()),
                     int(held_stack[STMChunks.DEPTH][0].item()),

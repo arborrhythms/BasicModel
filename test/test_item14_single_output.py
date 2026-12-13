@@ -585,7 +585,7 @@ def test_j_a_look_and_then_enqueue_leave_one_leaf_at_the_end_of_the_vine(tmp_pat
     assert int(stack[STMChunks.DEPTH][0]) == 1
     held = STMChunks.held(stack)[0].nonzero().reshape(-1).tolist()
     leaf, = held
-    assert int(stack[STMChunks.STACK][0, leaf]) == 0 and stack[STMChunks.CHILDREN][0, leaf].eq(-1).all()
+    assert int(STMChunks.positions(stack)[0, leaf]) == 0 and stack[STMChunks.CHILDREN][0, leaf].eq(-1).all()
     assert int(stack[STMChunks.OPERATOR][0, leaf]) == -1
     # The leaf is the word's: its chunk carries the word's place in the input.
     assert path._held_slot(stack, torch.tensor([True]), torch.tensor([word])).tolist() == [leaf]

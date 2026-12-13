@@ -89,7 +89,7 @@ def test_suspended_verb_resumes_on_a_new_operand_in_both_orders(monkeypatch):
     assert not torch.equal(actual[0], actual[1]) and not torch.equal(actual[0], actual[2])
     assert clause['orders'][rows, root].eq(1).all()
     assert C.orders(state)[:, :2].eq(0).all()
-    assert state[C.EXPRESSION][:, :2].eq(-1).all()
+    assert state[C.RULE][:, :2].eq(-1).all()
     assert torch.autograd.grad(actual.sum(), objects)[0].abs().sum() > 0
 
 

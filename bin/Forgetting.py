@@ -68,6 +68,10 @@ def forget_parts(parts, config, *, retained=(), now=None):
     protected.update(int(ref[1]) for ref in retained
         if ref[:1]==('sym',) and parts.contains(ref[1]))
     protected.update(value for kind,value in parts.protected_references() if kind==RELATION)
+    # Positioned occurrence edges are structural, not observations that
+    # can decay independently of their parent. The whole pass drops them.
+    if hasattr(parts, 'position'):
+        protected.update(row for row in rows if int(parts.position[row]))
     alive=set(rows)
     for row in sorted(rows,key=lambda row:(float(parts.activity[row]),row)):
         if len(alive)<=target:
@@ -91,6 +95,10 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
     from Memory import OCCURRENCE, RELATION
     from MemoryActivity import decay
     references=set(retained_occurrences)
+    # A standalone store may have been recalled by an explicit working
+    # memory in another stream. Its live names still protect the whole tree.
+    from RecalledTrees import protected as pinned_names
+    references.update(('ltm', store.address_domain, name) for name in pinned_names(store))
     mtm=getattr(store.owner(),'mtm',None)
     if mtm is not None:
         references.update(_mtm_roots(mtm, store))

@@ -90,7 +90,8 @@ def chunk_candidates(owner, kind, order, stream):
     def _tkey(t):
         base = t._base if t._base is not None else t
         return (id(base), getattr(base, '_version', None), t.shape, t.storage_offset())
-    state_ver = (_tkey(read_t), _tkey(state[chunks.ROWS]), _tkey(state[chunks.EXPRESSION]), _tkey(state[chunks.BLOCK_ENDS]), _tkey(refs_t))
+    state_ver = (_tkey(read_t), _tkey(state[chunks.ROWS]), _tkey(state[chunks.RULE]),
+                 _tkey(state[chunks.CHILDREN]), _tkey(state[chunks.OPERATOR]), _tkey(state[chunks.BLOCK_ENDS]), _tkey(refs_t))
     cand_cache = _CAND_HOST_CACHE.get(owner)
     if cand_cache is None or cand_cache[0] != state_ver:
         table = torch.stack((

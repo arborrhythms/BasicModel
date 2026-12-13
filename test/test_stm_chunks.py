@@ -23,7 +23,7 @@ def test_tree_holds_eight_nodes_and_drops_the_ninth():
     for value in range(1, 9):
         state, index = put(state, value)
         assert int(index) == value-1
-        assert int(state[chunks.STACK][0, index]) == value-1
+        assert int(chunks.positions(state)[0, index]) == value-1
     state = chunks.read(state, torch.tensor([1]))
     before = tuple(value.clone() for value in state)
     refused, index = put(state, 9)
@@ -114,7 +114,7 @@ def test_close_keeps_one_node_and_leaves_the_state_it_was_given():
     stamp = torch.tensor([[1.,2.,3.,4.]])
     kept = chunks.keep_close(state, torch.tensor([True]), refs=refs, when=stamp)
     assert kept[1].item() == 1
-    assert int(kept[chunks.STACK][0,top]) == 0
+    assert int(chunks.positions(kept)[0,top]) == 0
     assert int(chunks.held(kept).sum()) == 1
     assert kept[0][0,older].eq(0).all() and kept[0][0,recent].eq(0).all()
     torch.testing.assert_close(kept[chunks.REFS][0,top], refs)
