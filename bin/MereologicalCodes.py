@@ -235,8 +235,15 @@ class MereologicalCodes(nn.Module):
             self.placement_dirty[row] = True
 
     @torch.no_grad()
+    def close_context(self, reading, batch=0):
+        """Supply consolidation metadata only. FA cannot place an OA head."""
+        if reading is None:
+            return None, None
+        return self.owner.placement_context(batch), self.reading_key(reading)
+
+    @torch.no_grad()
     def observe_close(self, reading, batch=0, *, with_key=False):
-        """Place the registered sentence once, on its kept close only."""
+        """Standalone named-context exercise outside the sentence loop."""
         if reading is None:
             return (None, None) if with_key else None
         context = self.owner.placement_context(batch)

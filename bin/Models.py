@@ -2809,16 +2809,12 @@ class BaseModel(Mereology, nn.Module):
 
     def _place_observations(self):
         """Apply one shared placement step after the successful training step."""
+        from ConceptPlacement import apply_moves
         owner = self._concept_owner()
-        if getattr(owner, '_online_learning_frozen', False):
-            return
-        from ConceptPlacement import embed_opening
-        from ConceptEvidence import coincidence, simultaneous
-        for rows, evidence, when in getattr(self, '_placement_openings', ()):
-            if when is not None:
-                evidence = simultaneous(evidence, coincidence(when))
-            embed_opening(owner, evidence, evidence.ne(0).any((0, 2, 3)), rows=rows)
+        moves = getattr(self, '_placement_openings', ())
         self._placement_openings = []
+        if moves and not getattr(owner, '_online_learning_frozen', False):
+            apply_moves(owner, moves)
 
     def _adopt_fresh_parameters(self, optimizer):
         """Join lazily enabled readers/predictors before their first backward."""
@@ -21943,7 +21939,6 @@ class BasicModel(BaseModel):
         from HeldConcepts import install as install_held_concepts
         state = (install_held_concepts(state[0],comprehensions),*state[1:])
         self._publish_sentence_scratch(state)
-        placements = []
         # A fragment's leaf is a node, not a word: no word fills its seats.
         fragments = getattr(self, '_sentence_fragment_leaves', None) or ()
         with self.languageSpace.parts_of_speech.batch_word_ids(entries):
@@ -21951,7 +21946,7 @@ class BasicModel(BaseModel):
                 if program is not None:
                     kept_field = self.languageSpace.parts_of_speech.observe_kept(program,
                         self.languageSpace._compose_binary_rules, self.languageSpace._compose_unary_rules,
-                        field=kept_field, stream=b, placements=placements,
+                        field=kept_field, stream=b, placements=False,
                         nodes=fragments[b] if b < len(fragments) else ())
         stage(self, sid, active, kept_field)
         from SentenceField import publish
@@ -22059,7 +22054,7 @@ class BasicModel(BaseModel):
                             getattr(owner, '_field_activated_references', {}).get(b, ()))
                         derived = getattr(owner.similarity_codebook, 'mereology', None)
                         context, key = ((None, None) if derived is None else
-                                        derived.observe_close(entries[b], b, with_key=True))
+                                        derived.close_context(entries[b], b))
                         owner.record_placement_context(b, context, key)
                         consolidate(owner, store, context=context, key=key, batch=b)
                 if row is not None and row != -1 and retain:
@@ -22082,10 +22077,6 @@ class BasicModel(BaseModel):
         if store is not None:
             roots = [silent_roots.get(b, address) for b, address in enumerate(row_addresses)]
             self.conceptualSpace.stm.proprioception.publish_heads(self._sentence_ticks[int(sid)], roots)
-        # All selected links consume the geometry on which their menus were
-        # scored. Move word/argument positions only after those writes finish.
-        for words, occupied in placements:
-            self.languageSpace.parts_of_speech._place_groups(words, occupied)
         fields = []
         registry = _boundary_registry(self)
         from ThoughtClosing import closing_question

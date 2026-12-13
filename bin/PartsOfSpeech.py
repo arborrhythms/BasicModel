@@ -441,7 +441,7 @@ class PartsOfSpeech(nn.Module):
         if not preview:
             if placements is None:
                 self._place_groups(words, occupied)
-            else:
+            elif placements is not False:
                 placements.append((words, occupied))
         return self._occupied_field(field, program, words, occupied, stream, preview=preview) if field is not None else None
 

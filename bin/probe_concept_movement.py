@@ -58,7 +58,7 @@ def capture(model, path):
     owner = model._concept_owner()
     initial = owner.similarity_codebook.mereology.placement.clone()
     records = []
-    place = model._place_observations
+    from IntuitionField import observed
     columns = owner._field_pi_columns
     signals = {}
 
@@ -73,13 +73,15 @@ def capture(model, path):
                 signals[order] = result[0][lo:hi, 0, :, 0].detach().amax(-1)
         return result
 
-    def record():
-        for rows, evidence, when in model._placement_openings:
-            if evidence.shape[1:3] != (1, 2) or not when[0, 0].equal(when[0, 1]):
+    def record(space, field):
+        knowing, rows = observed(space, field)
+        evidence = field.evidence.detach()
+        if space is owner and evidence.shape[1:3] == (1, 2):
+            if not field.when[0, 0].equal(field.when[0, 1]):
                 raise ValueError('expected a simultaneous word and scalar')
             records.append((rows.clone(), evidence.clone(), signals.copy()))
             signals.clear()
-        place()
+        return knowing, rows
 
     optimizer = model.getOptimizer()
     model._optimizer = optimizer
@@ -87,7 +89,7 @@ def capture(model, path):
         group['lr'] = min(group['lr'], ECHO_LEARNING_RATE)
     cases = [c for c in examples('number names', 'train', secrets.randbits(63), 11,
                                  model.inputSpace.scene_shape) if c.task == 'paired word and feeling']
-    with patch.object(model, '_place_observations', record), patch.object(owner, '_field_pi_columns', watch):
+    with patch('IntuitionField.observed', record), patch.object(owner, '_field_pi_columns', watch):
         teach(model, cases, optimizer)
     if len(records) != 11:
         raise ValueError('expected eleven opening observations')

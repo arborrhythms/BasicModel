@@ -90,9 +90,7 @@ def graded_step(model):
     geometry = owner.similarity_codebook.mereology
     rate = float(TheXMLConfig.space('ConceptualSpace', 'placementRate'))
     sigmas = layers(owner)
-    for rows, evidence, when in model._placement_openings:
-        if when is not None:
-            evidence = simultaneous(evidence, coincidence(when))
+    for rows, evidence in model._placement_openings:
         if evidence.shape[1] != 1:
             raise ValueError('this diagnostic requires single-stream lessons')
         observed = evidence.new_zeros(owner.nVectors + 1)
@@ -193,6 +191,9 @@ def trial(config, start, path, arm, rounds):
             stack.enter_context(patch.object(opt, 'step', update))
             stack.enter_context(patch.object(geometry, 'place_rows', place_rows))
             if arm in ('graded', 'isolated'):
+                def capture(owner, evidence, present, *, rows):
+                    return [(rows, evidence)]
+                stack.enter_context(patch('ConceptPlacement.opening_moves', capture))
                 stack.enter_context(patch.object(model, '_place_observations', lambda: graded_step(model)))
             report['rounds'] = []
             for cases in rounds:

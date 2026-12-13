@@ -123,18 +123,18 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None)
 
 
 @torch.no_grad()
-def embed_opening(owner, activity, present, *, rows=None):
+def opening_moves(owner, activity, present, *, rows=None):
     """Shared Sigma parents collect, distinct Pi products disperse."""
     from util import TheXMLConfig
     table = positions(owner)
     rate = float(TheXMLConfig.space('ConceptualSpace', 'placementRate'))
+    moves = []
     if table.shape[1] == 0 or not rate:
-        return
+        return moves
     store = owner._concept_allocator.layer(0)
     occupied = sorted(store._tensor_row_keys)
     frozen = owner._frozen_rows()
-    derived = getattr(owner.similarity_codebook, 'mereology', None)
-    # In-place unit-direction geometric update must stay float32 under AMP autocast.
+    # The unit-direction geometric update must stay float32 under AMP autocast.
     with torch.autocast(device_type=table.device.type, enabled=False):
         strength = activity.detach().to(table.dtype).relu() * present[None, :, None, None].to(table)
         if rows is not None:
@@ -166,10 +166,25 @@ def embed_opening(owner, activity, present, *, rows=None):
             move = observed & weights.gt(0).any(0) & delta.ne(0).any(1)
             original = table.index_select(0, at)
             moved = normalize((direction + rate * delta).relu(), dim=-1)
-            table.index_copy_(0, at, torch.where(move[:, None], moved * original.norm(dim=-1, keepdim=True), original))
-            if derived is not None:
-                derived.placement_dirty[at] |= move
-                derived.placement_witnesses[at] += observed.to(derived.placement_witnesses)
+            moves.append((at, moved * original.norm(dim=-1, keepdim=True), move, observed))
+    return moves
+
+
+@torch.no_grad()
+def apply_moves(owner, moves):
+    """Publish the OA estimate without re-reading trained weights or FA evidence."""
+    table = positions(owner)
+    derived = getattr(owner.similarity_codebook, 'mereology', None)
+    for at, destination, move, observed in moves:
+        current = table.index_select(0, at)
+        table.index_copy_(0, at, torch.where(move[:, None], destination, current))
+        if derived is not None:
+            derived.placement_dirty[at] |= move
+            derived.placement_witnesses[at] += observed.to(derived.placement_witnesses)
+
+
+def embed_opening(owner, activity, present, *, rows=None):
+    apply_moves(owner, opening_moves(owner, activity, present, rows=rows))
 
 
 @torch.no_grad()

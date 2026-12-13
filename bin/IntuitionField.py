@@ -27,10 +27,16 @@ def open_field(model, field, *, bracket=None):
     model._intuition_bracket = bracket
     with torch.no_grad():
         owner._observed_knowing[:len(knowing)].copy_(knowing.detach())
-        if getattr(model, '_sentence_training', False):
-            # Keep the packed observations, before priming or a subsequent
-            # look overwrites the public surface. Delay writes until commit.
-            model._placement_openings.append((rows.detach(), field.evidence.detach(), field.when))
+        if getattr(model, '_sentence_training', False) and not getattr(owner, '_online_learning_frozen', False):
+            # Estimate against the OA geometry and weights, before priming,
+            # focused attention, sentence-close definitions or optimization.
+            from ConceptEvidence import coincidence, simultaneous
+            from ConceptPlacement import opening_moves
+            evidence = field.evidence.detach()
+            if field.when is not None:
+                evidence = simultaneous(evidence, coincidence(field.when))
+            model._placement_openings.extend(opening_moves(
+                owner, evidence, evidence.ne(0).any((0, 2, 3)), rows=rows))
     return field
 
 

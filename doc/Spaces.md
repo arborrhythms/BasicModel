@@ -890,9 +890,10 @@ At each opening, simultaneous activations weight two forces. Shared parent
 membership draws heads together and differences between Pi constituents
 push them apart. A symbol supplies evidence without taking a position.
 The [placement rule](Architecture.md) preserves each head's trusted radius.
-Full receptive fields receive no second sentence-wide context update.
-For named rows, the kept close compares the active context with the
-entire placed inactive background of that order. No examples are sampled.
+Open attention supplies the activations and the current Pi and Sigma
+weights for the movement estimate. The model applies that estimate
+between sentences. No movement is inferred from focused attention or the
+kept parse, and no examples are sampled.
 
 A symbol is also not a synonym for a concept or a whole. A concept is a
 kind, a signed value a Sigma gives; a symbol is a thing, a row of a Pi over

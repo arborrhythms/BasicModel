@@ -380,9 +380,10 @@ expectation term (the prime), never the content term (the meet over content),
 and recurrence or a row's activity, not priming, mints.
 
 **Placement.** Meaning is placed by context, while forms of order zero take
-centroids and a row above order zero carries no perceptual form. At each kept close, and only
-there, `MereologicalCodes.observe_close` places the rows active in the
-sentence's field. Each codebook seat holds a unit for-lane
+centroids and a row above order zero carries no perceptual form. During training, `IntuitionField.open_field` computes each
+move from open attention before priming or focused attention. It freezes
+the proposed direction, the change mask and the observation mask for the
+inter-sentence update. Each codebook seat holds a unit for-lane
 direction `placement[r]`, a witness count and a 32-byte content key; the for
 lane of the cached meaning is that direction scaled by the row's trust radius,
 so an unplaced row reads zero. A seat starts with its own direction. Symbols have no
@@ -414,14 +415,12 @@ clips negative coordinates and renormalizes, preserving the radius.
 Both lanes witness an observation. Only positive evidence attracts or
 disperses. Absent and frozen heads keep their places.
 
-At a kept sentence close, `MereologicalCodes.place_rows` excludes full
-receptive fields from the additional named-context update. For the other
-rows the meet-ratio subgradient compares the active context with the mean
-over **all** placed inactive peers of that order, weighted by the same
-total context mass. An empty context makes no move. Explicit class and
-definition groups retain their same-order centroid pull. No step samples
-negative examples. The collapse audit uses the complete placed inactive
-population as its reference.
+The sentence loop applies those directions after training without
+recomputing them from the new weights. A kept close records consolidation
+metadata. Neither the selected parse nor the argument groups it discovers
+move the heads again. New connections can affect the next opening.
+`ConceptualSpace.placementRate` controls the step and zero disables it.
+The inverse solver reconstructs activations and never writes positions.
 
 **Frozen concepts (`freeze_concept` / `_frozen_concepts`).**
 A concept's relational structure can be FROZEN: no FORMING of new edges, no
@@ -1965,10 +1964,10 @@ The full rows keep their addresses when weights go to zero. The model
 does not copy a concentrated row into another identity or reset it at
 sentence boundaries.
 
-Before priming, the model retains the opening's detached activations and
-physical addresses until the training step. `ConceptPlacement.embed_opening`
-uses coincident activations within each stream and order to update ordinary
-placement directions from one snapshot. Frozen positions remain fixed.
+Before priming, `ConceptPlacement.opening_moves` uses coincident
+activations within each stream and order to estimate new directions from
+one snapshot. Frozen positions remain fixed. `apply_moves` publishes
+the estimate between sentences.
 A live read uses the direction and its current activation. Durable trust
 still determines the stored radius. Look, attention and motor control
 receive the ordinary cognitive field. The post-attention location of a
