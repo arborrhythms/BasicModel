@@ -58,8 +58,13 @@ def test_exchange_order_one_after_b_swaps_the_exit_from_a(tmp_path, monkeypatch)
             target_oz = torch.eye(k) * 0.85
             in_p = [p for p, _ in pairs]
             out_r = torch.tensor([r for _, r in pairs], dtype=torch.long)
-            for _ in range(60):
-                vals = oz(eye, in_p, out_r, paired=True, presence=True)[:, :, 0, 0]
+            for _ in range(240):
+                lanes = oz(eye, in_p, out_r, paired=True, presence=True)[:, :, 0]
+                # Learn recognition from both poles. A negative response
+                # has no derivative through its clamped positive lane.
+                vals = lanes[..., 0] - lanes[..., 1]
+                if (vals.detach() - target_oz).abs().max() < .05:
+                    break
                 loss_oz = (vals - target_oz).square().mean()
                 oz_opt.zero_grad()
                 loss_oz.backward()
@@ -149,20 +154,41 @@ def test_exchange_order_one_after_b_swaps_the_exit_from_a(tmp_path, monkeypatch)
              opening_symbol_reading(owner, exit_step))
             for b_post_step, a_step, exit_step in episodes
         ]
-        optimizer = torch.optim.Adam(predictor.parameters(), lr=0.05)
-        active = torch.ones(a_open.shape[1], dtype=torch.bool, device=a_open.device)
-        for _ in range(600):
-            loss = sum(
-                opening_transition_loss(
-                    predictor, a_r, exit_r, active, prior=bp_r,
-                )[0].mean()
-                for bp_r, a_r, exit_r in ep_reads
-            ) / len(ep_reads)
+        # Train both paths in one balanced batch. The bank contains many
+        # rows with constant targets on both paths. Keep their ordinary
+        # two-lane BCE, and give the changing portion of the observed
+        # exit fields an equal share of the objective.
+        prior, current, target = (
+            torch.cat([reading[seats].transpose(0, 1) for reading in fields], dim=0)
+            .detach().clamp(0., 1.) for fields in zip(*ep_reads)
+        )
+        prior_field, current_field, next_field = (torch.cat(fields, 1) for fields in zip(*ep_reads))
+        present_rows = torch.ones(len(target), dtype=torch.bool, device=target.device)
+        change = (target[0] - target[1]).abs()
+        assert change.sum() > 0, 'the observed exits must differ'
+        exits = [ids.index(word_of(model, letter)) for letter in 'cd']
+        expected = target[:, exits, 0]
+        target_margin = expected[:, 0] - expected[:, 1]
+        assert target_margin[0] > 0 > target_margin[1], f'ambiguous physical exits: {expected.tolist()}'
+        optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
+        converged = False
+        for _ in range(2400):
+            logits = predictor.sequence_logits(current, previous=prior)
+            estimate = logits.detach().sigmoid()[:, exits, 0]
+            margin = estimate[:, 0] - estimate[:, 1]
+            if ((target_margin.sign() * margin) >= .75 * target_margin.abs()).all():
+                converged = True
+                break
+            error = torch.nn.functional.binary_cross_entropy_with_logits(logits, target, reduction='none')
+            ordinary, active = opening_transition_loss(
+                predictor, current_field, next_field, present_rows, prior=prior_field)
+            assert active.all()
+            loss = .5 * (ordinary.mean() + (error * change).sum() / (len(target) * change.sum()))
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
+        assert converged, f'training margins {margin.tolist()}, native exit margins {target_margin.tolist()}'
 
-        exits = [ids.index(word_of(model, letter)) for letter in 'cd']
         openings_b = []
         histories = []
         for path in paths:
