@@ -74,8 +74,8 @@ from space_carrier import SpaceCarrierMixin
 
 
 LanguageOperationChoice = namedtuple(
-    "LanguageOperationChoice", "candidate kind position local_op applied probability action valid log_probability order identity timeline head_role stack_arity chunk action_context reference_witness held_refresh held_bind operator swapped_value swapped_node",
-    defaults=(None, None, None, None, None, None, None, None, None, None, None, None, None, None))
+    "LanguageOperationChoice", "candidate kind position local_op applied probability action valid log_probability order identity timeline head_role stack_arity chunk action_context reference_witness held_refresh held_bind operator swapped_value swapped_node rule_id referent_row",
+    defaults=(None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None))
 """One immutable operation/location choice; only ConceptualSpace applies it."""
 
 
@@ -13618,7 +13618,7 @@ class ConceptualSpace(Space):
         # the write so the persisted buffer carries no autograd history.
         slab = slab.detach()
         buf = stm._buffer
-        order_slab = stm._expression
+        rule_slab = stm._rule
         concept_rows, concept_activations = stm.ensure_reference_state()
         depth_dtype = stm._depth.dtype
         depth_device = stm._depth.device
@@ -13638,10 +13638,10 @@ class ConceptualSpace(Space):
             filled = N
         new_depth = torch.full(
             (B,), int(filled), dtype=depth_dtype, device=depth_device)
-        stm._depth = new_depth
+        stm.set_window_depth(new_depth)
         # A parallel slab has no per-position derivation metadata at this
         # boundary. Mark it explicitly unknown rather than calling it order 0.
-        order_slab.fill_(-1)
+        rule_slab.fill_(-1)
         concept_rows.fill_(-1)
         concept_activations.zero_()
         if B > 0 and not torch.compiler.is_compiling():
@@ -13682,10 +13682,8 @@ class ConceptualSpace(Space):
         # both the SymbolSubSpace-attached and fallback paths uniformly).
         buf = stm._buffer
         depth = stm._depth
-        order_slab = stm._expression
+        rule_slab = stm._rule
         concept_slab, activation_slab = stm.ensure_reference_state()
-        order_rows = stm._coerce_order_rows(
-            order, B, buf.device)
         concept_rows = stm._coerce_concept_rows(
             concept_row, B, buf.device)
         concept_activations = stm._coerce_concept_activations(
@@ -13727,12 +13725,12 @@ class ConceptualSpace(Space):
         def rolled(row, slab):
             return torch.cat([row.unsqueeze(1), slab[:, :cap - 1], slab[:, cap:]], dim=1)
         stm._buffer = rolled(idea, buf)
-        stm._expression = rolled(torch.where(concept_rows >= 0, -1, order_rows), order_slab)
+        stm._rule = rolled(torch.full_like(concept_rows, -1), rule_slab)
         stm._concept_rows = rolled(concept_rows, concept_slab)
         stm._concept_activations = rolled(concept_activations, activation_slab)
         # depth_b -> min(depth_b + 1, cap): clamp reproduces the old
         # per-row ``new_depth[b] = d + 1`` (below cap) / ``d`` (at cap).
-        stm._depth = torch.clamp(depth + 1, max=cap)
+        stm.set_window_depth(torch.clamp(depth + 1, max=cap))
         # Host-side depth high-watermark (used by snapshot() sizing).
         # Pure host-int arithmetic -- no tensor read -- mirroring the
         # per-word-step bookkeeping in ``_per_word_body_step``: each push
@@ -13776,7 +13774,7 @@ class ConceptualSpace(Space):
             return
         buf = stm._buffer
         depth = stm._depth
-        order_slab = stm._expression
+        rule_slab = stm._rule
         concept_rows, concept_activations = stm.ensure_reference_state()
         new_depth = depth.clone()
         for b in range(B):
@@ -13786,18 +13784,18 @@ class ConceptualSpace(Space):
                 # freed.
                 buf[b, 1 : cap] = buf[b, : cap - 1].clone()
                 buf[b, 0].zero_()
-                order_slab[b, 1:cap] = order_slab[b, :cap - 1].clone()
+                rule_slab[b, 1:cap] = rule_slab[b, :cap - 1].clone()
                 concept_rows[b, 1:cap] = (
                     concept_rows[b, :cap - 1].clone())
                 concept_activations[b, 1:cap] = (
                     concept_activations[b, :cap - 1].clone())
-                order_slab[b, 0] = -1
+                rule_slab[b, 0] = -1
                 concept_rows[b, 0] = -1
                 concept_activations[b, 0] = 0
                 new_depth[b] = cap - 1
             # else: below capacity -- there is already a free slot 0,
             # nothing falls off, depth unchanged.
-        stm._depth = new_depth
+        stm.set_window_depth(new_depth)
 
 
 
@@ -15031,7 +15029,7 @@ class ConceptualSpace(Space):
         if self._order0_inventory_row(r):
             raise ValueError('an order-zero concept reads basic percepts in the order-zero Sigma, '
                              'not the concept store')
-        if int(col) == r:
+        if int(col) == r and _concept_alloc_of(self).layer(0).ramified_orders:
             raise ValueError('self-edge: a concept cannot be its own part')
         things = ((None,) if int(col) == int(self.nVectors)
                   else self.things_reading(r, int(col)))
@@ -15060,6 +15058,11 @@ class ConceptualSpace(Space):
         read at any order above zero: containment within an order."""
         r = int(row)
         if thing is not None:
+            store = _concept_alloc_of(self).layer(0)
+            if thing[0] == 'sym' and not store.ramified_orders:
+                source = store.column_row(store.column_of_thing(thing))
+                if source is not None and self._row_order(source) >= self._row_order(r):
+                    thing = ('delayed', source)
             self._check_thing_order(r, thing)
         # Frozen definition: no FORMING of new connections on its row.
         if getattr(self, "_frozen_concepts", None) and r in self._frozen_rows():
@@ -15077,14 +15080,11 @@ class ConceptualSpace(Space):
         order = self._row_order(int(row))
         if order < 1:
             raise ValueError('a kind of order zero is read in the order-zero Sigma')
-        if thing[0] == 'delayed':
-            # A symbol one step back is read by a kind of any order above
-            # zero: containment within an order is read one step back, and
-            # an entry on it gives no order.
-            if self._row_order(int(thing[1])) is None:
-                raise ValueError(f'row {thing[1]} holds no concept to read one step back')
-            return
         store = _concept_alloc_of(self).layer(0)
+        if thing[0] == 'delayed':
+            from OrderPolicy import validate_dependency
+            validate_dependency(order, self._row_order(thing[1]), ramified=store.ramified_orders)
+            return
         orders = set()
         # Each row the symbol's Pi reads, its own first: a row's order is
         # its block's.
@@ -15115,7 +15115,7 @@ class ConceptualSpace(Space):
             # Every row's symbol is its own: a ladder's rung and a tied
             # concept are read by theirs, as a named concept is.
             return (('sym', source),) if store.symbol_table.is_made(source) else ()
-        if store.__dict__.get('_delayed_columns') and source != reader:
+        if store.__dict__.get('_delayed_columns') and not store.ramified_orders:
             return (('delayed', source),)
         return ()
 
@@ -15228,7 +15228,8 @@ class ConceptualSpace(Space):
         back as well as now (``architecture.perceptDelay``; item 1.4)."""
         held = self.__dict__.get('_percept_delay_on')
         if held is None:
-            held = bool(TheXMLConfig.get('architecture.perceptDelay', default=False))
+            held = (bool(TheXMLConfig.get('architecture.perceptDelay', default=False))
+                    or not bool(TheXMLConfig.get('architecture.ramifiedOrders', default=True)))
             object.__setattr__(self, '_percept_delay_on', held)
         return held
 

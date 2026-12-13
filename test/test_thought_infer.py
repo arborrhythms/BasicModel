@@ -55,7 +55,7 @@ def test_chunk_truth_exact_address_clear_and_episode_focus_on_the_tree():
     pointer = stm._live_chunk_truth.data_ptr()
     assert len(focus) == 4
     index = int(chunks.locate(stm.state, focus, band=chunks.WHEN)[0])
-    assert int(stm.state[chunks.STACK][0, index]) >= 0
+    assert int(chunks.positions(stm.state)[0, index]) >= 0
     deposited = []
     entries = chunks.entries(stm.state)
     for number in range(entries - 1):
@@ -71,7 +71,7 @@ def test_chunk_truth_exact_address_clear_and_episode_focus_on_the_tree():
     assert int(chunks.locate(stm.state, bindings(held[0])['_chunk_when'], band=chunks.WHEN)[0]) >= 0
     memory.finish_thought(memory.thought_state().contexts[0].meaning)
     # The focus stays a node of the tree until the tree is cleared.
-    assert int(stm.state[chunks.STACK][0, index]) >= 0
+    assert int(chunks.positions(stm.state)[0, index]) >= 0
     stm.clear(hard=False)
     assert int(chunks.locate(stm.state, focus, band=chunks.WHEN)[0]) == -1
     state = chunks.clear(stm.state, torch.ones_like(stm.state[chunks.READ], dtype=torch.bool))

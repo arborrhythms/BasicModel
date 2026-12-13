@@ -39,13 +39,13 @@ def choice(kind, gate, *, candidate=None, position=0, local_op=0):
 
 
 def tokens(state, nodes):
-    """The order recorded at each node: a word's token."""
-    return [int(C.orders(state)[0, n]) for n in nodes]
+    """Read each token from its one-hot word vector."""
+    return [int(state[C.BUFFER][0, n].sum()) for n in nodes]
 
 
 def read_order(state, row=0):
     order = C.leaf_order(state)[row]
-    return [int(C.orders(state)[row, n]) for n in order.tolist() if n >= 0]
+    return [int(state[C.BUFFER][row, n].sum()) for n in order.tolist() if n >= 0]
 
 
 def three(gate=None):
@@ -60,9 +60,9 @@ def test_vine_counted_from_head_newest_at_end():
     state = three()
     head = C.at(state, int(state[C.DEPTH][0]) - 1)
     assert int(state[C.DEPTH][0]) == 3
-    assert int(state[C.STACK][0, head[0]]) == 0
+    assert int(C.positions(state)[0, head[0]]) == 0
     assert tokens(state, [int(head[0]), int(C.at(state)[0])]) == [10, 12]
-    assert int(state[C.STACK][0, C.at(state)[0]]) == 2
+    assert int(C.positions(state)[0, C.at(state)[0]]) == 2
     assert read_order(state) == [10, 11, 12]
 
 
@@ -75,7 +75,7 @@ def test_push_drops_new_node_with_eight_on_the_vine():
     before = tuple(value.clone() for value in state)
     state, index = C.deposit(state, word(28), gate, order=28)
     assert int(index[1]) == -1
-    for field in (C.STACK, C.CHILDREN, C.EXPRESSION, C.DEPTH):
+    for field in (C.ROOTS, C.CHILDREN, C.RULE, C.DEPTH):
         assert torch.equal(state[field], before[field])
     assert read_order(state, 1) == list(range(20, 28))
 
@@ -94,7 +94,7 @@ def test_what_a_rule_made_leaves_the_count_of_eight():
 
 def test_the_tree_is_stored_in_twice_the_vine():
     state = empty()
-    assert state[C.STACK].shape[1] == C.nodes(8) == 16
+    assert state[C.ROWS].shape[1] == C.nodes(8) == 16
     gate = torch.tensor([True, True])
     for token in range(20, 28):
         state = push(state, token, gate)
@@ -116,7 +116,7 @@ def test_binary_rule_leaves_one_node_over_the_last_two():
     assert state[C.CHILDREN][0, node].tolist() == [previous, end]
     assert int(C.held(state)[0].sum()) == 4
     assert torch.equal(state[C.BUFFER][0, node], torch.ones(WIDTH))
-    assert int(state[C.STACK][0, end]) == -1 and int(state[C.STACK][0, previous]) == -1
+    assert int(C.positions(state)[0, end]) == -1 and int(C.positions(state)[0, previous]) == -1
     assert read_order(state) == [10, 11, 12]
 
 
@@ -129,7 +129,7 @@ def test_unary_rule_leaves_its_node_over_the_last_entry():
     before = state[C.BUFFER][0, end].clone()
     state = C.apply_choice(state, choice(2, torch.tensor([True, True]), candidate=torch.ones(2, WIDTH)))
     node = int(C.at(state)[0])
-    assert node != end and int(state[C.STACK][0, end]) == -1
+    assert node != end and int(C.positions(state)[0, end]) == -1
     assert state[C.CHILDREN][0, node].tolist() == [end, -1]
     assert state[C.CHILDREN][0, end].tolist() == [-1, -1]
     assert torch.equal(state[C.BUFFER][0, node], torch.ones(WIDTH))
@@ -145,7 +145,7 @@ def test_whole_sentence_reduces_to_one_node_at_the_root():
     for _ in range(2):
         state = C.apply_choice(state, choice(1, torch.tensor([True, True])))
     root = int(C.at(state)[0])
-    assert int(state[C.DEPTH][0]) == 1 and int(state[C.STACK][0, root]) == 0
+    assert int(state[C.DEPTH][0]) == 1 and int(C.positions(state)[0, root]) == 0
     assert int(C.held(state)[0].sum()) == 5
     assert read_order(state) == [10, 11, 12]
 
@@ -160,7 +160,7 @@ def test_rule_with_every_place_held_places_nothing():
     state = push(state, 28, gate)
     before = tuple(value.clone() for value in state)
     state = C.apply_choice(state, choice(1, gate))
-    for field in (C.STACK, C.CHILDREN, C.BUFFER, C.DEPTH, C.READ):
+    for field in (C.ROOTS, C.CHILDREN, C.BUFFER, C.DEPTH, C.READ):
         assert torch.equal(state[field], before[field])
 
 
@@ -187,7 +187,7 @@ def test_swap_with_no_binary_node_changes_nothing():
 def test_the_root_is_the_head_of_the_vine():
     state = three(torch.tensor([True, False]))
     root = C.root(state)
-    assert int(C.orders(state)[0, root[0]]) == 10
+    assert int(state[C.BUFFER][0, root[0]].sum()) == 10
     assert int(root[1]) == -1
 
 
@@ -300,7 +300,7 @@ def test_reading_replays_a_swap_of_the_node_it_names():
 
 def _prefix_by_hand(state, row):
     """Each vine entry's subtree from the head, a node before its left and right."""
-    children, stack = state[C.CHILDREN][row].tolist(), state[C.STACK][row].tolist()
+    children, stack = state[C.CHILDREN][row].tolist(), C.positions(state)[row].tolist()
     order = []
 
     def visit(node):

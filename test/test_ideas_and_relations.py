@@ -76,89 +76,69 @@ def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoi
     width = WHERE_WIRES + WHEN_WIRES + 8
     store = LongTermMemory(width, capacity=16, percept_width=WHERE_WIRES + WHEN_WIRES, relation_capacity=16)
 
-    # Stored orders across -1, 0, 1, 2, 3 without needing referent fallback when order >= 0.
-    rows = []
-    for k, ord_val in enumerate((-1, 0, 1, 2, 3)):
+    # Order follows identity through all four seat blocks. Even a supplied
+    # stale order cannot override the identity. No sidecar on a null tag.
+    import weakref
+    from test_cs_sparse_weights import _cs, _mint_row
+    owner = _cs(nS=64, order=3, dim=width)
+    store._concept_owner = weakref.ref(owner)
+    rows, identities = [], []
+    for k in range(4):
+        symbol = owner.new_concept()
+        _mint_row(owner, k, symbol)
+        identities.append(symbol)
         vec = torch.zeros(width)
-        vec[WHERE_WIRES + WHEN_WIRES + k] = 1.0
-        idx = store.append_idea(vec, trust=0.8, order=ord_val)
-        rows.append(idx)
-        assert int(store.order[idx]) == ord_val
-        expected_resolved = 0 if ord_val == -1 else ord_val
-        assert store.order_of_row(idx) == expected_resolved
-
-    # Verify _ensure_observations cache uses unseated expression witnesses.
+        vec[WHERE_WIRES + WHEN_WIRES + k] = 1.
+        row = store.append_idea(vec, trust=.8, order=99, referent=('sym', symbol))
+        rows.append(row)
+        assert store.order_of_row(row) == k == int(store.order[row])
     store._ensure_observations()
     assert store._coordinate_counts.shape == (4, width)
-    assert float(store._coordinate_counts[3, WHERE_WIRES + WHEN_WIRES + 4]) == 1.0
-
-    # recall_intension(..., order=k) matches strictly the requested conceptual order.
-    for k in (0, 1, 2, 3):
-        query = torch.zeros(width)
-        query[WHERE_WIRES + WHEN_WIRES + (k + 1)] = 1.0
-        scores, indices = store.recall_intension(query, order=k, min_score=0.1)
-        assert int(indices[0]) == rows[k + 1] and float(scores[0]) > 0.9
+    assert float(store._coordinate_counts[3, WHERE_WIRES + WHEN_WIRES + 3]) == 1.
+    for k in range(4):
+        scores, indices = store.recall_intension(store.slots[rows[k]], order=k, min_score=.1)
+        assert int(indices[0]) == rows[k] and float(scores[0]) > .9
         assert bool((indices[1:] == -1).all())
-
-    # Checkpoint roundtrip preserves order, and missing 'order' backfills to -1.
     saved = {k: v.clone() for k, v in store.state_dict().items()}
+    assert 'order' not in saved
     reloaded = LongTermMemory(width, capacity=16, percept_width=WHERE_WIRES + WHEN_WIRES, relation_capacity=16)
+    reloaded._concept_owner = weakref.ref(owner)
     reloaded.load_state_dict(saved)
-    assert reloaded.order[:5].tolist() == [-1, 0, 1, 2, 3]
-
-    assert "order" not in saved
-    legacy_saved = {k: v.clone() for k, v in saved.items()}
-    legacy_saved["referent"][:, 1] = -1  # legacy unseated rows without witnesses
-    backfilled = LongTermMemory(width, capacity=16, percept_width=WHERE_WIRES + WHEN_WIRES, relation_capacity=16)
-    backfilled.load_state_dict(legacy_saved)
-    assert backfilled.order[:5].tolist() == [-1, -1, -1, -1, -1]
-
-    # compact_rows preserves remaining orders and resets unused tail entries to -1.
-    store.compact_rows([rows[2], rows[4]])
-    assert len(store) == 2
-    assert store.order[:2].tolist() == [1, 3]
-    assert bool((store.order[2:] == -1).all())
-
-    # reset() clears order entries back to -1.
+    assert reloaded.order[:4].tolist() == [0, 1, 2, 3]
+    reloaded.compact_rows([rows[1], rows[3]])
+    assert len(reloaded) == 2
+    assert reloaded.order[:2].tolist() == [1, 3]
+    assert bool((reloaded.order[2:] == -1).all())
     store.reset()
     assert len(store) == 0
     assert bool((store.order == -1).all())
 
-    # Working Ideas -> LongTermMemory.consolidate_idea -> LongTermMemory retains order.
     working = Ideas(width, capacity=8, percept_width=0, relation_capacity=8, address_domain="stm-v1", working=True)
-    m = ConceptualMeaning.from_description(torch.ones(width) * 0.5)
-    w_row = working.append_meaning(m, order=3)
+    working._concept_owner = weakref.ref(owner)
+    m = ConceptualMeaning.from_description(torch.ones(width) * .5)
+    w_row = working.append_meaning(m, order=0, referent=('sym', identities[3]))
     assert int(working.order[w_row]) == 3
-    ltm_row = store.consolidate_idea(working, working.row_name(w_row), (0.9, 0.0), None, None, 1.0)
+    ltm_row = store.consolidate_idea(working, working.row_name(w_row), (.9, 0.), ('sym', identities[3]), None, 1.)
     assert int(store.order[ltm_row]) == 3
-
-    # retain_idea_batch copies order directly across working Ideas -> LongTermMemory.
-    w2 = working.append_idea(torch.ones(width) * 0.25, trust=0.7, order=2)
-    rows_t = torch.tensor([w2], dtype=torch.long)
+    w2 = working.append_idea(torch.ones(width) * .25, trust=.7, referent=('sym', identities[2]))
+    rows_t = torch.tensor([w2])
     retained = store.retain_idea_batch([(working, rows_t, working.row_names[rows_t], working.referent[rows_t])])
-    assert len(retained) == 1
     assert int(store.order[list(retained)[0]]) == 2
 
 
-def test_memory_consolidation_keeps_unseated_expression_order():
+def test_memory_consolidation_discards_unseated_expression_order():
     import MemoryConsolidation
     from part_fixtures import native_store
 
     store, _ = native_store(width=4, capacity=16, order_limit=4, episodic_concepts=1)
-    idx = store.append_idea(torch.tensor([1.0, 0.5, 0.0, 0.0]), trust=1.0, surprise=0.95, order=2)
+    idx = store.append_idea(torch.tensor([1., .5, 0., 0.]), trust=1., surprise=.95, order=2)
+    assert store.referent[idx].tolist() == [0, -1]
     owner = store._concept_owner()
-    alloc = owner._concept_allocator
+    # With no members this is a primitive. No order survives to override it.
+    assert store.order_of_row(idx) == 0
     promoted = MemoryConsolidation.consolidate(owner, store, rows=[idx], written_now=True)
     assert len(promoted) == 1
-    symbol = store.referent_of(idx)[1]
-    assert alloc.order_of(symbol) == 2
-
-    # With stored order == -1 and an empty episodic slot row, falls back to concrete order 0.
-    idx_unset = store.append_idea(torch.tensor([0.2, 0.8, 0.0, 0.0]), trust=1.0, surprise=0.95, order=-1)
-    promoted2 = MemoryConsolidation.consolidate(owner, store, rows=[idx_unset], written_now=True)
-    assert len(promoted2) == 1
-    symbol2 = store.referent_of(idx_unset)[1]
-    assert alloc.order_of(symbol2) == 0
+    assert owner._concept_allocator.order_of(store.referent_of(idx)[1]) == 0
 
 
 def test_stm_exports_and_retrieved_cache():
@@ -172,7 +152,7 @@ def test_stm_exports_and_retrieved_cache():
         stm._live_buffer[0, 1] = torch.ones(6) * 2.0
         stm._live_buffer[0, 2] = torch.ones(6) * 3.0
         stm._live_chunk_children[0, 2] = torch.tensor([0, 1])
-        stm._live_chunk_stack[0, 2] = 0
+        stm._live_chunk_vine[0, 0] = 2
         stm._live_depth[0] = 1
     out_ideas, out_rels = stm.export_ideas_relations(stream=0)
     assert isinstance(out_ideas, Ideas) and out_ideas._working_mode
@@ -235,15 +215,15 @@ def test_recall_and_consolidation_follow_seat_despite_stale_checkpoint_order():
     assert owner.symbol_order(store.referent_of(0)[1]) == 2
 
 
-def test_stm_uses_current_seat_and_preserves_unseated_expression_through_reset():
+def test_stm_uses_current_seat_and_leaves_unknown_expression_untyped():
     from Memory import STMChunks as C
     state = C.empty(2, 3, 4, order_caps=(2, 0, 3))
     gate = torch.ones(2, dtype=torch.bool)
     state, _ = C.deposit(state, torch.ones(2, 4), gate, row=torch.tensor([2, -1]), order=1)
-    assert C.orders(state)[:, 0].tolist() == [2, 1]
-    assert state[C.EXPRESSION][:, 0].tolist() == [-1, 1]
+    assert C.orders(state)[:, 0].tolist() == [2, -1]
+    assert state[C.RULE][:, 0].tolist() == [-1, -1]
     state[C.ROWS][0, 0] = 0
-    assert C.clause(state)['orders'][:, 0].tolist() == [0, 1]
+    assert C.clause(state)['orders'][:, 0].tolist() == [0, -1]
     state = C.soft_reset_rows(state, torch.tensor([True, False]))
-    assert C.orders(state)[:, 0].tolist() == [-1, 1]
+    assert C.orders(state)[:, 0].tolist() == [-1, -1]
     assert state[C.BLOCK_ENDS].tolist() == [[2, 2, 5], [2, 2, 5]]

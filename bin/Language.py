@@ -683,9 +683,9 @@ class Grammar:
          'operand_kinds', 'effect_writes', 'relation_kind', 'scope_transparent',
          'polarity_effect', 'same_reference_idempotent',
          'effect_reads', 'field_eligible', 'case_head_role',
-         'footprint_reads', 'footprint_writes', 'determiner_mode', 'substrate', 'mandatory', 'semantic_operand', 'order_delta', 'kernel_index', 'stm_field', 'sentence'],
+         'footprint_reads', 'footprint_writes', 'determiner_mode', 'substrate', 'mandatory', 'semantic_operand', 'order_delta', 'kernel_index', 'stm_field', 'sentence', 'order_contract', 'rule_id'],
     )
-    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, 0, (), (), None, False, False, None, 0, None, False, None)
+    RuleDef.__new__.__defaults__ = (0, 0, False, None, None, (), (), None, 0, None, None, (), (), None, False, None, False, (), False, 0, (), (), None, False, False, None, 0, None, False, None, None, -1)
 
     @staticmethod
     def _declared_rule(rule):
@@ -842,6 +842,7 @@ class Grammar:
         """
         self.rules = []
         self.rules_upward = []
+        self.order_contracts = {}
         self.rules_downward = []
         # The model-selected source of thought-action identity.  Structural
         # compose/generate families supply the shared contracts, but only the
@@ -1118,6 +1119,7 @@ class Grammar:
         :func:`compile_grammar` (operator calls with their face,
         per-operator formals)."""
         self.rules_upward = []
+        self.order_contracts = {}
         self.rules_downward = []
         self.ps_rules_upward = []
         self.ps_rules_downward = []
@@ -1570,6 +1572,20 @@ class Grammar:
                             or result not in outputs):
                         raise ValueError(f"invalid sentence signature for {implementation}: {attributes['sentence']}")
                     rule = rule._replace(sentence=(*inputs, result))
+                if 'orders' in attributes or 'openRoles' in attributes:
+                    from OrderContract import Contract, register
+                    if not rule.sentence or 'orders' not in attributes:
+                        raise ValueError('order declaration requires sentence categories and orders')
+                    typed = Contract.parse(rule.method_name, rule.sentence, attributes['orders'],
+                                           attributes.get('openRoles', 0))
+                    for spelling in (implementation, rule.method_name):
+                        if self.order_contracts.setdefault(spelling, typed) != typed:
+                            raise ValueError(f'ambiguous order declarations for {spelling}')
+                    rule = rule._replace(order_contract=typed, rule_id=register(typed))
+                elif target is self.rules_downward and implementation in self.order_contracts:
+                    from OrderContract import register
+                    typed = self.order_contracts[implementation]
+                    rule = rule._replace(order_contract=typed, rule_id=register(typed))
                 if 'stm' in attributes:
                     if (attributes['stm'] != 'field' or target is not self.rules_upward or rule.arity not in (1, 2)
                             or not getattr(contract, 'field_only', False)):
@@ -7588,7 +7604,7 @@ class OperationSelectionLayer(nn.Module):
 
     def rule_legality(self, x, *, depth=None, slots=1, allowance=None,
                       rounds_left=None, load_depth=None, reference_data=None,
-                      previous_unary=None, closing=False, swap_ready=None):
+                      previous_unary=None, closing=False, swap_ready=None, typed_menu=None):
         """``[B, C + 1]`` bool: the compose rules open at the end of the vine
         (without evaluating operators or scorer weights), and whether STOP is legal."""
         B, N, _ = x.shape
@@ -7625,6 +7641,9 @@ class OperationSelectionLayer(nn.Module):
         else:
             binary_ok = binary_ok & reference_data['binary_valid']
             unary_ok = unary_ok & reference_data['unary_valid']
+        if typed_menu is not None:
+            binary_ok = binary_ok & typed_menu[0].index_select(-1, bi)
+            unary_ok = unary_ok & typed_menu[1].index_select(-1, ui)
         owner = getattr(self, '_rule_owner', None)
         if owner is not None and len(owner._compose_binary_rules) == self.r_reduce \
                 and len(owner._compose_unary_rules) == self.r_apply:
@@ -7670,7 +7689,7 @@ class OperationSelectionLayer(nn.Module):
                 previous_unary=None, stop_exact=None, operand_activations=None,
                 operand_content_activations=None, operand_identities=None, operand_orders=None, policy_grad=True,
                 expectation_prime=None, candidate_orders=None, closing=False, symbol_read=None, swap_ready=None,
-                only_rule=None):
+                only_rule=None, typed_menu=None):
         """One choice over the rules at the end of the vine (plan 2026-12-03,
         3.2 and 3.4): a binary rule needs the last two entries, a unary rule
         the last, and swap a node a binary rule made anywhere in the tree
@@ -7828,6 +7847,9 @@ class OperationSelectionLayer(nn.Module):
             unary_scores = unary_scores.masked_fill(~reference_data['unary_valid'], -torch.inf)
             binary_scores = torch.where(binary_dummy[None, None] & reference_data['binary_valid']
                                         & torch.isfinite(binary_scores), 0., binary_scores)
+        if typed_menu is not None:
+            binary_scores = binary_scores.masked_fill(~typed_menu[0].index_select(-1, bi), -torch.inf)
+            unary_scores = unary_scores.masked_fill(~typed_menu[1].index_select(-1, ui), -torch.inf)
         owner = getattr(self, '_rule_owner', None)
         if owner is not None and len(owner._compose_binary_rules) == self.r_reduce \
                 and len(owner._compose_unary_rules) == self.r_apply:
@@ -11984,6 +12006,12 @@ class LanguageSpace(nn.Module):
             self, "_compose_unary_rules", snapshot_compose_rules(unary_ids, 1))
         object.__setattr__(
             self, "_compose_binary_rules", snapshot_compose_rules(binary_ids, 2))
+        for label, entries in (('binary', self._compose_binary_rules),
+                               ('unary', self._compose_unary_rules)):
+            self.register_buffer(f'_{label}_contracts', torch.tensor(
+                [rule.rule_id for rule in entries] or [-1], dtype=torch.long), persistent=False)
+        self._typed_orders = any(rule.rule_id >= 0
+                                 for rule in (*self._compose_binary_rules, *self._compose_unary_rules))
         from ParseForest import validate_catalog
         self._parse_interfaces = validate_catalog(self._compose_binary_rules, self._compose_unary_rules)
         from ClauseScope import ClauseScope
@@ -12211,6 +12239,9 @@ class LanguageSpace(nn.Module):
         lowers it."""
         groups = (self._compose_binary_rules, self._compose_unary_rules,
                   getattr(self, '_generate_binary_rules', ()), getattr(self, '_generate_unary_rules', ()))
+        generate_contracts = [getattr(rule, 'rule_id', -1) for group in groups[2:] for rule in group]
+        self.register_buffer('_reverse_contracts', torch.tensor(generate_contracts, dtype=torch.long),
+                             persistent=False)
         thoughts = tuple(getattr(operation, 'semantic_id', None)
                          for operation in getattr(TheGrammar, 'thought_operations', ()))
         operations = getattr(self.language_layer, 'operation_layer', None)
@@ -12851,7 +12882,7 @@ class LanguageSpace(nn.Module):
             )
             cached = self.__dict__.get('_legality_prep_cache')
             if cached is not None and cached[0] == prep_key:
-                window, window_depth, depth, references, prev_unary_g, swap_ready = cached[2]
+                window, window_depth, depth, references, prev_unary_g, swap_ready, typed_menu = cached[2]
                 B = window.shape[0]
                 limit = slots if torch.is_tensor(slots) and slots.device == window.device else torch.as_tensor(slots, device=window.device)
                 stop_slots = torch.where(depth <= limit, window.shape[1], 0)
@@ -12859,14 +12890,16 @@ class LanguageSpace(nn.Module):
                     window, depth=window_depth, slots=stop_slots,
                     allowance=slots if allowance is None else allowance,
                     rounds_left=rounds_left, load_depth=depth, closing=closing,
-                    reference_data=references, previous_unary=prev_unary_g, swap_ready=swap_ready)
+                    reference_data=references, previous_unary=prev_unary_g, swap_ready=swap_ready, typed_menu=typed_menu)
                 gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
                 return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         original = state
         # Grammar reads each idea of STM as the whole intension it is.
         model = self._symbol_space.conceptualSpace._model
         chunks = state
-        state, stack_idx = STMChunks.stack_view_with_indices(chunks)
+        from OrderContract import tree_types
+        order, category = tree_types(chunks)
+        state, stack_idx = STMChunks.stack_view_with_indices(chunks, orders=order)
         buffer, depth = state[:2]
         B, K, D = buffer.shape
         n = min(2, K)
@@ -12883,6 +12916,12 @@ class LanguageSpace(nn.Module):
         denotations = tuple(OrderReference(window_ids[:, i], window_timelines[:, i]) for i in range(n))
         window = buffer.gather(1, source[..., None].expand(B, n, D))
         physical = stack_idx.gather(1, source)
+        typed_menu = None
+        if getattr(self, '_typed_orders', False):
+            from OrderContract import menu
+            categories = category.gather(1, physical.clamp_min(0))
+            typed_menu = menu(self._binary_contracts, self._unary_contracts,
+                              window_orders, categories, chunks[STMChunks.BLOCK_ENDS])
         _, window, held_refresh = STMChunks.refresh(chunks, physical, window_active, witness=True)
         # Native leaves carry their projection coefficient separately. A wide
         # cube value is a present working identity, not a unit direction:
@@ -12966,7 +13005,7 @@ class LanguageSpace(nn.Module):
                 self.__dict__['_legality_prep_cache'] = (
                     prep_key,
                     (state_tensors, reference_scope, previous_unary, raw_bank),
-                    (window, window_depth, depth, references, prev_unary_g, swap_ready),
+                    (window, window_depth, depth, references, prev_unary_g, swap_ready, typed_menu),
                 )
             out = layer.rule_legality(
                 window,
@@ -12978,7 +13017,7 @@ class LanguageSpace(nn.Module):
                 closing=closing,
                 reference_data=references,
                 previous_unary=prev_unary_g,
-                swap_ready=swap_ready)
+                swap_ready=swap_ready, typed_menu=typed_menu)
             gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
             return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         structural_context = self._structural_context(phase='compose', input_stream=buffer)
@@ -13022,7 +13061,7 @@ class LanguageSpace(nn.Module):
             raw_activation = window.ne(0).any(-1).to(window) if window_activations is None else window_activations
             content_activations = raw_activation * symbol_read.gains(window, window_live,
                 identities=window_ids, orders=window_orders)
-        arguments = dict(depth=window_depth, slots=stop_slots, symbol_read=symbol_read,
+        arguments = dict(depth=window_depth, slots=stop_slots, symbol_read=symbol_read, typed_menu=typed_menu,
             occupation=(None if occupation is None else occupation.gather(1,
                 source[..., None].expand(B, n, occupation.shape[-1]))),
             active=row_gate.reshape(B), sample=sample,
@@ -13149,6 +13188,21 @@ class LanguageSpace(nn.Module):
         named = getattr(self, 'operator_concept', None)
         if callable(named):
             choice = choice._replace(operator=named(choice.kind, choice.local_op))
+        if typed_menu is not None:
+            binary, unary = self._binary_contracts, self._unary_contracts
+            ids = torch.where(choice.kind == 1,
+                binary[choice.local_op.clamp(0, len(binary)-1)], unary[choice.local_op.clamp(0, len(unary)-1)])
+            seat = torch.full_like(ids, -1)
+            if references is not None:
+                from OrderContract import rule_id
+                reference = torch.where(binding, bind_read[:, 1], route['refs'][:, 0])
+                bank = self._reference_bank
+                if bank.concept_rows is not None and bank.ids.shape[1]:
+                    current = torch.where(bank.ids == reference[:, None], bank.concept_rows, -1).amax(-1)
+                    seat = torch.where(binding | (ids == rule_id('interpret')), current, -1)
+                local = chunks[STMChunks.ROWS].gather(1, bound_chunk.clamp_min(0)[:, None])[:, 0]
+                seat = torch.where(binding & (bound_chunk >= 0), local, seat)
+            choice = choice._replace(rule_id=ids, referent_row=seat)
         start = model.symbolSpace.ltm_store.when_start
         if start is not None:
             newest, older = STMChunks.at(original, 0), STMChunks.at(original, 1)

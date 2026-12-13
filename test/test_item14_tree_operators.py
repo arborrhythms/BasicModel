@@ -271,7 +271,7 @@ def test_visualize_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monk
     trees = read(tmp_path, monkeypatch, ['visualize'])
     # The entry stays where it was: visualizing does not consume the thought.
     assert leaves(trees[-1]) == leaves(trees[-2]) and len(leaves(trees[-1])) == UNITS
-    for field in (C.PERCEPTS, C.STACK, C.DEPTH):
+    for field in (C.PERCEPTS, C.ROOTS, C.DEPTH):
         assert torch.equal(trees[-1][field], trees[-2][field])
     rows, activity = attended(buffers[-1])
     # The sensory field holds what the way back lit, and no unit to enqueue.
@@ -423,7 +423,7 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
 def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
     trees = read(tmp_path, monkeypatch, ['visualize', operation])
     before, after = trees[-2:]
-    assert torch.equal(before[C.STACK], after[C.STACK])
+    assert torch.equal(C.positions(before), C.positions(after))
     assert filled(painted[-1]) == []
     if operation in ('visualize', 'imagine'):
         assert int(buffers[-1].unit[0]) == -1

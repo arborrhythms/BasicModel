@@ -350,11 +350,9 @@ def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None,
     valid = positions < depth[:, None]
     state[chunks.BUFFER] = torch.where(valid[..., None], buffer, 0)
     state[chunks.DEPTH] = depth.clone()
-    for field, value in ((chunks.EXPRESSION, torch.where(rows < 0, orders, -1)), (chunks.ROWS, rows)):
-        state[field] = torch.where(valid, value, -1)
+    state[chunks.ROWS] = torch.where(valid, rows, -1)
     state[chunks.ACTIVATIONS] = torch.where(valid, activations, 0)
     # Slot i holds the vine's newest-first position i; the vine counts from the head.
-    state[chunks.STACK] = torch.where(valid, depth[:, None] - 1 - positions, -1)
-    state[chunks.ROOTS] = state[chunks.STACK][:, :capacity].clone()
+    state[chunks.ROOTS] = torch.where(valid, depth[:, None] - 1 - positions, -1)[:, :capacity].clone()
     state[chunks.READ] = valid.long()
     return tuple(state)

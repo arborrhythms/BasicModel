@@ -167,6 +167,16 @@ class CognitiveState(NamedTuple):
             return self._replace(opened=opened)
         return self._replace(opened=torch.cat((opened.to(self.opened), self.opened[:, base:]), dim=1))
 
+    def execute_roots(self, stm, executor, selected=None, *, ticks=1,
+                      concurrent=False, dependencies=None):
+        """Advance selected entries in the current ordered STM root array.
+
+        A selection is a boolean mask over root positions, not node numbers.
+        Use the returned field and tree together at the next boundary.
+        """
+        return executor(self, stm, selected, ticks=ticks, concurrent=concurrent,
+                        dependencies=dependencies)
+
     def with_tree(self, state, identities=None):
         """Seat the MTM-managed graph after explicit bindings for this round.
 

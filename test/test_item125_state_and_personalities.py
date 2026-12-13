@@ -185,8 +185,8 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     assert STMChunks.REMEMBERED == 23
     assert state[STMChunks.STATE].shape == (2, 8, 2)
     st_list = list(state)
-    st_list[STMChunks.STACK] = st_list[STMChunks.STACK].clone()
-    st_list[STMChunks.STACK][0, 0] = 0
+    st_list[STMChunks.ROOTS] = st_list[STMChunks.ROOTS].clone()
+    st_list[STMChunks.ROOTS][0, 0] = 0
     st_list[STMChunks.DEPTH] = torch.tensor([1, 0], dtype=torch.long)
     stamped = STMChunks.set_state(tuple(st_list), encoded[3])  # state=0.75
     flat = STMChunks.flat_view(stamped)

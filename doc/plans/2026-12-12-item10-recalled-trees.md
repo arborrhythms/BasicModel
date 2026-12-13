@@ -196,3 +196,26 @@ reader of the inverse position index to the root view, then remove that index
 after parity. Keep the serial executor as a test oracle. Run the bounded
 [default suite](../Testing.md) and attach the measurements before making
 concurrent execution the default.
+
+## Branch implementation and rollout
+
+On `codex/item10-recalled-trees`, the grammar contracts bind order
+variables at application. Primitive order follows the current seat.
+Structural order follows the operator and ordered children. A rule ID
+identifies syntax and carries no result order. Changing the inventory
+requires revalidation. A checkpoint with unresolved legacy syntax cannot
+use a former order label as a substitute.
+
+`ShortTermMemory.recall` resolves selected occurrences and checks capacity
+before installing the ordered roots. It materializes the reachable working
+nodes on admission, so shared children occupy one slot but a large subtree
+can exhaust the node pool even with spare root positions. The durable
+occurrence remains pinned. Lazy child materialization is still open.
+
+Use `model.enable_root_execution(concurrent=False, ticks=3)` to exercise
+the serial reference or set `concurrent=True` for the batched executor.
+The hook runs on the selected streams at sentence close. The attention
+policy does not yet independently schedule individual roots during a
+sentence. Keep this opt-in pending full-suite and end-to-end timing
+evidence. The inverse stack is retired. Its former tuple slot is empty
+for positional compatibility.

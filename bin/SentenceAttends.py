@@ -20,8 +20,9 @@ from ValueOps import cover_loss, remember_clause
 # Places in the loop's clause records (``rem_carry``): the count, the nine
 # fields of each clause's tree (``REM_TREE``), then which records hold a
 # clause, the round of each, the loss after each, and the cover.
-REM_TREE = ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when', 'held', 'root')
-REM_VALID, REM_ROUND, REM_LOSS = 10, 11, 12
+REM_TREE = ('nodes', 'children', 'operator', 'rows', 'rule', 'refs', 'identity', 'heads',
+            'truth', 'where', 'when', 'held', 'root')
+REM_VALID, REM_ROUND, REM_LOSS = range(1 + len(REM_TREE), 4 + len(REM_TREE))
 
 
 def open_cues(language):
@@ -38,7 +39,7 @@ def open_cues(language):
 
 def staged_clauses(record):
     """The clauses a record holds, for each row a list in the order they
-    were remembered: each a mapping of the nine fields of its tree
+    were remembered: each a mapping of the fields of its tree
     (``REM_TREE``). Read by the named places of the record, whose later
     entries (the rounds, the losses, the cover, the charge) are not clauses."""
     tree, valid = record[1:REM_VALID], record[REM_VALID]
@@ -850,7 +851,7 @@ class Attends:
         if stm0 is not None and len(stm0) > STMChunks.RECENCY:
             need_evict = pushing & ~STMChunks.room(stm0) & (stm0[STMChunks.DEPTH] > 0)
             victim = STMChunks.lowest_recency_root(stm0)
-            ev_slots = torch.arange(stm0[STMChunks.STACK].shape[1], device=victim.device)[None]
+            ev_slots = torch.arange(stm0[STMChunks.ROWS].shape[1], device=victim.device)[None]
             stm0 = STMChunks.clear(stm0, (need_evict & (victim >= 0))[:, None] & (ev_slots == victim[:, None]))
             grammar = (*grammar[:2], (stm0, lang0, feedback0), *grammar[3:])
         state.record(word.clamp_min(0), pushing)
@@ -1140,8 +1141,10 @@ class Attends:
                 torch.zeros((B_init,), dtype=torch.long, device=dev0),
                 _record(STMChunks.BUFFER), _record(STMChunks.CHILDREN, -1),
                 _record(STMChunks.OPERATOR, -1), _record(STMChunks.ROWS, -1),
+                _record(STMChunks.RULE, -1), _record(STMChunks.REFS),
+                _record(STMChunks.IDENTITY, -1), _record(STMChunks.HEADS),
                 _record(STMChunks.TRUTH), _record(STMChunks.WHERE), _record(STMChunks.WHEN),
-                torch.zeros((B_init, rem_cap, stm0[STMChunks.STACK].shape[1]), dtype=torch.bool, device=dev0),
+                torch.zeros((B_init, rem_cap, stm0[STMChunks.ROWS].shape[1]), dtype=torch.bool, device=dev0),
                 torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
                 torch.zeros((B_init, rem_cap), dtype=torch.bool, device=dev0),
                 # The round each clause was remembered at, and the loss
@@ -1363,7 +1366,7 @@ class Attends:
                                 mask = slot_mask.reshape(*slot_mask.shape, *([1] * (old.ndim - 2)))
                                 return torch.where(mask, new[:, None].to(old.dtype), old)
                             rem_tree = [_keep(old, clause[name]) for old, name in zip(
-                                rem_tree, ('nodes', 'children', 'operator', 'orders', 'truth', 'where', 'when'))]
+                                rem_tree, REM_TREE[:-2])]
                             rem_held = _keep(rem_held, clause['held'])
                             rem_root = _keep(rem_root, clause['root'])
                             rem_valid = rem_valid | slot_mask
@@ -1529,7 +1532,15 @@ class Attends:
         # The rounds have ended: the tree is computed (``interpret``, left
         # uncompiled in the loop, and each node over it).
         stm, lang, feedback = grammar[2]
-        if stm is not None and not capturing:
+        executor = getattr(self.model, 'root_executor', None)
+        if stm is not None and executor is not None:
+            selected = (STMChunks.vine(stm) >= 0) & self.present[:, None]
+            reply = self._look_inputs.state.execute_roots(
+                stm, executor, selected=selected, ticks=self.model.root_ticks,
+                concurrent=self.model.concurrent_roots)
+            self._look_inputs = self._look_inputs.with_cognitive(reply.field)
+            grammar = (*grammar[:2], (reply.tree, lang, feedback), *grammar[3:])
+        elif stm is not None and not capturing:
             from TreeEvaluation import compiled
             grammar = (*grammar[:2], (compiled(self.model.languageSpace, stm), lang, feedback), *grammar[3:])
         close_state(grammar)
@@ -1907,6 +1918,9 @@ class Attends:
                 language.available_rules('generate_unary'),
             )).to(rooted.device)
             reverse_open = rooted[:, None] & has_room[:, None] & open_rows[:, None] & rev_avail[None]
+            if getattr(language, '_typed_orders', False):
+                from OrderContract import reverse_menu
+                reverse_open = reverse_open & reverse_menu(held_stack, language._reverse_contracts)
         rules = done_open = rule_exec = None
         if learned:
             depth = None if held_stack is None else held_stack[STMChunks.DEPTH]

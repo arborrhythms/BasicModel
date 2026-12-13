@@ -79,7 +79,7 @@ def test_headless_result_does_not_inherit_left_identity_with_a_named_field_node(
     assert identity.item() >= 0
     stm = list(state[0])
     stm[chunks.IDENTITY] = chunks.write(stm[chunks.IDENTITY], field_index, identity, torch.tensor([True]))
-    assert chunks.gather(stm[chunks.STACK], field_index[:, None]).item() == 0
+    assert chunks.gather(chunks.positions(stm), field_index[:, None]).item() == 0
     state = (tuple(stm), *state[1:])
     state = walk.shift(state, right, word=12, index=1, order=0)
     result = torch.maximum(left, right)

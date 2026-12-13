@@ -139,7 +139,31 @@ class EntryRead:
         gate = torch.arange(state[0].shape[0],device=state[0].device) == stream
         occurrence = frame['occurrence']
         location = self.location(occurrence)
+        if location is None:
+            raise ValueError('unavailable recalled occurrence')
         relation = isinstance(location,tuple)
+        if not relation and getattr(self, '_has_trees', False) and int(self.tree_links[location, 0]):
+            # Normal query ranking has selected a stored syntax tree. Install
+            # the occurrence and ordered children together before exposing a
+            # thought. A refused reservation does not consume identities.
+            previous = chunks.vine(state)[stream].clone()
+            recalled = stm.recall(self, owner.mtm, stream=stream, occurrences=(occurrence,), owner=owner)
+            root = int(chunks.at(recalled)[stream])
+            if root < 0 or recalled[chunks.REFS][stream, root, 0].tolist() != [chunks.OCCURRENCE, occurrence[-1]]:
+                return ('stm_tree_full',)
+            if torch.equal(previous, chunks.vine(recalled)[stream]):
+                return ('held_in_stm',)
+            if cache:
+                missing.extend(self.recall_identities((frame,), work=work, stream=stream))
+            from dataclasses import replace
+            from ThoughtChunks import retain
+            meaning = frame['meaning']
+            data = dict(meaning.bindings)
+            data.update(_rule_row=occurrence, _thought_witnesses=(occurrence, *frame.get('temporal_witnesses', ())),
+                        _evidence_kind='retrieval')
+            retain(stm, replace(meaning, bindings=data), tuple(recalled[chunks.WHEN][stream, root].tolist()),
+                   stream, root, pair=frame['evidence'])
+            return tuple(dict.fromkeys(missing))
         point = head_idea(self,location[1]) if relation else frame['point']
         if point is None:
             point = frame['meaning'].roles[0]

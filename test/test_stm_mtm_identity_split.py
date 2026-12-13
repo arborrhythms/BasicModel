@@ -24,7 +24,7 @@ def test_mtm_pack_free_transient_ids_and_o1_cursor_overflow():
     assert packed[:5].tolist() == [17, 19, 20, 22, 23]
     assert (packed[5:] == -1).all()
 
-    state = STMChunks.empty(2, 4, 8)
+    state = STMChunks.empty(2, 4, 8, order_caps=(1, 1))
     records = torch.full((2, 4, RECORD_WIDTH), -1, dtype=torch.long)
 
     # Cursor 0..4 resolves straight from packed pool; >=5 overflows to [trial_base, trial_limit).
@@ -78,14 +78,13 @@ def test_chunk_push_cursor_advances_only_on_non_pending_named():
     mtm = MediumTermMemory(capacity=8, n_vectors=16)
     packed, n_free = mtm.pack_free_transient_ids()
 
-    state = list(STMChunks.empty(2, 4, 8))
+    state = list(STMChunks.empty(2, 4, 8, order_caps=(1, 1)))
     # Push leaf at node 0 for both rows; row 0 is order 1 (named), row 1 is order 0 (unnamed).
     gate = torch.tensor([True, True])
-    state[STMChunks.STACK] = state[STMChunks.STACK].clone()
-    state[STMChunks.STACK][:, 0] = 0
+    state[STMChunks.ROOTS] = state[STMChunks.ROOTS].clone()
+    state[STMChunks.ROOTS][:, 0] = 0
     state[STMChunks.DEPTH] = torch.tensor([1, 1])
-    state[STMChunks.EXPRESSION] = torch.tensor([[1, -1, -1, -1, -1, -1, -1, -1],
-                                            [0, -1, -1, -1, -1, -1, -1, -1]])
+    state[STMChunks.ROWS][:, 0] = torch.tensor([1, 0])
     state = tuple(state)
 
     scope = empty_scope(state[0])
@@ -113,7 +112,7 @@ def test_chunk_push_cursor_advances_only_on_non_pending_named():
 def test_stm_parse_table_writes_and_reads_gated_rows():
     from Memory import STMChunks
 
-    state = STMChunks.empty(2, 4, 8)
+    state = STMChunks.empty(2, 4, 8, order_caps=(1, 1))
     parse = STMChunks.parse_table_empty(state, 3)
     assert parse.shape == (2, STMChunks.nodes(STMChunks.entries(state)), 3)
 

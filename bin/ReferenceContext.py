@@ -97,6 +97,10 @@ def denoted_order(rule, operand_orders, operand_ids, alloc):
     name = getattr(rule, 'method_name', None) or getattr(rule, 'rule_name', None)
     relation = getattr(rule, 'relation_kind', None)
     head = int(getattr(rule, 'head_role', 0) or 0)
+    contract = getattr(rule, 'order_contract', None)
+    if contract is not None and len(orders) == contract.arity:
+        blocks = alloc._order_caps() if hasattr(alloc, '_order_caps') else None
+        return contract.result(orders, None if blocks is None else len(blocks))
     delta = int(getattr(rule, 'order_delta', 0) or 0)
     if delta:
         order = orders[0]

@@ -454,7 +454,7 @@ def test_inverse_admission_respects_eviction_and_reappearance_in_one_stream(comp
     state[STMChunks.BUFFER][:, :6, 0] = values
     state[STMChunks.DEPTH].fill_(6)
     # Slot 0 the end of the vine: the vine counts from the head.
-    state[STMChunks.STACK][:, :6] = 5 - torch.arange(6)
+    state[STMChunks.ROOTS][:, :6] = 5 - torch.arange(6)
     observe = torch.compile(bank.observe, fullgraph=True, backend='eager') if compiled else bank.observe
     observe(state, torch.tensor([True, False]), None)
     assert bank.codes.tolist() == [[[2., 0.], [5., 0.]], [[5., 0.], [0., 0.]]]

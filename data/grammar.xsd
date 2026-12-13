@@ -188,6 +188,8 @@
         <xs:attributeGroup ref="structuralRuleAttributes"/>
         <!-- The compiler checks operand categories against the arity. -->
         <xs:attribute name="sentence" type="xs:token"/>
+        <xs:attribute name="orders" type="xs:token"/>
+        <xs:attribute name="openRoles" type="xs:nonNegativeInteger"/>
         <!-- Unary or binary field operations can join the STM menu. -->
         <xs:attribute name="stm">
           <xs:simpleType>

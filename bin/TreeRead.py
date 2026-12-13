@@ -162,7 +162,7 @@ def node_rows(language, tree):
     order = application_prefix(language, tree, parent=parent_all)
     valid = order >= 0
     index = order.clamp_min(0)
-    children, stack, depth = tree[STMChunks.CHILDREN], tree[STMChunks.STACK], tree[STMChunks.DEPTH]
+    children, depth = tree[STMChunks.CHILDREN], tree[STMChunks.DEPTH]
     value = STMChunks.gather(tree[STMChunks.BUFFER], index).detach()
     seats = len(speech.arguments)
     fits = speech.value_scores(value) if seats else value.new_zeros(*index.shape, 0)
@@ -178,7 +178,7 @@ def node_rows(language, tree):
     above = children.gather(1, parent.clamp_min(0)[..., None].expand(-1, -1, 2))
     first = (parent >= 0) & (above[..., 0] == index)
     second = (parent >= 0) & (above[..., 1] == index)
-    place = stack.gather(1, index)
+    place = STMChunks.positions(tree).gather(1, index)
     on_vine = (place >= 0) & valid
     near = torch.where(on_vine, 1. / (depth[:, None] - place).clamp_min(1).to(value), 0.)
     flags = torch.stack((is_operator.to(value), taken / 2, had / 2, (taken - had).clamp_min(0) / 2,

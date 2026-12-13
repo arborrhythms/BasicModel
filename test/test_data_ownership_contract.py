@@ -496,7 +496,7 @@ def test_memory_hierarchy_and_m0_m1_representations():
         stm._live_buffer[0, 2] = torch.arange(21.0, 27.0, device="cpu")
         stm._live_chunk_truth[0, 0] = torch.tensor([0.8, 0.0], device="cpu")
         stm._live_chunk_children[0, 2] = torch.tensor([0, 1], device="cpu")
-        stm._live_chunk_stack[0, 2] = 0
+        stm._live_chunk_vine[0, 0] = 2
         stm._live_depth[0] = 1
     stm0, stm1 = stm.export_ideas_relations(stream=0)
     assert isinstance(stm0, Ideas) and stm0._working_mode and stm0.address_domain == "stm-v1"

@@ -1,0 +1,258 @@
+"""Tick-by-tick execution of the ordered STM roots.
+
+A physical node belongs to one stream, occurrence, timeline and binding.
+Sharing is by that address only. No equality test on intensions coalesces
+different uses. Pure grammar applications read the incoming node bank and
+publish to a fresh bank at the boundary. Contextual results (bind, compound)
+keep the value staged by the grammar, as in TreeEvaluation.
+"""
+from typing import NamedTuple
+
+import torch
+
+from CognitiveState import CognitiveState
+from Memory import STMChunks as C
+
+
+class RootTick(NamedTuple):
+    advanced: torch.Tensor   # [stream, node], one update per distinct node
+    choices: torch.Tensor    # [stream, node], selected operation concept or -1
+    writes: torch.Tensor     # [stream, root], target row, -1 for no base write
+    complete: torch.Tensor   # [stream, root]
+    values: torch.Tensor     # [stream, root, width]
+    costs: torch.Tensor      # [stream, root]
+    symbols: torch.Tensor    # post-tick field including both evidence lanes
+
+
+class RootRun(NamedTuple):
+    field: CognitiveState
+    tree: tuple
+    ready: torch.Tensor
+    failed: torch.Tensor
+    costs: torch.Tensor
+    history: tuple
+
+    def view(self):
+        """Expose computed values by pass-through symbols, including rowless roots."""
+        identities = self.field.bind_slice if self.field.bind_slots else None
+        return self.field.stored().with_tree(self.tree, identities)
+
+
+def _serial(table, masks, values, left, right):
+    """Reference order: stream, physical node. No tick sees its own writes."""
+    first, second = C.gather(values, left), C.gather(values, right)
+    results = []
+    for b in range(values.shape[0]):
+        row = []
+        for n in range(values.shape[1]):
+            point = values[b, n]
+            for (_, arity, kernel, _), mask in zip(table, masks):
+                run = mask[b, n]
+                if not torch.compiler.is_compiling() and not bool(run):
+                    continue
+                # Compiled reference keeps an inactive slot out of the
+                # kernel's domain even when another application uses it.
+                a = torch.where(run, first[b, n], .5)[None, None]
+                if arity == 2:
+                    other = torch.where(run, second[b, n], .5)[None, None]
+                    made = kernel(a, other)
+                else:
+                    made = kernel(a)
+                point = torch.where(run, made[0, 0].to(point), point)
+            row.append(point)
+        results.append(torch.stack(row))
+    return torch.stack(results)
+
+
+def _batched(table, masks, values, left, right):
+    """Each kernel has one grammar signature and a common node layout.
+
+    Eager compacts the live rows. Capture uses the bounded stream x node
+    bank, with no data-dependent output sizes or host dispatch decisions.
+    """
+    result = values
+    for (_, arity, kernel, _), mask in zip(table, masks):
+        if torch.compiler.is_compiling():
+            first = torch.where(mask[..., None], C.gather(values, left), .5)
+            if arity == 2:
+                second = torch.where(mask[..., None], C.gather(values, right), .5)
+                made = kernel(first, second)
+            else:
+                made = kernel(first)
+            result = torch.where(mask[..., None], made.to(result), result)
+        else:
+            b, n = mask.nonzero(as_tuple=True)
+            if not len(b):
+                continue
+            first = values[b, left[b, n]][:, None]
+            if arity == 2:
+                made = kernel(first, values[b, right[b, n]][:, None])
+            else:
+                made = kernel(first)
+            result = result.index_put((b, n), made[:, 0].to(result))
+    return result
+
+
+def _publish(incoming, rows, evidence, write):
+    """Coincident writes join by independent maxima. No root is pooled."""
+    base = incoming.effective_base
+    target = torch.where(write, rows, base)
+    value = incoming.symbols
+    # A private spare row absorbs masked writes, never the first concept
+    # or any of the temporary binding, perception, or proprioception seats.
+    padded = torch.nn.functional.pad(value[:, :base], (0, 0, 0, 1))
+    added = padded.scatter_reduce(1, target[..., None].expand_as(evidence),
+                                  evidence.to(value), 'amax', include_self=True)
+    return incoming.with_symbols(added[:, :base])
+
+
+class RootExecutor:
+    """Grammar adapters resolved outside graph capture, shared with parsing.
+
+    Pass the current selected root mask and the number of available ticks.
+    A primitive becomes ready on its first tick. An operator becomes ready
+    one tick after its last operand. Definitions may optionally supply a
+    [B,N] dependency table of source concept rows (-1 for no dependency).
+    They target seated kinds. Lower members read the frozen input, while
+    recurrent members read only the previous tick.
+    """
+    def __init__(self, kernels, *, ramified_orders=None, rule_ids=None):
+        from Language import illegal_operator_cost, round_cost
+        from OrderContract import rule_id
+        from OrderPolicy import ramified
+
+        self.ramified = ramified() if ramified_orders is None else bool(ramified_orders)
+        self.round_cost = round_cost()
+        self.illegal_cost = illegal_operator_cost()
+        self.table = tuple(kernels)
+        ids = {} if rule_ids is None else rule_ids
+        self.rules = tuple(ids.get(name, rule_id(name)) for _, _, _, name in self.table)
+        if len({key for key, _, _, _ in self.table}) != len(self.table):
+            raise ValueError("ambiguous tree operation")
+        self.pending, self.compound, self.bind = (
+            ids.get(name, rule_id(name)) for name in ('pending', 'compound', 'bind'))
+
+    @classmethod
+    def from_language(cls, language):
+        from TreeEvaluation import kernels
+        rules = (*language._compose_binary_rules, *language._compose_unary_rules)
+        ids = {rule.method_name: rule.rule_id for rule in rules
+               if getattr(rule, 'order_contract', None) is not None}
+        return cls(kernels(language), rule_ids=ids)
+
+    def __call__(self, field, tree, selected=None, *, ticks=1, concurrent=False, dependencies=None):
+        if ticks < 1:
+            raise ValueError("execution needs at least one tick")
+        roots = C.vine(tree)
+        if selected is None:
+            selected = roots >= 0
+        if selected.shape != roots.shape or selected.dtype != torch.bool:
+            raise ValueError("select root positions with a boolean mask")
+        values, rows = tree[C.BUFFER], tree[C.ROWS]
+        operators, rules = tree[C.OPERATOR], tree[C.RULE]
+        n = rows.shape[1]
+        left, right = tree[C.CHILDREN].unbind(-1)
+        a, b = left.clamp(0, n - 1), right.clamp(0, n - 1)
+        if torch.compiler.is_compiling():
+            # Grammar-table rank is part of the inventory layout. The
+            # active root count can change freely within that layout.
+            torch._dynamo.mark_static(tree[C.BLOCK_ENDS], 1)
+        orders = C.orders(tree)
+        index = roots.clamp(0, n - 1)
+        seat = rows.gather(1, index)
+        matched = []
+        primitive = (operators < 0) & (rules < 0) & (left < 0) & (right < 0)
+        contextual = (rules == self.bind) | (rules == self.compound) | (rules == self.pending)
+        supported = primitive | contextual
+        for (concept, arity, _, _), rule in zip(self.table, self.rules):
+            match = ((operators == concept) & (rules == rule) & (rules >= 0) & (left >= 0)
+                     & ((right >= 0) if arity == 2 else (right < 0)))
+            matched.append(match)
+            supported = supported | match
+
+        invalid = ((orders < 0) | ~supported | (left >= n) | (right >= n)
+                   | (left < -1) | (right < -1))
+        if dependencies is not None:
+            if dependencies.shape != rows.shape:
+                raise ValueError("one dependency row per STM node is required")
+            source = dependencies
+            ends = tree[C.BLOCK_ENDS]
+            ranks = (source[..., None] >= ends[:, None]).sum(-1)
+            permitted = ((orders > 0) & (rows >= 0) & (rows < field.effective_base)
+                         & (source < field.effective_base) & (ranks < ends.shape[1]))
+            recurrent = (ranks >= orders).gather(1, index)
+            if self.ramified:
+                permitted = permitted & (ranks < orders)
+            invalid = invalid | (source < -1) | ((source >= 0) & ~permitted)
+        # Never commit a partial update under an invalid root. A pending
+        # subtree can feed a compound, but as a root it stays suspended.
+        # Pass distinct masks across the higher-order boundary. The
+        # unbound child columns alias one another's underlying storage.
+        has_left, has_right = left >= 0, right >= 0
+
+        pending = rules == self.pending
+        consumed = (rules == self.compound) & pending.gather(1, a) & has_right
+
+        def propagate(old, waiting, changed):
+            bad = old | (has_left & old.gather(1, a)) | (has_right & old.gather(1, b))
+            opened = (waiting | (has_left & ~consumed & waiting.gather(1, a))
+                      | (has_right & waiting.gather(1, b)))
+            return bad, opened, ((bad != old) | (opened != waiting)).any()
+
+        changed = (invalid | pending).any()
+        if torch.compiler.is_compiling():
+            invalid, pending, _ = torch.while_loop(
+                lambda old, waiting, changed: changed.clone(), propagate,
+                (invalid, pending, changed))
+        else:
+            while bool(changed):
+                invalid, pending, changed = propagate(invalid, pending, changed)
+        suspended = pending.gather(1, index)
+        failed = selected & ((roots < 0) | (roots >= n) | invalid.gather(1, index))
+        live = selected & ~failed & ~suspended
+        starts = rows.new_zeros(len(rows), n + 1, dtype=torch.bool).scatter(
+            1, torch.where(live, roots, n), live)[:, :n]
+        # A dangling edge elsewhere in the pool must not invalidate
+        # a disjoint selection or index outside its physical bounds.
+        safe = list(tree)
+        safe[C.CHILDREN] = tree[C.CHILDREN].clamp(-1, n - 1)
+        under = C.under(tuple(safe), starts)
+        known = torch.zeros_like(under)
+        costs = failed.to(values) * self.illegal_cost
+        history = []
+        ready = torch.zeros_like(live)
+        dispatch = _batched if concurrent else _serial
+        for _ in range(ticks):
+            previous = field.symbols if field.previous is None else field.previous
+            advance = under & ~known & ((left < 0) | known.gather(1, a)) & ((right < 0) | known.gather(1, b))
+            masks = tuple(advance & match for match in matched)
+            values = dispatch(self.table, masks, values, a, b)
+            known = known | advance
+            complete = live & known.gather(1, index)
+            writes = complete & ~ready
+            evidence = C.gather(tree[C.TRUTH], index)
+            positive = tree[C.ACTIVATIONS].gather(1, index)
+            fallback = torch.stack((positive, torch.zeros_like(positive)), -1)
+            evidence = torch.where(evidence.ne(0).any(-1, keepdim=True), evidence, fallback)
+            if dependencies is not None:
+                read = dependencies.gather(1, index)
+                at = read.clamp(0, field.effective_base - 1)
+                prior = C.gather(previous, at)
+                direct = C.gather(field.symbols, at)
+                member = torch.where(recurrent[..., None], prior, direct)
+                evidence = torch.where((read >= 0)[..., None], member, evidence)
+                writes = writes | (complete & (read >= 0))
+            write = writes & (seat >= 0) & (seat < field.effective_base)
+            field = _publish(field, seat, evidence, write)
+            if dependencies is not None:
+                field = field._replace(previous=torch.where(write.any(1)[:, None, None], field.symbols, previous))
+            cost = (live & ~ready).to(values) * self.round_cost
+            costs = costs + cost
+            ready = complete
+            history.append(RootTick(advance, torch.where(advance, operators, -1),
+                                    torch.where(write, seat, -1), complete,
+                                    torch.where(complete[..., None], C.gather(values, index), 0.),
+                                    cost, field.symbols))
+        result = list(tree)
+        result[C.BUFFER] = values
+        return RootRun(field, tuple(result), ready, failed, costs, tuple(history))
