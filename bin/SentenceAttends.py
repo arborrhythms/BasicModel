@@ -2051,6 +2051,8 @@ class Attends:
             has_previous, has_proprio = previous is not None, own_rows is not None
 
             def _narrow_ckpt(req, cur, own_in, *opt):
+                if regions and captured[0] and not torch.compiler.is_compiling():
+                    owner._mark_owner_sparse_dynamic(own_in.device)
                 kw = {'field_caps': field_caps, 'return_state': True}
                 opt = list(opt)
                 if has_previous:

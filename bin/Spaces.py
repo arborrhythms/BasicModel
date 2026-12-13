@@ -16353,6 +16353,10 @@ class ConceptualSpace(Space):
         if layer0 is not None:
             for order in getattr(layer0, 'orders', ()):
                 self._mark_sparse_sigma_dynamic(order, device=device)
+            if not torch.compiler.is_compiling() and len(getattr(layer0, 'orders', ())) and hasattr(layer0, '_active_owner_cols'):
+                cols, _ = layer0._active_owner_cols(device)
+                if torch.is_tensor(cols) and cols.ndim >= 1 and cols.shape[0] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(cols, 0)
             row_lookup = layer0.__dict__.get('_concept_row_lookup')
             if isinstance(row_lookup, tuple) and len(row_lookup) >= 5:
                 for t in row_lookup[3:]:

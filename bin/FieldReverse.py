@@ -459,8 +459,10 @@ def spelling_scores(held, kept, inventory):
     spelled, (wholes, parts) = inventory
     # Small differences distinguish a whole from a contained word. Casting
     # only the final cosine leaves a rounded mixture from the autocast matmul.
+    from contextlib import nullcontext
     dtype = torch.promote_types(torch.float32, torch.promote_types(held.dtype, kept.dtype))
-    with torch.autocast(device_type=held.device.type, enabled=False):
+    cm = nullcontext() if torch.compiler.is_compiling() else torch.autocast(device_type=held.device.type, enabled=False)
+    with cm:
         kept = kept.to(dtype)
         # The inverse solves for unbounded signed coefficients. Match
         # the spelling at the scale of a single observed presence, so a
@@ -475,8 +477,8 @@ def spelling_scores(held, kept, inventory):
         # An isolated percept can be written directly by act. A reading
         # of a whole also lights its nested occurrences. Score both ways
         # the same native spelling can reach the decoder.
-        isolated = F.linear(what, F.normalize(codes, dim=-1, eps=1e-8))
-        nested = F.linear(what, F.normalize(complete, dim=-1, eps=1e-8))
+        isolated = F.linear(what, F.normalize(codes, dim=-1, eps=1e-8)).to(dtype)
+        nested = F.linear(what, F.normalize(complete, dim=-1, eps=1e-8)).to(dtype)
         # The inverse retains the signed evidence for each native row as
         # well as its projected code. A substring alone can resemble a
         # longer spelling's complete code even when its row has no evidence.
