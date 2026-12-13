@@ -778,6 +778,28 @@ fail before running tests.
 
 ## Item 1.1 full-checkout CPU sweeps
 
+**Item 1.1 CPU sweep at `e541a15dc1`**, 2026-12-12 on ArborStudio. Run `20261212-170158-eede1c` used `env -u RUN_TRAINED -u RUN_SLOW BASICMODEL_DEVICE=cpu make test`. All 8,622 selected cases completed in 2684.425 seconds. The final counts were **8,270 passed, 2 failed, 340 skipped, 6 xfailed and 4 xpassed**. Peak aggregate memory was **11,372,869,240 bytes**. Exit 1. Counts use the final outcome per case after 49 compile-cache retries. No new skips or expected failures were added.
+
+The following cases failed in this checkout.
+
+- `test/test_item17_echo.py::test_echo_a_word_with_its_own_look`
+- `test/test_item17_one_rule_measure.py::test_one_rule_taught_to_be_undone[surface]`
+
+On a separate local checkout of the same commit, bounded CPU run
+`20261212-172322-7f0713` passed all 13 cases in the surface-rule,
+echo, conditional-speech and output-pyramid selection. That includes both
+the single-word echo and surface-rule cases that failed on ArborStudio.
+The focused run does not replace the complete receipt above.
+
+The separate Item 1.1 learning experiment at `a48f4613f9` reached 19/19
+held-out word transfer in three X17 trials, but final delayed recall was
+0/4, 0/4 and 4/4. A fresh age run passed and reloaded the 0.70 checkpoint
+before one-word recall fell from 8/8 to 0/8 during form practice. The
+companion synthetic course passed echo and stopped at number names. Both
+structural clause checks passed. Spoken attachment and role questions and
+all three held-out parthood arms remain open. These experiments are outside
+the green-suite source receipt.
+
 On 2026-12-12, `env -u RUN_TRAINED -u RUN_SLOW BASICMODEL_DEVICE=cpu make test`
 at `4d6648fec9` completed 8,597 of 8,597 cases with two workers in 5,995.083 seconds.
 Run `20261212-115813-6cbdd6` recorded **8,117 passed, 129 failed, 340 skipped,

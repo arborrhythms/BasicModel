@@ -1,4 +1,3 @@
 # The written ok for a test that may fail when the branch is pushed (make push).
 # One line each:   test case | Name, date: reason
 # Only Alec writes an ok. A line is removed when its test passes again.
-test/test_item17_word_said_back.py::test_the_answer_depends_on_the_spoken_request | Alec, 2026-11-26: "Same" (evaluate at the 1.4 integration)
