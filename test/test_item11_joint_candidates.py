@@ -105,21 +105,38 @@ def test_two_simultaneous_readings_activate_one_pi_in_a_changing_field():
         with torch.no_grad():
             pi.anonymous_codes[:, :2].zero_()
             pi.anonymous_codes[:2, :2].copy_(torch.eye(2))
-            pi.candidate_weight[0].zero_()
-            pi.candidate_weight[0, :2] = 1.
-            store.orders[0].candidate_columns.copy_(torch.eye(count))
+            pi.candidate_weight[:3].zero_()
+            pi.candidate_weight[:2, :2] = torch.eye(2)
+            pi.candidate_weight[2, :2] = 1.
+            # The first two symbols are recognized separately. The third
+            # would falsely fire if we merged raw conceptual coordinates.
+            joint = store.field_pi[1]
+            joint.anonymous_codes[:, :2].zero_()
+            joint.anonymous_codes[:2, :2].copy_(torch.eye(2))
+            joint.candidate_weight[0].zero_()
+            joint.candidate_weight[0, :2] = 1.
+            for sigma in store.orders[:2]:
+                sigma.candidate_columns.copy_(torch.eye(count))
         readings = torch.rand(count, 3, 2, 2)
         readings[:2].zero_()
         readings[0, :2, 0, 0] = .6
         readings[1, 1:, 1, 0] = .8
         blank = torch.zeros(3, 2, 2, dtype=torch.long)
         field = ConceptualField(torch.full((1,), -1), torch.zeros(1, 3, 2, 2),
-                                blank, blank, None)
+                                blank, blank + torch.tensor([5, 6]), None)
         levels = order_fields(owner, readings.requires_grad_(), field=field)
-        response = levels[1][0, :, 0, 0]
+        assert not levels[1][2, :, :, 0].any()
+        response = levels[2][0, :, 0, 0]
         torch.testing.assert_close(response, torch.tensor([0., .48, 0.]))
         gradient, = torch.autograd.grad(response.sum(), readings)
         assert gradient[0, 1, 0, 0] > 0 and gradient[1, 1, 1, 0] > 0
+        # Touching intervals, missing readings and empty intervals never join.
+        for interval in ([6, 7], [-1, -1], [5, 5]):
+            field.when[1, 1] = torch.tensor(interval)
+            assert not order_fields(owner, readings, field=field)[2][0, :, :, 0].any()
+        field.when[1] = torch.tensor([[4, 6], [5, 7]])
+        overlapped = order_fields(owner, readings, field=field)[2]
+        torch.testing.assert_close(overlapped[0, 1, :, 0], torch.tensor([0., .48]))
     finally:
         model.End()
 
@@ -180,3 +197,50 @@ def test_paired_lesson_word_and_intensity_reach_pi_on_the_same_tick(monkeypatch)
         assert len(seen) == len(set(seen)) == 11
     finally:
         model.End()
+
+
+def test_named_symbol_requires_a_common_instant_for_all_factors():
+    from test_item17_symbols import _small_space
+    cs, store, ids, (_, a, b, _, _) = _small_space()
+    store.symbol_table.admit(a, ids[2], 1.)
+    evidence = torch.zeros(2, 2, 3, 2)
+    evidence[0, :, 0, 0] = .6
+    evidence[1, :, 2, 0] = .8
+    # A long middle reading overlaps both ends but cannot connect them.
+    when = torch.tensor([[[1, 2], [1, 4], [2, 3]], [[1, 3], [1, 4], [2, 3]]])
+    lanes, names = cs.symbol_lanes(evidence, torch.tensor([a, b]), when=when)
+    torch.testing.assert_close(lanes[names == a][:, 0], torch.tensor([0., .48]))
+
+
+def test_feedback_only_reaches_coincident_readings_and_trains_zero_gain():
+    from CandidateField import compose
+    from Understanding import ConceptualField
+    model = student()
+    try:
+        owner = model._concept_owner()
+        pi = owner._concept_allocator.layer(0).field_pi[0]
+        x = torch.rand(owner.order_zero.n_candidates, 1, 3, 2, requires_grad=True)
+        when = torch.tensor([[[1, 2], [1, 3], [2, 3]]])
+        field = ConceptualField(torch.full((1,), -1), torch.zeros(1, 1, 3, 2),
+                                torch.zeros_like(when), when, None)
+        with torch.no_grad():
+            pi.candidate_gain.zero_()
+        gain, = torch.autograd.grad(compose(owner, x, field=field).sum(), pi.candidate_gain)
+        assert torch.isfinite(gain).all() and gain.abs().sum() > 0
+        with torch.no_grad():
+            pi.candidate_gain.fill_(.5)
+        response = compose(owner, x, field=field)
+        gradient, = torch.autograd.grad(response[:, :, 0].sum(), x)
+        assert not gradient[:, :, 2].any()
+    finally:
+        model.End()
+
+
+def test_weaker_symbol_activation_contributes_only_during_overlap():
+    from ConceptEvidence import coincidence, colocate
+    when = torch.tensor([[[2, 4], [3, 4], [4, 5], [-1, -1]]])
+    x = torch.tensor([[[[.6, 0.], [.2, 0.], [.9, 0.], [1., 1.]]]], requires_grad=True)
+    joint = colocate(x, coincidence(when))
+    torch.testing.assert_close(joint[0, 0, :, 0], torch.tensor([.6, .68, .9, 0.]))
+    gradient, = torch.autograd.grad(joint[0, 0, 1, 0], x)
+    torch.testing.assert_close(gradient[0, 0, :, 0], torch.tensor([.8, .4, 0., 0.]))

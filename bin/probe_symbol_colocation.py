@@ -26,20 +26,28 @@ def opening(model, state, stimulus):
             records['pooled'] = result.detach().clone()
         return result
 
+    sigma = store.orders[0]
+    project = sigma.candidate_symbols
+
     def multiplied(field, exponents):
         result = product(field, exponents)
+        if 'local_pi' not in records:
+            records['local_pi'] = result.detach().clone()
+        return result
+
+    def projected(result, pi):
+        raised = project(result, pi)
         if 'pi' not in records:
             records['pi'] = result.detach().clone()
-            sigma = store.orders[0]
             # Expand an explicit unit basis only for this diagnostic.
             # The production contraction should already have this meaning.
             basis = torch.eye(len(result), device=result.device, dtype=result.dtype)
             points = basis @ result.flatten(1)
             explicit = sigma.candidate_columns.to(points) @ points
-            actual = sigma.candidate_symbols(result, store.field_pi[0]).flatten(1)
-            records['sigma'] = actual.detach().clone()
+            actual = raised.flatten(1)
+            records['sigma'] = raised.detach().clone()
             records['basis_error'] = float((explicit - actual).abs().max())
-        return result
+        return raised
 
     def observe(cs, values, *, field=None):
         if records or field is None:
@@ -49,7 +57,8 @@ def opening(model, state, stimulus):
         # Keep the actual readings apart to measure the effect of pooling.
         records['readings'] = values.detach().clone()
         with patch.object(FieldPi, 'field', staticmethod(pooled)), \
-                patch.object(FieldPi, 'product', staticmethod(multiplied)):
+                patch.object(FieldPi, 'product', staticmethod(multiplied)), \
+                patch.object(sigma, 'candidate_symbols', projected):
             return compose(cs, values, field=field)
 
     with preserved(model, state), patch.object(CandidateField, 'compose', observe):
@@ -63,9 +72,10 @@ def opening(model, state, stimulus):
 def compare(records):
     """Compare paired cues with every off-diagonal cue and a cyclic swap."""
     result = {}
-    for key in ('readings', 'lanes', 'pooled', 'pi', 'sigma'):
+    for key in ('readings', 'lanes', 'pooled', 'local_pi', 'pi', 'sigma'):
         def matrix(group):
-            return torch.stack([row[group][key].flatten().double().cpu() for row in records])
+            # All valid readings in these single-tick probes share an instant.
+            return torch.stack([row[group][key].amax(2).flatten().double().cpu() for row in records])
         # Word lengths can differ across cases. Compare each word to
         # itself with the other intensity before reducing across cases.
         change = torch.stack([
@@ -73,7 +83,7 @@ def compare(records):
             for row in records])
         summary = dict(median_relative_swap=float(change.median()))
         # An isolated word and scalar may have different numbers of readings.
-        if key != 'readings':
+        if key in ('pi', 'sigma'):
             names, values = matrix('word'), matrix('scalar')
             similarities = normalize(names) @ normalize(values).T
             mask = torch.eye(len(records), dtype=torch.bool)

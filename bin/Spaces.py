@@ -16719,19 +16719,21 @@ class ConceptualSpace(Space):
                else sim.sum(dim=1)).t()
         return act.clamp(min=0.0) if nonneg else act
 
-    def symbol_lanes(self, field, inventory_rows=None):
+    def symbol_lanes(self, field, inventory_rows=None, *, when=None):
         """Each symbol's two lanes from a concept field ``[S, B, L, 2]``.
 
-        The field's occurrences are joined (:func:`ConceptEvidence.symbols`),
+        Only readings present at the same instant may supply factors,
         and each symbol whose principal is seated
         (:meth:`Layers.ConceptStore.seated_symbols`) takes the product of its
         members' lanes (:func:`Layers.thing_lanes`). Returns
         ``([B, T, 2], [B, T])``: the lanes, and the symbol of each row
         (``-1`` where a stream holds fewer symbols than another).
         """
-        from ConceptEvidence import symbols
+        from ConceptEvidence import coincidence, simultaneous, union
         from Layers import thing_lanes
-        pair = symbols(field)
+        # Without a clock keep readings independent. Reduce across time
+        # only after computing the complete symbol at each instant.
+        pair = field if when is None else simultaneous(field, coincidence(when))
         S, B = pair.shape[:2]
         if torch.compiler.is_compiling():
             return pair.new_zeros(B, 0, 2), torch.full((B, 0), -1, dtype=torch.long, device=pair.device)
@@ -16751,7 +16753,7 @@ class ConceptualSpace(Space):
                 lanes.append(pair.new_zeros(0, 2))
                 ids.append([])
                 continue
-            lanes.append(thing_lanes(view, pair[:, b:b+1])[:, 0])
+            lanes.append(union(thing_lanes(view, pair[:, b]), dim=1))
             ids.append([int(thing[1]) for thing in view._things])
         T = max(len(row) for row in ids) if ids else 0
         out = pair.new_zeros(B, T, 2)

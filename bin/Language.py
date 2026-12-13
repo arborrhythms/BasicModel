@@ -14959,7 +14959,8 @@ class SymbolSpace(Space):
         if not torch.is_tensor(acts) or owner is None:
             return None
         lanes, ids = owner.symbol_lanes(
-            acts, getattr(concept_sub, '_concept_inventory_rows', None))
+            acts, getattr(concept_sub, '_concept_inventory_rows', None),
+            when=getattr(concept_sub, '_concept_when', None))
         if not lanes.shape[1]:
             return None
         leg = self._publish_symbol_snapshot(

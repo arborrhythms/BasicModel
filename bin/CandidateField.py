@@ -65,7 +65,9 @@ def order_fields(owner, values, *, field=None):
     store = owner._concept_allocator.layer(0)
     layers = getattr(store, 'field_pi', ())
     lower = owner.order_zero
+    from ConceptEvidence import coincidence, colocate, simultaneous
     levels = [values]
+    support = None
     if field is not None:
         from SentenceField import inventory
         addresses = inventory(owner, field)
@@ -73,10 +75,10 @@ def order_fields(owner, values, *, field=None):
             addresses = addresses[:, None].expand(-1, values.shape[1])
         named_codes = owner._field_codes(rows=addresses).transpose(0, 1).to(values)
         named_lanes = field.evidence
+        if field.when is not None:
+            support = coincidence(field.when)
         if named_lanes.shape[2] != values.shape[2]:
-            from ConceptEvidence import symbols
-            named_lanes = symbols(named_lanes).unsqueeze(2)
-            named_lanes = F.pad(named_lanes, (0, 0, 0, values.shape[2]-1))
+            raise ValueError("candidate readings must align with their timestamps")
 
     for order, upper in zip(store._order_of_sigma, store.orders):
         if order != lower.candidate_order + 1 or order > len(layers):
@@ -96,18 +98,14 @@ def order_fields(owner, values, *, field=None):
             valid = (addresses >= lo) & (addresses < hi)
             coordinates = torch.cat((coordinates[:, None].expand(-1, values.shape[1], -1),
                                      named_codes), 0)
-            if named_lanes.shape[2] != lanes.shape[2]:
-                from ConceptEvidence import symbols
-                named_lanes = symbols(named_lanes).unsqueeze(2)
             lanes = torch.cat((lanes, named_lanes * valid[..., None, None]), 0)
-        if field is not None and lanes.shape[2] > 1:
-            # As for seated symbols, join occurrences of this opening
-            # before taking the product. Never combine different streams
-            # or the previous tick. Attribution below remains per reading.
-            from ConceptEvidence import symbols
-            lanes = symbols(lanes).unsqueeze(2)
+        # Recognize each reading in its own conceptual space first.
+        # Only the scalar lanes of identified symbols cross readings.
         pooled = FieldPi.field(coordinates, lanes)
         products = FieldPi.product(pooled, pi.candidate_weight)
+        if order == 1 and support is not None:
+            products = colocate(products, support)
+            named_lanes = simultaneous(named_lanes, support)
         raised = upper.candidate_symbols(products, pi)
         levels.append(raised)
         lower = upper
@@ -143,5 +141,12 @@ def compose(owner, values, *, field=None):
         # Match SparseSigma4's gain law. A broad upper response must
         # not create activity at every lower seat on a silent reading.
         correction = torch.einsum('ij,j...->i...', routes, weighted)
+        if at == 0 and field is not None and field.when is not None:
+            # Return only corrections from instants inside this reading.
+            from ConceptEvidence import coincidence
+            mask = coincidence(field.when).transpose(1, 2).to(correction)
+            # Average signed feedback, including at zero where a newly
+            # initialized gain must still receive a gradient.
+            correction = torch.einsum('brt,sbtl->sbrl', F.normalize(mask, p=1, dim=2, eps=1.), correction)
         feedback = levels[at] * (1 + correction.tanh())
     return feedback

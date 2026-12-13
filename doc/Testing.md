@@ -1867,3 +1867,72 @@ selections overlap. The latter traced all eleven pairs through Teacher.
 After the timestamp correction the three-round student still scored 3/11
 and 1/11. A fresh save and reload reproduced each response exactly.
 This recheck did not retrain the original student.
+
+### Temporal coincidence and zero-dimensional symbol activations
+
+The anonymous path reads each occurrence's conceptual coordinates separately.
+The first Pi emits a pair of scalar activations per symbol. For the same
+symbol at a common instant, distinct readings with activations a and b
+contribute 1 − (1 − a)(1 − b) on each lane, the bounded union used by
+`FieldPi.field`. This choice preserves a weaker reading's gradient when the
+stronger one is below saturation. The next Sigma takes one column per symbol.
+Its own concepts supply the coordinates for the next Pi. The attention
+opening uses the composed readings active at the delay clock. It no longer
+recomputes Pi from the delay bank's merged percepts.
+
+The time mask samples valid half-open interval starts within each stream.
+Any collection of overlapping intervals contains its latest start.
+A long middle reading cannot connect two disjoint ends. Named symbol
+products also evaluate their factors within a common instant before
+taking the maximum across time. Unstamped readings remain separate.
+The routing fixture now checks that the two-factor product stays silent
+on the first rung and gives 0.48 on the next rung only during overlap.
+A second check combines 0.6 and 0.2 on one symbol, giving 0.68 with
+gradients 0.8 and 0.4. These are wiring tests with controlled inputs.
+
+The CPU comparison used the three-round review command above, starting
+from the earlier press2 age-1.00 checkpoint. With a maximum across
+simultaneous symbol responses the median relative intensity-swap change
+was 0.509% at the local Pi and zero after the maximum. That student
+scored 1/11 scalar to word and 0/11 word to scalar after reload.
+
+Two independent three-round CPU runs using bounded union produced the
+following results. Both began at 0/11 scalar to word and 1/11 word to
+scalar. The model initialized the missing candidate parameters from
+scratch on the first load. The verifier saved these parameters, built a
+fresh model and reassessed the 22 isolated cues in shuffled order.
+
+| Run | Trained and reloaded scalar to word | Trained and reloaded word to scalar | Age before and after reload | Seconds | Peak RSS (bytes) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 3/11 (three, six, ten) | 0/11 | 0.00 | 119.39 | 3,011,674,112 |
+| 2 | 2/11 (zero, ten) | 0/11 | 0.00 | 110.17 | 3,171,483,648 |
+
+All 22 returned values matched exactly across reload in each run.
+Both verifier invocations exited 1. The earlier age-1.00 checkpoint's
+score did not survive practice on this architecture. Neither run
+demonstrated reciprocal naming.
+
+The updated probe measures the local Pi before the temporal join and
+the scalar symbol responses entering the next Sigma after it. Each run
+had coincident word and scalar intervals in all eleven paired openings.
+The median relative response to switching intensities was 1.149% and
+0.699% at the local Pi, 0.285% and 0.315% at the join. The joined
+responses to isolated matching versus mismatching cues had mean cosines
+0.972825 versus 0.972793 and 0.990665 versus 0.990541. This shows
+sensitivity to intensity with little evidence of selective association.
+The independent random draws do not isolate a causal effect on accuracy.
+
+Bounded CPU run `20261213-034629-cf7c0e` passed 147 tests with zero
+failures and one existing slow selection excluded (176.7 s worker,
+3.29 GiB peak). It covered joint candidates, field Pi, scalar inputs,
+concept evidence, fullgraph sentence regions and documentation links.
+With `RUN_SLOW=1`, the two-look fullgraph case passed separately in
+`20261213-034932-52b04e` (65.7 s worker, 2.99 GiB peak).
+
+The broader `test_item17_symbols.py` run `20261213-035047-77aab2`
+finished with 34 passed, 5 failed and no skips (57.7 s worker,
+1.63 GiB peak). Certificate 51a found no sparse order-zero entries,
+54bd found missing word concepts, the nomination record was empty,
+and certificates a and c found no learned symbol columns or operator
+classes in their lesson. These tests still require populated permanent
+rows. No automatic nomination was restored or assertion relaxed.

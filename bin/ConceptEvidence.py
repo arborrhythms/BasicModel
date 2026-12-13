@@ -74,3 +74,45 @@ def in_extents(position_evidence, position_spans, extents):
             & (pe[:, None] > ps[:, None]) & (ee[:, :, None] > es[:, :, None]))
     positions = position_evidence.unsqueeze(2) * mask[None, ..., None]
     return union(positions, dim=3), positions
+
+
+def coincidence(when):
+    """[stream, instant, reading] support at each valid interval start.
+
+    A set of half-open intervals intersects iff all contain the latest
+    start. Sampling starts avoids joining disjoint ends of a long reading.
+    """
+    start, end = when.unbind(-1)
+    valid = (start >= 0) & (end > start)
+    instant = start.unsqueeze(-1)
+    return (valid.unsqueeze(-1) & valid.unsqueeze(1)
+            & (start.unsqueeze(1) <= instant) & (instant < end.unsqueeze(1)))
+
+
+def simultaneous(values, support):
+    """Union nonnegative evidence at each instant, keeping streams separate."""
+    if not values.shape[2]:
+        return values
+    if values.shape[2] == 1:
+        return values * support[..., :1]
+    # Bound the temporary for wide inventories.
+    tile = max(1, (1 << 20) // max(1, values.numel()))
+    pieces = []
+    for mask in support.split(tile, dim=1):
+        selected = values.unsqueeze(2).masked_fill(~mask[None, ..., None], -torch.inf)
+        strongest = selected.amax(3)
+        pieces.append(strongest.masked_fill(~mask.any(-1)[None, ..., None], 0))
+    return torch.cat(pieces, dim=2)
+
+
+def colocate(products, support):
+    """Pool distinct local symbol responses in their own scalar seats.
+
+    As in FieldPi.field, each contribution fills a fraction of the
+    remaining room. A maximum would erase every weaker response and its
+    gradient. No conceptual coordinate enters this operation.
+    """
+    if products.shape[2] <= 1:
+        return simultaneous(products, support)
+    active = products.unsqueeze(2) * support[None, ..., None]
+    return 1 - (1 - active).prod(3)

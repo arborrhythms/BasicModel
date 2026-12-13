@@ -1846,12 +1846,18 @@ class Attends:
                                           None if forecasts is None else forecasts.observations, self.opening_before,
                                           observation.look_history, opened=held)
         if owner.percept_delay and getattr(getattr(owner, 'order_zero', None), 'n_candidates', 0):
-            from CandidateField import read, compose
+            from CandidateField import read
             raw = read(owner)
-            # Present and delayed observations are distinct ticks. Only
-            # current seats may join the current symbol field.
-            current = compose(owner, raw[:, 0].transpose(0, 1).unsqueeze(2), field=opened)
-            candidates = torch.stack((current.squeeze(2).transpose(0, 1), raw[:, 1]), 1)
+            current = raw[:, 0]
+            if opened is not None and opened.candidates is not None:
+                # The delay bank has lost occurrence boundaries. Use the
+                # already composed readings for this tick instead of running
+                # a second Pi over its merged percepts.
+                tick = owner._percept_delay_tick
+                start, end = opened.when.unbind(-1)
+                active = (start >= 0) & (start <= tick) & (tick < end)
+                current = (opened.candidates * active[..., None]).sum(2).transpose(0, 1)
+            candidates = torch.stack((current, raw[:, 1]), 1)
             self._look_inputs = self._look_inputs._replace(
                 state=self._look_inputs.state._replace(candidates=candidates))
         # The open look's percepts stand lit until the first look.
