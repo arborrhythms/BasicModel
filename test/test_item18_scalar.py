@@ -1,12 +1,14 @@
-"""Counted scalar boxes use the existing native identity and definition writers."""
+"""Scalar observations, explicitly declared collections and native references."""
 import json
 from pathlib import Path
 import torch
 import pytest
 from nomination_fixtures import recurrent_interpretation
+from sensory_fixtures import declare_collection
+from ScalarPercepts import perceive
 
 
-def test_scalar_boxes_are_counted_native_definitions(tmp_path,monkeypatch):
+def test_scalar_boxes_separate_observations_from_native_definitions(tmp_path,monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from ScalarPercepts import code,observe,reconstruct
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
@@ -18,6 +20,19 @@ def test_scalar_boxes_are_counted_native_definitions(tmp_path,monkeypatch):
         parts = model.perceptualSpace.percept_store.spell_out(text.encode())
         word,*_ = recurrent_interpretation(owner, parts,model.wholeSpace.property_rows_for_bytes(text),key=text)
         words[text]=word
+    before = set(owner._concept_allocator.concepts)
+    for item in lesson['lessons']:
+        if item['scalar'] is None:
+            continue
+        word = words[item['text']]
+        percept = perceive(owner, item['scalar'])
+        for _ in range(lesson['repetitions']):
+            assert observe(owner, word, item['scalar'], ('bp', percept), stream=0) is None
+        assert not owner.definitions.objects(word)
+    assert set(owner._concept_allocator.concepts) == before
+    for item in lesson['lessons']:
+        if item['scalar'] is not None:
+            declare_collection(owner, words[item['text']], perceive(owner, item['scalar']))
     for repeat in range(lesson['repetitions']):
         for item in lesson['lessons']:
             if item['scalar'] is None:continue
@@ -47,6 +62,7 @@ def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypat
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
     model._tensor_peer_while_eager = True
     model.train()
+    model.set_present(37)
     source = model.inputSpace.prepInput([dict(text='one',scalar=1.)])
     try:
         model.forward(source)
@@ -55,8 +71,14 @@ def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypat
         owner = model._concept_owner()
         percept = model._scalar_present[0]['percept']
         assert owner.basic_percepts.occurrences[percept][1]
+        current, _ = owner._delay_state('percept')
+        assert current[percept, 0].tolist() == [1., 0.]
         assert model._scalar_present[0]['occurrence'] == ('bp', percept)
         assert model._scalar_present[0]['candidate'] in model._concept_owner().mtm.entries
+        tick = int(field.when[0, 0, 0])
+        assert tick >= 37
+        assert field.when[0, -1].tolist() == [tick, tick + 1]
+        assert owner.mtm.entries[('bp', percept)].when == tick
     finally:
         model.End()
 
@@ -73,6 +95,7 @@ def test_scalar_perception_keeps_percept_and_concept_references(tmp_path,monkeyp
         word,*_=recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(raw),
             model.wholeSpace.property_rows_for_bytes(item['text']),key=item['text'])
         if item['scalar'] is None:continue
+        declare_collection(owner, word, perceive(owner, item['scalar']))
         for repeat in range(lesson['repetitions']):
             row=store.append_idea(code(owner,item['scalar']),trust=1.)
             observe(owner,word,item['scalar'],store.occurrence_of(row),stream=0)
@@ -103,6 +126,7 @@ def test_scalar_only_presentation_closes_and_reconstructs_its_modalities(tmp_pat
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     word, *_ = recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(b'one'),
         model.wholeSpace.property_rows_for_bytes('one'), key='one')
+    declare_collection(owner, word, perceive(owner, 1.))
     for repeat in range(6):
         row = store.append_idea(code(owner, 1.), trust=1.)
         observe(owner, word, 1., store.occurrence_of(row), stream=0)

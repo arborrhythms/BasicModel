@@ -74,3 +74,86 @@ def in_extents(position_evidence, position_spans, extents):
             & (pe[:, None] > ps[:, None]) & (ee[:, :, None] > es[:, :, None]))
     positions = position_evidence.unsqueeze(2) * mask[None, ..., None]
     return union(positions, dim=3), positions
+
+
+def coincidence(when):
+    """[stream, instant, reading] support at each valid interval start.
+
+    A set of half-open intervals intersects iff all contain the latest
+    start. Sampling starts avoids joining disjoint ends of a long reading.
+    """
+    start, end = when.unbind(-1)
+    valid = (start >= 0) & (end > start)
+    instant = start.unsqueeze(-1)
+    return (valid.unsqueeze(-1) & valid.unsqueeze(1)
+            & (start.unsqueeze(1) <= instant) & (instant < end.unsqueeze(1)))
+
+
+def simultaneous(values, support):
+    """Union nonnegative evidence at each instant, keeping streams separate."""
+    if not values.shape[2]:
+        return values
+    if values.shape[2] == 1:
+        return values * support[..., :1]
+    # Bound the temporary for wide inventories.
+    tile = max(1, (1 << 20) // max(1, values.numel()))
+    pieces = []
+    for mask in support.split(tile, dim=1):
+        selected = values.unsqueeze(2).masked_fill(~mask[None, ..., None], -torch.inf)
+        strongest = selected.amax(3)
+        pieces.append(strongest.masked_fill(~mask.any(-1)[None, ..., None], 0))
+    return torch.cat(pieces, dim=2)
+
+
+def colocate(products, support):
+    """Multiply the scalar activations of each symbol at a shared instant.
+
+    An absent symbol supplies no factor. A present symbol contributes both
+    lanes, including a zero pole. An empty product supplies no evidence.
+    """
+    if products.shape[2] <= 1:
+        return simultaneous(products, support)
+    present = products.ne(0).any(-1, keepdim=True)
+    factors = support[None, ..., None] & present.unsqueeze(2)
+    return torch.where(factors, products.unsqueeze(2), 1.).prod(3) * factors.any(3)
+
+
+def placement(owner, reading, like):
+    """Native location and clock wires for each occurrence, before any Pi."""
+    registry = getattr(owner, 'where_registry', None)
+    if reading is None or registry is None or reading.where is None or reading.when is None:
+        return None
+    from RowTime import encoder
+    start, end = reading.where.unbind(-1)
+    valid = (start >= 0) & (start < registry.capacity) & (end > start)
+    where = registry.band(torch.where(valid, start, -1)).to(like)
+    wires = getattr(reading, 'wires', None)
+    if wires is not None:
+        where = torch.where(wires.any(-1, keepdim=True), wires.to(like), where)
+    tick, stop = reading.when.unbind(-1)
+    when = encoder().encode(tick.clamp_min(0), stop.clamp_min(0)).to(like)
+    when = when * ((tick >= 0) & (stop > tick))[..., None]
+    what = reading.active_what() if hasattr(reading, 'active_what') else getattr(reading, 'what', None)
+    return what, torch.cat((where, when), -1)
+
+
+def mux(pooled, lanes, bands, width, *, sensory=False):
+    """Mux the active .what, .where and .when before the meaning tail.
+
+    Locations belong to an occurrence, not to a stored seat. The strongest
+    activity on each pole carries the shared bands once, regardless of how
+    many alternative seats respond to this occurrence.
+    """
+    if bands is None or not lanes.shape[0]:
+        return pooled
+    native, bands = bands
+    if width + bands.shape[-1] > pooled.shape[-1]:
+        return pooled
+    strength = lanes.amax(0).clamp(0, 1)
+    located = strength.unsqueeze(-1) * bands.unsqueeze(-2)
+    what = pooled[..., :width]
+    if sensory and native is not None:
+        # Only order zero reads percept vectors. Higher orders inherit
+        # scalar symbol responses and form their own conceptual content.
+        what = (what + strength.unsqueeze(-1) * native.to(what).unsqueeze(-2)).clamp_max(1.)
+    return torch.cat((what, located, pooled[..., width + bands.shape[-1]:]), -1)

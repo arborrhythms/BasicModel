@@ -36,12 +36,8 @@ def imaged(model, sid):
 
 
 def perceive(model, bank, values):
-    """The image's values perceived, each basic percept of intensity
-    nominated on the count that nominates a form and its concept brought then, and its places met,
-    then its things perceived and nominated alike, as the numeric stem does.
-    Returns the bank with its things
-    (:meth:`BasicPercepts.BasicPercepts.with_things`)."""
-    from Places import meet, nominate
+    """Read values, places and adjacent shapes into the native sensory bank."""
+    from Places import meet, register_percepts
     owner = model._concept_owner()
     basic = owner.basic_percepts
     observed = bank.token >= 0
@@ -50,10 +46,10 @@ def perceive(model, bank, values):
     # Admission can turn an unknown intensity into a particular percept.
     what = basic.intensity_what(values) * observed[..., None]
     bank = replace(bank, table=torch.cat((what, bank.table[..., basic.width:]), -1))
-    nominate(owner, percepts, 'value')
+    register_percepts(basic, percepts)
     meet(owner, bank)
     bank, things = basic.with_things(bank, percepts)
-    nominate(owner, things, 'thing')
+    register_percepts(basic, things)
     return bank
 
 
@@ -65,7 +61,7 @@ def image_rows(model):
     basic = owner.basic_percepts
     registry = model.where_registry
     lo, hi = registry.slices['scene']
-    promoted = [row for row in range(len(basic.index)) if bool(basic.promoted[row])]
+    promoted = sorted(basic.promoted_rows)
     places = [row for row in promoted if row in basic.place_rows]
     inside = set()
     if places:
@@ -83,7 +79,7 @@ def attach(model, sid, bank):
 
     Returns ``bank`` unchanged when no row carries an image at this opening.
     Otherwise perceives pixel intensities, meets scene places, perceives
-    things, nominates new basic percepts, and returns a single unified
+    things, registers their native rows, and returns a single unified
     :class:`BasicPercepts.PerceptBank` holding text and image occurrences
     together so ``perceptualSpace`` and ``cs_read_bank`` own one bank.
     """
@@ -112,14 +108,16 @@ def attach(model, sid, bank):
         values[b, :n] = torch.tensor([value for *_, value in scene], device=device,
                                      dtype=values.dtype)[order]
     places = torch.stack((addresses, ends), -1)
+    from Occurrence import opening_interval
     image = basic.value_bank(values, places, registry=registry, when_encoding=model.when_encoding,
-                             time=model.present(), observed=ends > addresses)
+                             interval=opening_interval(owner, bank.when), observed=ends > addresses)
     has = torch.tensor([scene is not None for scene in scenes], device=device)
     bracket = torch.where(has[:, None], torch.tensor([lo, hi], device=device), lo)
     where = torch.cat((image.where[:, :-1], bracket[:, None]), 1)
-    # Every reading of an image is at the moment it is felt.
-    image = replace(image, where=where, when=torch.full_like(where, int(model.present())))
-    # The image is perceived before the unified bank is read: a row it nominates
+    # Widen the spatial bracket only. Empty images have a location but
+    # no pixel occurrence to contribute a temporal factor.
+    image = replace(image, where=where)
+    # The image is perceived before the unified bank is read: each new row
     # is written before the reading that holds it.
     image = perceive(model, image, values)
     img_rows = tuple(image_rows(model))
@@ -129,10 +127,8 @@ def attach(model, sid, bank):
     all_rows = tuple(bank.rows) + tuple(r for r in img_rows if r not in bank.rows)
     codes = basic.bank_codes(all_rows).to(bank.table.device)
     img_token = torch.where(image.token >= 0, image.token + K_text, -1).to(bank.token)
-    when_band = (
-        None if bank.when_band is None else torch.cat(
-            (bank.when_band, model.when_encoding.encode(image.when[..., 0]).to(bank.when_band)), 1)
-    )
+    when_band = (None if bank.when_band is None else
+                 torch.cat((bank.when_band, image.when_band.to(bank.when_band)), 1))
     values_all = torch.cat((image.values.new_zeros(bank.token.shape[0], O_text), image.values), 1)
     things_all = (
         None if image.things is None else tuple(
@@ -192,6 +188,7 @@ def _identified_pixels(model, field, place, levels):
     seats = seats.clamp(0, n0 - 1)
     target = pattern.index_select(2, columns)
     where = field.where.index_select(1, columns)
+    when = field.when.index_select(1, columns)
     B, E = where.shape[:2]
     shape = (B * E, 1)
     addresses = where.reshape(*shape, 2)
@@ -208,7 +205,8 @@ def _identified_pixels(model, field, place, levels):
     for level in levels.unique():
         with torch.no_grad():
             bank = basic.value_bank(level.expand(shape), addresses, registry=model.where_registry,
-                                    when_encoding=model.when_encoding, time=model.present(),
+                                    when_encoding=model.when_encoding,
+                                    interval=when.reshape(*shape, 2),
                                     observed=torch.ones(shape, device=place.device, dtype=torch.bool))
             bank = replace(bank, rows=tuple(rows), codes=codes)
             values = basic.read_values(bank)[:, :, 0].reshape(len(rows), B, E, 2)
@@ -218,7 +216,7 @@ def _identified_pixels(model, field, place, levels):
                 caps = owner._field_caps()
                 if sum(caps) == expected.shape[0]:
                     expected, _, _ = owner._compose_at_rows(expected[:caps[0]], caps, inventory_rows, packed=True, previous=previous)
-                hypothesis = replace(field, evidence=expected, where=where, primed=None)
+                hypothesis = replace(field, evidence=expected, where=where, when=when, primed=None)
                 expected = primed(owner, hypothesis, prepared_prime=projection).evidence
             distance = ((expected - target.detach()).square() * valid[..., None, None]).sum((0, 3))
             closer = distance < best

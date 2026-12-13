@@ -23,12 +23,11 @@ def test_configuration_without_property_element_binds_at_first_sentence(tmp_path
         # loop forces no enqueue (572b84e38b): the reading is supplied.
         from reading_fixtures import read_in_source_order
         read_in_source_order(model, monkeypatch)
-        # The property basis binds at the first sentence; the word exists
-        # from the reading in which MTM nominates it, its
-        # concept_mint_count-th (sigma-pi §21, rule 20).
         from nomination_fixtures import readings_before_nomination
         readings_before_nomination(model, lambda: model(model.inputSpace.prepInput(['cat'])))
         assert not model._concept_owner().word_concepts('cat')
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, ['cat'])
         model(model.inputSpace.prepInput(['cat']))
         assert model._concept_owner().word_concepts('cat')
         assert model._sentence_fields[0][0] is not None

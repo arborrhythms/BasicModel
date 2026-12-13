@@ -1,4 +1,4 @@
-"""Tests for lazy WordConceptPool seeding and SparsePi4/SparseSigma4 candidate neurons."""
+"""Tests for read-only WordConceptPool and SparsePi4/SparseSigma4 candidate neurons."""
 import sys
 from pathlib import Path
 import torch
@@ -8,25 +8,14 @@ if str(ROOT / "bin") not in sys.path:
     sys.path.insert(0, str(ROOT / "bin"))
 
 
-def test_word_concept_pool_lazy_seeding_bit_exact():
+def test_word_index_has_no_staged_candidate_symbols():
     from WordConceptPool import WordConceptPool
-    from ConceptPlacement import reserved_seeds
-    symbols = torch.arange(100, 100 + 600, dtype=torch.long)
-    pool = WordConceptPool(64, symbols)
-    proto = torch.zeros(16, dtype=torch.float32)
-
-    pool.ensure_initial_places(1, proto)
-    assert len(pool.initial_places) == pool.INITIAL_PLACE_CHUNK == 256
-
-    pool.ensure_initial_places(257, proto)
-    assert len(pool.initial_places) == 512
-
-    pool.ensure_initial_places(550, proto)
-    assert len(pool.initial_places) == len(symbols) == 600
-
-    eager = reserved_seeds(symbols.tolist(), proto)
-    for idx in (0, 1, 255, 256, 513, 599):
-        assert torch.equal(pool.initial_places[idx], eager[idx])
+    pool = WordConceptPool(64)
+    assert set(pool.state_dict()) == {'words'}
+    assert not hasattr(pool, 'initial_places')
+    for _ in range(10):
+        words, seats = pool.read(torch.arange(64))
+        assert words.eq(-1).all() and seats.eq(-1).all()
 
 
 def test_sparse_pi4_candidates_promote_demote_and_load_checkpoint():

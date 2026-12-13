@@ -1,39 +1,21 @@
-"""Word nominations and lexicon state, addressed by rows of the table of forms.
+"""Read existing word names and register native percepts independently.
 
-The caller reserves symbol names before entering a sentence. Reading chooses
-among those names on the device; no spelling, allocator, or property code is
-an identity key. A percept can therefore change its visible cover without
-changing the word it names. Installing a nominated symbol's perceptual and
-semantic rows belongs to the caller, using the returned arrivals.
+A reading never assigns a symbol. Only definitions and their checkpoint
+restoration supply the word index. Candidate rows read the sensory bank.
 """
-import collections
 import torch
 from torch import nn
 
 
 class WordLexicon:
     """Host-side lexicon state owned by ``ConceptualSpace`` (moved off MTM):
-    ``word_pool``, ``word_ties``, word-form ``sightings``, and ``placement_contexts``.
+    ``word_pool``, ``word_ties``, and ``placement_contexts``.
     """
 
     def __init__(self):
-        self.sightings = collections.defaultdict(set)
         self.word_pool = None
         self.word_ties = None
         self.placement_contexts = {}
-
-    def sight(self, key, reading):
-        """Record one reading of a form not yet nominated; return distinct count."""
-        readings = self.sightings.setdefault(key, set())
-        readings.add(reading)
-        return len(readings)
-
-    def set_sightings(self, value):
-        normalized = collections.defaultdict(set)
-        if value:
-            for k, v in dict(value).items():
-                normalized[k] = set(v)
-        self.sightings = normalized
 
     def record_placement_context(self, batch, context, key):
         self.placement_contexts[int(batch)] = (context, key)
@@ -46,10 +28,8 @@ class WordLexicon:
 
     def state(self):
         return dict(
-            version=1,
-            sightings=tuple((key, tuple(readings)) for key, readings in self.sightings.items()),
+            version=2,
             word_pool=None if self.word_pool is None else dict(
-                threshold=self.word_pool.threshold,
                 tensors={name: self._snapshot(value) for name, value in self.word_pool.state_dict().items()},
             ),
             word_ties=None if self.word_ties is None else self.word_ties.state(),
@@ -61,16 +41,13 @@ class WordLexicon:
             self.word_pool = None
         else:
             tensors = held_pool['tensors']
-            pool = WordConceptPool(len(tensors['words']), tensors['symbols'],
-                                   threshold=held_pool['threshold'])
-            pool.load_state_dict(tensors)
+            # A v1 checkpoint also held pending counts, unused symbol
+            # reservations and a threshold. Keep only actual word names.
+            pool = WordConceptPool(len(tensors['words']), device=tensors['words'].device)
+            pool.load_state_dict({'words': tensors['words']})
             if device is not None:
                 pool.to(device=device)
             self.word_pool = pool
-        self.sightings = collections.defaultdict(set)
-        if state is not None:
-            for key, readings in state.get('sightings', ()):
-                self.sightings[key] = set(readings)
         held_ties = None if state is None else state.get('word_ties')
         if held_ties is None:
             self.word_ties = None
@@ -80,141 +57,23 @@ class WordLexicon:
 
 
 class WordConceptPool(nn.Module):
-    """One entry per stored form, and a finite supply of reserved symbol names.
+    """A read-only index from native form rows to established word names."""
 
-    ``read`` is called once per presented reading, before exploration forks.
-    A row of its input is one stream's reading: repetitions within it count
-    once; distinct streams count separately, in stream order. Unknown and
-    hidden forms are -1. Promotion of a perceptual form is independent of
-    nomination of its word concept.
-    """
-    INITIAL_PLACE_CHUNK = 256
-
-    def __init__(self, form_capacity, symbols, *, threshold=3):
+    def __init__(self, form_capacity, *, device=None):
         super().__init__()
-        if form_capacity < 1 or threshold < 1:
-            raise ValueError('word pool capacities and threshold must be positive')
-        if symbols.ndim != 1 or symbols.dtype != torch.long:
-            raise ValueError('reserved word symbols must be a vector of integer names')
-        if bool((symbols <= 0).any()) or len(symbols.unique()) != len(symbols):
-            raise ValueError('reserved word symbols must be distinct and positive')
-        self.threshold = int(threshold)
-        self.register_buffer('symbols', symbols.detach().clone())
-        self.register_buffer('words', symbols.new_full((form_capacity,), -1))
-        self.register_buffer('counts', symbols.new_zeros(form_capacity))
-        self.register_buffer('used', symbols.new_zeros(()))
-        self.register_buffer('free_rows', symbols.new_empty(0), persistent=False)
-        self.register_buffer('form_seats', symbols.new_full((form_capacity,), -1), persistent=False)
-        self.register_buffer('seats_used', symbols.new_zeros(()), persistent=False)
-        self.register_buffer('seat_forms', symbols.new_empty(0), persistent=False)
-        self.register_buffer('initial_places', None, persistent=False)
+        if form_capacity < 1:
+            raise ValueError('form capacity must be positive')
+        self.register_buffer('words', torch.full((form_capacity,), -1, dtype=torch.long, device=device))
+        self.register_buffer('form_seats', torch.full_like(self.words, -1), persistent=False)
+        self.register_buffer('seat_forms', self.words.new_empty(0), persistent=False)
 
-    @torch.no_grad()
-    def ensure_initial_places(self, needed: int, prototype: torch.Tensor):
-        """Ensure at least ``needed`` reserved initial placement vectors exist.
-
-        Seeds only the active prefix in power-of-two chunks starting at
-        :attr:`INITIAL_PLACE_CHUNK` instead of materializing all 65k rows at
-        Brick 0 startup. ``_draw(symbol_id, shape)`` is pure in symbol id,
-        so chunked seeding is bit-exact with upfront seeding.
-        """
-        from ConceptPlacement import reserved_seeds
-        total = len(self.symbols)
-        if (self.initial_places is not None
-                and (self.initial_places.dtype != prototype.dtype
-                     or self.initial_places.device != prototype.device
-                     or len(self.initial_places) > total)):
-            self.initial_places = None
-        if not total:
-            self.initial_places = prototype.new_empty((0, *prototype.shape))
-            return self.initial_places
-        needed = max(0, min(int(needed), total))
-        have = 0 if self.initial_places is None else len(self.initial_places)
-        if needed <= have:
-            return self.initial_places
-        target = self.INITIAL_PLACE_CHUNK
-        while target < needed:
-            target <<= 1
-        target = min(target, total)
-        extra = reserved_seeds(self.symbols[have:target].tolist(), prototype)
-        self.initial_places = extra if self.initial_places is None else torch.cat((self.initial_places, extra), dim=0)
-        return self.initial_places
-
-    @torch.no_grad()
-    def read(self, forms, *, learn=True, available=None):
-        """Return word names and new (form row, symbol) pairs at fixed shape.
-
-        Names become visible at the occurrence that reaches the pool's count,
-        including later occurrences in the same reading. Earlier streams do
-        not acquire a word retroactively. Arrivals follow reading order, with
-        (-1, -1) in all other positions; exhaustion leaves a form pending.
-        A held-out read neither counts forms nor consumes symbol names.
-        """
+    def read(self, forms):
         from Meaning import require_sentence_tensor
         require_sentence_tensor(((forms >= -1) & (forms < len(self.words))).all(),
                                 'word pool form row outside the table', IndexError)
-        rows = forms.flatten().long()
-        live = rows >= 0
-        at = rows.clamp_min(0)
-        known = self.words[at].clone()
-        known = torch.where(live, known, -1)
-        arrivals = rows.new_full((*forms.shape, 2), -1)
-        if not learn or not rows.numel():
-            return known.reshape_as(forms), arrivals
-
-        width = forms.shape[1]
-        # Stable order puts a form's occurrences together, retaining stream
-        # and word order. Segment sums avoid a square over batch * word count.
-        order = rows.argsort(stable=True)
-        ordered = rows[order]
-        stream = order // width
-        boundary = torch.cat((live.new_ones(1), ordered[1:] != ordered[:-1]))
-        reading = torch.cat((live.new_ones(1), stream[1:] != stream[:-1]))
-        first_sorted = (boundary | reading) & live[order] & (known[order] < 0)
-        totals = first_sorted.long().cumsum(0)
-        offsets = torch.where(boundary, totals - first_sorted.long(), 0).cummax(0).values
-        first = torch.empty_like(first_sorted).scatter(0, order, first_sorted)
-        # Counts are evaluated in presentation order, before publishing any
-        # new mapping. This matters when a later stream nominates a word.
-        ready_sorted = (live[order] & (known[order] < 0)
-                        & (self.counts[at[order]] + totals - offsets >= self.threshold))
-        previous = torch.cat((live.new_zeros(1), ready_sorted[:-1]))
-        nominate_sorted = ready_sorted & (boundary | ~previous)
-        ready = torch.empty_like(ready_sorted).scatter(0, order, ready_sorted)
-        nominate = torch.empty_like(nominate_sorted).scatter(0, order, nominate_sorted)
-        rank = nominate.long().cumsum(0) - 1
-        slot = self.used + rank
-        take = nominate & (slot < len(self.symbols))
-        if available is not None:
-            take &= rank < available
-        # The sentinel also handles a pool constructed with no spare symbols.
-        supply = torch.cat((self.symbols, self.symbols.new_full((1,), -1)))
-        names = supply[slot.clamp(0, len(self.symbols))]
-        names = torch.where(take, names, -1)
-        mapping = self.words.clone().scatter_reduce(0, at, names, 'amax')
-        result = torch.where(ready, mapping[at], known)
-        self.words.copy_(mapping)
-        self.counts.index_add_(0, at, first.long())
-        self.used.add_(take.sum())
-        arrivals = torch.stack((torch.where(take, rows, -1), names), -1)
-        return result.reshape_as(forms), arrivals.reshape(*forms.shape, 2)
-
-    def read_seated(self, forms, *, learn):
-        """Assign the next free order-zero seat alongside each nominated name."""
-        words, arrivals = self.read(forms, learn=learn, available=len(self.free_rows) - self.seats_used)
-        if learn:
-            new_forms = arrivals[..., 0].flatten()
-            live = new_forms >= 0
-            rank = live.long().cumsum(0) - 1
-            seats = torch.nn.functional.pad(self.free_rows, (0, 1), value=-1)
-            assigned = torch.where(live, seats[(self.seats_used + rank).clamp(0, len(self.free_rows))], -1)
-            self.seats_used.add_(live.sum())
-            self.form_seats.scatter_reduce_(0, new_forms.clamp_min(0), assigned, 'amax')
-            if self.seat_forms.numel():
-                self.seat_forms.scatter_reduce_(0, assigned.clamp_min(0),
-                    torch.where(live, new_forms, -1), 'amax')
-        rows = torch.where(words >= 0, self.form_seats[forms.clamp_min(0)], -1)
-        return words, rows, arrivals
+        indices = forms.clamp_min(0).long()
+        return (torch.where(forms >= 0, self.words[indices], -1),
+                torch.where(forms >= 0, self.form_seats[indices], -1))
 
 
 def candidate_bytes(pool, table, seats, active, capacity, longest):
@@ -234,11 +93,7 @@ def candidate_bytes(pool, table, seats, active, capacity, longest):
 
 
 def prepare(model):
-    """Reserve MTM's names and attach existing definitions at the host boundary.
-
-    This visits existing definitions only, never the incoming words. Inserting
-    an already defined form does not count it as a perceptual reading.
-    """
+    """Index definitions, never allocating symbols for an incoming form."""
     from WordIdentity import bytes_of
     ps, owner = model.perceptualSpace, model._concept_owner()
     table = getattr(ps, 'form_links', None)
@@ -248,45 +103,9 @@ def prepare(model):
     pool = getattr(owner, 'word_pool', None)
     frozen = getattr(owner, '_online_learning_frozen', False)
     matrix = alloc.layer()
-    start, end = owner.order_slice(0)
-    first = start + matrix._row_next.get(start, 0)
-    free_rows = [row for row in range(first, end) if row not in matrix._tensor_row_keys]
     if pool is None:
-        thresh = getattr(owner, 'concept_mint_count', None)
-        if thresh is None:
-            thresh = owner.mtm.mint_count
-        pool = owner.word_pool = WordConceptPool(table.capacity,
-            table.left.new_empty(0, dtype=torch.long), threshold=int(thresh))
+        pool = owner.word_pool = WordConceptPool(table.capacity, device=table.left.device)
     pool.to(device=table.left.device)
-    if not frozen and not len(pool.symbols):
-        pool.symbols = table.left.new_tensor(alloc.reserve_word_symbols(len(free_rows)), dtype=torch.long)
-        # Migrate a legacy checkpoint's pending readings once, preserving the
-        # naming reading. New word-major readings use only the pool's counts.
-        pending = []
-        sightings_map = getattr(owner, 'word_sightings', None)
-        if sightings_map is None:
-            sightings_map = {}
-        for key, readings in sightings_map.items():
-            if len(key) != 2 or key[0] != 'form' or not isinstance(key[1], (str, bytes)):
-                continue
-            raw = bytes_of(key[1]) if isinstance(key[1], str) else key[1]
-            if raw:
-                pending.append((key, raw, len(readings)))
-        if pending:
-            width = max(len(raw) for _, raw, _ in pending)
-            data = table.left.new_tensor([list(raw) + [0] * (width-len(raw)) for _, raw, _ in pending])
-            rows = table.insert(data, table.left.new_tensor([len(raw) for _, raw, _ in pending]))
-            pool.counts.index_add_(0, rows.long(), pool.counts.new_tensor([count for _, _, count in pending]))
-            for key, _, _ in pending:
-                del sightings_map[key]
-    # Concept placement uses a private CPU generator seeded by the symbol's
-    # name. Seed initial positions lazily in power-of-two chunks on demand.
-    # They acquire physical rows only when the device nominates a word.
-    from ConceptPlacement import positions
-    places = positions(owner)
-    pool.ensure_initial_places(max(int(pool.used.item()), 1), places[0])
-    pool.free_rows = table.left.new_tensor(free_rows, dtype=torch.long)
-    pool.seats_used.zero_()
     known = set(owner.definitions.word_ids) | set(owner.interpret.objectless())
     stamp = (frozen, owner.interpret._description_revision, ps.percept_store.identity.revision,
              tuple(sorted(known)))
@@ -333,7 +152,6 @@ def prepare(model):
             pool.stored_spellings = bool((valid & (seats >= 0)).all())
         spelled = valid & (seats >= 0) & rows.new_tensor(unique, dtype=torch.bool)
         pool.seat_forms.scatter_reduce_(0, seats.clamp_min(0), torch.where(spelled, rows, -1), 'amax')
-    pool.counts.masked_fill_((pool.words >= 0) & (mapping < 0), 0)
     pool.words.copy_(mapping)
     pool.form_seats.copy_(matrix.concept_rows(mapping))
     pool._definitions_stamp = stamp
@@ -349,14 +167,9 @@ def read_units(pool, table, surface, units, longest, chart, discard, *, learn):
     read = table.read(data.flatten(0, 1), torch.where(visible, lengths, 0).flatten(),
                       admit=False).reshape_as(lengths)
     forms = read
-    first = pool.used.clone()
-    words, seats, arrivals = pool.read_seated(forms, learn=learn)
-    live = arrivals[..., 0] >= 0
-    ordinal = first + live.flatten().long().cumsum(0).reshape_as(forms) - 1
+    words, seats = pool.read(forms)
     properties = reading_property_signatures(surface, units, chart, discard, latin1_text=False)
-    # The form row owns its spelling, and the reserved ordinal owns its
-    # initial geometry. Neither needs duplicating at every input occurrence.
-    records = torch.stack((arrivals[..., 0], words, seats, ordinal, properties), -1)
+    records = torch.stack((torch.where(visible & (words < 0), forms, -1), properties), -1)
     return words, seats, forms, units, visible, properties, records
 
 
@@ -552,12 +365,7 @@ class WordLabels:
 
 
 def stage(model, fi):
-    """Let the pool decide before the legacy host record installation.
-
-    The nomination itself is fixed-shape device work. Host installation is
-    still a sentence capture break until the concept/definition consumers
-    read the pool's rows directly.
-    """
+    """Register perceptual witnesses for unnamed forms, independent of MTM."""
     owner, ps = model._concept_owner(), model.perceptualSpace
     pool = getattr(owner, 'word_pool', None)
     if pool is None or 'form_rows' not in fi:
@@ -570,18 +378,18 @@ def stage(model, fi):
     chart, discard = _analysis_property_signature(model.wholeSpace, device=surface.device)
     learn = not getattr(owner, '_online_learning_frozen', False)
     words, seats, forms, spans, visible, properties, records = read_units(
-        pool, table, surface, units, longest, chart, discard, learn=learn)
+        pool, table, surface, units, longest, chart, discard,
+        learn=learn)
     fi.update(pool_visible=visible, pool_concept_rows=seats, pool_word_ids=words,
               pool_form_rows=forms, pool_spans=spans, pool_properties=properties)
     if learn:
-        # Sparse catalog updates retain the order of the actual nominations.
-        # Ordinary named occurrences and padding have no record to install.
         records = records.flatten(0, 1)
-        if not torch.compiler.is_compiling() and not bool((records[:, 0] >= 0).any()):
-            fi['pool_word_texts'] = WordLabels(words, pool.labels)
-            return True
+        # Only unseen native form rows need their percept assembled.
+        # Duplicates within a batch share one registration.
+        ids, order = records[:, 0].sort(stable=True)
+        first = (ids >= 0) & (ids != torch.nn.functional.pad(ids, (1, 0), value=-1)[:-1])
+        records = records[order[first]]
         width = longest
-        labels = pool.labels
         property_count = min(int(model.wholeSpace.nVectors), 63)
         part_width = min(width * (width + 1) // 2, table.capacity)
         end = 3 * width + part_width
@@ -614,15 +422,9 @@ def stage(model, fi):
                 packet = torch.cat((headers.flatten(), registrations.flatten(), inside, added)).tolist()
                 values = iter(packet)
                 head_rows = [tuple(islice(values, headers.shape[1])) for _ in range(len(headers))]
-                max_ord = max((row[3] for row in head_rows), default=-1)
-                if max_ord >= 0:
-                    from ConceptPlacement import positions
-                    pool.ensure_initial_places(max_ord + 1, positions(owner)[0])
                 witnesses = iter([tuple(islice(values, registrations.shape[1])) for _ in range(len(registrations))])
                 contained = iter(tuple(islice(values, len(inside))))
-                for form, word, seat, ordinal, bits, seated in head_rows:
-                    if labels is pool.labels:
-                        labels = labels.copy()
+                for form, bits, seated in head_rows:
                     parts = holders = None
                     if seated:
                         raw = identity._row_spellings[form]
@@ -635,15 +437,9 @@ def stage(model, fi):
                         stored = StoredParts(tuple(islice(contained, n_words)), tuple(islice(values, n_runs)))
                         parts, holders = (characters, stored), payload[3 * width:]
                     wholes = tuple(i for i in range(property_count) if bits & (1 << i))
-                    installed = owner.interpret.install_nomination(
-                        word, seat, form, raw, wholes, pool.initial_places[ordinal],
-                        witnesses=parts, holder_rows=holders)
-                    if installed is None:
-                        raise RuntimeError('MTM nominated a word without a free concept row')
-                    pool.form_labels[form] = raw.decode('latin1')
-                    description = owner._concept_allocator.word_descriptions[word]
-                    labels[word] = next(iter(description['forms']), '')
-            pool.labels = labels
+                    native = identity.admit(raw, form_row=form, witnesses=parts, holder_rows=holders)
+                    owner.interpret._sync_identity(identity)
+                    owner.basic_percepts.reserve(native, wholes)
         finally:
             if derived is not None:
                 derived._auto_resync = prev_resync

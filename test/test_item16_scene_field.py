@@ -87,9 +87,18 @@ def present(model, rows, *, train=True):
 
 
 def known(model, rows):
-    """Each row presented as often as nominates a form, and once more."""
-    for _ in range(model._concept_owner().concept_mint_count + 1):
-        present(model, rows)
+    """Provide the independent known inputs of a mechanism test, with no associations."""
+    from nomination_fixtures import nominated_forms
+    from sensory_fixtures import declare_rows
+    from ImagePercepts import image_rows
+    texts = [row['text'] for row in rows if row.get('text')]
+    if texts:
+        nominated_forms(model, texts)
+    present(model, rows)
+    if any(row.get('scene') for row in rows):
+        declare_rows(model._concept_owner(), image_rows(model))
+        model._concept_owner().admit_pending()
+    present(model, rows)
 
 
 def scene_range(model):
@@ -397,3 +406,46 @@ def test_c5_charged(model, monkeypatch):
     assert entries[0] > 0 and entries[1] == 0 and numerators[1] == 0
     assert term not in none['errors']
     assert reached and reached[-1][0] > 0 and reached[-1][1] is not None and reached[-1][1] > 0
+
+
+def test_pixel_and_word_share_one_nonempty_opening_interval(model, monkeypatch):
+    from ConceptEvidence import coincidence
+    import IntuitionField
+
+    import ImagePercepts
+    attach = ImagePercepts.attach
+
+    def late_attachment(model, sid, bank):
+        # A second clock read after staging must not retime the image.
+        tick = model.present()
+        with monkeypatch.context() as late:
+            late.setattr(model, 'present', lambda: tick + 3)
+            return attach(model, sid, bank)
+
+    monkeypatch.setattr(ImagePercepts, 'attach', late_attachment)
+    original = IntuitionField.observed
+    seen = []
+    def capture(owner, field):
+        if owner is model._concept_owner():
+            seen.append((model.present(), field.where.clone(), field.when.clone()))
+        return original(owner, field)
+    monkeypatch.setattr(IntuitionField, 'observed', capture)
+    present(model, [dict(text='two', scene=[[0, 0, 0, 50]])], train=False)
+    tick, where, when = seen[0]
+    lo, hi = scene_range(model)
+    active = where[0, :, 1] > where[0, :, 0]
+    image = active & (where[0, :, 0] >= lo) & (where[0, :, 1] <= hi)
+    word = active & ~image
+    assert image.any() and word.any()
+    assert (when[0, image] == when.new_tensor([tick, tick + 1])).all()
+    assert coincidence(when)[0][image][:, word].all()
+
+
+def test_padding_has_no_time_support_in_a_value_bank(model):
+    basic = model._concept_owner().basic_percepts
+    lo, _ = scene_range(model)
+    values = torch.tensor([[0., .5], [0., 0.]])
+    places = torch.tensor([[[lo, lo+1], [lo+1, lo+2]]]).expand(2, -1, -1)
+    bank = basic.value_bank(values, places, registry=model.where_registry,
+                            when_encoding=model.when_encoding, time=7)
+    assert bank.when.tolist() == [[[-1, -1], [7, 8], [7, 8]], [[-1, -1]] * 3]

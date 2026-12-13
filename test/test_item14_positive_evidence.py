@@ -188,8 +188,8 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     model.train()
     k = len(basic.levels) // 2
     low, middle, high, far = (float(basic.levels[i]) for i in (k - 1, k, k + 1, k + 3))
-    for _ in range(owner.concept_mint_count):
-        model.forward(torch.tensor([[[low], [middle]], [[high], [far]]]))
+    from sensory_fixtures import declare_numeric
+    declare_numeric(model, torch.tensor([[[low], [middle]], [[high], [far]]]))
     row = {i: basic.atom(i) for i in (k - 1, k, k + 1, k + 3)}
     assert all(basic.promoted[r] for r in row.values())
     assert sorted(basic.level_neighbours(row[k])) == sorted((row[k - 1], row[k + 1]))

@@ -1,10 +1,10 @@
-"""Reading derives word concepts and symbols under both supported bindings."""
+"""Reading recognizes declared word concepts and symbols under both supported bindings."""
 from order_fixtures import force_order
 from pathlib import Path
 
 import pytest
 import torch
-from nomination_fixtures import recurrent_word, readings_before_nomination
+from nomination_fixtures import recurrent_word, readings_before_nomination, nominated_forms
 
 
 @pytest.mark.usefixtures('taught_models')
@@ -26,11 +26,13 @@ def test_every_read_word_has_a_concept_and_symbol(tmp_path, monkeypatch, configu
     sentences = ['hi no', 'hi go', 'we no', 'we go']
     try:
         inputs = model.inputSpace.prepInput(sentences)
-        # A form is a word from the reading in which MTM nominates it.
+        # An observed form needs a declaration to carry a lexical name.
         readings_before_nomination(model, lambda: model(inputs))
+        owner = model._concept_owner()
+        assert not any(owner.word_concepts(word) for word in ' '.join(sentences).split())
+        nominated_forms(model, sentences)
         with torch.no_grad():
             _, symbols, _, _ = model(inputs)
-        owner = model._concept_owner()
         words = sorted(set(' '.join(sentences).split()))
         assert all(owner.word_concepts(word) for word in words), {
             word: owner.word_concepts(word) for word in words}
@@ -191,8 +193,8 @@ def test_every_serial_word_runs_interpret_before_composition(tmp_path, monkeypat
     model = build_model(tmp_path, word_capacity=8)
     owner = model._concept_owner()
     operator = owner.interpret
-    # A form is a word from the reading in which MTM nominates it.
-    readings_before_nomination(model, lambda: model.understand(model.inputSpace.prepInput(['the wug sat'])))
+    # This measures the interpretation of existing names during composition.
+    nominated_forms(model, ['the wug sat'])
     calls = []
     readings = []
     converting = []

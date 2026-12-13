@@ -33,7 +33,7 @@ def test_existing_candidate_is_used_across_two_epochs_without_remint(literal):
     cs, rows = _fixture()
     support = {rows[0][1]: 1., rows[1][1]: 1.}
     arguments = {} if literal is None else dict(literal=('ps',(4,7)), literal_key=literal)
-    for _ in range(cs.concept_mint_count):
+    for _ in range(3):
         key = observe_candidate(cs, 0, support, **arguments)
         _close(cs)
     from definition_fixtures import known_support

@@ -158,12 +158,8 @@ def forced_prefix_certificate():
             raw,target=next(iter(data.data_loader(split='test',num_streams=4)))
             batch=model.inputSpace.prepInput(raw),model.outputSpace.prepOutput(target)
             inputs=[model._bytes_to_text(x).rstrip(chr(0)) for x in raw]
-            # MTM nominates the words on their concept_mint_count-th reading
-            # (sigma-pi §21, rule 20). The readings before it find no word;
-            # the certificate's two readings are that one and the next.
-            for _ in range(model._concept_owner().concept_mint_count-1):
-                with torch.no_grad():
-                    model.runBatch(train=False,optimizer=None,batchSize=4,split='test',batch_override=batch)
+            from nomination_fixtures import nominated_forms
+            nominated_forms(model, inputs)
             reads.clear(); snapshots.clear()
             for _ in range(2):
                 with torch.no_grad():

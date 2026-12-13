@@ -390,7 +390,7 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request, field=None, previous=None, *, attended=None):
+    def forecast(self, request, field=None, previous=None, *, attended=None, activity=None):
         """Reverse the focused concept field onto the attended percept rows,
         then locate the prediction with the look's place and time request."""
         from LookNetwork import spatial_match
@@ -426,7 +426,7 @@ class OccurrenceCredit:
             ids = self.bank.row_ids
             kept = (ids[None, :, None] == attended[:, None, :]).any(-1)
             what = what * kept
-        where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent)
+        where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent, activity=activity)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 
     def measure(self, anticipated, span, *, _core_fn=None):

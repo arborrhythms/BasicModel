@@ -8,6 +8,7 @@ class Geometry(NamedTuple):
     rows: torch.Tensor
     live: torch.Tensor
     inverse: torch.Tensor
+    order_widths: tuple = ()
 
     def take(self, values):
         """Read a possibly shorter physical field, zeroing missing seats and padding."""
@@ -41,7 +42,7 @@ def prepare_geometry(model, owner):
     if getattr(owner, '_look_revision', None) != revision:
         seats = sorted({r for layer in layers.values() for r in layer._tensor_row_keys
                         if 0 <= r < owner.nVectors})
-        rows, live = [], []
+        rows, live, order_widths = [], [], []
         start = end = 0
         for capacity in caps:
             end += capacity
@@ -53,12 +54,15 @@ def prepare_geometry(model, owner):
                 pad = min(capacity, 1 << (n - 1).bit_length()) - n
                 rows.extend(seats[start:stop] + [seats[start]] * pad)
                 live.extend([True] * n + [False] * pad)
+                order_widths.append(n + pad)
+            else:
+                order_widths.append(0)
             start = stop
         inverse = torch.full((owner.nVectors,), len(rows), dtype=torch.long, device='cpu')
         ids = torch.tensor(rows, dtype=torch.long, device='cpu')
         mask = torch.tensor(live, dtype=torch.bool, device='cpu')
         inverse[ids[mask]] = torch.arange(len(rows), device='cpu')[mask]
-        geometry = Geometry(ids.to(device), mask.to(device), inverse.to(device))
+        geometry = Geometry(ids.to(device), mask.to(device), inverse.to(device), tuple(order_widths))
         owner._look_geometry, owner._look_revision = geometry, revision
     for module in (reader, reader.encoding):
         if module._geometry is not geometry:

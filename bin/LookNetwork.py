@@ -124,6 +124,17 @@ def _normalized_linear(q, weights, inv_norm):
     return F.linear(q, w) * inv_norm[None, :]
 
 
+def live_codes(codebook, rows):
+    """Current direction for an activation, without changing stored trust."""
+    values = codebook.W[:rows].detach()
+    geometry = getattr(codebook, 'mereology', None)
+    if geometry is None or not geometry.meaning_pairs:
+        return values
+    start = geometry.percept_event_width
+    direction = geometry.placement[:rows].detach()
+    return torch.cat((values[:, :start], direction, values[:, start + geometry.meaning_pairs:]), -1)
+
+
 class _CodebookNormalizedLinear(torch.autograd.Function):
     """Normalized codebook projection without pinning a large `W` snapshot in autograd."""
 
@@ -134,7 +145,7 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
         ctx.input_dtype = q.dtype
         ctx.compute_dtype = torch.bfloat16 if _is_bf16_compute(q) else q.dtype
         ctx.save_for_backward(inv_norm)
-        W = codebook.W[:rows].detach()
+        W = live_codes(codebook, rows)
         if (W.device != q.device or W.dtype != ctx.compute_dtype) and W.numel() > _PROJECTION_TILE_ELEMENTS:
             return _tiled_normalized_linear_fwd(q, W, inv_norm)
         if W.device != q.device or W.dtype != q.dtype:
@@ -146,7 +157,7 @@ class _CodebookNormalizedLinear(torch.autograd.Function):
         if not ctx.needs_input_grad[0]:
             return None, None, None, None
         (inv_norm,) = ctx.saved_tensors
-        W = ctx.codebook.W[:ctx.rows].detach()
+        W = live_codes(ctx.codebook, ctx.rows)
         if (W.device != grad_out.device or W.dtype != ctx.compute_dtype) and W.numel() > _PROJECTION_TILE_ELEMENTS:
             grad_q = _tiled_normalized_linear_bwd(grad_out, W, inv_norm, ctx.compute_dtype).to(ctx.input_dtype)
             return grad_q, None, None, None
@@ -173,9 +184,13 @@ class _CodebookBank:
         cb = self._codebook_ref() if self._codebook_ref is not None else None
         if cb is None or getattr(cb, 'W', None) is None:
             raise RuntimeError(f'{type(self).__name__} geometry mode requires an active codebook')
-        raw_W = cb.W[:self.rows].detach()
+        raw_W = live_codes(cb, self.rows)
+        geometry = getattr(cb, 'mereology', None)
         if not torch.compiler.is_compiling():
-            key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
+            key = (cb.W.data_ptr(), getattr(cb.W, '_version', None),
+                   geometry.placement._version if geometry is not None else None,
+                   None if self._geometry is None else self._geometry.rows.data_ptr(),
+                   device, dtype)
             cached = self._inv_norm_cache
             if cached is not None and cached[0] == key:
                 return cached[1], cached[2]
@@ -233,7 +248,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
     from the cognitive state and STM (:class:`Encoded`):
 
     - the summaries of the two fields Attention reads, ``symbols`` and
-      ``primed``: for each lane the centroid of the lit rows against the
+      ``primed``: for each order and lane the centroid of the lit rows against the
       codebook and the log of their mass (:meth:`given`);
     - the binding seats' summary, proprioception's rows and the percepts'
       rows, as the state holds them. The percepts have ``percept_seats``
@@ -250,7 +265,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
     :meth:`Memory.STMChunks.request_view`, with no learned part."""
 
     def __init__(self, rows, device=None, stack=(0, 0), concept_dim=0, codebook=None, language=None,
-                 percept_seats=PERCEPT_SEATS):
+                 percept_seats=PERCEPT_SEATS, order_caps=None):
         super().__init__()
         from Memory import STMChunks
         from BasicPercepts import WHERE_WIRES, WHEN_WIRES
@@ -271,7 +286,13 @@ class SharedEncoding(_CodebookBank, nn.Module):
         self.percept_width = 3 * self.percept_seats
         self.stm_node = None
         if self.concept_dim > 0:
-            self.fields_width = 4 * self.concept_dim + 4
+            # Physical inventory boundaries are fixed at construction. Empty
+            # orders have no geometry and consume no input parameters.
+            caps = (self.rows,) if order_caps is None else tuple(order_caps)
+            if not caps or min(caps) < 0 or sum(caps) != self.rows:
+                raise ValueError('order capacities must partition the concept inventory')
+            self.order_caps = tuple(width for width in caps if width)
+            self.fields_width = len(self.order_caps) * 4 * (self.concept_dim + 1)
             nodes = STMChunks.nodes(self.stack[0]) if self.stack[0] > 0 and self.stack[1] > 0 else 0
             self.stm_width = 0
             if nodes > 0:
@@ -289,9 +310,8 @@ class SharedEncoding(_CodebookBank, nn.Module):
         self._field_cache = {}
 
     def _summary(self, field, slot):
-        """One field's centroids ``[B, 2 * concept_dim]`` and log masses
-        ``[B, 2]``. A field that carries no gradient is summarised once
-        for as long as it and the codebook stand."""
+        """One field's centroids and log masses, flattened in order then lane.
+        Cache gradient-free summaries while field and codebook are unchanged."""
         W, inv_norm = self._codebook_weights_and_inv_norm(field.device, field.dtype)
         B = field.shape[0]
         V = W.shape[0] if self._geometry is not None else min(field.shape[1], W.shape[0])
@@ -304,15 +324,31 @@ class SharedEncoding(_CodebookBank, nn.Module):
             cached = self._field_cache.get(slot)
             if cached is not None and cached[0] == key:
                 return cached[2], cached[3]
+        # Only combine coordinates in the same Sigma space. Even the
+        # normalizing mass belongs to one order. When a packed geometry is
+        # active, slice each order by its packed bucket width.
         if self._geometry is None:
-            lanes = field[:, :V].permute(2, 0, 1)
+            lanes = field[:, :V].transpose(1, 2)
+            widths = self.order_caps
         else:
-            lanes = self._geometry.take(field.transpose(0, 1)).permute(2, 1, 0)
-        mass = lanes.sum(-1)
-        scaled = (lanes / mass.clamp_min(1.)[..., None]) * inv_norm[:V][None, None, :]
-        centroids = _centroid(scaled.reshape(2 * B, V), W[:V]).reshape(2, B, self.concept_dim)
-        centroids = centroids.permute(1, 0, 2).flatten(1)
-        masses = torch.log1p(mass.clamp_min(0.).T)
+            lanes = self._geometry.take(field.transpose(0, 1)).permute(1, 2, 0)
+            widths = self._geometry.order_widths or self.order_caps
+        centers, totals = [], []
+        start = 0
+        for width in widths:
+            stop = start + width
+            block = lanes[..., start:stop]
+            mass = block.sum(-1)
+            if width:
+                scaled = block / mass.clamp_min(1.)[..., None] * inv_norm[:V][start:stop]
+                center = _centroid(scaled.flatten(0, 1), W[:V][start:stop]).reshape(B, 2 * self.concept_dim)
+            else:
+                center = field.new_zeros(B, 2 * self.concept_dim)
+            centers.append(center)
+            totals.append(mass)
+            start = stop
+        centroids = torch.cat(centers, dim=-1)
+        masses = torch.log1p(torch.cat(totals, dim=-1).clamp_min(0.))
         if key is not None:
             self._field_cache[slot] = (key, field, centroids, masses)
         return centroids, masses
@@ -323,8 +359,10 @@ class SharedEncoding(_CodebookBank, nn.Module):
         if self.concept_dim > 0:
             now, mass_now = self._summary(symbols, 'symbols')
             before, mass_before = self._summary(primed, 'primed')
-            return torch.cat((now, before, mass_now, mass_before), dim=-1)
-        return torch.cat((symbols.flatten(1), primed.flatten(1)), -1)
+            fields = torch.cat((now, before, mass_now, mass_before), dim=-1)
+        else:
+            fields = torch.cat((symbols.flatten(1), primed.flatten(1)), -1)
+        return fields
 
     def stm(self, stack, like):
         """The STM tree ``stack`` (:class:`Memory.STMChunks`) as the three
@@ -609,7 +647,8 @@ def install(model):
         # The encoding the three networks share is the model's, and no
         # network's own.
         model.shared_encoding = SharedEncoding(
-            int(owner.nVectors), device='cpu', language=getattr(model, 'languageSpace', None), **shape).to(device)
+            int(owner.nVectors), device='cpu', order_caps=owner._order_caps(),
+            language=getattr(model, 'languageSpace', None), **shape).to(device)
         model.look_network = LookNetwork(
             int(owner.nVectors), width, device='cpu', encoding=model.shared_encoding, **shape).to(device)
     with torch.no_grad():
@@ -660,7 +699,7 @@ def prepare_place_axes(bank):
         object.__setattr__(bank, 'place_axes', place_axes(bank))
 
 
-def spatial_match(bank, direction, *, readings=None, choose_extent=True):
+def spatial_match(bank, direction, *, readings=None, choose_extent=True, activity=None):
     """Apply the request to observed parts, or to the first requested reading spans."""
     from BasicPercepts import WHERE_WIRES, when_of
     size = bank.span.shape[1] if readings is None else readings
@@ -671,6 +710,17 @@ def spatial_match(bank, direction, *, readings=None, choose_extent=True):
     axes = bank.place_axes if bank.place_axes is not None else place_axes(bank)
     if axes is not None:
         start, end = axes[0 if readings is None else 1]
+        if activity is not None and bank.span.shape[1]:
+            # A consumed occurrence has no activity. Express both the
+            # current readings and their forecast in the same remaining
+            # field of view. On a constant axis keep the original scale.
+            reference = axes[0][0]
+            live = ((activity > 0) & (bank.span[..., 1] > bank.span[..., 0]))[..., None]
+            center = (reference * live).sum(1, keepdim=True) / live.sum(1, keepdim=True).clamp_min(1)
+            scale = ((reference - center).abs() * live).amax(1, keepdim=True)
+            scale = torch.where(scale > torch.finfo(scale.dtype).eps, scale, 1.)
+            start = (start - center) / scale
+            end = end / scale
         score = (start[:, :size] * position[:, None]).sum(-1)
         if choose_extent:
             score = score + (end[:, :size] * extent[:, None]).sum(-1)

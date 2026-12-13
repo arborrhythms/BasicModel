@@ -750,7 +750,6 @@ def test_consecutive_state_links_witness_a_noun_without_a_separate_counter():
     from MemoryLink import Occurrence
     resolver, store, atoms = fixture()
     owner, pool = resolver.components.owner, resolver.components.owner.mtm
-    owner.concept_mint_count = 3
     introduction = store.append_idea(atoms[0], name=501)
     address = store.occurrence_of(introduction)
     noun = owner.link(Occurrence(address, kind='reference', order=0), {},

@@ -413,9 +413,8 @@ def read_sentence(model, text, *, scalar=None, context=(), answer=False, trace=F
             native = model.perceptualSpace._forward_input or {}
             if (forms is not None and 'pool_word_texts' in native
                     and torch.is_tensor(native.get('sentence_bytes'))):
-                # MTM's pool labels only the words it has nominated. The
-                # report names every unit at its position, known or not, so
-                # it spells each from the sentence's bytes.
+                # The pool labels only established names. Spell every
+                # observed unit from the sentence bytes for this report.
                 raw = bytes(native['sentence_bytes'][0].tolist())
                 forms = [raw[lo:hi].decode('latin1') for lo, hi in native['unit_spans'][0].tolist()]
             elif forms is not None:

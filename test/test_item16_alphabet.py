@@ -134,8 +134,7 @@ def test_a3_an_atoms_row():
     """Its part is its level and its whole the set of values allowed to it,
     the level's seat as a lower cut and as an upper cut, read for by what falls
     to the level and by nothing above it (item 1.4: nothing is read against); its centroid is its level; a
-    value met once has no row promoted, and met as often as nominates it has
-    one."""
+    value is available at first sight without creating a concept."""
     from test_item16_values import _xor, _bank
     model = _xor()
     owner = model._concept_owner()
@@ -144,7 +143,7 @@ def test_a3_an_atoms_row():
     value = .5
     level = int(basic.fall(torch.tensor(value)))
     seen = []
-    for _ in range(owner.concept_mint_count):
+    for _ in range(6):
         model.forward(torch.tensor([[[value], [0.]]]))
         rows = [r for r in range(len(basic.index)) if basic.is_value(r)]
         seen.append([(r, bool(basic.promoted[r]), owner.concept_of_basic_percept(r)) for r in rows])
@@ -163,8 +162,8 @@ def test_a3_an_atoms_row():
                read={f'{float(v):.5f}': tuple(lanes[b, a].tolist()) for b in range(2) for a, v in enumerate(values[b])}))
     assert basic.occurrences[row] == ((seat,), (seat,))
     assert float(basic.felt([row])[0]) == float(basic.levels[level]) == float(basic.felt_of(seat))
-    assert seen[0] == [(row, False, None)] and all(s == [(row, False, None)] for s in seen[:-1])
-    assert promoted and concept is not None
+    assert all(s == [(row, True, None)] for s in seen)
+    assert promoted and concept is None
     assert lanes[0].tolist() == [[1., 0.], [1., 0.]]
     assert lanes[1].tolist() == [[0., 0.], [0., 0.]]
 
@@ -341,7 +340,7 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
 #: false, by the point: old and new are in the return.
 PORTED = {
     'test_item16_values.py::test_v3_the_pi_over_values': 1,
-    'test_item16_values.py::test_v9_a_region_is_nominated_on_recurrence': 1,
+    'test_item16_values.py::test_v9_a_region_preserves_its_native_row_on_recurrence': 1,
     'test_item16_values.py::test_v10_atomic_over_digits': 4,
     'test_item16_values.py::test_v11_reconstituted_to_the_centroids': 1,
     'test_item16_values.py::test_v12_the_corpus_values_fall_in_rows_of_their_own': 1,

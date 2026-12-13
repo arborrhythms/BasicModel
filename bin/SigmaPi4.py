@@ -1224,8 +1224,105 @@ class SparseSigma4(SelectedSigma):
         if int(n_candidates) > 0:
             self.enable_candidates(int(n_candidates), device=self.value.device, dtype=self.value.dtype)
 
+    def _full_weights(self, inputs):
+        ids = torch.as_tensor(inputs, device=self.candidate_weight.device, dtype=torch.long)
+        w = self.candidate_weight.index_select(1, ids.clamp(0, self.nInput-1))
+        valid = (ids >= 0) & (ids < self.nInput)
+        if hasattr(self, 'source_range'):
+            # Same-tick symbols come from the preceding order. The bias
+            # and the store's unit-delay columns are outside that block.
+            lo, hi = self.source_range
+            valid = valid & (((ids >= lo) & (ids < hi)) | (ids >= self._bias_column))
+        return w * valid
+
+    def _sums(self, values, inputs, rows, stream_rows, *, piles=False,
+              reduce_lanes=False, signed_input=False, filtered_presence=False):
+        sparse = super()._sums(values, inputs, rows, stream_rows, piles=piles,
+                              reduce_lanes=reduce_lanes, signed_input=signed_input,
+                              filtered_presence=filtered_presence)
+        if not hasattr(self, 'full_start'):
+            return sparse
+        # Both layouts contribute pre-chart sums to SelectedSigma.read_lanes.
+        w = self._full_weights(inputs).to(values)
+        def project(x, weights):
+            return F.linear(x.movedim(0, -1), weights).movedim(-1, 0)
+        if piles:
+            dense = project(values, w.relu()) + project(values.flip(-1), (-w).relu())
+        else:
+            x = values[..., 0] - values[..., 1] if reduce_lanes else values
+            dense = project(x, w)
+        local = torch.as_tensor(rows, device=values.device, dtype=torch.long) - self.full_start
+        take = local.clamp(0, self.n_candidates - 1)
+        if stream_rows:
+            dense = dense[take, torch.arange(values.shape[1], device=values.device)[None]]
+        else:
+            dense = dense.index_select(0, take.reshape(-1))
+        valid = (local >= 0) & (local < self.n_candidates)
+        valid = valid.reshape(*valid.shape, *([1] * (dense.ndim - valid.ndim)))
+        return torch.where(valid, dense, torch.zeros_like(dense) if sparse is None else sparse)
+
+    def back_rows(self, a, inputs, known=None, *, checkpointed=False, support=None):
+        sparse = super().back_rows(a, inputs, known, checkpointed=checkpointed)
+        return self._complete_inverse(sparse, a, inputs, known, support)
+
+    def back_presence(self, sums, inputs, known=None, *, measured=False, checkpointed=False, support=None):
+        sparse = super().back_presence(sums, inputs, known, measured=measured, checkpointed=checkpointed)
+        if measured:
+            return sparse
+        return self._complete_inverse(sparse, sums[..., 0] - sums[..., 1], inputs, known, support)
+
+    def back_lanes(self, sums, active_rows, known=None):
+        cols, result = super().back_lanes(sums, active_rows, known)
+        if not hasattr(self, 'source_range'):
+            return cols, result
+        # The same squared-row-normalized transpose as SelectedSigma.
+        # Dense columns and sparse entries accumulate into one demand.
+        lo, hi = self.source_range
+        ids = torch.cat((torch.arange(lo, hi, device=sums.device),
+                         torch.arange(self._bias_column + 1, self.nInput, device=sums.device)))
+        w = self._full_weights(ids).to(sums)
+        if known is not None:
+            supplied, held = known
+            held = torch.as_tensor(held, device=sums.device)
+            w = w * ~torch.isin(ids, held)
+            sums = sums - self.sums(supplied, held, active_rows, piles=True)
+        rows = self.candidate_indices() + self.full_start
+        packed = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)
+        dense = packed.index_select(0, rows)
+        denom = w.square().sum(1)
+        norm = torch.where(denom > 0, denom, 1.).reshape(-1, *([1] * (dense.ndim - 1)))
+        demand = dense / norm
+        projected = F.linear(demand.movedim(0, -1), w.relu().T)
+        projected = projected + F.linear(demand.flip(-1).movedim(0, -1), (-w).relu().T)
+        out = sums.new_zeros(self.nInput, *sums.shape[1:]).index_add(0, cols, result.to(sums))
+        return torch.arange(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
+
+    def _complete_inverse(self, sparse, a, inputs, known, support):
+        """Solve the residual on columns still free after the indexed solve."""
+        if not hasattr(self, 'full_start') or not len(inputs):
+            return sparse
+        target = a.narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
+        if known is not None:
+            values, ids = known
+            target = target - F.linear(values.movedim(0, -1), self._full_weights(ids).to(values))
+        weights = self._full_weights(inputs).to(target)
+        residual = target - F.linear(sparse.movedim(0, -1).to(target), weights)
+        ids = torch.as_tensor(inputs, device=a.device, dtype=torch.long)
+        owners = self.owner_table().flatten()
+        occupied = torch.zeros(self.nInput + 1, device=a.device, dtype=torch.bool)
+        occupied.scatter_(0, torch.where(owners >= 0, owners, self.nInput), True)
+        free = ~occupied.index_select(0, ids.clamp(0, self.nInput))
+        if support is not None:
+            free = free & support
+        delta = cgls_solve_free(lambda x: F.linear(x, weights),
+                                lambda y: F.linear(y, weights.T), residual,
+                                steps=min(self.cgls_steps, self.n_candidates), x_mask=free)
+        return sparse + delta.movedim(-1, 0).to(sparse)
+
     def forward(self, values, inputs, rows, *, include_candidates=False,
                 candidate_inputs=None, **options):
+        if hasattr(self, 'full_start'):
+            return super().forward(values, inputs, rows, **options)
         if not self.n_candidates or (not include_candidates and candidate_inputs is None):
             return super().forward(values, inputs, rows, **options)
         source, columns = (values, inputs) if candidate_inputs is None else candidate_inputs

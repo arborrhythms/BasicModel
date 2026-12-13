@@ -24,7 +24,7 @@ from torch.nn import functional as F
 from BasicPercepts import WHERE_WIRES
 from LookNetwork import (
     _CodebookNormalizedLinear,
-    _PROJECTION_TILE_ELEMENTS,
+    _CodebookBank,
     _normalized_linear,
 )
 
@@ -85,7 +85,7 @@ class MotorNetwork(nn.Module):
         self.width = int(width)
         self.concept_dim = int(concept_dim)
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
-        self._codebook_cache = None
+        self._inv_norm_cache = None
 
         depth = TheXMLConfig.get('architecture.motorLayers', default=1)
         if str(depth) not in ('1', '2'):
@@ -123,32 +123,9 @@ class MotorNetwork(nn.Module):
 
     def clear_caches(self):
         """Release cached codebook weights and inverse norms."""
-        self._codebook_cache = None
+        self._inv_norm_cache = None
 
-    def _codebook_weights_and_inv_norm(self, device, dtype):
-        cb = self._codebook_ref() if self._codebook_ref is not None else None
-        if cb is None or getattr(cb, 'W', None) is None:
-            raise RuntimeError('MotorNetwork geometry mode requires an active codebook')
-        raw_W = cb.W[:self.rows].detach()
-        dev_type = device.type if hasattr(device, 'type') else str(device).split(':', 1)[0]
-        bf16 = (dtype == torch.bfloat16) or (
-            torch.is_autocast_enabled(dev_type)
-            and torch.get_autocast_dtype(dev_type) == torch.bfloat16
-        )
-        bank_dtype = raw_W.dtype if (bf16 and raw_W.numel() > _PROJECTION_TILE_ELEMENTS) else dtype
-        if torch.compiler.is_compiling():
-            W = raw_W.to(device=device, dtype=bank_dtype)
-            inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
-            return W, inv_norm
-        key = (raw_W.data_ptr(), getattr(raw_W, '_version', None), device, dtype)
-        cached = self._codebook_cache
-        if cached is not None and cached[0] == key:
-            return cached[1], cached[2]
-        W = raw_W.to(device=device, dtype=bank_dtype)
-        inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
-        cached_W = W.clone() if (W.numel() <= 4_000_000 and W is raw_W and bank_dtype == dtype) else W
-        self._codebook_cache = (key, cached_W, inv_norm)
-        return cached_W, inv_norm
+    _codebook_weights_and_inv_norm = _CodebookBank._codebook_weights_and_inv_norm
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         self.adopt_checkpoint(state_dict, prefix)
@@ -185,7 +162,7 @@ class MotorNetwork(nn.Module):
         return value.split((self.query_width, WHERE_WIRES), dim=-1)
 
     def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
-                         native_unit=None):
+                         native_unit=None, return_pressure=False):
         """Map live symbols into weighted concept activations ``[B, V, 2]``
         and ``.where``. ``encoded``: the round's shared encoding
         (:class:`LookNetwork.Encoded`), of which the fields' summaries, the
@@ -222,12 +199,20 @@ class MotorNetwork(nn.Module):
         emit_w = torch.sigmoid(logits + self.emit_bias.to(logits))
         evidence = sym_base[:, :V].to(logits)
         previous = getattr(cognitive_state, 'previous', None)
+        drive = F.normalize(q, dim=-1) * math.sqrt(self.query_width)
+        strength = torch.tanh(F.linear(drive, self.previous_gain[None])).to(logits)
+        previous_gain = torch.where(strength >= 0, strength, -strength)
         if previous is not None:
             # A vivid current observation can obscure a faint retained one.
             # The same cognitive state controls the two sources independently.
-            current_gain = 1 + torch.tanh(F.linear(q, self.current_gain[None])).to(logits)
-            previous_gain = torch.tanh(F.linear(q, self.previous_gain[None])).to(logits)
-            evidence = current_gain[..., None] * evidence + previous_gain[..., None] * previous[:, :V].to(logits)
+            # A source gain measures strength, never a sign change of a
+            # two-lane symbol. A negative first update used to send every
+            # retained-only row below the clamp and destroy its gradient.
+            # Choose the right derivative of magnitude at the silent start.
+            prior = previous[:, :V].to(logits)
+            shift = torch.tanh(F.linear(drive, self.current_gain[None])).to(logits)
+            current_gain = 1 + shift * prior.ne(0).any(-1).any(-1, keepdim=True)
+            evidence = current_gain[..., None] * evidence + previous_gain[..., None] * prior
         sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
         selected = torch.stack((sym_for * select_w, sym_against * select_w), dim=-1)
         proposed = torch.stack((emit_w, torch.zeros_like(emit_w)), dim=-1)
@@ -266,11 +251,14 @@ class MotorNetwork(nn.Module):
             pitch = (grid[1] - grid[0]).float().norm() / math.sqrt(WHERE_WIRES)
             offset = offset.to(grid_fallback) * pitch
         stroke_where = grid_fallback + offset
+        pressure = q.new_ones(B, 1)
+        if return_pressure:
+            return motor_concepts, stroke_where, pressure
         return motor_concepts, stroke_where
 
-    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None):
+    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None, return_pressure=False):
         return self.project_concepts(cognitive_state, encoded=encoded, count=count,
-                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit)
+                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit, return_pressure=return_pressure)
 
     def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
                text_grid=None):
@@ -288,13 +276,13 @@ class MotorNetwork(nn.Module):
             native_unit = owner.order_zero_field(unit_lanes, rows, range(sigma.nOutput))[:, 0, 0]
         else:
             native_unit = self.select_bias.new_zeros((sigma.nOutput, 2))
-        motor_concepts, stroke_where = self(
+        motor_concepts, stroke_where, pressure = self(
             cognitive_state,
             encoded=encoded,
             count=count,
             capacity=capacity,
             text_grid=text_grid,
-            native_unit=native_unit,
+            native_unit=native_unit, return_pressure=True,
         )
         n_vectors = int(owner.nVectors)
         V = int(motor_concepts.shape[1])
@@ -303,7 +291,11 @@ class MotorNetwork(nn.Module):
         elif V > n_vectors:
             motor_concepts = motor_concepts[:, :n_vectors]
         lit = reverse(owner, motor_concepts.transpose(0, 1), rows, charted=True, present_only=True)
-        percepts, strength = strongest(rows, lit.amax(2))
+        activity = lit.amax(2)
+        percepts, strength = strongest(rows, activity)
+        # Keep the chosen addresses even at zero pressure. The cursor and
+        # time band record an executed stroke independently of its intensity.
+        strength = strength * pressure.to(strength)
         if acting is not None:
             act_mask = acting.reshape(-1).bool().to(percepts.device)
             percepts = torch.where(act_mask[:, None], percepts, -1)

@@ -214,6 +214,58 @@ Standing rules:
    the question sets written for the personalities' comparisons ([Personalities](doc/Personalities.md))
    are taken into the corpus. Also pair with `Teacher()`/`Assessment()` repairs to reach assessment tiers
    on the simplified multimodal math playground.
+   - **Reciprocal number naming remains open** (2026-12-13, `bbd42cf089`).
+     After three practice rounds, two unseeded CPU runs scored 1/11 and 2/11
+     intensity to word and 0/11 word to intensity in both. Reload reproduced
+     all 22 answers per run and mental ages of 0.00 and 0.70 respectively.
+     All 11 pairs coincided in time. Changing the intensity changed the joined
+     symbol response, but matching pairs showed no consistent advantage over
+     mismatches. Investigate where the model loses the association between
+     each word and its intensity. Recheck both directions and prior age rungs
+     after reload. See the [CPU results and probe measurements](doc/Testing.md#concept-formation-with-native-percept-and-scalar-symbol-products).
+     - **Full receptive fields in ordinary Sigma and Pi rows** (2026-12-13).
+       The Teacher now updates shared placement from post-attention activations
+       at every order, with stable identities across practice and reload.
+       Two runs from one fresh checkpoint scored 0/11 in each direction
+       after three rounds with review and again after reload. All eleven
+       intervals coincided in both runs. The corrected second run's Pi
+       similarity gap was 0.031251 before lane subtraction. Isolate
+       training state from cue order. Repeated fresh loads of the first
+       checkpoint reproduced 22/22 outputs on identical cues, although
+       the pre-save and restored responses differed. Recheck earlier rungs
+       with the expanded inventory. See the [CPU measurements](doc/Testing.md#full-receptive-fields-in-ordinary-sigma-and-pi-rows).
+     - **SharedEncoding now separates Sigma orders.** Two fresh students
+       scored 2/11 and 0/11 intensity to word after reload, both 0/11 in
+       reverse and age 0.00. The first gave only “five” or “three”.
+       Check why paired practice fails to give a consistent matched-pair
+       advantage at Pi. Measure both lanes before subtracting them and
+       separate bias from input when comparing Sigma responses. Look and
+       motor queries still share coordinates across orders. See the
+       [corrected measurements](doc/Testing.md#sharedencoding-by-sigma-order).
+     - **[Gemini handoff for reciprocal naming](doc/plans/handoff/2026-12-13-item11-for-gemini.md).**
+       Test activation-only basic Pi with spatial attention for simultaneous
+       stimuli. Isolate normalization across full and indexed rows from
+       conceptual collection and symbolic dispersion.
+     - **Placement and order remain open.** The [movement and monotonicity audit](doc/Testing.md#sigma-placement-and-monotonicity-audit)
+       found implicit inhibition at every Sigma order and a change of
+       factors at zero in temporal Pi. Verify directed inclusion separately
+       during placement and on the forward read. Centering alone preserved
+       separation without improving the nearest word–intensity matches.
+     - **[Graded membership experiment](doc/Testing.md#does-graded-membership-prevent-collapse).**
+       Unit L1 per full Sigma row alone still collapsed the population.
+       [Sigma attraction and Pi dispersion](doc/Testing.md#sigma-attraction-and-pi-dispersion-without-sampling)
+       kept positions separated over five rounds in two students. Both
+       still scored 1/11 each way after reload.
+       [Equal row budgets](doc/Testing.md#equal-row-budgets-with-sigma-attraction-and-pi-dispersion)
+       concentrated individual weights. Pi simplex projection kept every
+       row active, yet 60/64 order-two heads preferred the same input in
+       each student. [Separate controls](doc/Testing.md#separating-candidate-budgets-from-concept-placement)
+       exposed an empty scene timestamp. [Sharing the opening interval](doc/Testing.md#one-opening-interval-for-words-and-pixels)
+       restored all eleven distinct pixel responses through order two.
+       Check whether the small surviving differences predict the taught
+       word after practice. Reciprocal association is still open.
+       Keep the weight budget opt-in until the small-model reconstruction
+       gradient is reliable. Recheck reciprocal naming after reload.
    - **Item 1.1 architecture & integration complete through `2026-12-12` (`59de59f249`..`b974e096ab`):** Landed Claude **C1–C2** (`Salience` unclamped mean, `Proprioception.CarriedState`, unified `SharedEncoding`, `RequestRead` → `LookNetwork`, pushed delimiters, trial retirement) and Codex **X11–X14**, **C3** (field-form Π + Sleep LTM consolidation + explicit raising retired), **S0/S1 grammar**, **Teacher/Cloud lessons**, and **X11 non-loop / X12 cleanup**. Remaining work is queued in **X15–X17** (Codex) and **T1** (Claude test sweeps) above.
    - **Precise `.state` & State attention (`architecture.openStateAttention`, on by default; [ModelLoop](doc/ModelLoop.md#state), [State attention spec](doc/plans/2026-12-10-open-state-attention.md)):** **integrated (`6c5260f505`).** `.state` is the two evidence lanes `(sought, avoided)` written at `look()`; salience uses the Sigma inverse per lane by magnitude and admits occurrences by the unclamped lane mean (`occ_state.mean(-1)`); dead `back_presence_lanes`/`through_the_reading`/`where_share` removed.
    - **One loop, single-tree `remember()`, & explore/exploit tear-out ([ModelLoop](doc/ModelLoop.md#one-loop-and-complex-wffs), [Complex WFFs and fork retirement](doc/plans/2026-12-10-complex-wff-and-fork-retirement.md)):** **integrated (`8b6a9d36e9`..`9f9e496fd3`).** LTM joins nothing (`rem_cap = 1`, one tree per sentence); all explore/exploit and trial machinery (`SentenceFork`, `WalkTrials`, `trial_overlay`, deleted-trial tests) retired; compiled-run WFF persistence verified.

@@ -109,7 +109,7 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
             assert "CandidateGrowth" not in src, rel
 
         # Verify training step keeps MTM candidate pools unallocated while computing finite candidate grads
-        # and intersentence _promote_layer_candidates admits concentrated patterns.
+        # and concentrated rows retain their physical identity.
         before_grads = []
         orig_step = opt.step
 
@@ -122,9 +122,8 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
             return orig_step(*args, **kwargs)
 
         monkeypatch.setattr(opt, "step", capture_step)
-        # A first reading of unseen words has no percept rows yet. Give
-        # the model enough observations to mint them before checking credit.
-        for _ in range(owner.concept_mint_count + 3):
+        # Check candidate gradients during repeated ordinary training.
+        for _ in range(8):
             source = model.inputSpace.prepInput(["alpha beta"])
             model.runBatch(train=True, optimizer=opt, batchSize=1,
                            batch_override=(source, torch.empty(1, 0)))
@@ -140,9 +139,15 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
             sym_pi.candidate_weight.zero_()
             sym_pi.candidate_weight[0, 1] = 0.9
             sym_pi.candidate_weight[0, 2] = 0.6
-        promoted = model._promote_layer_candidates(optimizer=opt)
-        assert any(tag == "field_pi_0" for tag, _ in promoted)
-        assert (sym_pi.coordinates >= 0).sum() > before_nnz
+        seats = sym_pi.candidate_seats.clone()
+        keys = dict(store._tensor_row_keys)
+        source = model.inputSpace.prepInput(["alpha beta"])
+        model.runBatch(train=True, optimizer=opt, batchSize=1,
+                       batch_override=(source, torch.empty(1, 0)))
+        assert not hasattr(model, '_promote_layer_candidates')
+        assert torch.equal(sym_pi.candidate_seats, seats)
+        assert store._tensor_row_keys == keys
+        assert (sym_pi.coordinates >= 0).sum() == before_nnz
     finally:
         model.End()
 

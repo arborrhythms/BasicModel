@@ -21,13 +21,18 @@ def make_named_scalar_model(tmp_path, monkeypatch, *, rules=None):
         language_overrides=None if rules is None else {"rulesAvailable": rules})
     model._tensor_peer_while_eager = True
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
+    from sensory_fixtures import declare_collection
+    from ScalarPercepts import perceive
     objects = {}
     for form, number in (('alpha', 1.), ('beta', 1.), ('gamma', 2.)):
         word, *_ = recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(form.encode()),
             model.wholeSpace.property_rows_for_bytes(form), key=form)
+        # These reference tests start with two names of one supplied object.
+        objects[form] = declare_collection(owner, word, perceive(owner, number),
+            obj=objects['alpha'] if form == 'beta' else None)
         for view in range(6):
             row = store.append_idea(code(owner, number), trust=1.)
-            objects[form] = observe(owner, word, number, store.occurrence_of(row), stream=0)
+            assert observe(owner, word, number, store.occurrence_of(row), stream=0) == objects[form]
     # The model is taught the word its answers read before it is tested
     # (16 readings in training).
     present(model, ['alpha'] * 16, model.getOptimizer(lr=1e-3))

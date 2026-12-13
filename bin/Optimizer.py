@@ -867,6 +867,7 @@ class MultiOptimizer:
 
     def __init__(self, optimizers):
         self.optimizers = list(optimizers)
+        self.after_step = None
         self._refresh_param_groups()
 
     def _refresh_param_groups(self):
@@ -922,6 +923,8 @@ class MultiOptimizer:
                 results.append(unchecked())
             else:
                 results.append(o.step())
+        if self.after_step is not None:
+            self.after_step()
         return results
 
     def step(self, closure=None):

@@ -97,10 +97,8 @@ def test_v1_one_table():
 def test_v2_input_in_0_to_1():
     """A reader of intensities takes a value in 0..1 as it is and gives
     back the centroid of its basic percept through the field once a concept
-    reads it there (nominated after the image has recurred as often as
-    nominates a form); on the first presentations, when no concept reads a value's row
-    or its place's row, and wherever the field reads nothing, it gives
-    nothing back. It refuses a value below 0, above 1 or not a number; no
+    reads it there. Unnamed percepts have candidate activations from
+    the first presentation. A silent field reconstructs nothing. It refuses a value below 0, above 1 or not a number; no
     reader applies the logarithmic chart."""
     from dataclasses import replace
     from recon_bench import _build_model
@@ -117,14 +115,15 @@ def test_v2_input_in_0_to_1():
     with pytest.raises(ValueError, match='takes numbers from 0 to 1'):
         model.numeric_percepts.read(torch.tensor([[[2.], [0.]]]))
     # An image of every value of the grid and nothing between them. On its
-    # first presentation to a fresh model no concept reads it, and nothing
-    # is given back; after it has recurred, each place is given back the
-    # centroid of the basic percept its value falls in.
+    # first presentation the native candidates are available even though
+    # no concept has been declared. Both readers must respect silence.
     image, *_ = _build_model('data/MM_image.xml')
     given = torch.tensor(([0.] + _GRID) * 22)[:784].reshape(1, 28, 28)
-    first = image.numeric_percepts.reverse(image.numeric_percepts.read(given))
-    print(dict(first_presentation_greatest=float(first.abs().max())))
-    assert not bool(first.any())
+    first = image.numeric_percepts.read(given)
+    assert first.evidence.abs().sum() > 0
+    assert not image._concept_owner()._concept_allocator.brought
+    silent = replace(first, evidence=torch.zeros_like(first.evidence))
+    assert not bool(image.numeric_percepts.reverse(silent).any())
     _recur(image, given)
     # The way back reads each concept's own row: its weight on the row that
     # brought it written at one by hand (the model begins it at random).
@@ -219,16 +218,17 @@ def test_v3_the_pi_over_values():
 
 
 def _recur(model, values):
-    """The image ``values`` read as often as nominates a form, in training."""
+    """Explicitly supply the independent sensory rows of an inverse test."""
+    from sensory_fixtures import declare_numeric
     owner = model._concept_owner()
     model.train()
-    for _ in range(owner.concept_mint_count):
-        model.forward(values)
+    declare_numeric(model, values)
+    model.forward(values)
     return owner, owner.basic_percepts
 
 
 def test_v4_a_place_by_its_wires():
-    """After an image has recurred as often as nominates a form, each place
+    """With the independent input vocabulary declared, each place
     that held a value has a place's row, which keeps no what, and its
     concept reads that row (and the value's row where its wiring chose it); the same value at two
     places is one value's row and two places' rows."""
@@ -302,11 +302,10 @@ def test_v5_xor_from_input_to_output():
 
 def test_v6_one_not():
     """A pass of reading sends its rows through order_zero_field once, and
-    it sends the value and both places. MTM holds the joint observation."""
+    it sends the value and both places."""
     model = _xor()
     owner = model._concept_owner()
     values = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1)
-    _recur(model, values)
     model.forward(values)
     calls = []
     original = owner.order_zero_field
@@ -363,17 +362,13 @@ def test_v7_the_image_read_and_put_back():
     torch.testing.assert_close(rebuilt, sample, rtol=4 * torch.finfo(sample.dtype).eps, atol=0)
 
 
-def test_v9_a_region_is_nominated_on_recurrence():
-    """A level met once has no row of its own (its row is reserved, not
-    promoted, and has no concept); met as often as nominates a form, by a
-    different value each time, it has one row, promoted, with its concept,
-    whatever exact values fell to it, and its centroid is their mean; no
-    row is kept for an exact value."""
+def test_v9_a_region_preserves_its_native_row_on_recurrence():
+    """Nearby values share one native row and update its centroid without creating a concept."""
     model = _xor()
     owner = model._concept_owner()
     basic = owner.basic_percepts
     model.train()
-    n = owner.concept_mint_count
+    n = 6
     width = basic.identity_width
     # n values about the middle level, within half a step of it, none chosen.
     level = int(basic.fall(torch.tensor(.5)))
@@ -389,11 +384,10 @@ def test_v9_a_region_is_nominated_on_recurrence():
     row, = seen[-1]['value_rows']
     seat = int(basic.level_seats[level])
     cuts = ((seat,), (seat,))
-    print(dict(mint_count=n, seen=seen, key=basic._keys[row], seats_of_the_level=cuts,
+    print(dict(observations=n, seen=seen, key=basic._keys[row], seats_of_the_level=cuts,
                centroid=float(basic.felt([row])[0]), mean=sum(float(torch.tensor(v)) for v in met) / n))
-    assert seen[0]['value_rows'] == [row] and seen[0]['promoted'] == [False] and seen[0]['concept'] == [None]
-    assert all(s['value_rows'] == [row] and s['promoted'] == [False] for s in seen[:-1])
-    assert seen[-1]['promoted'] == [True] and seen[-1]['concept'][0] is not None
+    assert all(s['value_rows'] == [row] and s['promoted'] == [True] and s['concept'] == [None]
+               for s in seen)
     torch.testing.assert_close(basic.felt([row])[0], torch.tensor(met).mean().to(basic.levels))
     # Its key is the level's part and whole, and no value's own.
     assert basic._keys[row] == cuts

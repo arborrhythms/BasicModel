@@ -1919,7 +1919,7 @@ class ReferenceClose(nn.Module):
         derived = getattr(owner.similarity_codebook, 'mereology', None)
         batch = int(plan.get('stream') or 0)
         context, key = ((None, None) if derived is None else
-                        derived.observe_close(kept_reading, batch, with_key=True))
+                        derived.close_context(kept_reading, batch))
         owner.record_placement_context(batch, context, key)
         consolidate(owner, self.store, context=context, key=key, batch=batch)
         while len(mentions) > self.components.source_capacity:

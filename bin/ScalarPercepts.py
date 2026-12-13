@@ -38,7 +38,7 @@ def perceive(owner, value):
     felt = _felt(owner, value)
     if not float(felt) > 0:
         return None
-    # The value beside the words is promoted at first sight.
+    # Expose the native sensory row without declaring a concept.
     return owner.basic_percepts.promote(owner.basic_percepts.perceive_value(felt.to(owner.basic_percepts.value_codes)))
 
 
@@ -64,14 +64,13 @@ def commit(model, sid, active):
     for batch, reading in present.items():
         if not bool(active[batch]):
             continue
-        # Each form once, in reading order: the order makes objects.
+        # Record a paired observation once per form.
         for form in dict.fromkeys(model._attention_forms[0][batch]):
             word = owner.interpret.word_for_form(form)
             if word is not None and form:
                 args = (word, reading['percept'], reading['occurrence'])
                 if getattr(getattr(owner, 'order_zero', None), 'reading', False):
-                    # A newly minted collection reads its member immediately.
-                    # Its Sigma cannot admit that member until backward ends.
+                    # Updating an existing collection must wait for backward.
                     owner.__dict__.setdefault('_pending_scalar_views', []).append((*args, batch))
                 else:
                     collect(owner, *args, stream=batch)
@@ -167,6 +166,9 @@ def join(model, sid, field):
     B = field.evidence.shape[1]
     points = owner.similarity_codebook.W.new_zeros(B, 1, owner.similarity_codebook.W.shape[-1])
     pool = owner.mtm
+    from Occurrence import opening_interval, sentence_tick
+    tick = sentence_tick(model, sid)
+    interval = opening_interval(owner, field.when)
     present = None
     for batch, value in enumerate(values):
         percept = None if value is None else perceive(owner, value)
@@ -174,7 +176,7 @@ def join(model, sid, field):
             continue
         point = code(owner, value)
         reference = ('bp', percept)
-        key = pool.open(reference, kind=None, when=0, value=point, pending=False)
+        key = pool.open(reference, kind=None, when=tick, value=point, pending=False)
         entry = pool.entries[key]
         pool._release_id(entry)
         pool.entries[key] = replace(entry, transient=None, refinement=dict(entry.refinement,
@@ -184,17 +186,60 @@ def join(model, sid, field):
             present = model._scalar_present = {}
         present[batch] = dict(candidate=key, occurrence=reference, percept=percept, point=point)
         points[batch, 0] = point
+    # Zero has no what (rule 55), but like every observed intensity
+    # it has a where. Absence of input has neither. Register the same
+    # native place for every scalar independently of its value.
+    from Places import admit
+    start, _ = owner.where_registry.slices['scalar']
+    where = owner.where_registry.grid[start].to(points)
+    place = admit(owner, where, 1 - where)
+    rows = sorted({item['percept'] for item in (present or {}).values()})
+    if place is not None:
+        rows.append(place)
+    lanes = points.new_zeros(len(rows), B, 1, 2)
+    index = {row: i for i, row in enumerate(rows)}
+    for batch, item in (present or {}).items():
+        lanes[index[item['percept']], batch, 0, 0] = 1.
+    if place is not None:
+        lanes[-1, :, 0, 0] = lanes.new_tensor([value is not None for value in values])
+    if rows and owner.percept_delay:
+        owner.delayed_percepts(lanes, rows, present_only=True)
+    # Read the scalar with the same Sigma and the same inventory as text.
+    from SentenceField import inventory
     scalar = reading(owner, points)
-    # The modalities share concept identities, but retain separate readings.
-    ids = sorted({int(cid) for source in (field, scalar) for cid in source.concept_ids.flatten() if int(cid) >= 0})
+    caps = owner._field_caps()
+    # A declared collection can be present only in the scalar modality.
+    # Merge those identities into the packed order-zero block before
+    # applying the shared Sigma. Preserve all higher-order addresses.
+    ids, text = field.concept_ids, field.evidence
+    if len(scalar.concept_ids):
+        zero = ids[:caps[0]]
+        extra = scalar.concept_ids[~torch.isin(scalar.concept_ids, zero)]
+        if len(extra):
+            if ids.ndim == 2:
+                extra = extra[:, None].expand(-1, B)
+            ids = torch.cat((zero, extra, ids[caps[0]:]))
+            text = torch.cat((text[:caps[0]], text.new_zeros(len(extra), *text.shape[1:]), text[caps[0]:]))
+            caps = (caps[0] + len(extra), *caps[1:])
+    addresses = inventory(owner, replace(field, concept_ids=ids))
+    if addresses.ndim == 1:
+        addresses = addresses[:, None].expand(-1, B)
+    native = owner.order_zero_field(lanes, rows, addresses)
+    for i, cid in enumerate(scalar.concept_ids):
+        native = torch.where((ids.reshape(len(ids), -1) == cid)[..., None, None],
+                             scalar.evidence[i:i+1], native)
     E = field.evidence.shape[2]
-    evidence = field.evidence.new_zeros(len(ids), B, E+1, 2)
-    for batch in range(B):
-        for source, target in ((field, slice(0, E)), (scalar, slice(E, E+1))):
-            column = source.concept_ids if source.concept_ids.ndim == 1 else source.concept_ids[:, batch]
-            for index, cid in enumerate(column.tolist()):
-                if cid >= 0:
-                    evidence[ids.index(cid), batch, target] = source.evidence[index, batch]
-    return ConceptualField(field.concept_ids.new_tensor(ids), evidence,
+    evidence = torch.cat((text, native.to(text)), 2)
+    width = owner.basic_percepts.width
+    live = torch.tensor([value is not None for value in values], device=interval.device)
+    scalar_when = torch.where(live[:, None, None], interval, -1)
+    left = field.what if field.what is not None else points.new_zeros(B, E, width)
+    what = torch.cat((left, points[..., :width].to(left)), 1)
+    wires = None if field.wires is None else torch.cat(
+        (field.wires, where.to(field.wires).expand(B, 1, -1) * (scalar_when[..., :1] >= 0)), 1)
+    joined = ConceptualField(ids, evidence,
         torch.cat((field.where, scalar.where), 1),
-        torch.cat((field.when, scalar.when), 1), None)
+        torch.cat((field.when, scalar_when), 1), None, wires=wires, what=what)
+    updated, _, _ = owner._compose_at_rows(evidence[:caps[0]], caps, addresses, packed=True,
+                                          reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2))
+    return replace(joined, evidence=updated, what=None)

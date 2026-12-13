@@ -127,23 +127,35 @@ def test_automatic_capacity_mode_reuses_known_identity_without_recycling():
     _assert_snapshot_equal(before, _allocator_snapshot(cs))
 
 
-def test_serial_property_autobind_does_not_persist_sentence_chain():
+def test_serial_property_autobind_does_not_persist_sentence_chain(monkeypatch):
     cs = _cs(32)
     object.__setattr__(cs, "_serial_object_meta", True)
     pid = torch.tensor([[10, 11, 20, 21]])
     groups = torch.tensor([[0, 0, 1, 1]])
     words = [["ab", "cd"]]
-    # The forms were read before; this reading is the one that nominates them.
+    # The serial reader must reuse both explicit forms without allocating a chain.
     from nomination_fixtures import short_of_nomination
     ws = _property_ws()
+    declared = []
     for form, parts in (("ab", [10, 11]), ("cd", [20, 21])):
-        short_of_nomination(cs.interpret, parts, ws.property_rows_for_bytes(form), form=form)
+        wholes = ws.property_rows_for_bytes(form)
+        short_of_nomination(cs.interpret, parts, wholes, form=form)
+        declared.append(cs.interpret.declare_word(parts, wholes, form=form))
+    assert None not in declared and len(set(declared)) == 2
+    resolved = []
+    interpret = cs.interpret.forward
 
+    def record(word, *args, **kwargs):
+        resolved.append(word)
+        return interpret(word, *args, **kwargs)
+
+    monkeypatch.setattr(cs.interpret, 'forward', record)
     cs._autobind_property_concepts(
         pid, torch.randn(1, 4, _D), groups, words, words,
         percept_where=None, percept_when=None, tile_spans=None,
         percept_store=None, ws=_property_ws())
 
+    assert resolved == declared
     alloc = cs._concept_allocator
     assert set(alloc.word_forms) == {"ab", "cd"}
     assert not cs.definitions.word_ids
@@ -159,8 +171,7 @@ def test_rejected_word_does_not_consume_location_fallback_rows(remaining):
     for row in range(cs._order_caps()[0] - remaining):
         force_order(cs, 1000 + row, 0)
         cs._csw_concept_row(0, 1000 + row)
-    # The form was read before; this reading is the one that would nominate
-    # it, and the definition store has no handle left for it.
+    # The observed form has no lexical name, and the definition store is full.
     from nomination_fixtures import short_of_nomination
     short_of_nomination(cs.interpret, [10, 11], (0,), form='new')
     alloc = cs._concept_allocator
@@ -182,8 +193,7 @@ def test_rejected_mixed_type_word_suppresses_every_overlapping_ws_span():
     for row in range(cs._order_caps()[0]):
         force_order(cs, 1000 + row, 0)
         cs._csw_concept_row(0, 1000 + row)
-    # The form was read before; this reading is the one that would nominate
-    # it, and order zero has no row left for it.
+    # The observed form has no lexical name, and order zero has no row left.
     from nomination_fixtures import short_of_nomination
     short_of_nomination(cs.interpret, [10, 11, 12, 13], (0,), form='abc1')
     before = _allocator_snapshot(cs)

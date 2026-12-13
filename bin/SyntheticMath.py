@@ -341,7 +341,7 @@ def _prepare_echo(model, optimizer, *, seed, count, rounds):
                 language.make_available(name)
             model.train()
             for word in words:
-                present_context(model, (word,) * model._concept_owner().concept_mint_count)
+                present_context(model, (word,))
                 model.dispatch_per_row_reset([True])
             teach(model, familiar, optimizer)
         finally:
@@ -369,7 +369,7 @@ def practice_recall(model, optimizer, cases, *, rounds):
         yield _text_row(model, cases, previous_input=True)
 
 
-def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-1]):
+def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-1], review=False):
     """Teach the first missed skill, recheck prior skills, then give a separate exam."""
     from Assessment import assess_math_examples
     from pretrain_to_age import teach
@@ -381,9 +381,22 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
             and model.answers_text and model.answers_intensity):
         raise ValueError('the synthetic course needs word and intensity inputs and outputs')
     optimizer = model.getOptimizer()
+    if review:
+        # Keep the student's optimizer moments and continue at the early
+        # language rate while alternating modalities and reviewing speech.
+        for group in getattr(optimizer, 'param_groups', ()):
+            group['lr'] = min(group['lr'], ECHO_LEARNING_RATE)
+        model._optimizer = optimizer
     history = prepare_echo(model, optimizer, seed=seed, count=facts_per_round, rounds=rounds)
     if history[-1]['status'] != 'passed':
         return dict(status='learning', first_unmet=history[-1]['stage'], history=history)
+    if review:
+        from AgeChart import Question, early_lessons
+        from pretrain_to_age import review_batch
+        prior_lessons = early_lessons('train')
+        # Reuse only the training cast, now without a preceding cue.
+        names = dict.fromkeys(q.context[0] for q in prior_lessons['one word'])
+        prior_lessons['echo'] = tuple(Question(word, word) for word in names)
     stages = STAGES[:STAGES.index(through)+1]
     for index, stage in enumerate(stages):
         for attempt in range(rounds + 1):
@@ -401,6 +414,9 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
             supervised = [replace(case, answer=torch.tensor([[case.answer]]))
                           if isinstance(case.answer, float) else case for case in training]
             teach(model, supervised, optimizer)
+            if review:
+                review_batch(model, prior_lessons, ('echo', 'recognise a form', 'one word'), optimizer,
+                             4 * (index * rounds + attempt))
     exam = {stage: assess_math_examples(model, examples(stage, 'test', seed, facts_per_round, shape))
             for stage in stages}
     passed = all(row['correct'] for checks in exam.values() for row in checks)
@@ -451,21 +467,26 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(description='Train on generated word, feeling and collection lessons.')
     parser.add_argument('--model', type=Path, default=Path(__file__).resolve().parents[1]/'data/Basic.xml')
-    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--seed', type=int, help='Optional corpus draw for replay')
     parser.add_argument('--facts', type=int, default=4)
     parser.add_argument('--rounds', type=int, default=8)
     parser.add_argument('--through', choices=STAGES, default=STAGES[-1])
+    parser.add_argument('--review', action='store_true', help='Rehearse early language training cases between math batches')
     parser.add_argument('--resume', type=Path)
     parser.add_argument('--save', type=Path)
     args = parser.parse_args(argv)
+    if args.seed is None:
+        import secrets
+        args.seed = secrets.randbits(63)
     model, _ = BaseModel.from_config(str(args.model), data=Data())
     try:
         if args.resume and not model.load_weights(str(args.resume), require_match=True):
             raise ValueError(f'could not restore {args.resume}')
         report = model.teacher.teach_math(model, seed=args.seed, facts_per_round=args.facts,
-                                         rounds=args.rounds, through=args.through)
+                                         rounds=args.rounds, through=args.through, review=args.review)
         if args.save:
             save_checkpoint(model, args.save)
+        report['corpus_draw'] = args.seed
         print(json.dumps(report))
     finally:
         model.End()

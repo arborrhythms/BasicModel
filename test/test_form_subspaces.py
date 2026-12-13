@@ -401,10 +401,8 @@ def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
         owner = model._concept_owner()
         identity = model.perceptualSpace.percept_store.identity
         source = model.inputSpace.prepInput(['cat cats'])
-        for _ in range(owner.concept_mint_count):
-            model.forward(source)
-            model.End()
-        # Read again with both nominated concepts in the opening field.
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, ['cat cats'])
         model.forward(source)
         cb = owner.similarity_codebook
         report = cb.mereology.containment_audit()

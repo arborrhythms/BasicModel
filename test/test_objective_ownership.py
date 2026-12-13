@@ -91,12 +91,14 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         assert any(g is not None and bool(g.abs().any()) for g in gradients)
         return cost
     raw, target = next(iter(data.data_loader(split='train', num_streams=4)))
-    # A word is found on its concept_mint_count-th reading (sigma-pi §21,
-    # rule 20): the readings before the trial's own.
-    for _ in range(model._concept_owner().concept_mint_count - 1):
-        with torch.no_grad():
-            model.forward(model.inputSpace.prepInput(raw))
-        model.End()
+    # This ownership check needs actual lexical handles. Repeated sensory
+    # observations no longer allocate word identities.
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, ['hello world', 'hello there', 'loving world', 'loving there'])
+    # Establish the prior sensory observation before the measured trial.
+    with torch.no_grad():
+        model.forward(model.inputSpace.prepInput(raw))
+    model.End()
     monkeypatch.setattr(SentenceField, 'reconstruct', read)
     monkeypatch.setattr(Models.BasicModel, '_sentence_numeric_error', score)
     # The trial's answer reads the words the reading put on the tree, and
@@ -112,6 +114,7 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         assert reconstructed[0] is answered[0]
         assert reconstructed[0].primed.rows.shape[0] == 4
         from PrependedSymbols import word_view
+        assert (word_view(model.inputSpace, 'concept_ids') > 0).any()
         torch.testing.assert_close(model._word_symbol_concept_ids(),
                                    word_view(model.inputSpace, 'concept_ids'))
         report = model.ownership_gradient_diagnostics(optimizer)

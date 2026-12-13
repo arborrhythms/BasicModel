@@ -149,14 +149,14 @@ def test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above(tm
     passed only by what a kind that reads the symbol asks."""
     import Salience
     from Spaces import _concept_alloc_of
-    from test_item17_places import places_of
+    from test_item17_places import declared_places
     words = ('This', 'is', 'Felix')
     text = ' '.join(words)
     model = model_with(tmp_path, monkeypatch, words + (text, 'Felix is This', 'is Felix This'))
     try:
         bank = opened_bank(model, monkeypatch, text)
         owner = model._concept_owner()
-        basic, place_concepts = places_of(model)
+        basic, place_concepts = declared_places(model)
         perception = basic.read_bank(bank)
         # A place whose row reads an occurrence a word's row reads too.
         concepts = model._attention_word_concepts[0, :len(words)]

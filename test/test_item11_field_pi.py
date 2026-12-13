@@ -103,11 +103,17 @@ def test_upper_sigma_loss_reaches_field_candidate_on_a_packed_read(monkeypatch):
     from symbol_fixtures import weigh
     cs, store, _, (_, a, b, green, _) = _small_space()
     weigh(cs, cs.add_concept_edge(green, a), 1.)
-    pi = store.field_pi[1]
+    from Layers import OrderFieldPi
+    # The packed reader sees the full product through b's ordinary
+    # symbol, with the .25 coefficient on the upper Sigma edge.
+    weigh(cs, cs.add_concept_edge(green, b), .25)
+    original = store.field_pi[1]
+    pi = store.field_pi[1] = OrderFieldPi(original.nInput, original.nOutput, 1)
+    pi.seat_candidates(1, b)
+    pi.full_start = b - cs.order_slice(1)[0]
     with torch.no_grad():
         pi.candidate_weight.zero_()
         pi.candidate_weight[0, 0] = 1.
-        pi.candidate_gain[0] = .25
     codes = torch.zeros(store.nOutput, pi.nInput)
     codes[a, 0] = codes[b, 0] = 1.
     monkeypatch.setattr(cs.similarity_codebook, 'lookup_rows', lambda rows, **kw: codes[rows])
@@ -119,4 +125,4 @@ def test_upper_sigma_loss_reaches_field_candidate_on_a_packed_read(monkeypatch):
     torch.testing.assert_close(output[0, :, 0, 0], torch.tensor([.625, .125]).tanh())
     output.sum().backward()
     assert pi.candidate_weight.grad[0, 0].abs() > 0
-    assert pi.candidate_gain.grad[0].abs() > 0
+    assert store.sigma_of(green)[1].value.grad.abs().sum() > 0

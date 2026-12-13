@@ -66,10 +66,10 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     # item 1.2) need not look again. Each word is looked at and enqueued, a
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
-    paths, promoted_calls, brick_idx = [], [], [0]
+    paths, placement_calls, brick_idx = [], [], [0]
     native = Attends._run_compose_loop
     run = Attends.run
-    promote = model._promote_layer_candidates
+    place = model._place_observations
 
     def _topology_snapshot(owner, store):
         return (
@@ -82,7 +82,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
         owner = model._concept_owner()
         store = owner._concept_allocator.layer(0)
         before = _topology_snapshot(owner, store)
-        assert len(promoted_calls) == brick_idx[0]
+        assert len(placement_calls) == brick_idx[0]
         native(path)
         assert before == _topology_snapshot(owner, store)
         assert path._compose_rounds.closed.all()
@@ -93,16 +93,16 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
             patch.setattr(util, 'TheCompileBackend', 'eager')
             return run(path, **options)
 
-    def publish(*, optimizer=None):
+    def publish():
         assert paths
         assert model._single_sentence_steps > 0
-        res = promote(optimizer=optimizer)
-        promoted_calls.append(res)
+        res = place()
+        placement_calls.append(res)
         return res
 
     monkeypatch.setattr(Attends, 'run', capture)
     monkeypatch.setattr(Attends, '_run_compose_loop', watch)
-    monkeypatch.setattr(model, '_promote_layer_candidates', publish)
+    monkeypatch.setattr(model, '_place_observations', publish)
     try:
         optimizer = model.getOptimizer(lr=.003)
         for idx, sent in enumerate(('cat dog', 'dog cat')):
@@ -118,7 +118,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
                 model.post_tick_compact()
         assert paths[0] == (0, ([0, 1],)) or paths[0] == (0, ([0, 2],))
         assert len(paths) >= 2 and all(len(order[0]) == 2 for _, order in paths)
-        assert len(promoted_calls) == 2
+        assert len(placement_calls) == 2
     finally:
         model.End()
 

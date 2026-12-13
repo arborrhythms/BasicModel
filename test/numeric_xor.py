@@ -6,7 +6,6 @@ from recon_bench import _build_model
 def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, backward=None):
     model, *_ = _build_model(str(config))
     owner = model._concept_owner()
-    # Without promotion no conjunction of the two axes is nominated.
     owner._promotion_enabled = owner._promotion_enabled and promotion
     values = torch.tensor([[0.,0.],[0.,1.],[1.,0.],[1.,1.]]).unsqueeze(-1)
     target = torch.tensor([0.,1.,1.,0.])
@@ -15,21 +14,22 @@ def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, back
     # back before each pass (the hard reset's own clearing; the hard reset
     # itself also commits admissions and rebuilds the optimizer, which a
     # fit must not do between its evaluations).
-    for _ in range(owner.concept_mint_count):
-        owner.clear_delay()
-        model.forward(values)
+    owner.clear_delay()
+    model.forward(values)
     # The readings' end, before the fit: the lists that waited are selected
     # (the boundary's admissions, without the rest of the hard reset), and
     # then every list, as at the end of a wiring period, so that a concept
     # made before a later percept was admitted may read it.
     owner.admit_pending()
     sigma = owner.install_order_zero()
-    # The dense certificate needs the cross-place reads. Admission
-    # states each concept's own percept only, even with a full first Pi.
+    # Existing sparse concepts may read other places. An unnamed place
+    # is already accessible through the dense candidate weights.
     if owner.basic_full:
         places = sorted(owner.basic_percepts.place_rows)
         for place in places:
             row = owner.concept_of_basic_percept(place)
+            if row is None:
+                continue
             for other in places:
                 if place != other:
                     sigma.state_input(row, other)
@@ -44,8 +44,10 @@ def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, back
     # (``release_zeros``, ``draw_sides``). The fit ends once every answer is
     # within 2**-22 of its target.
     sigma = owner.install_order_zero()
-    optimizer = torch.optim.Adam(
-        [*model.outputSpace.field_readout.parameters(), sigma.value], lr=2.**-6)
+    parameters = [*model.outputSpace.field_readout.parameters(), sigma.value]
+    if getattr(sigma, 'candidate_weight', None) is not None:
+        parameters.extend((sigma.candidate_weight, sigma.candidate_gain))
+    optimizer = torch.optim.Adam(parameters, lr=2.**-6)
     evaluations = 0
     while evaluations < steps:
         optimizer.zero_grad()
@@ -109,6 +111,17 @@ def full_certificate(model, prediction, error):
     # Implicit raising leaves the joint observation in MTM. The numeric
     # reader no longer mints a third percept from a repeated pair.
     assert not basic.conjunctions
+    if all(concept is None for concept in concepts):
+        # These places now occupy anonymous candidate seats. The fitted
+        # solution must use both inputs together on a read-out seat, with
+        # distinguishable responses, without naming either place in MTM.
+        weights = sigma.candidate_weight[:, places]
+        assert torch.linalg.matrix_rank(weights.float()) == 2
+        head = model.outputSpace.field_readout.anonymous.reshape(-1, len(weights), 2)
+        reads = head.abs().amax((0, 2)) > 1e-3
+        assert ((weights.abs() > 1e-3).all(1) & reads).any()
+        assert not owner._concept_allocator.brought
+        return model, prediction, error
     assert None not in concepts and len(set(concepts)) == 2
     joint = ('field', tuple(sorted((row, 0) for row in concepts)))
     candidate, = (entry for entry in owner.mtm.entries.values()

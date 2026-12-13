@@ -326,3 +326,44 @@ def test_57d_the_percepts_stage_is_registered_beside_the_concepts():
     assert float(terms['expectation.percepts'][0]) == pytest.approx(.3)
     assert all(kw['category'] == 'expectation' for _, kw in terms.values())
     assert stm.look_costs is None
+
+
+def test_implication_fan_uses_native_units_and_only_current_streams():
+    from ConceptSpread import prepare_ladders, through_ladders
+    from symbol_fixtures import readable, wire_percepts, write_place, write_entry
+    from test_cs_sparse_weights import _cs, _mint_row
+
+    owner = _cs(nS=64, order=2, batch_size=3)
+    x, y, z = (_mint_row(owner, 0, i) for i in (9001, 9002, 9003))
+    readable(owner, x, y, z)
+    for row, value in ((x, .5), (y, .25), (z, .125)):
+        percept = owner.basic_percepts.reserve((row,), ())
+        owner.basic_percepts.promote(percept)
+        sigma = wire_percepts(owner, row, percept)
+        write_place(sigma, row, percept, value)
+    current = torch.zeros(3, owner.nVectors, 2)
+    assert prepare_ladders(owner, current) is None
+    assert owner.implies(9001, 9002)
+    store = owner._concept_allocator.layer(0)
+    write_entry(store, store.ladders()[y][1], store.column_of_row(x), .75)
+    spread = prepare_ladders(owner, current)
+    current[0, x] = spread.unit[x] * .5
+    current[1, y] = spread.unit[y]
+    expected = current.clone()
+    expected[0, y] = spread.unit[y] * .5
+    torch.testing.assert_close(through_ladders(current, spread), expected)
+    joint = current.clone()
+    joint[0, y] = spread.unit[y] * .5
+    joint[1, x] = spread.unit[x]
+    merged = through_ladders(joint, spread)
+    torch.testing.assert_close(merged[0, y], spread.unit[y] * .75)
+    torch.testing.assert_close(merged[1, y], spread.unit[y])
+    assert owner.implies(9001, 9003)
+    write_entry(store, store.ladders()[z][1], store.column_of_row(x), .25)
+    fan = prepare_ladders(owner, current)
+    result = through_ladders(current, fan)
+    torch.testing.assert_close(result[0, y], fan.unit[y] * .375)
+    torch.testing.assert_close(result[0, z], fan.unit[z] * .125)
+    torch.testing.assert_close(result[1:], current[1:])
+    compiled = torch.compile(through_ladders, backend='eager', fullgraph=True)
+    torch.testing.assert_close(compiled(current, fan), result)

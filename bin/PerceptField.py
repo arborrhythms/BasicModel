@@ -27,6 +27,13 @@ class PerceptField:
 
     narrowed: bool = False
     row_tensor: torch.Tensor | None = None
+    codes: torch.Tensor | None = None  # native [percept, what], aligned with values
+
+    def active_what(self):
+        """Sum the activity-scaled native products of alternative percepts."""
+        if self.codes is None:
+            return None
+        return self.values[..., 0].movedim(0, -1) @ self.codes.to(self.values)
 
     def membership(self, batch=slice(None), readings=slice(None)):
         """Which attended occurrences each requested aperture can read."""
@@ -43,7 +50,7 @@ class PerceptField:
             ('values', 'events', 'spans', 'where', 'when', 'percept_where', 'when_band', 'boundaries')),
             self.parts, None if self.reading is None else self.reading.clone(),
             None if self.index is None else self.index.clone(),
-            self.narrowed, None if self.row_tensor is None else self.row_tensor.clone())
+            self.narrowed, None if self.row_tensor is None else self.row_tensor.clone(), self.codes)
 
     def select(self, batch, reading):
         """One stream's one reading: its attended percepts are those the
@@ -56,7 +63,7 @@ class PerceptField:
                           None if self.when_band is None else self.when_band[b, e],
                           None if self.boundaries is None else self.boundaries[:, :, b, e],
                           None, torch.where(held, 0, -1), None if self.index is None else self.index[b],
-                          self.narrowed, self.row_tensor)
+                          self.narrowed, self.row_tensor, self.codes)
 
     def selected(self, keys):
         lookup = {key: i for i, key in enumerate(self.keys)}

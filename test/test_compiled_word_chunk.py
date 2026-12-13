@@ -579,11 +579,8 @@ def test_tensor_peer_ws_stages_distinct_word_local_property_views(
     # ``perceptsFromIgnoto`` is false.
     model = _tiny_canonical_model(tmp_path, monkeypatch,
         architecture_overrides={'perceptsFromIgnoto': False})
-    # A word's reference bank is staged from the reading in which MTM
-    # nominates it.
-    for _ in range(model._concept_owner().concept_mint_count):
-        _stage_fullgraph_tensor_peer(
-            model, ["Alpha 7 !", "lower case"])
+    _stage_fullgraph_tensor_peer(
+        model, ["Alpha 7 !", "lower case"])
     counts = model.wholeSpace._staged_word_primitive_counts
     weights = model.wholeSpace.subspace.what.primitive_properties.on_counts(counts)
     active = model.inputSpace._word_active_mask

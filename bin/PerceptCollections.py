@@ -97,66 +97,31 @@ def holder(owner, percepts):
 
 @torch.no_grad()
 def observe(owner, word, percept, occurrence, *, stream):
-    """Collect witnessed percepts in MTM; recurrence writes the shared feature
-    table. An object that already reads the percept wholly is looked for
-    before one is made, and the word is tied to it. The certainty of each
-    tie of a word to an object is kept in MTM (:mod:`WordTies`), and the
-    word's definition reads it."""
+    """Retain sensory testimony. Only an existing definition can be updated."""
     from WordTies import ties as word_ties
-    basic, alloc, pool = owner.basic_percepts, owner._concept_allocator, owner.mtm
-    ties = word_ties(owner)
+    basic, pool = owner.basic_percepts, owner.mtm
     existing = objects(owner, word)
     if len(existing) > 1:
         raise ValueError('a word has more than one perceptual definition')
-    point = owner.similarity_codebook.W.new_zeros(owner.similarity_codebook.W.shape[-1])
-    point[:basic.width] = basic.code(percept)
-    if existing:
-        cid, = existing
-        row = owner._concept_row_of(cid)
-        agreement = float(read(owner, point[None, None])[row][0, 0, 0] >= 1.)
-        ties.start(word, cid)
-    else:
-        key = next((key for key, entry in pool.entries.items()
-                    if entry.refinement.get('defining_word') == word), None)
-        previous = None if key is None else pool.entries[key]
-        members = () if previous is None else previous.refinement['members']
-        if members:
-            bounds = basic.read_points(point[None, None], [member[1][1] for member in members])
-            agreement = float(basic.read_collection(bounds, point.new_ones(len(members)))[0, 0, 0] >= 1.)
-        else:
-            agreement = 1.
-        key = pool.append_path(key, occurrence, kind='percept', when=0, where=None,
+    if not existing:
+        key = next((k for k, e in pool.entries.items()
+                    if e.refinement.get('defining_word') == word), None)
+        observed = pool.entries.get(occurrence)
+        when = observed.when if observed is not None else 0
+        key = pool.append_path(key, occurrence, kind='percept', when=when, where=None,
                                stream=stream, order=-1, concept=word)
         entry = pool.entries[key]
+        members = entry.refinement.get('members', ())
         pool.entries[key] = replace(entry, refinement=dict(entry.refinement, defining_word=word,
-            members=tuple(dict.fromkeys((*members, (occurrence, ('bp', percept))))),
-            readings=(*entry.refinement.get('readings', ()), agreement)))
-        entry = pool.entries[key]
-        if entry.count < owner.concept_mint_count:
-            return None
-        cid = holder(owner, [member[1][1] for member in entry.refinement['members']])
-        if cid is None:
-            owner._preflight_concept_row(0, context='percept collection')
-            owner._preflight_concept_allocation(1, context='percept collection')
-            cid = owner.new_concept(order=0)
-            alloc.individuals.add(cid)
-            alloc.symbol_types.setdefault(cid, set()).update(('concept', 'object', 'percept_collection'))
-            row = owner._csw_concept_row(0, cid)
-            # This row has perceptual bounds, not a placed meaning direction.
-            # The certainty is the tie's, not the row's: scaling the bounds by
-            # it would change which percepts the concept contains.
-            owner.similarity_codebook.trust.allocated[row] = False
-            pool.promote(key, cid)
-            ties.origin[int(cid)] = int(word)
-        else:
-            row = owner._concept_row_of(cid)
-            pool._release_id(pool.entries.pop(key))
-            pool.accesses.pop(key, None)
-        ties.start(word, cid, views=entry.count - 1, agreement=sum(entry.refinement['readings'][:-1]))
-    # The object is widened by the readings of the word that made it; a
-    # word tied to an object another word made only gains or loses certainty.
+            members=tuple(dict.fromkeys((*members, (occurrence, ('bp', percept)))))))
+        return None
+    cid, = existing
+    row = owner._concept_row_of(cid)
+    point = owner.similarity_codebook.W.new_zeros(owner.similarity_codebook.W.shape[-1])
+    point[:basic.width] = basic.code(percept)
+    agreement = float(read(owner, point[None, None])[row][0, 0, 0] >= 1.)
+    ties = word_ties(owner)
     if ties.origin.get(int(cid)) == int(word):
         collect(owner, row, (percept,))
-    tie = ties.observe(word, cid, agreement)
-    owner.interpret.define(word, cid)
+    ties.observe(word, cid, agreement)
     return cid

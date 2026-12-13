@@ -380,42 +380,62 @@ expectation term (the prime), never the content term (the meet over content),
 and recurrence or a row's activity, not priming, mints.
 
 **Placement.** Meaning is placed by context, while forms of order zero take
-centroids and a row above order zero carries no perceptual form. At each kept close, and only
-there, `MereologicalCodes.observe_close` places the rows active in the
-sentence's field. Each codebook seat holds a unit for-lane
+centroids and a row above order zero carries no perceptual form. During training, `IntuitionField.open_field` computes each
+move from open attention before priming or focused attention. It freezes
+the proposed direction, the change mask and the observation mask for the
+inter-sentence update. Each codebook seat holds a unit for-lane
 direction `placement[r]`, a witness count and a 32-byte content key; the for
 lane of the cached meaning is that direction scaled by the row's trust radius,
-so an unplaced row reads zero. A first placement starts from `identity_code`
-of the content key (a word's bytes, or a key pinned when a concept is minted),
-a private SHA-256 draw that uses no global random state. One subgradient step
-of
+so an unplaced row reads zero. A seat starts with its own direction. Symbols have no
+location. Their Pi weights describe which inputs distinguish their principals.
 
-$$J(q)=\sum_{i\in C} a_i\,\frac{\mathrm{meet}(q,c_i)}{\mathrm{mass}(c_i)}-\lambda\sum_{n\in N}\frac{\mathrm{meet}(q,n)}{\mathrm{mass}(n)}$$
+For an opening, let $a_i$ be the positive evidence for head $i$ in one
+stream at one instant. Within an order of $N$ occupied seats, let $m_{pi}$
+be parent Sigma $p$'s positive weight on the current symbol of $i$, divided
+by the sum of absolute current weights on occupied seats. This excludes
+bias and delay. Let $u_i$ describe the positive Pi exponents normalized
+to unit length, or the stated symbol's normalized input weights when
+there is no field product. Field coordinates and stated inputs are
+distinct bases. A plain principal has only its own input.
 
-then moves it, on the for lane only: $C$ are the placed rows of its own order
-active in the sentence's field at every order, a token's types among them
-(`FieldProjection.close`), at activation $a_i>0$, $N$ up to
-`placementNegatives` (5) placed rows of its own order with zero activation, drawn
-by a generator seeded from the sentence's content key, meet is the
-coordinatewise minimum summed, mass is the coordinate sum, and $\lambda$ is
-`placementNegativeWeight` (1.0). The subgradient of a meet is 1 where
-$q_j<c_j$, and the update is
-$q\leftarrow\mathrm{normalize}(\max(0,\,q+\eta\,\partial J/\partial q))$ with
-$\eta$ = `placementRate` (0.1). All rows of one close step from one snapshot,
-so seat order cannot matter; a raised class is stepped by its context like
-any other concept. This is skip-gram's objective
-(Levy and Goldberg 2014; Qiu et al. 2018) read from the model's own registered
-co-occurrence, in conceptual space's metric.
+$$
+d_i = \sum_j a_i a_j \left(\sum_p m_{pi}m_{pj}
+- \frac{1-u_i^T u_j}{N}\right)(q_j-q_i).
+$$
 
-Activation and location are one quantity at two time scales: activation is a
-short-term position in conceptual space, and location is that position made
-long-term, as the hippocampal predictive map is learned from transient
-activation (Stachenfeld, Botvinick and Gershman 2017). Training location
-therefore needs both halves, co-activated concepts drawn together and never
-co-activated ones pushed apart: attraction alone collapses the codes, so the
-negatives are the brake. `collapse_audit` measures it: the mean meet ratio
-against the registered context should rise while the ratio against fixed
-audit negatives does not.
+Shared parents collect heads in proportion to participation. Differences
+in symbolic composition disperse them. A terminal order can disperse
+without a parent. Identical positions have zero displacement from each
+other, so this rule alone cannot recover every collapsed configuration.
+The calculation groups terms by input and parent to avoid storing all
+pairs. It sums over readings, divides by the largest count of active
+readings for a head with peers, then caps each displacement at unit norm.
+The step adds `placementRate` times that displacement to the old direction,
+clips negative coordinates and renormalizes, preserving the radius.
+Both lanes witness an observation. Only positive evidence attracts or
+disperses. Absent and frozen heads keep their places.
+
+The sentence loop applies those directions after training without
+recomputing them from the new weights. A kept close records consolidation
+metadata. Neither the selected parse nor the argument groups it discovers
+move the heads again. New connections can affect the next opening.
+`ConceptualSpace.placementRate` controls the step and zero disables it.
+The inverse solver reconstructs activations and never writes positions.
+
+**Optional candidate weight budget.** `architecture.normalizeCandidates`
+defaults to false. When enabled, each seated full Sigma row receives a
+unit L1 budget over its legal current, bias and delayed columns. The sign
+of each coefficient survives rescaling. A zero Sigma row stays zero.
+Each seated full field Pi has a separate unit allowance for its exponents.
+Euclidean projection onto the simplex keeps powers nonnegative and makes
+even an all-negative row usable. Sparse entries are unchanged.
+
+`CandidateBudget.project` runs at initialization, when loading a checkpoint
+without the budget into an enabled model, and after a successful model
+optimizer step on the rows' parameters. Frozen seats are excluded.
+Current budgeted checkpoints reload without a second projection. The
+budget acts on weights. It never writes a concept direction. For an
+independent control, set `ConceptualSpace.placementRate` to zero.
 
 **Frozen concepts (`freeze_concept` / `_frozen_concepts`).**
 A concept's relational structure can be FROZEN: no FORMING of new edges, no
@@ -730,32 +750,11 @@ SS:  no atomic forward operator; hosts write-required grammar ops
 Per-stage feedback is absent at the substrate; grammar dispatch over STM
 provides the recurrent character via the signal router.
 
-**The familiar tier** (gated
-`attentionPromotion`, default off): candidates and identities share
-`MediumTermMemory`'s entries, transient ids, access clock, capacity,
-eviction and checkpoint. Each candidate retains a bounded sparse support
-and its evidence-weighted centroid in conceptual width. At the open end
-of the sentence, every present word bracket is read once, before grammar
-narrows attention. Positive field rows join lexical rows for the one
-`prime_seen` step; that same field opens or updates
-candidates, including conjunctions of witnessed rows, without
-minting. A candidate never re-mints what exists: when its support is one
-witnessed row, or it matches a witnessed row of its order by the same literal
-or the same support, the observation is a use of that row (an access, with
-`cover_members` merging any added members by maximum) and opens nothing. The
-literal route (`observe_native_cases`) opens candidates only for located
-conjunctions that are not lexical forms, so a word's object comes from its
-defining clause or the recurrence of its mentions, never from the word's own
-letters. `PrependedSymbols.stage` carries these familiar entries beside
-pending identities. At the kept end, activated references advance MTM's
-clock; after placement, `promote_candidates` applies one recurrence rule:
-`conceptMintCount` observations within the horizon, outside the both corner.
-Both readings retain candidate refinement and wait. A defining equality
-or IS clause can promote its pending subject at that kept close. Neither
-route supplies a grammatical order. Explicit raises and promoted
-candidates share `cover_members`: sigma edges merge by maximum; the class is
-placed by its context like any concept and carries no perceptual form.
-Transient occurrence members wait for a durable symbol.
+**Familiarity and identity.** The model assigns anonymous rows and their
+principal symbols when it constructs the layers. MTM can retain an
+experience for recall. A repetition count does not create a new seat.
+The post-attention opening supplies activations for same-order placement.
+An anonymous seat has no lexical label merely because a word was present.
 
 See [Spaces.md Section "Sigma / Pi ownership"](Spaces.md#sigma-pi-ownership)
 for the cognitive rationale and the migration trail.
@@ -1961,31 +1960,44 @@ taught as it is read, bounded by one, and the echo tests
 (`test/test_item17_echo.py`) stand. What the word means is taught by the
 pass.
 
-**Candidate nodes.** A row's sparse entries stand beside a few candidate
-nodes with full receptive fields; nomination is theirs. "The way a concept
-reads a column (of symbols?) is just the sparse sigma with several
-admissibility rows that are fully interconnected", and for the Pis: "We have
-nomination for pi's that have nomination/candidate/admissibility nodes
-(let's call them candidate nodes, with full receptive fields)." A candidate
-node reads everything of the level below; what it learns to weigh is admitted
-as sparse entries of a row. Item 1.2's scouts (`SparsePi4.enable_scouts`,
-`SparseSigma4.enable_scouts`, `check_promote`; landed 2026-12-07, called by
-nothing, with defects listed under "Open issues" in `todo.md`) are dense rows
-of this shape; that they are the candidate nodes is Claude's reading. With
-candidate nodes a concept reads its columns through its Sigma alone: the
-floating symbols, which point at a column so that the wiring could move
-them, have no use left (Claude's reading).
+**Full receptive fields in the ordinary layers (2026-12-13).**
+In the Sigma-Pi 4 sentence model, `architecture.candidateNodes` reserves
+full rows within each constructed order. A full Sigma row has an ordinary
+inventory identity and a principal symbol from construction. A full Pi
+uses the corresponding symbol column. A terminal order has no further
+upward product. The number of rows available for subsequent declarations
+is unchanged. An anonymous row has no vocabulary entry or named object.
 
-The candidates of a layer compete: "Candidate rows (several) might be
-adversarial, which would allow a winner to have a field of expertise. Please
-use your judgment on the size of the pool." Claude's judgment: eight
-candidate nodes for each Sigma and each Pi, at every order
-(`architecture.candidateNodes`), and at each replay only the candidate that
-answers most takes the step, so each comes to answer for a region of the
-level below. Eight dense rows over the level below cost as many numbers as
-the layer's own sparse entries where it has as many rows as inputs (eight
-times the inputs, against the rows times eight), so the pool at most doubles
-a layer.
+The full and indexed weights are stored separately. Both supply the same
+pre-chart Sigma sums, symbol columns, two-lane field and unit delay.
+A contemporaneous full Sigma reads the preceding order. It can also read
+the bias and delayed inputs when those columns exist. A coordinate Pi
+takes a product of weighted factors in either layout. Membership w below
+one contributes 1 − w + wx for coordinate x, unit membership contributes
+x, and a stronger entry contributes x raised to w. An empty field is silent.
+The full rows keep their addresses when weights go to zero. The model
+does not copy a concentrated row into another identity or reset it at
+sentence boundaries.
+
+Before priming, `ConceptPlacement.opening_moves` uses coincident
+activations within each stream and order to estimate new directions from
+one snapshot. Frozen positions remain fixed. `apply_moves` publishes
+the estimate between sentences.
+A live read uses the direction and its current activation. Durable trust
+still determines the stored radius. Look, attention and motor control
+receive the ordinary cognitive field. The post-attention location of a
+concept is distinct from the sensory address of its observation.
+
+**Reading several orders.** `SharedEncoding` forms separate summaries
+for the current and primed fields. Within each field, each constructed
+order with capacity has its own two evidence lanes. Each lane sums the
+unit directions weighted by activation, divides by its own total mass
+clamped below at one, and reports the logarithm of one plus that mass.
+The reader concatenates the summaries in inventory order. An unlit order
+contributes zeros. A change in one order cannot dilute another order's
+centroid. Attention, look and act receive this same concatenation. Their
+learned weights can combine information from several orders. The request
+and motor heads still score rows with a common query across orders.
 
 **Replay teaches over the concept and its symbol.** "M0s are currently
 concepts. If we want to teach is-a and has-a, we will need to teach over the
@@ -2328,23 +2340,10 @@ application)". There are two ways up, one for each layer of an order:
   then B, many times, B's Sigma comes to hold an entry on A, which is the
   membership A → B. Nothing declares it.
 
-Both are the work of the candidate nodes above. Over a Sigma, a candidate
-looks for strong membership: a delayed concept that several parts, the
-concepts before it, entail strongly is promoted to an entry. Over a Pi, a
-periodic check nominates edges by location, the candidates finding what
-correlates by multiplying within one conceptual space.
-
-The candidates are to be refactored to that end (Alec, 2026-12-11).
-Candidates "are parts of the sparse sigmas that are full rows; they exist in
-that way so that they can detect connection patterns that sparse connections
-would miss, and promote them". They "learn in the context of regular graph
-processing", and "their progress is monitored and handled periodically": no
-loss of their own drives them.
-A candidate of a Sigma is a concept and a candidate of a Pi is a symbol.
-It takes part in the graph in order to learn, and it is managed and promoted
-to a sparse receptive field once it finds one. The orders above read it, "at
-least because the higher orders have candidates with full receptive fields
-also".
+A full Sigma row learns the strength of membership from ordinary task
+credit, including credit on delayed inputs. Its principal Pi participates
+in the next order. Both keep their addresses as their weights change.
+Packing a concentrated full row into sparse storage is future work.
 
 **What a Pi reads** (Alec, 2026-12-11; the form is Claude's proposal). A Pi
 is to measure both which concepts are active and where they lie, by reading
@@ -2355,18 +2354,10 @@ coordinates of that field. A row with weight on coordinates several concepts
 share is a region of sameness, raised by any of them. A row with weight on
 coordinates that different concepts supply needs them all, which is
 co-occurrence. A full candidate row is then as wide as the conceptual space
-and not as wide as the count of concepts. As built, the symbols' Pi reads
-one input for each concept's row (`Symbols.SymbolTable`), its activation and
-not its place.
-
-As built (`BasicModel._register_layer_candidate_loss`,
-`_promote_layer_candidates`), the candidates of the symbols' Pi and of each
-Sigma above order zero are driven once at a sentence's close, on the symbols
-active there, toward firing under a penalty on their weights; one whose
-weight has gathered on a few inputs becomes a row between sentences. They
-read no delayed concept, so what they find is what is active together at the
-close and not what follows what. The candidates of the percepts' Pi and of
-the Sigma of order zero are penalized and not driven.
+regardless of the number of concepts. The coordinate product supplies
+the ordinary symbol column. Named symbol products operate on scalar
+activations. A product can respond to both modalities without learning
+which word belongs to which intensity.
 
 What is said once is not yet learned. It is kept in LTM, where recall reads
 it, and consolidation replays it in Sleep until the network has learned it
@@ -2374,10 +2365,9 @@ it, and consolidation replays it in Sleep until the network has learned it
 network and not a second graph beside it.
 
 The work is specified in [Time, proprioception and implicit raising](plans/2026-12-11-time-proprioception-and-implicit-raising.md).
-The explicit paths that stand in the code today
-([Class membership and the counted raise](#class-membership-and-the-counted-raise),
-MTM's promotions of identities and candidates, the raise on a stalled
-reading) are to be removed in favour of these two.
+The [counted raise](#class-membership-and-the-counted-raise) describes
+the earlier design. The live sentence path has no separate candidate loss
+or end-of-sentence promotion.
 
 #### Both, absence and XOR
 

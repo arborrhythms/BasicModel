@@ -188,6 +188,7 @@
       <xs:element name="sigmaInputs" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Number of competing candidate rows per sparse Sigma/Pi layer (item 1.35). -->
       <xs:element name="candidateNodes" type="xs:nonNegativeInteger" minOccurs="0"/>
+      <xs:element name="normalizeCandidates" type="xs:boolean" minOccurs="0"/>
       <!-- Maximum consolidation replay passes per call (item 1.35). -->
       <xs:element name="consolidationRepeats" type="xs:positiveInteger" minOccurs="0"/>
       <!-- The standard deviation of a learned weight's random start, before it
@@ -257,7 +258,6 @@
            Live by default (0.05); 0 restores pure decay+bump. -->
       <!-- Discover concepts in a row pool by witnessed context and use. -->
       <xs:element name="attentionPromotion" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="conceptMintCount" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="conceptUseFloor" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptMatchPart" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptPartFloor" type="unitInterval" minOccurs="0"/>
@@ -1169,8 +1169,6 @@
       <xs:element name="meaningWidth" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="placementRate" type="nonNegativeFloat" minOccurs="0" default="0.1"/>
       <xs:element name="objectStartNeighbours" type="xs:positiveInteger" default="3" minOccurs="0"/>
-      <xs:element name="placementNegatives" type="xs:nonNegativeInteger" minOccurs="0" default="5"/>
-      <xs:element name="placementNegativeWeight" type="nonNegativeFloat" minOccurs="0" default="1.0"/>
       <xs:element name="primingBridgeCapacity" type="xs:nonNegativeInteger" minOccurs="0"/>
       <!-- Reading drift tolerance: 15 degrees by default; three documents promote. -->
       <xs:element name="trustViews" type="xs:double" minOccurs="0"/>
@@ -1183,7 +1181,6 @@
            trusted, and the recurrence count before a candidate is admitted. -->
       <xs:element name="utilitySmoothing" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="utilityMinCount" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="admissionCount" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="utilityPriorRate" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Identity radius for admission; defaults to sqrt(WholeSpace.lbgThreshold). -->
       <xs:element name="admissionRadius" type="nonNegativeFloat" minOccurs="0"/>
@@ -1276,7 +1273,6 @@
       <xs:element name="perWordStemSerial" type="xs:boolean" minOccurs="0"/>
       <!-- Per-space override of architecture.attentionPromotion. -->
       <xs:element name="attentionPromotion" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="conceptMintCount" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="conceptUseFloor" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptMatchPart" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptPartFloor" type="unitInterval" minOccurs="0"/>

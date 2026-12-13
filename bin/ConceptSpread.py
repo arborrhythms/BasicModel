@@ -613,3 +613,76 @@ def complete(model, present, registry):
         registry.error('expectation.concepts', open_cost[0], 1., mask=open_cost[1] & present,
                        category='expectation')
     stm.look_costs = None
+
+
+class LadderSpread(NamedTuple):
+    """Directed projection from pass-through columns to their readers' bases."""
+    source: torch.Tensor
+    target: torch.Tensor
+    unit: torch.Tensor
+    share: torch.Tensor
+
+
+@torch.no_grad()
+def prepare_ladders(owner, like):
+    """Read the present order-zero implications once, before the look loop.
+
+    When a row states an implication on a peer, the reader is raised a
+    rung. The two order-zero coordinates have different units: measure
+    each as the response of its Sigma to unit presence. Divide the fan
+    of each antecedent by the magnitudes of its stated entries. As for
+    vertical spread, preparation reads the sparse topology outside the
+    compiled round. No temporal or inferred columns are added.
+    """
+    store = owner._concept_allocator.layer(0)
+    ladders = store.ladders()
+    if not ladders:
+        return None
+    width = owner._order_caps()[0]
+    index = store._index
+    edges = []
+    for target, rungs in ladders.items():
+        if target >= width or 1 not in rungs:
+            continue
+        reader = rungs[1]
+        for column in store.stated_columns(reader):
+            source = store.pass_through_row(column)
+            pos = index.get((reader, column))
+            if source is not None and source < width and source != target and pos is not None:
+                edges.append((source, target, pos))
+    if not edges:
+        return None
+    source, target, positions = torch.tensor(edges, device=like.device).T
+    weights = store.values.index_select(0, positions).float().abs()
+    fan = weights.new_zeros(width).index_add(0, source, weights)
+    share = weights / fan.index_select(0, source).clamp_min(torch.finfo(weights.dtype).tiny)
+    rows = range(len(owner.basic_percepts.index))
+    ones = like.new_ones((len(rows), 1, 1))
+    values = torch.stack((ones, torch.zeros_like(ones)), -1)
+    unit = owner.order_zero_field(values, rows, range(width))[:, 0, 0].float()
+    return LadderSpread(source, target, unit, share)
+
+
+def through_ladders(current, graph):
+    """Prime the current symbols, keeping the actual observation and delay intact."""
+    if graph is None:
+        return current
+    source, target, unit, share = graph
+    with torch.no_grad():
+        # Project onto the source's response to unit presence. A silent
+        # source cannot contribute. Combine incoming shares on complements
+        # before converting back to the destination's two lanes.
+        seen = current.index_select(1, source).float()
+        scale = unit.index_select(0, source)
+        presence = (seen * scale).sum(-1) / scale.square().sum(-1).clamp_min(torch.finfo(scale.dtype).tiny)
+        weight = presence.clamp(0., 1.) * share
+        rest = weight.new_ones(len(current), len(unit)).scatter_reduce(
+            1, target.expand_as(weight), 1. - weight, 'prod')
+        # A fully present destination may be far smaller than one in
+        # its Sigma's units. Join evidence on the normalized scale before
+        # converting just the additional support to those units.
+        lower = current[:, :len(unit)]
+        mass = unit.square().sum(-1).clamp_min(torch.finfo(unit.dtype).tiny)
+        held = ((lower.float() * unit).sum(-1) / mass).clamp(0., 1.)
+        expected = ((1. - rest) * (1. - held))[..., None] * unit
+    return torch.cat((lower + expected.to(lower), current[:, len(unit):]), dim=1)

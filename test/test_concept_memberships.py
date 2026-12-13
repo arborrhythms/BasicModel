@@ -221,19 +221,16 @@ def test_definition_boundary_preserves_gradient_owned_codes(tmp_path):
     codes = cs.similarity_codebook.getW().detach().clone()
     cs.Reset(hard=True)
     torch.testing.assert_close(cs.similarity_codebook.getW(), codes, rtol=0, atol=0)
-    # A row is nominated on recurrence and brings a concept, which changes
-    # the field for a reason that is not the codes: present the input until
-    # what it nominates is nominated, so that the two reads compared differ
-    # in the codes alone.
+    # Let the native sensory inventory stabilize before perturbing only the codes.
     rows, steady = -1, 0
-    for _ in range(16 * cs.concept_mint_count):
+    for _ in range(64):
         model.forward(x)
         model.End()
         steady = steady + 1 if len(cs.basic_percepts.index) == rows else 0
         rows = len(cs.basic_percepts.index)
-        if steady > cs.concept_mint_count:
+        if steady >= 8:
             break
-    assert steady > cs.concept_mint_count
+    assert steady >= 8
     model.forward(x)
     before = cs._cs_last_a0.clone()
     with torch.no_grad():

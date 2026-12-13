@@ -200,10 +200,10 @@ def said_back(model, monkeypatch, words):
     return said
 
 
-def set_a(mint_count):
+def set_a(rounds):
     """Set (a) of §38.2, step 4: ``three`` with its own value every time,
-    ``is`` with every image, as often as nominates and once more."""
-    return [row for _ in range(mint_count + 1)
+    ``is`` with every image, for the supplied number of rounds."""
+    return [row for _ in range(rounds)
             for row in [dict(text=WORD, scene=[PIXEL])]
             + [dict(text=EVERY, scene=[image]) for image in (PIXEL, *OTHER_PIXELS)]]
 
@@ -246,7 +246,7 @@ def stages(tmp_path_factory):
                 return dict(by_word=by_word, by_pixel=by_pixel,
                             value_down=raised(owner, by_word, [v])[v], word_down=raised(owner, by_pixel, [w])[w])
             record['before'] = met_alone()
-            for row in set_a(owner.concept_mint_count):
+            for row in set_a(4):
                 present(model, [row])
             every = word_of(model, EVERY)
             record['unit'] = dict(units=units_across_modality(model), table=unit_table(model),

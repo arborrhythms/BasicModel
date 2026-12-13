@@ -22,13 +22,11 @@ def member_centroids(codes, placed, members, ordered):
     return torch.where(placed[members].all(-1, keepdim=True), established, vectors.mean(-2))
 
 
-def placement_step(q, context, weights, negatives, *, rate=.1, negative_weight=1.):
+def placement_step(q, context, weights, *, rate=.1):
     """One meet-ratio subgradient step, in the positive conceptual coordinates."""
     gradient = torch.zeros_like(q)
     if len(context):
         gradient += ((q < context).to(q) * (weights / context.sum(-1).clamp_min(1e-12))[:, None]).sum(0)
-    if len(negatives):
-        gradient -= negative_weight * ((q < negatives).to(q) / negatives.sum(-1).clamp_min(1e-12)[:, None]).sum(0)
     moved = F.normalize((q + rate * gradient).clamp_min(0), dim=-1)
     return torch.where(gradient.any(), moved, q)
 
@@ -77,16 +75,10 @@ class MereologicalCodes(nn.Module):
         self.register_buffer('_forms', initial.new_zeros(count, self.percept_event_width), persistent=False)
         self.register_buffer('_form_valid', torch.zeros(count, dtype=torch.bool, device=initial.device), persistent=False)
         self.register_buffer('_allocated', torch.zeros(count, dtype=torch.bool, device=initial.device), persistent=False)
-        # One tenth of a meet-ratio subgradient, balanced by five unit-weight
-        # negatives: bounded close work, with negatives as the collapse brake.
         self.placement_rate = float(TheXMLConfig.space('ConceptualSpace', 'placementRate', .1))
-        self.negative_count = int(TheXMLConfig.space('ConceptualSpace', 'placementNegatives', 5))
-        self.negative_weight = float(TheXMLConfig.space('ConceptualSpace', 'placementNegativeWeight', 1.))
         import math
-
-        if (not math.isfinite(self.placement_rate) or self.placement_rate < 0
-                or self.negative_count < 0 or not math.isfinite(self.negative_weight) or self.negative_weight < 0):
-            raise ValueError('placement rate and negative controls must be finite and nonnegative')
+        if not math.isfinite(self.placement_rate) or self.placement_rate < 0:
+            raise ValueError('placement rate must be finite and nonnegative')
         from FeatureTable import FeatureTable
         self._feature_table = FeatureTable()
         self._form_revision = self._inventory_revision = self._fast_derive_key = self._w_cache_state = None
@@ -123,10 +115,8 @@ class MereologicalCodes(nn.Module):
             rows = torch.where(rows >= 0, rows, seats)
         return sentence_key([self.content_key(row) for row in rows.tolist() if row >= 0])
 
-    def placement_step(self, q, context, weights, negatives):
-        """One subgradient step of the meet-ratio objective; negatives brake collapse."""
-        return placement_step(q, context, weights, negatives,
-                              rate=self.placement_rate, negative_weight=self.negative_weight)
+    def placement_step(self, q, context, weights):
+        return placement_step(q, context, weights, rate=self.placement_rate)
 
     def same_order(self, row):
         """A physical block fixes the order of every constructed seat."""
@@ -149,31 +139,6 @@ class MereologicalCodes(nn.Module):
         self.__dict__['_placed_cpu_cache'] = (buf, buf._version, mask)
         return mask
 
-    def _negatives(self, row, excess, placed, key):
-        import hashlib
-        start, end = self._order_bounds(row)
-        excess_cpu = excess.detach() if excess.device.type == 'cpu' else excess.detach().to('cpu')
-        placed_cpu = placed.detach() if placed.device.type == 'cpu' else placed.detach().to('cpu')
-        block = ((excess_cpu[start:end] == 0) & placed_cpu[start:end]).nonzero().flatten() + start
-        eligible_cpu = block[block != int(row)]
-        n = len(eligible_cpu)
-        count = int(self.negative_count)
-        device = self.placement.device
-        if not n or not count:
-            return eligible_cpu[:0].to(device)
-        seed = int.from_bytes(hashlib.sha256(key).digest()[:8], 'little')
-        cache = self.__dict__.setdefault('_negatives_order_cache', {})
-        cache_key = (n, seed, count)
-        order = cache.get(cache_key)
-        if order is None:
-            generator = torch.Generator(device='cpu')
-            generator.manual_seed(seed)
-            order = torch.randperm(n, generator=generator, device='cpu')[:count]
-            if len(cache) >= 2048:
-                cache.pop(next(iter(cache)))
-            cache[cache_key] = order
-        return eligible_cpu[order].to(device)
-
     @torch.no_grad()
     def place_rows(self, rows, context, key):
         if not self.meaning_pairs:
@@ -183,9 +148,19 @@ class MereologicalCodes(nn.Module):
             raise RuntimeError('placement row exceeds the constructed inventory')
         if context.shape != self.placement_witnesses.shape:
             raise ValueError('placement context differs from the constructed surface')
-        # One frozen context for the close: result is independent of row order.
+        # Full-field heads have already learned from individual openings.
+        # Pooling them again across the sentence erases temporal selectivity.
+        store = self.owner._concept_allocator.layer(0)
+        full = set()
+        for layer in (getattr(self.owner, 'order_zero', None), *store.orders):
+            if hasattr(layer, 'full_start'):
+                full.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates))
+        rows = [r for r in rows if r not in full]
+        if not rows:
+            return
         codes = self.placement.detach().clone()
-        placed_cpu = self._placed_mask_cpu()
+        placed_cpu = self._placed_mask_cpu().clone()
+        placed_cpu[list(full)] = False
         context_cpu = context.detach() if context.device.type == 'cpu' else context.detach().to('cpu')
         device = codes.device
         for row in rows:
@@ -196,8 +171,18 @@ class MereologicalCodes(nn.Module):
             selected_cpu = (context_cpu[start:end] > 0) & placed_cpu[start:end]
             sel_idx = (selected_cpu.nonzero().flatten() + start)
             sel_idx = sel_idx[sel_idx != row].to(device)
-            negatives = self._negatives(row, context_cpu, placed_cpu, key)
-            self.placement[row].copy_(self.placement_step(q, codes[sel_idx], context[sel_idx], codes[negatives]))
+            # Named principals contrast against the complete same-order
+            # background. Its total influence equals the context mass.
+            # Neither absent seats nor full-field heads are written here.
+            weights = context[sel_idx]
+            if len(sel_idx):
+                inactive = (context_cpu[start:end] == 0) & placed_cpu[start:end]
+                peers = inactive.nonzero().flatten() + start
+                peers = peers[peers != row].to(device)
+                if len(peers):
+                    weights = torch.cat((weights, -weights.sum().expand(len(peers)) / len(peers)))
+                    sel_idx = torch.cat((sel_idx, peers))
+            self.placement[row].copy_(self.placement_step(q, codes[sel_idx], weights))
             self.placement_witnesses[row] += 1
             self.placement_dirty[row] = True
 
@@ -208,8 +193,7 @@ class MereologicalCodes(nn.Module):
             return
         codes = self.placement.detach().clone()
         placed = self.placement_witnesses > 0
-        placed_cpu = self._placed_mask_cpu()
-        targets, memberships = {}, {}
+        targets = {}
         groups_by_shape = {}
         for movers, members, _ in groups:
             if not members:
@@ -235,7 +219,6 @@ class MereologicalCodes(nn.Module):
             group.append((members, ordered))
             for row in movers:
                 targets.setdefault(row, []).append((shape, index))
-                memberships.setdefault(row, set()).update(members)
         centers = {}
         for shape, group in groups_by_shape.items():
             indices = self.placement_witnesses.new_tensor(
@@ -245,18 +228,22 @@ class MereologicalCodes(nn.Module):
         for row, contexts in targets.items():
             if self.owner.is_frozen(self.owner.concept_id_at_row(row)):
                 continue
-            selected_cpu = torch.zeros(len(placed_cpu), dtype=torch.float32)
-            selected_cpu[list(memberships[row])] = 1.
-            negatives = self._negatives(row, selected_cpu, placed_cpu, key)
             directions = torch.stack([centers[shape][i] for shape, i in contexts])
             self.placement[row] = self.placement_step(codes[row], directions,
-                codes.new_ones(len(contexts)) / len(contexts), codes[negatives])
+                codes.new_ones(len(contexts)) / len(contexts))
             self.placement_witnesses[row] += 1
             self.placement_dirty[row] = True
 
     @torch.no_grad()
+    def close_context(self, reading, batch=0):
+        """Supply consolidation metadata only. FA cannot place an OA head."""
+        if reading is None:
+            return None, None
+        return self.owner.placement_context(batch), self.reading_key(reading)
+
+    @torch.no_grad()
     def observe_close(self, reading, batch=0, *, with_key=False):
-        """Place the registered sentence once, on its kept close only."""
+        """Standalone named-context exercise outside the sentence loop."""
         if reading is None:
             return (None, None) if with_key else None
         context = self.owner.placement_context(batch)
@@ -500,12 +487,14 @@ class MereologicalCodes(nn.Module):
             selected[row] = False
             positives = meet_ratios(self.placement[row], self.placement[selected])[0]
             weights = excess[selected]
-            negatives = self._negatives(row, excess, placed, b'placement-collapse-audit-v1')
-            random = meet_ratios(self.placement[row], self.placement[negatives])[0]
+            inactive = (excess == 0) & placed & self.same_order(row)
+            inactive[row] = False
+            background = meet_ratios(self.placement[row], self.placement[inactive])[0]
             records.append(dict(row=row, context=float((positives*weights).sum()/weights.sum().clamp_min(1e-12)),
-                                random=float(random.mean()) if len(random) else 0., negatives=negatives.tolist()))
+                                background=float(background.mean()) if len(background) else 0.,
+                                inactive=inactive.nonzero().flatten().tolist()))
         return dict(context=sum(r['context'] for r in records)/max(1,len(records)),
-                    random=sum(r['random'] for r in records)/max(1,len(records)), rows=records)
+                    background=sum(r['background'] for r in records)/max(1,len(records)), rows=records)
 
     @torch.no_grad()
     def support_audit(self, rows):

@@ -306,10 +306,11 @@ def test_aligned_serial_sentence_names_each_unit_and_a_mark_is_a_word(monkeypatc
     # sentence-wide reference resolution (0cd9b82890); the stand-in carries it.
     model._legacy_serial_word_rows = BasicModel._legacy_serial_word_rows.__get__(model)
     owner.install_order_zero()
-    # A form is a word from the reading in which MTM nominates it.
-    for _ in range(owner.concept_mint_count):
-        BasicModel.begin_reading(owner._model)
-        BasicModel._stage_serial_concept_rows(model)
+    # The explicit serial fixture supplies a name for each distinct unit.
+    for word in dict.fromkeys(words):
+        owner.interpret.declare_word([words.index(word) + 1], [], form=word)
+    BasicModel.begin_reading(owner._model)
+    BasicModel._stage_serial_concept_rows(model)
     # No character is set apart by rule: with no cut learned no unit is a
     # delimiter, so every unit supplied, the space too, is a word, and a
     # mark is a word (fifteenth pass).

@@ -68,12 +68,14 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
     by the first Pi's entries; the other word's events take nothing, every
     concept of order zero reading its own row alone."""
     from test_item18_expect import lesson, read
-    from nomination_fixtures import readings_before_nomination
+    from nomination_fixtures import nominated_forms, readings_before_nomination
     from PrependedSymbols import word_view
     from taught_cut import taught
     model = taught(lambda: lesson(tmp_path, monkeypatch))
     for text in ('alpha gamma', 'beta delta'):
+        # Read the primitive properties before giving names to these forms.
         readings_before_nomination(model, lambda: read(model, text))
+        nominated_forms(model, (text,))
         read(model, text)
     banks = held_banks(monkeypatch)
     read(model, 'alpha gamma')
@@ -230,13 +232,14 @@ def test_56c_the_map_reads_no_parameter_of_its_own():
 def nominated_lesson(tmp_path, monkeypatch, texts=('alpha gamma', 'beta delta'), *, cut=None, rules=None):
     """``cut``: a cut taught by the lesson of words first (``taught_cut``)."""
     from test_item18_expect import lesson, read
-    from nomination_fixtures import readings_before_nomination
+    from nomination_fixtures import nominated_forms, readings_before_nomination
     from taught_cut import install
     model = lesson(tmp_path, monkeypatch, rules)
     if cut is not None:
         install(model, cut)
     for text in texts:
         readings_before_nomination(model, lambda: read(model, text))
+        nominated_forms(model, (text,))
         read(model, text)
     return model
 
@@ -451,9 +454,14 @@ def test_38b_the_reading_lesson_by_grades(tmp_path, monkeypatch):
     """Measure free reading order before and after ordinary training, minimal sentences first."""
     from SentenceAttends import Attends
     from AttentionLesson import minimal_first, looks_in_order
-    from test_item18_expect import read
+    from test_item18_expect import lesson, read
     texts = ('alpha gamma', 'beta delta', 'alpha delta', 'beta gamma')
-    model = nominated_lesson(tmp_path, monkeypatch, texts)
+    from nomination_fixtures import readings_before_nomination
+    # Measure learning from ordinary observations, without declared names.
+    model = lesson(tmp_path, monkeypatch)
+    for text in texts:
+        readings_before_nomination(model, lambda: read(model, text))
+        read(model, text)
     run, seen, paths = Attends.run, [], []
     def observed(self, **kwargs):
         result = run(self, **kwargs)
@@ -629,6 +637,11 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     # Repeated bind left no turn for the supplied unknown word.
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look enqueue symbolize interpret')
     try:
+        # This request treats the separator as known alongside the named words.
+        space = b' '
+        model._concept_owner().interpret.declare_word(
+            model.perceptualSpace.percept_store.spell_out(space),
+            model.wholeSpace.property_rows_for_bytes(space), form=space)
         # 33 (a).
         registry = model.where_registry
         addresses = torch.arange(registry.capacity)
@@ -689,7 +702,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
             return field.evidence.detach().clone(), value[0].detach().clone()
         first_field, first = found(words, bank.activity)
         print(dict(known=known[0].tolist(), words=first.tolist()))
-        # A delimiter is a unit as any other: it names a concept once it is read.
+        # Both delimiters resolve to the same declared concept.
         assert known[0].tolist() == [False, True, True, True, False]
         assert torch.isfinite(first)[columns].tolist() == [False, True, False]
         # 36: a look for another word, then the first request again.

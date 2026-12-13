@@ -187,6 +187,19 @@ def event_positions(space, shape, *, device):
 
 
 
+def event_intervals(space, shape, *, device):
+    """The staged half-open sentence interval for each reading in each stream."""
+    starts = event_positions(space, shape, device=device)
+    return torch.stack((starts, starts + 1), -1)
+
+
+def opening_interval(space, when):
+    """Reuse the word bank's interval, including in a mixed-modality batch."""
+    if when.shape[1]:
+        return when[:, :1]
+    return event_intervals(space, (len(when), 1), device=when.device)
+
+
 def operand_name(time):
     """A working grammar operand tags a row time apart from positive concept IDs."""
     time=int(time)

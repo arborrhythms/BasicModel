@@ -245,10 +245,9 @@ def test_answer_materialises_as_its_own_conceptual_idea_and_realises_through_the
     # This boundary contract is for an absolute idea. A fresh grammar can
     # select a three-role relation, whose semantic and STM slot orders differ.
     from reading_fixtures import force_absolute_reading
-    # MTM nominates the words on their concept_mint_count-th reading
-    # (sigma-pi §21, rule 20): the staging is read once in each reading.
-    for _ in range(m._concept_owner().concept_mint_count):
-        _stage_fullgraph_tensor_peer(m, ["one plus two", "three plus four"])
+    from nomination_fixtures import nominated_forms
+    nominated_forms(m, ["one plus two", "three plus four"])
+    _stage_fullgraph_tensor_peer(m, ["one plus two", "three plus four"])
     from reading_fixtures import supply_object
     for word in sorted(m._concept_owner().interpret.objectless()):
         supply_object(m._concept_owner(), word)
@@ -586,10 +585,9 @@ def test_materialised_idea_follows_the_symbol_rows(eager_reading, monkeypatch):
     from test_compiled_word_chunk import _stage_fullgraph_tensor_peer
     from What import What
     m = _model()
-    # MTM nominates the words on their concept_mint_count-th reading
-    # (sigma-pi §21, rule 20): the staging is read once in each reading.
-    for _ in range(m._concept_owner().concept_mint_count):
-        _stage_fullgraph_tensor_peer(m, ["one plus two", "three plus four"])
+    from nomination_fixtures import nominated_forms
+    nominated_forms(m, ["one plus two", "three plus four"])
+    _stage_fullgraph_tensor_peer(m, ["one plus two", "three plus four"])
     from reading_fixtures import supply_object, force_absolute_reading
     for word in sorted(m._concept_owner().interpret.objectless()):
         supply_object(m._concept_owner(), word)
@@ -924,8 +922,6 @@ def test_resolved_recall_keeps_its_program_after_memory_advances(tmp_path, monke
     # and a sentence with nothing on its tree leaves nothing to recall).
     from reading_fixtures import push_where_offered
     push_where_offered(m, monkeypatch)
-    # MTM nominates the words on their concept_mint_count-th reading
-    # (sigma-pi §21, rule 20): the words exist before the first reading.
     from nomination_fixtures import nominated_forms
     nominated_forms(m, ["12 plus 1", "3 plus 4", "8 plus 2", "5 plus 9", "4 plus 1"])
     try:

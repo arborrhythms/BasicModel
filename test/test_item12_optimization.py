@@ -1447,8 +1447,7 @@ def test_step5_unified_percept_bank_holds_text_and_scene(tmp_path, monkeypatch):
     try:
         scene = [[1, 2, 0, 200], [2, 2, 0, 200]]
         row = dict(text='three is black', scene=scene)
-        for _ in range(model._concept_owner().concept_mint_count + 1):
-            present(model, [row])
+        present(model, [row])
         captured = []
         Opening(monkeypatch, during=lambda m, e, f, r: captured.append(m.perceptualSpace.sentence_bank(0)))
         present(model, [row], train=False)

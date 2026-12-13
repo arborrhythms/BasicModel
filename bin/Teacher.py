@@ -792,7 +792,7 @@ class Teacher:
                             source = "field_concepts"
                 if source == "none" and hasattr(owner, "symbol_lanes"):
                     inv_rows = inventory(owner, opened)
-                    lanes, ids = owner.symbol_lanes(opened.evidence, inventory_rows=inv_rows)
+                    lanes, ids = owner.symbol_lanes(opened.evidence, inventory_rows=inv_rows, when=opened.when)
                     if torch.is_tensor(lanes) and lanes.numel() > 0 and torch.is_tensor(ids):
                         pos = lanes[0, :, 0].clamp_min(0).tolist()
                         cid_list = ids[0].tolist()

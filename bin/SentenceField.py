@@ -71,6 +71,8 @@ def primed(owner, field, *, prepared_prime=None):
     # Padding is not a reading. A recurrent prediction has no location
     # there even when that concept was active on the previous tick.
     occupied = (field.where[..., 1] > field.where[..., 0])[None, ..., None]
+    if field.when is not None:
+        occupied = occupied & (field.when[..., 0] >= 0)[None, ..., None]
     after = after * occupied
     rows_at = inventory(owner, field)
     if rows_at.ndim == 1:
@@ -88,8 +90,12 @@ def open_field(model, sid, a0, prepared_prime=None):
     field = ConceptualField(owner._cs_field_concept_ids,
         F.pad(a0, (0, 0, 0, 0, 0, 0, 0, sum(owner._field_caps()) - len(a0))),
         owner._cs_field_where, owner._cs_field_when, None)
+    perception = getattr(owner, '_percept_field', None)
     from ScalarPercepts import join
-    field = join(model,sid,field)
+    if getattr(model.inputSpace, '_scalar_values', None) is not None and perception is not None:
+        from dataclasses import replace
+        field = replace(field, what=perception.active_what(), wires=getattr(owner, '_cs_field_wires', None))
+    field = join(model, sid, field)
     from IntuitionField import open_field as intuit
     field = intuit(model, field)
     # After the read up, one priming round: the values after it are the

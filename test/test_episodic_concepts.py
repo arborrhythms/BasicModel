@@ -62,10 +62,8 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
     take_binary_rules(model, monkeypatch, operation='compound')
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     try:
-        # MTM nominates the forms on their concept_mint_count-th reading
-        # (sigma-pi §21, rule 20); the episode is that reading's.
-        from nomination_fixtures import readings_before_nomination
-        readings_before_nomination(model, lambda: model.forward(model.inputSpace.prepInput(['alpha alpha beta'])))
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, ['alpha alpha beta'])
         with torch.no_grad():
             model.forward(model.inputSpace.prepInput(['alpha alpha beta']))
         opened = model._sentence_open_fields[0]

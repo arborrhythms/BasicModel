@@ -26,60 +26,165 @@ def positions(owner):
     return bank.W if derived is None else derived.placement
 
 
-@torch.no_grad()
-def embed_opening(owner, activity, present):
-    """Rotate concepts toward their coactive peers and sampled peers toward their antipode.
+def _sparse_projection(heads, features, weight, count):
+    """Apply a sparse incidence Gram matrix without a head-by-head array."""
+    def project(x):
+        grouped = x.new_zeros(count, x.shape[1])
+        grouped.index_add_(0, features, weight[:, None] * x[heads])
+        return torch.zeros_like(x).index_add_(0, heads, weight[:, None] * grouped[features])
+    return project
 
-    Each stream and reading supplies its own context. Every update uses the
-    directions at the opening, so the update is independent of row order.
-    """
+
+def _profiles(store, order, at, start, width, table):
+    """Positive parent membership and Pi composition, in separate bases."""
+    parent = store.order_sigma(order + 1) if hasattr(store, 'order_sigma') else None
+    parents = table.new_empty((0, len(at)))
+    products = table.new_empty((len(at), 0))
+    projections = []
+    if hasattr(parent, 'full_start'):
+        current = parent.candidate_weight.index_select(1, at).to(table)
+        parents = normalize(current, p=1, dim=1).relu()
+
+    symbols = getattr(store, 'symbol_table', None)
+    covered = symbols is not None and symbols.covered
+    if covered or getattr(parent, 'nnz', 0):
+        lookup = at.new_full((width,), -1)
+        lookup[at - start] = torch.arange(len(at), device=at.device)
+    if getattr(parent, 'nnz', 0):
+        # Exclude the bias and delayed columns. Combine repeated places
+        # before calculating each parent's share of positive evidence.
+        pairs = at.new_tensor(parent._host_view()[2])
+        targets, cols = pairs.T
+        valid = (cols >= start) & (cols < start + width)
+        heads = lookup[(cols - start).clamp(0, width - 1)]
+        valid &= heads >= 0
+        edges, reverse = torch.unique(targets[valid] * len(at) + heads[valid], return_inverse=True)
+        w = table.new_zeros(len(edges)).index_add_(0, reverse, parent.w(occupied_only=True)[valid].to(table))
+        ids = edges // len(at)
+        mass = table.new_zeros(parent.nOutput).index_add_(0, ids, w.abs())
+        grade = w.relu() / mass[ids].clamp_min(1e-12)
+        projections.append(_sparse_projection(edges % len(at), ids, grade, parent.nOutput))
+
+    # A field product supersedes the stated symbol in exactly the same
+    # seats as OrderFieldPi.forward. A plain principal has its own input.
+    stated = torch.ones_like(at, dtype=torch.bool)
+    if hasattr(store, 'field_pi'):
+        pi = store.field_pi[order]
+        local = at - start
+        indices = pi.coordinates[local]
+        stated = indices[:, 0] < 0
+        products = table.new_zeros(len(at), pi.nInput)
+        products.scatter_add_(1, indices.clamp_min(0), pi.exponents[local].to(table).relu() * (indices >= 0))
+        if hasattr(pi, 'full_start'):
+            slots = local - pi.full_start
+            full = (slots >= 0) & (slots < pi.n_candidates)
+            products[full] = pi.candidate_weight[slots[full]].to(table).relu()
+            stated &= ~full
+        products = normalize(products, dim=1)
+
+    if covered:
+        pi = symbols.pi
+        r, c = pi.entry_row[:pi.nnz], pi.entry_input[:pi.nnz]
+        keep = (r >= start) & (r < start + width) & (c >= start) & (c < start + width)
+        heads = lookup[(r - start).clamp(0, width - 1)]
+        keep &= (heads >= 0) & stated[heads]
+        heads = heads[keep]
+        w = symbols.weights()[:pi.nnz][keep].to(table)
+        norm = table.new_zeros(len(at)).index_add_(0, heads, w.square()).sqrt()
+        overlap = _sparse_projection(heads, c[keep] - start, w / norm[heads].clamp_min(1e-12), width)
+    else:
+        def overlap(x):
+            return stated[:, None] * x
+    return parents, products, projections, overlap
+
+
+def _motion(direction, weights, parents, products, projections=(), overlap=None):
+    """Apply shared membership minus mean symbolic contrast in factored form."""
+    n = len(direction)
+    # Append mass so each pair contributes a difference of directions.
+    # The diagonal cancels. Work in strips of readings, never a square
+    # array of seats. A weak response keeps its absolute strength.
+    basis = torch.cat((direction, direction.new_ones(n, 1)), 1)
+    delta = torch.zeros_like(direction)
+    weights = weights * (weights.gt(0).sum(1, keepdim=True) > 1)
+    for strip in weights.split(8):
+        x = (strip.T[:, :, None] * basis[:, None]).flatten(1)
+        shared = parents.T @ (parents @ x)
+        for project in projections:
+            shared += project(x)
+        similar = products @ (products.T @ x)
+        if overlap is not None:
+            similar += overlap(x)
+        force = shared - (x.sum(0) - similar) / n
+        force = (strip.T[:, :, None] * force.view(n, len(strip), -1)).sum(1)
+        delta += force[:, :-1] - force[:, -1:] * direction
+    delta /= weights.gt(0).sum(0).amax().clamp_min(1)
+    return delta / delta.norm(dim=1, keepdim=True).clamp_min(1)
+
+
+@torch.no_grad()
+def opening_moves(owner, activity, present, *, rows=None):
+    """Shared Sigma parents collect, distinct Pi products disperse."""
     from util import TheXMLConfig
     table = positions(owner)
     rate = float(TheXMLConfig.space('ConceptualSpace', 'placementRate'))
-    negatives = int(TheXMLConfig.space('ConceptualSpace', 'placementNegatives'))
-    repel = float(TheXMLConfig.space('ConceptualSpace', 'placementNegativeWeight'))
+    moves = []
     if table.shape[1] == 0 or not rate:
-        return
+        return moves
     store = owner._concept_allocator.layer(0)
     occupied = sorted(store._tensor_row_keys)
     frozen = owner._frozen_rows()
-    derived = getattr(owner.similarity_codebook, 'mereology', None)
-    # In-place unit-direction geometric update must stay float32 under AMP autocast.
+    # The unit-direction geometric update must stay float32 under AMP autocast.
     with torch.autocast(device_type=table.device.type, enabled=False):
-        strength = activity.detach().to(table.dtype).amax(-1) * present[None, :, None].to(table)
-        start = 0
-        for width in owner._order_caps():
-            rows = [row for row in occupied if start <= row < start + width]
+        strength = activity.detach().to(table.dtype).relu() * present[None, :, None, None].to(table)
+        if rows is not None:
+            if rows.ndim == 1:
+                rows = rows[:, None].expand(-1, strength.shape[1])
+            # Only occupied seats need temporary space, even for a large
+            # reserved inventory. A spare slot absorbs packing padding.
+            addresses = rows.new_tensor(occupied)
+            lookup = rows.new_full((owner.nVectors + 1,), len(occupied))
+            lookup[addresses] = torch.arange(len(occupied), device=rows.device)
+            packed = strength.new_zeros(len(occupied) + 1, *strength.shape[1:])
+            packed.scatter_reduce_(0, lookup[rows][..., None, None].expand_as(strength), strength, 'amax')
+            strength = packed
+        offset = start = 0
+        for order, width in enumerate(owner._order_caps()):
+            block = [row for row in occupied if start <= row < start + width]
             start += width
-            if len(rows) < 2:
+            selected = strength[offset:offset + len(block)] if rows is not None else strength[block]
+            offset += len(block)
+            if len(block) < 2:
                 continue
-            at = torch.tensor(rows, device=table.device)
-            weights = strength.index_select(0, at).reshape(len(rows), -1).T.to(table)
+            at = torch.tensor(block, device=table.device)
+            weights = selected[..., 0].reshape(len(block), -1).T.to(table)
             direction = normalize(table.index_select(0, at), dim=-1)
-            context = weights @ direction
-            # O(readings * rows), without a matrix of every pair of concepts.
-            peers = weights.sum(-1, keepdim=True) - weights
-            delta = weights.T @ context - weights.square().sum(0)[:, None] * direction
-            mass = (weights * peers).sum(0)
-            if negatives and repel:
-                eligible = weights == 0
-                has_peer = (weights > 0).any(-1) & eligible.any(-1)
-                samples = has_peer.nonzero().flatten()
-                sampled = torch.multinomial(eligible.index_select(0, samples).to(table),
-                                            negatives, replacement=True).flatten()
-                target = -normalize(context.index_select(0, samples), dim=-1).repeat_interleave(negatives, dim=0)
-                delta.index_add_(0, sampled, repel * target.to(delta.dtype))
-                mass.index_add_(0, sampled, mass.new_full(sampled.shape, repel))
-            writable = torch.tensor([row not in frozen for row in rows], device=table.device)
-            move = (mass > 0) & writable
-            # Preserve the trusted radius. Only the unit direction is trained.
+            profiles = _profiles(store, order, at, start - width, width, table)
+            delta = _motion(direction, weights, *profiles)
+            writable = torch.tensor([row not in frozen for row in block], device=table.device)
+            observed = selected.any((1, 2, 3)) & writable
+            move = observed & weights.gt(0).any(0) & delta.ne(0).any(1)
             original = table.index_select(0, at)
-            divisor = torch.where(move, mass, 1.)
-            moved = normalize(direction + rate * delta / divisor[:, None], dim=-1)
-            table.index_copy_(0, at, torch.where(move[:, None], moved * original.norm(dim=-1, keepdim=True), original))
-            if derived is not None:
-                derived.placement_dirty[at] |= move
-                derived.placement_witnesses[at] += move.to(derived.placement_witnesses)
+            moved = normalize((direction + rate * delta).relu(), dim=-1)
+            moves.append((at, moved * original.norm(dim=-1, keepdim=True), move, observed))
+    return moves
+
+
+@torch.no_grad()
+def apply_moves(owner, moves):
+    """Publish the OA estimate without re-reading trained weights or FA evidence."""
+    table = positions(owner)
+    derived = getattr(owner.similarity_codebook, 'mereology', None)
+    for at, destination, move, observed in moves:
+        current = table.index_select(0, at)
+        table.index_copy_(0, at, torch.where(move[:, None], destination, current))
+        if derived is not None:
+            derived.placement_dirty[at] |= move
+            derived.placement_witnesses[at] += observed.to(derived.placement_witnesses)
+
+
+def embed_opening(owner, activity, present, *, rows=None):
+    apply_moves(owner, opening_moves(owner, activity, present, rows=rows))
 
 
 @torch.no_grad()

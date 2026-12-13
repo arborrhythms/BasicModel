@@ -22,14 +22,14 @@ def lesson(monkeypatch):
     monkeypatch.setattr(cs, 'word_surface_for_row', names.get)
     reading = SimpleNamespace(word_rows=torch.tensor([rows[0], rows[1], rows[0]]), concept_ids=None)
     derived = cb.mereology
-    # Five already placed, inactive symbols supply the specified negatives.
+    # All five inactive symbols supply the audit background.
     derived.place_rows(rows[2:], torch.zeros(len(cb.W)), b'background')
     cs._sentence_seen_rows[0, :2] = torch.tensor(rows[:2])
     cs._observed_knowing[0, rows[:2], 0] = 1.
     return cs, derived, rows, reading
 
 
-def test_layout_lesson_context_rises_without_random_collapse(monkeypatch, tmp_path):
+def test_layout_lesson_context_rises_without_background_collapse(monkeypatch, tmp_path):
     cs, derived, rows, reading = lesson(monkeypatch)
     rng = torch.get_rng_state().clone()
     series = []
@@ -41,20 +41,19 @@ def test_layout_lesson_context_rises_without_random_collapse(monkeypatch, tmp_pa
         assert derived.placement_witnesses[rows[:2]].tolist() == [close+1, close+1]
     (tmp_path/'certificate.json').write_text(json.dumps(dict(series=series), indent=2))
     assert series[-1]['context'] > series[0]['context']
-    assert series[-1]['random'] <= series[0]['random'] + 1e-6
+    assert series[-1]['background'] <= series[0]['background'] + 1e-6
     assert torch.equal(rng, torch.get_rng_state())
     from MereologicalCodes import MereologicalCodes
     assert not hasattr(MereologicalCodes, 'occurrence_terms')
 
 
-def test_meet_step_uses_candidate_mass_and_negative_subgradient():
+def test_meet_step_uses_candidate_mass_without_sampling():
     q = F.normalize(torch.tensor([1., 2., 0.]), dim=0)
     context = torch.tensor([[.8, .6, 0.]])
-    negatives = torch.tensor([[0., .6, .8]])
     weights = torch.tensor([2.])
-    gradient = (q < context[0]).float() * 2/context.sum() - (q < negatives[0]).float()/negatives.sum()
+    gradient = (q < context[0]).float() * 2/context.sum()
     expected = F.normalize((q + .1*gradient).clamp_min(0), dim=0)
-    torch.testing.assert_close(placement_step(q, context, weights, negatives), expected)
+    torch.testing.assert_close(placement_step(q, context, weights), expected)
 
 
 def test_prediction_and_placement_reads_never_write_each_other(monkeypatch):

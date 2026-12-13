@@ -708,7 +708,6 @@ class BasicPercepts(nn.Module):
     #: Entries of the first Pi allocated for each row, on average.
     ENTRIES_PER_ROW = 16
     #: The size of the keyed draw that raises a conjunction above its members.
-    INCREMENT = .1
     def __init__(self, native, identity_width, property_width, capacity, *,
                  parallel_state=None, parallel_state_width=None, open_state_attention=None):
         super().__init__()
@@ -821,7 +820,7 @@ class BasicPercepts(nn.Module):
         self.register_buffer('place_mask', torch.zeros(self.capacity, dtype=torch.bool), persistent=False)
         self._place_cone_rows = {}
         # Store binary32 observations even when a model casts its parameters
-        # to a lower precision. These live counts and cones expire on restore.
+        # to a lower precision. These live cones expire on restore.
         # Places are far fewer than percepts: their room is its own key, and
         # the host path grows it where more are met (place_cone_storage).
         place_cap = max(16, min(self.capacity, int(TheXMLConfig.get('architecture.placeCapacity', default=1024))))
@@ -829,12 +828,7 @@ class BasicPercepts(nn.Module):
                              dtype=torch.int32), persistent=False)
         self.register_buffer('_place_cone_keys', torch.zeros(place_cap, WHERE_WIRES, dtype=torch.int64),
                              persistent=False)
-        self.register_buffer('_place_cone_counts', torch.zeros(place_cap, dtype=torch.int64), persistent=False)
         self.register_buffer('_place_cone_used', torch.zeros((), dtype=torch.int64), persistent=False)
-        # Each stream's visits to a seat in compiled regions since the host
-        # last counted them (Places.sync_compiled_places).
-        self.register_buffer('_place_cone_streams', torch.zeros(place_cap, self.PLACE_STREAMS, dtype=torch.int64),
-                             persistent=False)
         # Each row's kept value and weight on the where wires and on the when
         # wires of an attended percept. They are learned, so the module that
         # learns them registers them (``PartSpace.place_entries``); the
@@ -1363,13 +1357,9 @@ class BasicPercepts(nn.Module):
                 held = self.field_weights(list(members)).detach()
                 self.entries.begin('field_entries', self._where_seat(row), held.amax(0))
             elif self.full:
-                # A conjunction of whats begins at its members' weights: the
-                # greatest of their parts and the least of their wholes, so
-                # that its read is the least of theirs (:func:`held_at`).
+                # Dense conjunctions start at the same native vector Pi.
                 held = self.what_weights(list(members)).detach()
-                iw = self.identity_width
-                self.entries.begin('what_entries', row,
-                                   torch.cat((held[:, :iw].amax(0), held[:, iw:].amin(0))))
+                self.entries.begin('what_entries', row, held.prod(0))
             self.revision += 1
         if word is not None and self.words.get(int(word)) != row:
             self.words[int(word)] = row
@@ -1394,9 +1384,6 @@ class BasicPercepts(nn.Module):
         return {key: values[row].split((WHERE_WIRES, WHERE_WIRES, self.width))
                 for key, row in self._place_cone_rows.items()}
 
-    #: The streams whose visits to a place a compiled region keeps apart.
-    PLACE_STREAMS = 64
-
     def place_cone_storage(self, needed):
         if needed > len(self._place_cone_bits):
             old = self._place_cone_bits
@@ -1408,14 +1395,6 @@ class BasicPercepts(nn.Module):
             grown_keys = old_keys.new_zeros((cap, old_keys.shape[1]))
             grown_keys[:len(old_keys)].copy_(old_keys)
             self._place_cone_keys = grown_keys
-            old_counts = self._place_cone_counts
-            grown_counts = old_counts.new_zeros((cap,))
-            grown_counts[:len(old_counts)].copy_(old_counts)
-            self._place_cone_counts = grown_counts
-            old_streams = self._place_cone_streams
-            grown_streams = old_streams.new_zeros((cap, old_streams.shape[1]))
-            grown_streams[:len(old_streams)].copy_(old_streams)
-            self._place_cone_streams = grown_streams
         return self._place_cone_bits.view(torch.float32)
 
     def reserve_place(self, plus, minus, *, key=None):
@@ -2131,12 +2110,10 @@ class BasicPercepts(nn.Module):
             return self.value_codes.new_zeros(self.width)
         members = self.conjunctions.get(int(row))
         if members is not None:
-            # The greatest over its members' codes and a small draw keyed to
-            # the row, so that it lies above each member and is not their sum.
-            greatest = torch.stack([self.code(member) for member in members]).amax(0)
-            draw = torch.rand(greatest.shape, device='cpu',
-                              generator=torch.Generator(device='cpu').manual_seed(int(row)))
-            return (greatest + self.INCREMENT * draw.to(greatest)).clamp(max=1.)
+            # A conjunction is a pointwise Pi in the native percept
+            # space. Place-only members constrain the location separately.
+            vectors = [self.code(member) for member in members if member not in self.place_rows]
+            return torch.stack(vectors).prod(0) if vectors else self.value_codes.new_zeros(self.width)
         return torch.cat(self.subspace_bounds(int(row)))
 
     @torch.no_grad()
@@ -2374,7 +2351,9 @@ class BasicPercepts(nn.Module):
         for n, row in enumerate(rows):
             if row in self.place_rows:
                 result[n, self.identity_width:] = 1.
-            elif row not in self.conjunctions:
+            elif row in self.conjunctions:
+                result[n] = self.code(row).detach().to(result)
+            else:
                 code = next(kept)
                 result[n] = code.detach().to(result)
         return result.clamp(0., 1.)
@@ -2620,6 +2599,14 @@ class BasicPercepts(nn.Module):
         if not torch.compiler.is_compiling() and bank.table.grad_fn is not None:
             object.__setattr__(bank, 'table', bank.table.detach())
 
+    def _content_codes(self, bank):
+        """Place-only rows have wildcard bounds for recognition but no .what."""
+        ids = getattr(bank, 'row_ids', None)
+        if ids is None:
+            return bank.codes
+        located = (self.place_mask | self.where_mask).index_select(0, ids)
+        return bank.codes.masked_fill(located[:, None], 0.)
+
     def read_bank(self, bank, activity=None, look=None, *, fixation=None):
         """The basic percepts of a bank's readings over a look's table
         (``look``, or every occurrence, :func:`attended`), each occurrence
@@ -2653,7 +2640,7 @@ class BasicPercepts(nn.Module):
             else:
                 where, when, band, scope, token = fixation_aperture(bank, look, fixation)
             return PerceptField(bank.row_keys, scoped_max(events, scope), events, look.span,
-                where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids)
+                where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids, codes=self._content_codes(bank))
         if bank.values is not None and bank.image_offset is None:
             if activity is not None:
                 bank = replace(bank, activity=activity)
@@ -2661,7 +2648,7 @@ class BasicPercepts(nn.Module):
             indices = torch.arange(bank.token.shape[1], device=bank.token.device)
             return PerceptField(bank.row_keys, self.read_values(bank, events), events, bank.span,
                 bank.where, bank.when, when_band=bank.when_band, reading=bank.token,
-                index=torch.where(bank.token >= 0, indices, -1), row_tensor=bank.row_ids)
+                index=torch.where(bank.token >= 0, indices, -1), row_tensor=bank.row_ids, codes=self._content_codes(bank))
         if bank.image_offset is not None:
             O_text, K_text, R_text = bank.image_offset
             text_bank = replace(
@@ -2749,7 +2736,7 @@ class BasicPercepts(nn.Module):
                 bank.where.to(sentence.where), bank.when.to(sentence.when),
                 sentence.percept_where,
                 None if sentence.when_band is None else bank.when_band.to(sentence.when_band),
-                boundaries, sentence.parts, reading, index, sentence.narrowed,
+                boundaries, sentence.parts, reading, index, sentence.narrowed, codes=self._content_codes(bank),
             )
         basis = bank.read_basis if look is None else None
         if look is None:
@@ -2815,7 +2802,7 @@ class BasicPercepts(nn.Module):
             row_keys = bank.row_keys if getattr(bank, 'row_keys', None) is not None else tuple(('bp', row) for row in rows)
         return PerceptField(row_keys, values, events, look.span,
             where, when, None, band, boundaries, None, token, look.index, scope is not None,
-            row_tensor=getattr(bank, 'row_ids', None))
+            row_tensor=getattr(bank, 'row_ids', None), codes=self._content_codes(bank))
 
     def intensity_what(self, values):
         """Look up intensity codes without admitting a new level.
@@ -2831,7 +2818,7 @@ class BasicPercepts(nn.Module):
         wholes = self.value_whole(felt)
         return torch.cat((parts * known[..., None], torch.where(known[..., None], wholes, 1.)), -1)
 
-    def value_bank(self, values, places, *, registry, when_encoding, time=0, observed=None,
+    def value_bank(self, values, places, *, registry, when_encoding, time=0, interval=None, observed=None,
                    state=None, state_encoding=None, parallel_state=None):
         """An image's bank of occurrences (:class:`PerceptBank`), its rows to
         be named: each place of ``places`` ``[B, A, 2]`` whose intensity in
@@ -2845,7 +2832,10 @@ class BasicPercepts(nn.Module):
         real = values > 0 if observed is None else observed
         span = torch.where(real[..., None], places, places[..., :1].expand(-1, -1, 2))
         token = torch.where(real, torch.arange(A, device=values.device)[None], -1)
-        time = torch.where(real, int(time), -1)
+        if interval is None:
+            # Standalone banks have no sentence to inherit.
+            interval = places.new_tensor([time, time + 1]).view(1, 1, 2)
+        time = torch.where(real, interval[..., 0], -1)
         what = self.intensity_what(values) * real[..., None]
         wires = registry.band(places[..., 0]).detach().to(what)
         ticks = when_encoding.encode(time.clamp_min(0)).to(what) * real[..., None]
@@ -2867,10 +2857,13 @@ class BasicPercepts(nn.Module):
         bracket = torch.stack((places[:, 0, 0], places[:, -1, 1]), -1)
         where = torch.cat((places, bracket[:, None]), 1)
         activity = real.to(what)
-        when = torch.full_like(where, int(time.amax()) if time.numel() else 0)
+        # Half-open intervals match the word and scalar readers. Neither
+        # padding nor an empty bank contributes a simultaneous factor.
+        live = torch.cat((real, real.any(1, keepdim=True)), 1)
+        when = torch.where(live[..., None], interval, -1)
         return PerceptBank((), what.new_zeros(0, self.width), span, token, time, table, activity,
                            where, when, self.width, self.identity_width,
-                           when_encoding.encode(when[..., 0]).to(what), registry,
+                           when_encoding.encode(when[..., 0].clamp_min(0)).to(what) * live[..., None], registry,
                            values=values.to(self.value_codes) * real)
 
     def aperture(self, run):
@@ -2984,16 +2977,21 @@ class BasicPercepts(nn.Module):
                     where.append((first, first))
             kept.append(tuple(listed))
         long = lambda x: torch.tensor(x, dtype=torch.long, device=bank.span.device).reshape(B, T, *torch.tensor(x).shape[1:])
-        moment = bank.when[:, -1:].expand(-1, T, -1)
+        tokens = long(token)
+        live = (tokens >= 0)[..., None]
+        moment = torch.where(live, bank.when[:, -1:], -1)
+        bands = bank.when_band
+        if bands is not None:
+            bands = torch.cat((bands, torch.where(live, bands[:, -1:], 0.)), 1)
         return replace(bank,
                        span=torch.cat((bank.span, long(span)), 1),
-                       token=torch.cat((bank.token, long(token)), 1),
+                       token=torch.cat((bank.token, tokens), 1),
                        time=torch.cat((bank.time, long(time).to(bank.time)), 1),
                        table=torch.cat((bank.table, torch.stack(table).reshape(B, T, *bank.table.shape[2:])), 1),
                        activity=torch.cat((bank.activity, torch.tensor(activity, device=bank.activity.device).to(
                            bank.activity).reshape(B, T)), 1),
                        where=torch.cat((bank.where, long(where).to(bank.where)), 1),
-                       when=torch.cat((bank.when, moment), 1),
+                       when=torch.cat((bank.when, moment), 1), when_band=bands,
                        things=tuple(kept),
                        values=torch.cat((bank.values, torch.stack(values).reshape(B, T)), 1)), rows
 
@@ -3239,11 +3237,8 @@ class BasicPercepts(nn.Module):
         place_rows = dict(state.get('place_rows', ()))
         self.place_rows.seats.clear()
         self._place_cone_rows = {}
-        self.__dict__.pop('_place_cone_synced_counts', None)
         self._place_cone_bits.zero_()
         self._place_cone_keys.zero_()
-        self._place_cone_counts.zero_()
-        self._place_cone_streams.zero_()
         self._place_cone_used.zero_()
         self.place_mask.zero_()
         self.where_seats = {}

@@ -70,7 +70,7 @@ def _stage(model):
     _stage_sentences(model, ["quorp flarn", "wug blim"])
 
 
-def test_first_sight_admits_concepts_before_reconstruction(tmp_path):
+def test_only_declared_words_enter_the_reconstruction_bank(tmp_path):
     model = build_model(tmp_path, active_vectors=1)
     try:
         owner = model._concept_owner()
@@ -78,12 +78,11 @@ def test_first_sight_admits_concepts_before_reconstruction(tmp_path):
         before = _concept_alloc_of(owner).next_id
         active_before = model._active_inventory_rows
         assert not owner.definitions.word_ids
-        # MTM nominates a form on its concept_mint_count-th reading (sigma-pi
-        # §21, rule 20): the forms are read short of it, so the staged reading
-        # is the first sight of the words.
         from nomination_fixtures import forms_short_of_nomination
         forms_short_of_nomination(model, ["quorp flarn", "wug blim"])
         assert _concept_alloc_of(owner).next_id == before
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, ["quorp flarn", "wug blim"])
         _stage(model)
         isp = model.inputSpace
         active = isp._ar_grammar_leaf_mask

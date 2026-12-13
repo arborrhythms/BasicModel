@@ -30,6 +30,13 @@ accumulated for that sentence.
 
 The model takes one broad reading of the input before it chooses a focus.
 
+`Occurrence.stage_position` sets the sentence tick. The word bank holds
+the half-open interval [tick, tick + 1). Pixels, the scene bracket over
+observed pixels, composite things and scalar cues inherit the same
+interval. An opening without word slots uses the same staged position.
+Padding has no interval. An empty scene retains its spatial bracket but
+contributes no pixel factor to the temporal product.
+
 - **Direction** — Bottom-up. Percepts (what, where, when) light candidate concepts, and concepts light the symbols that hold them.
 - **Location** — Carried, so like content at two places stays apart.
 - **Delayed state** — Excluded in animal cognition, where the open look uses the current observation alone. Otherwise it takes part.

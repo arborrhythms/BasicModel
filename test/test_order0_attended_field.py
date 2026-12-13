@@ -117,15 +117,14 @@ def test_more_than_eight_words_reuse_the_attended_field(tmp_path):
     model, _ = grounded_model(tmp_path, inventory=128)
     cs = model.conceptualSpaces[0]
     words = ('ant', 'bat', 'cat', 'dog', 'elk', 'fox', 'gnu', 'hare', 'ibex', 'jay', 'koala', 'lynx')
-    # A form becomes a word when MTM nominates it, on its
-    # concept_mint_count-th reading.
-    for _ in range(cs.concept_mint_count):
-        for word in words:
-            raw = torch.zeros(1, 1, 8, dtype=torch.long)
-            raw[0, 0, :len(word)] = torch.tensor(list(word.encode()))
-            model.forward(raw)
-            cs.Reset(hard=True)
-            model.End()
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, words)
+    for word in words:
+        raw = torch.zeros(1, 1, 8, dtype=torch.long)
+        raw[0, 0, :len(word)] = torch.tensor(list(word.encode()))
+        model.forward(raw)
+        cs.Reset(hard=True)
+        model.End()
     for word in reversed(words):
         raw = torch.zeros(1, 1, 8, dtype=torch.long)
         raw[0, 0, :len(word)] = torch.tensor(list(word.encode()))

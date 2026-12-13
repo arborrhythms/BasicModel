@@ -137,3 +137,105 @@ def test_realized_byte_error_is_independent_of_prompt_omission():
     gradient, = torch.autograd.grad(costs.sum(), amounts)
     assert (gradient[:, 0, ord('a')] < 0).all()
     torch.testing.assert_close(gradient, gradient[:1].expand_as(gradient), rtol=0, atol=0)
+
+
+def test_unattended_stream_retains_its_previous_observation():
+    from SentenceAttends import LookInputs
+    original = torch.rand(2, 3, 2)
+    latest = torch.rand_like(original)
+    inputs = LookInputs.of(None, latest, latest, latest, torch.zeros(2, 2), None, original, None)
+    old = torch.rand_like(original)
+    new = torch.rand_like(old)
+    inputs = inputs._replace(state=inputs.state._replace(symbols=old))
+    after = inputs._replace(state=inputs.state._replace(previous=latest, symbols=new))
+    retained = after.stands(inputs, torch.tensor([False, True]))
+    torch.testing.assert_close(retained.previous[0], original[0])
+    torch.testing.assert_close(retained.previous[1], latest[1])
+    torch.testing.assert_close(retained.state.symbols[0], old[0])
+    torch.testing.assert_close(retained.state.symbols[1], new[1])
+
+
+def test_motor_credit_compares_the_final_answer_to_each_draws_prefix(monkeypatch):
+    """With no remember operator and a single stream, a helpful first
+    stroke and harmful repetition should push the policy opposite ways."""
+    from types import SimpleNamespace
+    import Output
+    from SentenceAttends import Attends
+    from SentenceCredit import segment_score_function
+    from Understanding import MotorCortex
+    from What import WhatAnswer, What
+
+    seen = []
+    def render(model, derivation, field):
+        assert not torch.is_grad_enabled()
+        seen.append(field.motor_activity.flatten().tolist())
+        return Output.AnswerConstruction(actual=None, derivation=derivation)
+
+    def score(rendered, values):
+        assert values == ['a']
+        strokes = int(rendered.answer_field.motor_activity.sum())
+        return torch.tensor([4., .25, .5])[strokes:strokes + 1]
+
+    monkeypatch.setattr(Output, 'single_output', render)
+    language = SimpleNamespace(TREE_OPERATORS=('act',), not_trying_cost=2.)
+    data = SimpleNamespace(what=lambda q: WhatAnswer(q, 'a'))
+    model = SimpleNamespace(languageSpace=language, inputSpace=SimpleNamespace(data=data),
+                            _sentence_answer_questions=(What.supervised(0),), _output_target_cost=score)
+    chooser = SimpleNamespace(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+    path = Attends(model, SimpleNamespace(chooser=chooser), 0, torch.tensor([True]))
+    path._motor_output = True
+    path._round_count = 3
+    path._painted = (None, None, None, torch.tensor([2]))
+    history = SimpleNamespace(action=torch.tensor([[2], [2], [1]]), failed=torch.zeros(3, 1, dtype=torch.bool),
+                              eligible=torch.ones(3, 1, dtype=torch.bool), proposal=torch.full((3, 1), 3.))
+    path._compose_rounds = SimpleNamespace(history=history)
+    activity = torch.ones(1, 1, 2, requires_grad=True)
+    field = MotorCortex(torch.tensor([0]), torch.ones(1, 1, 2, 2), torch.zeros(1, 2, 2),
+                        torch.zeros(1, 2, 2), None, motor_activity=activity)
+    path._answer_construction = Output.AnswerConstruction(actual=None, derivation=None, answer_field=field,
+                                                         byte_amounts=torch.zeros(1, 2, 256))
+    path._answer_charge = torch.tensor([1.])
+    difference, mask = path.clause_credit(0.)
+    assert seen == [[0., 0.], [1., 0.]]
+    assert not hasattr(path, '_answer_construction')
+    torch.testing.assert_close(difference, torch.tensor([[-7., .5, 0.]]))
+    logits = torch.zeros(3, 3, requires_grad=True)
+    probabilities = logits.softmax(-1).gather(1, history.action).T
+    policy, _ = segment_score_function(probabilities, history.proposal.T, mask, difference)
+    policy.sum().backward()
+    assert logits.grad[0, 2] < 0 < logits.grad[1, 2]
+    assert not logits.grad[2].any() and activity.grad is None
+
+
+def test_candidate_inverse_preserves_held_rows_and_recovers_unnamed_activity():
+    from SigmaPi4 import SparseSigma4
+    # The first receptive field overlaps both others. Its known contribution
+    # must be removed before the two unnamed inputs are recoverable.
+    weights = torch.tensor([[.6, 1., 0.], [.8, 0., 1.]])
+    sigma = SparseSigma4(3, 3, 2, n_candidates=2)
+    sigma.full_start = 1
+    sigma.select([0], torch.tensor([[0, -1]]))
+    with torch.no_grad():
+        sigma.candidate_weight.copy_(weights)
+    source = torch.tensor([[.75, .5], [.25, 0.], [0., .625]])
+    activity = torch.zeros_like(source)
+    activity[0] = source[0]
+    activity.requires_grad_()
+    drive = (weights @ source).T.requires_grad_()
+    recovered = sigma._complete_inverse(activity, torch.cat((activity[:1], drive.T)), range(3), None, None)
+    torch.testing.assert_close(recovered, source)
+    held_grad, candidate_grad = torch.autograd.grad(recovered.square().sum(), (activity, drive))
+    assert held_grad[0].abs().sum() > 0 and candidate_grad.abs().sum() > 0
+
+
+def test_dense_motor_query_can_run_without_sparse_delay():
+    from test_attention_look_act import _networks, _state
+    networks = _networks()
+    state = _state()
+    assert state.previous is None
+    symbols = torch.rand_like(state.symbols, requires_grad=True)
+    state = state._replace(symbols=symbols)
+    encoded = networks.shared(state)
+    concepts, _ = networks.act.project_concepts(state, encoded=encoded)
+    gradient, = torch.autograd.grad(concepts[:, -3:].sum(), symbols)
+    assert gradient[:, -3:].abs().sum() > 0

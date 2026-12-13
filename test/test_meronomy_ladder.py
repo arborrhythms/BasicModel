@@ -400,8 +400,7 @@ def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop():
     """Alec (2026-09-11): compilation is essential, with fullgraph.  The
     STM provenance slab, the chunk licensing and the phrase proposals are
     loop-carried tensors: one graph, and the compiled forward's explicit
-    chunk state equals the eager HOP's; ``Reset`` admits the phrase from
-    the compiled proposals and the next compiled call reuses the graph."""
+    chunk state equals the eager HOP's; ``Reset`` discards the transient proposals and the next compiled call reuses the graph."""
     m = _chunk_forced_ladder()
     cs = m._concept_owner()
     samples = ["12 plus 1", "34 plus 4"]
@@ -414,7 +413,7 @@ def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop():
         slab = cs._chunk_prop_slab.clone()
         count = cs._chunk_prop_count.clone()
         m.End(); m.symbolSpace.soft_reset()
-        cs._commit_chunk_admissions()
+        cs._clear_chunk_proposals()
         return slab, count
 
     eager_slab, eager_count = run(
@@ -433,13 +432,9 @@ def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop():
         assert int(torch._dynamo.utils.counters["stats"]["unique_graphs"]) == 1
         assert torch.equal(slab, eager_slab) and torch.equal(count, eager_count)
         members = tuple(eager_slab[0, 0, :2].tolist())
-        assert members in cs.__dict__["_chunk_admitted"]      # second hit
-        assert members in cs.__dict__["_chunk_rows"]
-        table = cs._chunk_row_table
-        row = cs.lookup_chunk_rows(
-            table, torch.tensor([members[0]]), torch.tensor([members[1]]))
-        assert int(row) == cs.__dict__["_chunk_rows"][members]
-        # An admission changes table values, not the graph.
+        assert members not in cs.__dict__.get("_chunk_admitted", {})
+        assert members not in cs.__dict__.get("_chunk_rows", {})
+        assert not cs._chunk_prop_count.any()
         slab2, _ = run(compiled)
         assert int(torch._dynamo.utils.counters["stats"]["unique_graphs"]) == 1
         assert torch.equal(slab2[:, 0], eager_slab[:, 0])
@@ -604,11 +599,8 @@ def test_utility_counts_accrue_once_per_presentation(eager_reading, trained_ladd
 
 @pytest.mark.slow
 @pytest.mark.usefixtures('eager_reading')
-def test_recurring_same_whole_pair_is_proposed_and_admitted_as_a_phrase(tmp_path):
-    """Under digit wholes a two-digit numeral is a coarse whole over two
-    digit units; a chunk chosen on that pair recurring ``admissionCount``
-    times is admitted as a concept over the two member concepts.  (On a
-    text corpus numerals rarely recur; here the mechanism is under test.)"""
+def test_recurring_same_whole_pair_is_not_admitted_by_count(tmp_path):
+    """Even licensed chunk actions do not allocate new phrase concepts."""
     m = _build_ladder(tmp_path=tmp_path, retained_presentations=6 * 8)
     cs = m._concept_owner()
     before = len(cs.__dict__.get("_chunk_admitted", {}))
@@ -619,10 +611,7 @@ def test_recurring_same_whole_pair_is_proposed_and_admitted_as_a_phrase(tmp_path
     opt = m.getOptimizer(lr=1e-3)
     m.runEpoch(optimizer=opt, batchSize=8, split="train", max_batches=6)
     admitted = cs.__dict__.get("_chunk_admitted", {})
-    assert len(admitted) > before, "no chunked phrase was admitted"
-    members, A = next(iter(admitted.items()))
-    parts = cs.concept_parts(A)
-    assert set(parts) == {("sym", int(mm)) for mm in members}
+    assert len(admitted) == before
     with torch.no_grad():
         cs.chunk_prior.zero_()
 
@@ -732,14 +721,9 @@ def test_digit_identity_order_and_repetition_are_distinct_occurrences(taught_lad
 
 @pytest.mark.slow
 @pytest.mark.usefixtures('eager_reading')
-def test_recurring_phrases_are_admitted_on_a_text_corpus_with_positive_gain():
-    """On the inline idiom / literal corpus (``kick the bucket`` vs ``kick
-    the ball``, frequency-matched) adjacent words share a clause, so
-    ``chunk`` is licensed; recurring pairs are admitted as concepts over
-    their member concepts with a positive utility gain.  What is NOT yet
-    shown: the admitted idiom's row diverging from the additive
-    composition while the literal control stays compositional (that needs
-    the phrase row wired into the answer path; plan, Phase 2b)."""
+def test_recurring_phrases_train_candidates_without_count_based_admission():
+    """Repeated presentations of the idiom and literal control update
+    layer candidates without assigning an identity by recurrence."""
     import Language
     from util import init_config
     from data import TheData
@@ -749,21 +733,19 @@ def test_recurring_phrases_are_admitted_on_a_text_corpus_with_positive_gain():
     Language.TheGrammar._configured = False
     cfg = Models.BaseModel.load_config(str(config))
     TheData.load("inline", dat=dict(cfg["architecture"]["data"]))
-    torch.manual_seed(0)
     m, _ = Models.BaseModel.from_config(str(config), data=TheData)
     cs = m._concept_owner()
     with torch.no_grad():
         cs.ensure_chunk_prior().fill_(50.0)
     opt = m.getOptimizer(lr=1e-3)
+    before = [(layer, layer.candidate_weight.detach().clone())
+              for layer in m._active_candidate_layers(cs)]
     for _ in range(4):
         m.runEpoch(optimizer=opt, batchSize=4, split="train")
     admitted = cs.__dict__.get("_chunk_admitted", {})
     gains = cs.__dict__.get("_chunk_utility_gain", {})
-    assert admitted, "no phrase admitted on the text corpus"
-    assert all(gains[k] > 0.0 for k in admitted)
-    for members, A in admitted.items():
-        assert set(cs.concept_parts(A)) == {("sym", int(mm)) for mm in members}
-    assert len(set(admitted.values())) == len(admitted)        # distinct concepts
+    assert not admitted and not gains
+    assert any(not torch.equal(layer.candidate_weight, old) for layer, old in before)
 
 
 # -- contracts 6-7: the counts, admissions and acquired predicates round-trip ----
@@ -782,7 +764,7 @@ def test_utility_state_and_predicates_round_trip_a_checkpoint(tmp_path):
     counts = cs.utility_counts()["n"]
     admitted = dict(cs.__dict__.get("_chunk_admitted", {}))
     rows = dict(cs.__dict__.get("_chunk_rows", {}))
-    assert counts > 0 and admitted
+    assert counts > 0 and not admitted
     path = tmp_path / "ladder.ckpt"
     m.save_weights(str(path))
     m2 = _build_ladder(tmp_path=tmp_path, retained_presentations=6 * 8)

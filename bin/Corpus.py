@@ -17,8 +17,8 @@ def admit_training_forms(model, texts, answers=(), *, split='train'):
     """Admit the phase's training forms to perception, without words.
 
     This eager phase boundary admits the same native atoms and forms as
-    reading. A form becomes a word only when MTM nominates its basic percept
-    on recurrence; it cannot mint a word, an object or an occurrence here.
+    reading. These sensory observations never allocate a lexical symbol,
+    an object or an occurrence.
     Returns the admitted lexical forms with their parts.
     """
     if split != 'train':

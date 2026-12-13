@@ -192,8 +192,9 @@ def native_word_poles(model, spans, forms, known):
     ids, positions = ids[:, :event_width], positions[:, :event_width]
     ws = model.wholeSpace
     whole_spans, _ = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
-    field = owner.cs_read_memberships((ids, positions,
-        getattr(ws.subspace.what, 'primitive_properties', None), raw, whole_spans), live_spans)
+    # Inspect the same witnesses without advancing the sentence delay twice.
+    field = owner.cs_read_bank(owner.cs_lookup((ids, positions,
+        getattr(ws.subspace.what, 'primitive_properties', None), raw, whole_spans), live_spans), keep=False)
     native = owner._cs_field_concept_ids[:field.shape[0]]
     pool_words = fi.get('pool_word_ids')
     if pool_words is not None:
@@ -218,7 +219,7 @@ def native_word_poles(model, spans, forms, known):
 def stage_input(model):
     """Prepare the bracket; its sentence, or a non-sentence read, owns admission.
 
-    The word-major path reads MTM's nominated names directly. Identities are
+    The word-major path reads previously declared names directly. Identities are
     equality keys, never numerical features. The text adapter below serves
     callers without a table-of-forms reading.
     """
@@ -264,7 +265,7 @@ def stage_input(model):
     native_ids=fi.get('native_indices',fi.get('indices'))
     native_spans=fi.get('native_part_spans',fi.get('part_spans'))
     whole_space=getattr(model,'wholeSpace',None)
-    # Only a model whose word step reads its words nominates them here.
+    # Only a word reader stages previously unseen sensory witnesses here.
     reads_words=bool(getattr(model,'_aligned_serial_word_mode',lambda:False)())
 
     native_spans_available = torch.is_tensor(fi.get('sentence_bytes')) and torch.is_tensor(fi.get('unit_spans'))
@@ -275,7 +276,7 @@ def stage_input(model):
         spans, ids = reading_forms(byte_surface, units, active if observed is None else active & observed)
     if pool_words is not None:
         if not native_spans_available:
-            raise ValueError('MTM word names require their native occurrence spans')
+            raise ValueError('Word names require their native occurrence spans')
         concepts = pool_words
         known = concepts >= 0
         # Labels are only for supplied lesson walks and reports. They neither
@@ -286,9 +287,7 @@ def stage_input(model):
         native_rows = property_bits = None
 
         def found(b, w, form, lo, hi):
-            """The word of a form, counting this reading of it first: the first
-            reader of a form in a reading is where MTM nominates it (rule 20),
-            so that attention reads it as known in that reading."""
+            """Resolve a known name or record the native percept of an unnamed unit."""
             word=owner.interpret.word_for_form(form)
             if (word is not None or not reads_words or not is_lexical_form(form) or whole_space is None
                     or not torch.is_tensor(native_ids) or not torch.is_tensor(native_spans)):
@@ -309,9 +308,9 @@ def stage_input(model):
                 wholes = [row for row in range(min(int(whole_space.nVectors), 63)) if bits & (1 << row)]
             else:
                 wholes = sorted(set(int(v) for v in whole_space.property_rows_for_bytes(form)))
-            return owner.interpret.lookup_word(parts, wholes, form=form, word_reading=True, reading=owner.reading(b))
+            return owner.interpret.lookup_word(parts, wholes, form=form)
         extents=[];known=[];identities=[];forms=[];concepts=[]
-        # Recurring delimiters have word identities just like other units.
+        # Delimiters can have explicit names like other units.
         # Keep the delimiter mask separately for the surface reading.
         for b in range(B):
             row=[];seen=[];row_ids=[];names=[];words=[]
@@ -327,7 +326,7 @@ def stage_input(model):
                 form=raw.decode('latin1')
                 if not native_spans_available:
                     row.append((lo,hi) if raw else (0,0))
-                word = found(b, w, form, lo, hi) if raw else None
+                word = found(b, w, raw, lo, hi) if raw else None
                 seen.append(word is not None);words.append(-1 if word is None else int(word))
                 if not native_spans_available:
                     if form and form not in vocabulary:

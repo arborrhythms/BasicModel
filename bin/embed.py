@@ -1712,7 +1712,7 @@ class PretrainModel:
 
 
 
-def conceptual_sbow_loss_codes(window, pool=None, *, sigma=None, neg_k=None,
+def conceptual_sbow_loss_codes(window, *, sigma=None,
                                scale=1.0, gaussian=False, beta=10.0, eps=1e-8, errors=None):
     """Plain-unit-ball SBOW over continuous concept codes (differentiable, joint).
 
@@ -1720,16 +1720,8 @@ def conceptual_sbow_loss_codes(window, pool=None, *, sigma=None, neg_k=None,
     codes (one row per co-present sibling). Returns a scalar loss tensor, or
     ``None`` when fewer than 2 siblings are present.
 
-    Two cosine (rotation) attractions, each ``-logsigmoid(beta * cos)``:
-      - in-group: every code's unit direction is pulled toward ``pode_dir`` =
-        ``normalize`` of the position-weighted leave-one-out centroid of the
-        window. ``gaussian=False`` uses the uniform leave-one-out centroid;
-        ``gaussian=True`` with ``sigma`` uses an exp(-d^2/2sigma^2) kernel.
-      - out-group (word2vec SGNS): each code is REPELLED from ``neg_k`` random
-        negative codes sampled from ``pool`` (push their pairwise cosine down) --
-        NOT pulled toward ``-pode_dir``. Concepts have negation, so ``-pode`` is
-        a concept's negation; attracting the out-group to it collapses every code
-        onto the +pode/-pode axis. Pairwise repulsion spreads them instead.
+    Each code approaches the detached leave-one-out context. Dispersion
+    belongs to the observed Pi products in ConceptPlacement.
 
     SBOW situates CONCEPTS only -- the conceptual similarity layer, where codes
     are free to float by substitutability. PERCEPTS are deliberately NOT
@@ -1772,25 +1764,9 @@ def conceptual_sbow_loss_codes(window, pool=None, *, sigma=None, neg_k=None,
     pode_dir = _unit(torch.einsum('ij,bjd->bid', Wk, window)).detach()
     in_sim = (_unit(window) * pode_dir).sum(-1)                 # cosine [B, N]
 
-    src = pool if pool is not None else window.reshape(-1, D)
-    K = int(neg_k) if neg_k else max(1, N - 1)
-    out = src[torch.randint(0, src.shape[0], (B, N, K), device=dev)]   # [B,N,K,D] negatives
-    # word2vec SGNS: repel each code from random NEGATIVE codes (the absent
-    # concepts), NOT toward the single ``-pode``. Concepts have negation, so the
-    # ``-pode`` antipode IS a concept's negation; pulling the out-group to it
-    # collapses every code onto the +pode/-pode (present/absent) axis
-    # (raw cosine ~1, then the snap funnels to one row). Pairwise
-    # code-vs-negative repulsion spreads them across the sphere instead, and
-    # every code is trained each round (present -> pode, absent -> pushed).
-    out_sim = (_unit(window).unsqueeze(2) * _unit(out)).sum(-1)        # [B,N,K] code . negative
-
     if errors is not None:
         errors.binary('positive', beta*in_sim, torch.ones_like(in_sim), weight=scale, category='embedding')
-        errors.binary('negative', beta*out_sim, torch.zeros_like(out_sim), weight=scale, category='embedding')
-    return scale * (-F.logsigmoid(beta * in_sim).mean()
-                    - F.logsigmoid(-beta * out_sim).mean())            # push code AWAY from negatives
-
-
+    return -scale * F.logsigmoid(beta * in_sim).mean()
 
 
 class _SBOWEmbedding(nn.Module):

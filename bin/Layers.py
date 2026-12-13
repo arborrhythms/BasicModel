@@ -935,6 +935,9 @@ class Layer(nn.Module):
         if k <= 0:
             raise ValueError("n_candidates must be positive")
         self.n_candidates = k
+        # The model binds each full row to a physical seat at construction.
+        self.candidate_order = getattr(self, 'candidate_order', 0)
+        self.candidate_start = self.nOutput
         if device is None or dtype is None:
             ref = next(self.parameters(), None)
             if ref is None:
@@ -944,6 +947,8 @@ class Layer(nn.Module):
                 dtype = ref.dtype if dtype is None else dtype
         if dtype is None:
             dtype = torch.float32
+        self.register_buffer('candidate_seats', torch.arange(self.nOutput, self.nOutput + k,
+                                                            device=device), persistent=False)
         w = torch.randn(k, int(self.nInput), device=device, dtype=dtype) * self._candidate_init_scale()
         self.candidate_weight = nn.Parameter(w)
         # Start a new readout at zero so existing sparse graphs retain
@@ -970,6 +975,17 @@ class Layer(nn.Module):
                 act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
                 self._candidate_activity.mul_(0.875).add_(0.125 * act.to(self._candidate_activity))
         return out
+
+    def seat_candidates(self, order, start):
+        """Assign this bank one contiguous interval at its own order."""
+        self.candidate_order = int(order)
+        self.candidate_start = int(start)
+        if self.n_candidates:
+            self.candidate_seats = torch.arange(
+                start, start + self.n_candidates, device=self.candidate_seats.device)
+
+    def candidate_indices(self):
+        return self.candidate_seats - self.candidate_start
 
     def candidate_rows(self, values, inputs):
         """Dense rows over a selected [input, ...] field, without padding it.
@@ -1035,6 +1051,8 @@ class Layer(nn.Module):
         """Promote positive concentrated candidate rows into sparse layer entries."""
         if not getattr(self, "n_candidates", 0) or getattr(self, "candidate_weight", None) is None:
             return []
+        if hasattr(self, 'full_start'):
+            raise RuntimeError('a seated layer cannot copy a full row to a new identity')
         weights_det = self.candidate_weight.detach()
         if weights_det.numel() == 0 or float(weights_det.clamp_min(0.0).amax()) < float(min_weight):
             return []
@@ -9647,18 +9665,33 @@ class OrderFieldPi(Layer):
         return row, k
 
     def forward(self, field, stated):
-        """Return permanent symbols and temporary products separately."""
-        from Symbols import FieldPi
+        """A coordinate contributes its evidence in proportion to membership.
+
+        A unit membership is an ordinary product factor and zero is the
+        identity. Fractional membership uses the first Pi's weighted
+        product (BasicPercepts.read_where) in either storage layout.
+        """
+        def product(x, weight):
+            power = weight.clamp_min(0)
+            # At full membership follow the ordinary exponent derivative.
+            powered = x.clamp_min(torch.finfo(x.dtype).tiny).pow(power)
+            factor = torch.where(power < 1, 1 - power * (1 - x),
+                                 torch.where(x > 0, powered, 0.))
+            return factor.prod(-1) * power.any(-1)
+
         indices = self.coordinates
         values = field[..., indices.clamp_min(0)]
-        weights = self.exponents.to(field).clamp_min(0) * (indices >= 0)
-        logs = values.clamp_min(torch.finfo(field.dtype).tiny).log()
-        product = (logs * weights).sum(-1).exp()
-        missing = ((values == 0) & (weights > 0)).any(-1) | ~weights.any(-1)
-        permanent = product.masked_fill(missing, 0).movedim(-1, 0)
+        weights = self.exponents.to(field) * (indices >= 0)
+        permanent = product(values, weights).movedim(-1, 0)
         active = (indices[:, 0] >= 0).view(-1, *([1] * (stated.ndim - 1)))
-        dense = FieldPi.product(field, self.candidate_weight) if self.n_candidates else None
-        return torch.where(active, permanent, stated), dense
+        symbols = torch.where(active, permanent * field.any(-1), stated)
+        if not self.n_candidates:
+            return symbols, None
+        dense = product(field.unsqueeze(-2), self.candidate_weight.to(field)).movedim(-1, 0) * field.any(-1)
+        if not hasattr(self, 'full_start'):
+            return symbols, dense
+        ids = self.candidate_indices() + self.full_start
+        return symbols.index_copy(0, ids, dense.to(symbols)), None
 
     def _load_from_state_dict(self, state_dict, prefix, *args):
         # Pre-field checkpoints contain no coordinate weights. Start with
@@ -9779,6 +9812,7 @@ class ConceptStore(Layer):
                 else:
                     sigma = SelectedSigma(self.nInput, width, self.K, symbols=self.nSymbols)
                 # Saved and restored with the records (:meth:`orders_state`).
+                sigma.candidate_order = order
                 sigma._sidecar_owned = True
                 sigma.owners = functools.partial(getattr, self, 'owners')
                 # A frozen concept learns nothing.
@@ -10112,7 +10146,7 @@ class ConceptStore(Layer):
         if below < order - 1:
             return row, self.column_of_row(self.raise_ladder(source, order - 1))
         if below >= order:
-            if not self.ramified_orders and order > 0:
+            if not self.ramified_orders and order > 0 and self._delayed_columns:
                 return row, self.delayed_column(source)
             return self.raise_ladder(row, below + 1), col
         return row, col
@@ -10596,6 +10630,8 @@ class ConceptStore(Layer):
             layer.field_pi = nn.ModuleList(
                 OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0, device)
                 for order, room in enumerate(layer._blocks))
+            for order, pi in enumerate(layer.field_pi):
+                pi.candidate_order = order
         # The structural sidecar saves it with the table (its record).
         table.pi._sidecar_owned = True
         layer.add_module('symbol_pi', table.pi.to(device) if device is not None else table.pi)

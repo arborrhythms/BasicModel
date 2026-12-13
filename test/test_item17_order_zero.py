@@ -1,5 +1,5 @@
-"""Item 1.7, order zero: basic percepts as rows of a Pi, nominated by MTM,
-each bringing one concept: the Pi, and the Sigma over the rows' presences
+"""Item 1.7, order zero. Sensory observation reserves a Pi row and
+declaration supplies its word. The Sigma reads the rows' presences
 with no Not, full in the model (every concept reads every row), its weights
 signed and its value, as every concept's, from -1 to 1: a present row read
 by a weight below zero can lower a concept below nothing (inhibition); an
@@ -208,15 +208,15 @@ def test_a_percept_never_given_to_a_concept_reads_zero():
 
 def test_the_mereological_order_of_the_lesson_percepts(lesson):
     """§18.24, certificate 18: every basic percept's code is at or above each
-    part's and at or below each whole's; a conjunction's code is above each
-    member's; no code is its bytes' sum."""
+    part's and at or below each whole's; a conjunction multiplies its members'
+    codes in the same space. No code is its bytes' sum."""
     basic = lesson['basic']
     checked = 0
     for row in range(len(basic.index)):
         code = basic.code(row)
         if row in basic.conjunctions:
-            for member in basic.conjunctions[row]:
-                assert bool((code >= basic.code(member)).all())
+            factors = torch.stack([basic.code(member) for member in basic.conjunctions[row]])
+            torch.testing.assert_close(code, factors.prod(0))
             checked += 1
             continue
         if row in basic.place_rows:
@@ -345,29 +345,23 @@ def test_a_gradient_reaches_only_the_entries_read():
     assert touched == [10, 14, 42]
 
 
-# Certificates 11 and 12: rows by nomination, one concept for each row.
+# Certificates 11 and 12 cover unnamed observations and declared concepts.
 
-def test_no_row_on_a_first_reading(lesson):
-    """Certificate 11: a new word read once has no basic percept and no
-    concept, and interpret does not find it; at concept_mint_count readings
-    MTM nominates its basic percept, its concept comes with it, and
-    interpret finds it."""
+def test_repeated_observations_reserve_one_unnamed_row(lesson):
+    """A new form has sensory support. Only a declaration gives it a name."""
     model, owner, basic = lesson['model'], lesson['owner'], lesson['basic']
     identity = model.perceptualSpace.percept_store.identity
     form = 'zorbix'
     parts = identity.admit(form.encode())
     wholes = model.wholeSpace.property_rows_for_bytes(form)
     rows_before, words_before = len(basic.index), dict(basic.words)
-    found = []
-    for reading in range(owner.concept_mint_count):
+    for reading in range(8):
         result = owner.interpret_word(parts, wholes, key=form, occurrence=(10_000 + reading, 0, 0))
-        found.append(None if result is None else int(result[0]))
-        if reading < owner.concept_mint_count - 1:
-            assert result is None and form not in {f for v in owner.interpret.objectless().values()
-                                                   for f in v['forms']}
-            assert len(basic.index) == rows_before and basic.words == words_before
-    word = found[-1]
-    print(dict(mint_count=owner.concept_mint_count, found=found))
+        assert result is None and form not in {f for v in owner.interpret.objectless().values()
+                                               for f in v['forms']}
+        assert len(basic.index) == rows_before + 1 and basic.words == words_before
+        assert not bool(basic.promoted[rows_before])
+    word = owner.interpret.declare_word(parts, wholes, form=form)
     assert word is not None
     assert owner.interpret.lookup_word(parts, wholes, form=form, reading=('again', 0)) == word
     row = basic.words[word]
@@ -385,7 +379,7 @@ def test_square_every_nominated_row_brings_a_concept(lesson):
     start and then learned, none set by rule (rule 62)."""
     owner, basic = lesson['owner'], lesson['basic']
     if 'nominated' not in lesson:
-        test_no_row_on_a_first_reading(lesson)
+        test_repeated_observations_reserve_one_unnamed_row(lesson)
     word, row, c_row = lesson['nominated']
     # A concept nominated in a sentence's read is wired at the sentence's end.
     owner.admit_pending()

@@ -1762,3 +1762,818 @@ Bounded CPU receipt `20261212-214450-0a5648` passed all 250 cases in
 and ran for 406.3 seconds. This includes the STM roots and document link
 suites, direct recall, order policy, grammar contracts, root execution,
 tree operations, state and WFFs, identity, compiled pushes and sparse weights.
+
+## Item 1.1 mental age on CPU, 2026-12-13
+
+Full checkout of `9677946698` on `codex/item11-mental-age`. For these
+experiments the early curriculum uses 64 order-zero candidates, six
+attention rounds and the same motor grammar during teaching and assessment.
+`Teacher.teach_stage` presents the context before a delayed question.
+The answer comes from `What.past`. Review interleaves four training cases
+from each earlier skill. Assessment cases never enter the review batch.
+No model seed was supplied.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+.venv/bin/python bin/pretrain_to_age.py --config data/MM_early.xml \
+  --target 1.00 --epochs 5 --review --output "$run"
+.venv/bin/python bin/SyntheticMath.py --model data/MM_early.xml \
+  --resume "$run/age-1.00.ckpt" --review --facts 4 --rounds 3 \
+  --through 'number names' --save "$run/math.ckpt"
+```
+
+Two independent runs during development of `b6ee83f84e` had identical
+`Assessment.assess_age(all_rows=False)` results. A dash means the chart
+stopped at the earlier unmet row. Both passed the 0.75 and 1.00 rows in
+the same assessment. No separate 0.75 checkpoint was awarded.
+
+| Measurement | Awarded age | Delayed | Forms | Echo | Felix |
+|---|---:|---:|---:|---:|---:|
+| Fresh student | 0.00 | 0/8 | — | — | — |
+| After recall practice | 0.70 | 8/8 | 4/8 | — | — |
+| Reload 0.70 | 0.70 | 8/8 | 4/8 | — | — |
+| After form practice with review | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 |
+| Reload 1.00 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 |
+
+| Run | Wall seconds | Maximum RSS bytes | Peak footprint bytes |
+|---|---:|---:|---:|
+| press2 | 192.77 | 2,877,374,464 | 2,236,091,296 |
+| press3 | 224.26 | 2,851,618,816 | 2,226,506,656 |
+
+Bounded CPU run `20261213-024100-666db4` passed 190/190 with no skips or
+failures. The worker took 125.7 s and peaked at 2.58 GiB. This covered
+retention, implicit candidates, concept code ownership, the word pool,
+sparse candidates, motor credit, pretraining to age, silence cost, sensory
+rows and documentation links.
+
+A short eager CPU timing check using `Assessment.measure_speed` on
+`MM_corpus_lessons.xml` ran four warmups and three cycles of “Felix.”,
+“This That”, “Alec helped Bea”, “Bea helped Alec”. In alternating order
+the base measured 0.987 and 0.908 sentences/s and the development branch
+1.164 and 1.093. Other workers were running. This compares all changes
+together and cannot isolate the cost of retiring count-based allocation.
+
+### Anonymous seats and number naming
+
+Each candidate has one seat at its source order. For a store with V
+permanent rows and K candidates per bank, order q starts its Sigma bank
+at V + 2qK and its Pi bank at V + (2q + 1)K. Addresses are reconstructed
+from the layer shape. Only present banks allocate tensors. The terminal
+Sigma has coordinates even when there is no higher Pi. Its activations
+weight the coordinates in the same field and project back through them.
+The field Pi owns the anonymous coordinates, and the next Sigma's extra
+columns are checkpointed with that Sigma. These seats do not allocate
+names or permanent MTM concepts. The scalar and text readings retain
+separate locations. Their evidence can participate in one symbol product
+in the current opening. No cross-modal table of paired examples is saved.
+
+The routing test in `test_item11_joint_candidates.py` isolates a product
+of two coordinates in three independently varying fields. Only the
+stream with both inputs gives 0.48 for activations 0.6 and 0.8. Both
+inputs receive gradients. The test fixes the product's two factors to
+test the wiring. Discovery is measured separately on a fresh student.
+
+To test the learned behavior, use the CPU environment above and run
+
+```sh
+.venv/bin/python bin/verify_number_naming.py --model data/MM_early.xml \
+  --resume "$run/age-1.00.ckpt" --save "$run/naming.ckpt" --rounds 3 --review
+```
+
+Each round uses all eleven paired words and scalars, all eleven isolated
+scalar prompts and all eleven words with numeric targets. The training
+and assessment permutations use independent draws. Assessment uses
+`What.inference` and the existing exact word and half-intensity-step
+criteria. The command reports the initial, trained and freshly restored
+scores and exits 1 if either direction is incomplete. These are learned
+associations with previously presented quantities, not generalization to
+numbers the student has never encountered.
+
+The bounded CPU selection `20261213-032151-c0a6a0` passed 152/152 with
+zero failures and zero skips. Its worker took 109.1 s and peaked at
+2.60 GiB. This covered anonymous seat geometry, gradients and reload,
+motor credit, sensory rows, delayed credit, layer candidates, scalar
+readings, numeric output, documentation links and the whole-sentence
+fullgraph test. A passing wiring test is insufficient evidence of
+learned naming.
+
+With the new seats and the earlier press2 checkpoint, three unseeded
+review rounds gave the following results. The input checkpoint predates
+anonymous coordinates, so the new columns were initialized on load.
+The fresh reload used the saved columns. The verification command exited
+1 in 81.86 s with maximum RSS 2,975,498,240 bytes.
+
+| Measurement | Scalar to word | Word to scalar |
+|---|---:|---:|
+| Before practice | 0/11 | 1/11 |
+| After practice | 3/11 | 1/11 |
+| After reload | 3/11 | 1/11 |
+
+Both post-training readings named one, five and six. The reverse direction
+passed only for four (0.3904791474 against 100/255). No number passed in
+both directions. Reassessment after reload gave age 0.00. The verifier
+now also reassesses immediately before saving so the stored age cannot
+silently carry over from the starting checkpoint.
+
+One further round from the naming checkpoint retained the same three spoken
+names, but numeric accuracy fell to 0/11 and stayed there on reload
+(45.79 s, maximum RSS 2,969,714,688 bytes). This is a failed learning
+gate. The earlier age 1.00 result also did not reproduce on the seated
+version. Two fresh runs with four epochs per task and review reached
+0.70, retained 8/8 delayed and 4/8 forms on reload, then regressed to
+0/8 delayed after form practice. The runs took 112.97 and 64.86 seconds,
+with maximum RSS 2,638,905,344 and 2,687,254,528 bytes respectively.
+
+Another continuation with the final verifier again gave 3/11 and 0/11
+before and after reload. The same names passed. Both the saved and
+reassessed ages were 0.00.
+
+After separating Sigma and Pi addresses, bounded CPU run
+`20261213-032658-5b9f80` passed 24/24 (64.1 s worker, 2.93 GiB peak),
+including the whole-sentence fullgraph check. Run
+`20261213-032726-bd03a3` passed 118/118 (19.7 s worker, 1.28 GiB peak),
+including the terminal Sigma gradient check and documentation links.
+These selections overlap. Neither had a failure or skip. Loading the
+three-round naming student initialized the newly added terminal coordinates.
+Saving it again and loading a fresh model preserved all 22 individual
+responses exactly, including errors (3/11 and 1/11, respectively).
+
+### Number naming, presentation time and symbol overlap
+
+The number-names lesson presents two successive cases per quantity. A
+paired word and scalar share one call, then a scalar is presented alone.
+The reverse lesson presents the word alone. In a trace of 11 pairs and
+11 isolated cues, both writes of each pair hit the same percept-delay
+tick. The word had the interval [t, t+1), but the scalar had the empty
+interval [0, 0) on all 11 pairs. After stamping the joined scalar and
+its MTM observation with the presentation clock, 11/11 pairs had matching
+intervals and nonzero activity in both readings. Zero contributed a
+place without a value. This fixes a real attribution error. The opening
+Pi already joined simultaneous readings by their shared opening and did
+not inspect the faulty timestamp.
+
+To inspect a saved student on CPU, run
+`python bin/probe_symbol_colocation.py --model data/MM_early.xml --checkpoint "$run/naming.ckpt"`.
+The probe restores the same initial state for each opening and never
+supplies an answer. It compares each isolated word against the matching
+scalar and all ten nonmatches. It also switches each paired input to the
+next intensity cyclically while keeping the same word. The table shows
+median relative change in Euclidean norm under that switch, for the
+three-round student and its continuation after two more rounds.
+
+| Stage | Three rounds | Five rounds |
+|---|---:|---:|
+| Separate candidate readings | 2.098% | 1.870% |
+| Joined candidate lanes | 0.554% | 0.294% |
+| Pooled conceptual coordinates | 0.0411% | 0.0264% |
+| First Pi | 0.0259% | 0.00434% |
+| Next Sigma | 0.0257% | 0.00303% |
+
+The first Pi’s mean cosine was 0.995225 for matches and 0.995249 for
+nonmatches after three rounds. No named seat was active in these opening
+measurements. Explicitly expanding the two lanes of each symbol in an
+independent unit basis before Sigma changed no output by more than
+1.7e-6 across the two checkpoints. The symbol already has a column
+identity. Most of the loss of sensitivity here precedes the symbol read.
+These observations concern the anonymous candidate path on scalar lessons.
+They do not establish the cause for every modality or for named concepts.
+
+Bounded CPU runs `20261213-033424-b612cc` (16/16, 2.11 GiB) and
+`20261213-033532-aa63ad` (12/12, 1.72 GiB) passed with no skips. The
+selections overlap. The latter traced all eleven pairs through Teacher.
+After the timestamp correction the three-round student still scored 3/11
+and 1/11. A fresh save and reload reproduced each response exactly.
+This recheck did not retrain the original student.
+
+### Temporal coincidence and zero-dimensional symbol activations
+
+The anonymous path reads each occurrence's conceptual coordinates separately.
+The first Pi emits a pair of scalar activations per symbol. For the same
+symbol at a common instant, distinct readings with activations a and b
+contribute 1 − (1 − a)(1 − b) on each lane, the bounded union used by
+`FieldPi.field`. This choice preserves a weaker reading's gradient when the
+stronger one is below saturation. The next Sigma takes one column per symbol.
+Its own concepts supply the coordinates for the next Pi. The attention
+opening uses the composed readings active at the delay clock. It no longer
+recomputes Pi from the delay bank's merged percepts.
+
+The time mask samples valid half-open interval starts within each stream.
+Any collection of overlapping intervals contains its latest start.
+A long middle reading cannot connect two disjoint ends. Named symbol
+products also evaluate their factors within a common instant before
+taking the maximum across time. Unstamped readings remain separate.
+The routing fixture now checks that the two-factor product stays silent
+on the first rung and gives 0.48 on the next rung only during overlap.
+A second check combines 0.6 and 0.2 on one symbol, giving 0.68 with
+gradients 0.8 and 0.4. These are wiring tests with controlled inputs.
+
+The CPU comparison used the three-round review command above, starting
+from the earlier press2 age-1.00 checkpoint. With a maximum across
+simultaneous symbol responses the median relative intensity-swap change
+was 0.509% at the local Pi and zero after the maximum. That student
+scored 1/11 scalar to word and 0/11 word to scalar after reload.
+
+Two independent three-round CPU runs using bounded union produced the
+following results. Both began at 0/11 scalar to word and 1/11 word to
+scalar. The model initialized the missing candidate parameters from
+scratch on the first load. The verifier saved these parameters, built a
+fresh model and reassessed the 22 isolated cues in shuffled order.
+
+| Run | Trained and reloaded scalar to word | Trained and reloaded word to scalar | Age before and after reload | Seconds | Peak RSS (bytes) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 3/11 (three, six, ten) | 0/11 | 0.00 | 119.39 | 3,011,674,112 |
+| 2 | 2/11 (zero, ten) | 0/11 | 0.00 | 110.17 | 3,171,483,648 |
+
+All 22 returned values matched exactly across reload in each run.
+Both verifier invocations exited 1. The earlier age-1.00 checkpoint's
+score did not survive practice on this architecture. Neither run
+demonstrated reciprocal naming.
+
+The updated probe measures the local Pi before the temporal join and
+the scalar symbol responses entering the next Sigma after it. Each run
+had coincident word and scalar intervals in all eleven paired openings.
+The median relative response to switching intensities was 1.149% and
+0.699% at the local Pi, 0.285% and 0.315% at the join. The joined
+responses to isolated matching versus mismatching cues had mean cosines
+0.972825 versus 0.972793 and 0.990665 versus 0.990541. This shows
+sensitivity to intensity with little evidence of selective association.
+The independent random draws do not isolate a causal effect on accuracy.
+
+Bounded CPU run `20261213-034629-cf7c0e` passed 147 tests with zero
+failures and one existing slow selection excluded (176.7 s worker,
+3.29 GiB peak). It covered joint candidates, field Pi, scalar inputs,
+concept evidence, fullgraph sentence regions and documentation links.
+With `RUN_SLOW=1`, the two-look fullgraph case passed separately in
+`20261213-034932-52b04e` (65.7 s worker, 2.99 GiB peak).
+
+The broader `test_item17_symbols.py` run `20261213-035047-77aab2`
+finished with 34 passed, 5 failed and no skips (57.7 s worker,
+1.63 GiB peak). Certificate 51a found no sparse order-zero entries,
+54bd found missing word concepts, the nomination record was empty,
+and certificates a and c found no learned symbol columns or operator
+classes in their lesson. These tests still require populated permanent
+rows. No automatic nomination was restored or assertion relaxed.
+
+### Concept formation with native percept and scalar symbol products
+
+This revision supersedes the bounded symbol union in the preceding run.
+A conjunction of content percepts now has the pointwise product of its
+members' vectors. Its recognition supplies the activation. Equivalently
+with unit exponents, (a × u) ⊙ (b × v) = (a × b) × (u ⊙ v). A place's
+wildcard recognition bounds supply no content. For a dense learned row
+the product initializes its trainable weights. Sparse conjunctions read
+the current member codes. Distinct alternative percept rows contribute
+their activated vectors by addition at Sigma.
+
+In MM_early the live conceptual field contains 128 content coordinates,
+12 place coordinates, four clock coordinates and 32 meaning coordinates.
+The order-zero content adds the activated percept vectors to the learned
+content, bounded at one. Each pole's strongest seat activity scales the
+shared location and clock once. The next Pi reads that field. Higher
+orders get the symbol activations and their own concept coordinates.
+The symbol itself has no vector or location. The two scalar lanes multiply
+independently. At the temporal join, a symbol silent on both lanes is
+absent. When present, a zero on one lane contributes a zero on that lane.
+The tests exercise 0.6 × 0.2 = 0.12 with derivatives 0.2 and 0.6.
+
+The explicit mask is a separate eligibility rule. For each valid start t
+in a stream, a reading [s,e) participates when 0 ≤ s ≤ t < e. Neither a
+matching place nor similar content can override a disjoint time. Muxing
+the time code makes time available to learned weights. The mask still
+excludes disjoint times even when every clock weight is zero.
+
+Two unseeded CPU students started from the same earlier press2 age-1.00
+checkpoint and ran three rounds each with review using the naming verifier
+above. Both began at 0/11 intensity to word and 1/11 word to intensity.
+Every one of the 22 isolated answers reproduced exactly in a fresh model
+after save and reload, as did each reassessed age.
+
+| Run | Intensity to word | Word to intensity | Reassessed age | Seconds | Peak RSS (bytes) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1/11 (seven) | 0/11 | 0.00 | 114.25 | 2,989,965,312 |
+| 2 | 2/11 (zero, ten) | 0/11 | 0.70 | 131.17 | 3,098,492,928 |
+
+Both verifier runs exited 1. The colocation probe on the two reloaded
+students found 11/11 coincident presentations in each. Changing only
+intensity gave a median relative change of 24.323% and 20.269% at the
+joined symbol stage. The mean cosine for isolated matches versus
+mismatches was 0.991102 versus 0.991874 and 0.989392 versus 0.989189.
+The larger response to intensity is measurable. Its specificity for the
+right word has yet to be demonstrated.
+
+CPU run `20261213-040511-a41b16` with `RUN_SLOW=1` passed 7/7 including
+the sentence fullgraph checks (149.4 s worker, 3.11 GiB peak). The
+order-zero percept geometry check `20261213-040533-943505` passed 1/1
+(23.2 s worker, 1.19 GiB peak).
+
+Run `20261213-040441-ad481b` passed 41 of 42 with no skips (262.6 s
+worker, 2.04 GiB peak). The one failure in the unmuxed-read test needed
+a named place alongside its declared words. Using the existing
+`declared_places` test fixture, that case passed unchanged assertions
+in `20261213-040923-3c2488` (10.7 s worker, 1.16 GiB peak).
+
+### Full receptive fields in ordinary Sigma and Pi rows
+
+2026-12-13, CPU with one OpenMP and MKL thread. The early model now
+reserves 64 ordinary rows per constructed order (7,489 seats in place of
+7,297). The old separate candidate channels have been removed. Use a fresh
+checkpoint for this layout. No migration of the earlier trained student
+was tested.
+
+Ran `bin/verify_number_naming.py --model data/MM_early.xml --resume
+../freshfull.ckpt --save ../fullnames2.ckpt --rounds 3 --review` with an
+untrained student. The initial scores were 0/11 intensity to word and 1/11
+word to intensity. After practice both were 0/11, and both remained 0/11
+after reload. Assessment gave 0.00 before and after reload. The learning
+gate failed (173.39 s, peak RSS 2,850,144,256 bytes). By cue, three words
+and zero scalar outputs repeated exactly. The assessments independently
+shuffle cues and run with different prior context, so this does not isolate
+a serialization effect.
+
+**Measurement correction.** The isolated-word Pi comparisons below
+included an untimed refinement pass. The [same-opening measurements](#sharedencoding-by-sigma-order)
+supersede those Pi cosines. The naming scores and Sigma measurements stand.
+
+On the restored student, `bin/probe_symbol_colocation.py` found equal
+intervals [367, 368) for both modalities in all eleven pairs. Swapping
+intensity changed the readings, Pi and Sigma responses by median relative
+amounts 0.419639, 0.034207 and 0.109781. Mean matched and mismatched cosines
+were 0.994353 and 0.994352 at Pi and 0.911397 and 0.912988 at Sigma.
+Coincidence and active placement did not yield selective number naming.
+
+For a control, two independent model instances loaded the first trained
+checkpoint. Each answered the same newly shuffled set of eleven cues per
+direction twice via `assess_math_examples`. All 22 outputs repeated exactly
+within and between these loads. This tests repeatability of restored
+inference, leaving the difference from the live student open.
+
+After removing the unused temporary feedback path, a second three-round
+run from the same initial checkpoint with fresh lesson draws gave the same
+initial, trained and restored scores and ages (226.23 s, peak RSS
+2,745,679,872 bytes). No individual answer repeated exactly across the
+live and restored assessments. All eleven pairs again occupied [367, 368).
+Median relative swaps were 0.161128 at the readings, 0.035144 at Pi and
+0.005856 at Sigma. Matched versus mismatched cosine was 0.959617 versus
+0.925011 at Pi and 0.998075 versus 0.996201 at Sigma. The Pi separation
+in this run diminished at Sigma and did not carry through to output.
+
+Bounded CPU run `20261213-050653-901b0e` passed all 39 attention,
+sentence-training and consolidation cases with zero failures or skips
+(245.0 s worker, 2.50 GiB peak).
+With `RUN_SLOW=1`, run `20261213-051152-322ef4` passed all 56 selected
+candidate, placement, symbol, sensory, retention, motor and evidence
+checks (66.2 s worker, 2.14 GiB peak). Run `20261213-051136-60c229`
+passed all three sentence fullgraph checks and 114 documentation checks
+(184.0 s worker, 3.39 GiB peak). Across these three focused runs, 212
+passed, zero failed and zero skipped. The full default suite was not run.
+The compiled checks initially failed while building sparse reverse routing
+inside capture. Host staging now prepares that layout even when a full
+row has no indexed neighbors. The packed Pi credit test retains its exact
+expected outputs and routes the coefficient through a regular Sigma edge.
+
+### SharedEncoding by Sigma order
+
+2026-12-13, CPU, one OpenMP and MKL thread. Each lane of each current
+and primed order has its own centroid and mass. The three blocks in
+`data/MM_early.xml` contain 4,175, 2,195 and 1,119 rows. The input to the
+three readers grew from 708 to 2,124 features. The previous input weights
+are incompatible. No checkpoint conversion was attempted.
+
+Ran `bin/verify_number_naming.py` with `--rounds 3 --review` on two
+independently initialized students, saving and restoring each. Both
+started at 0/11 for intensity to word and 1/11 for word to intensity.
+Both scored 0/11 each way immediately after practice. Restored results:
+
+| Student | Intensity to word | Word to intensity | Age before and after reload | Seconds | Peak RSS in bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2/11 | 0/11 | 0.00 | 224.27 | 2,716,549,120 |
+| 2 | 0/11 | 0/11 | 0.00 | 205.97 | 2,703,425,536 |
+
+Student 1 answered every intensity with “five” or “three”. These scores
+do not demonstrate reliable naming.
+
+The probe now ignores the untimed refinement read between the text opening
+and observation. It retains the timed recomposition when an intensity
+joins the text. For each of the four trained checkpoints below, the
+order-one full rows were reconstructed from the recorded order-zero Pi
+lanes, subtracting counterevidence, applying the full weights and bias,
+then tanh and the two-lane split. The result matched the observed Sigma
+for every isolated cue. The delayed inputs were silent at opening.
+
+Mean cosine of the eleven matched pairs minus mean cosine of the 110
+mismatches, measured on isolated cues with the same opening at each stage:
+
+| Student | Pi | After subtraction | Weighted sum without bias | With bias | Observed Sigma |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous 1 | 0.000112 | -0.006097 | -0.003442 | -0.001306 | -0.001591 |
+| Previous 2 | 0.031251 | 0.001816 | 0.001001 | 0.002440 | 0.001874 |
+| Separate orders 1 | -0.000026 | 0.001475 | 0.000853 | -0.00000004 | -0.00000007 |
+| Separate orders 2 | 0.000038 | -0.000005 | -0.000021 | 0.000076 | -0.000031 |
+
+On the earlier second student the largest decrease occurred at lane
+subtraction. Neither new student showed a comparable advantage at Pi.
+The first new student's mean word response norm went from 4.155 at Pi
+to 0.000817 after subtraction. The weighted signal had norm 0.00540
+before bias and 11.77 with bias. On the second, the corresponding norms
+were 4.758, 0.276, 18.58 and 35.85. This variation cautions against
+attributing all four outcomes to the same operation. The shared reader
+operates downstream of the opening measured here.
+
+A separate unseeded replay from the first initial checkpoint traced
+`optimizer.step` for the 22 presentations of one number-names lesson.
+The first upper Sigma's full weight matrix used momentum 0.9 at 0.0003.
+The fourth update (intensity to word) had gradient norm 354.70, including
+169.49 on the bias column alone. That column's norm rose from 0.01745
+to 0.05171 on the step and reached 0.44335 by the end of the lesson,
+while the current-symbol weights went from 1.05685 to 1.33085.
+Isolate the origin of these large updates before changing the evidence
+algebra. This trace had its own draw and does not reproduce a particular
+step of either three-round training run.
+
+CPU with `RUN_SLOW=1` passed 20/20 attention, look and act cases in
+`20261213-073130-91661f` (227.8 s, 2.38 GiB peak) and 3/3 fullgraph
+cases in `20261213-073130-a178d3` (187.5 s, 4.19 GiB peak). The
+documentation checks passed 114/114 in `20261213-073706-13ea7b`
+(15.3 s, 0.43 GiB peak). The first ownership run
+`20261213-073126-e82375` passed 23/24. Its lexical identity comparison
+assumed prior readings created identities. The fixture now declares
+the four XOR forms and requires a positive handle before comparing them.
+The rerun with the additional same-opening probe regression passed
+25/25 in `20261213-073623-0a091d` (218.4 s, 1.95 GiB peak). Across
+the four final targeted runs, 162 passed, zero failed and zero skipped.
+The full default sweep was not run.
+
+### Sigma placement and monotonicity audit
+
+2026-12-13, CPU, one OpenMP and MKL thread. These are offline diagnostics.
+No change to live placement, the optimizer, evidence subtraction or negation.
+Run from the checkout with `BASICMODEL_DEVICE=cpu`.
+
+```sh
+.venv/bin/python bin/probe_concept_movement.py --model data/MM_early.xml
+.venv/bin/python bin/probe_concept_monotonicity.py --model data/MM_early.xml --resume "$CHECKPOINT"
+```
+
+Both programs accept an optional compatible checkpoint. The movement runs
+started from the two untrained SharedEncoding students. Each learned eleven
+simultaneous pairs in a fresh order. After reload the probe held all learned
+weights fixed and replaced only anonymous Sigma positions, separately by
+order. Symbols supplied scalar evidence and had no positions. This tests
+the immediate effect of placement on the first opening. It does not test
+the effects of retraining with a new rule or the final motor answer.
+
+For each Sigma head, take the strongest positive response at the common
+instant. In the Pi variant use its principal symbol's positive response.
+Center each head across the eleven observations. Take the mean pair product
+of the deviations, zeroing the diagonal. At each of eleven simultaneous
+steps add 0.1 times the sum of the coefficients times the corresponding
+peer-minus-self directions. Retain the existing radius. No unit cube
+constraint was added. The balanced variant lowers the larger of each row's
+positive and negative totals to match the smaller. The gain control divides
+the entire coefficient matrix by the largest absolute row sum, when nonzero.
+
+| Order-zero movement signal | Mean cosine of seats 1 / 2 | Total displacement 1 / 2 |
+| --- | ---: | ---: |
+| Initial positions | 0.659728 / 0.659728 | 0 / 0 |
+| Current training rule | 0.954213 / 0.948828 | 3.214 / 3.117 |
+| Centered Sigma | 0.659729 / 0.659746 | 0.000071 / 0.000367 |
+| Balanced Sigma | 0.659729 / 0.659728 | 0.000046 / 0.000057 |
+| Balanced Sigma with shared gain | 0.658306 / 0.658584 | 0.476 / 0.312 |
+| Centered Pi | 0.659729 / 0.659730 | 0.000002 / 0.000018 |
+| Balanced Pi with shared gain | 0.659728 / 0.659728 | 0 / 0 |
+
+Displacement is the Frobenius norm of the change in the 64 head positions.
+At each order with an outgoing Pi, all 4,032 off-diagonal Pi coefficients
+were positive in both runs. Equalizing the two totals therefore gave zero
+movement. With the Sigma gain control, cycling the intensity observations
+through the ten wrong pairings changed the final positions by an average
+of 0.499 and 0.343. The control was sensitive to the pairing, but neither
+student gained a correct nearest match at Pi over the initial positions.
+For every rule, the nearest intensity to each word was correct for 1/11
+and 2/11 words respectively. Mean matched minus mismatched cosine at Pi
+was below 0.000001 in magnitude. These are similarity probes, not naming
+scores.
+
+**Monotonicity fails without an explicit negate call.** Two separate
+checkpoints after eleven paired presentations gave counterexamples on
+seated inputs at orders zero, one and two. On the first student's
+order-one full row 55, holding input 50 and the bias at one and raising
+input 71 from 0.138206 to 0.414618 lowered support from 0.005565 to
+0.003519. Of 5,056 full order-one weights on occupied preceding-order
+columns, 2,498 and 2,530 were negative. The signed linear combination in
+`SparseSigma4._sums` permits inhibition before tanh.
+
+With the same factors present, both field Pi layers, Pi4 and
+`Sigma4(nonneg=True)` showed no decreases in the sampled ordered inputs.
+The default standalone signed Sigma4 also admitted decreases. A change of
+support is different. `ConceptEvidence.colocate` omits an absent factor.
+At the same instant, an existing factor of 0.8 yields 0.8 alone, 0.2 with
+a new factor of 0.25 and 0.4 when that factor rises to 0.5.
+
+The coordinate order of the positions requires its own check. Both updates
+moved (1, 1) to about (1.03471, 0.96404) while (1, 2) stayed fixed in
+the four-head example in the monotonicity probe. This breaks an initial
+containment even with equal attraction and repulsion. Preserving an order
+under a read and maintaining it during learning are distinct requirements.
+
+Bounded CPU run `20261213-113354-9a2b2b` passed 126/126 cases, zero
+failures or skips (16.0 s worker, 0.45 GiB peak). This covers 114
+documentation checks and 12 placement, fixed-support Pi, positive Sigma
+and negation checks. The two probes separately report counterexamples to
+the broader monotonicity claim. The full default sweep was not run.
+
+### Does graded membership prevent collapse?
+
+CPU, 2026-12-13, single OpenMP and MKL threads, two untrained
+`MM_early.xml` checkpoints. Run `bin/probe_graded_membership.py` with
+`BASICMODEL_DEVICE=cpu` and optionally `--resume` on a compatible student.
+Each arm starts from the same saved state and receives the same randomly
+ordered eleven word–intensity pairs, then the eleven isolated intensities
+with word targets. Choices remain stochastic. The reverse naming direction
+is tested without direct word-to-intensity supervision. All changes are
+local to the probe. The ordinary training path remains unchanged.
+
+The budget is the sum of absolute legal input weights for each of the
+64 full Sigma rows per order. It includes available bias and delay inputs
+and unoccupied legal capacity. We rescale each nonzero row to unit L1
+before training and after optimizer steps. Sparse projection instead
+subtracts a common threshold from oversized magnitudes, flooring at zero
+and retaining the signs. Pi, indexed rows and objective routing are unchanged.
+
+For graded placement, two heads attract according to the dot product of
+their positive current-input weights plus that of their memberships in
+common full parents. Bias and delayed inputs do not count as membership.
+Multiply each pair's coefficient by both heads' positive opening
+activations. Apply the displacement toward peers from one snapshot within
+each order, preserving radii. No division by each head's own total pull.
+There is no explicit repulsion in this experimental rule. This tests a
+relative contribution to a whole, not a logical proof of parthood.
+
+Mean cosine between distinct order-zero full rows after reload, starting
+at 0.659728 in each student. Higher values mean more similar directions.
+
+| Training and placement | Student 1 | Student 2 |
+| --- | ---: | ---: |
+| Existing rules | 0.994039 | 0.994280 |
+| Unit L1, existing placement | 0.999683 | 0.999568 |
+| Sparse projection, existing placement | 0.752657 | 0.995514 |
+| Unit L1, graded opening, ordinary close | 0.977966 | 0.958399 |
+| Unit L1, graded opening, full rows excluded from close-time `place_rows` | 0.713931 | 0.669165 |
+
+All ten trials scored 1/11 in each naming direction after reload. Sparse
+projection on student 1 reduced median effective input count to one and
+left orders one and two at 0.997734 and 0.996921. L1 rescaling alone
+created no exact zeros. Median effective input count, computed as
+`1 / sum(p²)` for normalized magnitudes p, fell from about 5,380 to
+7.59 and 4.26 at order zero. Concentration alone does not ensure that
+different heads specialize in different signals.
+
+The instrumented repeat of the graded arm found three calls to
+`MereologicalCodes.place_rows` that changed order-zero directions for
+student 1. The first raised mean cosine from 0.659752 to 0.800607.
+Student 2 had two such calls. The second raised it from 0.662692 to
+0.957709. The last arm isolates that writer while keeping the rest of
+sentence close, training and memory intact. Order-zero displacement
+was 0.543 and 0.137 in Frobenius norm, but the higher orders barely
+moved. Low cosine alone is insufficient evidence of learning.
+
+In two further runs with fresh lesson orders, `--arms isolated --rounds 5`
+gave the following order-zero cosines. Each round comprised 22 presentations.
+
+| Student | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.6667 | 0.7580 | 0.8417 | 0.8802 | 0.8971 |
+| 2 | 0.6609 | 0.6657 | 0.6687 | 0.6721 | 0.6748 |
+
+The first student's order-zero movement reached 2.938 and the second's
+0.172. After round four, respectively 30 and 13 of 64 heads had their
+largest absolute coefficient on a single shared input. That statistic
+includes inhibitory coefficients. The five-round measurements survived
+reload exactly. Both students again scored 1/11 in each direction.
+This gives evidence of slower convergence of positions, with no guarantee
+of lasting separation or accurate naming. A row budget constrains each
+head separately and places no limit on how many heads can favor one input.
+
+Bounded CPU run `20261213-120638-26098e` passed 127/127 checks with
+zero failures or skips (20.6 s worker, 0.44 GiB peak), including 114
+documentation checks. The full default suite was not run.
+
+### Sigma attraction and Pi dispersion without sampling
+
+On 2026-12-13 two untrained MM_early checkpoints each received five
+independently shuffled rounds on CPU. Each round used eleven paired lessons
+and eleven isolated prompts. The baseline arm uses the production rule,
+with no experimental row budget or projection.
+
+```sh
+BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python bin/probe_graded_membership.py --resume "$student" --arms baseline --rounds 5
+```
+
+Mean pairwise cosine across 64 full Sigma heads per order, measured after
+the isolated prompts. Movement is the Frobenius norm of the change from the
+initial placement. The last column counts heads sharing the most frequent
+largest absolute input weight, including inhibitory inputs, after round five.
+
+| Student | Order | Initial | Round 1 | Round 5 | Movement | Shared input |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 0.659728 | 0.659726 | 0.658677 | 0.015053 | 56/64 |
+| 1 | 1 | 0.652055 | 0.652055 | 0.651102 | 0.012523 | 64/64 |
+| 1 | 2 | 0.641738 | 0.641737 | 0.638083 | 0.043137 | 64/64 |
+| 2 | 0 | 0.659728 | 0.659725 | 0.659197 | 0.010632 | 60/64 |
+| 2 | 1 | 0.652055 | 0.652053 | 0.651047 | 0.011807 | 64/64 |
+| 2 | 2 | 0.641738 | 0.641737 | 0.640005 | 0.022931 | 64/64 |
+
+Neither student's order-zero full heads changed during the generic
+sentence-close update. All reported geometry and weight statistics matched
+exactly after reload. Both students scored **1/11 intensity to word and
+1/11 word to intensity** after reload. Positions stayed separated with
+little movement. This does not establish specialization or lasting
+resistance to collapse. The comparison with the previous experiment
+changes both opening placement and the close update.
+
+Bounded CPU run `20261213-121840-1e26fa` passed 169 checks with 0 failures
+and 0 skips (53.9 s worker, 1.69 GiB peak). The complete Item 1.8 round C
+continuation file passed 10/10 in `20261213-121937-16f3ae` (9.3 s worker,
+0.46 GiB peak), including one check shared with the first run. The full
+default suite was not run.
+
+### Equal row budgets with Sigma attraction and Pi dispersion
+
+On 2026-12-13 two untrained MM_early checkpoints each supplied four CPU
+runs with the same five shuffled lesson orders within a student. Each round
+used eleven paired lessons followed by eleven isolated intensity cues.
+Each run saved and reloaded before scoring all eleven isolated cues in each
+direction. To repeat the comparison with fresh lesson orders, run once per
+starting checkpoint.
+
+```sh
+BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python bin/probe_graded_membership.py --resume "$student" \
+  --arms baseline l1 joint simplex --rounds 5
+```
+
+The baseline uses the production geometry. In `l1` each full Sigma has unit
+absolute weight mass across its legal inputs, including bias and delay where
+present. The other two arms keep that Sigma rule and give each full field
+Pi its own unit allowance. The `joint` arm divides positive powers by
+their sum, leaving a row with no positive powers silent. The `simplex`
+arm instead finds the nearest nonnegative vector whose entries sum to
+one. Each constraint applies before practice and after every optimizer
+step. Sparse rows and the production optimizer are unchanged.
+
+For order zero, cosine measures average pairwise similarity, movement is the
+Frobenius norm of the placement change, and effective inputs is the median
+inverse sum of squared absolute weight shares. Winners counts distinct
+largest absolute input columns among the 64 heads. The three mode columns
+give the number of heads choosing the most frequent column at each order
+and its source. Ties use the first maximum. Word and intensity columns score
+the requested output after reload.
+
+| Student | Arm | Cosine | Movement | Effective inputs | Winners | Mode 0 | Mode 1 | Mode 2 | Word | Intensity |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | ---: | ---: |
+| 1 | baseline | 0.66283 | 0.2640 | 682.12 | 9 | 23 percept | 24 current | 37 bias | 2/11 | 1/11 |
+| 1 | l1 | 0.64767 | 0.1780 | 13.82 | 13 | 25 percept | 41 bias | 41 current | 1/11 | 1/11 |
+| 1 | joint | 0.64751 | 0.2305 | 1.93 | 2 | 59 percept | 50 current | 62 current | 1/11 | 1/11 |
+| 1 | simplex | 0.63561 | 0.2856 | 12.38 | 9 | 23 percept | 24 bias | 60 current | 1/11 | 1/11 |
+| 2 | baseline | 0.65768 | 0.0323 | 1527.63 | 7 | 31 percept | 57 bias | 64 bias | 1/11 | 1/11 |
+| 2 | l1 | 0.64450 | 0.1823 | 10.50 | 9 | 39 percept | 52 bias | 64 bias | 1/11 | 1/11 |
+| 2 | joint | 0.56172 | 0.9678 | 7.31 | 8 | 32 percept | 35 bias | 58 current | 2/11 | 1/11 |
+| 2 | simplex | 0.64524 | 0.1466 | 7.35 | 7 | 43 percept | 18 current | 60 bias | 0/11 | 1/11 |
+
+All eight runs restored the final measurements exactly. The largest
+absolute deviation from unit mass across the ten post-lesson snapshots
+was 4.58e-7 or less for constrained Sigma rows. With simplex projection
+no Pi row was silent at any snapshot and the largest absolute deviation
+was 8.97e-5 or less. The two simplex runs each had 60 of 64 order-two
+heads favoring one column. Student 1 favored current symbol column 4307
+and student 2 favored bias column 7489. Neither joint method reliably
+improved reciprocal naming. These constraints remain experimental.
+
+In round four, rescaling alone left 18 units of exponent mass across 64
+order-zero Pi rows for student 1. Student 2 retained 50 units at order zero
+and 56 at order one. These totals persisted after reload. The largest row
+deficit was one. A product with no positive power has no active factors,
+so dividing by the sum cannot restore that row.
+
+The budget creates competition between inputs to one head. It imposes no
+constraint on how many heads can select the same input. Two heads that put
+their entire unit allowance on the same column both satisfy the rule.
+Weight concentration alone therefore cannot certify that different
+intensities or names have acquired different representations.
+
+Bounded CPU run `20261213-122636-c444f6` passed all 25 budget, placement
+and joint-candidate checks with no skips (26.0 s worker, 1.64 GiB peak).
+The full default suite was not run.
+
+### Separating candidate budgets from concept placement
+
+On 2026-12-13, four CPU trials started from the same untrained MM_early
+checkpoint and used the same four randomly ordered passes over eleven
+word–pixel pairs. The pixel always appeared at the same location with
+intensity 25 times the number, including the blank zero scene. Each lesson
+presented both cues together, with no answer target. All four trials kept
+the production inverse solver and decoder unchanged. Run the comparison
+with a fresh permutation per round using
+
+```sh
+BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python bin/probe_word_object.py --paired-rounds 4 "$student"
+```
+
+The four conditions independently set `architecture.normalizeCandidates`
+(false or true) and `ConceptualSpace.placementRate` (0 or 0.1). The
+default is placement alone. Each trial matched its own final geometry and
+weight statistics exactly after reload. Probe each word and pixel alone,
+restoring the same state each time. At each order compare the two-lane OA
+responses of the full heads by cosine. Count a match only when the taught
+partner is strictly ahead of all ten alternatives. These are measurements
+of the representation before motor output. The comparison never selects
+an answer for the model or enters a learning objective.
+
+| Condition | Order-zero effective inputs | Order-zero movement | Word → pixel | Pixel → word |
+| --- | ---: | ---: | ---: | ---: |
+| Neither | 5,260.28 | 0 | 2/11 | 1/11 |
+| Placement | 5,259.57 | 0.000288 | 2/11 | 1/11 |
+| Normalization | 8.87 | 0 | 2/11 | 3/11 |
+| Both | 8.90 | 0.030253 | 1/11 | 3/11 |
+
+Each of the four trials scored 0/11 and 1/11 at both higher orders.
+For placement alone and for both changes together, a second read found
+eleven distinct word responses and eleven distinct pixel responses at
+order zero. At orders one and two the eleven words still gave eleven
+distinct vectors, but all eleven pixels gave **one identical vector**.
+Thus a higher-order read could not recover which pixel had been presented
+from those responses alone. One starting model is insufficient to estimate
+a learning advantage from the small differences at order zero.
+
+For the placement-only student, the raw order-zero field Pi outputs
+varied across all eleven pixels. The first two calls to
+`_field_pi_columns` returned zero on those candidate seats after temporal
+combination. Later calls had eleven distinct results. The actual
+order-one opening evidence was identical even before pooling over
+occurrences. The trace locates the loss of distinction within the
+opening path. It does not establish that any single operation caused it.
+
+**CPU checks.** Bounded run `20261213-125036-a00513` passed all 65 checks
+with 0 skips (86.7 s worker, 1.91 GiB peak). This includes the opt-in
+budget contract and the ordinary default reconstruction gradient. The
+earlier always-on budget trial `20261213-124142-ec5800` had 61 passes
+and one failure. The small input-only lesson gave zero candidate
+gradients. Separate trials reproduced that with Sigma normalization
+alone, while Pi projection alone retained credit. Keep the solver and
+decoder fixed when investigating normalization.
+
+With the final default settings and `PYTEST_ADDOPTS=--runxfail`, the nine
+naming checks with assertions had 3 passes and 6 failures. Both sizes in
+`test_item13_reciprocal_naming.py` returned no word referent (runs
+`20261213-125102-7e42a5` and `20261213-125102-7f7850`, both 1.67 GiB peak).
+The remaining run `20261213-125102-7ecd4b` (1.49 GiB peak) passed the
+transition and independent-cue checks but failed N3–N6 in
+`test_item16_naming.py`. These four existing expected failures require
+a recurring word–object unit, reciprocal activation and interpretation.
+The measurement-only N7 corpus case ran in the earlier budget trial only.
+Documentation and budget checks passed 118/118 in
+`20261213-125413-71ca4c` (15.3 s worker, 0.91 GiB peak). The full
+default suite was not run.
+
+### One opening interval for words and pixels
+
+The original image attachment replaced each interval with [tick, tick),
+which has no overlap even with itself. Basic percepts still reached Sigma
+zero. The field Pi produced distinct values before temporal combination,
+but the empty interval eliminated their contribution to the opening.
+
+Words now take their interval from the sentence position staged in
+`Occurrence`. Attached images and scalars inherit it from the word bank
+or use the same staged position if there are no word slots. Pixel
+reconstruction selects the original time columns along with the
+corresponding spatial columns. Empty and padded slots do not receive
+evidence from bias or priming. A regression test advances the live clock
+during image attachment to verify that it cannot retime the image.
+
+The same four saved students from the preceding comparison were reread on
+CPU without any weight update. All four had eleven distinct responses for
+eleven isolated pixel cues at each of orders zero, one and two. All words
+also remained distinct. Strict nearest matches at order one were as follows.
+
+| Condition | Word → pixel | Pixel → word |
+| --- | ---: | ---: |
+| Neither | 1/11 | 1/11 |
+| Placement | 1/11 | 1/11 |
+| Normalization | 2/11 | 2/11 |
+| Both | 2/11 | 1/11 |
+
+All four had 1/11 in each direction at order two. These are isolated
+activation comparisons, not spoken answers. The timing fix preserved
+distinctions but did not demonstrate reciprocal naming.
+
+Bounded CPU run `20261213-130206-54d192` had 26 passes, 1 failure and 0
+skips (65.6 s worker, 1.90 GiB peak). The word/pixel interval, padding,
+empty image and scalar lesson checks passed. `test_c5_charged` expects
+positive first-image reconstruction error and got zero. It failed at
+the same assertion before this change in `20261213-130106-bca898`.
+Occurrence timing passed 3/3 in `20261213-130217-68304f` (1.54 GiB peak)
+and documentation links passed 114/114 in `20261213-130258-940e6f`
+(0.43 GiB peak). The full default suite was not run.
