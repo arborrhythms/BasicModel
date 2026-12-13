@@ -197,6 +197,96 @@ after parity. Keep the serial executor as a test oracle. Run the bounded
 [default suite](../Testing.md) and attach the measurements before making
 concurrent execution the default.
 
+## 5. Compute parthood directly on conceptual codes
+
+**Open Item 1.0 task, 2026-12-13.** A recalled tree and a newly formed
+tree should be able to answer the same mereological question by applying
+an operator to their codes. Keep the graph for learning, provenance and
+checking the implementation. Remove graph walks from the execution of
+all mereological operators, including calls made by the grammar, attention
+and the reverse path.
+
+### Mirror the graph in each Sigma space
+
+Within an order, let `a ⪯ b` mean that the represented structure makes
+`a` a part of `b`, including transitive parts. Require the code comparison
+to give the same answer in both directions of the following equivalence.
+
+    a ⪯ b    if and only if    code(a) ⪯ code(b)
+
+Check both directions. Monotone Pi and Sigma operations can preserve
+containment while still collapsing two incomparable things onto one code.
+A proper part must remain distinguishable from its whole, and unrelated
+things must stay incomparable. Do not introduce a new unit interval
+constraint. If a normalized view serves similarity, retain the order
+information in the code used for parthood.
+
+The position that moves belongs to the Sigma head in its own conceptual
+space. A symbol can unite several inputs and supply scalar evidence
+through Pi. A low-dimensional placement signal can guide attraction and
+repulsion without becoming another factor in the product. Balance the
+pull of informative coactivation with the push of the surrounding
+population. Retain the strength of a head's activation in its movement.
+Check a common instant against shuffled pairings and a uniformly active
+field. General activity should not draw every head to the same place.
+Any movement must preserve established inclusions and separations.
+
+Use the grammar's order bindings for mixed-order membership. Resolve
+the operands into a common, legal comparison space through the typed
+symbol or lift operation. Never compare coordinates across independent
+Sigma spaces solely because they have equal width. Preserve X11 and
+derive order from seats or construction. Keep this contract in both
+modes of `architecture.ramifiedOrders`.
+
+### Operations and evidence
+
+1. Inventory the calls in [StructureRead](../../bin/StructureRead.py),
+   [FieldProjection](../../bin/FieldProjection.py), the
+   [grammar](../../data/complete.grammar) and their consumers. Record
+   which return a truth pair, a code, a witness field or direct members.
+   Preserve the [grammar witnesses](../Mereology.md#witnesses-in-the-language-grammar)
+   separately from the older numerical scores.
+2. Implement directed part and whole, proper part, mutual containment,
+   the identity tests, boundary and copart on the codes. Preserve type,
+   reference and occurrence distinctions. Keep evidence for and against
+   an assertion separately from structural inclusion. A claim made in
+   a sentence need not already hold in the learned structure.
+3. Compute intersection, union, fusion, overlap, underlap, relative
+   complement and connectedness from the encoded constituents, containers
+   and grounded locations. Two disjoint wheels may have a common car
+   without sharing a part. A common whole must be represented. Inventing
+   an arbitrary upper bound would make every pair underlap. Preserve the
+   spatial domain and face-adjacency rule for connectedness.
+4. Return `parts` and `wholes` by batched code operations. Preserve the
+   difference between direct and transitive results. If a bolt is part
+   of an axle and the axle is part of a car, the bolt is part of the car.
+   A request for the car's immediate parts should report the axle. If the
+   graph also asserts a direct car–bolt link, transitive order alone cannot
+   recover that fact. Encode the direct membership evidence at write time.
+   Keep ordered operands available for analysis and generation.
+5. Update affected codes on learning, retraction and consolidation.
+   Publish a consistent version to all live roots at the tick boundary.
+   Validate after Sleep, compaction and reload. If the representation
+   cannot distinguish two required cases, report that limitation before
+   retiring the reference implementation.
+
+### Acceptance checks
+
+Use the graph as a test oracle. Compare every ordered pair in chains,
+diamonds, incomparable siblings, shared parts and disconnected components.
+Include explicit redundant links, conflicting claims, absent evidence,
+cross-order membership, and two occurrences of one idea at different
+places. Verify exact Boolean answers, graded evidence, witness identities
+and gradients where applicable. Run the same cases on recalled and new
+roots, singly and concurrently, before and after reload.
+
+Disable graph access during the measured queries. Fail on any traversal
+or construction of a transitive closure during a read. At fixed code
+width, measure pair queries as depth and edge count grow. Separately
+report enumeration cost, code width, memory and update time against the
+graph implementation. A wider code or expensive maintenance can offset
+a faster query. Record the tradeoff before rollout.
+
 ## Branch implementation and rollout
 
 On `codex/item10-recalled-trees`, the grammar contracts bind order

@@ -101,6 +101,24 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   beside one another: Cloud learns them by being asked different questions about
   the same scene. `Cloud.xml` sets nothing that tells Cloud from the default
   persona; the difference is in what it is asked.
+
+  **Cloud does not take things personally.** When attention rests on the
+  self, a sentence can seem to be about what happened to me. During
+  interpretation Cloud can turn its attention to the other person and ask
+  what the very same sentence tells us about them.
+
+  In “Bea stayed late to help me,” I may first notice that I received
+  help. When I attend to Bea, I notice that she gave up some of her time.
+  Bea still helped me. The participants keep their roles, and both
+  readings can be true. Repeatedly shifting the focus this way spreads
+  attention in the **fifth dimension**, across the possible readings of
+  one event. Cloud can retain the reading about the self alongside the
+  reading about the other.
+
+  A lesson can present the sentence once and ask “What did I receive?”
+  and “What did Bea give?” Check that Cloud can answer both from the
+  same scene without reversing who helped whom.
+
 - **Shankar**, named for the Advaita scholar, takes the Golden Rule perspective by
   exchanging the subject and object of an action. On perceiving “Alec helps Bea,”
   Shankar can consider “Bea helps Alec.” The first describes the observation; the

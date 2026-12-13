@@ -5,6 +5,12 @@ relations defined from it, the two places parthood is held (asserted, as
 relations in memory, and geometric, in the codes), and the synthesis and
 analysis that build the percept lattice.
 
+**Item 1.0 design target.** The [plan for parthood on conceptual codes](plans/2026-12-12-item10-recalled-trees.md#5-compute-parthood-directly-on-conceptual-codes)
+requires the code order in each Sigma space to mirror the represented
+part–whole structure. Queries should read the codes directly. The
+asserted relation remains available as evidence of what was said.
+The sections below describe the existing operators and their semantics.
+
 ## Relation to LLMs, Formal Concept Analysis, and DisCoCat
 
 Mereology is the bridge from subsymbolic perception to explicit concept order.
