@@ -188,6 +188,7 @@
       <xs:element name="sigmaInputs" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Number of competing candidate rows per sparse Sigma/Pi layer (item 1.35). -->
       <xs:element name="candidateNodes" type="xs:nonNegativeInteger" minOccurs="0"/>
+      <xs:element name="normalizeCandidates" type="xs:boolean" minOccurs="0"/>
       <!-- Maximum consolidation replay passes per call (item 1.35). -->
       <xs:element name="consolidationRepeats" type="xs:positiveInteger" minOccurs="0"/>
       <!-- The standard deviation of a learned weight's random start, before it

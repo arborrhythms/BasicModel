@@ -2651,6 +2651,10 @@ class BaseModel(Mereology, nn.Module):
         # with their persisted active prefix.
         self._configure_aligned_active_codebooks()
         self._concept_owner().seat_full_rows()
+        self.normalize_candidates = bool(TheXMLConfig.get('architecture.normalizeCandidates', default=False))
+        if self.normalize_candidates:
+            import CandidateBudget
+            CandidateBudget.project(self._concept_owner())
         from LookNetwork import install as install_look_network
         install_look_network(self)
         from AttentionNetwork import install as install_attention_network
@@ -3145,6 +3149,9 @@ class BaseModel(Mereology, nn.Module):
         if not optimizers:
             raise RuntimeError("model exposes no trainable optimizer parameters")
         optimizer = MultiOptimizer(optimizers)
+        if _owner is not None and getattr(self, "normalize_candidates", False):
+            import CandidateBudget
+            optimizer.after_step = lambda: CandidateBudget.project(_owner, updated_only=True)
         def route_new(parameters):
             grouped = self.objective_parameter_groups(SimpleNamespace(param_groups=[{'params': list(parameters)}]))
             compose_ids = {id(p) for p in grouped['compose_lesson']}
@@ -4121,6 +4128,7 @@ class BaseModel(Mereology, nn.Module):
             if optimizer is not None else None)
         bundle = {
             "coordinate_encoding": 1,
+            "candidate_budget": int(getattr(self, "normalize_candidates", False)),
             "state_dict": dict(self.state_dict()),
             "vocab_extras": self._collect_vocab_extras(),
             "structural_extras": self._collect_structural_extras(),
@@ -4758,6 +4766,7 @@ class BaseModel(Mereology, nn.Module):
         legacy_state_shapes = migration.legacy_state_shapes
         reset_wholespace_optimizer = bool(migration.migrated)
 
+        budgeted = isinstance(saved, dict) and saved.get("candidate_budget") == 1
         if isinstance(saved, dict) and "state_dict" in saved:
             from CoordinateCheckpoint import migrate as migrate_coordinates
             saved = migrate_coordinates(saved, int(getattr(self, '_image_form_width', 0) or 0))
@@ -5570,6 +5579,11 @@ class BaseModel(Mereology, nn.Module):
                 # state is applied when the active runtime has a Metal RNG.
                 pass
 
+        # Project legacy full fields once. Reprojecting a current checkpoint
+        # would change the final bits of the saved directions and exponents.
+        if not budgeted and getattr(self, "normalize_candidates", False):
+            import CandidateBudget
+            CandidateBudget.project(self._concept_owner())
         TheMessage(f"[{self.name}] Weights loaded from {path}")
         return True
 

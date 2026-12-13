@@ -14,7 +14,7 @@ from unittest.mock import patch
 import torch
 from torch.nn.functional import normalize
 
-from ConceptEvidence import coincidence, simultaneous
+from CandidateBudget import simplex
 from SyntheticMath import ECHO_LEARNING_RATE, examples
 from pretrain_to_age import save_checkpoint, teach
 from probe_concept_movement import cosine, student
@@ -31,14 +31,6 @@ def budget(weights, sparse=False):
     # undershoots is rescaled to preserve its zeros.
     projected = weights.sign() * simplex(weights.abs())
     return torch.where(total > 1, projected, scaled)
-
-
-def simplex(weights):
-    """Closest nonnegative exponents of unit sum, even for a silent row."""
-    ordered = weights.sort(dim=1, descending=True).values
-    k = torch.arange(1, 1 + weights.shape[1], device=weights.device)
-    threshold = ((ordered.cumsum(1) - 1) / k).amax(1, keepdim=True)
-    return (weights - threshold).relu()
 
 
 def layers(owner):

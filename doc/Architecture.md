@@ -422,6 +422,21 @@ move the heads again. New connections can affect the next opening.
 `ConceptualSpace.placementRate` controls the step and zero disables it.
 The inverse solver reconstructs activations and never writes positions.
 
+**Optional candidate weight budget.** `architecture.normalizeCandidates`
+defaults to false. When enabled, each seated full Sigma row receives a
+unit L1 budget over its legal current, bias and delayed columns. The sign
+of each coefficient survives rescaling. A zero Sigma row stays zero.
+Each seated full field Pi has a separate unit allowance for its exponents.
+Euclidean projection onto the simplex keeps powers nonnegative and makes
+even an all-negative row usable. Sparse entries are unchanged.
+
+`CandidateBudget.project` runs at initialization, when loading a checkpoint
+without the budget into an enabled model, and after a successful model
+optimizer step on the rows' parameters. Frozen seats are excluded.
+Current budgeted checkpoints reload without a second projection. The
+budget acts on weights. It never writes a concept direction. For an
+independent control, set `ConceptualSpace.placementRate` to zero.
+
 **Frozen concepts (`freeze_concept` / `_frozen_concepts`).**
 A concept's relational structure can be FROZEN: no FORMING of new edges, no
 FORGETTING of existing ones, no WEIGHT drift on them
