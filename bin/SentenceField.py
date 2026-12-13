@@ -71,6 +71,8 @@ def primed(owner, field, *, prepared_prime=None):
     # Padding is not a reading. A recurrent prediction has no location
     # there even when that concept was active on the previous tick.
     occupied = (field.where[..., 1] > field.where[..., 0])[None, ..., None]
+    if field.when is not None:
+        occupied = occupied & (field.when[..., 0] >= 0)[None, ..., None]
     after = after * occupied
     rows_at = inventory(owner, field)
     if rows_at.ndim == 1:

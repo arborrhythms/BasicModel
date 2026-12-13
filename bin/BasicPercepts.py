@@ -2818,7 +2818,7 @@ class BasicPercepts(nn.Module):
         wholes = self.value_whole(felt)
         return torch.cat((parts * known[..., None], torch.where(known[..., None], wholes, 1.)), -1)
 
-    def value_bank(self, values, places, *, registry, when_encoding, time=0, observed=None,
+    def value_bank(self, values, places, *, registry, when_encoding, time=0, interval=None, observed=None,
                    state=None, state_encoding=None, parallel_state=None):
         """An image's bank of occurrences (:class:`PerceptBank`), its rows to
         be named: each place of ``places`` ``[B, A, 2]`` whose intensity in
@@ -2832,7 +2832,10 @@ class BasicPercepts(nn.Module):
         real = values > 0 if observed is None else observed
         span = torch.where(real[..., None], places, places[..., :1].expand(-1, -1, 2))
         token = torch.where(real, torch.arange(A, device=values.device)[None], -1)
-        time = torch.where(real, int(time), -1)
+        if interval is None:
+            # Standalone banks have no sentence to inherit.
+            interval = places.new_tensor([time, time + 1]).view(1, 1, 2)
+        time = torch.where(real, interval[..., 0], -1)
         what = self.intensity_what(values) * real[..., None]
         wires = registry.band(places[..., 0]).detach().to(what)
         ticks = when_encoding.encode(time.clamp_min(0)).to(what) * real[..., None]
@@ -2854,10 +2857,13 @@ class BasicPercepts(nn.Module):
         bracket = torch.stack((places[:, 0, 0], places[:, -1, 1]), -1)
         where = torch.cat((places, bracket[:, None]), 1)
         activity = real.to(what)
-        when = torch.full_like(where, int(time.amax()) if time.numel() else 0)
+        # Half-open intervals match the word and scalar readers. Neither
+        # padding nor an empty bank contributes a simultaneous factor.
+        live = torch.cat((real, real.any(1, keepdim=True)), 1)
+        when = torch.where(live[..., None], interval, -1)
         return PerceptBank((), what.new_zeros(0, self.width), span, token, time, table, activity,
                            where, when, self.width, self.identity_width,
-                           when_encoding.encode(when[..., 0]).to(what), registry,
+                           when_encoding.encode(when[..., 0].clamp_min(0)).to(what) * live[..., None], registry,
                            values=values.to(self.value_codes) * real)
 
     def aperture(self, run):
@@ -2971,16 +2977,21 @@ class BasicPercepts(nn.Module):
                     where.append((first, first))
             kept.append(tuple(listed))
         long = lambda x: torch.tensor(x, dtype=torch.long, device=bank.span.device).reshape(B, T, *torch.tensor(x).shape[1:])
-        moment = bank.when[:, -1:].expand(-1, T, -1)
+        tokens = long(token)
+        live = (tokens >= 0)[..., None]
+        moment = torch.where(live, bank.when[:, -1:], -1)
+        bands = bank.when_band
+        if bands is not None:
+            bands = torch.cat((bands, torch.where(live, bands[:, -1:], 0.)), 1)
         return replace(bank,
                        span=torch.cat((bank.span, long(span)), 1),
-                       token=torch.cat((bank.token, long(token)), 1),
+                       token=torch.cat((bank.token, tokens), 1),
                        time=torch.cat((bank.time, long(time).to(bank.time)), 1),
                        table=torch.cat((bank.table, torch.stack(table).reshape(B, T, *bank.table.shape[2:])), 1),
                        activity=torch.cat((bank.activity, torch.tensor(activity, device=bank.activity.device).to(
                            bank.activity).reshape(B, T)), 1),
                        where=torch.cat((bank.where, long(where).to(bank.where)), 1),
-                       when=torch.cat((bank.when, moment), 1),
+                       when=torch.cat((bank.when, moment), 1), when_band=bands,
                        things=tuple(kept),
                        values=torch.cat((bank.values, torch.stack(values).reshape(B, T)), 1)), rows
 

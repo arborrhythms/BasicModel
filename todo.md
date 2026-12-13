@@ -255,9 +255,10 @@ Standing rules:
        concentrated individual weights. Pi simplex projection kept every
        row active, yet 60/64 order-two heads preferred the same input in
        each student. [Separate controls](doc/Testing.md#separating-candidate-budgets-from-concept-placement)
-       now show that all eleven pixel cues become identical by order one
-       while word cues stay distinct. Trace the order-zero Pi products
-       through temporal coincidence and the order-one Sigma separately.
+       exposed an empty scene timestamp. [Sharing the opening interval](doc/Testing.md#one-opening-interval-for-words-and-pixels)
+       restored all eleven distinct pixel responses through order two.
+       Check whether the small surviving differences predict the taught
+       word after practice. Reciprocal association is still open.
        Keep the weight budget opt-in until the small-model reconstruction
        gradient is reliable. Recheck reciprocal naming after reload.
    - **Item 1.1 architecture & integration complete through `2026-12-12` (`59de59f249`..`b974e096ab`):** Landed Claude **C1–C2** (`Salience` unclamped mean, `Proprioception.CarriedState`, unified `SharedEncoding`, `RequestRead` → `LookNetwork`, pushed delimiters, trial retirement) and Codex **X11–X14**, **C3** (field-form Π + Sleep LTM consolidation + explicit raising retired), **S0/S1 grammar**, **Teacher/Cloud lessons**, and **X11 non-loop / X12 cleanup**. Remaining work is queued in **X15–X17** (Codex) and **T1** (Claude test sweeps) above.

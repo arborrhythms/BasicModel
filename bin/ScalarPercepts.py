@@ -166,7 +166,9 @@ def join(model, sid, field):
     B = field.evidence.shape[1]
     points = owner.similarity_codebook.W.new_zeros(B, 1, owner.similarity_codebook.W.shape[-1])
     pool = owner.mtm
-    tick = model.present()
+    from Occurrence import opening_interval, sentence_tick
+    tick = sentence_tick(model, sid)
+    interval = opening_interval(owner, field.when)
     present = None
     for batch, value in enumerate(values):
         percept = None if value is None else perceive(owner, value)
@@ -229,8 +231,8 @@ def join(model, sid, field):
     E = field.evidence.shape[2]
     evidence = torch.cat((text, native.to(text)), 2)
     width = owner.basic_percepts.width
-    scalar_when = field.when.new_tensor([
-        [[tick, tick + 1]] if value is not None else [[-1, -1]] for value in values])
+    live = torch.tensor([value is not None for value in values], device=interval.device)
+    scalar_when = torch.where(live[:, None, None], interval, -1)
     left = field.what if field.what is not None else points.new_zeros(B, E, width)
     what = torch.cat((left, points[..., :width].to(left)), 1)
     wires = None if field.wires is None else torch.cat(

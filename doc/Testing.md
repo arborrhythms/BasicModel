@@ -2459,3 +2459,43 @@ The measurement-only N7 corpus case ran in the earlier budget trial only.
 Documentation and budget checks passed 118/118 in
 `20261213-125413-71ca4c` (15.3 s worker, 0.91 GiB peak). The full
 default suite was not run.
+
+### One opening interval for words and pixels
+
+The original image attachment replaced each interval with [tick, tick),
+which has no overlap even with itself. Basic percepts still reached Sigma
+zero. The field Pi produced distinct values before temporal combination,
+but the empty interval eliminated their contribution to the opening.
+
+Words now take their interval from the sentence position staged in
+`Occurrence`. Attached images and scalars inherit it from the word bank
+or use the same staged position if there are no word slots. Pixel
+reconstruction selects the original time columns along with the
+corresponding spatial columns. Empty and padded slots do not receive
+evidence from bias or priming. A regression test advances the live clock
+during image attachment to verify that it cannot retime the image.
+
+The same four saved students from the preceding comparison were reread on
+CPU without any weight update. All four had eleven distinct responses for
+eleven isolated pixel cues at each of orders zero, one and two. All words
+also remained distinct. Strict nearest matches at order one were as follows.
+
+| Condition | Word → pixel | Pixel → word |
+| --- | ---: | ---: |
+| Neither | 1/11 | 1/11 |
+| Placement | 1/11 | 1/11 |
+| Normalization | 2/11 | 2/11 |
+| Both | 2/11 | 1/11 |
+
+All four had 1/11 in each direction at order two. These are isolated
+activation comparisons, not spoken answers. The timing fix preserved
+distinctions but did not demonstrate reciprocal naming.
+
+Bounded CPU run `20261213-130206-54d192` had 26 passes, 1 failure and 0
+skips (65.6 s worker, 1.90 GiB peak). The word/pixel interval, padding,
+empty image and scalar lesson checks passed. `test_c5_charged` expects
+positive first-image reconstruction error and got zero. It failed at
+the same assertion before this change in `20261213-130106-bca898`.
+Occurrence timing passed 3/3 in `20261213-130217-68304f` (1.54 GiB peak)
+and documentation links passed 114/114 in `20261213-130258-940e6f`
+(0.43 GiB peak). The full default suite was not run.

@@ -16163,9 +16163,8 @@ class ConceptualSpace(Space):
         rows = sorted(basic.promoted_rows.union(i for i in range(len(basic.index))
                       if i not in basic.place_rows and i not in basic.conjunctions and not basic.is_value(i)))
         model = self._model
-        from Occurrence import event_positions
-        positions = event_positions(self, extents.shape[:2], device=extents.device)
-        when = torch.stack((positions, positions + 1), -1)
+        from Occurrence import event_intervals
+        when = event_intervals(self, extents.shape[:2], device=extents.device)
         source = getattr(getattr(model, 'perceptualSpace', None), '_forward_input', None) or {}
         bank = basic.lookup(percepts, extents, rows,
             element_input=source.get('element_input', False) and percepts[0] is source.get('native_indices'),
@@ -17002,6 +17001,10 @@ class ConceptualSpace(Space):
             valid = addresses >= 0
             ready = valid.to(field)
             candidate = raw * ready[:, :, None, None]
+            if support is not None:
+                # A bias or a delayed column cannot create a reading in
+                # an empty temporal slot (e.g. an empty image bracket).
+                candidate = candidate * support.any(-1)[None, ..., None]
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
