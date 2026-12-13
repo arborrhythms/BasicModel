@@ -21,9 +21,15 @@ def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collect
     owner=model._concept_owner();store=model.symbolSpace.ltm_store
     word,*_=recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(b'collection'),
         model.wholeSpace.property_rows_for_bytes('collection'),key='collection')
+    # The membership probe assumes a declared collection. Repetition
+    # alone no longer assigns a permanent concept to either witness.
+    from ScalarPercepts import perceive
+    from sensory_fixtures import declare_collection
+    declared = declare_collection(owner, word, perceive(owner, 1.))
     for witness in (1.,3.)*3:
         row=store.append_idea(code(owner,witness),trust=1.)
         collection=observe(owner,word,witness,store.occurrence_of(row),stream=0)
+    assert collection == declared
     # The test supplies positive witnesses. A stated Sigma edge starts at a
     # random signed weight, so merely stating both endpoints need not define
     # the positive interval this membership test reads.

@@ -106,7 +106,9 @@ def observe(owner, word, percept, occurrence, *, stream):
     if not existing:
         key = next((k for k, e in pool.entries.items()
                     if e.refinement.get('defining_word') == word), None)
-        key = pool.append_path(key, occurrence, kind='percept', when=0, where=None,
+        observed = pool.entries.get(occurrence)
+        when = observed.when if observed is not None else 0
+        key = pool.append_path(key, occurrence, kind='percept', when=when, where=None,
                                stream=stream, order=-1, concept=word)
         entry = pool.entries[key]
         members = entry.refinement.get('members', ())

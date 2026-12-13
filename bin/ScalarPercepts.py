@@ -166,6 +166,7 @@ def join(model, sid, field):
     B = field.evidence.shape[1]
     points = owner.similarity_codebook.W.new_zeros(B, 1, owner.similarity_codebook.W.shape[-1])
     pool = owner.mtm
+    tick = model.present()
     present = None
     for batch, value in enumerate(values):
         percept = None if value is None else perceive(owner, value)
@@ -173,7 +174,7 @@ def join(model, sid, field):
             continue
         point = code(owner, value)
         reference = ('bp', percept)
-        key = pool.open(reference, kind=None, when=0, value=point, pending=False)
+        key = pool.open(reference, kind=None, when=tick, value=point, pending=False)
         entry = pool.entries[key]
         pool._release_id(entry)
         pool.entries[key] = replace(entry, transient=None, refinement=dict(entry.refinement,
@@ -210,6 +211,10 @@ def join(model, sid, field):
         right = sigma.candidate_rows(lanes / scale[:, None, None, None], rows)
         dense = torch.cat((dense, right.to(dense)), 2)
     scalar = reading(owner, points)
+    # An actual scalar belongs to the opening's half-open interval.
+    # A zero is observed. Only a missing input has no interval.
+    scalar_when = field.when.new_tensor([
+        [[tick, tick + 1]] if value is not None else [[-1, -1]] for value in values])
     # The modalities share concept identities, but retain separate readings.
     ids = sorted({int(cid) for source in (field, scalar) for cid in source.concept_ids.flatten() if int(cid) >= 0})
     E = field.evidence.shape[2]
@@ -222,4 +227,4 @@ def join(model, sid, field):
                     evidence[ids.index(cid), batch, target] = source.evidence[index, batch]
     return ConceptualField(field.concept_ids.new_tensor(ids), evidence,
         torch.cat((field.where, scalar.where), 1),
-        torch.cat((field.when, scalar.when), 1), None, candidates=dense)
+        torch.cat((field.when, scalar_when), 1), None, candidates=dense)

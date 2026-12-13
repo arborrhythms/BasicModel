@@ -62,6 +62,7 @@ def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypat
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
     model._tensor_peer_while_eager = True
     model.train()
+    model.set_present(37)
     source = model.inputSpace.prepInput([dict(text='one',scalar=1.)])
     try:
         model.forward(source)
@@ -74,6 +75,10 @@ def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypat
         assert current[percept, 0].tolist() == [1., 0.]
         assert model._scalar_present[0]['occurrence'] == ('bp', percept)
         assert model._scalar_present[0]['candidate'] in model._concept_owner().mtm.entries
+        tick = int(field.when[0, 0, 0])
+        assert tick >= 37
+        assert field.when[0, -1].tolist() == [tick, tick + 1]
+        assert owner.mtm.entries[('bp', percept)].when == tick
     finally:
         model.End()
 

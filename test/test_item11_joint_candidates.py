@@ -146,3 +146,37 @@ def test_terminal_sigma_coordinates_participate_without_an_extra_order():
         assert torch.isfinite(gradient).all() and gradient.abs().sum() > 0
     finally:
         model.End()
+
+
+def test_paired_lesson_word_and_intensity_reach_pi_on_the_same_tick(monkeypatch):
+    import secrets
+    import CandidateField
+    from SyntheticMath import examples
+    from pretrain_to_age import teach
+
+    model = student()
+    try:
+        model.set_present(37)
+        seen = []
+        original = CandidateField.compose
+
+        def capture(owner, values, *, field=None):
+            if field is not None and values is field.candidates:
+                # The scalar occupies the final reading. A zero level
+                # still supplies a place even though it has no value row.
+                tick = model.present()
+                assert int(owner._percept_delay_tick) == tick
+                assert field.when.shape[1] >= 2
+                assert field.when[0].tolist() == [[tick, tick + 1]] * field.when.shape[1]
+                assert values[:, 0, :-1].any() and values[:, 0, -1].any()
+                seen.append(tick)
+            return original(owner, values, field=field)
+
+        monkeypatch.setattr(CandidateField, 'compose', capture)
+        cases = examples('number names', 'train', secrets.randbits(63), 11, model.inputSpace.scene_shape)
+        paired = [case for case in cases if case.task == 'paired word and feeling']
+        assert len(paired) == 11
+        teach(model, paired, model.getOptimizer())
+        assert len(seen) == len(set(seen)) == 11
+    finally:
+        model.End()

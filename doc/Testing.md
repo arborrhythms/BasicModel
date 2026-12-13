@@ -1820,3 +1820,50 @@ These selections overlap. Neither had a failure or skip. Loading the
 three-round naming student initialized the newly added terminal coordinates.
 Saving it again and loading a fresh model preserved all 22 individual
 responses exactly, including errors (3/11 and 1/11, respectively).
+
+### Number naming, presentation time and symbol overlap
+
+The number-names lesson presents two successive cases per quantity. A
+paired word and scalar share one call, then a scalar is presented alone.
+The reverse lesson presents the word alone. In a trace of 11 pairs and
+11 isolated cues, both writes of each pair hit the same percept-delay
+tick. The word had the interval [t, t+1), but the scalar had the empty
+interval [0, 0) on all 11 pairs. After stamping the joined scalar and
+its MTM observation with the presentation clock, 11/11 pairs had matching
+intervals and nonzero activity in both readings. Zero contributed a
+place without a value. This fixes a real attribution error. The opening
+Pi already joined simultaneous readings by their shared opening and did
+not inspect the faulty timestamp.
+
+To inspect a saved student on CPU, run
+`python bin/probe_symbol_colocation.py --model data/MM_early.xml --checkpoint "$run/naming.ckpt"`.
+The probe restores the same initial state for each opening and never
+supplies an answer. It compares each isolated word against the matching
+scalar and all ten nonmatches. It also switches each paired input to the
+next intensity cyclically while keeping the same word. The table shows
+median relative change in Euclidean norm under that switch, for the
+three-round student and its continuation after two more rounds.
+
+| Stage | Three rounds | Five rounds |
+|---|---:|---:|
+| Separate candidate readings | 2.098% | 1.870% |
+| Joined candidate lanes | 0.554% | 0.294% |
+| Pooled conceptual coordinates | 0.0411% | 0.0264% |
+| First Pi | 0.0259% | 0.00434% |
+| Next Sigma | 0.0257% | 0.00303% |
+
+The first Pi’s mean cosine was 0.995225 for matches and 0.995249 for
+nonmatches after three rounds. No named seat was active in these opening
+measurements. Explicitly expanding the two lanes of each symbol in an
+independent unit basis before Sigma changed no output by more than
+1.7e-6 across the two checkpoints. The symbol already has a column
+identity. Most of the loss of sensitivity here precedes the symbol read.
+These observations concern the anonymous candidate path on scalar lessons.
+They do not establish the cause for every modality or for named concepts.
+
+Bounded CPU runs `20261213-033424-b612cc` (16/16, 2.11 GiB) and
+`20261213-033532-aa63ad` (12/12, 1.72 GiB) passed with no skips. The
+selections overlap. The latter traced all eleven pairs through Teacher.
+After the timestamp correction the three-round student still scored 3/11
+and 1/11. A fresh save and reload reproduced each response exactly.
+This recheck did not retrain the original student.
