@@ -1811,7 +1811,28 @@ class Attends:
         from GroundedSequence import motor_partners
         partners = (motor_partners(owner, own.device) if has_act and
                     getattr(model.inputSpace, 'scene_shape', None) else None)
-        self._walk_state = SimpleNamespace(motor_partners=partners,
+        attention = getattr(model, 'attention_network', None)
+        opening = whole_opening = held
+        if has_act and forecasts is not None:
+            # The opening address is a sensory coordinate of its own.
+            # The independent current-field read still carries every unit.
+            readings = forecasts.observations
+            spans = forecasts.spans
+            width = min(readings.shape[1], spans.shape[1])
+            earliest = readings.new_zeros(readings.shape[:2], dtype=torch.bool)
+            if width:
+                start, end = spans[:, :width].unbind(-1)
+                sensed = (end > start) & readings[:, :width].ne(0).any((-1, -2))
+                first = start.masked_fill(~sensed, torch.iinfo(start.dtype).max).amin(1, keepdim=True)
+                earliest[:, :width] = sensed & (start == first)
+            cue = forecasts._context(readings, earliest)
+            ids = forecasts.allocated[:forecasts.basic_count]
+            opening = held.index_copy(1, ids, cue.to(held))
+            combined = forecasts._context(readings, torch.ones_like(earliest))
+            whole_opening = held.index_copy(1, ids, combined.to(held))
+        opening_context = (attention.opening_context(opening, whole_opening, memory)
+                           if has_act and attention is not None else None)
+        self._walk_state = SimpleNamespace(motor_partners=partners, opening_context=opening_context,
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
@@ -2057,7 +2078,10 @@ class Attends:
             places = record_rows(rounds.history.logits.shape[-1])
             stroke = encoded.proprio[:, places['stroke']]
             fill = None if motor_fill is None else encoded.proprio[:, places['motor_fill']]
-            attention = attention._replace(scores=s.attention_network.with_stroke(attention.scores, stroke, fill, encoded))
+            scores = s.attention_network.with_stroke(attention.scores, stroke, fill, encoded)
+            if fill is not None and s.opening_context is not None:
+                scores = s.attention_network.with_context(scores, s.opening_context, fill > 0)
+            attention = attention._replace(scores=scores)
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
             encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         rounds, operator, rows, rule, push, tree = rounds.choose(

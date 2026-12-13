@@ -61,6 +61,10 @@ def motor_presence(choices, lengths):
     need = average(torch.nn.functional.softplus(-margin), live & pending)
     # In greedy operation every remaining decision must stay below the
     # competing action. An average can hide an isolated positive margin.
-    excess = torch.where(live & ~pending, torch.nn.functional.softplus(margin), 0.)
+    # With no requested strokes even a single false positive changes
+    # the response from silence to speech. Learn a unit margin from the
+    # nearest competing action on these negative examples.
+    clearance = (lengths == 0).to(margin)[None]
+    excess = torch.where(live & ~pending, torch.nn.functional.softplus(margin + clearance), 0.)
     extra = torch.cat((excess, margin.new_zeros(1, margin.shape[1])), 0).amax(0)
     return need + extra

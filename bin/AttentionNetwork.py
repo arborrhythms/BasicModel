@@ -95,6 +95,7 @@ class AttentionNetwork(nn.Module):
         # hidden units. A cue distinguishing speech from silence can then
         # receive credit from the first decision at which it is perceived.
         self.field_feedback = nn.Parameter(torch.zeros(2, menu_size, encoding.fields_width))
+        self.opening_feedback = nn.Parameter(torch.zeros(menu_size, encoding.fields_width))
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
@@ -243,6 +244,26 @@ class AttentionNetwork(nn.Module):
                 op_layer._menu_seats,
             ).to(device=scores.device, dtype=scores.dtype)
         return scores
+
+    def opening_context(self, observed, whole, memory):
+        """Keep the opening's first observation in relation to its whole.
+
+        This timing cue is intrinsic to an opening. It does not move when
+        later training examples or other streams change their modality.
+        """
+        first = self.encoding.given(observed, memory).float()
+        combined = self.encoding.given(whole, memory).float()
+        delta = first - combined
+        return F.layer_norm(delta, (delta.shape[-1],))
+
+    def with_context(self, scores, opening, occupied):
+        """Keep the observed cue available while looks change the present focus."""
+        # The opening is the condition for starting a response. Once a
+        # stroke exists, the running cognitive state and painted feedback
+        # already score how to continue or stop it.
+        width = min(scores.shape[1], self.opening_feedback.shape[0])
+        context = F.linear(opening, self.opening_feedback[:width].to(opening)) * (~occupied[:, None])
+        return scores + F.pad(context.to(scores), (0, scores.shape[1] - width))
 
     def with_stroke(self, scores, stroke, fill=None, encoded=None):
         """The menu conditioned on the location and occupancy of the motor canvas."""
