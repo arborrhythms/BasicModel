@@ -74,8 +74,7 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         from PrependedSymbols import word_view
         examples = ('alpha gamma', 'beta delta')
         hidden_rows = []
-        # MTM nominates a form on its concept_mint_count-th reading (sigma-pi
-        # §21, rule 20): each example is read until its words exist.
+        # Observe each example before measuring its held-out word.
         from nomination_fixtures import readings_before_nomination
         for text in examples:
             readings_before_nomination(model, lambda: read(model, text))

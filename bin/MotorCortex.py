@@ -115,6 +115,9 @@ class MotorNetwork(nn.Module):
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
+        # Temporal contrast is measured in unit-normalized candidate
+        # coordinates. All receptive fields start at neutral pressure.
+        self.pressure = nn.Parameter(torch.zeros(32, self.query_width))
         self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
         self.current_gain = nn.Parameter(torch.zeros(self.query_width))
         self.where_scale = nn.Parameter(torch.zeros(WHERE_WIRES))
@@ -185,7 +188,7 @@ class MotorNetwork(nn.Module):
         return value.split((self.query_width, WHERE_WIRES), dim=-1)
 
     def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
-                         native_unit=None):
+                         native_unit=None, return_pressure=False):
         """Map live symbols into weighted concept activations ``[B, V, 2]``
         and ``.where``. ``encoded``: the round's shared encoding
         (:class:`LookNetwork.Encoded`), of which the fields' summaries, the
@@ -222,12 +225,20 @@ class MotorNetwork(nn.Module):
         emit_w = torch.sigmoid(logits + self.emit_bias.to(logits))
         evidence = sym_base[:, :V].to(logits)
         previous = getattr(cognitive_state, 'previous', None)
+        drive = F.normalize(q, dim=-1) * math.sqrt(self.query_width)
+        strength = torch.tanh(F.linear(drive, self.previous_gain[None])).to(logits)
+        previous_gain = torch.where(strength >= 0, strength, -strength)
         if previous is not None:
             # A vivid current observation can obscure a faint retained one.
             # The same cognitive state controls the two sources independently.
-            current_gain = 1 + torch.tanh(F.linear(q, self.current_gain[None])).to(logits)
-            previous_gain = torch.tanh(F.linear(q, self.previous_gain[None])).to(logits)
-            evidence = current_gain[..., None] * evidence + previous_gain[..., None] * previous[:, :V].to(logits)
+            # A source gain measures strength, never a sign change of a
+            # two-lane symbol. A negative first update used to send every
+            # retained-only row below the clamp and destroy its gradient.
+            # Choose the right derivative of magnitude at the silent start.
+            prior = previous[:, :V].to(logits)
+            shift = torch.tanh(F.linear(drive, self.current_gain[None])).to(logits)
+            current_gain = 1 + shift * prior.ne(0).any(-1).any(-1, keepdim=True)
+            evidence = current_gain[..., None] * evidence + previous_gain[..., None] * prior
         sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
         selected = torch.stack((sym_for * select_w, sym_against * select_w), dim=-1)
         proposed = torch.stack((emit_w, torch.zeros_like(emit_w)), dim=-1)
@@ -266,11 +277,36 @@ class MotorNetwork(nn.Module):
             pitch = (grid[1] - grid[0]).float().norm() / math.sqrt(WHERE_WIRES)
             offset = offset.to(grid_fallback) * pitch
         stroke_where = grid_fallback + offset
+        dense = getattr(cognitive_state, 'candidates', None)
+        pressure = q.new_ones(B, 1)
+        if dense is not None:
+            now, delayed = dense.to(logits).unbind(1)
+            # A signed change of source strength and a decision to make
+            # a quieter stroke are independent. Use overlapping radial
+            # features of the change in the two observations, multiplied
+            # by the same Sigma-Pi query as the other source gains.
+            change = (now - delayed).flatten(1).norm(dim=-1, keepdim=True)
+            bands = torch.arange(self.pressure.shape[0], device=q.device, dtype=q.dtype)
+            # Piecewise linear interpolation keeps an update local to
+            # adjacent distances. Softmax tails leaked a gradient into
+            # every band, even during an exact repeat.
+            location = (change * math.sqrt(now.shape[1])).clamp_max(len(bands) - 1)
+            profile = (1 - (location - bands).abs()).clamp_min(0)
+            adjustment = (profile * F.linear(drive, self.pressure)).sum(-1, keepdim=True)
+            pressure = (1 + adjustment).clamp_min(0)
+            query = q if q.shape[1] >= now.shape[1] else q.repeat(1, math.ceil(now.shape[1] / q.shape[1]))
+            weight = torch.sigmoid(query[:, :now.shape[1]] + self.select_bias)
+            shift = torch.tanh(F.linear(drive, self.current_gain[None])).to(logits)
+            gain = 1 + shift * delayed.ne(0).any(-1).any(-1, keepdim=True)
+            stroke = (gain[..., None] * now + previous_gain[..., None] * delayed) * weight[..., None]
+            motor_concepts = torch.cat((motor_concepts, torch.stack((stroke, torch.zeros_like(stroke)), 2)), 1)
+        if return_pressure:
+            return motor_concepts, stroke_where, pressure
         return motor_concepts, stroke_where
 
-    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None):
+    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None, return_pressure=False):
         return self.project_concepts(cognitive_state, encoded=encoded, count=count,
-                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit)
+                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit, return_pressure=return_pressure)
 
     def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
                text_grid=None):
@@ -288,22 +324,31 @@ class MotorNetwork(nn.Module):
             native_unit = owner.order_zero_field(unit_lanes, rows, range(sigma.nOutput))[:, 0, 0]
         else:
             native_unit = self.select_bias.new_zeros((sigma.nOutput, 2))
-        motor_concepts, stroke_where = self(
+        motor_concepts, stroke_where, pressure = self(
             cognitive_state,
             encoded=encoded,
             count=count,
             capacity=capacity,
             text_grid=text_grid,
-            native_unit=native_unit,
+            native_unit=native_unit, return_pressure=True,
         )
         n_vectors = int(owner.nVectors)
+        if getattr(cognitive_state, 'candidates', None) is not None:
+            dense_stroke = motor_concepts[:, n_vectors:, 0]
         V = int(motor_concepts.shape[1])
         if V < n_vectors:
             motor_concepts = F.pad(motor_concepts, (0, 0, 0, 0, 0, n_vectors - V))
         elif V > n_vectors:
             motor_concepts = motor_concepts[:, :n_vectors]
         lit = reverse(owner, motor_concepts.transpose(0, 1), rows, charted=True, present_only=True)
-        percepts, strength = strongest(rows, lit.amax(2))
+        activity = lit.amax(2)
+        if getattr(cognitive_state, 'candidates', None) is not None:
+            from CandidateField import reverse as candidate_reverse
+            activity = activity + candidate_reverse(sigma, dense_stroke, len(rows))
+        percepts, strength = strongest(rows, activity)
+        # Keep the chosen addresses even at zero pressure. The cursor and
+        # time band record an executed stroke independently of its intensity.
+        strength = strength * pressure.to(strength)
         if acting is not None:
             act_mask = acting.reshape(-1).bool().to(percepts.device)
             percepts = torch.where(act_mask[:, None], percepts, -1)

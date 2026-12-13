@@ -12692,9 +12692,6 @@ class ConceptualSpace(Space):
         if name == "word_ties":
             ConceptualSpace.word_ties.fset(self, value)
             return
-        if name == "word_sightings":
-            ConceptualSpace.word_sightings.fset(self, value)
-            return
         if name == "_mtm_placement_contexts":
             self._lexicon().placement_contexts = value
             return
@@ -12811,17 +12808,6 @@ class ConceptualSpace(Space):
     @word_ties.setter
     def word_ties(self, value):
         self._lexicon().word_ties = value
-
-    @property
-    def word_sightings(self):
-        return self._lexicon().sightings
-
-    @word_sightings.setter
-    def word_sightings(self, value):
-        self._lexicon().set_sightings(value)
-
-    def sight_word(self, key, reading):
-        return self._lexicon().sight(key, reading)
 
     def placement_contexts(self):
         return self._lexicon().placement_contexts
@@ -13151,12 +13137,11 @@ class ConceptualSpace(Space):
         # both ways, to be the same collection (ConceptualMatch.match).
         self.concept_match_part = float(TheXMLConfig.space(
             "ConceptualSpace", "conceptMatchPart"))
-        self.concept_mint_count = int(TheXMLConfig.space('ConceptualSpace', 'conceptMintCount', 3))
-        if not (self.concept_mint_count >= 1 and 0 < self.concept_use_floor < 1
+        if not (0 < self.concept_use_floor < 1
                 and 0 <= self.concept_part_floor < 1 and 0 < self.concept_match_part <= 1):
             raise ValueError('invalid familiar-tier parameters')
         if self.mtm is not None:
-            self.mtm.match_part, self.mtm.mint_count = self.concept_match_part, self.concept_mint_count
+            self.mtm.match_part = self.concept_match_part
 
 
         # Stage 10 PARALLEL reverse-roundtrip cache (doc/plans/
@@ -13350,8 +13335,6 @@ class ConceptualSpace(Space):
             section, "utilitySmoothing"))
         self.utility_min_count = int(TheXMLConfig.space(
             section, "utilityMinCount"))
-        self.admission_count = int(TheXMLConfig.space(
-            section, "admissionCount"))
         self.utility_prior_rate = float(TheXMLConfig.space(
             section, "utilityPriorRate"))
         # The identity radius is defined from the division threshold (one
@@ -14008,23 +13991,6 @@ class ConceptualSpace(Space):
         return tuple(result)
 
 
-    def _drain_chunk_proposal_slab(self):
-        """Move the tensor proposals of the finished presentation into the
-        host list ``_commit_chunk_admissions`` counts (eager, at Reset)."""
-        slab = getattr(self, "_chunk_prop_slab", None)
-        count = getattr(self, "_chunk_prop_count", None)
-        if not torch.is_tensor(slab) or not torch.is_tensor(count):
-            return
-        counts = count.detach().to("cpu").tolist()
-        rows = slab.detach().to("cpu").tolist()
-        proposals = self.__dict__.setdefault("_chunk_proposals", [])
-        for b, n in enumerate(counts):
-            for left, right, shared in rows[b][:int(n)]:
-                if left >= 0 and right >= 0:
-                    proposals.append((b, (int(left), int(right)), int(shared)))
-        self._chunk_prop_slab = torch.full_like(slab, -1)
-        self._chunk_prop_count = torch.zeros_like(count)
-
     def utility_counts(self):
         """Host-side counters, updated once per presentation at ``Reset``:
         ``n_c[concept]``, ``n_cf[concept][feature]``, ``n_f[feature]`` and
@@ -14101,78 +14067,12 @@ class ConceptualSpace(Space):
         for f in seen_f:
             cu["n_f"][f] = cu["n_f"].get(f, 0) + 1
 
-    def _commit_chunk_admissions(self):
-        """Admit a chunked phrase (contract 7) once it has recurred
-        ``admissionCount`` times and its utility gain over its members is
-        positive: a concept of its own, parts = the member concepts."""
-        self._drain_chunk_proposal_slab()
-        proposals = self.__dict__.pop("_chunk_proposals", None) or []
-        if not proposals:
-            return
-        hits = self.__dict__.setdefault("_chunk_hits", {})
-        admitted = self.__dict__.setdefault("_chunk_admitted", {})
-        need = int(getattr(self, "admission_count", 2) or 2)
-        for _b, members, _whole in proposals:
-            if members in admitted:
-                continue
-            hits[members] = hits.get(members, 0) + 1
-            if hits[members] < need:
-                continue
-            # Utility gain (contract 7): the phrase as a category, with its
-            # members as features, against the members' own utilities.  The
-            # phrase's counts are its recurrences (hits) among the
-            # presentations seen; its features are the two member concepts,
-            # each present in every phrase occurrence.
-            cu = self.utility_counts()
-            n = float(cu["n"]) if cu["n"] > 0 else 1.0
-            a = float(self.utility_smoothing)
-            p_phrase = (hits[members] + a) / (n + 2.0 * a)
-            gain_phrase = 0.0
-            for m in members:
-                p_fc = (hits[members] + a) / (hits[members] + 2.0 * a)   # ~1
-                p_f = (cu["n_c"].get(int(m), 0) + a) / (n + 2.0 * a)
-                gain_phrase += p_fc * p_fc - p_f * p_f
-            phrase_cu = p_phrase * gain_phrase
-            member_cu = [g for g in (self.category_utility(m) for m in members)
-                         if g is not None]
-            baseline = max(member_cu) if member_cu else 0.0
-            utility_gain = phrase_cu - baseline
-            self.__dict__.setdefault("_chunk_utility_gain", {})[members] = utility_gain
-            if utility_gain <= 0.0:
-                continue
-            # Credit the structural prior by score (contract 3 / 7): the
-            # gain moves the chunk logit, clipped, outside autograd.
-            prior = getattr(self, "chunk_prior", None)
-            if torch.is_tensor(prior):
-                with torch.no_grad():
-                    prior.add_(float(self.utility_prior_rate) * utility_gain).clamp_(-8.0, 8.0)
-            # Check for an existing fit first: a concept one order above the
-            # members whose entries read the same symbols.
-            orders = [_concept_alloc_of(self).order_of(int(m)) for m in members]
-            fit = (self.concept_fit(members, 1 + max(orders))
-                   if orders and min(orders) >= 0 else None)
-            if fit is not None:
-                admitted[members] = int(fit)
-                hits.pop(members, None)
-                continue
-            if not ConceptualSpace._automatic_concept_admitted(
-                    self, 1, reason="chunked phrase"):
-                continue
-            (A,) = ConceptualSpace._new_concepts(self, 1, context="chunked phrase")
-            for m in members:
-                self.add_part(A, ("sym", int(m)))      # a concept over concepts
-            self._populate_concept_weights(A)
-            # Admission assigns identity and parts, not a second code writer.
-            # The reserved dictionary row remains reconstruction-owned.
-            order = int(self._concept_source_order(A))
-            row = self._csw_concept_row(order, A)
-            if row is not None:
-                self.__dict__.setdefault("_chunk_rows", {})[members] = int(row)
-            admitted[members] = int(A)
-            hits.pop(members, None)
-        cached = getattr(self, "_chunk_row_table", None)
-        if torch.is_tensor(cached):
-            self.chunk_row_table(cached.device)
+    def _clear_chunk_proposals(self):
+        """Discard the sentence's transient provenance without minting a phrase."""
+        slab = getattr(self, '_chunk_prop_slab', None)
+        if torch.is_tensor(slab):
+            self._chunk_prop_slab = torch.full_like(slab, -1)
+            self._chunk_prop_count = torch.zeros_like(self._chunk_prop_count)
 
     def reserve_candidate_pools(self):
         # Implicit Pi/Sigma candidates live directly inside Layer instances;
@@ -14199,7 +14099,7 @@ class ConceptualSpace(Space):
         # state. Hard reset only (a soft reset is not a sentence boundary).
         if hard and not getattr(self, "_online_learning_frozen", False):
             self._commit_utility_counts()
-            self._commit_chunk_admissions()
+            self._clear_chunk_proposals()
             self._commit_autobind_from_stash()
             self.interpret.boundary()
             self._maybe_rebuild_optimizer_for_csw()
@@ -16219,7 +16119,9 @@ class ConceptualSpace(Space):
         :meth:`BasicPercepts.BasicPercepts.lookup`)."""
         basic = self.basic_percepts
         basic._refresh_pi()
-        rows = sorted(basic.promoted_rows)
+        # Sensory rows participate before any named concept exists.
+        rows = sorted(basic.promoted_rows.union(i for i in range(len(basic.index))
+                      if i not in basic.place_rows and i not in basic.conjunctions and not basic.is_value(i)))
         model = self._model
         from Occurrence import event_positions
         positions = event_positions(self, extents.shape[:2], device=extents.device)
@@ -16233,8 +16135,7 @@ class ConceptualSpace(Space):
             registry=getattr(model, 'where_registry', None),
             when_encoding=getattr(model, 'when_encoding', None),
             state_encoding=getattr(model, 'state_encoding', None))
-        # The occurrences at each place are met, and a place's row is
-        # nominated on the count that nominates a form.
+        # Record the native place evidence without allocating a concept.
         from Places import meet
         meet(self, bank, promoted=rows)
         return basic.prepare(bank)
@@ -17407,9 +17308,7 @@ class ConceptualSpace(Space):
             part_ids = tuple(part for part in parts if isinstance(part, int) and part >= 0)
             whole_ids = tuple(whole for whole in wholes if isinstance(whole, int) and whole >= 0)
             if part_ids and word_reading:
-                # The word's basic percept is the row MTM nominated, and the
-                # concept reads its column; an alternative percept of the
-                # same word joins that column.
+                # Link an explicitly declared symbol to its native percept.
                 percept = self.basic_percepts.reserve(part_ids, whole_ids, word=concept_id)
                 self.basic_percepts.promote(percept)
                 if not pole:
@@ -17627,18 +17526,6 @@ class ConceptualSpace(Space):
         no model reads at serial zero."""
         model = getattr(self, '_model', None)
         return (int(getattr(model, '_word_observation_serial', 0)), int(stream))
-
-    def nominates(self, key, reading=None):
-        """MTM nominates a row for ``key`` on its ``concept_mint_count``-th
-        distinct reading, one count under the form that every reader of the
-        form adds to; a reading is one sentence of one stream."""
-        if reading is None:
-            raise ValueError('a nomination counts readings: name the reading')
-        count = self.sight_word(key, reading)
-        if count < self.concept_mint_count:
-            return False
-        self.word_sightings.pop(key, None)
-        return True
 
     def prebuild_operator_concepts(self, names):
         return self._prebuild_declared(names, _concept_alloc_of(self).operator_concepts, 'operator', order=2)
@@ -22035,6 +21922,19 @@ class OutputSpace(Space):
         Zeros where the output has no readout (``architecture.outputIntensity``
         0)."""
         evidence, ids = pooled_over_readings(field, owner), field.concept_ids
+        candidates = getattr(field, 'candidates', None)
+        if self.field_readout is not None and candidates is not None and not owner.order_zero.nnz:
+            # No sparse sensory inputs yet. Pool the candidate Sigma's
+            # positive and negative responses in the same readout basis.
+            signed = (candidates[..., 0] - candidates[..., 1]).tanh()
+            lanes = torch.stack((signed.relu(), (-signed).relu()), -1)
+            pooled = lanes.amax(2).transpose(0, 1)
+            capacity = self.field_readout.in_features // 2
+            if pooled.shape[1] > capacity:
+                pooled = F.adaptive_avg_pool1d(pooled.transpose(1, 2), capacity).transpose(1, 2)
+            dense = F.pad(pooled, (0, 0, 0, capacity - pooled.shape[1]))
+            return self.field_readout(dense.flatten(1).to(self.field_readout.weight)).reshape(
+                evidence.shape[1], *self.outputShape)
         if self.field_readout is None or evidence.shape[0] == 0 or ids.numel() == 0:
             return evidence.new_zeros(evidence.shape[1], *self.outputShape)
         if ids.ndim == 1:

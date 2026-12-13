@@ -28,14 +28,13 @@ def test_nominated_place_definitions_survive_growth_precision_changes_and_restor
             torch.testing.assert_close(model.place_rows[row], point, rtol=0, atol=0)
 
 
-def test_each_nominated_place_keeps_only_its_prefix(monkeypatch):
+def test_each_native_place_keeps_only_its_prefix(monkeypatch):
     from types import SimpleNamespace
     import Places
     from BasicPercepts import BasicPercepts, WHERE_WIRES
 
     basic = BasicPercepts(None, 2, 1, 8)
-    owner = SimpleNamespace(basic_percepts=basic, nominates=lambda key, reading: True,
-                            reading=lambda b: b)
+    owner = SimpleNamespace(basic_percepts=basic)
     c = torch.zeros(2, 3, WHERE_WIRES)
     c[..., 0] = torch.tensor([[.2500001, .4, .2500002], [.4, .2500003, .5]])
     has = torch.tensor([[True, True, True], [False, True, True]])
@@ -129,12 +128,25 @@ def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_o
 
 
 def nominate(model, texts):
+    """Supply only the known lexical vocabulary assumed by these mechanism tests."""
     from test_item18_expect import read
-    from nomination_fixtures import readings_before_nomination
+    from nomination_fixtures import nominated_forms
+    texts = tuple(texts)
+    nominated_forms(model, texts)
     for text in texts:
-        readings_before_nomination(model, lambda: read(model, text))
-        read(model, text)
-        model.End()
+        try:
+            read(model, text)
+        finally:
+            model.End()
+
+
+def declared_places(model):
+    """The independently named place rows needed to request a place concept."""
+    from sensory_fixtures import declare_rows
+    owner = model._concept_owner()
+    declare_rows(owner, list(owner.basic_percepts.place_rows))
+    owner.admit_pending()
+    return places_of(model)
 
 
 def observe_runs(monkeypatch):
@@ -178,28 +190,26 @@ def places_of(model):
     return basic, concept
 
 
-def test_a_place_is_nominated_by_the_cone_and_brings_a_concept(tmp_path, monkeypatch):
-    """The occurrences met at a place are counted under one key; on the count
-    that nominates a form, the cone over them is a row with entries on the
-    where wires and no what. Each place brings a concept whose selected
-    order-zero inputs include that place. Other inputs depend on wiring
-    geometry, independent of shared word content."""
-    from taught_cut import taught
-    model = taught(lambda: model_for(tmp_path, monkeypatch))
+def test_place_cones_expose_sensory_rows_without_allocating_concepts(tmp_path, monkeypatch):
+    """A native place is available on first sight and stays unnamed on repetition."""
+    from test_item18_expect import read
+    model = model_for(tmp_path, monkeypatch)
     try:
-        one, two, lesson = minimal()
-        nominate(model, one + two + lesson)
-        basic, concept = places_of(model)
-        rows = sorted(basic.place_rows)
-        sigma = model._concept_owner().order_zero
-        assert rows and set(rows) == set(concept)
-        assert all(len(point) == 2 for point in basic.place_rows.values())
-        pairs = set(sigma.entry_pairs())
-        assert all((concept[row], row) in pairs for row in rows)
+        owner = model._concept_owner()
+        before = set(owner._concept_allocator.concepts)
+        with torch.no_grad():
+            for _ in range(6):
+                read(model, 'Felix')
+                basic, concept = places_of(model)
+                rows = set(basic.place_rows)
+                assert rows and rows <= basic.promoted_rows
+                assert not concept
+                assert set(owner._concept_allocator.concepts) == before
+                assert all(len(point) == 2 for point in basic.place_rows.values())
+                model.End()
         for row in range(len(basic.index)):
-            if row in basic.place_rows:
-                continue
-            assert not any(key[0] == 'where' for key in basic.pi.row_members(row))
+            if row not in rows:
+                assert not any(key[0] == 'where' for key in basic.pi.row_members(row))
     finally:
         model.End()
 
@@ -218,7 +228,7 @@ def test_a_place_concept_asked_lights_its_own_readings_band(tmp_path, monkeypatc
         read(model, 'This is Felix.')
         model.End()
         owner, bank = model._concept_owner(), banks[-1]
-        basic, concept = places_of(model)
+        basic, concept = declared_places(model)
         perception = basic.read_bank(bank)
         start = bank.where[0, :, 0]
         checked = 0
@@ -258,7 +268,7 @@ def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
     monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     try:
         nominate(model, ('This is Felix.', 'That is Ciao.', 'Here is Felix.', 'Who is there?'))
-        basic, concept = places_of(model)
+        basic, concept = declared_places(model)
         asked = []
         read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=.01))
         model.End()

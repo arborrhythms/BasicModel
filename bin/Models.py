@@ -4315,7 +4315,7 @@ class BaseModel(Mereology, nn.Module):
             "_concept_admission_drops",
             # Fold-ladder plan (contracts 4, 6, 7): utility counts, phrase
             # hits / admissions / rows / gains ride the checkpoint.
-            "_cu", "_chunk_hits", "_chunk_admitted", "_chunk_rows",
+            "_cu", "_chunk_admitted", "_chunk_rows",
             "_chunk_utility_gain",
         )
         legacy_ws_fields = ("_standalone_run_bytes",)
@@ -11297,7 +11297,10 @@ class BasicModel(BaseModel):
                 field = construction.answer_field
                 if isinstance(field, MotorCortex):
                     ma = field.motor_activity
-                    painted = ma is not None and ma.shape[1] > row and bool(ma[:, row].any())
+                    # A deliberate zero-pressure act still has an occupied
+                    # time slot. An untouched buffer has no such slot.
+                    painted = ma is not None and ma.shape[1] > row and bool(
+                        ma[:, row].any() | (field.when[row, :, 0] >= 0).any())
                 else:
                     painted = True
                 if not painted:
@@ -18375,8 +18378,7 @@ class BasicModel(BaseModel):
             concept_dim=_mtm_host.concept_dim,
         )
         self.mtm._owner = weakref.ref(_mtm_host)
-        self.mtm.match_part, self.mtm.mint_count = (
-            _mtm_host.concept_match_part, _mtm_host.concept_mint_count)
+        self.mtm.match_part = _mtm_host.concept_match_part
         for _cs_stage in self.conceptualSpaces:
             object.__setattr__(_cs_stage, '_mtm_ref', weakref.ref(self.mtm))
         _stm_owner_ref = weakref.ref(_mtm_host)
@@ -19825,8 +19827,7 @@ class BasicModel(BaseModel):
         """Pure, fixed-shape bookkeeping of one top-2 fold (contract 7):
 
         * a ``chunk`` chosen on a same-whole pair whose units carry concept
-          ids is appended to the proposal slab (counted and possibly admitted
-          at ``Reset``);
+          ids is recorded for the current presentation only;
         * an already admitted pair yields its phrase row (``-1`` otherwise);
         * the provenance slab folds (shared whole/clause kept, else ``-1``).
 
@@ -23124,6 +23125,11 @@ class BasicModel(BaseModel):
                     # The reading's choices are each credited by the clause
                     # its rounds led to.
                     from Language import round_cost
+                    # Already realized, detached answer cost from SentenceCredit.
+                    # A path without an answer has no motor feedback.
+                    looks._answer_charge = (parts[:, 2] if path.construction is not None
+                                            and getattr(self, '_sentence_answer_questions', None) else None)
+                    looks._answer_construction = path.construction
                     credited = looks.clause_credit(round_cost())
                     if credited is not None:
                         from SentenceCredit import segment_score_function

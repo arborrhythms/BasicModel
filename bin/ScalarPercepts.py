@@ -38,7 +38,7 @@ def perceive(owner, value):
     felt = _felt(owner, value)
     if not float(felt) > 0:
         return None
-    # The value beside the words is promoted at first sight.
+    # Expose the native sensory row without declaring a concept.
     return owner.basic_percepts.promote(owner.basic_percepts.perceive_value(felt.to(owner.basic_percepts.value_codes)))
 
 
@@ -64,14 +64,13 @@ def commit(model, sid, active):
     for batch, reading in present.items():
         if not bool(active[batch]):
             continue
-        # Each form once, in reading order: the order makes objects.
+        # Record a paired observation once per form.
         for form in dict.fromkeys(model._attention_forms[0][batch]):
             word = owner.interpret.word_for_form(form)
             if word is not None and form:
                 args = (word, reading['percept'], reading['occurrence'])
                 if getattr(getattr(owner, 'order_zero', None), 'reading', False):
-                    # A newly minted collection reads its member immediately.
-                    # Its Sigma cannot admit that member until backward ends.
+                    # Updating an existing collection must wait for backward.
                     owner.__dict__.setdefault('_pending_scalar_views', []).append((*args, batch))
                 else:
                     collect(owner, *args, stream=batch)
@@ -184,6 +183,15 @@ def join(model, sid, field):
             present = model._scalar_present = {}
         present[batch] = dict(candidate=key, occurrence=reference, percept=percept, point=point)
         points[batch, 0] = point
+    if present and owner.percept_delay:
+        # The scalar joins after the text and image. Keep its presence in
+        # the same tick and stream as the other native percepts.
+        rows = sorted({item['percept'] for item in present.values()})
+        lanes = points.new_zeros(len(rows), B, 1, 2)
+        index = {row: i for i, row in enumerate(rows)}
+        for batch, item in present.items():
+            lanes[index[item['percept']], batch, 0, 0] = 1.
+        owner.delayed_percepts(lanes, rows, present_only=True)
     scalar = reading(owner, points)
     # The modalities share concept identities, but retain separate readings.
     ids = sorted({int(cid) for source in (field, scalar) for cid in source.concept_ids.flatten() if int(cid) >= 0})

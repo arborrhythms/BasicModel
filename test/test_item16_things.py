@@ -186,14 +186,13 @@ def test_e5_recurrence():
     model.train()
     image = _image(_run((3, 2), [.2, .5, .2]))
     seen = []
-    for time in range(owner.concept_mint_count):
+    for _ in range(6):
         model.forward(image)
         seen.append({row: (bool(basic.promoted[row]), owner.concept_of_basic_percept(row)) for row in basic.things})
-    print(dict(mint_count=owner.concept_mint_count, seen=seen))
+    print(dict(observations=len(seen), seen=seen))
     (row, (promoted, concept)), = seen[0].items()
-    assert not promoted and concept is None
-    assert all(s[row] == (False, None) for s in seen[:-1])
-    assert seen[-1][row][0] and seen[-1][row][1] is not None
+    assert promoted and concept is None
+    assert all(s == {row: (True, None)} for s in seen)
 
 
 # -- E6: the limit -------------------------------------------------------------------
@@ -325,7 +324,7 @@ def test_e7_put_back_with_a_sentence(tmp_path, monkeypatch):
 def test_e8_the_corpus(tmp_path, monkeypatch):
     """Over the categories whose images hold things wider than a place, in
     their train split: the number of things, and of their rows, and of the
-    rows met in as many images as nominates. Reported, on the scene model's
+    rows met in multiple images. Reported, on the scene model's
     box and widths, in a table of basic percepts of its own (the model's has
     room for a lesson, not a corpus)."""
     import felt_world_corpus as felt
@@ -336,7 +335,6 @@ def test_e8_the_corpus(tmp_path, monkeypatch):
     try:
         owner = model._concept_owner()
         registry, basic = model.where_registry, owner.basic_percepts
-        mint = owner.concept_mint_count
         width = int(TheXMLConfig.get('architecture.intensityPartSigma'))
         lo = registry.slices['scene'][0]
         origin = registry.boxes['scene'][0]
@@ -366,11 +364,11 @@ def test_e8_the_corpus(tmp_path, monkeypatch):
                     met[row] = met.get(row, 0) + 1
             if rows:
                 report[entry['category']] = dict(images=len(scenes), things=int((things >= 0).sum()),
-                                                 rows=len(rows), nominated=sum(n >= mint for n in rows.values()))
+                                                 rows=len(rows), repeated=sum(n > 1 for n in rows.values()))
         total = dict(things=sum(r['things'] for r in report.values()), rows=len(met),
-                     nominated=sum(n >= mint for n in met.values()))
-        print(dict(intensityPartSigma=width, mint_count=mint, categories=sorted(report), by_category=report,
+                     repeated=sum(n > 1 for n in met.values()))
+        print(dict(intensityPartSigma=width, categories=sorted(report), by_category=report,
                    all=total))
-        assert report and total['things'] >= total['rows'] >= total['nominated']
+        assert report and total['things'] >= total['rows'] >= total['repeated']
     finally:
         model.End()

@@ -278,6 +278,11 @@ class SharedEncoding(_CodebookBank, nn.Module):
             self.fields_width = 4 * self.rows
             self.stm_width = STMChunks.request_width(*self.stack)
 
+        from util import TheXMLConfig
+        self.dense_width = (4 * int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+                            if language is not None and int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4 else 0)
+        self.fields_width += self.dense_width
+
     def clear_caches(self):
         """Release the cached codebook rows and field summaries."""
         self._inv_norm_cache = None
@@ -309,14 +314,20 @@ class SharedEncoding(_CodebookBank, nn.Module):
             self._field_cache[slot] = (key, field, centroids, masses)
         return centroids, masses
 
-    def given(self, symbols, primed):
+    def given(self, symbols, primed, candidates=None):
         """The two fields' summaries ``[B, fields_width]``: the centroids of
         ``symbols`` and of ``primed``, then their log masses."""
         if self.concept_dim > 0:
             now, mass_now = self._summary(symbols, 'symbols')
             before, mass_before = self._summary(primed, 'primed')
-            return torch.cat((now, before, mass_now, mass_before), dim=-1)
-        return torch.cat((symbols.flatten(1), primed.flatten(1)), -1)
+            fields = torch.cat((now, before, mass_now, mass_before), dim=-1)
+        else:
+            fields = torch.cat((symbols.flatten(1), primed.flatten(1)), -1)
+        if self.dense_width:
+            dense = (fields.new_zeros(len(fields), self.dense_width) if candidates is None
+                     else candidates.flatten(1).to(fields))
+            fields = torch.cat((fields, dense), -1)
+        return fields
 
     def stm(self, stack, like):
         """The STM tree ``stack`` (:class:`Memory.STMChunks`) as the three
@@ -382,7 +393,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         """The round's :class:`Encoded` from the :class:`CognitiveState` and
         the STM tree ``stack``."""
         base = cognitive_state.effective_base
-        fields = self.given(cognitive_state.symbols[:, :base, :], cognitive_state.primed[:, :base, :])
+        fields = self.given(cognitive_state.symbols[:, :base, :], cognitive_state.primed[:, :base, :], getattr(cognitive_state, 'candidates', None))
         tail = (self._tail_features(cognitive_state, fields.device, fields.dtype)
                 if int(cognitive_state.bind_slots) > 0 else None)
         proprio = cognitive_state.proprio_slice[..., 0] if int(cognitive_state.proprio_slots) else None
@@ -649,7 +660,7 @@ def prepare_place_axes(bank):
         object.__setattr__(bank, 'place_axes', place_axes(bank))
 
 
-def spatial_match(bank, direction, *, readings=None, choose_extent=True):
+def spatial_match(bank, direction, *, readings=None, choose_extent=True, activity=None):
     """Apply the request to observed parts, or to the first requested reading spans."""
     from BasicPercepts import WHERE_WIRES, when_of
     size = bank.span.shape[1] if readings is None else readings
@@ -660,6 +671,17 @@ def spatial_match(bank, direction, *, readings=None, choose_extent=True):
     axes = bank.place_axes if bank.place_axes is not None else place_axes(bank)
     if axes is not None:
         start, end = axes[0 if readings is None else 1]
+        if activity is not None and bank.span.shape[1]:
+            # A consumed occurrence has no activity. Express both the
+            # current readings and their forecast in the same remaining
+            # field of view. On a constant axis keep the original scale.
+            reference = axes[0][0]
+            live = ((activity > 0) & (bank.span[..., 1] > bank.span[..., 0]))[..., None]
+            center = (reference * live).sum(1, keepdim=True) / live.sum(1, keepdim=True).clamp_min(1)
+            scale = ((reference - center).abs() * live).amax(1, keepdim=True)
+            scale = torch.where(scale > torch.finfo(scale.dtype).eps, scale, 1.)
+            start = (start - center) / scale
+            end = end / scale
         score = (start[:, :size] * position[:, None]).sum(-1)
         if choose_extent:
             score = score + (end[:, :size] * extent[:, None]).sum(-1)

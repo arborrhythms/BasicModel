@@ -123,6 +123,9 @@ def test_untouched_motor_cortex_costs_more_than_emitted_silence(model):
         motor_activity=torch.zeros(0, 1, 1),
     )
     untouched = replace(single(SILENCE), answer_field=empty_motor)
+    muted = replace(untouched, answer_field=replace(empty_motor, when=torch.zeros_like(empty_motor.when)))
+    assert cost(model, muted, '') == cost(model, single(SILENCE), '') < cost(model, untouched, '')
+    assert cost(model, muted, WANTED) == 1.
     emitted_spaces = single(spoken(' ' * len(WANTED)))
     exact = single(spoken(WANTED))
 

@@ -27,7 +27,7 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
         objects = [value_of(model, level) for level in levels]
         assert None not in ids + objects
         assert all(owner.interpret.referent(word) is None for word in ids)
-        for _ in range(owner.concept_mint_count + 1):
+        for _ in range(4):
             present(model, words)
             present(model, pixels)
         model.dispatch_per_row_reset([True, True])
@@ -104,31 +104,40 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
         model.End()
 
 
-def test_direction_and_competing_successors_control_consolidation():
+def test_reciprocal_transitions_preserve_direction_and_competition_without_publication(monkeypatch):
+    from collections import Counter
     from types import SimpleNamespace
-    from GroundedSequence import consolidate, record
+    from GroundedSequence import keep
     from architecture import WHEN_WIRES, WHERE_WIRES
     from part_fixtures import native_store
 
     width = WHERE_WIRES + WHEN_WIRES + 4
     points = torch.eye(width)[:3]
     store, (word, obj, foil) = native_store(width, capacity=32, points=points, percept_width=width)
-    published = []
-    reader = SimpleNamespace(_word_definition_ids=lambda: {word}, concept_mint_count=2,
-        definitions=SimpleNamespace(objects=lambda _: ()),
-        interpret=SimpleNamespace(define=lambda a, b: published.append((a, b))))
-    by_id = dict(zip((word, obj, foil), points))
-    def observe(source, target):
-        ends = [record(store, by_id[cid], cid) for cid in (source, target)]
-        store.parts.add_transition(*ends)
-        consolidate(reader, store, source, target)
-
-    for _ in range(2):
-        observe(word, foil)
-        observe(word, obj)
-    assert not published
-    observe(obj, word)
-    observe(obj, word)
-    assert not published  # Two possible successors still have equal support.
-    observe(word, obj)
-    assert published == [(word, obj)]
+    owner = store.owner()
+    monkeypatch.setattr(owner, '_word_definition_ids', lambda: {word})
+    monkeypatch.setattr(owner.interpret, 'define', lambda *a: pytest.fail('transitions published a definition'))
+    from BasicPercepts import BasicPercepts
+    basic = BasicPercepts(None, 4, 4, 16)
+    basic.bind(None)
+    object.__setattr__(owner, '_basic_percepts', basic)
+    pixels = {cid: basic.perceive_intensity(value) for cid, value in ((obj, .25), (foil, .75))}
+    for cid, atom in pixels.items():
+        owner._concept_allocator.brought[atom] = owner._concept_row_of(cid)
+    data = SimpleNamespace(scene_shape=(1, 1), _scalar_values=None)
+    model = SimpleNamespace(inputSpace=data, _concept_owner=lambda: owner, idea_transitions=False,
+        symbolSpace=SimpleNamespace(ltm_store=store),
+        where_registry=SimpleNamespace(band=lambda _: torch.zeros(WHERE_WIRES)))
+    sequence = (word, foil, word, obj, word, foil, word, obj, word, obj)
+    for cid in sequence:
+        named = cid == word
+        data._scenes = [None if named else [[0, 0, 0, 1]]]
+        data._scene_value_reading = None if named else (torch.tensor([[pixels[cid]]]), torch.tensor([[0]]))
+        model._attention_forms = (None, None, None, torch.tensor([[named]]))
+        model._attention_word_concepts = torch.tensor([[word if named else -1]])
+        keep(model, training=True)
+    pairs = store.parts.reference_pairs(sorted(store.parts.transition_rows()))
+    actual = Counter(tuple(store.referent_of(store.index_of_row(end[1]))[1] for end in pair)
+                     for pair in pairs.values())
+    assert actual == Counter(zip(sequence, sequence[1:]))
+    assert owner.definitions.objects(word) == ()

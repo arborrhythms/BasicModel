@@ -257,7 +257,6 @@
            Live by default (0.05); 0 restores pure decay+bump. -->
       <!-- Discover concepts in a row pool by witnessed context and use. -->
       <xs:element name="attentionPromotion" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="conceptMintCount" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="conceptUseFloor" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptMatchPart" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptPartFloor" type="unitInterval" minOccurs="0"/>
@@ -1183,7 +1182,6 @@
            trusted, and the recurrence count before a candidate is admitted. -->
       <xs:element name="utilitySmoothing" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="utilityMinCount" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="admissionCount" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="utilityPriorRate" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Identity radius for admission; defaults to sqrt(WholeSpace.lbgThreshold). -->
       <xs:element name="admissionRadius" type="nonNegativeFloat" minOccurs="0"/>
@@ -1276,7 +1274,6 @@
       <xs:element name="perWordStemSerial" type="xs:boolean" minOccurs="0"/>
       <!-- Per-space override of architecture.attentionPromotion. -->
       <xs:element name="attentionPromotion" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="conceptMintCount" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="conceptUseFloor" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptMatchPart" type="unitInterval" minOccurs="0"/>
       <xs:element name="conceptPartFloor" type="unitInterval" minOccurs="0"/>

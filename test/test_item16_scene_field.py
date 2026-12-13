@@ -87,9 +87,18 @@ def present(model, rows, *, train=True):
 
 
 def known(model, rows):
-    """Each row presented as often as nominates a form, and once more."""
-    for _ in range(model._concept_owner().concept_mint_count + 1):
-        present(model, rows)
+    """Provide the independent known inputs of a mechanism test, with no associations."""
+    from nomination_fixtures import nominated_forms
+    from sensory_fixtures import declare_rows
+    from ImagePercepts import image_rows
+    texts = [row['text'] for row in rows if row.get('text')]
+    if texts:
+        nominated_forms(model, texts)
+    present(model, rows)
+    if any(row.get('scene') for row in rows):
+        declare_rows(model._concept_owner(), image_rows(model))
+        model._concept_owner().admit_pending()
+    present(model, rows)
 
 
 def scene_range(model):

@@ -96,11 +96,10 @@ class TestAutobindFiresFromCS(unittest.TestCase):
     """Calling ``cs._maybe_autobind_words`` directly admits a word form for
     the supplied percept ids."""
 
-    def test_autobind_admits_a_word_form(self):
+    def test_autobind_only_recognizes_a_declared_form(self):
         m = _make_radix_model()
         ps = m.perceptualSpace
         ps_store = ps.percept_store
-        ws = m._concept_owner()
         # Use the FIRST conceptualSpace stage (stage_idx == 0) where the
         # production autobind fires. NB: since the 2026-06-03 fullgraph
         # refactor it fires from cs.Reset (sentence boundary), not mid-
@@ -119,17 +118,17 @@ class TestAutobindFiresFromCS(unittest.TestCase):
         size_before = len(_concept_alloc_of(cs).word_forms)
         extent = len(ps_store.bytes_for(pid))
         cs.wholeSpace_ref._staged_analysis_spans = torch.tensor([[[0, extent]]])
-        # MTM nominates the form on its concept_mint_count-th reading
-        # (sigma-pi §21, rule 20): the autobind runs once in each reading.
-        for _ in range(ws.concept_mint_count):
+        for _ in range(8):
             m.begin_reading()
             cs._maybe_autobind_words(pid_grid, vec_event,
                 tile_spans=[[(0, extent)]], percept_store=ps_store)
-        size_after = len(_concept_alloc_of(cs).word_forms)
-        self.assertGreater(
-            size_after, size_before,
-            "autobind from CS should have admitted a native word concept",
-        )
+            self.assertEqual(len(_concept_alloc_of(cs).word_forms), size_before)
+            self.assertNotIn(pid, getattr(cs, '_recognized_words', {}).values())
+        form = ps_store.bytes_for(pid).decode()
+        cs.interpret.declare_word([pid], cs.wholeSpace_ref.property_rows_for_bytes(form), form=form)
+        cs._maybe_autobind_words(pid_grid, vec_event,
+            tile_spans=[[(0, extent)]], percept_store=ps_store)
+        self.assertGreater(len(_concept_alloc_of(cs).word_forms), size_before)
         # The autobind set on CS should track the pid.
         bound = set(getattr(cs, '_recognized_words', {}).values())
         self.assertIsNotNone(bound)

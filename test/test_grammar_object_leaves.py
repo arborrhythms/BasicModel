@@ -37,10 +37,8 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
     take_no_rule(model, monkeypatch)
     model.eval()
     texts = ['hello world', 'hello there', 'loving world', 'loving there']
-    # MTM nominates the words on their concept_mint_count-th reading
-    # (sigma-pi §21, rule 20); the readings before it deposit no word.
-    from nomination_fixtures import readings_before_nomination
-    readings_before_nomination(model, lambda: model(model.inputSpace.prepInput(texts)))
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, texts)
     seen = []
     push = ShortTermMemory.functional_push_step_masked
     def observed(state, idea, gate, order, grammar_order, row, activation):

@@ -20,14 +20,18 @@ def test_shared_value_does_not_mix_two_words_definition_views(named_scalar_model
         model.wholeSpace.property_rows_for_bytes(form), key=form)[0]
         for form in ('epsilon', 'zeta')]
     reference = ('bp', perceive(owner, 4.))
-    for view in range(6):
+    for _ in range(6):
         for word in words:
-            observe(owner, word, 4., reference, stream=0)
-        if view + 1 < owner.concept_mint_count:
-            assert all(not objects(owner, word) for word in words)
+            assert observe(owner, word, 4., reference, stream=0) is None
+        assert all(not objects(owner, word) for word in words)
+    # An explicitly supplied shared object still has independent testimony.
+    from sensory_fixtures import declare_collection
+    obj = declare_collection(owner, words[0], reference[1])
+    declare_collection(owner, words[1], reference[1], obj=obj)
+    for _ in range(6):
+        for word in words:
+            assert observe(owner, word, 4., reference, stream=0) == obj
     identities = [objects(owner, word)[0] for word in words]
-    # The second word is tied to the object the first made, which already
-    # reads the percept wholly; each tie keeps its own six views.
     assert len(set(identities)) == 1
     from WordTies import ties
     for word, identity in zip(words, identities):
@@ -165,6 +169,8 @@ def test_text_uses_the_same_percept_collection_reader(named_scalar_model, monkey
         model.wholeSpace.property_rows_for_bytes('delta'), key='delta')
     source = owner.interpret.word_for_form('alpha')
     percept = owner.basic_percepts.words[source]
+    from sensory_fixtures import declare_collection
+    declare_collection(owner, word, percept)
     for view in range(6):
         from MemberRead import read
         store = model.symbolSpace.ltm_store
@@ -186,7 +192,7 @@ def test_text_uses_the_same_percept_collection_reader(named_scalar_model, monkey
     assert field.evidence[field.concept_ids == identity, 0, 0, 0].item() > 0
 
 
-def test_percept_reference_promotes_without_an_event_row(named_scalar_model):
+def test_known_percept_reference_without_an_event_row(named_scalar_model):
     from ScalarPercepts import observe, perceive
     model, _ = named_scalar_model
     owner = model._concept_owner()
@@ -195,8 +201,11 @@ def test_percept_reference_promotes_without_an_event_row(named_scalar_model):
         model.wholeSpace.property_rows_for_bytes('delta'), key='delta')
     percept = perceive(owner, 2.)
     reference = ('bp', percept)
-    for _ in range(owner.concept_mint_count):
+    from sensory_fixtures import declare_collection
+    declared = declare_collection(owner, word, percept)
+    for _ in range(6):
         identity = observe(owner, word, 2., reference, stream=0)
+        assert identity == declared
     assert identity is not None
     assert owner._concept_allocator.order_of(identity) == 0
     row = owner._concept_row_of(identity)
@@ -236,7 +245,7 @@ def test_value_collection_restores_through_the_integrated_checkpoint(
         restored.symbolSpace.soft_reset()
 
 
-def test_repeated_scalar_observations_admit_collection_after_the_open_read(named_scalar_model, monkeypatch):
+def test_repeated_scalar_observations_keep_evidence_without_admission_after_open_read(named_scalar_model, monkeypatch):
     from ScalarPercepts import commit, perceive
     from PerceptCollections import definitions, objects
     model, _ = named_scalar_model
@@ -251,11 +260,14 @@ def test_repeated_scalar_observations_admit_collection_after_the_open_read(named
     monkeypatch.setattr(model, '_scalar_present', {0: dict(percept=percept, occurrence=('bp', percept))}, raising=False)
     owner._open_read()
     assert owner.order_zero.reading
-    for _ in range(owner.concept_mint_count):
+    before = definitions(owner)
+    for _ in range(6):
         commit(model, 0, torch.tensor([True]))
     assert not objects(owner, word)
     owner.admit_pending()
-    obj, = objects(owner, word)
-    row = owner._concept_row_of(obj)
-    assert percept in [p for p, _ in definitions(owner)[row]]
+    assert not objects(owner, word)
+    assert definitions(owner) == before
+    entry, = [entry for entry in owner.mtm.entries.values() if entry.refinement.get('defining_word') == word]
+    assert entry.count == 6 and entry.symbol is None
+    assert entry.refinement['members'] == ((('bp', percept), ('bp', percept)),)
     assert not getattr(owner, '_pending_scalar_views', ())

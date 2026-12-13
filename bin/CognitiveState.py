@@ -60,6 +60,8 @@ class CognitiveState(NamedTuple):
     bind_slots: int = 0
     proprio_slots: int = 0
     percept_slots: int = 0
+    # Dense order-zero rows at this observation and its predecessor.
+    candidates: Optional[torch.Tensor] = None
 
     @classmethod
     def from_open(
@@ -313,6 +315,7 @@ class CognitiveState(NamedTuple):
             bind_slots=self.bind_slots,
             proprio_slots=self.proprio_slots,
             percept_slots=self.percept_slots,
+            candidates=None if self.candidates is None else self.candidates.detach(),
         )
 
     def lit_symbols(self, owner) -> torch.Tensor:

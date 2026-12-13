@@ -17,11 +17,12 @@ def test_mixing_reconstruction_keeps_non_ascii_percepts_in_the_target(tmp_path, 
         # Fits the unchanged six-unit XOR fixture without truncation.
         surface = 'café '
         raw = torch.tensor([list(surface.encode('utf-8'))], dtype=torch.long)
-        # MTM nominates the word on its concept_mint_count-th reading
-        # (sigma-pi §21, rule 20): the staging is read once in each reading.
-        for _ in range(model._concept_owner().concept_mint_count):
-            model.begin_reading()
-            model._lex_embed_stem(raw)
+        word = surface.strip().encode('utf-8')
+        owner = model._concept_owner()
+        owner.interpret.declare_word(model.perceptualSpace.percept_store.spell_out(word),
+                                     model.wholeSpace.property_rows_for_bytes(word), form=word)
+        model.begin_reading()
+        model._lex_embed_stem(raw)
         isp = model.inputSpace
         from PrependedSymbols import lookup_view, word_view
         target = [bytes(v[m].tolist()) for v, m in
@@ -75,10 +76,12 @@ def test_mixing_reconstruction_stages_words_surfaces_and_occurrences(tmp_path, m
     config.write_text(xml.replace('<training>', '<training><reconstructInLoop>true</reconstructInLoop>', 1))
     model, _, _ = _fresh_model(str(config))
     try:
-        raw = model.inputSpace.prepInput(['hello world', 'hello there', 'loving world', 'loving there'])
-        for _ in range(model._concept_owner().concept_mint_count):
-            model.begin_reading()
-            model._lex_embed_stem(raw)
+        texts = ['hello world', 'hello there', 'loving world', 'loving there']
+        from nomination_fixtures import nominated_forms
+        nominated_forms(model, texts)
+        raw = model.inputSpace.prepInput(texts)
+        model.begin_reading()
+        model._lex_embed_stem(raw)
         isp = model.inputSpace
         from PrependedSymbols import lookup_view, word_view
         model._validate_reconstruction_bank()

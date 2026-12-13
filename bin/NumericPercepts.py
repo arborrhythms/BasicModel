@@ -42,18 +42,12 @@ class NumericPercepts:
         """Each place and the bracket over the input are readings. The input
         is an image's bank: each place whose intensity is above zero is an
         occurrence of the basic percept of intensity whose region holds it.
-        A basic percept and its places are met, and each is nominated on the
-        count that nominates a form and brings its concept then; so is each
-        thing, adjacent atoms within the aperture, each an occurrence with a
-        reading of its own (:meth:`BasicPercepts.BasicPercepts.with_things`);
-        the promoted rows are read by the Pi over values, no value's row over
-        more places than the aperture holds, and the order-zero Sigma reads
-        them through the one Not on the current observation. The definitions above order zero are
-        closed, and with the delay each concept's activation is kept for the
-        step."""
+        The native value, place and shape rows participate immediately.
+        The Pi over values reads these rows within the aperture, and the
+        order-zero Sigma receives their presence without any nomination.
+        """
         from FieldProjection import inventory, close
-        from FamiliarTier import observe_intersection
-        from Places import meet, nominate
+        from Places import meet, register_percepts
         owner = self.model._concept_owner()
         raw = inputs.reshape(len(inputs), -1)
         values = intensities(raw if raw.is_floating_point() else raw.float())
@@ -64,50 +58,25 @@ class NumericPercepts:
         axes = torch.arange(A, device=values.device)
         places = self.model.where_registry.intervals('numeric', axes.expand(B, -1))
         percepts = basic.perceive_intensities(values)
-        nominate(owner, percepts, 'value')
+        register_percepts(basic, percepts)
         bank = basic.value_bank(values, places, registry=self.model.where_registry,
                                 when_encoding=self.model.when_encoding,
                                 time=self.model.present())
         meet(owner, bank)
         # The things, runs of touching places, after the places are met.
         bank, things = basic.with_things(bank, percepts)
-        nominate(owner, things, 'thing')
-        nominated = sorted(basic.promoted_rows)
-        bank = replace(bank, rows=tuple(nominated), codes=basic.bank_codes(nominated).to(values.device))
+        register_percepts(basic, things)
+        sensory = sorted(basic.promoted_rows)
+        bank = replace(bank, rows=tuple(sensory), codes=basic.bank_codes(sensory).to(values.device))
         self.model.perceptualSpace.set_sentence_bank(bank)
-        presence = basic.read_bank(bank).values
-        if self.model.training:
-            # Record joint place support in MTM. Repetition alone does
-            # not add a basic percept or promote a new concept.
-            concepts = {index: owner.concept_of_basic_percept(row) for index, row in enumerate(nominated)
-                        if row in basic.place_rows}
-            promoting = owner._promotion_enabled and not getattr(owner, '_online_learning_frozen', False)
-            place_of = {concept: nominated[index] for index, concept in concepts.items()
-                        if concept is not None}
-            for batch in range(B):
-                lanes = [(concept, 0) for index, concept in concepts.items()
-                         if concept is not None and float(presence[index, batch, A, 0].detach()) > 0]
-                key = observe_intersection(owner, lanes, batch=batch)
-                if key is not None and promoting:
-                    entry = owner.mtm.entries[key]
-                    if len(entry.readings) >= owner.concept_mint_count:
-                        # Repeated joint support lets either place's concept learn to
-                        # read the other places. The bounded Sigma chooses their
-                        # weights and signs. No new percept or concept is minted.
-                        for row in entry.support:
-                            for other in entry.support:
-                                if other != row:
-                                    owner.add_concept_feature(row, 'bp', place_of[other])
-                        # A cross-place read projected to zero is eligible
-                        # again when its joint support recurs.
-                        sigma = owner.order_zero
-                        sigma.select_stated(rows=entry.support, optimizer=getattr(self.model, '_optimizer', None))
-                owner.mtm.close(None, stream=batch, references=getattr(owner, '_field_activated_references', {}).get(batch, ()))
+        perception = basic.read_bank(bank)
+        object.__setattr__(owner, '_percept_field', perception)
+        presence = perception.values
         rows = inventory(owner)
-        lanes, inputs = presence, nominated
+        lanes, inputs = presence, sensory
         if owner.percept_delay:
             # Keep the observation for subsequent thought.
-            lanes, inputs = owner.delayed_percepts(presence, nominated, present_only=True)
+            lanes, inputs = owner.delayed_percepts(presence, sensory, present_only=True)
         evidence = owner.order_zero_field(lanes, inputs, rows)
         # Each concept's sum before the chart, for the way back.
         sigma = owner.install_order_zero()
@@ -116,12 +85,15 @@ class NumericPercepts:
         else:
             presence_lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
             sums = sigma.sums(presence_lanes, inputs, rows, piles=True)
-        evidence = close(owner, rows, evidence, (presence, nominated), present_only=True)
+        evidence = close(owner, rows, evidence, (presence, sensory), present_only=True)
         if owner.percept_delay:
             owner.keep_concept_activations(evidence, torch.as_tensor(rows, dtype=torch.long, device=evidence.device))
-        ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], device=values.device)
+        ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], dtype=torch.long, device=values.device)
         when = torch.full_like(bank.where, self.model.present())
-        return ConceptualField(ids, evidence, bank.where, when, percepts, sums=sums)
+        from CandidateField import readings
+        # Pre-seated operator IDs do not mean the sensory Sigma is wired.
+        candidates = readings(sigma, perception) if sigma.n_candidates and not sigma.nnz else None
+        return ConceptualField(ids, evidence, bank.where, when, percepts, sums=sums, candidates=candidates)
 
     def reverse(self, field):
         """The way back from what is read for: each basic percept's row
@@ -144,7 +116,31 @@ class NumericPercepts:
         evidence = field.evidence
         values = evidence.new_zeros(evidence.shape[1], A, dtype=basic.value_codes.dtype)
         sigma = getattr(owner, 'order_zero', None)
-        if sigma is not None and sigma.nnz:
+        candidates = field.candidates
+        if candidates is not None:
+            from CandidateField import reverse
+            # An image may have more places than candidate dimensions.
+            # Only a place inside a reading's bracket can contribute there.
+            support = None
+            places = list(basic.place_rows)
+            if places or basic.things:
+                registry = self.model.where_registry
+                support = torch.ones(*field.where.shape[:2], len(basic.index),
+                                     device=field.where.device, dtype=torch.bool)
+                if places:
+                    wires = torch.stack([basic.place_rows[row][0] for row in places])
+                    address = registry.decode(wires.to(registry.grid)).to(field.where)
+                    support[..., places] = (field.where[..., :1] <= address) & (address < field.where[..., 1:])
+                if basic.things:
+                    # Mirror BasicPercepts.thing_events: the bracket at A
+                    # can hold both kinds, the other readings only one.
+                    things = list(basic.things)
+                    support[:, :A, things] = False
+                    support[:, A + 1:] = False
+                    support[:, A + 1:, things] = True
+            activity = reverse(sigma, candidates.permute(1, 2, 0, 3), len(basic.index), support=support)
+            read = sorted(basic.promoted_rows)
+        elif sigma is not None and sigma.nnz:
             # The field's concepts of order zero, the Sigma's outputs, at their rows.
             rows = torch.tensor([-1 if row is None else int(row) for row in
                                  (owner._concept_row_of(int(cid)) for cid in field.concept_ids.tolist())],
@@ -174,13 +170,19 @@ class NumericPercepts:
             _, inputs, _ = sigma.entries_read()
             read = [p for p in sorted(set(inputs[(inputs >= 0) & (inputs < width)].tolist()))
                     if basic.occurrences[p] is not None]
+        else:
+            read = []
+        if read:
             felt = [p for p in read if basic.is_value(p)]
             things = [p for p in read if p in basic.things]
             if felt or things:
-                from Salience import past
-                descend = sigma.back_rows if sigma.negation.scale else sigma.back_presence
-                known = past(owner, y, present_only=True)
-                degree = clamp_activation(descend(a.to(sigma.value), felt + things, known), 0., 1.)
+                if candidates is not None:
+                    recovered = activity[felt + things]
+                else:
+                    from Salience import past
+                    descend = sigma.back_rows if sigma.negation.scale else sigma.back_presence
+                    recovered = descend(a.to(sigma.value), felt + things, past(owner, y, present_only=True))
+                degree = clamp_activation(recovered, 0., 1.)
                 by_pixels = torch.zeros_like(values, dtype=torch.bool)
                 if felt:
                     by_pixels = (degree[:len(felt), :, :A] > 0).any(0)
@@ -205,7 +207,12 @@ class NumericPercepts:
         bracket = torch.stack((field.where[..., 0].amin(1), field.where[..., 1].amax(1)), -1)
         field = open_field(self.model, field, bracket=bracket)
         owner = self.model._concept_owner()
-        point = key(owner, field, order=0)
+        if field.candidates is not None:
+            # Unnamed rows have no codebook centroid. Keep their signed
+            # projection on the reading axis as the continuous state.
+            point = (field.candidates[..., 0] - field.candidates[..., 1]).permute(1, 2, 0)
+        else:
+            point = key(owner, field, order=0)
         carrier = SubSpace.from_tensor(point, inputShape=point.shape[1:], outputShape=point.shape[1:],
                                       nInputDim=point.shape[-1], nOutputDim=point.shape[-1])
         carrier._concept_ids, carrier._concept_activations = field.concept_ids, field.evidence

@@ -425,10 +425,6 @@ def calibrate_model_batch_size(
         when_code_snap = stm_ms.when_code.detach().clone() if stm_ms is not None and hasattr(stm_ms, "when_code") and torch.is_tensor(stm_ms.when_code) else None
         saved_cs.append((
             cs,
-            cs.concept_mint_count,
-            getattr(cs, "admission_count", 2),
-            cs.mtm.mint_count,
-            copy.deepcopy(cs.word_sightings),
             copy.deepcopy(cs.mtm.entries),
             copy.deepcopy(cs.mtm.names),
             copy.deepcopy(cs.mtm.pending),
@@ -467,12 +463,6 @@ def calibrate_model_batch_size(
         model.set_run_marks(preflight_active=True, batch_calibrating=True)
         for s in freeze_targets:
             object.__setattr__(s, "_online_learning_frozen", True)
-        for cs_rec in saved_cs:
-            cs = cs_rec[0]
-            cs.concept_mint_count = 1 << 30
-            cs.admission_count = 1 << 30
-            cs.mtm.mint_count = 1 << 30
-
         model.resize_streams(batch_1)
         model.runEpoch(optimizer=optimizer, batchSize=batch_1, split=split, max_batches=1)
         model.End()
@@ -542,13 +532,9 @@ def calibrate_model_batch_size(
             omission.observations.copy_(saved_omission_obs)
         for buf, snap in saved_pe_buffers:
             buf.copy_(snap)
-        for (cs, cmc, ac, mmc, sightings, entries, names, pending, pending_step,
+        for (cs, entries, names, pending, pending_step,
              place_ctx, cand_cnt, trans_used, closes, accesses,
              stm_ms, when_time_snap, when_code_snap) in saved_cs:
-            cs.concept_mint_count = cmc
-            cs.admission_count = ac
-            cs.mtm.mint_count = mmc
-            cs.word_sightings = sightings
             cs.mtm.entries = entries
             cs.mtm.names = names
             cs.mtm.pending = pending

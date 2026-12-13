@@ -91,12 +91,10 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         assert any(g is not None and bool(g.abs().any()) for g in gradients)
         return cost
     raw, target = next(iter(data.data_loader(split='train', num_streams=4)))
-    # A word is found on its concept_mint_count-th reading (sigma-pi §21,
-    # rule 20): the readings before the trial's own.
-    for _ in range(model._concept_owner().concept_mint_count - 1):
-        with torch.no_grad():
-            model.forward(model.inputSpace.prepInput(raw))
-        model.End()
+    # Establish the prior sensory observation before the measured trial.
+    with torch.no_grad():
+        model.forward(model.inputSpace.prepInput(raw))
+    model.End()
     monkeypatch.setattr(SentenceField, 'reconstruct', read)
     monkeypatch.setattr(Models.BasicModel, '_sentence_numeric_error', score)
     # The trial's answer reads the words the reading put on the tree, and

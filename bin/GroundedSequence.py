@@ -1,5 +1,4 @@
-"""Consolidate reciprocal transitions between independently observed names and objects."""
-from collections import Counter
+"""Retain observed cross-modal transitions for ordinary sequence replay."""
 
 import torch
 
@@ -9,8 +8,6 @@ def observed(model):
     if not getattr(getattr(model, 'inputSpace', None), 'scene_shape', None):
         return ()
     owner = model._concept_owner()
-    if not getattr(owner, '_promotion_enabled', False):
-        return ()
     staged = getattr(model, '_attention_forms', None)
     concepts = getattr(model, '_attention_word_concepts', None)
     if staged is None or concepts is None:
@@ -38,43 +35,9 @@ def observed(model):
     return tuple(result)
 
 
-def consolidate(owner, store, first, second):
-    """Repeated directed episodes must predict the same partner both ways."""
-    words = owner._word_definition_ids()
-    if first == second or (first in words) == (second in words):
-        return
-    word, obj = (first, second) if first in words else (second, first)
-    if obj in owner.definitions.objects(word):
-        return
-    counts = {word: Counter(), obj: Counter()}
-    if store.episodic_capacity:
-        # An atomic retained extension stays identifiable after promotion.
-        ids = store.episodic_concepts[:len(store)]
-        values = store.episodic_values[:len(store)]
-        atomic = (ids[:, 0] >= 0) & (values[:, 0] > 0) & (ids[:, 1:] < 0).all(1)
-        identities = dict(enumerate(torch.where(atomic, ids[:, 0], -1).tolist()))
-        identities = {index: cid for index, cid in identities.items() if cid >= 0}
-    else:
-        identities = {i: ref[1] for i in range(len(store))
-                      if (ref := store.referent_of(i)) is not None and ref[0] == 'sym'}
-    for left, right in store.parts.reference_pairs(sorted(store.parts.transition_rows())).values():
-        a, b = store.index_of_row(left[1]), store.index_of_row(right[1])
-        if a is None or b is None:
-            continue
-        source, target = identities.get(a), identities.get(b)
-        if source in counts and target is not None and (source in words) != (target in words):
-            counts[source][target] += 1
-    threshold = max(2, owner.concept_mint_count)
-    for source, target in ((word, obj), (obj, word)):
-        support = counts[source][target]
-        if support < threshold or support <= sum(counts[source].values()) - support:
-            return
-    owner.interpret.define(word, obj)
-
-
 @torch.no_grad()
 def keep(model, *, training):
-    """Retain isolated pixel episodes and learn cross-modal links on accepted training batches."""
+    """Keep successive observations without turning transitions into definitions."""
     cues = observed(model)
     if not cues:
         return
@@ -120,7 +83,6 @@ def keep(model, *, training):
         current = record(store, point, cue) if name is None else name
         store.parts.add_transition(prior_name, current)
         last[stream] = (cue, point, current)
-        consolidate(owner, store, prior, cue)
 
 
 def keep_pixel(model, store, stream, cue):

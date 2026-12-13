@@ -341,7 +341,7 @@ def _prepare_echo(model, optimizer, *, seed, count, rounds):
                 language.make_available(name)
             model.train()
             for word in words:
-                present_context(model, (word,) * model._concept_owner().concept_mint_count)
+                present_context(model, (word,))
                 model.dispatch_per_row_reset([True])
             teach(model, familiar, optimizer)
         finally:
@@ -451,13 +451,16 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(description='Train on generated word, feeling and collection lessons.')
     parser.add_argument('--model', type=Path, default=Path(__file__).resolve().parents[1]/'data/Basic.xml')
-    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--seed', type=int, help='Optional corpus draw for replay')
     parser.add_argument('--facts', type=int, default=4)
     parser.add_argument('--rounds', type=int, default=8)
     parser.add_argument('--through', choices=STAGES, default=STAGES[-1])
     parser.add_argument('--resume', type=Path)
     parser.add_argument('--save', type=Path)
     args = parser.parse_args(argv)
+    if args.seed is None:
+        import secrets
+        args.seed = secrets.randbits(63)
     model, _ = BaseModel.from_config(str(args.model), data=Data())
     try:
         if args.resume and not model.load_weights(str(args.resume), require_match=True):
@@ -466,6 +469,7 @@ def main(argv=None):
                                          rounds=args.rounds, through=args.through)
         if args.save:
             save_checkpoint(model, args.save)
+        report['corpus_draw'] = args.seed
         print(json.dumps(report))
     finally:
         model.End()

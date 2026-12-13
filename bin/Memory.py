@@ -4376,7 +4376,7 @@ class MediumTermMemory(Memory):
     """
 
     def __init__(self, capacity=64, horizon=16, *, n_vectors=1,
-                 field_width=None, match_part=None, mint_count=3,
+                 field_width=None, match_part=None,
                  streams=1, concept_dim=0, timeline_capacity=16):
         del timeline_capacity
         super().__init__()
@@ -4386,7 +4386,6 @@ class MediumTermMemory(Memory):
             n_vectors=n_vectors,
             field_width=field_width,
             match_part=match_part,
-            mint_count=mint_count,
         )
         from TemporaryPools import BindSymbolLinks
         self.bind_links = BindSymbolLinks(
@@ -4439,14 +4438,6 @@ class MediumTermMemory(Memory):
     @match_part.setter
     def match_part(self, value):
         self.reference_ledger.match_part = value
-
-    @property
-    def mint_count(self):
-        return self.reference_ledger.mint_count
-
-    @mint_count.setter
-    def mint_count(self, value):
-        self.reference_ledger.mint_count = value
 
     @property
     def transient_ids(self):

@@ -36,12 +36,8 @@ def imaged(model, sid):
 
 
 def perceive(model, bank, values):
-    """The image's values perceived, each basic percept of intensity
-    nominated on the count that nominates a form and its concept brought then, and its places met,
-    then its things perceived and nominated alike, as the numeric stem does.
-    Returns the bank with its things
-    (:meth:`BasicPercepts.BasicPercepts.with_things`)."""
-    from Places import meet, nominate
+    """Read values, places and adjacent shapes into the native sensory bank."""
+    from Places import meet, register_percepts
     owner = model._concept_owner()
     basic = owner.basic_percepts
     observed = bank.token >= 0
@@ -50,10 +46,10 @@ def perceive(model, bank, values):
     # Admission can turn an unknown intensity into a particular percept.
     what = basic.intensity_what(values) * observed[..., None]
     bank = replace(bank, table=torch.cat((what, bank.table[..., basic.width:]), -1))
-    nominate(owner, percepts, 'value')
+    register_percepts(basic, percepts)
     meet(owner, bank)
     bank, things = basic.with_things(bank, percepts)
-    nominate(owner, things, 'thing')
+    register_percepts(basic, things)
     return bank
 
 
@@ -65,7 +61,7 @@ def image_rows(model):
     basic = owner.basic_percepts
     registry = model.where_registry
     lo, hi = registry.slices['scene']
-    promoted = [row for row in range(len(basic.index)) if bool(basic.promoted[row])]
+    promoted = sorted(basic.promoted_rows)
     places = [row for row in promoted if row in basic.place_rows]
     inside = set()
     if places:
@@ -83,7 +79,7 @@ def attach(model, sid, bank):
 
     Returns ``bank`` unchanged when no row carries an image at this opening.
     Otherwise perceives pixel intensities, meets scene places, perceives
-    things, nominates new basic percepts, and returns a single unified
+    things, registers their native rows, and returns a single unified
     :class:`BasicPercepts.PerceptBank` holding text and image occurrences
     together so ``perceptualSpace`` and ``cs_read_bank`` own one bank.
     """
@@ -119,7 +115,7 @@ def attach(model, sid, bank):
     where = torch.cat((image.where[:, :-1], bracket[:, None]), 1)
     # Every reading of an image is at the moment it is felt.
     image = replace(image, where=where, when=torch.full_like(where, int(model.present())))
-    # The image is perceived before the unified bank is read: a row it nominates
+    # The image is perceived before the unified bank is read: each new row
     # is written before the reading that holds it.
     image = perceive(model, image, values)
     img_rows = tuple(image_rows(model))

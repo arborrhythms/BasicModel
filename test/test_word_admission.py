@@ -3,7 +3,7 @@ import inspect
 from pathlib import Path
 import pytest
 import torch
-from nomination_fixtures import recurrent_word, nominated_forms, recurrent_interpretation, readings_before_nomination
+from nomination_fixtures import recurrent_word, nominated_forms, recurrent_interpretation
 
 
 def snapshot(cs):
@@ -113,8 +113,8 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     model.eval()
     texts = ['hello world', 'hello there', 'loving world', 'loving there']
     inp = model.inputSpace.prepInput(texts)
-    # A form is a word from the reading in which MTM nominates it.
-    readings_before_nomination(model, lambda: model(inp))
+    # Compare the same declared vocabulary at each reading.
+    nominated_forms(model, texts)
     # The concept field read here is the carrier handed to the symbols'
     # publication (the symbols' leg itself holds no concept).
     published = []
@@ -237,7 +237,7 @@ def test_property_read_selects_rows_and_in_bracket_events(monkeypatch):
 @pytest.mark.parametrize('pool', [4, 8])
 def test_33_grounded_xor_with_word_boundary(tmp_path, trial, pool):
     # Numeric learning is covered here; the verbal admission boundary is
-    # retained by test_definition_integrity::test_word_concepts_exist_before_grounded_case_discovery.
+    # retained by test_definition_integrity::test_repeated_grounded_readings_do_not_create_lexical_concepts.
     from test_grounded_xor import test_native_unseeded_xor
     test_native_unseeded_xor(tmp_path,pool,trial)
 

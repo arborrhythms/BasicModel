@@ -33,27 +33,23 @@ def test_candidate_count_does_not_initialize_any_row():
     torch.testing.assert_close(W, before, rtol=0, atol=0)
 
 
-def test_admitting_a_phrase_does_not_compose_or_normalize_its_code():
+def test_repeating_a_phrase_cannot_allocate_or_change_a_concept():
     from test_attention_promotion import _fixture
     cs, rows = _fixture()
     members = tuple(cid for cid, _ in rows[:2])
-    cs.admission_count = 2
     counts = cs.utility_counts()
     counts['n'] = 100
     counts['n_c'].update({cid: 1 for cid in members})
     W = cs.similarity_codebook.getW()
     before = W.detach().clone()
-    cs.__dict__['_chunk_proposals'] = [(0, members, 0)] * 2
-    cs._commit_chunk_admissions()
-    assert members in cs.__dict__['_chunk_admitted']
-    assert members in cs.__dict__['_chunk_rows']
-    # Admission initializes only the newly seated row from its own identity.
-    row = cs._chunk_rows[members]
-    cid = cs.concept_id_at_row(row)
-    keep = torch.arange(len(W)) != row
-    torch.testing.assert_close(W[keep], before[keep], rtol=0, atol=0)
-    from ConceptPlacement import seed
-    torch.testing.assert_close(W[row], seed(cid, W[row]))
+    for _ in range(4):
+        slab, count = cs.ensure_chunk_proposal_state(1, W.device)
+        slab[0, 0] = slab.new_tensor([*members, 0])
+        count.fill_(1)
+        cs._clear_chunk_proposals()
+        assert not cs._chunk_prop_count.any()
+        assert members not in cs.__dict__.get('_chunk_rows', {})
+    torch.testing.assert_close(W, before, rtol=0, atol=0)
 
 
 def test_concept_quantization_cannot_refresh_the_reconstruction_dictionary():

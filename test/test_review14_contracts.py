@@ -113,11 +113,8 @@ def test_sentence_reverse_reaches_native_prototypes_and_evidence(monkeypatch, ea
     try:
         raw,target = next(iter(data.data_loader(split='train',num_streams=4)))
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)
-        # A form has no basic percept before MTM nominates it (rule 20): the
-        # batch is read until the reading in which its forms are nominated.
-        for _ in range(model._concept_owner().concept_mint_count):
-            observations.clear()
-            model.runBatch(train=True,optimizer=optimizer,batchSize=4,split='train',batch_override=batch)
+        # Check the training gradients from the native observation.
+        model.runBatch(train=True, optimizer=optimizer, batchSize=4, split='train', batch_override=batch)
         assert int(model._concept_owner().basic_percepts.count) > 0
         assert observations and all(any(row[i] for row in observations) for i in range(len(observations[0]))), observations
     finally:

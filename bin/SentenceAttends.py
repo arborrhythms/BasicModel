@@ -53,6 +53,7 @@ from torch.nn import functional as F
 from BasicPercepts import WHERE_WIRES, attended_capacity, reading_scope
 from MotorCortex import empty_canvas, paint_canvas
 from LookNetwork import at_rows, spread_once
+from ConceptSpread import prepare_ladders, through_ladders
 
 
 def _readback_scores_bank(flat_values, codes, *, meaning_start=None):
@@ -323,7 +324,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     evidence = word_activity(field, concepts, known, extent, own, bank, general, eligible)
     if general:
         from LookNetwork import spatial_match
-        prior = spatial_match(bank, request[rows:, :, 0].T, readings=field.evidence.shape[2])
+        prior = spatial_match(bank, request[rows:, :, 0].T, readings=field.evidence.shape[2], activity=own)
         evidence = evidence + prior[:, :width]
     scores = evidence.masked_fill(~eligible, -torch.inf)
     if general:
@@ -340,7 +341,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
         # pooling repeated percept identities across their distinct occurrences.
         observed = reading[1]
         if observed.events.shape[2]:
-            locations = spatial_match(bank, request[rows:, :, 0].T)
+            locations = spatial_match(bank, request[rows:, :, 0].T, activity=own)
             if observed.index is not None:
                 locations = locations.gather(1, observed.index.clamp_min(0))
             valid = observed.spans[..., 1] > observed.spans[..., 0]
@@ -552,7 +553,7 @@ class LookInputs(NamedTuple):
                 return new
             return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
         state = self.state._replace(**{name: kept(getattr(before.state, name), getattr(self.state, name))
-                                       for name in ('symbols', 'primed', 'observed', 'opened')})
+                                       for name in ('symbols', 'primed', 'observed', 'previous', 'opened', 'candidates')})
         return self._replace(state=state, where=kept(before.where, self.where))
 
 
@@ -1226,7 +1227,7 @@ class Attends:
                                                      attended=buffer.percepts, encoded=encoded,
                                                      in_place=not capturing)
                 _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result
-                inputs = inputs.stands(before_look, rows)
+                inputs = inputs.stands(before_look, rows & (index >= 0))
                 if prediction is not None:
                     prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
                 # A look replaces the row's buffer: the unit it took (none where
@@ -1557,6 +1558,53 @@ class Attends:
         for turn in turns:
             record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
 
+    @torch.no_grad()
+    def _answer_returns(self, construction, charge):
+        """Compare the final answer to the motor prefix before each draw.
+
+        Use the same decoder and the same relative answer error. Only
+        grading runs here, after the answer has been rendered. A prefix
+        is fixed before a draw and gives its cost baseline. Once the last
+        stroke is painted its eventual error no longer rewards later
+        actions for earlier strokes.
+        """
+        from Output import single_output, with_field
+        from Understanding import MotorCortex
+        scale = self.model.languageSpace.not_trying_cost
+        field = getattr(construction, 'answer_field', None)
+        delta = torch.zeros_like(self.round_column('action'), dtype=torch.float32)
+        if not isinstance(field, MotorCortex):
+            return delta
+        from Proprioception import operator_slots
+        first_tree, _ = operator_slots(self.model, self.walk.chooser)
+        act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
+        painted = self.round_column('action').eq(act) & ~self.round_column('failed')
+        before = painted.long().cumsum(1) - painted.long()
+        total = self._painted[3][:, None]
+        # Use the actual unpainted charge as the first baseline too.
+        # In particular a noisy untouched canvas costs more than a
+        # rendered silence. A unit baseline would punish every operator
+        # on an untouched path for that same noise.
+        questions = self.model._sentence_answer_questions
+        answers = [self.model.inputSpace.data.what(q) for q in questions]
+        values = [a.what if a.available else None for a in answers]
+        available = charge.new_tensor([v is not None for v in values], dtype=torch.bool)
+        spells = construction.byte_amounts is not None and any(isinstance(v, str) for v in values)
+        slots = torch.arange(field.motor_activity.shape[-1], device=charge.device)
+        # Illegal no-ops pay their round cost. They cannot earn the
+        # improvement from later operators that actually ran.
+        sampled = (self.round_column('proposal') > 0) & ~self.round_column('failed')
+        for length in range(int(total.max())):
+            used = (before == length) & (total > length) & available[:, None] & sampled
+            if not bool(used.any()):
+                continue
+            prefix = field.scaled_at_locations((slots < length)[None])
+            # Numeric scoring reads the attached field directly.
+            rendered = single_output(self.model, construction.derivation, prefix) if spells else construction
+            error = self.model._output_target_cost(with_field(self.model, rendered, prefix), values)
+            delta = torch.where(used, (charge.float() - scale * error)[:, None], delta)
+        return delta
+
     def clause_credit(self, round_cost):
         """Credit by the sentence remembered. A row remembers one sentence,
         and the rounds that led to it are compared with the empty WFF:
@@ -1571,14 +1619,40 @@ class Attends:
         Returns the difference ``[B, R]`` and the rounds it applies to
         ``[B, R]``: those where more than one operator could be taken, up to
         the row's ``remember``, or all of them where it remembered nothing.
-        The rounds after the ``remember`` have no pair inside the row.
-        ``None`` where the loop kept no clause records."""
+        A supplied motor answer also credits executed decisions leading
+        to that output, including decisions after a remember. Error is
+        measured against the already painted prefix, independent of the
+        sampled action even for a single stream.
+        A menu without remember still pays for its rounds. With no answer
+        either, compare the cost to the other active streams."""
+        construction = self.__dict__.pop('_answer_construction', None)
         records = getattr(self, '_remember_records', None)
-        if records is None or self._compose_rounds is None or not self._round_count:
+        if self._compose_rounds is None or not self._round_count:
             return None
+        answer = getattr(self, '_answer_charge', None) if self._motor_output else None
+        action = self.round_column('action')
+        # A closed row emits forced done padding until its peers finish.
+        # Count its first done once, independent of the longest stream.
+        done = action.eq(1)
+        taken = self.present[:, None] & action.ge(0) & (done.long().cumsum(1) == done.long())
+        eligible = taken & self.round_column('eligible')
+        if records is None and answer is None:
+            if not round_cost:
+                return None
+            # Each choice can change only the rounds still to come.
+            # Exclude its own stream from the baseline so the baseline
+            # cannot depend on the action drawn. A lone row uses zero.
+            remaining = taken.long().flip(1).cumsum(1).flip(1)
+            peers = (taken.sum(0) - taken.long()).clamp_min(1)
+            baseline = (remaining.sum(0) - remaining) / peers
+            return float(round_cost) * (remaining - baseline), eligible
+        if answer is not None:
+            delta = self._answer_returns(construction, answer.detach())
+            if records is None:
+                remaining = taken.long().flip(1).cumsum(1).flip(1)
+                return delta + float(round_cost) * remaining, eligible
         valid, at, loss, charge = records[REM_VALID][:, 0], records[REM_ROUND][:, 0], records[REM_LOSS], records[-1]
         turn = torch.arange(self._round_count, device=at.device)[None]                   # [1, R]
-        taken = self.round_column('action').ge(0)
         remembered = (loss[:, 1] - loss[:, 0]) + float(round_cost) * (at + 1).to(loss)
         # No sentence: the row's loss against the batch's, and its rounds.
         present = self.present.to(charge.device)
@@ -1586,7 +1660,9 @@ class Attends:
         empty = (charge - baseline) + float(round_cost) * taken.sum(-1).to(loss)
         difference = torch.where(valid, remembered, empty)[:, None].expand(-1, self._round_count)
         inside = torch.where(valid[:, None], turn <= at[:, None], taken)
-        return difference.detach(), inside & self.round_column('eligible')
+        if answer is not None:
+            return torch.where(inside, difference.detach(), 0.) + delta, eligible
+        return difference.detach(), inside & eligible
 
     def round_column(self, name):
         """The chosen rounds as [stream, round, ...], in the layout used for credit."""
@@ -1664,13 +1740,9 @@ class Attends:
         # A round of the one loop chooses among look, done, each fragment,
         # where the loop applies them the compose rules, push, and the
         # tree's operators.
-        self._compose_rounds = ComposeRounds.empty(
-            state.keys, state.history.actions.shape[1],
-            2 + len(state.chooser.fragment_kinds) + self._rule_columns(state.chooser)
-            + int(getattr(state.chooser, '_push_menu_column', own.new_zeros(0)).numel())
-            + int(getattr(state.chooser, '_tree_menu_columns', own.new_zeros(0)).numel())
-            + (int(getattr(state.chooser, '_reverse_menu_columns', own.new_zeros(0)).numel())
-               if getattr(self.model, 'round_reverse_rules', False) else 0))
+        from Proprioception import operator_slots
+        _, operators = operator_slots(model, state.chooser)
+        self._compose_rounds = ComposeRounds.empty(state.keys, state.history.actions.shape[1], operators)
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -1699,6 +1771,8 @@ class Attends:
         def located(field, index=None):
             return at_rows(inventory(owner, field), field, V, B, index, detach=not (has_field_ops or has_act))
         held = located(opened) if opened is not None else own.new_zeros((B, V, 2))
+        ladders = prepare_ladders(owner, held)
+        held = through_ladders(held, ladders)
         memory = torch.zeros_like(held)
         primed = self._opening_primed(model, owner, B, held) if owner.percept_delay else None
         if primed is not None:
@@ -1732,7 +1806,7 @@ class Attends:
             read=model.look_network, attention_network=getattr(model, 'attention_network', None),
             motor_network=getattr(model, 'motor_network', None),
             motor_text_grid=motor_text_grid,
-            held=held,
+            held=held, ladders=ladders,
             has_remember=has_remember,
             has_act=has_act,
             codebook_w=codebook_w,
@@ -1760,6 +1834,10 @@ class Attends:
         self._look_inputs = LookInputs.of(own, memory, None if primed is None else primed[0], held, where,
                                           None if forecasts is None else forecasts.observations, self.opening_before,
                                           observation.look_history, opened=held)
+        if owner.percept_delay and getattr(getattr(owner, 'order_zero', None), 'n_candidates', 0):
+            from CandidateField import read
+            self._look_inputs = self._look_inputs._replace(
+                state=self._look_inputs.state._replace(candidates=read(owner)))
         # The open look's percepts stand lit until the first look.
         self._look_inputs = self._look_inputs._replace(state=self._look_inputs.state.everything())
         init_tail = (bind_links.tail_activations(B, device=own.device, dtype=own.dtype)
@@ -2032,7 +2110,8 @@ class Attends:
         if regions and own_rows is not None:
             own_rows = own_rows.contiguous()
         anticipated = (None if self.look_credit is None else
-                       self.look_credit.forecast(request, current, previous, attended=attended))
+                       self.look_credit.forecast(request, current, previous, attended=attended,
+                                                 candidates=inputs.state.candidates, activity=own))
         unread = live & ~state.accepted & rows[:, None]
         if regions and unread.ndim >= 2 and unread.shape[1] >= 2:
             torch._dynamo.maybe_mark_dynamic(unread, 1)
@@ -2133,6 +2212,7 @@ class Attends:
         # word drive successive strokes, even when the selected place changes.
         next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows), index,
                              detach=not (s.has_field_ops or s.has_act))
+        next_field = through_ladders(next_field, s.ladders)
         if perceived.values.shape[2]:
             batch = torch.arange(len(rows), device=index.device)
             present = perceived.values[:, batch, index.clamp_min(0), 0] > 0
@@ -2210,6 +2290,18 @@ class Attends:
         after = LookInputs.of(own, memory, None if primed is None else primed[0], next_field,
                               where, observations, before, history,
                               opened=inputs.state.base(inputs.state.opened))
+        if inputs.state.candidates is not None:
+            # Carry the same selected aperture as the sparse field. Pooling
+            # all apertures would let an earlier word dominate every stroke.
+            # Advance the delay only for streams that found a reading.
+            from CandidateField import readings
+            previous_candidates = inputs.state.candidates
+            live = previous_candidates
+            if perceived.values.shape[2]:
+                candidates = readings(owner.order_zero, perceived)
+                current_candidates = candidates[:, stream, index.clamp_min(0)].transpose(0, 1)
+                live = torch.stack((current_candidates, previous_candidates[:, 0]), 1)
+            after = after._replace(state=after.state._replace(candidates=live))
         after = after._replace(state=after.state.light(
             torch.where(rows[:, None], looked, 0.), lit_state))
         return rounds, after, (

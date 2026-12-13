@@ -72,6 +72,19 @@ def seated(record, own):
     return torch.stack((presence, torch.zeros_like(presence)), -1)
 
 
+def operator_slots(model, chooser):
+    """Tree offset and total action columns in a round's proprioceptive record."""
+    def count(name):
+        column = getattr(chooser, name, None)
+        return 0 if column is None else column.numel()
+    language = getattr(model, 'languageSpace', None)
+    rules = (chooser.r_reduce + chooser.r_apply
+             if getattr(language, '_compose_binary_availability', None) is not None else 0)
+    first_tree = 2 + len(chooser.fragment_kinds) + rules + count('_push_menu_column')
+    reverse = count('_reverse_menu_columns') if getattr(model, 'round_reverse_rules', False) else 0
+    return first_tree, first_tree + count('_tree_menu_columns') + reverse
+
+
 def rows(operators):
     """Where each row of the record lies, for a menu of ``operators``."""
     from architecture import WHEN_WIRES, WHERE_WIRES

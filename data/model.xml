@@ -109,7 +109,6 @@
 
     <!-- Concept rows compose by union. Pool participation is an EWMA of use. -->
     <attentionPromotion>false</attentionPromotion>
-    <conceptMintCount>3</conceptMintCount>
     <conceptUseFloor>0.5</conceptUseFloor>
     <conceptMatchPart>1.0</conceptMatchPart>
     <conceptPartFloor>0.001</conceptPartFloor>
@@ -805,7 +804,6 @@
     <utilitySmoothing>1.0</utilitySmoothing>
     <utilityMinCount>4</utilityMinCount>
     <utilityPriorRate>1.0</utilityPriorRate>
-    <admissionCount>2</admissionCount>
     <!-- 0: the square root of WholeSpace.lbgThreshold. -->
     <admissionRadius>0</admissionRadius>
     <attention>off</attention>

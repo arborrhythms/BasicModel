@@ -122,9 +122,8 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
             return orig_step(*args, **kwargs)
 
         monkeypatch.setattr(opt, "step", capture_step)
-        # A first reading of unseen words has no percept rows yet. Give
-        # the model enough observations to mint them before checking credit.
-        for _ in range(owner.concept_mint_count + 3):
+        # Check candidate gradients during repeated ordinary training.
+        for _ in range(8):
             source = model.inputSpace.prepInput(["alpha beta"])
             model.runBatch(train=True, optimizer=opt, batchSize=1,
                            batch_override=(source, torch.empty(1, 0)))

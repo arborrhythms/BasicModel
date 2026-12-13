@@ -219,7 +219,7 @@ def test_c_a_word_and_its_object_read_each_other_through_their_columns(tmp_path,
         # the other's: the trace from the word to the intensity and back.
         read = [sorted(store.pass_through_row(column) for column in store.stated_columns(row)) for row in raised]
         linked = state(model, word, intensity)
-        for _ in range(model._concept_owner().concept_mint_count + 1):
+        for _ in range(ROUNDS):
             present(model, [word_row])
             present(model, [intensity_row])
         after = state(model, word, intensity)

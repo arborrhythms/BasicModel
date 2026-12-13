@@ -506,22 +506,35 @@ class InterpretLayer(UnaryOperation):
             self.owner._preflight_concept_row(0)
 
     def lookup_word(self, parts, wholes, *, form=None, word_reading=False, reading=None):
-        """Fuse and recognise before changing any identity or definition.
+        """Observe a native form and return its existing name, if any.
 
-        A form that names no word yet becomes one only when MTM nominates its
-        basic percept, on its ``concept_mint_count``-th reading (``reading``
-        names the reading); until then it is perceived and not found."""
-        from Spaces import _concept_alloc_of
+        Legacy readers can still pass their occurrence metadata. Neither
+        an occurrence nor a sequence of them can declare a word.
+        """
+        word, _ = self.observe_form(parts, wholes, form=form)
+        return word
+
+    def observe_form(self, parts, wholes, *, form=None):
+        """Return the existing word and the sensory row of this observation."""
         cs = self.owner
-        alloc, index = _concept_alloc_of(cs), cs.definitions
+        word, parts, wholes, _, _ = self._resolve_form(parts, wholes, form)
+        basic = getattr(cs, 'basic_percepts', None)
+        if basic is None or not parts or getattr(cs, '_online_learning_frozen', False):
+            return word, None
+        return word, basic.reserve(parts, wholes)
+
+    def _resolve_form(self, parts, wholes, form):
+        """Resolve native identity and definitions without allocating a symbol."""
+        cs = self.owner
+        index = cs.definitions
         parts = tuple(map(int, parts))
         wholes = (int(wholes),) if isinstance(wholes, int) else tuple(map(int, wholes or ()))
         if getattr(cs, '_online_learning_frozen', False):
-            # Held-out reads may resolve existing definitions, but cannot
-            # reserve identities, add decompositions or finish pending words.
             known = index.word(unit=parts, form=form)
-            return known if known is not None else next((cid for cid, value in self.objectless().items()
-                if parts in value['parts'] or (form is not None and form_key(form) in value['forms'])), None)
+            if known is None:
+                known = next((cid for cid, value in self.objectless().items()
+                    if parts in value['parts'] or (form is not None and form_key(form) in value['forms'])), None)
+            return known, parts, wholes, form_key(form), None
         model = getattr(cs, '_model', None)
         ps = getattr(model, 'perceptualSpace', None)
         native = getattr(ps, 'percept_store', None)
@@ -548,18 +561,28 @@ class InterpretLayer(UnaryOperation):
             if parts in value['parts'] or (form is not None and form in value['forms']):
                 word = cid
                 break
+        return word, parts, wholes, form, identity_key
+
+    def declare_word(self, parts, wholes, *, form=None, word_reading=False):
+        """Declare an explicitly supplied lexical symbol or alternative decomposition."""
+        from Spaces import _concept_alloc_of
+        cs = self.owner
+        word, parts, wholes, form, identity_key = self._resolve_form(parts, wholes, form)
+        if getattr(cs, '_online_learning_frozen', False):
+            return word
+        alloc, index = _concept_alloc_of(cs), cs.definitions
+        ps = getattr(getattr(cs, '_model', None), 'perceptualSpace', None)
+        native = getattr(ps, 'percept_store', None)
         if word is not None:
             if form is not None:
                 cs.bind_word_concept(form, word)
-            definition = index.description(word) or objectless[word]
+            definition = index.description(word) or self.objectless()[word]
             previous = definition['parts']
             if any(tuple(ps.fuse_parts(p) if native is not None else p) == parts for p in previous):
                 return word
             # Different parts, unlike moving property evidence, are an
             # alternative witnessed definition of this word's object.
             obj = index.deref(word)
-            if not cs.nominates(('alternative', word, parts), reading):
-                return word
             try:
                 cs._preflight_concept_row(0)
             except RuntimeError:
@@ -582,24 +605,6 @@ class InterpretLayer(UnaryOperation):
             alloc.word_descriptions[word] = value
             self._described()
             return word
-        if not cs.nominates(('form', form) if form is not None else ('parts', parts), reading):
-            return None
-        return self._install_word(parts, wholes, form, identity_key, word_reading=word_reading)
-
-    def install_nomination(self, word, seat, form_row, raw, wholes, initial, *, witnesses, holder_rows=None):
-        """Publish the native records for a symbol already selected by MTM."""
-        cs = self.owner
-        identity = cs._model.perceptualSpace.percept_store.identity
-        parts = identity.admit(raw, form_row=form_row, witnesses=witnesses, holder_rows=holder_rows)
-        self._sync_identity(identity)
-        return self._install_word(parts, tuple(wholes), form_key(raw), identity.definition_key(raw),
-                                  word_reading=True, pool_word=word, seat=seat, initial=initial)
-
-    def _install_word(self, parts, wholes, form, identity_key, *, word_reading, pool_word=None, seat=None, initial=None):
-        from Spaces import _concept_alloc_of
-        cs = self.owner
-        alloc, index = _concept_alloc_of(cs), cs.definitions
-        ps = getattr(getattr(cs, '_model', None), 'perceptualSpace', None)
         # In the discovering field a word takes no row beyond its own: it
         # never allocates a competing concept row for the same unit.
         discovering = word_reading and cs._promotion_enabled and cs._sparse_active()
@@ -628,15 +633,13 @@ class InterpretLayer(UnaryOperation):
                 raise
         # The form owns a row and no object: nothing reads it, and it reads
         # nothing, until something is said of its object (:meth:`define`).
-        word = alloc.new_concept() if pool_word is None else alloc.claim_word_symbol(pool_word)
+        word = alloc.new_concept()
         alloc.symbol_types.setdefault(word, set()).add('word')
         for part in parts:
             cs.add_part(word, part)
         for whole in wholes:
             cs.add_whole(word, whole)
         alloc.singletons.add(word)
-        if seat is not None:
-            cs._declare_concept_row(0, word, seat=seat, initial=initial)
         cs._populate_concept_weights(word, witness=(parts, wholes), word_reading=True)
         cs._csw_concept_row(0, word)
         alloc.word_descriptions[word] = dict(forms=() if form is None else (form,), parts=(parts,), wholes=wholes)

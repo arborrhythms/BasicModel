@@ -137,3 +137,66 @@ def test_realized_byte_error_is_independent_of_prompt_omission():
     gradient, = torch.autograd.grad(costs.sum(), amounts)
     assert (gradient[:, 0, ord('a')] < 0).all()
     torch.testing.assert_close(gradient, gradient[:1].expand_as(gradient), rtol=0, atol=0)
+
+
+def test_unattended_stream_retains_its_previous_observation():
+    from SentenceAttends import LookInputs
+    original = torch.rand(2, 3, 2)
+    latest = torch.rand_like(original)
+    inputs = LookInputs.of(None, latest, latest, latest, torch.zeros(2, 2), None, original, None)
+    after = inputs._replace(state=inputs.state._replace(previous=latest))
+    retained = after.stands(inputs, torch.tensor([False, True]))
+    torch.testing.assert_close(retained.previous[0], original[0])
+    torch.testing.assert_close(retained.previous[1], latest[1])
+
+
+def test_motor_credit_compares_the_final_answer_to_each_draws_prefix(monkeypatch):
+    """With no remember operator and a single stream, a helpful first
+    stroke and harmful repetition should push the policy opposite ways."""
+    from types import SimpleNamespace
+    import Output
+    from SentenceAttends import Attends
+    from SentenceCredit import segment_score_function
+    from Understanding import MotorCortex
+    from What import WhatAnswer, What
+
+    seen = []
+    def render(model, derivation, field):
+        assert not torch.is_grad_enabled()
+        seen.append(field.motor_activity.flatten().tolist())
+        return Output.AnswerConstruction(actual=None, derivation=derivation)
+
+    def score(rendered, values):
+        assert values == ['a']
+        strokes = int(rendered.answer_field.motor_activity.sum())
+        return torch.tensor([4., .25, .5])[strokes:strokes + 1]
+
+    monkeypatch.setattr(Output, 'single_output', render)
+    language = SimpleNamespace(TREE_OPERATORS=('act',), not_trying_cost=2.)
+    data = SimpleNamespace(what=lambda q: WhatAnswer(q, 'a'))
+    model = SimpleNamespace(languageSpace=language, inputSpace=SimpleNamespace(data=data),
+                            _sentence_answer_questions=(What.supervised(0),), _output_target_cost=score)
+    chooser = SimpleNamespace(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
+    path = Attends(model, SimpleNamespace(chooser=chooser), 0, torch.tensor([True]))
+    path._motor_output = True
+    path._round_count = 3
+    path._painted = (None, None, None, torch.tensor([2]))
+    history = SimpleNamespace(action=torch.tensor([[2], [2], [1]]), failed=torch.zeros(3, 1, dtype=torch.bool),
+                              eligible=torch.ones(3, 1, dtype=torch.bool), proposal=torch.full((3, 1), 3.))
+    path._compose_rounds = SimpleNamespace(history=history)
+    activity = torch.ones(1, 1, 2, requires_grad=True)
+    field = MotorCortex(torch.tensor([0]), torch.ones(1, 1, 2, 2), torch.zeros(1, 2, 2),
+                        torch.zeros(1, 2, 2), None, motor_activity=activity)
+    path._answer_construction = Output.AnswerConstruction(actual=None, derivation=None, answer_field=field,
+                                                         byte_amounts=torch.zeros(1, 2, 256))
+    path._answer_charge = torch.tensor([1.])
+    difference, mask = path.clause_credit(0.)
+    assert seen == [[0., 0.], [1., 0.]]
+    assert not hasattr(path, '_answer_construction')
+    torch.testing.assert_close(difference, torch.tensor([[-7., .5, 0.]]))
+    logits = torch.zeros(3, 3, requires_grad=True)
+    probabilities = logits.softmax(-1).gather(1, history.action).T
+    policy, _ = segment_score_function(probabilities, history.proposal.T, mask, difference)
+    policy.sum().backward()
+    assert logits.grad[0, 2] < 0 < logits.grad[1, 2]
+    assert not logits.grad[2].any() and activity.grad is None

@@ -1,0 +1,90 @@
+"""Credit through the previous observation and rehearsal at lesson boundaries."""
+
+import torch
+
+
+def test_negative_first_update_does_not_kill_delayed_symbol_credit():
+    from test_attention_look_act import _networks, _state
+
+    net = _networks()
+    state = _state()
+    previous = torch.zeros_like(state.symbols)
+    previous[:, 0, 0] = 1.
+    state = state._replace(previous=previous)
+    encoded = net.shared(state, None)
+    gain = net.act.previous_gain
+    initial, _ = net.act.project_concepts(state, encoded=encoded)
+    g, = torch.autograd.grad(initial[0, 0, 0], gain)
+    with torch.no_grad():
+        gain.sub_(g / g.norm() * .01)
+    after, _ = net.act.project_concepts(state, encoded=encoded)
+    assert after[0, 0, 0] > initial[0, 0, 0]
+    grad, = torch.autograd.grad(after[0, 0, 0], gain)
+    assert torch.isfinite(grad).all() and grad.abs().sum() > 0
+
+
+def test_review_keeps_prior_sources_separate_from_form_answers(monkeypatch):
+    import pretrain_to_age as runner
+    from AgeChart import early_lessons
+
+    lessons = early_lessons('train')
+    calls = []
+    def observe(model, cases, optimizer, *, previous_input=False):
+        calls.append((previous_input, cases))
+    monkeypatch.setattr(runner, 'teach', observe)
+    runner.rehearse(object(), lessons, 'recognise a form', object())
+    assert [past for past, _ in calls] == [False, True] * 8
+    for delayed, name in ((True, 'one word'), (False, 'recognise a form')):
+        assert tuple(q for past, cases in calls if past == delayed for q in cases) == lessons[name]
+
+
+def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypatch):
+    from pathlib import Path
+    from data import Data
+    from Models import BaseModel
+    from ReferenceLedger import ReferenceLedger
+    from CandidateField import read, reverse
+    from Assessment import present_context
+    from AgeChart import early_lessons
+    from pretrain_to_age import teach
+    from WordConceptPool import WordConceptPool
+
+    config = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
+    model, _ = BaseModel.from_config(str(config), data=Data())
+    model._tensor_peer_while_eager = True
+    owner = model._concept_owner()
+    def forbidden(*args, **kwargs):
+        raise AssertionError('candidate reads must not promote or install a named concept')
+    monkeypatch.setattr(ReferenceLedger, 'promote', forbidden)
+    assert not hasattr(owner.interpret, 'install_nomination')
+    monkeypatch.setattr(owner, 'bring_concept', forbidden)
+    original = WordConceptPool.read
+    def observe(pool, forms):
+        before = pool.words.clone()
+        out = original(pool, forms)
+        assert torch.equal(before, pool.words)
+        return out
+    monkeypatch.setattr(WordConceptPool, 'read', observe)
+    try:
+        assert not hasattr(owner, "concept_mint_count")
+        case = early_lessons('train')['one word'][0]
+        model.begin_presentation()
+        present_context(model, case.context * 4)
+        first = read(owner)[:, 0].detach().clone()
+        assert first.abs().sum() > 0
+        present_context(model, [case.text])
+        now, previous = read(owner).unbind(1)
+        torch.testing.assert_close(first, previous)
+        assert not torch.equal(now, previous)
+        sigma = owner.order_zero
+        restored = reverse(sigma, previous, len(owner.basic_percepts.index))
+        assert restored.amax() > 0
+        gradient, = torch.autograd.grad(now.square().mean() + (now * previous).sum(), sigma.candidate_weight)
+        assert gradient.abs().sum() > 0
+        model.dispatch_per_row_reset([True])
+        teach(model, [case], model.getOptimizer(), previous_input=True)
+        assert owner.word_pool.words.eq(-1).all()
+        assert not hasattr(owner.word_pool, 'counts')
+        assert not owner._concept_allocator.word_descriptions
+    finally:
+        model.End()

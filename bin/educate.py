@@ -417,7 +417,7 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
         recall = early_lessons('train')['one word']
         names = sorted({q.answer for q in recall})
         for name in names:
-            present_context(model, (name,) * model._concept_owner().concept_mint_count)
+            present_context(model, (name,))
             model.dispatch_per_row_reset([True])
         teach(model,[Question(name,name) for name in names],optimizer)
         teach(model, [q for q in recall if q.text == recall[0].text], optimizer, previous_input=True)

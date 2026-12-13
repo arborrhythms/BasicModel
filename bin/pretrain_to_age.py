@@ -29,6 +29,25 @@ def teach(model, cases, optimizer, *, previous_input=False):
     return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
 
 
+def rehearse(model, lessons, name, optimizer):
+    """Mix in earlier training cases only. Each presentation keeps its own
+    source and What relation. The held-out cast never enters the optimizer.
+    """
+    stages = ('one word', 'recognise a form', 'test_echo_a_word_with_its_own_look')
+    if name not in stages[1:]:
+        teach(model, lessons[name], optimizer, previous_input=name == stages[0])
+        return
+    earlier = stages[:stages.index(name)]
+    # Work in small groups so that the learner does not see a long block
+    # of current-input answers before the next delayed retrieval.
+    for start in range(0, len(lessons[name]), 4):
+        teach(model, lessons[name][start:start+4], optimizer)
+        for prior in earlier:
+            group = lessons[prior]
+            offset = start % len(group)
+            teach(model, group[offset:offset+4], optimizer, previous_input=prior == stages[0])
+
+
 def recall_diagnostics(model):
     """Compare the earlier identity proxy with immediate and delayed answers."""
     from Assessment import _text_row, preserved
@@ -53,7 +72,7 @@ def recall_diagnostics(model):
 
 
 def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=None, vocabulary=False,
-        reinforce=None, guide_recall=None, prior_attempts=None):
+        reinforce=None, guide_recall=None, prior_attempts=None, review=False):
     from Models import BaseModel
     from data import Data
     if target not in {age for age, _, _ in chart()} or epochs < 1:
@@ -67,7 +86,7 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
     vocabulary_readings = {}
     from util import TheDevice
     report = dict(target=target, config=str(config.resolve()), device=str(TheDevice.get()), epochs_per_task=epochs,
-                  history=history, checkpoints=[])
+                  history=history, checkpoints=[], review=review)
     def record(status):
         report['status'] = status
         pending = output / 'report.tmp'
@@ -160,7 +179,10 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
                 attempt = attempts.get(name, 0) + 1
                 guided = guide_recall(model, optimizer, attempt)
                 report.setdefault('recall_practice', []).append(dict(attempt=attempt, skills=guided))
-            teach(model, lessons[name], optimizer, previous_input=name == 'one word')
+            if review:
+                rehearse(model, lessons, name, optimizer)
+            else:
+                teach(model, lessons[name], optimizer, previous_input=name == 'one word')
             attempt = attempts.get(name, 0) + 1
             if reinforce is not None:
                 check = reinforce(model, optimizer, name, attempt)
@@ -186,7 +208,8 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--target', type=float, required=True)
     parser.add_argument('--epochs', type=int, default=1)
+    parser.add_argument('--review', action='store_true', help='Interleave earlier training cases during form and echo practice')
     args = parser.parse_args()
-    result = run(args.config, args.output, args.target, args.epochs)
+    result = run(args.config, args.output, args.target, args.epochs, review=args.review)
     print(result['status'], result.get('first_unmet', ''), flush=True)
     raise SystemExit(0 if result['status'] == 'passed' else 1)

@@ -383,7 +383,7 @@ class ReferenceLedger(nn.Module):
     """Host ledger holding legacy reference/candidate/pending bookkeeping for ``MediumTermMemory``."""
 
     def __init__(self, capacity=64, horizon=16, *, n_vectors=1,
-                 field_width=None, match_part=None, mint_count=3):
+                 field_width=None, match_part=None):
         if capacity < 1:
             raise ValueError('mtmCapacity must be positive')
         if type(horizon) is not int or horizon < 1:
@@ -396,8 +396,7 @@ class ReferenceLedger(nn.Module):
         self.pending_step = 0
         self.field_width = min(256, int(n_vectors)) if field_width is None else int(field_width)
         self.match_part = None if match_part is None else float(match_part)
-        self.mint_count = int(mint_count)
-        if (self.field_width < 1 or self.mint_count < 1
+        if (self.field_width < 1
                 or (self.match_part is not None and not 0 < self.match_part <= 1)):
             raise ValueError('invalid familiar-tier construction bounds')
         self.candidate_counter = 0

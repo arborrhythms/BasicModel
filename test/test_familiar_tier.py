@@ -210,7 +210,7 @@ def test_repetition_keeps_support_in_mtm_without_seating_a_class():
     from test_attention_promotion import _close
     cs, cb, alloc, store, (a,b,_) = placed_fixture()
     cs._promotion_enabled = True
-    for _ in range(cs.concept_mint_count):
+    for _ in range(8):
         key = observe_candidate(cs, 1, {a:2.,b:1.})
         _close(cs)
     pointers = cb.W.data_ptr(), cb.mereology.placement.data_ptr()

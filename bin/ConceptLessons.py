@@ -12,25 +12,22 @@ import torch
 from util import TheXMLConfig, ProjectPaths
 
 
+@torch.no_grad()
 def read_native_forms(model, texts, encode):
-    """Read the lesson's texts as sentences, by the path a reading takes,
-    until MTM nominates each lexical form in them: one count under the form,
-    a reading being one sentence of one stream. Returns the forms' rows."""
+    """Present each example once and return the observed basic percept rows."""
     cs, ws = model._concept_owner(), model.wholeSpace
     native = model.perceptualSpace.percept_store
-    rows = {}
-    for _ in range(cs.concept_mint_count):
-        with torch.no_grad():
-            model.forward(encode(texts))
-        for b, text in enumerate(texts):
+    rows = []
+    try:
+        model.forward(encode(texts))
+        for text in texts:
             raw = text.encode('utf8') if isinstance(text, str) else bytes(text)
             parts = tuple(native.spell_out(raw))
-            word = cs.interpret.lookup_word(parts, ws.property_rows_for_bytes(raw), form=raw,
-                                            word_reading=True, reading=cs.reading(b))
-            if word is not None and word in cs.basic_percepts.words:
-                rows[raw] = cs.basic_percepts.words[word]
+            _, row = cs.interpret.observe_form(parts, ws.property_rows_for_bytes(raw), form=raw)
+            rows.append(-1 if row is None else row)
+    finally:
         model.End()
-    return tuple(rows.get(t.encode('utf8') if isinstance(t, str) else bytes(t), -1) for t in texts)
+    return tuple(rows)
 
 
 def teach_concept_lessons(model):
@@ -66,7 +63,7 @@ def teach_concept_lessons(model):
     forms = list(dict.fromkeys(example['text'] for item in lesson['names'] for example in item['examples']))
     was_training = model.training
     model.eval()
-    read_native_forms(model, forms, encode)
+    native_rows = dict(zip(forms, read_native_forms(model, forms, encode), strict=True))
     for item in lesson['names']:
         concept = int(item['concept'])
         if not item['features']:
@@ -80,6 +77,12 @@ def teach_concept_lessons(model):
         for feature in item['features']:
             cs.add_concept_feature(row, feature['tower'], feature['row'],
                                    negated=feature.get('negative', False))
+        # The supplied examples identify the native rows this definition
+        # can read. State their inputs without setting the learned weights.
+        for example in item['examples']:
+            percept = native_rows[example['text']]
+            if percept >= 0:
+                cs.add_concept_feature(row, 'bp', percept)
     def read_name(concept):
         carrier = model._combine_last_cs_sub
         ids, evidence = carrier._concept_ids, carrier._concept_activations
@@ -106,7 +109,7 @@ def teach_concept_lessons(model):
         history.append(float(loss.detach()))
 
     # The cases are unlabelled training inputs. Observe their located field,
-    # then advance the same kept-close clock and recurrence mint rule.
+    # then advance the same kept-close clock.
     inputs = model.inputSpace.data.train_input
     witnessed_cases = set()
     with torch.no_grad():
@@ -118,15 +121,10 @@ def teach_concept_lessons(model):
                 model.forward(encode(texts))
                 active = cs.observe_open_field()
                 for stream, text in enumerate(texts):
-                    # A recurring native conjunction can already have a word
-                    # concept. Count it when its own row is read at this input.
-                    raw = text.encode('utf8')
-                    if len(raw) > 1:
-                        word = cs.interpret.word_for_form(raw)
-                        if word is not None:
-                            row = cs._concept_row_of(word)
-                            if row in active.get(stream, ()):
-                                witnessed_cases.add(row)
+                    # An unnamed case can activate the taught definitions.
+                    # Use the rows the field actually read for this stream.
+                    if len(text.encode('utf8')) > 1:
+                        witnessed_cases.update(active.get(stream, ()))
                     cs.mtm.close(None, stream=stream, references=
                         getattr(cs, '_field_activated_references', {}).get(stream, ()))
                 cs._field_activated_references = {}

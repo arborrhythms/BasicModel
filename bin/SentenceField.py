@@ -88,6 +88,11 @@ def open_field(model, sid, a0, prepared_prime=None):
     field = ConceptualField(owner._cs_field_concept_ids,
         F.pad(a0, (0, 0, 0, 0, 0, 0, 0, sum(owner._field_caps()) - len(a0))),
         owner._cs_field_where, owner._cs_field_when, None)
+    perception = getattr(owner, '_percept_field', None)
+    if perception is not None and getattr(getattr(owner, 'order_zero', None), 'n_candidates', 0):
+        from CandidateField import readings
+        from dataclasses import replace
+        field = replace(field, candidates=readings(owner.order_zero, perception))
     from ScalarPercepts import join
     field = join(model,sid,field)
     from IntuitionField import open_field as intuit

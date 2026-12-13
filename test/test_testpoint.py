@@ -616,14 +616,19 @@ class TestCrossModalTie:
                 observed[owner._concept_row_of(cid), 0, 0] = 1.
                 value, _ = ConceptSpread.spread(owner, observed)
                 return value[:V, 0, 0]
-            n = owner.concept_mint_count
+            from sensory_fixtures import declare_collection
+            from ScalarPercepts import perceive
             stages = {}
             water = word('water')
             collections_before = len(definitions(owner))
             stages['word_alone'] = dict(objects=objects(owner, water), collections=collections_before)
-            # The two together, n times and more.
-            for _ in range(n + 3):
-                obj = show(5., 'water')
+            # Recurrence retains the observations without stating a definition.
+            for _ in range(6):
+                assert show(5., 'water') is None
+            assert not objects(owner, water) and len(definitions(owner)) == collections_before
+            obj = declare_collection(owner, water, perceive(owner, 5.))
+            for _ in range(6):
+                assert show(5., 'water') == obj
             stages['together'] = dict(objects=objects(owner, water), tie=vars(ties(owner).get(water, obj)))
             spread_word = expected_from(water)
             spread_object = expected_from(obj)
@@ -637,14 +642,17 @@ class TestCrossModalTie:
             stages['varied'] = dict(objects=objects(owner, kappa),
                                     ties={k: vars(t) for k, t in ties(owner).ties.items() if k[0] == kappa})
             # A second word met with the same value.
-            for _ in range(n + 3):
-                second = show(5., 'aqua')
             aqua = word('aqua')
+            for _ in range(6):
+                assert show(5., 'aqua') is None
+            assert not objects(owner, aqua)
+            declare_collection(owner, aqua, perceive(owner, 5.), obj=obj)
+            for _ in range(6):
+                second = show(5., 'aqua')
             stages['two_words_one_object'] = dict(objects=objects(owner, aqua), same=second == obj,
                 collections=len(definitions(owner)), tie=vars(ties(owner).get(aqua, obj)))
             print(stages)
-            # Look-first: the second word is tied to the object the first
-            # made, and no second object is made for it.
+            # The two supplied definitions share a single object.
             assert second == obj and objects(owner, aqua) == (obj,)
         finally:
             model.End(); model.symbolSpace.soft_reset()

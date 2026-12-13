@@ -1,4 +1,4 @@
-"""MTM chooses words in reading order without spelling or host decisions."""
+"""Read named words without turning repeated forms into concepts."""
 import copy
 import random
 
@@ -15,159 +15,100 @@ def device(request):
     return torch.device(request.param)
 
 
-def test_nomination_is_visible_in_its_reading_and_not_earlier_streams(device):
-    pool = WordConceptPool(32, torch.tensor([71, 75], device=device), threshold=3)
+def test_names_are_visible_only_after_a_definition(device):
+    pool = WordConceptPool(32, device=device)
     forms = torch.tensor([[4, 4, -1], [4, 8, 8], [4, 8, -1]], device=device)
-    words, arrivals = pool.read(forms)
-    assert words.tolist() == [[-1, -1, -1], [-1, -1, -1], [71, -1, -1]]
-    assert arrivals[arrivals[..., 0] >= 0].tolist() == [[4, 71]]
-    assert pool.counts[[4, 8]].tolist() == [3, 2]
-    words, arrivals = pool.read(forms)
-    assert words.tolist() == [[71, 71, -1], [71, 75, 75], [71, 75, -1]]
-    assert arrivals[arrivals[..., 0] >= 0].tolist() == [[8, 75]]
+    for _ in range(8):
+        assert pool.read(forms)[0].eq(-1).all()
+    pool.words[4] = 71
+    words, seats = pool.read(forms)
+    assert words.tolist() == [[71, 71, -1], [71, -1, -1], [71, -1, -1]]
+    assert seats.eq(-1).all()
 
 
 def test_pool_matches_sequential_readings_including_capacity(device):
-    rng = random.Random(1505)
-    pool = WordConceptPool(20, torch.tensor([51, 52, 53, 54], device=device), threshold=3)
-    counts, words, used = {}, {}, 0
+    pool = WordConceptPool(20, device=device)
+    pool.words[:4] = torch.arange(51, 55, device=device)
     for _ in range(15):
-        rows = [[rng.randrange(-1, 20) for _ in range(9)] for _ in range(4)]
-        expected, new = [], []
-        for row in rows:
-            seen, result = set(), []
-            for form in row:
-                if form >= 0 and form not in words:
-                    if form not in seen:
-                        counts[form] = counts.get(form, 0) + 1
-                    if counts[form] >= 3 and used < 4:
-                        words[form] = 51 + used
-                        used += 1
-                        new.append([form, words[form]])
-                seen.add(form)
-                result.append(words.get(form, -1))
-            expected.append(result)
-        result, arrivals = pool.read(torch.tensor(rows, device=device))
-        assert result.tolist() == expected
-        assert arrivals[arrivals[..., 0] >= 0].tolist() == new
-        assert int(pool.used) == used
+        forms = torch.randint(-1, 20, (4, 9), device=device)
+        expected = torch.where((forms >= 0) & (forms < 4), 51 + forms, -1)
+        assert torch.equal(pool.read(forms)[0], expected)
 
 
-def test_frozen_read_and_checkpoint_keep_the_pending_count(device):
-    pool = WordConceptPool(20, torch.tensor([51], device=device), threshold=2)
-    forms = torch.tensor([[3, 3, -1]], device=device)
-    pool.read(forms)
-    saved = copy.deepcopy(pool.state_dict())
-    result, arrivals = pool.read(forms, learn=False)
-    assert result.tolist() == [[-1, -1, -1]]
-    assert (arrivals == -1).all()
-    for name, value in saved.items():
-        assert torch.equal(value, pool.state_dict()[name])
-    restored = WordConceptPool(20, torch.tensor([51], device=device), threshold=2)
-    restored.load_state_dict(saved)
-    a, b = restored.read(forms), pool.read(forms)
-    assert all(torch.equal(x, y) for x, y in zip(a, b))
-    assert a[0].tolist() == [[51, 51, -1]]
+def test_checkpoint_retains_known_names_only(device):
+    pool = WordConceptPool(20, device=device)
+    pool.words[3] = 51
+    restored = WordConceptPool(20, device=device)
+    restored.load_state_dict(pool.state_dict())
+    assert set(restored.state_dict()) == {'words'}
+    assert restored.read(torch.tensor([3, 4], device=device))[0].tolist() == [51, -1]
 
 
-def test_fullgraph_pool_updates_match_eager(device):
-    pool = WordConceptPool(20, torch.tensor([51, 52, 53], device=device), threshold=2)
-    other = copy.deepcopy(pool)
-    captured = torch.compile(other.read, backend='eager', fullgraph=True)
-    for rows in ([[3, 3, 2], [2, 9, -1]], [[9, 2, 3], [4, 4, 4]]):
-        forms = torch.tensor(rows, device=device)
-        eager, compiled = pool.read(forms), captured(forms)
-        assert all(torch.equal(a, b) for a, b in zip(eager, compiled))
-        assert all(torch.equal(value, other.state_dict()[name])
-                   for name, value in pool.state_dict().items())
+def test_fullgraph_pool_reads_match_eager(device):
+    pool = WordConceptPool(20, device=device)
+    compiled = torch.compile(pool.read, backend='eager', fullgraph=True)
+    for value in (-1, 52, 53):
+        pool.words[1] = value
+        forms = torch.tensor([[1, 1, -1], [1, 4, 5]], device=device)
+        assert all(torch.equal(x, y) for x, y in zip(compiled(forms), pool.read(forms)))
 
 
-def test_empty_or_exhausted_pool_keeps_forms_pending(device):
-    pool = WordConceptPool(20, torch.empty(0, dtype=torch.long, device=device), threshold=1)
-    result, arrivals = pool.read(torch.tensor([[3, -1]], device=device))
-    assert result.tolist() == [[-1, -1]]
-    assert (arrivals == -1).all()
-    result, arrivals = pool.read(torch.empty((2, 0), dtype=torch.long, device=device))
-    assert result.shape == (2, 0) and arrivals.shape == (2, 0, 2)
+def test_empty_or_unknown_forms_have_no_seats(device):
+    pool = WordConceptPool(20, device=device)
+    forms = torch.empty(2, 0, device=device, dtype=torch.long)
+    assert all(x.shape == forms.shape for x in pool.read(forms))
+    assert all(x.eq(-1).all() for x in pool.read(forms.new_tensor([[1, -1]])))
 
 
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.parametrize('text', ['love', 'ab' * 20])
-def test_sentence_uses_mtm_name_across_a_change_of_visible_cover(monkeypatch, text):
-    from pathlib import Path
+def test_sentence_reads_a_native_form_without_a_word_concept(monkeypatch, text):
     from test_mm_xor import _fresh_model, _PROJECT
+    from pathlib import Path
     model = _fresh_model(str(Path(_PROJECT) / 'data/XOR_grammar.xml'))[0]
     owner = model._concept_owner()
-    original = owner.interpret.install_nomination
-    nominations = []
-
-    def admitted(*args, **kwargs):
-        result = original(*args, **kwargs)
-        nominations.append(result)
-        return result
-
     with torch.no_grad():
-        for reading in range(2):
+        for _ in range(2):
             with monkeypatch.context() as patch:
                 patch.setattr(owner.interpret, 'lookup_word', lambda *a, **kw: pytest.fail('sentence used spelling lookup'))
-                patch.setattr(owner.interpret, 'install_nomination', admitted)
                 model.understand(model.inputSpace.prepInput([text] * 4))
             fi = model.perceptualSpace._forward_input
-            if not reading:
-                words = fi['pool_word_ids'][:, 0].tolist()
-                assert words[:2] == [-1, -1]
-                word = words[2]
-                assert word > 0 and words[3] == word
-                assert int(fi['word_part_mask'][0, 0].sum()) == min(len(text), 32)
-            else:
-                assert fi['pool_word_ids'][:, 0].tolist() == [word] * 4
-                assert int(fi['word_part_mask'][0, 0].sum()) == 1
+            assert fi['pool_word_ids'].eq(-1).all() and fi['pool_concept_rows'].eq(-1).all()
+            assert int(fi['word_part_mask'][0, 0].sum()) > 0
             model.End()
             model.dispatch_per_row_reset([True] * 4)
             model.perceptualSpace.admit_counted_forms()
-    assert nominations == [word]
-    assert owner.interpret.word_for_form(text) == word
+    assert owner.interpret.word_for_form(text) is None
 
 
-def test_mtm_checkpoint_restores_word_names_and_pending_readings(device):
+def test_legacy_checkpoint_restores_names_and_discards_pending_readings(device):
+    from WordConceptPool import WordLexicon
+    names = torch.tensor([-1, 77, -1], device=device)
+    state = dict(version=1, sightings=[(('form', 'love'), (1, 2))],
+                 word_pool=dict(threshold=3, tensors=dict(words=names, counts=names.new_tensor([2, 0, 2]),
+                               symbols=names.new_tensor([77, 78]), used=names.new_tensor(1))))
+    lex = WordLexicon()
+    lex.restore(state, device=device)
+    for _ in range(5):
+        assert torch.equal(lex.word_pool.read(torch.arange(3, device=device))[0], names)
+    output = lex.state()
+    assert output['version'] == 2 and 'sightings' not in output
+    assert set(output['word_pool']['tensors']) == {'words'}
+
+
+def test_legacy_sightings_alone_do_not_create_a_pool():
     from WordConceptPool import WordLexicon
     lex = WordLexicon()
-    lex.word_pool = WordConceptPool(20, torch.tensor([51, 52], device=device), threshold=2)
-    forms = torch.tensor([[3, 3, 4]], device=device)
-    lex.word_pool.read(forms)
-    state = lex.state()
-    restored = WordLexicon()
-    restored.restore(state, device=device)
-    expected = lex.word_pool.read(forms)
-    actual = restored.word_pool.read(forms)
-    assert all(torch.equal(a, b) for a, b in zip(expected, actual))
+    lex.restore(dict(version=1, sightings=[(('form', 'love'), (1, 2, 3))]))
+    assert lex.word_pool is None and 'sightings' not in lex.state()
 
 
-@pytest.mark.usefixtures('eager_reading')
-def test_legacy_pending_readings_keep_the_same_nomination_sentence():
-    from pathlib import Path
-    from test_mm_xor import _fresh_model, _PROJECT
-    from nomination_fixtures import lexical_forms, short_of_nomination
-    model = _fresh_model(str(Path(_PROJECT) / 'data/XOR_grammar.xml'))[0]
-    owner = model._concept_owner()
-    raw, parts = lexical_forms(model, ['love'])[0]
-    short_of_nomination(owner.interpret, parts, model.wholeSpace.property_rows_for_bytes(raw), form=raw)
-    with torch.no_grad():
-        model.understand(model.inputSpace.prepInput(['love', '', '', '']))
-    word = model.perceptualSpace._forward_input['pool_word_ids'][0, 0]
-    assert int(word) > 0
-    assert owner.interpret.word_for_form('love') == int(word)
-    assert ('form', 'love') not in owner.word_sightings
-
-
-def test_no_free_concept_row_leaves_a_nomination_pending(device):
-    pool = WordConceptPool(20, torch.tensor([51, 52], device=device), threshold=1)
-    forms = torch.tensor([[4, 3]], device=device)
-    words, _ = pool.read(forms, available=forms.new_zeros(()))
-    assert words.tolist() == [[-1, -1]] and int(pool.used) == 0
-    words, arrivals = pool.read(forms, available=forms.new_ones(()))
-    assert words.tolist() == [[51, -1]]
-    assert arrivals.tolist() == [[[4, 51], [-1, -1]]]
+def test_missing_seat_does_not_allocate_on_read(device):
+    pool = WordConceptPool(20, device=device)
+    pool.words[2] = 71
+    forms = torch.tensor([[2, 3]], device=device)
+    words, seats = pool.read(forms)
+    assert words.tolist() == [[71, -1]] and seats.tolist() == [[-1, -1]]
 
 
 def test_word_poles_read_pool_names_and_all_denotations_without_host_lookup(device):
@@ -202,17 +143,14 @@ def test_word_poles_read_pool_names_and_all_denotations_without_host_lookup(devi
                        field[5, :, 2])
 
 
-def test_seated_reads_share_physical_capacity_across_captured_calls(device):
-    names = torch.tensor([31, 32, 33], device=device)
-    pool = WordConceptPool(12, names, threshold=1)
-    pool.free_rows = names.new_tensor([5, 9])
-    read = torch.compile(pool.read_seated, backend='eager', fullgraph=True)
-    for forms, learn, expected in [
-            ([3, 3], True, [5, 5]), ([4, 3], False, [-1, 5]),
-            ([4, 5], True, [9, -1]), ([5, 3], True, [-1, 5])]:
-        _, seats, _ = read(names.new_tensor([forms]), learn=learn)
-        assert seats.tolist() == [expected]
-    assert pool.used.item() == 2
+def test_seated_reads_follow_definition_changes_across_captured_calls(device):
+    pool = WordConceptPool(12, device=device)
+    read = torch.compile(pool.read, backend='eager', fullgraph=True)
+    forms = torch.tensor([[3, 3, 4]], device=device)
+    for seat in (5, 9, -1):
+        pool.words[3] = 31
+        pool.form_seats[3] = seat
+        assert read(forms)[1].tolist() == [[seat, seat, -1]]
 
 
 def test_native_field_reads_only_complete_visible_pool_occurrences(device):
@@ -254,17 +192,19 @@ def test_sentence_denotations_use_each_streams_expected_order_and_score(device):
     assert read(ids, orders, rows, scores[:, :0]).tolist() == [[20, 3]] * 3
 
 
-def test_word_seat_spells_its_stored_form_in_the_nominating_read(device):
+def test_word_seat_spells_its_stored_form_from_the_existing_definition(device):
     from FormLinks import FormLinks
     from WordConceptPool import candidate_bytes
     table = FormLinks(512, longest=3, rounds=0).to(device)
     raw = "café".encode()
     forms = table.insert(torch.tensor([list(raw), list(b"hello")], device=device),
                          torch.tensor([len(raw), 5], device=device))
-    pool = WordConceptPool(512, forms.new_tensor([91, 92]), threshold=1)
-    pool.free_rows = forms.new_tensor([2, 6])
+    pool = WordConceptPool(512, device=device)
+    pool.words[forms] = forms.new_tensor([91, 92])
     pool.seat_forms = forms.new_full((9,), -1)
-    _, seats, _ = pool.read_seated(forms[None], learn=True)
+    pool.form_seats[forms] = forms.new_tensor([2, 6])
+    _, seats = pool.read(forms[None])
+    pool.seat_forms[seats[0]] = forms
     assert seats.tolist() == [[2, 6]]
     read = torch.compile(candidate_bytes, backend='eager', fullgraph=True)
     wanted = forms.new_tensor([[6, 2, 6], [8, -1, 75]])

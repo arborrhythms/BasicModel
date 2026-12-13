@@ -123,7 +123,7 @@ def test_count_keeps_weighted_support_transient():
     pool = cs.mtm
     pointers = pool.transient_ids.data_ptr(), pool.transient_used.data_ptr(), cs.similarity_codebook.W.data_ptr()
     support = {rows[0][1]: 2., rows[1][1]: 1.}
-    for count in range(cs.concept_mint_count):
+    for _ in range(8):
         key = observe_candidate(cs, 1, support)
         transient = pool.entries[key].transient
         _close(cs)

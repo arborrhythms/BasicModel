@@ -31,20 +31,16 @@ def test_two_pending_words_cannot_overbook_the_last_definition_row():
     assert cs.definitions.deref(first)==obj
 
 
-def test_word_concepts_exist_before_grounded_case_discovery(tmp_path):
+def test_repeated_grounded_readings_do_not_create_lexical_concepts(tmp_path):
     from test_grounded_xor import grounded_model
     model, x = grounded_model(tmp_path, 4, field_slots=16)
     cs = model.conceptualSpaces[0]
     words = ('00', '01', '10', '11')
-    # A form becomes a word on its concept_mint_count-th reading (rule 20):
-    # the four forms are read, and committed, that many times, and before
-    # that none of them is a word.
-    model.forward(x)
-    for _ in range(cs.concept_mint_count - 1):
-        assert not any(cs.word_concepts(word) for word in words)
-        model.End(); model.forward(x)
+    for _ in range(8):
+        model.forward(x)
         cs._commit_autobind_from_stash()
-    assert all(cs.word_concepts(word) for word in words)
+        model.End()
+        assert not any(cs.word_concepts(word) for word in words)
 
 
 def test_word_definition_survives_identity_resolution_and_pruning():

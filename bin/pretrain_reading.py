@@ -62,18 +62,17 @@ def presentation(model, texts, batch_size):
         delimiters = delimiters.tolist() if torch.is_tensor(delimiters) else None
         correct = []
         for b, text in enumerate(texts):
-            slots = [i for i, form in enumerate(forms[b]) if form and form.strip()]
-            expected = words(text)
-            if [forms[b][i] for i in slots] != expected:
-                # A frozen fresh reader can see all the spans before MTM has
-                # named their words. That reading fails and can be taught.
-                if 'pool_spans' in field:
-                    raw = bytes(field['sentence_bytes'][b].tolist())
-                    units = [raw[lo:hi].decode('utf8', 'surrogateescape')
-                             for lo, hi in field['pool_spans'][b].tolist() if hi > lo and raw[lo:hi].strip()]
-                    if units == expected:
-                        correct.append(False)
-                        continue
+            # A native occurrence need not have an assigned symbol. Read
+            # its actual byte span after the walk, keeping the original
+            # slot numbers so duplicate spellings remain distinguishable.
+            if 'pool_spans' in field:
+                raw = bytes(field['sentence_bytes'][b].tolist())
+                observed = [raw[lo:hi].decode('utf8', 'surrogateescape')
+                            for lo, hi in field['pool_spans'][b].tolist()]
+            else:
+                observed = forms[b]
+            slots = [i for i, form in enumerate(observed) if form and form.strip()]
+            if [observed[i] for i in slots] != words(text):
                 raise ValueError(f'input does not fit the model or lesson tokenizer: {text!r}')
             taken = [index for index in actions[b] if index >= 0
                      and not (delimiters is not None and index < len(delimiters[b]) and delimiters[b][index])]
@@ -109,15 +108,14 @@ def measure(model, texts, size):
 
 def train_reader(model, spec, optimizer):
     size = spec['batch_size']
-    # All vocabulary admission uses ordinary presentations of training words.
+    # Present the training vocabulary once to establish its native percepts.
     vocabulary = sorted({w for t in spec['train'] for w in words(t)})
     with torch.no_grad():
         model.eval()
-        for _ in range(model._concept_owner().concept_mint_count):
-            for batch in batches(vocabulary, size):
-                model.understand(staged_input(model, batch, size))
-                model.End()
-                model.dispatch_per_row_reset([True] * size)
+        for batch in batches(vocabulary, size):
+            model.understand(staged_input(model, batch, size))
+            model.End()
+            model.dispatch_per_row_reset([True] * size)
     history = []
     for epoch in range(1, spec['epochs'] + 1):
         model.train()
@@ -154,7 +152,7 @@ def run(config, lesson, output):
     output.mkdir(parents=True, exist_ok=False)
     data = Data()
     model, _ = BaseModel.from_config(str(config), data=data)
-    manifest = dict(dataset='reading-order', training='free occurrence coverage and spatial travel', sha256=hashlib.sha256(lesson.read_bytes()).hexdigest())
+    manifest = dict(dataset='reading-order', training='unlabeled sentence batches', sha256=hashlib.sha256(lesson.read_bytes()).hexdigest())
     model.inputSpace.data.source_manifest = manifest
     report = dict(lesson=manifest, config=str(config.resolve()),
                   config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(), epochs=[])

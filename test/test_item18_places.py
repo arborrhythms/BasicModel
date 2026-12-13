@@ -24,10 +24,6 @@ def test_65_67_image_uses_the_same_reader_and_recovers_every_pixel(monkeypatch):
     assert model.numeric_percepts.dimensions == 784
     assert model.inputSpace.inputShape == [28, 28]
     sample = images[:1]
-    # An image is put back once its places are known: it is presented as
-    # often as nominates a place's row.
-    for _ in range(model._concept_owner().concept_mint_count):
-        model.forward(sample)
     calls = []
     read = model.outputSpace.read_field
     monkeypatch.setattr(model.outputSpace, 'read_field', lambda *args: (calls.append(True), read(*args))[1])
@@ -113,8 +109,7 @@ def test_numeric_opening_is_available_to_the_ordinary_fixation_reader():
     try:
         owner = model._concept_owner()
         sample = torch.tensor([[[.25], [.75]]])
-        for _ in range(owner.concept_mint_count):
-            model.forward(sample)
+        model.forward(sample)
         bank = model.perceptualSpace.sentence_bank()
         assert bank is not None
         for index in (0, 1, -1):

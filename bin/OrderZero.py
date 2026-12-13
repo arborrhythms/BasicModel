@@ -3,9 +3,9 @@
 A basic percept is one row of the first Pi over its parts and wholes. Its
 value for a reading is the product of its members' memberships, each to the
 power of its weight. Evidence at order zero is positive (item 1.4): a row is
-read for, to a degree, and nothing is read against it. A row is admitted
-only when MTM nominates it, and it brings a concept. The Pi alone reads the
-percepts' codes.
+read for, to a degree, and nothing is read against it. A sensory row can
+participate before any concept names it. The Pi alone reads the percepts'
+codes.
 
 The concepts of order zero are a positive sparse Sigma over the rows' values,
 each weight at or above zero, begun at the size of a small random value and

@@ -380,6 +380,7 @@ class ConceptualField:
     # readings]``, where the field was read by the order-zero Sigma: the
     # way back reads it where the chart saturates (NumericPercepts.reverse).
     sums: Any = None
+    candidates: Any = None
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -399,6 +400,8 @@ class ConceptualField:
         object.__setattr__(value, 'said', self.said)
         object.__setattr__(value, 'primed', None)
         object.__setattr__(value, 'sums', None)
+        object.__setattr__(value, 'candidates', None if self.candidates is None else
+                           self.candidates * weights[None, :, :, None])
         return value
 
     def detached(self):
@@ -431,6 +434,7 @@ class MotorCortex(HeldField):
     def scaled_at_locations(self, weights):
         scaled = super().scaled_at_locations(weights)
         object.__setattr__(scaled, 'motor_activity', self.motor_activity * weights[None])
+        object.__setattr__(scaled, 'when', torch.where(weights[..., None] > 0, self.when, -1))
         return scaled
 
     @classmethod

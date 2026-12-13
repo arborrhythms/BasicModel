@@ -48,9 +48,10 @@ class AttentionNetwork(nn.Module):
     layer, ``op_head`` and ``op_bias`` score the menu, and ``write`` gives
     its own percepts, ``own`` of them: the width of that head, read from
     ``architecture.attentionPercepts`` when the network is built (or given
-    as ``own``). The projections of the binding seats, of
-    proprioception's rows and of the STM embedding start at zero, and so
-    does ``op_head``; ``write`` starts with its weights at zero and its
+    as ``own``). The binding and STM projections start at zero.
+    The shared hidden layer starts sensitive to the last stroke through
+    proprioception. All operators start tied at the zero ``op_head``.
+    ``write`` starts with its weights at zero and its
     bias at ``architecture.requestReadStart``, so the percepts are silent
     until trained.
 
@@ -252,5 +253,23 @@ def install(model):
     device = model._concept_owner().similarity_codebook.W.device
     with torch.random.fork_rng(devices=[]):
         net = AttentionNetwork(encoding, op_layer).to(device)
+    tree = getattr(op_layer, '_tree_menu_columns', None)
+    if net.width >= 8 and tree is not None and tree.numel():
+        from Proprioception import operator_slots, rows
+        _, operators = operator_slots(model, op_layer)
+        layout = rows(operators)
+        # Start the one ReLU layer with both polarities of each feedback
+        # signal. A zero projection together with a zero menu head would
+        # give the same first update whether a unit was pending or not,
+        # before a stroke and after one. No operator is preferred here.
+        with torch.no_grad():
+            group = torch.arange(net.width, device=device)
+            words, pending, stroke = ((group // period % 2 * 2 - 1).to(net.first.bias)
+                                      for period in (1, 2, 4))
+            projection = net.proprio_proj.weight
+            projection[:, layout['words_left']] = 4 * words
+            projection[:, layout['unit_pending']] = 4 * pending
+            projection[:, layout['stroke']] = stroke[:, None]
+            net.first.bias.copy_(-2 * (words + pending + stroke + 2))
     model.attention_network = net
     return net

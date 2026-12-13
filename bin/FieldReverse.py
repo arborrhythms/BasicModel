@@ -550,6 +550,11 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         if concepts is None:
             concepts = field_concepts(cs, field)
         held = reverse(cs, concepts, rows, charted=True, present_only=not is_held)
+        dense = getattr(field, 'candidates', None)
+        if dense is not None:
+            from CandidateField import reverse as reverse_candidates
+            activity = reverse_candidates(cs.order_zero, dense.permute(1, 2, 0, 3), len(rows))
+            held = held + F.pad(activity, (0, held.shape[-1] - activity.shape[-1]))
         value = concepts
     kept = kept.to(device=held.device)
     has_rows = bool(len(rows))
@@ -684,9 +689,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
 
 class _ReverseInput:
     """Unified carrier passed to compiled ``_reverse_core`` so Dynamo never guards on field subclass type."""
-    __slots__ = ('where', 'when', 'wires', 'said', 'motor_activity', 'evidence', 'is_motor', 'is_held')
+    __slots__ = ('where', 'when', 'wires', 'said', 'motor_activity', 'evidence', 'is_motor', 'is_held', 'candidates')
 
-    def __init__(self, where, when, wires, said, motor_activity, evidence, is_motor, is_held):
+    def __init__(self, where, when, wires, said, motor_activity, evidence, is_motor, is_held, candidates=None):
         self.where = where
         self.when = when
         self.wires = wires
@@ -695,6 +700,7 @@ class _ReverseInput:
         self.evidence = evidence
         self.is_motor = is_motor
         self.is_held = is_held
+        self.candidates = candidates
 
 
 def reverse(model, sub, field, *, _core_fn=None):
@@ -733,7 +739,7 @@ def reverse(model, sub, field, *, _core_fn=None):
     motor_activity = getattr(field, 'motor_activity', None) if is_motor else None
     said = getattr(field, 'said', None)
     reverse_input = _ReverseInput(
-        field.where, field.when, field.wires, said, motor_activity, field.evidence, is_motor, is_held)
+        field.where, field.when, field.wires, said, motor_activity, field.evidence, is_motor, is_held, getattr(field, "candidates", None))
     def _md(t, *dims):
         if torch.is_tensor(t):
             for d in dims:

@@ -30,10 +30,8 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
     model, _, _ = _fresh_model(f'data/{config}.xml')
     constructed = set(model._concept_owner()._concept_allocator.layer()._tensor_row_keys)
     texts = ['hello world', 'hello there', 'loving world', 'loving there']
-    # MTM nominates the words on their concept_mint_count-th reading
-    # (sigma-pi §21, rule 20): the readings before it admit no word.
-    from nomination_fixtures import readings_before_nomination
-    readings_before_nomination(model, lambda: model.forward(model.inputSpace.prepInput(texts)))
+    from nomination_fixtures import nominated_forms
+    nominated_forms(model, texts)
     admitted = []
     stage = model._stage_reading_word_concepts
     def observe_admission():

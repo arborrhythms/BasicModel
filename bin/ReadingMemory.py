@@ -24,7 +24,7 @@ def covered_units(ids, spans, units):
 
 
 def named_extents(model, percepts):
-    """Annotate complete, visible native forms with their MTM names."""
+    """Annotate complete, visible native forms with existing names."""
     from WordSurfaces import is_lexical_form
     ps, owner = model.perceptualSpace, model._concept_owner()
     ids, spans = percepts[:2]
@@ -32,7 +32,7 @@ def named_extents(model, percepts):
     pool_words = ps._forward_input.get('pool_word_ids')
     if pool_words is not None:
         # Preserve the field's compact extent axis, including unnamed visible
-        # readings. The MTM decision is final for this occurrence.
+        # readings. Use the names already resolved for this occurrence.
         live = covered_units(ids, spans, units) & ps._forward_input['pool_visible']
         width = int(live.sum(1).amax()) if len(ids) else 0
         columns = (~live).long().argsort(dim=1, stable=True)[:, :width]
@@ -40,7 +40,7 @@ def named_extents(model, percepts):
         selected = units.gather(1, columns[..., None].expand(-1, -1, 2))
         return torch.where(keep[..., None], selected, 0), torch.where(keep, pool_words.gather(1, columns), -1)
     words = []
-    # The existing nomination interface consumes native row names. Bring
+    # The legacy reader consumes native row names. Bring
     # the whole bank (and the word-major stem's unit extents) to this boundary in one read.
     events = torch.cat((ids[..., None], spans.to(ids)), -1)
     if torch.is_tensor(units):
@@ -66,8 +66,7 @@ def named_extents(model, percepts):
                 continue
             word = owner.interpret.word_for_form(form)
             if word is None:
-                word = owner.interpret.lookup_word(native, model.wholeSpace.property_rows_for_bytes(form),
-                    form=form, word_reading=True, reading=owner.reading(b))
+                word = owner.interpret.lookup_word(native, model.wholeSpace.property_rows_for_bytes(form), form=form)
             row.append((start, stop, -1 if word is None else word))
         words.append(row)
     width = max(map(len, words), default=0)

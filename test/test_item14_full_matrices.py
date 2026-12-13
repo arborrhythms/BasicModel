@@ -18,8 +18,7 @@ VALUES = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1)
 
 
 def xor_model(tmp_path, full, layers=None):
-    """MM_xor with the setting as given, its inputs presented as often as
-    nominates their rows, with no step of learning. ``layers``, where
+    """MM_xor with independent sensory rows declared and no step of learning. ``layers``, where
     given, is its ``conceptLayers``: since ee3cee7bc9 one layer constructs
     order zero alone, so a concept of order one needs two."""
     from recon_bench import _build_model
@@ -36,9 +35,8 @@ def xor_model(tmp_path, full, layers=None):
     model, *_ = _build_model(str(path))
     owner = model._concept_owner()
     model.train()
-    with torch.no_grad():
-        for _ in range(owner.concept_mint_count):
-            model.forward(VALUES)
+    from sensory_fixtures import declare_numeric
+    declare_numeric(model, VALUES)
     model.eval()
     return model
 
@@ -116,17 +114,11 @@ def test_4_no_reading_returns_an_against_value_for_a_percept(tmp_path):
 
 
 def _xor_concept(model, values):
-    """After the presentations, a concept of order one stated on the
-    concepts of order zero of the two places and of their conjunction (each
-    statement gives neither a weight nor a side); the presentations go on
-    until MTM has nominated the conjunction, at most four times the mint
-    count. Returns its row and the rows it states."""
+    """State one order-one concept on the independently declared input rows."""
     from order_fixtures import force_order
     owner = model._concept_owner()
-    presented = 0
-    while not owner.basic_percepts.conjunctions and presented < 4 * owner.concept_mint_count:
-        model.forward(values)
-        presented += 1
+    model.forward(values)
+    assert not owner.basic_percepts.conjunctions
     basic = owner.basic_percepts
     rows = [owner.concept_of_basic_percept(r) for r in sorted(basic.place_rows) + list(basic.conjunctions)]
     force_order(owner, 70001, 1)
