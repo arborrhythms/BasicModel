@@ -332,7 +332,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
             widths = self.order_caps
         else:
             lanes = self._geometry.take(field.transpose(0, 1)).permute(1, 2, 0)
-            widths = self._geometry.order_widths or self.order_caps
+            widths = (V,) if len(self.order_caps) == 1 else self._geometry.order_widths
         centers, totals = [], []
         start = 0
         for width in widths:

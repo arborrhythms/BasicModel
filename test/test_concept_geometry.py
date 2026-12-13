@@ -53,6 +53,28 @@ def test_sparse_look_projection_and_centroid_fullgraph_gradients():
         torch.testing.assert_close(gradients(observed), gradients(expected))
 
 
+def test_sparse_multi_order_encoding_matches_unpacked_per_order():
+    from LookNetwork import SharedEncoding
+    _, owner, layer = _fixture()
+    caps = owner._order_caps()
+    encoding = SharedEncoding(41, concept_dim=8, codebook=owner.similarity_codebook, order_caps=caps)
+    reader = LookNetwork(41, 6, concept_dim=8, codebook=owner.similarity_codebook, encoding=encoding)
+    ids = torch.tensor(list(layer._tensor_row_keys))
+    evidence = torch.rand(3, len(ids), 2, requires_grad=True)
+    field = evidence.new_zeros(3, reader.rows, 2).index_copy(1, ids, evidence)
+    expected = encoding.given(field, field[:, :18])
+    expected_grad = torch.autograd.grad(expected.square().sum(), evidence, retain_graph=True)
+    dead = torch.ones(reader.rows, dtype=torch.bool)
+    dead[ids] = False
+    owner.similarity_codebook.W[dead] = float('nan')
+    prepare_geometry(SimpleNamespace(look_network=reader), owner)
+    assert reader._geometry.order_widths == (4, 0, 3, 0)
+    actual = encoding.given(field, field[:, :18])
+    actual_grad = torch.autograd.grad(actual.square().sum(), evidence)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(actual_grad, expected_grad)
+
+
 def test_empty_inventory_then_equal_count_reseat_rebinds_cached_projection():
     model, owner, layer = _fixture()
     reader = model.look_network

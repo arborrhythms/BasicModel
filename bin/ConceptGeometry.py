@@ -55,7 +55,7 @@ def prepare_geometry(model, owner):
                 rows.extend(seats[start:stop] + [seats[start]] * pad)
                 live.extend([True] * n + [False] * pad)
                 order_widths.append(n + pad)
-            else:
+            elif capacity:
                 order_widths.append(0)
             start = stop
         inverse = torch.full((owner.nVectors,), len(rows), dtype=torch.long, device='cpu')
