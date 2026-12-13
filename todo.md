@@ -241,6 +241,10 @@ Standing rules:
        separate bias from input when comparing Sigma responses. Look and
        motor queries still share coordinates across orders. See the
        [corrected measurements](doc/Testing.md#sharedencoding-by-sigma-order).
+     - **[Gemini handoff for reciprocal naming](doc/plans/handoff/2026-12-13-item11-for-gemini.md).**
+       Test activation-only basic Pi with spatial attention for simultaneous
+       stimuli. Isolate normalization across full and indexed rows from
+       conceptual collection and symbolic dispersion.
      - **Placement and order remain open.** The [movement and monotonicity audit](doc/Testing.md#sigma-placement-and-monotonicity-audit)
        found implicit inhibition at every Sigma order and a change of
        factors at zero in temporal Pi. Verify directed inclusion separately
