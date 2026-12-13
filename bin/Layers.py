@@ -935,6 +935,10 @@ class Layer(nn.Module):
         if k <= 0:
             raise ValueError("n_candidates must be positive")
         self.n_candidates = k
+        # A candidate has a permanent local address even before its first
+        # activation. The layer owns the namespace, and its order is fixed
+        # by the constructing store. No inventory slot or name is allocated.
+        self.candidate_order = getattr(self, 'candidate_order', 0)
         if device is None or dtype is None:
             ref = next(self.parameters(), None)
             if ref is None:
@@ -944,6 +948,8 @@ class Layer(nn.Module):
                 dtype = ref.dtype if dtype is None else dtype
         if dtype is None:
             dtype = torch.float32
+        self.register_buffer('candidate_seats', torch.arange(self.nOutput, self.nOutput + k,
+                                                            device=device), persistent=False)
         w = torch.randn(k, int(self.nInput), device=device, dtype=dtype) * self._candidate_init_scale()
         self.candidate_weight = nn.Parameter(w)
         # Start a new readout at zero so existing sparse graphs retain
@@ -970,6 +976,12 @@ class Layer(nn.Module):
                 act = out.detach().abs().mean(dim=reduce_dims) if reduce_dims else out.detach().abs()
                 self._candidate_activity.mul_(0.875).add_(0.125 * act.to(self._candidate_activity))
         return out
+
+    def candidate_symbols(self, products, pi):
+        """The anonymous columns extend the sparse symbol inventory locally."""
+        local = pi.candidate_seats - pi.nOutput
+        weights = self.candidate_columns.index_select(1, local).to(products)
+        return F.linear(products.movedim(0, -1), weights).movedim(-1, 0)
 
     def candidate_rows(self, values, inputs):
         """Dense rows over a selected [input, ...] field, without padding it.
@@ -9630,6 +9642,9 @@ class OrderFieldPi(Layer):
         if candidates:
             self.enable_candidates(candidates)
 
+    def seat_codes(self, source):
+        return self.anonymous_codes.index_select(0, source.candidate_seats - source.nOutput)
+
     def _existing_candidate_inputs(self, row):
         return set(self.coordinates[row].tolist()) - {-1}
 
@@ -9666,6 +9681,8 @@ class OrderFieldPi(Layer):
         if not any(key.startswith(prefix) for key in state_dict):
             state_dict = dict(state_dict)
             state_dict.update(self.state_dict(prefix=prefix))
+        if hasattr(self, 'anonymous_codes'):
+            state_dict.setdefault(prefix + 'anonymous_codes', self.anonymous_codes.detach().clone())
         super()._load_from_state_dict(state_dict, prefix, *args)
 
 
@@ -9779,6 +9796,7 @@ class ConceptStore(Layer):
                 else:
                     sigma = SelectedSigma(self.nInput, width, self.K, symbols=self.nSymbols)
                 # Saved and restored with the records (:meth:`orders_state`).
+                sigma.candidate_order = order
                 sigma._sidecar_owned = True
                 sigma.owners = functools.partial(getattr, self, 'owners')
                 # A frozen concept learns nothing.
@@ -10489,6 +10507,8 @@ class ConceptStore(Layer):
             if getattr(sigma, 'n_candidates', 0) > 0 and getattr(sigma, 'candidate_weight', None) is not None:
                 entry['candidate_weight'] = sigma.candidate_weight.detach().cpu().clone()
                 entry['candidate_gain'] = sigma.candidate_gain.detach().cpu().clone()
+                if hasattr(sigma, 'candidate_columns'):
+                    entry['candidate_columns'] = sigma.candidate_columns.detach().cpu().clone()
             orders[int(order)] = entry
         return dict(orders=orders, store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT})
 
@@ -10516,7 +10536,7 @@ class ConceptStore(Layer):
             if held is None:
                 sigma.clear()
                 continue
-            if set(held) - {'contrary', 'common', 'candidate_weight', 'candidate_gain', 'four_routes'} != {'table', 'value', 'held'}:
+            if set(held) - {'contrary', 'common', 'candidate_weight', 'candidate_gain', 'candidate_columns', 'four_routes'} != {'table', 'value', 'held'}:
                 raise ValueError(self.REFUSED)
             if 'four_routes' in held and (held['four_routes'] < 0).any():
                 raise ValueError(self.REFUSED)
@@ -10530,6 +10550,10 @@ class ConceptStore(Layer):
                 gain = held.get('candidate_gain', torch.zeros_like(sigma.candidate_gain))
                 if gain.shape != sigma.candidate_gain.shape:
                     raise ValueError(self.REFUSED)
+                if 'candidate_columns' in held:
+                    if not hasattr(sigma, 'candidate_columns') or held['candidate_columns'].shape != sigma.candidate_columns.shape:
+                        raise ValueError('candidate column checkpoint width mismatch')
+                    cand_updates.append((sigma.candidate_columns, held['candidate_columns']))
                 cand_updates.extend(((sigma.candidate_weight, held['candidate_weight']), (sigma.candidate_gain, gain)))
             targets += [(sigma.table, held['table']), (sigma.value, held['value']), (sigma.held, held['held'])]
             lists.append((sigma, held))
@@ -10582,6 +10606,13 @@ class ConceptStore(Layer):
             layer.field_pi = nn.ModuleList(
                 OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0, device)
                 for order, room in enumerate(layer._blocks))
+            for order, pi in enumerate(layer.field_pi):
+                pi.candidate_order = order
+                if pi.n_candidates:
+                    pi.anonymous_codes = nn.Parameter(torch.rand(count, field_width, device=device) / math.sqrt(count))
+            for sigma in layer.orders:
+                if sigma.n_candidates:
+                    sigma.candidate_columns = nn.Parameter(torch.eye(count, device=device))
         # The structural sidecar saves it with the table (its record).
         table.pi._sidecar_owned = True
         layer.add_module('symbol_pi', table.pi.to(device) if device is not None else table.pi)

@@ -95,6 +95,9 @@ def open_field(model, sid, a0, prepared_prime=None):
         field = replace(field, candidates=readings(owner.order_zero, perception))
     from ScalarPercepts import join
     field = join(model,sid,field)
+    if field.candidates is not None:
+        from CandidateField import compose
+        field = replace(field, candidates=compose(owner, field.candidates, field=field))
     from IntuitionField import open_field as intuit
     field = intuit(model, field)
     # After the read up, one priming round: the values after it are the

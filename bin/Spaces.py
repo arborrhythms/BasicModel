@@ -15068,6 +15068,7 @@ class ConceptualSpace(Space):
         else:
             sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
                                   nonlinear=self.nonlinear)
+        sigma.candidate_order = 0
         sigma.enable_stated()
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
@@ -21630,6 +21631,22 @@ class WholeSpace(Space):
         return result
 
 
+class FieldReadout(nn.Linear):
+    """One linear readout with a separately checkpointed anonymous tail."""
+    def __init__(self, capacity, width, candidates):
+        super().__init__(2 * capacity, width)
+        self.anonymous = nn.Parameter(self.weight.new_zeros(width, 2 * candidates))
+
+    def forward(self, x):
+        if x.shape[-1] == self.in_features:
+            return super().forward(x)
+        return F.linear(x, torch.cat((self.weight, self.anonymous), 1), self.bias)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        state_dict.setdefault(prefix + 'anonymous', torch.zeros_like(self.anonymous))
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+
 class OutputSpace(Space):
     """Reads named concept evidence or projects symbolic vectors to task targets.
 
@@ -21696,7 +21713,8 @@ class OutputSpace(Space):
         if use_field:
             if TheXMLConfig.get('architecture.outputIntensity'):
                 capacity = int(field_capacity if field_capacity is not None else TheXMLConfig.space('ConceptualSpace', 'nVectors'))
-                self.field_readout = nn.Linear(2*capacity, math.prod(self.outputShape))
+                self.field_readout = FieldReadout(capacity, math.prod(self.outputShape),
+                    int(TheXMLConfig.get('architecture.candidateNodes', default=8)))
                 nn.init.zeros_(self.field_readout.weight)
                 nn.init.zeros_(self.field_readout.bias)
             self._regression_head = False
@@ -21923,20 +21941,19 @@ class OutputSpace(Space):
         0)."""
         evidence, ids = pooled_over_readings(field, owner), field.concept_ids
         candidates = getattr(field, 'candidates', None)
-        if self.field_readout is not None and candidates is not None and not owner.order_zero.nnz:
-            # No sparse sensory inputs yet. Pool the candidate Sigma's
-            # positive and negative responses in the same readout basis.
+        if self.field_readout is None:
+            return evidence.new_zeros(evidence.shape[1], *self.outputShape)
+        extra = None
+        if candidates is not None and candidates.shape[2]:
             signed = (candidates[..., 0] - candidates[..., 1]).tanh()
             lanes = torch.stack((signed.relu(), (-signed).relu()), -1)
-            pooled = lanes.amax(2).transpose(0, 1)
-            capacity = self.field_readout.in_features // 2
-            if pooled.shape[1] > capacity:
-                pooled = F.adaptive_avg_pool1d(pooled.transpose(1, 2), capacity).transpose(1, 2)
-            dense = F.pad(pooled, (0, 0, 0, capacity - pooled.shape[1]))
-            return self.field_readout(dense.flatten(1).to(self.field_readout.weight)).reshape(
+            extra = lanes.amax(2).transpose(0, 1)
+        if evidence.shape[0] == 0 or ids.numel() == 0:
+            if extra is None:
+                return evidence.new_zeros(evidence.shape[1], *self.outputShape)
+            inputs = F.pad(extra.flatten(1), (self.field_readout.in_features, 0))
+            return self.field_readout(inputs.to(self.field_readout.weight)).reshape(
                 evidence.shape[1], *self.outputShape)
-        if self.field_readout is None or evidence.shape[0] == 0 or ids.numel() == 0:
-            return evidence.new_zeros(evidence.shape[1], *self.outputShape)
         if ids.ndim == 1:
             ids = ids[:,None].expand(-1, evidence.shape[1])
         if torch.compiler.is_compiling():
@@ -21951,6 +21968,8 @@ class OutputSpace(Space):
         dense = evidence.new_zeros(evidence.shape[1], capacity, 2)
         dense = dense.scatter_reduce(1, rows.clamp(0,capacity-1)[...,None].expand(-1,-1,2),
                                      evidence.permute(1,0,2)*valid[...,None], reduce='amax', include_self=True)
+        if extra is not None:
+            dense = torch.cat((dense, extra.to(dense)), dim=1)
         return self.field_readout(dense.flatten(1).to(self.field_readout.weight.dtype)).reshape(evidence.shape[1], *self.outputShape)
 
     @torch.no_grad()

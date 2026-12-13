@@ -1846,9 +1846,14 @@ class Attends:
                                           None if forecasts is None else forecasts.observations, self.opening_before,
                                           observation.look_history, opened=held)
         if owner.percept_delay and getattr(getattr(owner, 'order_zero', None), 'n_candidates', 0):
-            from CandidateField import read
+            from CandidateField import read, compose
+            raw = read(owner)
+            # Present and delayed observations are distinct ticks. Only
+            # current seats may join the current symbol field.
+            current = compose(owner, raw[:, 0].transpose(0, 1).unsqueeze(2), field=opened)
+            candidates = torch.stack((current.squeeze(2).transpose(0, 1), raw[:, 1]), 1)
             self._look_inputs = self._look_inputs._replace(
-                state=self._look_inputs.state._replace(candidates=read(owner)))
+                state=self._look_inputs.state._replace(candidates=candidates))
         # The open look's percepts stand lit until the first look.
         self._look_inputs = self._look_inputs._replace(state=self._look_inputs.state.everything())
         init_tail = (bind_links.tail_activations(B, device=own.device, dtype=own.dtype)
@@ -2305,11 +2310,11 @@ class Attends:
             # Carry the same selected aperture as the sparse field. Pooling
             # all apertures would let an earlier word dominate every stroke.
             # Advance the delay only for streams that found a reading.
-            from CandidateField import readings
+            from CandidateField import readings, compose
             previous_candidates = inputs.state.candidates
             live = previous_candidates
             if perceived.values.shape[2]:
-                candidates = readings(owner.order_zero, perceived)
+                candidates = compose(owner, readings(owner.order_zero, perceived))
                 current_candidates = candidates[:, stream, index.clamp_min(0)].transpose(0, 1)
                 live = torch.stack((current_candidates, previous_candidates[:, 0]), 1)
             after = after._replace(state=after.state._replace(candidates=live))
@@ -2657,7 +2662,11 @@ def slot_readings(model, percepts, activity, wires, *, motor=False):
     args = binding[2], knowing, where, when, None, wires * filled[..., None]
     if motor:
         from Understanding import MotorCortex
-        return MotorCortex(*args, motor_activity=held)
+        dense = None
+        if getattr(getattr(owner, 'order_zero', None), 'n_candidates', 0):
+            from CandidateField import readings
+            dense = readings(owner.order_zero, perception)
+        return MotorCortex(*args, motor_activity=held, candidates=dense)
     return HeldField(*args)
 
 

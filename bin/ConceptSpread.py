@@ -678,6 +678,11 @@ def through_ladders(current, graph):
         weight = presence.clamp(0., 1.) * share
         rest = weight.new_ones(len(current), len(unit)).scatter_reduce(
             1, target.expand_as(weight), 1. - weight, 'prod')
-        expected = (1. - rest)[..., None] * unit
-    lower = current[:, :len(unit)]
-    return torch.cat((lower + expected.to(lower) * (1. - lower), current[:, len(unit):]), dim=1)
+        # A fully present destination may be far smaller than one in
+        # its Sigma's units. Join evidence on the normalized scale before
+        # converting just the additional support to those units.
+        lower = current[:, :len(unit)]
+        mass = unit.square().sum(-1).clamp_min(torch.finfo(unit.dtype).tiny)
+        held = ((lower.float() * unit).sum(-1) / mass).clamp(0., 1.)
+        expected = ((1. - rest) * (1. - held))[..., None] * unit
+    return torch.cat((lower + expected.to(lower), current[:, len(unit):]), dim=1)

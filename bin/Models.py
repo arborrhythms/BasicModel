@@ -3029,7 +3029,10 @@ class BaseModel(Mereology, nn.Module):
         _owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
         if _owner is not None:
             for _cand_layer in self._active_candidate_layers(_owner):
-                for parameter in (_cand_layer.candidate_weight, _cand_layer.candidate_gain):
+                for name in ('candidate_weight', 'candidate_gain', 'anonymous_codes', 'candidate_columns'):
+                    parameter = getattr(_cand_layer, name, None)
+                    if parameter is None:
+                        continue
                     if parameter.requires_grad and parameter.data_ptr() not in seen:
                         seen.add(parameter.data_ptr())
                         params.append(parameter)

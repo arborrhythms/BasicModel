@@ -144,10 +144,15 @@ def test_unattended_stream_retains_its_previous_observation():
     original = torch.rand(2, 3, 2)
     latest = torch.rand_like(original)
     inputs = LookInputs.of(None, latest, latest, latest, torch.zeros(2, 2), None, original, None)
-    after = inputs._replace(state=inputs.state._replace(previous=latest))
+    old = torch.rand(2, 2, 3, 2)
+    new = torch.rand_like(old)
+    inputs = inputs._replace(state=inputs.state._replace(candidates=old))
+    after = inputs._replace(state=inputs.state._replace(previous=latest, candidates=new))
     retained = after.stands(inputs, torch.tensor([False, True]))
     torch.testing.assert_close(retained.previous[0], original[0])
     torch.testing.assert_close(retained.previous[1], latest[1])
+    torch.testing.assert_close(retained.state.candidates[0], old[0])
+    torch.testing.assert_close(retained.state.candidates[1], new[1])
 
 
 def test_motor_credit_compares_the_final_answer_to_each_draws_prefix(monkeypatch):
@@ -200,3 +205,33 @@ def test_motor_credit_compares_the_final_answer_to_each_draws_prefix(monkeypatch
     policy.sum().backward()
     assert logits.grad[0, 2] < 0 < logits.grad[1, 2]
     assert not logits.grad[2].any() and activity.grad is None
+
+
+def test_candidate_inverse_preserves_held_rows_and_recovers_unnamed_activity():
+    from types import SimpleNamespace
+    from MotorCortex import _complete_activity
+    # The first receptive field overlaps both others. Its known contribution
+    # must be removed before the two unnamed inputs are recoverable.
+    weights = torch.tensor([[.6, 1., 0.], [.8, 0., 1.]])
+    sigma = SimpleNamespace(owner_table=lambda: torch.tensor([[-1, 0, 3]]), candidate_weight=weights)
+    source = torch.tensor([[.75, .5], [.25, 0.], [0., .625]])
+    activity = torch.zeros_like(source)
+    activity[0] = source[0]
+    activity.requires_grad_()
+    drive = (weights @ source).T.requires_grad_()
+    recovered = _complete_activity(sigma, activity, torch.stack((drive, torch.zeros_like(drive)), -1))
+    torch.testing.assert_close(recovered, source)
+    held_grad, candidate_grad = torch.autograd.grad(recovered.square().sum(), (activity, drive))
+    assert held_grad[0].abs().sum() > 0 and candidate_grad.abs().sum() > 0
+
+
+def test_dense_motor_query_can_run_without_sparse_delay():
+    from test_attention_look_act import _networks, _state
+    networks = _networks()
+    state = _state()
+    assert state.previous is None
+    candidates = torch.rand(len(state.symbols), 2, 3, 2, requires_grad=True)
+    encoded = networks.shared(state)
+    concepts, _ = networks.act.project_concepts(state._replace(candidates=candidates), encoded=encoded)
+    gradient, = torch.autograd.grad(concepts[:, -3:].sum(), candidates)
+    assert gradient[:, 0].abs().sum() > 0

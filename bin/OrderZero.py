@@ -43,6 +43,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
             tied_headroom=headroom,
             compact_svd=True,
         )
+        self.candidate_order = -1  # Basic percepts feed the order-zero Sigma.
         self.register_buffer('row_owner', torch.arange(self.max_out, dtype=torch.long), persistent=False)
         self.entry_capacity = entries
         self.n_rows = 0

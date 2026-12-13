@@ -381,6 +381,12 @@ def teach_course(model, *, seed=0, facts_per_round=4, rounds=8, through=STAGES[-
             and model.answers_text and model.answers_intensity):
         raise ValueError('the synthetic course needs word and intensity inputs and outputs')
     optimizer = model.getOptimizer()
+    if review:
+        # Keep the student's optimizer moments and continue at the early
+        # language rate while alternating modalities and reviewing speech.
+        for group in getattr(optimizer, 'param_groups', ()):
+            group['lr'] = min(group['lr'], ECHO_LEARNING_RATE)
+        model._optimizer = optimizer
     history = prepare_echo(model, optimizer, seed=seed, count=facts_per_round, rounds=rounds)
     if history[-1]['status'] != 'passed':
         return dict(status='learning', first_unmet=history[-1]['stage'], history=history)

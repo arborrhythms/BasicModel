@@ -1735,3 +1735,74 @@ A short eager CPU timing check using `Assessment.measure_speed` on
 the base measured 0.987 and 0.908 sentences/s and the development branch
 1.164 and 1.093. Other workers were running. This compares all changes
 together and cannot isolate the cost of retiring count-based allocation.
+
+### Anonymous seats and number naming
+
+Each candidate has a layer-local seat after the permanent rows, at its
+source order only. Seat numbers are reconstructed from the layer shape.
+The field Pi owns the anonymous coordinates, and the next Sigma's extra
+columns are checkpointed with that Sigma. These seats do not allocate
+names or permanent MTM concepts. The scalar and text readings retain
+separate locations. Their evidence can participate in one symbol product
+in the current opening. No cross-modal table of paired examples is saved.
+
+The routing test in `test_item11_joint_candidates.py` isolates a product
+of two coordinates in three independently varying fields. Only the
+stream with both inputs gives 0.48 for activations 0.6 and 0.8. Both
+inputs receive gradients. The test fixes the product's two factors to
+test the wiring. Discovery is measured separately on a fresh student.
+
+To test the learned behavior, use the CPU environment above and run
+
+```sh
+.venv/bin/python bin/verify_number_naming.py --model data/MM_early.xml \
+  --resume "$run/age-1.00.ckpt" --save "$run/naming.ckpt" --rounds 3 --review
+```
+
+Each round uses all eleven paired words and scalars, all eleven isolated
+scalar prompts and all eleven words with numeric targets. The training
+and assessment permutations use independent draws. Assessment uses
+`What.inference` and the existing exact word and half-intensity-step
+criteria. The command reports the initial, trained and freshly restored
+scores and exits 1 if either direction is incomplete. These are learned
+associations with previously presented quantities, not generalization to
+numbers the student has never encountered.
+
+The bounded CPU selection `20261213-032151-c0a6a0` passed 152/152 with
+zero failures and zero skips. Its worker took 109.1 s and peaked at
+2.60 GiB. This covered anonymous seat geometry, gradients and reload,
+motor credit, sensory rows, delayed credit, layer candidates, scalar
+readings, numeric output, documentation links and the whole-sentence
+fullgraph test. A passing wiring test is insufficient evidence of
+learned naming.
+
+With the new seats and the earlier press2 checkpoint, three unseeded
+review rounds gave the following results. The input checkpoint predates
+anonymous coordinates, so the new columns were initialized on load.
+The fresh reload used the saved columns. The verification command exited
+1 in 81.86 s with maximum RSS 2,975,498,240 bytes.
+
+| Measurement | Scalar to word | Word to scalar |
+|---|---:|---:|
+| Before practice | 0/11 | 1/11 |
+| After practice | 3/11 | 1/11 |
+| After reload | 3/11 | 1/11 |
+
+Both post-training readings named one, five and six. The reverse direction
+passed only for four (0.3904791474 against 100/255). No number passed in
+both directions. Reassessment after reload gave age 0.00. The verifier
+now also reassesses immediately before saving so the stored age cannot
+silently carry over from the starting checkpoint.
+
+One further round from the naming checkpoint retained the same three spoken
+names, but numeric accuracy fell to 0/11 and stayed there on reload
+(45.79 s, maximum RSS 2,969,714,688 bytes). This is a failed learning
+gate. The earlier age 1.00 result also did not reproduce on the seated
+version. Two fresh runs with four epochs per task and review reached
+0.70, retained 8/8 delayed and 4/8 forms on reload, then regressed to
+0/8 delayed after form practice. The runs took 112.97 and 64.86 seconds,
+with maximum RSS 2,638,905,344 and 2,687,254,528 bytes respectively.
+
+Another continuation with the final verifier again gave 3/11 and 0/11
+before and after reload. The same names passed. Both the saved and
+reassessed ages were 0.00.

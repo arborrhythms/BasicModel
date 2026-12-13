@@ -183,15 +183,32 @@ def join(model, sid, field):
             present = model._scalar_present = {}
         present[batch] = dict(candidate=key, occurrence=reference, percept=percept, point=point)
         points[batch, 0] = point
-    if present and owner.percept_delay:
-        # The scalar joins after the text and image. Keep its presence in
-        # the same tick and stream as the other native percepts.
-        rows = sorted({item['percept'] for item in present.values()})
-        lanes = points.new_zeros(len(rows), B, 1, 2)
-        index = {row: i for i, row in enumerate(rows)}
-        for batch, item in present.items():
-            lanes[index[item['percept']], batch, 0, 0] = 1.
+    # Zero has no what (rule 55), but like every observed intensity
+    # it has a where. Absence of input has neither. Register the same
+    # native place for every scalar independently of its value.
+    from Places import admit
+    start, _ = owner.where_registry.slices['scalar']
+    where = owner.where_registry.grid[start].to(points)
+    place = admit(owner, where, 1 - where)
+    rows = sorted({item['percept'] for item in (present or {}).values()})
+    if place is not None:
+        rows.append(place)
+    lanes = points.new_zeros(len(rows), B, 1, 2)
+    index = {row: i for i, row in enumerate(rows)}
+    for batch, item in (present or {}).items():
+        lanes[index[item['percept']], batch, 0, 0] = 1.
+    if place is not None:
+        lanes[-1, :, 0, 0] = lanes.new_tensor([value is not None for value in values])
+    if rows and owner.percept_delay:
         owner.delayed_percepts(lanes, rows, present_only=True)
+    dense = field.candidates
+    if dense is not None:
+        # Text and scalar share one Sigma. Keep the separate readings
+        # for attribution, joining them for the next order's symbol Pi.
+        sigma = owner.order_zero
+        scale = sigma.candidate_weight[:, rows].norm(dim=0).clamp_min(1e-8)
+        right = sigma.candidate_rows(lanes / scale[:, None, None, None], rows)
+        dense = torch.cat((dense, right.to(dense)), 2)
     scalar = reading(owner, points)
     # The modalities share concept identities, but retain separate readings.
     ids = sorted({int(cid) for source in (field, scalar) for cid in source.concept_ids.flatten() if int(cid) >= 0})
@@ -205,4 +222,4 @@ def join(model, sid, field):
                     evidence[ids.index(cid), batch, target] = source.evidence[index, batch]
     return ConceptualField(field.concept_ids.new_tensor(ids), evidence,
         torch.cat((field.where, scalar.where), 1),
-        torch.cat((field.when, scalar.when), 1), None)
+        torch.cat((field.when, scalar.when), 1), None, candidates=dense)

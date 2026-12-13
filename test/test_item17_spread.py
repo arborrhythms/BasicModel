@@ -352,6 +352,12 @@ def test_implication_fan_uses_native_units_and_only_current_streams():
     expected = current.clone()
     expected[0, y] = spread.unit[y] * .5
     torch.testing.assert_close(through_ladders(current, spread), expected)
+    joint = current.clone()
+    joint[0, y] = spread.unit[y] * .5
+    joint[1, x] = spread.unit[x]
+    merged = through_ladders(joint, spread)
+    torch.testing.assert_close(merged[0, y], spread.unit[y] * .75)
+    torch.testing.assert_close(merged[1, y], spread.unit[y])
     assert owner.implies(9001, 9003)
     write_entry(store, store.ladders()[z][1], store.column_of_row(x), .25)
     fan = prepare_ladders(owner, current)

@@ -170,6 +170,25 @@ def spelling(basic, row):
     return bytes(result[result >= 0].tolist())
 
 
+def _witnessed_form(raw, children):
+    """Static spelling key for the containment index, before tensor projection.
+
+    Like assemble_parts, prefer the earliest compatible start at each
+    frontier, keeping witness order on ties. Never substitute a row's name
+    for a missing or conflicting part.
+    """
+    if children is None:
+        return raw
+    form = b''
+    for part, start in sorted(children, key=lambda child: child[1]):
+        if start > len(form):
+            break
+        overlap = len(form) - start
+        if overlap < len(part) and form[start:] == part[:overlap]:
+            form += part[overlap:]
+    return form
+
+
 def _spelling_inventory(basic):
     """Spelled percepts, byte projections and the admitted forms inside each."""
     identity = getattr(basic.native, 'identity', None)
@@ -204,9 +223,8 @@ def _spelling_inventory(basic):
     # code and the codes of the percepts lying inside it.
     by_form = {}
     forms = []
-    for n, cells in enumerate(table.cpu().tolist()):
-        end = cells.index(-1) if -1 in cells else len(cells)
-        raw = bytes(cells[:end])
+    for n, (_, raw, children) in enumerate(definitions):
+        raw = _witnessed_form(raw, children)
         forms.append(raw)
         if raw:
             by_form.setdefault(raw, []).append(rows[n])

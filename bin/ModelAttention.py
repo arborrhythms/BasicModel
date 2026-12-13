@@ -192,8 +192,9 @@ def native_word_poles(model, spans, forms, known):
     ids, positions = ids[:, :event_width], positions[:, :event_width]
     ws = model.wholeSpace
     whole_spans, _ = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
-    field = owner.cs_read_memberships((ids, positions,
-        getattr(ws.subspace.what, 'primitive_properties', None), raw, whole_spans), live_spans)
+    # Inspect the same witnesses without advancing the sentence delay twice.
+    field = owner.cs_read_bank(owner.cs_lookup((ids, positions,
+        getattr(ws.subspace.what, 'primitive_properties', None), raw, whole_spans), live_spans), keep=False)
     native = owner._cs_field_concept_ids[:field.shape[0]]
     pool_words = fi.get('pool_word_ids')
     if pool_words is not None:

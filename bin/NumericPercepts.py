@@ -92,7 +92,7 @@ class NumericPercepts:
         when = torch.full_like(bank.where, self.model.present())
         from CandidateField import readings
         # Pre-seated operator IDs do not mean the sensory Sigma is wired.
-        candidates = readings(sigma, perception) if sigma.n_candidates and not sigma.nnz else None
+        candidates = readings(sigma, perception) if sigma.n_candidates else None
         return ConceptualField(ids, evidence, bank.where, when, percepts, sums=sums, candidates=candidates)
 
     def reverse(self, field):
@@ -116,7 +116,7 @@ class NumericPercepts:
         evidence = field.evidence
         values = evidence.new_zeros(evidence.shape[1], A, dtype=basic.value_codes.dtype)
         sigma = getattr(owner, 'order_zero', None)
-        candidates = field.candidates
+        candidates = field.candidates if not sigma.nnz else None
         if candidates is not None:
             from CandidateField import reverse
             # An image may have more places than candidate dimensions.

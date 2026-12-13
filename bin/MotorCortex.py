@@ -67,6 +67,36 @@ def paint_canvas(canvas, stroke):
     )
 
 
+def _complete_activity(sigma, activity, dense_stroke):
+    """Complete the sparse motor inverse on percepts lacking a sparse read.
+
+    Remove the known contribution in the candidate basis before solving
+    for the remaining sensory coordinates. With no occupied slots this
+    reduces to the full candidate inverse.
+    """
+    from CandidateField import reverse
+    count = activity.shape[0]
+    # The held pivots are only a subset of the sparse inverse. Retain
+    # every native input read by the table, including off-diagonal ones.
+    sources = sigma.owner_table().flatten()
+    destinations = torch.where((sources >= 0) & (sources < count), sources, count)
+    held = torch.zeros(count + 1, dtype=torch.bool, device=sources.device).scatter_(0, destinations, True)[:count]
+    weights = F.normalize(sigma.candidate_weight[:, :count], dim=0)
+    known = torch.where(held[:, None], activity.clamp(0, 1), 0.)
+    explained = F.linear(known.T.to(weights), weights).to(dense_stroke)
+    # Sparse and dense activations can differ in magnitude, or one can
+    # be absent. Subtract only their common component. Subtracting a
+    # sparse estimate from zero would invent negative candidate evidence.
+    signed = dense_stroke[..., 0] - dense_stroke[..., 1]
+    overlap = (signed * explained).sum(-1, keepdim=True)
+    energy = explained.square().sum(-1, keepdim=True)
+    share = (overlap / energy.clamp_min(1e-8)).clamp(0, 1)
+    residual = torch.stack((dense_stroke[..., 0] - share * explained,
+                            dense_stroke[..., 1]), -1)
+    extra = reverse(sigma, residual, count, support=~held)
+    return torch.where(held[:, None], activity, extra.to(activity))
+
+
 class MotorNetwork(nn.Module):
     """One or two Sigma-Pi layers over cognition and the shared STM read.
 
@@ -299,7 +329,9 @@ class MotorNetwork(nn.Module):
             shift = torch.tanh(F.linear(drive, self.current_gain[None])).to(logits)
             gain = 1 + shift * delayed.ne(0).any(-1).any(-1, keepdim=True)
             stroke = (gain[..., None] * now + previous_gain[..., None] * delayed) * weight[..., None]
-            motor_concepts = torch.cat((motor_concepts, torch.stack((stroke, torch.zeros_like(stroke)), 2)), 1)
+            if native_unit is not None:
+                stroke = torch.stack((stroke, torch.zeros_like(stroke)), 2)
+            motor_concepts = torch.cat((motor_concepts, stroke), 1)
         if return_pressure:
             return motor_concepts, stroke_where, pressure
         return motor_concepts, stroke_where
@@ -343,8 +375,7 @@ class MotorNetwork(nn.Module):
         lit = reverse(owner, motor_concepts.transpose(0, 1), rows, charted=True, present_only=True)
         activity = lit.amax(2)
         if getattr(cognitive_state, 'candidates', None) is not None:
-            from CandidateField import reverse as candidate_reverse
-            activity = activity + candidate_reverse(sigma, dense_stroke, len(rows))
+            activity = _complete_activity(sigma, activity, dense_stroke)
         percepts, strength = strongest(rows, activity)
         # Keep the chosen addresses even at zero pressure. The cursor and
         # time band record an executed stroke independently of its intensity.

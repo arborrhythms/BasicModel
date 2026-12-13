@@ -111,6 +111,17 @@ def full_certificate(model, prediction, error):
     # Implicit raising leaves the joint observation in MTM. The numeric
     # reader no longer mints a third percept from a repeated pair.
     assert not basic.conjunctions
+    if all(concept is None for concept in concepts):
+        # These places now occupy anonymous candidate seats. The fitted
+        # solution must use both inputs together on a read-out seat, with
+        # distinguishable responses, without naming either place in MTM.
+        weights = sigma.candidate_weight[:, places]
+        assert torch.linalg.matrix_rank(weights.float()) == 2
+        head = model.outputSpace.field_readout.anonymous.reshape(-1, len(weights), 2)
+        reads = head.abs().amax((0, 2)) > 1e-3
+        assert ((weights.abs() > 1e-3).all(1) & reads).any()
+        assert not owner._concept_allocator.brought
+        return model, prediction, error
     assert None not in concepts and len(set(concepts)) == 2
     joint = ('field', tuple(sorted((row, 0) for row in concepts)))
     candidate, = (entry for entry in owner.mtm.entries.values()

@@ -50,3 +50,85 @@ def readings(sigma, perception):
     columns = rows.long()
     scale = sigma.candidate_weight.index_select(1, columns.clamp_min(0)).norm(dim=0).clamp_min(1e-8)
     return sigma.candidate_rows(values / scale[:, None, None, None], columns)
+
+
+def order_fields(owner, values, *, field=None):
+    """Read anonymous seats without borrowing sparse inventory addresses.
+
+    Each source order has its own fixed local extension. Its candidate
+    Sigma rows have one principal each. As for permanent seats, first
+    weight the conceptual coordinates by the two activity lanes, then
+    read the order's symbol Pi. Only the resulting symbols enter the
+    next order. Batch streams are never pooled.
+    """
+    from Symbols import FieldPi
+    store = owner._concept_allocator.layer(0)
+    layers = getattr(store, 'field_pi', ())
+    lower = owner.order_zero
+    levels = [values]
+    if field is not None:
+        from SentenceField import inventory
+        addresses = inventory(owner, field)
+        if addresses.ndim == 1:
+            addresses = addresses[:, None].expand(-1, values.shape[1])
+        named_codes = owner._field_codes(rows=addresses).transpose(0, 1).to(values)
+        named_lanes = field.evidence
+        if named_lanes.shape[2] != values.shape[2]:
+            from ConceptEvidence import symbols
+            named_lanes = symbols(named_lanes).unsqueeze(2)
+            named_lanes = F.pad(named_lanes, (0, 0, 0, values.shape[2]-1))
+
+    for order, upper in zip(store._order_of_sigma, store.orders):
+        if order != lower.candidate_order + 1 or order > len(layers):
+            break
+        pi = layers[order - 1]
+        if not pi.n_candidates or not upper.n_candidates:
+            break
+        # A signed response contributes to one of the two evidence lanes.
+        # The local codebook has no association with names or form IDs.
+        signed = levels[-1][..., 0] - levels[-1][..., 1]
+        lanes = torch.stack((signed.relu(), (-signed).relu()), -1)
+        coordinates = pi.seat_codes(lower).to(lanes)
+        if field is not None:
+            # Each concept belongs to a single order. Both kinds of seat
+            # contribute to the SAME coordinate product before any ascent.
+            lo, hi = owner.order_slice(order - 1)
+            valid = (addresses >= lo) & (addresses < hi)
+            coordinates = torch.cat((coordinates[:, None].expand(-1, values.shape[1], -1),
+                                     named_codes), 0)
+            if named_lanes.shape[2] != lanes.shape[2]:
+                from ConceptEvidence import symbols
+                named_lanes = symbols(named_lanes).unsqueeze(2)
+            lanes = torch.cat((lanes, named_lanes * valid[..., None, None]), 0)
+        if field is not None and lanes.shape[2] > 1:
+            # As for seated symbols, join occurrences of this opening
+            # before taking the product. Never combine different streams
+            # or the previous tick. Attribution below remains per reading.
+            from ConceptEvidence import symbols
+            lanes = symbols(lanes).unsqueeze(2)
+        pooled = FieldPi.field(coordinates, lanes)
+        products = FieldPi.product(pooled, pi.candidate_weight)
+        raised = upper.candidate_symbols(products, pi)
+        levels.append(raised)
+        lower = upper
+    return tuple(levels)
+
+
+def compose(owner, values, *, field=None):
+    """Descend the same Pi routes into the originating candidate seats."""
+    store = owner._concept_allocator.layer(0)
+    levels = order_fields(owner, values, field=field)
+    feedback = levels[-1]
+    for at in reversed(range(len(levels) - 1)):
+        pi = store.field_pi[at]
+        source = owner.order_zero if not at else store.orders[at-1]
+        routes = pi.seat_codes(source).to(values) @ pi.candidate_weight.to(values).clamp_min(0).T
+        routes = F.normalize(routes, p=1, dim=1)
+        upper = store.orders[at]
+        symbols = F.linear(feedback.movedim(0, -1), upper.candidate_columns.T.to(feedback)).movedim(-1, 0)
+        weighted = symbols * pi.candidate_gain.to(symbols).reshape(-1, *([1] * (symbols.ndim - 1)))
+        # Match SparseSigma4's gain law. A broad upper response must
+        # not create activity at every lower seat on a silent reading.
+        correction = torch.einsum('ij,j...->i...', routes, weighted)
+        feedback = levels[at] * (1 + correction.tanh())
+    return feedback
