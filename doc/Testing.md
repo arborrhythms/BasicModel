@@ -861,6 +861,41 @@ the green-suite branch. They do not qualify the Item 1.1 exit.
   at 0/4 delayed. The age checkpoint alone does not demonstrate sustained
   X17 recall.
 
+### Bounded voluntary speech and age progression, 2026-12-12
+
+The green-suite candidate `7d8c2cdf40` passed 44/44 focused cases on
+ArborStudio in run `20261212-155735-07be94`. This included the six echo
+cases, conditional speech, reciprocal naming, both output-pyramid tests,
+motor credit, look/act controls and the omitted-word check. The worker took
+573.7 seconds and peaked at 2.06 GiB.
+
+The following measurements are experiments for Item 1.1. They use the CPU
+under the 8 GiB and 1,800-second process caps. The age run includes the
+separate motor changes at `a9038799e9` and the order repair from
+`e563997722`. It is not a result of the green-suite branch alone.
+
+- Retaining the previous opening only when it has a native or temporary
+  reading prevented empty prior observations from competing with the
+  current field. Three unseeded X17 trials each reached 4/4 practiced,
+  19/19 transfer and 1→4→4 delayed recall. Combining this with the
+  speech-credit changes retained 19/19 transfer in three more trials, but
+  final recall was 4/4, 0/4 and 4/4. Clamping before mixing did not
+  eliminate the instability.
+- In a fresh three-epoch `pretrain_to_age.py` run with
+  `data/MM_corpus_lessons.xml` and target 0.75, the model saved
+  `age-0.70.ckpt` then `age-0.75.ckpt`. One-word recall rose from 0/8
+  to 8/8 and stayed there while form recognition improved from 4/8 to
+  8/8. Both held at 8/8 after reload. The next measure scored 18/19
+  on echo. Exit 0 in 247.998 seconds, peak 1,896,287,112 bytes.
+- The companion three-round `SyntheticMath.py` course with four facts
+  reached 19/19 held-out echo after one pass. Number naming scored 0/4
+  in each check. Exit 0 with course status `learning` in 55.290 seconds,
+  peak 1,549,273,248 bytes.
+- The first combined age run exposed an order-2 occurrence assigned to
+  an order-0 collection. Preview now uses the same retained evidence as
+  the writer. Run `20261212-162506-fac056` passed 37/37 selected cases in
+  the event-order, parts and reference-close files.
+
 ### Follow-up checks before the next full sweep
 
 - Run `20261212-140928-59d1f8` repeated the free-reader result on
