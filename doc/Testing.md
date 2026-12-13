@@ -2320,3 +2320,71 @@ and 0 skips (53.9 s worker, 1.69 GiB peak). The complete Item 1.8 round C
 continuation file passed 10/10 in `20261213-121937-16f3ae` (9.3 s worker,
 0.46 GiB peak), including one check shared with the first run. The full
 default suite was not run.
+
+### Equal row budgets with Sigma attraction and Pi dispersion
+
+On 2026-12-13 two untrained MM_early checkpoints each supplied four CPU
+runs with the same five shuffled lesson orders within a student. Each round
+used eleven paired lessons followed by eleven isolated intensity cues.
+Each run saved and reloaded before scoring all eleven isolated cues in each
+direction. To repeat the comparison with fresh lesson orders, run once per
+starting checkpoint.
+
+```sh
+BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python bin/probe_graded_membership.py --resume "$student" \
+  --arms baseline l1 joint simplex --rounds 5
+```
+
+The baseline uses the production geometry. In `l1` each full Sigma has unit
+absolute weight mass across its legal inputs, including bias and delay where
+present. The other two arms keep that Sigma rule and give each full field
+Pi its own unit allowance. The `joint` arm divides positive powers by
+their sum, leaving a row with no positive powers silent. The `simplex`
+arm instead finds the nearest nonnegative vector whose entries sum to
+one. Each constraint applies before practice and after every optimizer
+step. Sparse rows and the production optimizer are unchanged.
+
+For order zero, cosine measures average pairwise similarity, movement is the
+Frobenius norm of the placement change, and effective inputs is the median
+inverse sum of squared absolute weight shares. Winners counts distinct
+largest absolute input columns among the 64 heads. The three mode columns
+give the number of heads choosing the most frequent column at each order
+and its source. Ties use the first maximum. Word and intensity columns score
+the requested output after reload.
+
+| Student | Arm | Cosine | Movement | Effective inputs | Winners | Mode 0 | Mode 1 | Mode 2 | Word | Intensity |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | ---: | ---: |
+| 1 | baseline | 0.66283 | 0.2640 | 682.12 | 9 | 23 percept | 24 current | 37 bias | 2/11 | 1/11 |
+| 1 | l1 | 0.64767 | 0.1780 | 13.82 | 13 | 25 percept | 41 bias | 41 current | 1/11 | 1/11 |
+| 1 | joint | 0.64751 | 0.2305 | 1.93 | 2 | 59 percept | 50 current | 62 current | 1/11 | 1/11 |
+| 1 | simplex | 0.63561 | 0.2856 | 12.38 | 9 | 23 percept | 24 bias | 60 current | 1/11 | 1/11 |
+| 2 | baseline | 0.65768 | 0.0323 | 1527.63 | 7 | 31 percept | 57 bias | 64 bias | 1/11 | 1/11 |
+| 2 | l1 | 0.64450 | 0.1823 | 10.50 | 9 | 39 percept | 52 bias | 64 bias | 1/11 | 1/11 |
+| 2 | joint | 0.56172 | 0.9678 | 7.31 | 8 | 32 percept | 35 bias | 58 current | 2/11 | 1/11 |
+| 2 | simplex | 0.64524 | 0.1466 | 7.35 | 7 | 43 percept | 18 current | 60 bias | 0/11 | 1/11 |
+
+All eight runs restored the final measurements exactly. The largest
+absolute deviation from unit mass across the ten post-lesson snapshots
+was 4.58e-7 or less for constrained Sigma rows. With simplex projection
+no Pi row was silent at any snapshot and the largest absolute deviation
+was 8.97e-5 or less. The two simplex runs each had 60 of 64 order-two
+heads favoring one column. Student 1 favored current symbol column 4307
+and student 2 favored bias column 7489. Neither joint method reliably
+improved reciprocal naming. These constraints remain experimental.
+
+In round four, rescaling alone left 18 units of exponent mass across 64
+order-zero Pi rows for student 1. Student 2 retained 50 units at order zero
+and 56 at order one. These totals persisted after reload. The largest row
+deficit was one. A product with no positive power has no active factors,
+so dividing by the sum cannot restore that row.
+
+The budget creates competition between inputs to one head. It imposes no
+constraint on how many heads can select the same input. Two heads that put
+their entire unit allowance on the same column both satisfy the rule.
+Weight concentration alone therefore cannot certify that different
+intensities or names have acquired different representations.
+
+Bounded CPU run `20261213-122636-c444f6` passed all 25 budget, placement
+and joint-candidate checks with no skips (26.0 s worker, 1.64 GiB peak).
+The full default suite was not run.

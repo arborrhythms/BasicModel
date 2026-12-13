@@ -1,7 +1,7 @@
-"""CPU ablation of full Sigma row budgets and graded sibling placement.
+"""CPU ablation of full Sigma and Pi row budgets and graded sibling placement.
 
 Each arm starts from the same saved student and sees the same lesson order.
-All changes are scoped to disposable models. No change to Pi or sparse rows.
+All changes are scoped to disposable models. Sparse rows are unchanged.
 """
 import argparse
 import json
@@ -29,11 +29,16 @@ def budget(weights, sparse=False):
         return scaled
     # Euclidean projection of magnitudes onto the simplex. A row that
     # undershoots is rescaled to preserve its zeros.
-    ordered = weights.abs().sort(dim=1, descending=True).values
-    k = torch.arange(1, 1 + ordered.shape[1], device=weights.device)
-    threshold = ((ordered.cumsum(1) - 1) / k).amax(1, keepdim=True)
-    projected = weights.sign() * (weights.abs() - threshold).relu()
+    projected = weights.sign() * simplex(weights.abs())
     return torch.where(total > 1, projected, scaled)
+
+
+def simplex(weights):
+    """Closest nonnegative exponents of unit sum, even for a silent row."""
+    ordered = weights.sort(dim=1, descending=True).values
+    k = torch.arange(1, 1 + weights.shape[1], device=weights.device)
+    threshold = ((ordered.cumsum(1) - 1) / k).amax(1, keepdim=True)
+    return (weights - threshold).relu()
 
 
 def layers(owner):
@@ -50,11 +55,23 @@ def inputs(sigma):
 
 
 @torch.no_grad()
-def constrain(owner, sparse):
+def constrain(owner, sparse, *, products=None):
+    if products not in (None, 'rescale', 'simplex'):
+        raise ValueError('unknown Pi budget')
     for sigma in layers(owner):
         cols = inputs(sigma)
         weights = sigma.candidate_weight
         weights[:, cols] = budget(weights[:, cols], sparse)
+    if products:
+        for pi in owner._concept_allocator.layer(0).field_pi:
+            if hasattr(pi, 'full_start'):
+                w = pi.candidate_weight
+                if products == 'simplex':
+                    w.copy_(simplex(w))
+                    continue
+                # Only positive powers enter the product. Keep dormant
+                # parameters intact and leave a silent product silent.
+                w.copy_(torch.where(w > 0, budget(w.relu()), w))
 
 
 def affinities(head, parent=None):
@@ -106,12 +123,29 @@ def graded_step(model):
 def snapshot(owner, initial):
     table = owner.similarity_codebook.mereology.placement
     result = []
-    for sigma in layers(owner):
-        w = sigma.candidate_weight[:, inputs(sigma)].double()
+    for order, sigma in enumerate(layers(owner)):
+        columns = torch.arange(sigma.nInput, device=table.device)[inputs(sigma)]
+        w = sigma.candidate_weight[:, columns].double()
         ids = sigma.candidate_seats
         p = normalize(w.abs(), p=1)
         dominant = p.argmax(1).bincount()
-        result.append(dict(cosine=cosine(table[ids]), movement=float((table[ids]-initial[ids]).norm()),
+        column = int(columns[dominant.argmax()])
+        if order == 0:
+            capacity = owner.basic_percepts.capacity
+            kind = ('percept' if column < capacity else
+                    'delay' if column < capacity * (1 + owner.percept_delay) else 'proprioception')
+        else:
+            kind = ('current' if column < sigma._bias_column else
+                    'bias' if column == sigma._bias_column else 'delay')
+        pi = owner._concept_allocator.layer(0).field_pi[order]
+        powers = pi.candidate_weight.double().relu() if hasattr(pi, 'full_start') else None
+        result.append(dict(dominant_column=column, dominant_kind=kind,
+                           distinct_winners=int(dominant.count_nonzero()),
+                           max_budget_error=float((w.abs().sum(1) - 1).abs().max()),
+                           pi_max_budget_error=None if powers is None else float((powers.sum(1) - 1).abs().max()),
+                           silent_products=None if powers is None else int((powers.sum(1) == 0).sum()),
+                           pi_l1=None if powers is None else float(powers.sum(1).mean()),
+                           cosine=cosine(table[ids]), movement=float((table[ids]-initial[ids]).norm()),
                            most_shared_input=int(dominant.max()),
                            l1=float(w.abs().sum(1).mean()), zero_fraction=float((w == 0).double().mean()),
                            effective_inputs=float(p.square().sum(1).reciprocal().median())))
@@ -129,16 +163,17 @@ def trial(config, start, path, arm, rounds):
         for group in opt.param_groups:
             group['lr'] = min(group['lr'], ECHO_LEARNING_RATE)
         sparse = arm == 'projected'
+        products = {'joint': 'rescale', 'simplex': 'simplex'}.get(arm)
         step = opt.step
 
         def update(*args, **kwargs):
             out = step(*args, **kwargs)
             if arm != 'baseline':
-                constrain(owner, sparse)
+                constrain(owner, sparse, products=products)
             return out
 
         if arm != 'baseline':
-            constrain(owner, sparse)
+            constrain(owner, sparse, products=products)
         geometry = owner.similarity_codebook.mereology
         seats = owner.order_zero.candidate_seats
         full = {int(row) for sigma in layers(owner) for row in sigma.candidate_seats}
@@ -183,8 +218,11 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--model', type=Path, default=Path('data/MM_early.xml'))
     cli.add_argument('--resume', type=Path)
-    cli.add_argument('--arms', nargs='+', choices=['baseline', 'l1', 'projected', 'graded', 'isolated'],
-                     default=['baseline', 'l1', 'projected', 'graded', 'isolated'])
+    cli.add_argument('--arms', nargs='+', choices=['baseline', 'l1', 'joint', 'simplex', 'projected', 'graded', 'isolated'],
+                     default=['baseline', 'l1', 'projected', 'graded', 'isolated'],
+                     help='Use baseline l1 joint to compare no constraint, unit Sigma L1, '
+                          'and unit Sigma L1 with rescaled positive Pi powers. '
+                          'Use simplex to project Pi powers onto the unit simplex.')
     cli.add_argument('--rounds', type=int, default=1)
     args = cli.parse_args()
     if args.rounds < 1:
