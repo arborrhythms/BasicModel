@@ -236,6 +236,27 @@ def _read_form(basic, book, word, rows):
     return torch.stack([field.values[field.keys.index(('bp', row)), 0, 0] for row in rows])
 
 
+def test_sparse_part_requires_a_witness_before_the_wires_are_joined():
+    store = RadixLayer(128, initial_cap=128)
+    identity = WordIdentity(store, property_width=64, basic_capacity=16)
+    store.identity = identity
+    basic = identity.basic
+    book = table()
+    # The lesson begins before any character classes have been taught.
+    with torch.no_grad():
+        book.primitive_properties.members.zero_()
+    book.primitive_properties.regroup()
+    basic.bind(book)
+    rows = []
+    for word in (b'.', b'What', b'What.'):
+        identity.admit(word)
+        rows.append(basic.reserve(identity.parts(word), (), word=identity.word_rows[word]))
+    period, what, _ = rows
+    assert (basic.code(period)[:64] <= basic.code(what)[:64]).all()
+    assert _read_form(basic, book, b'What', rows)[:, 0].tolist() == [0., 1., 0.]
+    assert _read_form(basic, book, b'What.', rows)[:, 0].tolist() == [1., 1., 1.]
+
+
 def test_47_for_and_against_at_the_first_pi():
     """Item 1.4, §10.2: the first Pi reads for alone. The row of ``archer``
     reads for 1 on ``archer`` and on ``archery``, and the row of ``is`` on

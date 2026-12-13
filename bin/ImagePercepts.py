@@ -141,7 +141,7 @@ def attach(model, sid, bank):
             for stream in image.things
         )
     )
-    return replace(
+    combined = replace(
         bank,
         rows=all_rows,
         codes=codes,
@@ -158,6 +158,11 @@ def attach(model, sid, bank):
         image_rows=img_rows,
         image_offset=(O_text, K_text, R_text),
     )
+    if bank.part_support is not None:
+        support = torch.nn.functional.pad(bank.part_support,
+            (0, image.token.shape[1], 0, 0, 0, len(all_rows) - R_text), value=True)
+        object.__setattr__(combined, 'part_support', support)
+    return combined
 
 
 def _identified_pixels(model, field, place, levels):

@@ -115,6 +115,7 @@ class PerceptBank:
     image_offset: tuple = None
     # Derived from this table’s spans. Replacing its geometry starts a fresh scope.
     scope: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
+    part_support: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     # Request-independent Pi reads, scoped to this sentence's opening:
     # part, whole, live location factor, stored location factor.
     # replace(bank, ...) deliberately drops these: another table is another read.
@@ -545,13 +546,14 @@ def utf8_boundaries(raw, remaining, *, with_stride=False):
     return cuts
 
 
-def occurrence_parts(raw, spans, spellings, part_codes, catalog, *, escaped_elements=False):
+def occurrence_parts(raw, spans, spellings, part_codes, catalog, *, escaped_elements=False, starts=None):
     """Join distinct located parts once, preserving the basis gradient at ties."""
     batch, occurrences = spans.shape[:2]
     if not spellings:
         return (part_codes.new_zeros(batch, occurrences, part_codes.shape[-1]),
                 catalog.new_ones(batch, occurrences, catalog.shape[-1]))
-    starts = (escaped_part_starts if escaped_elements else part_starts)(raw, spans, spellings)
+    if starts is None:
+        starts = (escaped_part_starts if escaped_elements else part_starts)(raw, spans, spellings)
     found = starts < raw.shape[1]
     coordinates = torch.cat((part_codes, catalog.to(part_codes)), -1)
     step = max(1, (1 << 22) // max(1, batch * coordinates.numel()))
@@ -564,7 +566,7 @@ def occurrence_parts(raw, spans, spellings, part_codes, catalog, *, escaped_elem
     return torch.where(present, parts, 0.), torch.where(present, tight, 1.)
 
 
-def held_at(bank, table, codes=None):
+def held_at(bank, table, codes=None, *, occurrences=None):
     """Each row of ``bank`` at each attended percept of ``table`` ``[B, A,
     columns]`` (:func:`muxed`), read from the graded what columns by the least (each
     ``[rows, B, A]``): ``part``, the least of the percept's parts wires over
@@ -581,6 +583,11 @@ def held_at(bank, table, codes=None):
     # row's weights under ``basicFullMatrices`` keep their gradient.
     row = codes
     part = least_of_greater(point[..., :iw], 1 - row[:, :iw])
+    support = getattr(bank, 'part_support', None)
+    if support is not None and (occurrences is not None or table is bank.table):
+        if occurrences is not None:
+            support = support.gather(2, occurrences[None].expand(support.shape[0], -1, -1))
+        part = part * support
     whole = least_of_greater(1 - point[..., iw:], row[:, iw:])
     return part, whole
 
@@ -2226,7 +2233,39 @@ class BasicPercepts(nn.Module):
         """Tie both towers live, with the complementary pole from properties."""
         return self.read_bank(self.lookup(percepts, brackets, rows, **options))
 
-    def _occurrence_what(self, percepts, spans, wholes):
+    def _part_support(self, rows, identity, atoms, found):
+        """The witnesses to the sparse Pi's individual native part memberships.
+
+        A union of partial bit matches from different atoms can carry all the
+        wires of a part that never occurred. The sparse Pi names its parts,
+        so each member must have a witness within the same occurrence.
+        """
+        edges = []
+        for index, row in enumerate(rows):
+            if row not in self.conjunctions and row not in self.place_rows:
+                members = identity._row_atoms(self.occurrences[row][0])
+                if members:
+                    edges.extend((index, identity.atoms[member]) for member in members)
+        if not edges or not len(atoms):
+            return None
+        targets, required = atoms.new_tensor(edges).unbind(1)
+        names, permutation = atoms.sort()
+        seats = torch.searchsorted(names, required.contiguous()).clamp_max(len(names) - 1)
+        # An atom outside this occurrence alphabet may have a different
+        # representation. Its graded wires remain its evidence.
+        unrepresented = names[seats] != required
+        seats = permutation[seats]
+        supported = found.new_ones(len(rows), *found.shape[:2])
+        step = max(1, (1 << 22) // max(1, found.shape[0] * found.shape[1]))
+        for begin in range(0, len(edges), step):
+            section = slice(begin, begin + step)
+            present = found.index_select(-1, seats[section]) | unrepresented[section]
+            present = present.permute(2, 0, 1)
+            supported.scatter_reduce_(0, targets[section, None, None].expand_as(present),
+                                      present, reduce='amin')
+        return supported
+
+    def _occurrence_what(self, percepts, spans, wholes, *, witness_rows=None):
         """Each occurrence's code ``[B, O, width]``, as a row's code is made
         (:meth:`subspace_bounds`). The parts half: the greatest of the codes
         of the identity atoms of the bytes it spans (of the part leaves it
@@ -2246,11 +2285,16 @@ class BasicPercepts(nn.Module):
         held = codes.new_ones(B, O, self.property_width)
         identity = getattr(self.native, 'identity', None)
         bank = identity.occurrence_bank(device) if identity is not None and O else None
+        support = None
         if bank is not None:
             spellings, rows, catalog, _ = bank
             basis = self.native._basis.lookup_rows(rows)[..., :self.identity_width]
+            escaped = identity.escaped_elements(device)
+            starts = (escaped_part_starts if escaped else part_starts)(raw, spans, spellings)
+            if witness_rows is not None and not self.full:
+                support = self._part_support(witness_rows, identity, rows, starts < raw.shape[1])
             parts, tight = occurrence_parts(raw, spans, spellings, basis, catalog,
-                                            escaped_elements=identity.escaped_elements(device))
+                                            starts=starts)
             codes[..., :self.identity_width] = parts
             # A native alphabet can supply parts alone. In that layout the
             # receiving field's wholes start at one until a property cuts them.
@@ -2311,7 +2355,8 @@ class BasicPercepts(nn.Module):
             bound = least_of_greater(1 - degree, whole_codes.T).permute(1, 2, 0)             # [B, O, pw]
             held = torch.minimum(held, bound)
         codes[..., self.identity_width:] = held
-        return codes * real[..., None]
+        what = codes * real[..., None]
+        return what if witness_rows is None else (what, support)
 
     def bank_codes(self, rows):
         """Each row's code ``[rows, width]``, read from the codes of its
@@ -2466,8 +2511,8 @@ class BasicPercepts(nn.Module):
         # intervals. Preserve legacy negative slice semantics for unusual
         # external intervals, and leave the original source geometry intact.
         surface = raw[..., :limit]
-        what = self._occurrence_what((part_ids, part_spans, _primitive, surface, whole_spans),
-                                     spans, wholes)
+        what, support = self._occurrence_what((part_ids, part_spans, _primitive, surface, whole_spans),
+                                               spans, wholes, witness_rows=rows)
         dtype = options.get('dtype') or what.dtype
         registry, when_encoding = options.get('registry'), options.get('when_encoding')
         state_encoding = options.get('state_encoding')
@@ -2532,6 +2577,7 @@ class BasicPercepts(nn.Module):
                            activity, brackets.clone(), when.clone(), self.width, self.identity_width,
                            when_band, registry, surface_width=surface.shape[-1])
         object.__setattr__(bank, 'scope', holds | containing)
+        object.__setattr__(bank, 'part_support', support)
         return bank
 
     def prepare(self, bank):
@@ -2635,6 +2681,8 @@ class BasicPercepts(nn.Module):
                 image_rows=(),
                 image_offset=None,
             )
+            if bank.part_support is not None:
+                object.__setattr__(text_bank, 'part_support', bank.part_support[:R_text, :, :O_text])
             sentence = self.read_bank(text_bank, None if activity is None else activity[:, :O_text])
             B, O_total = bank.token.shape
             O_img = O_total - O_text
@@ -2728,7 +2776,7 @@ class BasicPercepts(nn.Module):
         B, A = presence.shape
         if basis is not None or rows:
             if basis is None:
-                part, whole = held_at(bank, look.table)
+                part, whole = held_at(bank, look.table, occurrences=look.index)
                 factor = self.place_factor(look.table, rows)
             else:
                 part, whole, factor = (
