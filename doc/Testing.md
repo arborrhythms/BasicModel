@@ -794,6 +794,19 @@ All 8,609 selected cases completed in 2,659.575 seconds with
 12,103,285,232 bytes. The runner retried 49 cases after stale compiler
 headers. Exit 1. Repairs after this commit require a new receipt.
 
+**Item 1.1 intermediate CPU sweep on ArborStudio, 2026-12-12.** Run `20261212-160716-74cd0e` at `7d8c2cdf40` used `env -u RUN_TRAINED -u RUN_SLOW BASICMODEL_DEVICE=cpu make test`. All 8,618 cases completed in 2,624.953 seconds. The runner recorded 8,262 passed, 6 failed, 340 skipped, 6 xfailed and 4 xpassed. Peak aggregate memory was 11,485,722,640 bytes. Exit 1.
+
+The remaining failures after compile-cache retries were the following.
+
+| Test | Failure |
+| --- | --- |
+| `test_item13_extend_prototype.py::test_held_out_unicorn_ran_extend_vs_nearest_row_ablation` | Horned kind scored 0.7364 against the strict 0.75 bar. |
+| `test_item13_sequence_exchange.py::test_exchange_order_one_after_b_swaps_the_exit_from_a` | Both paths favored C before and after exchange. |
+| `test_item17_code.py::test_48_the_lessons_concepts_told_apart` | 7 of 8 forms preferred their own concept. |
+| `test_item17_echo.py::test_echo_a_sentence_of_two_words` | “There is.” was returned as “Here is.” |
+| `test_item17_rules_available.py::test_one_rule_available_is_the_only_rule_on_either_menu` | Two live thought chunks had the same time address. |
+| `test_item17_word_said_back.py::test_the_answer_depends_on_the_spoken_request` | Bare “Ciao” elicited speech. |
+
 ### Item 1.1 focused CPU checks, 2026-12-12
 
 The following are development snapshots during repair of the full-checkout
