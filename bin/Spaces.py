@@ -14931,7 +14931,7 @@ class ConceptualSpace(Space):
         if self._order0_inventory_row(r):
             raise ValueError('an order-zero concept reads basic percepts in the order-zero Sigma, '
                              'not the concept store')
-        if int(col) == r:
+        if int(col) == r and _concept_alloc_of(self).layer(0).ramified_orders:
             raise ValueError('self-edge: a concept cannot be its own part')
         things = ((None,) if int(col) == int(self.nVectors)
                   else self.things_reading(r, int(col)))
@@ -14960,6 +14960,11 @@ class ConceptualSpace(Space):
         read at any order above zero: containment within an order."""
         r = int(row)
         if thing is not None:
+            store = _concept_alloc_of(self).layer(0)
+            if thing[0] == 'sym' and not store.ramified_orders and store._delayed_columns:
+                source = store.column_row(store.column_of_thing(thing))
+                if source is not None and self._row_order(source) >= self._row_order(r):
+                    thing = ('delayed', source)
             self._check_thing_order(r, thing)
         # Frozen definition: no FORMING of new connections on its row.
         if getattr(self, "_frozen_concepts", None) and r in self._frozen_rows():
@@ -15015,7 +15020,7 @@ class ConceptualSpace(Space):
             # Every row's symbol is its own: a ladder's rung and a tied
             # concept are read by theirs, as a named concept is.
             return (('sym', source),) if store.symbol_table.is_made(source) else ()
-        if store.__dict__.get('_delayed_columns') and source != reader:
+        if store.__dict__.get('_delayed_columns') and (source != reader or not store.ramified_orders):
             return (('delayed', source),)
         return ()
 

@@ -10143,6 +10143,8 @@ class ConceptStore(Layer):
         if below < order - 1:
             return row, self.column_of_row(self.raise_ladder(source, order - 1))
         if below >= order:
+            if not self.ramified_orders and order > 0 and self._delayed_columns:
+                return row, self.delayed_column(source)
             return self.raise_ladder(row, below + 1), col
         return row, col
 
@@ -10610,6 +10612,7 @@ class ConceptStore(Layer):
         if symbols < 1:
             raise ValueError('the concept store needs room for its symbols')
         layer = cls(symbols + 1 + (n if delayed else 0), n, blocks=blocks, device=device)
+        layer.ramified_orders = bool(TheXMLConfig.get('architecture.ramifiedOrders', default=True))
         layer._thing_columns = True
         layer._room = symbols
         layer._delayed_columns = bool(delayed)

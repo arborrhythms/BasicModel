@@ -1,6 +1,6 @@
 # Personalities
 
-*Basic, Animus, Erasmus and Basho have named model files in `data/`.
+*Basic, Animus, Erasmus, Basho and Paradox have named model files in `data/`.
 Item 1.25 specifies three additional personas: Heraclitus, Cloud and Shankar. The final transfer assessment
 uses the same held-out questions for each model. The comparisons are part of item 1.3 of
 [todo](../todo.md). The ethical reading is in
@@ -200,10 +200,14 @@ their ethical reading is in
 The names are also personalities a user selects: "Personalities for the user
 to select will help demonstration of the architecture."
 
-The four education models share the same grammar, dimensions, data and training settings.
+The five education models share the same grammar, dimensions, data and training settings.
 `Basic.xml` collapses every order. `Erasmus.xml` keeps both lanes. `Animus.xml`
 also keeps both lanes and sets `conceptLayers=1`, leaving only order zero.
 `Basho.xml` uses Basic's evidence policy and sets `eventLevelSpeech=true`.
+[Paradox](../data/Paradox.xml) inherits Basic’s settings except for
+`architecture.ramifiedOrders=false`. A positive-order concept can read
+its own activation from the previous tick. This keeps the dependency
+out of the current tick.
 A generic sentence can use abstractions during thought. Its final conceptual
 field descends through the learned reverse connections before the event-level
 field is read for speech. A configuration with `collapseEveryOrder=optional`
