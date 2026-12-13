@@ -1,0 +1,101 @@
+"""Item 1.0 reference algebra on aligned codes. No tree, allocator or model state.
+
+Callers supply a single legal comparison domain and a single published revision.
+Structural coordinates are nonnegative and nonempty. All rows represent live
+things. Missing evidence must be withheld before entering a structural query.
+"""
+import torch
+from FieldLogic import reduce
+
+
+def part(a, b):
+    return (a <= b).all(-1)
+
+
+def whole(a, b):
+    return part(b, a)
+
+
+def proper_part(a, b):
+    return part(a, b) & ~whole(a, b)
+
+
+def equal(a, b):
+    return part(a, b) & whole(a, b)
+
+
+def degree(a, b):
+    """Directed shared mass. Only meaningful on a common measured basis."""
+    mass = a.sum(-1)
+    return torch.minimum(a, b).sum(-1) / torch.where(mass > 0, mass, 1.)
+
+
+def copart(a, b):
+    return 1 - degree(b, a)
+
+
+def parts(a, inventory):
+    return part(inventory, a.unsqueeze(-2))
+
+
+def wholes(a, inventory):
+    return whole(inventory, a.unsqueeze(-2))
+
+
+def overlap(a, b, inventory):
+    return parts(a, inventory) & parts(b, inventory)
+
+
+def underlap(a, b, inventory):
+    return wholes(a, inventory) & wholes(b, inventory)
+
+
+def boundary(i, j, direct):
+    """Direct constituent bits [whole, constituent]. Return exact two-member wholes."""
+    return direct[..., i] & direct[..., j] & (direct.sum(-1) == 2) & (i != j)
+
+
+def faces(cells, spatial_domain):
+    """Integer unit cells. Domain -1 excludes ungrounded and sub-2D readings."""
+    same = spatial_domain[:, None] == spatial_domain[None, :]
+    return same & (spatial_domain[:, None] >= 0) & (
+        (cells[:, None] - cells[None, :]).abs().sum(-1) == 1)
+
+
+def connected(a, b, inventory, contact):
+    """Return participating constituent seats. Contact is symmetric face adjacency."""
+    x, y = parts(a, inventory), parts(b, inventory)
+    return ((x & y) | (x & (contact & y.unsqueeze(-2)).any(-1))
+            | (y & (contact & x.unsqueeze(-2)).any(-1)))
+
+
+def intersection(x, y):
+    return reduce(torch.stack((x, y), -2), operation='intersection', dim=-2)
+
+
+def union(x, y):
+    return reduce(torch.stack((x, y), -2), operation='union', dim=-2)
+
+
+def fusion(codes):
+    """Ambient join. May have no representative in the inventory."""
+    return codes.amax(-2)
+
+
+def complement(x, y):
+    """Remove x from y on aligned basic evidence [..., constituent, pole]."""
+    xp, xn = x.unbind(-1)
+    yp, yn = y.unbind(-1)
+    outside = (xp > yp).any(-1)
+    retained = torch.maximum((yp - xp).relu(), torch.minimum(yp, xn))
+    opposed = torch.maximum(yn, torch.minimum(yp, xp))
+    return torch.stack((retained, opposed), -1).masked_fill(outside[..., None, None], 0)
+
+
+def identity(x, y):
+    """Internal on lower profiles, external on upper, referential on resolved ones."""
+    if x.shape[-2] == 0:
+        return (x + y).sum(-2)
+    known = x.ne(0).any((-2, -1)) & y.ne(0).any((-2, -1))
+    difference = (x - y).abs().flatten(-2).amax(-1).clamp_max(1)
+    return torch.stack((1 - difference, difference), -1) * known[..., None]
