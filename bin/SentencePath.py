@@ -159,65 +159,6 @@ def output(model, state, observation, sid, active, registry):
     return cost, construction, model._last_output_walk_trace
 
 
-def stroke_content(model, field, values):
-    """Grade the actual canvas before hard rendering, never the intended action.
-
-    Only a unit represented in the local inventory can teach a choice among
-    its native spellings. Other targets still earn their ordinary byte cost.
-    """
-    from Understanding import MotorCortex
-    from FieldReverse import codebook
-    if not isinstance(field, MotorCortex) or field.motor_activity is None:
-        return None
-    basic = model._concept_owner().basic_percepts
-    rows, table = codebook(basic)
-    activity = field.motor_activity
-    if not rows or not activity.numel():
-        return None
-    # Admission can expand the basic registry after a stroke was recorded.
-    activity = torch.nn.functional.pad(activity, (0, 0, 0, 0, 0, len(basic.index) - len(activity)))
-    # Match each requested unit to all percept rows which spell it. The
-    # teacher's words are resolved only after the model finished speaking.
-    traces = []
-    for b, value in enumerate(values):
-        costs = []
-        if isinstance(value, str) and value:
-            raw = value.encode()
-            for i, (lo, hi) in enumerate(model.wholeSpace.unit_spans_of_bytes(raw)):
-                if i >= activity.shape[2] or hi <= lo or hi - lo > table.shape[1]:
-                    continue
-                name = table.new_full((table.shape[1],), -1)
-                name[:hi-lo] = table.new_tensor(list(raw[lo:hi]))
-                same = (table == name).all(-1)
-                valid = same.any() & (~same).any()
-                signal = activity[rows, b, i].float()
-                valid = valid & (signal > 0).any()
-                wanted = signal.masked_fill(~same, -torch.inf).amax()
-                rival = signal.masked_fill(same, -torch.inf).amax()
-                gap = torch.where(valid, rival - wanted, 0.)
-                costs.append(torch.nn.functional.softplus(gap) * valid)
-        traces.append(torch.stack(costs).mean() if costs else activity.new_zeros(()))
-    return torch.stack(traces)
-
-
-def visible_cue_weight(model, cost):
-    """Reliability of a supplied action label when sensory training hides its prompt.
-
-    The supplied pair itself contributes one observation. Each intact
-    lexical unit contributes another, so even a fully masked prompt keeps
-    some action credit and a fully visible prompt keeps its entire credit.
-    """
-    target = getattr(model, '_omission_targets', None)
-    if target is None or 'draw' not in target or 'counted' not in target:
-        return torch.ones_like(cost)
-    valid = target['counted']
-    draw = target['draw']
-    units = valid.any(-1)
-    withheld = draw.words | (draw.forms & valid).any(-1)
-    visible = units & ~withheld
-    return ((1 + visible.sum(1)) / (1 + units.sum(1))).to(cost)
-
-
 def answer_cost(model, construction, thoughts, questions, active, registry, *, supplied=True):
     """Score one complete output, including silence and a requested binding."""
     from What import WhatAnswer
@@ -227,25 +168,6 @@ def answer_cost(model, construction, thoughts, questions, active, registry, *, s
     values = [answer.what if answer.available else None for answer in answers]
     active = active & active.new_tensor([answer.available for answer in answers])
     cost = model._output_target_cost(construction, values)
-    loop = getattr(model, '_sentence_operators', None)
-    choices = getattr(loop, 'motor_choices', None)
-    if choices is not None and model.training and supplied:
-        from SentenceCredit import motor_presence
-        # A text target has the units of the learner's own cut. Numeric
-        # answers also need a stroke, even at intensity zero. No target
-        # is consulted during the reading or the motor projection.
-        lengths = torch.tensor([
-            len(model.wholeSpace.unit_spans_of_bytes(v.encode())) if isinstance(v, str) and v
-            else 0 if isinstance(v, str) else 1 if torch.is_tensor(v) else -1
-            for v in values], device=active.device)
-        content = stroke_content(model, construction.answer_field, values)
-        if content is not None:
-            registry.error('output.stroke_content', content, 1., mask=active,
-                           category='output', objective='output')
-        presence = motor_presence(choices, lengths.masked_fill(~active, -1))
-        presence = presence * visible_cue_weight(model, presence)
-        registry.add('output.motor_presence', answer_part(model.languageSpace, presence),
-                     category='output', objective='chooser', side='A')
     from BindingAnswers import cost as binding_cost
     from ThoughtAnswer import accepted
     thoughts = dict(thoughts)

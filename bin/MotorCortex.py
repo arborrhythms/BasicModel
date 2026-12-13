@@ -68,16 +68,13 @@ def paint_canvas(canvas, stroke):
 
 
 class MotorNetwork(nn.Module):
-    """``act``'s own network: from the round's shared encoding
-    (:class:`LookNetwork.Encoded`), the canvas cursor and the live symbols
-    it weighs, the stroke. Its first layer is its own: ``first`` over the
-    fields' summaries and a projection of each other part of the encoding.
-    The projections of the binding seats (``tail_proj``), of the STM
-    embedding (``stm_proj``) and of proprioception's rows
-    (``proprio_proj``), on which the place of its own last stroke lies,
-    start at zero, so the stroke is that of a network without them until
-    they are trained. ``encoding`` is the shared encoding
-    (:class:`LookNetwork.SharedEncoding`) whose widths size that layer."""
+    """One or two Sigma-Pi layers over cognition and the shared STM read.
+
+    The final layer emits the concept query and the stroke displacement.
+    The query weighs live symbols, with the same geometry as the shared
+    encoding. Neither the canvas contents nor a second sensory read enters
+    the network. The cursor places the stroke on the output grid.
+    """
 
     def __init__(self, rows, width, *, encoding, concept_dim=0, codebook=None, device=None, dtype=None):
         super().__init__()
@@ -90,37 +87,39 @@ class MotorNetwork(nn.Module):
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
         self._codebook_cache = None
 
-        self.first = nn.Linear(encoding.fields_width, self.width, device=device, dtype=dtype)
-        self.tail_proj = nn.Linear(8, self.width, bias=False, device=device, dtype=dtype)
-        nn.init.zeros_(self.tail_proj.weight)
-        self.stm_proj = None
-        if int(encoding.stm_width) > 0:
-            self.stm_proj = nn.Linear(int(encoding.stm_width), self.width, bias=False, device=device, dtype=dtype)
-            nn.init.zeros_(self.stm_proj.weight)
-        # Proprioception's rows, one value each: the record of the last
-        # round, with the place of the network's own last stroke, and what
-        # Attention wrote this round.
-        self.proprio_proj = nn.Linear(encoding.proprio_width, self.width, bias=False, device=device, dtype=dtype)
-        nn.init.zeros_(self.proprio_proj.weight)
-        self.cursor_proj = nn.Linear(4, self.width, bias=False, device=device, dtype=dtype)
-        self.second = nn.Linear(self.width, self.width, device=device, dtype=dtype)
-        self.emit_query = nn.Linear(
-            self.width,
-            self.concept_dim if self.concept_dim > 0 else max(1, self.rows),
-            bias=(self.concept_dim == 0),
-            device=device,
-            dtype=dtype,
-        )
-        self.select_bias = nn.Parameter(self.first.weight.new_full((1,), 3.0))
-        self.emit_bias = nn.Parameter(self.first.weight.new_full((1,), -10.0))
-        # The summary of the priming trace does not identify the prior
-        # observation. Let the motor query weight that field in the same
-        # symbol basis. Start at the current field for existing checkpoints.
-        self.previous_gain = nn.Parameter(self.first.weight.new_zeros(self.width))
-        self.current_gain = nn.Parameter(self.first.weight.new_zeros(self.width))
-        self.where_head = nn.Linear(self.width, WHERE_WIRES, device=device, dtype=dtype)
-        nn.init.zeros_(self.where_head.weight)
-        nn.init.zeros_(self.where_head.bias)
+        depth = TheXMLConfig.get('architecture.motorLayers', default=1)
+        if str(depth) not in ('1', '2'):
+            raise ValueError('architecture.motorLayers must be 1 or 2')
+        depth = int(depth)
+        self.fields_width = encoding.fields_width
+        self.query_width = self.concept_dim or max(1, self.rows)
+        self.stages = nn.ModuleList()
+        inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
+        self.four_lane = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4
+        for i in range(depth):
+            last = i == depth - 1
+            outputs = self.query_width + WHERE_WIRES if last else self.width
+            if self.four_lane:
+                from SigmaPi4 import SigmaPi4Layer
+                layer = SigmaPi4Layer(inputs, self.width, outputs, reduce_output=last)
+            else:
+                from Layers import SigmaPiLayer
+                layer = SigmaPiLayer(inputs, self.width, outputs)
+            self.stages.append(layer)
+            inputs = outputs
+
+        # Keep the extra input channels silent until the first update,
+        # without zeroing a Pi membership (abs has zero derivative there).
+        self.tail_scale = nn.Parameter(torch.zeros(8))
+        self.proprio_scale = nn.Parameter(torch.zeros(encoding.proprio_width))
+        self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
+        self.select_bias = nn.Parameter(torch.full((1,), 3.0))
+        self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
+        self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
+        self.current_gain = nn.Parameter(torch.zeros(self.query_width))
+        self.where_scale = nn.Parameter(torch.zeros(WHERE_WIRES))
+        self.where_bias = nn.Parameter(torch.zeros(WHERE_WIRES))
+        self.to(device=device, dtype=dtype)
 
     def clear_caches(self):
         """Release cached codebook weights and inverse norms."""
@@ -152,6 +151,7 @@ class MotorNetwork(nn.Module):
         return cached_W, inv_norm
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        self.adopt_checkpoint(state_dict, prefix)
         current = self.state_dict()
         for name, target in current.items():
             key = prefix + name
@@ -161,31 +161,28 @@ class MotorNetwork(nn.Module):
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def adopt_checkpoint(self, state, prefix):
-        """Bring a saved ``first`` layer, which read the symbols' own
-        summary, to the shared encoding's fields in ``state`` (changed in
-        place): the symbols' centroids and masses keep their weights, and
-        the trace's start at zero."""
-        key = prefix + 'first.weight'
-        saved, D = state.get(key), self.concept_dim
-        if (not torch.is_tensor(saved) or D <= 0 or saved.shape != (self.width, 2 * D + 2)
-                or self.first.in_features != 4 * D + 4):
-            return
-        wide = saved.new_zeros((self.width, 4 * D + 4))
-        wide[:, :2 * D] = saved[:, :2 * D]
-        wide[:, 4 * D:4 * D + 2] = saved[:, 2 * D:]
-        state[key] = wide
+        """Retire the dense motor trunk. Its weights are not Pi memberships."""
+        retired = ('first.', 'second.', 'tail_proj.', 'proprio_proj.', 'stm_proj.',
+                   'cursor_proj.', 'emit_query.', 'where_head.', 'stroke_proj.')
+        for key in tuple(state):
+            if key.startswith(prefix) and key[len(prefix):].startswith(retired):
+                del state[key]
 
-    @staticmethod
-    def _cursor_features(count, capacity, batch, device, dtype):
-        """Smooth normalized canvas cursor features ``[B, 4]``."""
-        cap = float(max(1, int(capacity)))
-        if count is None:
-            c = torch.zeros((batch,), device=device, dtype=dtype)
-        else:
-            c = count.reshape(-1)[:batch].to(device=device, dtype=dtype)
-        frac = c.clamp(0.0, cap) / cap
-        phase = frac * math.pi
-        return torch.stack((frac, torch.sin(phase), torch.cos(phase), (c > 0).to(dtype)), dim=-1)
+    def _query(self, encoded):
+        stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
+        features = torch.cat((encoded.fields.to(self.select_bias),
+                              encoded.tail.to(self.tail_scale) * self.tail_scale,
+                              encoded.proprio.to(self.proprio_scale) * self.proprio_scale,
+                              stm.to(self.stm_scale) * self.stm_scale), dim=-1)
+        # The signed summaries include log masses and unbounded STM
+        # projections. Map both polarities into the Pi membership domain.
+        lanes = torch.stack((features, -features), dim=-2).sigmoid()
+        for i, stage in enumerate(self.stages):
+            value = stage(lanes)
+            if i + 1 < len(self.stages):
+                lanes = value.clamp(0., 1.) if self.four_lane else torch.stack(
+                    (value, -value), dim=-2).clamp_min(0.)
+        return value.split((self.query_width, WHERE_WIRES), dim=-1)
 
     def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
                          native_unit=None):
@@ -203,28 +200,15 @@ class MotorNetwork(nn.Module):
             symbols = cognitive_state.symbols
             base = cognitive_state.effective_base
 
-        w_ref = self.first.weight
-        dev, net_dtype = w_ref.device, w_ref.dtype
-        like = dict(device=dev, dtype=net_dtype)
-        sym_base = symbols[:, :base].to(**like)
+        dev, net_dtype = self.select_bias.device, self.select_bias.dtype
+        sym_base = symbols[:, :base].to(self.select_bias)
         B = int(sym_base.shape[0])
-
-        hidden = self.first(encoded.fields.to(**like))
-        hidden = hidden + self.tail_proj(encoded.tail.to(**like))
-        grid = None
-        if text_grid is not None and text_grid.shape[0] > 0:
-            grid = text_grid.to(device=dev)
-        hidden = hidden + self.proprio_proj(encoded.proprio.to(**like))
-        if self.stm_proj is not None:
-            stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
-            hidden = hidden + self.stm_proj(stm.to(**like))
-        hidden = hidden + self.cursor_proj(self._cursor_features(count, capacity, B, dev, net_dtype))
-        h = F.relu(self.second(F.relu(hidden)))
+        q, displacement = self._query(encoded)
+        grid = text_grid.to(dev) if text_grid is not None and text_grid.shape[0] else None
 
         if self.concept_dim > 0:
             W, inv_norm = self._codebook_weights_and_inv_norm(dev, net_dtype)
             V = min(int(sym_base.shape[1]), int(W.shape[0]))
-            q = self.emit_query(h)
             if not torch.compiler.is_compiling() and W.numel() > 4_000_000:
                 cb = self._codebook_ref()
                 logits = _CodebookNormalizedLinear.apply(q, cb, V, inv_norm[:V])
@@ -232,7 +216,7 @@ class MotorNetwork(nn.Module):
                 logits = _normalized_linear(q, W[:V], inv_norm[:V])
         else:
             V = min(int(sym_base.shape[1]), max(1, self.rows))
-            logits = self.emit_query(h)[:, :V]
+            logits = q[:, :V]
 
         select_w = torch.sigmoid(logits + self.select_bias.to(logits))
         emit_w = torch.sigmoid(logits + self.emit_bias.to(logits))
@@ -241,8 +225,8 @@ class MotorNetwork(nn.Module):
         if previous is not None:
             # A vivid current observation can obscure a faint retained one.
             # The same cognitive state controls the two sources independently.
-            current_gain = 1 + torch.tanh(F.linear(h, self.current_gain[None])).to(logits)
-            previous_gain = torch.tanh(F.linear(h, self.previous_gain[None])).to(logits)
+            current_gain = 1 + torch.tanh(F.linear(q, self.current_gain[None])).to(logits)
+            previous_gain = torch.tanh(F.linear(q, self.previous_gain[None])).to(logits)
             evidence = current_gain[..., None] * evidence + previous_gain[..., None] * previous[:, :V].to(logits)
         sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
         selected = torch.stack((sym_for * select_w, sym_against * select_w), dim=-1)
@@ -275,7 +259,7 @@ class MotorNetwork(nn.Module):
             grid_fallback = grid.index_select(0, c_idx)
         else:
             grid_fallback = torch.zeros((B, WHERE_WIRES), device=dev, dtype=net_dtype)
-        offset = self.where_head(h)
+        offset = displacement * self.where_scale + self.where_bias
         if grid is not None and grid.shape[0] > 1:
             # Express a learned displacement in address steps. Ladder wire
             # pitch varies with the capacity of the address registry.
@@ -283,6 +267,10 @@ class MotorNetwork(nn.Module):
             offset = offset.to(grid_fallback) * pitch
         stroke_where = grid_fallback + offset
         return motor_concepts, stroke_where
+
+    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None):
+        return self.project_concepts(cognitive_state, encoded=encoded, count=count,
+                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit)
 
     def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
                text_grid=None):
@@ -295,12 +283,12 @@ class MotorNetwork(nn.Module):
         rows = range(len(owner.basic_percepts.index))
         sigma = owner.install_order_zero()
         if len(rows):
-            unit = self.first.weight.new_ones((len(rows), 1, 1))
+            unit = self.select_bias.new_ones((len(rows), 1, 1))
             unit_lanes = torch.stack((unit, torch.zeros_like(unit)), dim=-1)
             native_unit = owner.order_zero_field(unit_lanes, rows, range(sigma.nOutput))[:, 0, 0]
         else:
-            native_unit = self.first.weight.new_zeros((sigma.nOutput, 2))
-        motor_concepts, stroke_where = self.project_concepts(
+            native_unit = self.select_bias.new_zeros((sigma.nOutput, 2))
+        motor_concepts, stroke_where = self(
             cognitive_state,
             encoded=encoded,
             count=count,

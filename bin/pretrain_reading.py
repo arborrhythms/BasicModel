@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import math
 from pathlib import Path
 
 import torch
@@ -108,77 +107,7 @@ def measure(model, texts, size):
             for name, sample in [('sampled', True), ('evaluation', False)]}
 
 
-def reading_cost(path, registry):
-    """Charge lost observations, idle rounds and travel on the training page.
-
-    The one-unit buffer can be overwritten before its observation reaches
-    STM. Score the probability of retaining a pending observation, or of
-    acquiring a new one when the buffer is empty. The chooser still samples
-    the entire menu. No reference walk or transcript is supplied.
-    """
-    scores = path.decision_column('scores')
-    if scores is None:
-        return
-    walk = path.walk
-    count = scores.shape[1]
-    logits = path.round_column('logits')[:, :count].float()
-    chosen = walk.history.actions[:, :count]
-    pushed = path.decision_column('pushed')
-    acquired = chosen >= 0
-    # A look replaces the buffer. A successful enqueue consumes it.
-    turn = torch.arange(1, count + 1, device=scores.device)
-    def before(events):
-        latest = (events * turn).cummax(1).values
-        return torch.nn.functional.pad(latest[:, :-1], (1, 0))
-    pending = before(acquired) > before(pushed)
-    remaining = path._walk_state.live.sum(1, keepdim=True) > (pushed.cumsum(1) - pushed.long())
-    chooser = walk.chooser
-    push = 2 + len(chooser.fragment_kinds) + chooser.r_reduce + chooser.r_apply
-    if push >= logits.shape[-1]:
-        raise ValueError('reading requires enqueue on the menu')
-    target = torch.where(pending, push, 0)
-    gain = logits.gather(-1, target[..., None]).squeeze(-1)
-    live = remaining & gain.isfinite() & (path.round_column('action')[:, :count] >= 0)
-    # Account for sampling over the entire available walk, not just one
-    # draw. Spread its error budget over the turns.
-    margin = math.log(count / max(1e-6, 1. - path.model._reading_lesson_active))
-    alternatives = torch.arange(logits.shape[-1], device=logits.device) != target[..., None]
-    # An already closed row can have a completely masked menu. Keep it
-    # finite before logsumexp so its backward cannot introduce NaNs.
-    menu = torch.where(live[..., None], logits, 0.)
-    charge = (menu + margin * alternatives).logsumexp(-1) - torch.where(live, gain, 0.)
-    coverage = torch.where(live, charge, 0.).sum(1) / live.sum(1).clamp_min(1)
-    registry.error('attention.coverage', coverage, 1., mask=live.any(1),
-                   category='expectation', objective='attention')
-
-    # Waiting time of each unobserved part of the page. Jumping over a
-    # still-readable prefix leaves a gap, even if a later look returns to it.
-    # Physical offsets distinguish repetitions of the same form.
-    spans = walk.spans[:, :scores.shape[-1]]
-    valid = acquired & scores.isfinite().any(-1)
-    logits = torch.where(valid[..., None], scores.float(), 0.)
-    starts = spans[:, None, :, 0].float().expand_as(logits)
-    opening = starts.masked_fill(~logits.isfinite(), torch.inf).amin(-1, keepdim=True)
-    gap = (starts - opening).clamp_min(0)
-    travel = (logits + gap + margin * (gap > 0)).logsumexp(-1) - logits.logsumexp(-1)
-    cost = torch.where(valid, travel, 0.).sum(1) / valid.sum(1).clamp_min(1)
-    registry.error('attention.travel', cost, 1., mask=valid.any(1),
-                   category='expectation', objective='attention')
-    return (coverage + cost).mean()
-
-
 def train_reader(model, spec, optimizer):
-    # During this lesson use the acquisition objective alone. The ordinary
-    # reconstruction cost also rewards predicting familiar forms without
-    # visiting their occurrences, which can hide gaps in a reading.
-    model._reading_lesson_active = spec['minimum_accuracy']
-    try:
-        return _train_reader(model, spec, optimizer)
-    finally:
-        del model._reading_lesson_active
-
-
-def _train_reader(model, spec, optimizer):
     size = spec['batch_size']
     # All vocabulary admission uses ordinary presentations of training words.
     vocabulary = sorted({w for t in spec['train'] for w in words(t)})

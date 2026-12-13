@@ -10,7 +10,7 @@ what changes in cognition. Reading back the stored vectors alone cannot pass it.
 
 Use S0 for a tree free of judgments. Use S1 for a judgment. Keep the
 [grammar's IDEA and REL signatures](../ModelLoop.md#sentence-syntax) at each
-node. Record the conceptual order independently. An order answers what level
+node. Derive conceptual order independently of category. An order answers what level
 a value belongs to. A category answers which operations can consume it.
 A containment check answers whether the *whole tree* can be stored as S0.
 
@@ -45,26 +45,51 @@ their instances, reduce either to a particular, or automatically lift the result
 to Order 3. A signature such as `R(IDEA[i], IDEA[j]) → REL[k]` has three order
 positions. The operator declares the constraints that resolve them. It may
 require equal operand orders, admit different orders, or preserve an operand's
-order in its result. An unconstrained result needs an explicit witness.
+order in its result. A rowless result must have a unique derivation from its
+operator and ordered operands before it can enter order-sensitive execution.
 
-Expose one order lookup for any live cognitive handle, including an idea that
-has never been stored, an STM root, a recalled operand and a relation used as
-an operand. A seated handle resolves through its inventory block. A temporary
-result carries a witness in cognition for its lifetime. When a concept becomes
-seated, verify agreement before replacing that witness. STM gathers the orders
-of active roots from that same lookup for the chooser. Attention and Σ/Π must
-be able to use the order even when no verbal tree is present.
+Use one order lookup for any cognitive handle. For a seated concept, resolve its
+stable identity to the current inventory row and read the block containing that
+row. For a reference, resolve the referent and use its order. For a rowless
+application, recursively resolve the operands and apply the grammar's result
+rule. A primitive takes its order from its seat or its declared primitive type.
+Missing operands or an ambiguous result leave the order unknown. A pass may
+reuse a derived result while its inputs, bindings and inventory mapping remain
+valid. Expose these results to the chooser, Attention and Σ/Π, including for
+ideas that have never been verbalized or stored.
 
-At a durable write, save each node's resolved order with its stable identity
-and ordered operand references. Retain the order even when Sleep replaces a
-physical seat. On recall, use it to select the appropriate order block and
-validate the resulting cognitive handle before exposing it. Trace root and
-operand orders at creation, selection, storage, Sleep, reload and reactivation.
-Assert equality at all six boundaries for a relation over two Order 2
-intensions and for a permitted mixed-order pair. Reuse the recalled relation
-as an operand of another application and check that its *result* order governs
-that use. Also test two ideas with equal numerical values at different orders
-so neither storage nor batched execution merges them by value alone.
+A durable node contains its primitive or operator identity, ordered operand
+references and bindings. The schema has no per-node order column. After Sleep
+or compaction, restore identities and links first. Recompute order against the
+current seats and the same grammar rules used in STM. Trace the derived root
+and operand orders at creation, selection, storage, Sleep, reload and
+reactivation. Check agreement at each boundary for two Order 2 intensions
+and for a permitted mixed-order pair. Reuse the recalled relation as an
+operand and check its derived *result* order. Two distinct ideas with equal
+numerical values at different orders must retain their separate identities.
+
+### Ramification and recurrence
+
+The proposed `architecture.ramifiedOrders` setting selects the discipline for
+admitting dependencies. With the default `true`, Ramsey ramification requires a
+kind's defining members to belong to lower orders. They can come from several
+lower orders. A symbol still reads one concept space. Distinguish that
+definition from applying a previously defined relation to two Order 2
+intensions, whose operand and result orders follow the relation's signature.
+The [order ladder](../Orders.md#1-orders-are-sets-of-symbols) describes the
+existing membership discipline.
+
+With `false`, admit recurrent dependencies among concepts, including peers in
+the same order. A recurrence reads a prior tick's state and publishes its
+result at the next tick boundary. Its seat supplies the order of a recurrent
+reference, so recursive tree traversal can stop there. In both modes the
+finite syntax of an application has ordered operands, grammar categories and
+a derivable result order. A cycle of rowless structural operands has no base
+case and fails validation. Enable the same mode in admission, the serial
+reference, batched execution and reload. Exercise a lower-order definition in
+both modes, a same-order recurrent definition across successive ticks in
+nonramified mode, and its rejection under ramification. On loading under a
+different mode, revalidate dependencies before exposing roots.
 
 ## 1. Give the grammar an order contract
 
@@ -83,11 +108,11 @@ so neither storage nor batched execution merges them by value alone.
    and reverse. Reject ambiguous signatures at catalog construction. A missing
    projection, invalid order or wrong category at runtime charges one failed
    action and leaves all roots and bindings intact.
-4. Use the concept seat for a seated node and the result witness for a rowless
-   expression, as in `STMChunks.orders`. Expose each root's order in the STM
-   view. Persist enough information to recover it on every LTM operand, including
-   higher-order S0 roots. Validate a stored witness against any resolved seat.
-   A missing order is unknown. Never substitute zero just because the tree is S0.
+4. Extend X11's seat-derived lookup to rowless trees. Replace the temporary
+   expression-order fallback in `STMChunks.orders` with recursive derivation
+   from the operator and its operands. Expose each root's order in the STM
+   view computed for this tick. A higher-order S0 root resolves by the same
+   rule as any other root. Unknown orders cannot satisfy a typed application.
 
 **Gate.** Round-trip pure trees at orders 0, 1 and 2, a REL at order 0,
 and an IDEA containing a shared REL grandchild. Include projection bounds,
@@ -100,8 +125,8 @@ Use the normal retrieval ranking. At the boundary between retrieval and
 execution, turn each selected occurrence into a working root in its stream.
 
 1. Resolve the stable occurrence and its ordered operands through the current
-   LTM index. Validate the graph, order witnesses, category, closed arguments
-   and binding references. Reject dangling links and structural cycles before
+   LTM index. Validate the graph, recursively derived orders, category, closed
+   arguments and binding references. Reject dangling links and structural cycles before
    publishing a root. Recurrent activity remains legal across ticks.
 2. Reserve root slots and MTM references for the selected entry. A WFF selected
    as a unit must fit as a unit. On insufficient space release the reservation
@@ -162,8 +187,9 @@ of Σ and Π calls, live nodes, ticks and sentences per second at equal budgets.
 
 ## 4. Migrate and release
 
-Version the durable tree schema. Recover legacy order from a seated concept or
-an unambiguous derivation. Recompute containment bottom-up on load. Report
+Version the durable tree schema. Resolve legacy identities to their current
+seats and derive rowless orders from their construction. Discard legacy
+per-node order fields after validation. Recompute containment bottom-up. Report
 unresolved legacy entries and keep them out of typed execution until resolved.
 Test old and new checkpoints through Sleep, compaction and reload. Migrate each
 reader of the inverse position index to the root view, then remove that index

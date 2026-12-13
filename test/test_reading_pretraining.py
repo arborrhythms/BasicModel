@@ -24,6 +24,7 @@ def test_a_required_pair_fails_even_above_the_percentage_bar():
 
 
 def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypatch, eager_reading):
+    import SentenceTraining
     from Models import BaseModel
     from data import Data
     from pretrain_reading import train_reader
@@ -35,7 +36,14 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
     optimizer = model.getOptimizer()
     run_batch, step = model.runBatch, optimizer.step
     batches_seen, steps_seen = [], []
+    objectives = []
+    surrogate = SentenceTraining.surrogate
     inside = False
+
+    def observe_objectives(costs, reconstruction_strength):
+        objectives.append({name for name, cost in costs.items()
+                           if torch.is_tensor(cost) and cost.requires_grad})
+        return surrogate(costs, reconstruction_strength)
 
     def observe_batch(*args, **kwargs):
         nonlocal inside
@@ -56,6 +64,7 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
 
     monkeypatch.setattr(model, 'runBatch', observe_batch)
     monkeypatch.setattr(optimizer, 'step', observe_step)
+    monkeypatch.setattr(SentenceTraining, 'surrogate', observe_objectives)
     try:
         data.load('xor')
         original_inputs = data.train_input
@@ -63,6 +72,7 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
                     batch_size=2, epochs=1, minimum_accuracy=.99)
         train_reader(model, spec, optimizer)
         assert batches_seen == [2] and steps_seen
+        assert any('reconstruction' in names for names in objectives)
         assert data.train_input is original_inputs and data.has_supervised_outputs
         assert model._training_step_count == 1
     finally:

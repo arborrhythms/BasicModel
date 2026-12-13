@@ -1,48 +1,40 @@
-"""The answer can teach the chooser even on a hard, silent trajectory."""
+"""Motor choices use felt state, and supplied answers score the realized output."""
 import torch
 
-from SentenceCredit import motor_presence
 
+def test_stroke_and_fill_receive_menu_credit_through_proprioception():
+    from Proprioception import rows, seated, width
+    from test_attention_look_act import _networks, _state, MENU
 
-def test_motor_credit_respects_silence_coverage_and_absent_targets():
-    logits = torch.zeros(3, 4, 3, requires_grad=True)
-    # Last column paints. The first row paints once, the second needs
-    # two strokes, the third should keep silent and the fourth has no target.
-    actions = torch.tensor([[2, 2, 0, 0], [0, 0, 0, 0], [1, 1, 1, 1]])
-    proposal = torch.ones_like(actions, dtype=torch.float)
-    cost = motor_presence((logits, actions, proposal, 2), torch.tensor([1, 2, 0, -1]))
-    gradient, = torch.autograd.grad(cost.sum(), logits)
-    assert gradient[0, 0, 2] < 0 and (gradient[1:, 0, 2] > 0).all()
-    assert (gradient[:, 1, 2] < 0).all()
-    assert (gradient[:, 2, 2] > 0).all()
-    assert cost[3] == 0 and not gradient[:, 3].any()
+    networks = _networks()
+    chooser = networks.attention
+    with torch.no_grad():
+        chooser.first.weight.zero_()
+        chooser.first.bias.fill_(1.)
+        chooser.proprio_proj.weight.zero_()
+        chooser.op_bias.zero_()
+        chooser.op_head.zero_()
+        chooser.op_head[2, 0] = 1.
 
-
-def test_motor_credit_ignores_replay_forced_termination_and_closed_act():
-    logits = torch.tensor([[[1., 2., 3.]], [[-torch.inf, 1., -torch.inf]],
-                           [[1., 2., -torch.inf]]], requires_grad=True)
-    actions = torch.tensor([[0], [1], [0]])
-    proposal = torch.tensor([[0.], [1.], [2.]])
-    cost = motor_presence((logits, actions, proposal, 2), torch.tensor([1]))
-    gradient, = torch.autograd.grad(cost.sum(), logits)
-    assert not cost.any() and not gradient.any()
-
-
-def test_stroke_credit_reaches_only_the_written_feedback_features():
-    from architecture import WHERE_WIRES
-    from test_attention_look_act import _networks, MENU
-    net = _networks().attention
-    scores = torch.randn(2, MENU)
-    stroke = torch.zeros(2, WHERE_WIRES)
-    stroke[1, 0] = 1.
-    initial = net.with_stroke(scores, stroke, torch.tensor([0., .25]))
-    torch.testing.assert_close(initial, scores, rtol=0, atol=0)
-    choices = (initial[:, None], torch.tensor([[2], [0]]), torch.ones(2, 1), 2)
-    loss = motor_presence(choices, torch.tensor([1]))
-    gradient, occupancy = torch.autograd.grad(loss.sum(), (net.stroke_feedback, net.canvas_feedback))
-    assert occupancy[2, 0] < 0 and (occupancy[2, 1:] > 0).all()
-    assert gradient[2, 0] > 0
-    assert not gradient[:, 1:].any()
+    places = rows(MENU)
+    record = torch.zeros(2, width(MENU))
+    stroke = places['stroke'].start
+    fill = places['motor_fill']
+    record[1, stroke] = 1.
+    record[1, fill] = .25
+    state = _state().with_proprioception(seated(record, torch.zeros(2, chooser.own)))
+    scores = chooser(state, None).scores
+    torch.testing.assert_close(scores[0], scores[1], rtol=0, atol=0)
+    loss = torch.nn.functional.cross_entropy(scores, torch.tensor([2, 0]))
+    gradient, = torch.autograd.grad(loss, chooser.proprio_proj.weight)
+    active = gradient.ne(0).nonzero().tolist()
+    assert active == [[0, stroke], [0, fill]]
+    assert gradient[0, stroke] > 0
+    torch.testing.assert_close(gradient[0, fill], .25 * gradient[0, stroke])
+    with torch.no_grad():
+        chooser.proprio_proj.weight.sub_(gradient)
+    after = chooser(state, None).scores
+    assert after[1, 2] < after[0, 2]
 
 
 def test_delayed_measure_reads_prior_input_without_an_answer_table():
@@ -116,23 +108,32 @@ def test_echo_rate_restored_on_early_exit(monkeypatch):
     assert [g['lr'] for g in optimizer.param_groups] == [.001, .0001]
 
 
-def test_excess_stroke_cannot_be_hidden_by_many_quiet_rounds():
-    logits = torch.tensor([[[0., 1.]], [[0., -4.]], [[0., -3.]]], requires_grad=True)
-    action = torch.zeros((3, 1), dtype=torch.long)
-    def cost(n):
-        return motor_presence((logits[:n], action[:n], torch.ones_like(action[:n]), 1),
-                              torch.tensor([0]))
-    torch.testing.assert_close(cost(3), cost(1), rtol=0, atol=0)
-    gradient, = torch.autograd.grad(cost(3).sum(), logits)
-    assert gradient[0, 0, 1] > 0 and not gradient[1:].any()
+def test_realized_byte_error_is_independent_of_prompt_omission():
+    from types import MethodType, SimpleNamespace
+    from Layers import Error, RadixLayer
+    from Models import BasicModel
+    from SentencePath import answer_cost
+    from What import WhatAnswer, What
 
-
-def test_omitted_prompt_retains_proportional_speech_credit():
-    from types import SimpleNamespace
-    from SentencePath import visible_cue_weight
+    active = torch.ones(3, dtype=torch.bool)
     valid = torch.ones(3, 2, 1, dtype=torch.bool)
     hidden = torch.tensor([[False, False], [False, True], [True, True]])
-    draw = SimpleNamespace(words=hidden, forms=hidden[..., None])
-    model = SimpleNamespace(_omission_targets=dict(counted=valid, draw=draw))
-    actual = visible_cue_weight(model, torch.ones(3))
-    torch.testing.assert_close(actual, torch.tensor([1., 2 / 3, 1 / 3]), rtol=0, atol=0)
+    store = RadixLayer(8, initial_cap=8)
+    model = SimpleNamespace(
+        training=True, perceptualSpace=SimpleNamespace(percept_store=store),
+        inputSpace=SimpleNamespace(data=SimpleNamespace(what=lambda question: WhatAnswer(question, 'a'))),
+        _omission_targets=dict(counted=valid, draw=SimpleNamespace(words=hidden, forms=hidden[..., None])))
+    model._set_answer_silence_mask = MethodType(BasicModel._set_answer_silence_mask, model)
+    model._output_target_cost = MethodType(BasicModel._output_target_cost, model)
+    questions = [What.present(i) for i in range(3)]
+    amounts = torch.zeros(3, 1, 256)
+    amounts[:, 0, ord('a')] = .25
+    amounts.requires_grad_()
+    output = SimpleNamespace(actual=torch.zeros(3, 1), byte_amounts=amounts)
+    registry = Error(row_mask=active)
+    costs = answer_cost(model, output, {}, questions, active, registry)
+    torch.testing.assert_close(costs, costs[0].expand_as(costs), rtol=0, atol=0)
+    torch.testing.assert_close(registry.total(objective='output'), costs)
+    gradient, = torch.autograd.grad(costs.sum(), amounts)
+    assert (gradient[:, 0, ord('a')] < 0).all()
+    torch.testing.assert_close(gradient, gradient[:1].expand_as(gradient), rtol=0, atol=0)

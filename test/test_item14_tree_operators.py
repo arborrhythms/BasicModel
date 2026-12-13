@@ -153,7 +153,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
     seen_cog = []
     orig_act = Attends._act
 
-    def wrapped_act(self, inputs, acting, painted_buf, *, buffer=None, pool_tail=None, encoded=None):
+    def wrapped_act(self, inputs, acting, painted_buf, *, pool_tail=None, encoded=None):
         s = self._walk_state
         tail_active = pool_tail is not None and s.bind_slots > 0
         cog = inputs if isinstance(inputs, CognitiveState) else inputs.cognitive_state(
@@ -162,7 +162,7 @@ def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
             bind_slots=s.bind_slots if tail_active else 0,
         )
         seen_cog.append(cog.symbols.detach().clone())
-        return orig_act(self, inputs, acting, painted_buf, buffer=buffer, pool_tail=pool_tail, encoded=encoded)
+        return orig_act(self, inputs, acting, painted_buf, pool_tail=pool_tail, encoded=encoded)
 
     monkeypatch.setattr(Attends, '_act', wrapped_act)
     trees = read(tmp_path, monkeypatch, ['act'])
@@ -583,21 +583,6 @@ def acting(tmp_path, monkeypatch):
     return model, seen[-1], trees[-1]
 
 
-def said(looks, row):
-    """What a word says: its concept alone taken down the way back to the
-    basic percepts, the strongest of them."""
-    import Salience
-    from SentenceAttends import strongest
-
-    owner = looks._walk_state.owner
-    concepts = torch.zeros(int(owner.nVectors), 1, 1, 2)
-    concepts[row, 0, 0, 0] = 1.
-    rows = range(len(owner.basic_percepts.index))
-    with torch.no_grad():
-        ids, _ = strongest(rows, Salience.reverse(owner, concepts, rows, charted=True).reshape(len(rows), 1))
-    return tuple(ids[0].tolist())
-
-
 def vocabulary(looks):
     """The rows of the known words and their one-hot symbol activations."""
     owner = looks._walk_state.owner
@@ -633,11 +618,25 @@ def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monk
         gate = torch.tensor([True])
         rows = vocabulary(looks)
         assert len(rows) == 4          # the three words and the space
-        model.motor_network = None
-        looks._walk_state.motor_network = None
+        assert looks._walk_state.motor_network is model.motor_network
         cog, _ = cognitive_with_row(looks, rows[1])
-        painted_out = looks._act(cog, gate, unpainted(tree))
-        assert filled(painted_out) == [said(looks, rows[1])]
+        # A live word competes with the network's own proposals. Check
+        # the winning concept and the entire rendered stroke, including
+        # the lower-ranked percepts contributed by those proposals.
+        import Salience
+        from SentenceAttends import strongest
+        owner = looks._walk_state.owner
+        calls = []
+        with model.motor_network.register_forward_hook(lambda net, args, out: calls.append(out)):
+            painted_out = looks._act(cog, gate, unpainted(tree), encoded=model.shared_encoding(cog))
+        (concepts, where), = calls
+        assert concepts[0, :, 0, 0].argmax().item() == rows[1]
+        basic = range(len(owner.basic_percepts.index))
+        lit = Salience.reverse(owner, concepts.transpose(0, 1), basic, charted=True, present_only=True)
+        ids, strength = strongest(basic, lit.amax(2))
+        assert filled(painted_out) == [tuple(ids[0].tolist())]
+        assert torch.equal(painted_out[1][:, 0], strength)
+        assert torch.equal(painted_out[2][:, 0], where)
         assert int(painted_out[3][0]) == 1
     finally:
         model.End()
@@ -659,7 +658,7 @@ def test_direct_act_accumulates_sequential_strokes_and_keeps_gradients(tmp_path,
         assert len(filled(canvas)) == 2
         canvas[1].sum().backward()
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
-        assert model.motor_network.first.weight.grad is not None
+        assert model.motor_network.stages[0].pi.raw.grad is not None
     finally:
         model.End()
 

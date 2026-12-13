@@ -34,37 +34,3 @@ def segment_score_function(probabilities, scale, mask, difference):
     result = (probability * correction * torch.where(trained, difference, 0.)).sum(-1)
     return result, dict(difference=difference, mask=trained.detach(),
                         probabilities=probabilities.detach(), scale=scale)
-
-
-def motor_presence(choices, lengths):
-    """Train speech and silence from the number of requested output units.
-
-    At each sampled decision the canvas prefix is fixed. An unfilled answer
-    needs another stroke eventually, while excess strokes incur a cost.
-    Average the pending choices. Once covered, a single further stroke
-    anywhere on the trajectory can spoil the answer.
-    """
-    logits, action, proposal, column = choices
-    painted = (action == column).long()
-    prior = painted.cumsum(0) - painted
-    live = (proposal > 0) & (action >= 0) & (lengths >= 0)[None] & logits[..., column].isfinite()
-    pending = prior < lengths[None]
-    scores = logits.float()
-    others = torch.cat((scores[..., :column], scores[..., column+1:]), -1)
-    competitor = others.amax(-1)
-    live = live & competitor.isfinite()
-    margin = torch.where(live, scores[..., column] - competitor, 0.)
-    # Compare against the best competing score, as in greedy evaluation.
-    # The menu remains intact, including inapplicable operators.
-    def average(value, mask):
-        return torch.where(mask, value, 0.).sum(0) / mask.sum(0).clamp_min(1)
-    need = average(torch.nn.functional.softplus(-margin), live & pending)
-    # In greedy operation every remaining decision must stay below the
-    # competing action. An average can hide an isolated positive margin.
-    # With no requested strokes even a single false positive changes
-    # the response from silence to speech. Learn a unit margin from the
-    # nearest competing action on these negative examples.
-    clearance = (lengths == 0).to(margin)[None]
-    excess = torch.where(live & ~pending, torch.nn.functional.softplus(margin + clearance), 0.)
-    extra = torch.cat((excess, margin.new_zeros(1, margin.shape[1])), 0).amax(0)
-    return need + extra

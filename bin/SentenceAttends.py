@@ -567,7 +567,6 @@ class LoopOperators(NamedTuple):
     # it is read from (:meth:`Attends.output_readings`) of every column it can
     # be painted in. ``None`` where the looks kept no STM.
     answer: tuple | None = None
-    motor_choices: tuple | None = None
 
 
 
@@ -807,10 +806,8 @@ class Attends:
                                 scored=flag.new_zeros(budget, batch))
         if s.forecasts is not None:
             observations['surprise'] = score.new_zeros(budget, batch, 2)
-        # At each round: whether the row pushed and the unit it pushed
-        # (``-1`` none), and its look's scores (plus request outside training).
-        decisions = dict(pushed=flag.new_zeros(budget, batch), word=ids.new_full((budget, batch), -1),
-            scores=score.new_zeros(budget, batch, words))
+        # At each round: whether the row pushed and the unit it pushed.
+        decisions = dict(pushed=flag.new_zeros(budget, batch), word=ids.new_full((budget, batch), -1))
         if Attends._should_record_look_requests(self.model):
             from BasicPercepts import WHERE_WIRES, WHEN_WIRES
             request_width = s.read.rows + (2 * WHERE_WIRES + WHEN_WIRES if self.supplied is None else 0)
@@ -903,7 +900,7 @@ class Attends:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
         return pushing, word, record
 
-    def _act(self, inputs, acting, painted, *, buffer=None, pool_tail=None, encoded=None):
+    def _act(self, inputs, acting, painted, *, pool_tail=None, encoded=None):
         """``act()``: its own network (:class:`MotorCortex.MotorNetwork`)
         maps live ``CognitiveState`` (both base symbols and reserved
         ``bind``/``dequeue`` tail seats), the round's shared ``encoded``
@@ -915,7 +912,6 @@ class Attends:
         it on proprioception's rows of ``encoded``, and the places of what
         was read through the STM nodes."""
         from CognitiveState import CognitiveState
-        from Salience import reverse
 
         s = self._walk_state
         owner = s.owner
@@ -927,83 +923,13 @@ class Attends:
                 tail_seats=pool_tail if tail_active else None,
                 bind_slots=s.bind_slots if tail_active else 0,
             )
-            if buffer is not None and buffer.percepts is not None and buffer.activity is not None:
-                has_sensory = (buffer.percepts >= 0).any(-1)
-                if torch.compiler.is_compiling() or bool(has_sensory.any()):
-                    all_rows = torch.arange(int(owner.nVectors), device=cog.symbols.device)
-                    percepts, activity = buffer.percepts, buffer.activity
-                    # The opening was already read without delay. Its
-                    # present field needs replacement only when adding a
-                    # grounded partner to that observation.
-                    looked = (inputs.history.occurrences.actions >= 0).any(-1)
-                    fresh = looked
-                    partners = getattr(s, 'motor_partners', None)
-                    if partners is not None:
-                        # A learned reciprocal association supplies the other
-                        # modality of what this look holds to the voluntary
-                        # stroke. Its strength comes from the attended cue.
-                        linked = partners[percepts]
-                        fresh = fresh | ((linked >= 0) & (activity > 0)).any(-1)
-                        percepts = torch.cat((percepts, linked), dim=-1)
-                        activity = torch.cat((activity, buffer.activity), dim=-1)
-                    sensory = _buffer_concepts(
-                        owner,
-                        AttendBuffer(None, percepts, activity, None, None),
-                        all_rows,
-                        cog.symbols,
-                        include_delay=False,
-                    ).squeeze(2).transpose(0, 1).to(cog.symbols)
-                    sw = sensory.shape[1]
-                    base_sym = cog.symbols
-                    # The attended field includes delay and proprioception.
-                    # The motor inverse takes a present-only field. Replace
-                    # the observation with its present-only reading, carrying
-                    # through any change cognition made since that look.
-                    current = base_sym[:, :sw]
-                    observed = inputs.observed
-                    # Before the first look, the reference for a cognitive
-                    # change is the opened field, including image readings.
-                    # The delay may contain a different field or be absent.
-                    opened = cog.opened[:, :sw] if cog.opened is not None else current
-                    observed = opened if observed is None else torch.where(
-                        looked[:, None, None], observed[:, :sw], opened)
-                    present = sensory + (current - observed)
-                    use_present = has_sensory & fresh
-                    blended = torch.where(use_present[:, None, None], present, current)
-                    cog = cog._replace(symbols=torch.cat((blended, base_sym[:, sw:]), dim=1))
 
-        motor_net = getattr(s, 'motor_network', None)
-        text_grid = getattr(s, 'motor_text_grid', None)
-        if motor_net is not None:
-            stroke = motor_net.stroke(
-                owner,
-                cog,
-                encoded=encoded,
-                count=painted[3],
-                capacity=painted[0].shape[1],
-                acting=acting,
-                text_grid=text_grid,
-            )
-        else:
-            sym = cog.symbols[:, :int(owner.nVectors), :]
-            B = int(sym.shape[0])
-            rows = range(len(owner.basic_percepts.index))
-            lit = reverse(owner, sym.transpose(0, 1).unsqueeze(2), rows, charted=True, present_only=True)
-            percepts, strength = strongest(rows, lit.squeeze(2))
-            act_mask = acting.reshape(-1).bool().to(percepts.device)
-            percepts = torch.where(act_mask[:, None], percepts, -1)
-            strength = torch.where(act_mask[:, None], strength, 0)
-            if text_grid is not None and text_grid.shape[0] > 0:
-                grid = text_grid.to(device=sym.device)
-                stride = max(1, min(4, int(grid.shape[0]) // max(1, int(painted[0].shape[1]))))
-                c_idx = (painted[3].reshape(-1)[:B].to(device=sym.device, dtype=torch.long) * stride).clamp(
-                    0, grid.shape[0] - 1
-                )
-                stroke_where = grid.index_select(0, c_idx)
-            else:
-                stroke_where = sym.new_zeros((B, WHERE_WIRES))
-            stroke_where = torch.where(act_mask[:, None], stroke_where.to(percepts.device), 0)
-            stroke = (percepts[:, None, :], strength[:, None, :].to(sym.dtype), stroke_where[:, None, :])
+        # The motor network reads exactly the live state and the shared
+        # encoding. Only the canvas placement uses the cursor and grid.
+        stroke = s.motor_network.stroke(
+            owner, cog, encoded=encoded, count=painted[3], capacity=painted[0].shape[1],
+            acting=acting, text_grid=s.motor_text_grid,
+        )
         return paint_canvas(painted, stroke)
 
     def _way_back(self, readings):
@@ -1348,7 +1274,7 @@ class Attends:
                     acting = tree == names.index('act')
                     if acting_any := (capturing or bool(acting.any())):
                         buffer = buffer._replace(
-                            painted=self._act(inputs, acting, buffer.painted, buffer=buffer,
+                            painted=self._act(inputs, acting, buffer.painted,
                                               pool_tail=_pool_tail_of(pool_carry), encoded=encoded)
                         )
                 stm, lang, feedback = grammar[2]
@@ -1695,17 +1621,8 @@ class Attends:
         first = history.logits[0].softmax(-1)[:, 1]
         answer = (None if self._painted is None else
                   (self._painted[3], int(self._painted[0].shape[1])))
-        motor_choices = None
-        if self._painted is not None and getattr(self, '_motor_output', False) and self.model.training:
-            chooser = self.walk.chooser
-            if chooser._tree_menu_columns.numel():
-                start = (2 + len(chooser.fragment_kinds) + self._rule_columns(chooser)
-                         + chooser._push_menu_column.numel())
-                column = start + self.model.languageSpace.TREE_OPERATORS.index('act')
-                motor_choices = (history.logits, history.action, history.proposal, column)
         return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.),
-                             failed=getattr(self, '_failed_ops', None), answer=answer,
-                             motor_choices=motor_choices)
+                             failed=getattr(self, '_failed_ops', None), answer=answer)
 
     def begin(self, stack=None):
         """Open the path's looks: the opening's wide look, its forecasts and
@@ -1808,31 +1725,7 @@ class Attends:
         # accepted. Otherwise replay=-1 would sample an extra delimiter.
         if self.supplied is not None and not getattr(self.supplied, 'names_delimiters', False):
             live = live & ~state.delimiters
-        from GroundedSequence import motor_partners
-        partners = (motor_partners(owner, own.device) if has_act and
-                    getattr(model.inputSpace, 'scene_shape', None) else None)
-        attention = getattr(model, 'attention_network', None)
-        opening = whole_opening = held
-        if has_act and forecasts is not None:
-            # The opening address is a sensory coordinate of its own.
-            # The independent current-field read still carries every unit.
-            readings = forecasts.observations
-            spans = forecasts.spans
-            width = min(readings.shape[1], spans.shape[1])
-            earliest = readings.new_zeros(readings.shape[:2], dtype=torch.bool)
-            if width:
-                start, end = spans[:, :width].unbind(-1)
-                sensed = (end > start) & readings[:, :width].ne(0).any((-1, -2))
-                first = start.masked_fill(~sensed, torch.iinfo(start.dtype).max).amin(1, keepdim=True)
-                earliest[:, :width] = sensed & (start == first)
-            cue = forecasts._context(readings, earliest)
-            ids = forecasts.allocated[:forecasts.basic_count]
-            opening = held.index_copy(1, ids, cue.to(held))
-            combined = forecasts._context(readings, torch.ones_like(earliest))
-            whole_opening = held.index_copy(1, ids, combined.to(held))
-        opening_context = (attention.opening_context(opening, whole_opening, memory)
-                           if has_act and attention is not None else None)
-        self._walk_state = SimpleNamespace(motor_partners=partners, opening_context=opening_context,
+        self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
@@ -2074,14 +1967,6 @@ class Attends:
         attention = s.attention_network(cog, held_stack)
         encoded = attention.encoded
         if record is not None:
-            from Proprioception import rows as record_rows
-            places = record_rows(rounds.history.logits.shape[-1])
-            stroke = encoded.proprio[:, places['stroke']]
-            fill = None if motor_fill is None else encoded.proprio[:, places['motor_fill']]
-            scores = s.attention_network.with_stroke(attention.scores, stroke, fill, encoded)
-            if fill is not None and s.opening_context is not None:
-                scores = s.attention_network.with_context(scores, s.opening_context, fill > 0)
-            attention = attention._replace(scores=scores)
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
             encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
         rounds, operator, rows, rule, push, tree = rounds.choose(
@@ -2312,10 +2197,7 @@ class Attends:
                     own, memory, stream, word_slots, turn, primed,
                     kind=kind_arg)
         # The round's record: one row a round, a look's or a push's.
-        # The free-reading lesson charges travel on the live distribution,
-        # independently of which occurrence the policy happened to draw.
-        track = model.training and getattr(model, '_reading_lesson_active', False)
-        choice = dict(pushed, scores=words if track else words.detach())
+        choice = dict(pushed)
         if Attends._should_record_look_requests(self.model):
             choice['request'] = request.detach()
         next_field = torch.where(found[:, None, None], next_field, inputs.current)

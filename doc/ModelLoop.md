@@ -101,14 +101,15 @@ Three networks run in a round. **Attention** chooses the round's operator. **`lo
 - **`look`** — Reads the shared encoding; the place of its own last look reaches it on proprioception's rows. Gives the request: what to ask for and against, and the `.where` start, `.where` end and `.when` of the look. The request is formed only for sentences for which attention chose `look` or a fragment.
 - **`act`** — Reads the shared encoding, where the place of its own last stroke lies on proprioception's rows, and weighs the symbols of the cognitive state. Gives the stroke's concepts and its `.where`.
 
-The last stroke's location also contributes to the next operator scores.
-The motor network learns how much of the previous symbol field to include
-alongside current evidence. Under answer supervision, the chooser receives
-credit for producing missing strokes and stopping after the requested units.
-The learner's own word boundaries determine the target count. Neither the
-answer nor its length enters inference. See the [echo and delayed recall
-experiments](Testing.md#x17-learning-gates-on-cpu-2026-12-12) for the limits
-of this training signal.
+Attention evaluates its hidden layer once per round. Canvas fill and the
+last stroke's location reach it through proprioception. The same hidden
+state supplies both operator scores and Attention's own percepts.
+
+One or two Sigma-Pi layers in `act` form a concept query and a displacement.
+The query weighs live symbols. Each stroke goes onto the motor canvas,
+which the model dispatches to the modalities at the end of the round.
+Reading and speech learn through ordinary reconstruction, expectation and
+output costs. The chooser receives no target stroke count.
 
 ## State
 

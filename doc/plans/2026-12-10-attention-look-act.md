@@ -177,11 +177,15 @@ percepts = sigmoid(write · h + write_bias)
 
 ## `act`
 
-`act` is the present [`MotorNetwork`](../../bin/MotorCortex.py), with two changes.
+[`MotorNetwork`](../../bin/MotorCortex.py) reads the cognitive state and
+its shared encoding. The first Sigma-Pi layer receives the fields, binding
+seats, proprioception and STM embedding. Learned scales on the last three
+start at zero. The last stroke and look locations enter through
+proprioception. The cursor places the next stroke on the grid.
 
-- **It reads STM.** It gains a projection of the shared STM embedding, starting at zero so that the stroke is unchanged until the projection is trained.
-- **It has no input of its own for a place** (`where_in_proj` is gone). The place of its own last stroke, which motor cortex holds with each stroke, and the place of the last look are rows of proprioception's record (`stroke`, `where`), read through `act`'s projection of those rows beside the cursor. The places of what was read reach it through the STM nodes.
-- **It reads the shared encoding and has no encoder of its own**: its first layer stands over the fields' summaries, the tail seats, proprioception's rows and the STM embedding.
+`architecture.motorLayers` selects one or two layers. The final layer
+produces a query over live symbols and a spatial displacement. The stroke
+is painted into MotorCortex before modal dispatch.
 
 ## Every other operator
 

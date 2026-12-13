@@ -413,7 +413,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             return project(cognitive_state, encoded=encoded, **given)
         monkeypatch.setattr(model.motor_network, 'project_concepts', capture_symbols)
         output = SentencePath.output
-        weight = model.motor_network.first.weight
+        weight = model.motor_network.stages[0].pi.raw
         gradients = []
         def capture_output(*args, **kwargs):
             cost, construction, trace = output(*args, **kwargs)

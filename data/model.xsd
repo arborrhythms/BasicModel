@@ -350,6 +350,12 @@
         </xs:restriction></xs:simpleType>
       </xs:element>
       <xs:element name="requestReadWidth" type="xs:positiveInteger" minOccurs="0"/>
+      <xs:element name="motorLayers" minOccurs="0">
+        <xs:simpleType><xs:restriction base="xs:positiveInteger">
+          <xs:enumeration value="1"/><xs:enumeration value="2"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
+      <xs:element name="ramifiedOrders" type="xs:boolean" minOccurs="0"/>
       <xs:element name="requestReadStart" type="xs:double" minOccurs="0"/>
       <xs:element name="attentionPercepts" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="attentionWidth" type="xs:positiveInteger" minOccurs="0"/>

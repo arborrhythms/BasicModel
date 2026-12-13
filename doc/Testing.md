@@ -776,6 +776,55 @@ terminates the worker and its children and returns failure. Linux enforcement
 is sampled, without the additional macOS kernel cap. Unsupported platforms
 fail before running tests.
 
+## CPU checks after Alec’s attention and motor review, 2026-12-12
+
+Based on `818d665551`. Attention produced the menu and its own percepts
+from one evaluation per round. Both motor depths passed the compilation
+and gradient tests. The unlabeled reading lesson backpropagated through
+the ordinary reconstruction objective. The direct stroke test now checks
+the winning live concept, every rendered percept, its strength and its
+location with the motor network present. The old fixture disconnected it.
+
+These were affected selections in full checkouts on the local Mac and
+ArborStudio. Each used `env -u RUN_TRAINED -u RUN_SLOW BASICMODEL_DEVICE=cpu make -o .venv/.installed-bin test`
+with an installed environment, one worker per selection, an 8 GiB worker
+limit and a 1,800 second worker timeout. No new skips, expected failures,
+fixed seeds or relaxed thresholds. Results vary between runs. Some of
+these failures also occurred before the review.
+
+Across **407 distinct cases**, **376 passed, 10 failed, 17 skipped and
+4 xfailed**. Peak aggregate memory within a single selection was
+6,165,289,224 bytes. This is a focused receipt. Count each case once,
+using the final fixture for repeated cases. Two initial motor depth tests
+needed an admitted vocabulary to measure gradients. The direct stroke
+fixture described above supersedes the old one in both earlier runs.
+
+| Machine | Run | Selection | Cases | Failed |
+| --- | --- | --- | ---: | ---: |
+| Local | `20261212-182400-906db5` | Attention, motor, tree operators and sentence path | 88 | 1 |
+| Local | `20261212-182522-4b6181` | Configuration, motor, documentation, symbols and percepts | 177 | 2 |
+| ArborStudio | `20261212-182424-a666fc` | Speech, output pyramid, echo and reconstruction | 19 | 6 |
+| ArborStudio | `20261212-182424-78326a` | Reading including certification | 67 | 1 |
+| ArborStudio | `20261212-182424-d4df46` | Naming, motor credit, rule learning, assessment and curriculum | 54 | 3 |
+| Local | `20261212-182830-ff27aa` | Revised motor depth tests, core rerun, ordinary reading objective and STM roots | 111 | 1 |
+| Local | `20261212-183448-7c71a4` | Revised direct stroke test and documentation | 115 | 0 |
+| ArborStudio | `20261212-183900-3eadcd` | Reading outside pretraining | 61 | 0 |
+| Local | `20261212-183929-4fb781` | Checkpoint age, fixation gradient and documentation | 116 | 0 |
+
+### Learning and output failures
+
+| Test file and case | Observed result |
+| --- | --- |
+| `test_item17_word_said_back.py` · `test_the_answer_depends_on_the_spoken_request` | Repeated pieces of “Felix” instead of a single “Felix”. |
+| `test_output_percept_pyramid.py` · `test_returned_words_pay_for_a_transposition_with_the_same_byte_counts` | “ThatThat” for “ThisThat”. |
+| `test_item17_echo.py` · `test_one_look_says_only_the_word_it_read` | “is” for “Felix”. |
+| `test_item17_echo.py` · `test_echo_a_word_with_its_own_look` | 0/19 at baseline and after each of three passes. |
+| `test_item17_echo.py` · `test_echo_a_word_and_its_mark_with_its_own_looks` | 0/19 at all four measurements. |
+| `test_item17_echo.py` · `test_echo_a_sentence_of_two_words` | 0/6 at all four measurements. |
+| `test_item13_reciprocal_naming.py` · `test_two_names_survive_stream_reset_and_replay[96]` and `[512]` | Both returned silence for “two”. |
+| `test_item14_meta_concept.py` · `test_b_alternation_makes_the_word_and_the_intensity_read_each_other` | Silence for “two”. |
+| `test_reading_pretraining.py` · `test_checkpoint_certifies_sampled_and_evaluation_reading` | Restored reader scored 16/122 sampled and 0/122 in evaluation. Age was 0.0 after ten epochs. |
+
 ## Item 1.1 full-checkout CPU sweeps
 
 **Item 1.1 CPU sweep at `e541a15dc1`**, 2026-12-12 on ArborStudio. Run `20261212-170158-eede1c` used `env -u RUN_TRAINED -u RUN_SLOW BASICMODEL_DEVICE=cpu make test`. All 8,622 selected cases completed in 2684.425 seconds. The final counts were **8,270 passed, 2 failed, 340 skipped, 6 xfailed and 4 xpassed**. Peak aggregate memory was **11,372,869,240 bytes**. Exit 1. Counts use the final outcome per case after 49 compile-cache retries. No new skips or expected failures were added.

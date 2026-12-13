@@ -23297,10 +23297,6 @@ class BasicModel(BaseModel):
                 complete(self, present, close_errors)
                 if looks is not None and looks.look_credit is not None:
                     looks.look_credit.register(close_errors)
-                reading_loss = None
-                if looks is not None and self.training and getattr(self, '_reading_lesson_active', False):
-                    from pretrain_reading import reading_cost
-                    reading_loss = reading_cost(looks, close_errors)
                 from IntuitionField import complete as complete_intuition
                 complete_intuition(self, present, close_errors)
                 from IdeaRead import complete as complete_idea
@@ -23314,8 +23310,7 @@ class BasicModel(BaseModel):
                     self._single_sentence_objectives = single_costs
                     self._sentence_cost_registry = close_errors
                     from SentenceTraining import surrogate
-                    sentence_loss = (reading_loss if reading_loss is not None else
-                                     surrogate(single_costs, self._sentence_reconstruction_strength))
+                    sentence_loss = surrogate(single_costs, self._sentence_reconstruction_strength)
                     if torch.compiler.is_compiling():
                         self.__dict__.setdefault('_deferred_sentence_losses', []).append(sentence_loss)
                         self.__dict__['_deferred_layer_candidate_promote'] = True

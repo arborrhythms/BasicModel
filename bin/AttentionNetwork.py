@@ -10,7 +10,6 @@ writes each round as rows of proprioception and reads the next.
 ```
 h        = relu(first(cognition summaries, proprioceptive rows) + stm_proj(STM embedding))
 scores   = op_head · h + op_bias + read_scores(pending structure)
-           + stroke_feedback · last_stroke + canvas_feedback · canvas_status
 percepts = sigmoid(write · h + write_bias)
 ```
 
@@ -80,22 +79,6 @@ class AttentionNetwork(nn.Module):
         self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         self.op_head = nn.Parameter(torch.zeros(menu_size, self.width))
         self.op_bias = nn.Parameter(torch.zeros(menu_size))
-        # Direct feedback from the last stroke to every action. Both the
-        # hidden proprioception projection and the menu head start silent,
-        # so their product cannot learn a transition on the first update.
-        from architecture import WHERE_WIRES
-        self.stroke_feedback = nn.Parameter(torch.zeros(menu_size, WHERE_WIRES))
-        # Distinct score offsets before the first stroke and afterwards let
-        # an action learn to start and stop independently of its location.
-        self.canvas_feedback = nn.Parameter(torch.zeros(menu_size, 3))
-        # What should happen next depends jointly on the context and on
-        # whether the previous action has already produced a stroke.
-        self.painted_op_head = nn.Parameter(torch.zeros_like(self.op_head))
-        # Read the observed semantic field directly as well as through the
-        # hidden units. A cue distinguishing speech from silence can then
-        # receive credit from the first decision at which it is perceived.
-        self.field_feedback = nn.Parameter(torch.zeros(2, menu_size, encoding.fields_width))
-        self.opening_feedback = nn.Parameter(torch.zeros(menu_size, encoding.fields_width))
         own = int(TheXMLConfig.get('architecture.attentionPercepts') if own is None else own)
         if not 0 < own <= encoding.proprio_width:
             raise ValueError(f"Attention's own percepts take rows of proprioception: {own} of {encoding.proprio_width}")
@@ -152,8 +135,10 @@ class AttentionNetwork(nn.Module):
     ):
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
-        if prefix + 'painted_op_head' not in state_dict and prefix + 'op_head' in state_dict:
-            state_dict[prefix + 'painted_op_head'] = state_dict[prefix + 'op_head'].clone()
+        # Older checkpoints also scored the menu from private sensory inputs.
+        for retired in ('stroke_feedback', 'canvas_feedback', 'painted_op_head',
+                        'field_feedback', 'opening_feedback'):
+            state_dict.pop(prefix + retired, None)
         for name, target in current.items():
             key = prefix + name
             value = state_dict.get(key)
@@ -244,49 +229,6 @@ class AttentionNetwork(nn.Module):
                 op_layer._menu_seats,
             ).to(device=scores.device, dtype=scores.dtype)
         return scores
-
-    def opening_context(self, observed, whole, memory):
-        """Keep the opening's first observation in relation to its whole.
-
-        This timing cue is intrinsic to an opening. It does not move when
-        later training examples or other streams change their modality.
-        """
-        first = self.encoding.given(observed, memory).float()
-        combined = self.encoding.given(whole, memory).float()
-        delta = first - combined
-        return F.layer_norm(delta, (delta.shape[-1],))
-
-    def with_context(self, scores, opening, occupied):
-        """Keep the observed cue available while looks change the present focus."""
-        # The opening is the condition for starting a response. Once a
-        # stroke exists, the running cognitive state and painted feedback
-        # already score how to continue or stop it.
-        width = min(scores.shape[1], self.opening_feedback.shape[0])
-        context = F.linear(opening, self.opening_feedback[:width].to(opening)) * (~occupied[:, None])
-        return scores + F.pad(context.to(scores), (0, scores.shape[1] - width))
-
-    def with_stroke(self, scores, stroke, fill=None, encoded=None):
-        """The menu conditioned on the location and occupancy of the motor canvas."""
-        weight = self.stroke_feedback[:scores.shape[1]]
-        feedback = F.linear(stroke.to(weight), weight)
-        if fill is not None:
-            occupied = fill > 0
-            status = torch.stack((~occupied, occupied, fill), -1).to(weight)
-            feedback = feedback + F.linear(status, self.canvas_feedback[:scores.shape[1]])
-            if encoded is not None:
-                field = F.layer_norm(encoded.fields, (encoded.fields.shape[-1],))
-                empty, painted = self.field_feedback[:, :weight.shape[0]].unbind(0)
-                present = torch.where(occupied[:, None],
-                                      F.linear(field, painted.to(field)), F.linear(field, empty.to(field)))
-                feedback = feedback + present.to(feedback)
-                h = self.units(encoded)
-                # Replace only the learned context scores on a painted
-                # canvas. The common bias and the grammar's tree read apply
-                # to both menus. A teacher rewarding the first stroke can
-                # then change these empty-canvas weights independently.
-                delta = self.painted_op_head[:weight.shape[0]] - self.op_head[:weight.shape[0]]
-                feedback = feedback + occupied[:, None] * F.linear(h, delta.to(h))
-        return scores + F.pad(feedback.to(scores), (0, scores.shape[1] - weight.shape[0]))
 
     def forward(self, cognitive_state, stm):
         """One round of Attention, from the cognitive state and the STM

@@ -61,9 +61,9 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         owner = model._concept_owner()
         mnet = model.motor_network
         assert isinstance(mnet, MotorNetwork)
-        # Non-zero tail_proj so tail gradients flow cleanly into pool_tail.
+        # Non-zero tail scale so tail gradients flow cleanly into pool_tail.
         with torch.no_grad():
-            mnet.tail_proj.weight.fill_(0.05)
+            mnet.tail_scale.fill_(0.05)
 
         V = int(owner.nVectors)
         rows = _known_rows(model)
@@ -106,14 +106,14 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         loss.backward()
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
         assert tail.grad is not None and bool(tail.grad.ne(0).any())
-        assert mnet.first.weight.grad is not None and bool(mnet.first.weight.grad.ne(0).any())
-        assert mnet.tail_proj.weight.grad is not None and bool(mnet.tail_proj.weight.grad.ne(0).any())
-        assert mnet.emit_query.weight.grad is not None and bool(mnet.emit_query.weight.grad.ne(0).any())
-        assert mnet.where_head.weight.grad is not None and bool(mnet.where_head.weight.grad.ne(0).any())
+        assert mnet.stages[0].pi.raw.grad is not None and bool(mnet.stages[0].pi.raw.grad.ne(0).any())
+        assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
+        assert any(p.grad is not None and bool(p.grad.ne(0).any()) for p in mnet.stages[-1].sigma.parameters())
+        assert mnet.where_scale.grad is not None and bool(mnet.where_scale.grad.ne(0).any())
 
         # The same nonzero learned displacement scales with the grid.
         with torch.no_grad():
-            mnet.where_head.bias.fill_(1.)
+            mnet.where_bias.fill_(1.)
             steps = []
             for spacing in (1., .25):
                 sample = grid.new_zeros((2, WHERE_WIRES))
@@ -196,17 +196,17 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
         orig_act = Attends._act
         injected = []
 
-        def act_with_omitted_detail(self, inputs, acting, painted, *, buffer=None, pool_tail=None, encoded=None):
+        def act_with_omitted_detail(self, inputs, acting, painted, *, pool_tail=None, encoded=None):
             boost = torch.zeros_like(inputs.current)
             boost[0, row_b, 0] = 1.0
             boosted = inputs.with_cognitive(inputs.cognitive_state().with_symbols(inputs.current + boost))
             injected.append(float(boosted.current[0, row_b, 0].detach()))
-            return orig_act(self, boosted, acting, painted, buffer=buffer, pool_tail=pool_tail, encoded=encoded)
+            return orig_act(self, boosted, acting, painted, pool_tail=pool_tail, encoded=encoded)
 
         monkeypatch.setattr(chooser, "choose_look", scripted_choice)
         monkeypatch.setattr(Attends, "_act", act_with_omitted_detail)
 
-        model.motor_network = None  # Pure symbol->percept readback from live cognition.
+        assert isinstance(model.motor_network, MotorNetwork)
         reading = model.understand(model.inputSpace.prepInput(["alpha"]))
         assert len(injected) == 2
         assert isinstance(reading.motor_cortex, MotorCortex)
@@ -275,3 +275,60 @@ def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
         assert strongest(range(2), torch.ones(2, 1))[0].numel() > 0
     finally:
         model.End()
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth):
+    from SigmaPi4 import SigmaPi4Layer
+    from util import TheXMLConfig
+
+    use_eager_reading(monkeypatch)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, architecture_overrides={
+        "motorLayers": depth, "ramifiedOrders": depth == 1})
+    try:
+        motor = model.motor_network
+        assert TheXMLConfig.get("architecture.ramifiedOrders") is (depth == 1)
+        assert len(motor.stages) == depth
+        assert all(isinstance(stage, SigmaPi4Layer) for stage in motor.stages)
+        # An empty concept bank has no rows for the query to score.
+        from test_item17_places import nominate
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
+        nominate(model, ("alpha", "beta"))
+        known = _known_rows(model)
+        assert len(known) >= 2
+        state = CognitiveState.from_open(torch.rand(2, motor.rows, 2, requires_grad=True))
+        encoded = model.shared_encoding(state)
+        calls = []
+        hooks = [layer.register_forward_hook(lambda module, args, out: calls.append(module))
+                 for layer in motor.stages]
+        try:
+            values, where = motor(state, encoded=encoded)
+        finally:
+            for hook in hooks:
+                hook.remove()
+        assert calls == list(motor.stages)
+        assert values.shape == state.symbols.shape
+        assert where.shape[0] == len(state.symbols)
+        values[:, known[0], 0].sum().backward()
+        for layer in motor.stages:
+            grad = layer.pi.raw.grad
+            assert grad is not None and grad.isfinite().all() and grad.ne(0).any()
+
+        def project(symbols):
+            live = state.with_symbols(symbols)
+            return motor(live, encoded=model.shared_encoding(live))
+
+        compiled = torch.compile(project, backend="eager", fullgraph=True)
+        torch.testing.assert_close(compiled(state.symbols), (values, where))
+    finally:
+        model.End()
+
+
+@pytest.mark.parametrize("depth", [0, 3, 1.5, True])
+def test_invalid_motor_depth_is_rejected(monkeypatch, depth):
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
+                        depth if key == 'architecture.motorLayers' else get(key, *a, **kw))
+    with pytest.raises(ValueError, match='motorLayers'):
+        MotorNetwork(2, 4, encoding=SimpleNamespace())

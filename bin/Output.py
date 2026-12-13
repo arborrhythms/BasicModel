@@ -109,22 +109,6 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
         for reference, value in values)
 
 
-def grounded_activity(owner, derivation, activity):
-    """Read the two native forms of a learned reciprocal atom at each emitted location."""
-    grounded = [source == 'grounded' for source in getattr(derivation, 'row_sources', ())]
-    if not len(activity) or len(grounded) != activity.shape[1] or not any(grounded):
-        return activity
-    from GroundedSequence import motor_partners
-    partners = motor_partners(owner, activity.device)
-    if partners is None:
-        return activity
-    partners = partners[:len(activity)]
-    valid = (partners >= 0) & (partners < len(activity))
-    linked = activity[partners.clamp(0, len(activity) - 1)]
-    live = valid[:, None] & activity.new_tensor(grounded, dtype=torch.bool)[None]
-    return torch.where(live[..., None], torch.maximum(activity, linked), activity)
-
-
 def single_output(model, derivation, field):
     """Render one output field through the perceptual decoder.
 
@@ -133,12 +117,6 @@ def single_output(model, derivation, field):
     percepts. Both use the same native percept spelling and placement, with
     gradients on the strengths that produced the answer.
     """
-    from Understanding import MotorCortex
-    if isinstance(field, MotorCortex):
-        from dataclasses import replace
-        activity = grounded_activity(model._concept_owner(), derivation, field.motor_activity)
-        if activity is not field.motor_activity:
-            field = replace(field, motor_activity=activity)
     with model.languageSpace.generation_scope(), model._synthesis_guard():
         realized = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
     surface = realized.materialize()
@@ -204,8 +182,7 @@ def intensity(model, construction):
                 and values[0].numel() == 1 and len(activity) and basic._value_count_host()):
             atoms = [r for r in basic.promoted_rows if r < len(activity) and basic.is_value(r)]
             if atoms and activity.shape[2]:
-                support = grounded_activity(owner, construction.derivation, activity)
-                strength = support[atoms].amax(2).to(torch.float32)
+                strength = activity[atoms].amax(2).to(torch.float32)
                 peak = strength.amax(0)
                 from util import TheXMLConfig
                 sharpness = float(TheXMLConfig.get('architecture.reconstructionWhatSharpness'))
