@@ -254,8 +254,12 @@ Standing rules:
        [Equal row budgets](doc/Testing.md#equal-row-budgets-with-sigma-attraction-and-pi-dispersion)
        concentrated individual weights. Pi simplex projection kept every
        row active, yet 60/64 order-two heads preferred the same input in
-       each student. Measure head responses by cue and check whether the
-       shared input discriminates numbers before changing production.
+       each student. [Separate controls](doc/Testing.md#separating-candidate-budgets-from-concept-placement)
+       now show that all eleven pixel cues become identical by order one
+       while word cues stay distinct. Trace the order-zero Pi products
+       through temporal coincidence and the order-one Sigma separately.
+       Keep the weight budget opt-in until the small-model reconstruction
+       gradient is reliable. Recheck reciprocal naming after reload.
    - **Item 1.1 architecture & integration complete through `2026-12-12` (`59de59f249`..`b974e096ab`):** Landed Claude **C1–C2** (`Salience` unclamped mean, `Proprioception.CarriedState`, unified `SharedEncoding`, `RequestRead` → `LookNetwork`, pushed delimiters, trial retirement) and Codex **X11–X14**, **C3** (field-form Π + Sleep LTM consolidation + explicit raising retired), **S0/S1 grammar**, **Teacher/Cloud lessons**, and **X11 non-loop / X12 cleanup**. Remaining work is queued in **X15–X17** (Codex) and **T1** (Claude test sweeps) above.
    - **Precise `.state` & State attention (`architecture.openStateAttention`, on by default; [ModelLoop](doc/ModelLoop.md#state), [State attention spec](doc/plans/2026-12-10-open-state-attention.md)):** **integrated (`6c5260f505`).** `.state` is the two evidence lanes `(sought, avoided)` written at `look()`; salience uses the Sigma inverse per lane by magnitude and admits occurrences by the unclamped lane mean (`occ_state.mean(-1)`); dead `back_presence_lanes`/`through_the_reading`/`where_share` removed.
    - **One loop, single-tree `remember()`, & explore/exploit tear-out ([ModelLoop](doc/ModelLoop.md#one-loop-and-complex-wffs), [Complex WFFs and fork retirement](doc/plans/2026-12-10-complex-wff-and-fork-retirement.md)):** **integrated (`8b6a9d36e9`..`9f9e496fd3`).** LTM joins nothing (`rem_cap = 1`, one tree per sentence); all explore/exploit and trial machinery (`SentenceFork`, `WalkTrials`, `trial_overlay`, deleted-trial tests) retired; compiled-run WFF persistence verified.

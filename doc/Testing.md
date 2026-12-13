@@ -2388,3 +2388,74 @@ intensities or names have acquired different representations.
 Bounded CPU run `20261213-122636-c444f6` passed all 25 budget, placement
 and joint-candidate checks with no skips (26.0 s worker, 1.64 GiB peak).
 The full default suite was not run.
+
+### Separating candidate budgets from concept placement
+
+On 2026-12-13, four CPU trials started from the same untrained MM_early
+checkpoint and used the same four randomly ordered passes over eleven
+word–pixel pairs. The pixel always appeared at the same location with
+intensity 25 times the number, including the blank zero scene. Each lesson
+presented both cues together, with no answer target. All four trials kept
+the production inverse solver and decoder unchanged. Run the comparison
+with a fresh permutation per round using
+
+```sh
+BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python bin/probe_word_object.py --paired-rounds 4 "$student"
+```
+
+The four conditions independently set `architecture.normalizeCandidates`
+(false or true) and `ConceptualSpace.placementRate` (0 or 0.1). The
+default is placement alone. Each trial matched its own final geometry and
+weight statistics exactly after reload. Probe each word and pixel alone,
+restoring the same state each time. At each order compare the two-lane OA
+responses of the full heads by cosine. Count a match only when the taught
+partner is strictly ahead of all ten alternatives. These are measurements
+of the representation before motor output. The comparison never selects
+an answer for the model or enters a learning objective.
+
+| Condition | Order-zero effective inputs | Order-zero movement | Word → pixel | Pixel → word |
+| --- | ---: | ---: | ---: | ---: |
+| Neither | 5,260.28 | 0 | 2/11 | 1/11 |
+| Placement | 5,259.57 | 0.000288 | 2/11 | 1/11 |
+| Normalization | 8.87 | 0 | 2/11 | 3/11 |
+| Both | 8.90 | 0.030253 | 1/11 | 3/11 |
+
+Each of the four trials scored 0/11 and 1/11 at both higher orders.
+For placement alone and for both changes together, a second read found
+eleven distinct word responses and eleven distinct pixel responses at
+order zero. At orders one and two the eleven words still gave eleven
+distinct vectors, but all eleven pixels gave **one identical vector**.
+Thus a higher-order read could not recover which pixel had been presented
+from those responses alone. One starting model is insufficient to estimate
+a learning advantage from the small differences at order zero.
+
+For the placement-only student, the raw order-zero field Pi outputs
+varied across all eleven pixels. The first two calls to
+`_field_pi_columns` returned zero on those candidate seats after temporal
+combination. Later calls had eleven distinct results. The actual
+order-one opening evidence was identical even before pooling over
+occurrences. The trace locates the loss of distinction within the
+opening path. It does not establish that any single operation caused it.
+
+**CPU checks.** Bounded run `20261213-125036-a00513` passed all 65 checks
+with 0 skips (86.7 s worker, 1.91 GiB peak). This includes the opt-in
+budget contract and the ordinary default reconstruction gradient. The
+earlier always-on budget trial `20261213-124142-ec5800` had 61 passes
+and one failure. The small input-only lesson gave zero candidate
+gradients. Separate trials reproduced that with Sigma normalization
+alone, while Pi projection alone retained credit. Keep the solver and
+decoder fixed when investigating normalization.
+
+With the final default settings and `PYTEST_ADDOPTS=--runxfail`, the nine
+naming checks with assertions had 3 passes and 6 failures. Both sizes in
+`test_item13_reciprocal_naming.py` returned no word referent (runs
+`20261213-125102-7e42a5` and `20261213-125102-7f7850`, both 1.67 GiB peak).
+The remaining run `20261213-125102-7ecd4b` (1.49 GiB peak) passed the
+transition and independent-cue checks but failed N3–N6 in
+`test_item16_naming.py`. These four existing expected failures require
+a recurring word–object unit, reciprocal activation and interpretation.
+The measurement-only N7 corpus case ran in the earlier budget trial only.
+Documentation and budget checks passed 118/118 in
+`20261213-125413-71ca4c` (15.3 s worker, 0.91 GiB peak). The full
+default suite was not run.
