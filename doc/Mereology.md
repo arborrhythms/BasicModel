@@ -9,6 +9,7 @@ analysis that build the percept lattice.
 requires the code order in each Sigma space to mirror the represented
 part–whole structure. Queries should read the codes directly. The
 asserted relation remains available as evidence of what was said.
+See the [operator definitions and cross-order proof obligations](CodeMereology.md).
 The sections below describe the existing operators and their semantics.
 
 ## Relation to LLMs, Formal Concept Analysis, and DisCoCat

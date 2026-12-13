@@ -206,6 +206,8 @@ checking the implementation. Remove graph walks from the execution of
 all mereological operators, including calls made by the grammar, attention
 and the reverse path.
 
+See the [code algebra and cross-order conditions](../CodeMereology.md) for the executable reference.
+
 ### Mirror the graph in each Sigma space
 
 Within an order, let `a ⪯ b` mean that the represented structure makes
