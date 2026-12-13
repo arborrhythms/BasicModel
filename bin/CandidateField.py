@@ -88,7 +88,7 @@ def order_fields(owner, values, *, field=None):
         # The local codebook has no association with names or form IDs.
         signed = levels[-1][..., 0] - levels[-1][..., 1]
         lanes = torch.stack((signed.relu(), (-signed).relu()), -1)
-        coordinates = pi.seat_codes(lower).to(lanes)
+        coordinates = store.sigma_seat_codes(lower).to(lanes)
         if field is not None:
             # Each concept belongs to a single order. Both kinds of seat
             # contribute to the SAME coordinate product before any ascent.
@@ -119,10 +119,23 @@ def compose(owner, values, *, field=None):
     store = owner._concept_allocator.layer(0)
     levels = order_fields(owner, values, field=field)
     feedback = levels[-1]
+    if len(levels) > 1:
+        # The last order still contributes a conceptual field. Project
+        # its activity through its own coordinates and back to the same
+        # seats, without inventing another order or a dummy symbol layer.
+        from Symbols import FieldPi
+        top = store.orders[len(levels) - 2]
+        codes = store.sigma_seat_codes(top).to(feedback).clamp(0, 1)
+        signed = feedback[..., 0] - feedback[..., 1]
+        lanes = torch.stack((signed.relu(), (-signed).relu()), -1)
+        pooled = FieldPi.field(codes, lanes)
+        response = F.linear(pooled, F.normalize(codes, p=1, dim=1)).movedim(-1, 0)
+        gain = top.candidate_gain.to(response).reshape(-1, *([1] * (response.ndim - 1)))
+        feedback = feedback * (1 + (response * gain).tanh())
     for at in reversed(range(len(levels) - 1)):
         pi = store.field_pi[at]
         source = owner.order_zero if not at else store.orders[at-1]
-        routes = pi.seat_codes(source).to(values) @ pi.candidate_weight.to(values).clamp_min(0).T
+        routes = store.sigma_seat_codes(source).to(values) @ pi.candidate_weight.to(values).clamp_min(0).T
         routes = F.normalize(routes, p=1, dim=1)
         upper = store.orders[at]
         symbols = F.linear(feedback.movedim(0, -1), upper.candidate_columns.T.to(feedback)).movedim(-1, 0)

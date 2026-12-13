@@ -935,10 +935,10 @@ class Layer(nn.Module):
         if k <= 0:
             raise ValueError("n_candidates must be positive")
         self.n_candidates = k
-        # A candidate has a permanent local address even before its first
-        # activation. The layer owns the namespace, and its order is fixed
-        # by the constructing store. No inventory slot or name is allocated.
+        # Standalone layers reserve their own tail. The concept store
+        # assigns disjoint intervals above its entire permanent inventory.
         self.candidate_order = getattr(self, 'candidate_order', 0)
+        self.candidate_start = self.nOutput
         if device is None or dtype is None:
             ref = next(self.parameters(), None)
             if ref is None:
@@ -977,9 +977,20 @@ class Layer(nn.Module):
                 self._candidate_activity.mul_(0.875).add_(0.125 * act.to(self._candidate_activity))
         return out
 
+    def seat_candidates(self, order, start):
+        """Assign this bank one contiguous interval at its own order."""
+        self.candidate_order = int(order)
+        self.candidate_start = int(start)
+        if self.n_candidates:
+            self.candidate_seats = torch.arange(
+                start, start + self.n_candidates, device=self.candidate_seats.device)
+
+    def candidate_indices(self):
+        return self.candidate_seats - self.candidate_start
+
     def candidate_symbols(self, products, pi):
         """The anonymous columns extend the sparse symbol inventory locally."""
-        local = pi.candidate_seats - pi.nOutput
+        local = pi.candidate_indices()
         weights = self.candidate_columns.index_select(1, local).to(products)
         return F.linear(products.movedim(0, -1), weights).movedim(-1, 0)
 
@@ -9642,9 +9653,6 @@ class OrderFieldPi(Layer):
         if candidates:
             self.enable_candidates(candidates)
 
-    def seat_codes(self, source):
-        return self.anonymous_codes.index_select(0, source.candidate_seats - source.nOutput)
-
     def _existing_candidate_inputs(self, row):
         return set(self.coordinates[row].tolist()) - {-1}
 
@@ -10026,6 +10034,17 @@ class ConceptStore(Layer):
             if start <= row < end:
                 return order, sigma, row - start
         return None
+
+    def sigma_seat_codes(self, sigma):
+        """Concept coordinates of a Sigma bank at its single source order.
+
+        The per-order field owns the coordinate table, including at the
+        terminal order where there is no further symbol product to read it.
+        """
+        bank = self.field_pi[sigma.candidate_order]
+        if sigma.candidate_start != bank.sigma_start:
+            raise ValueError('Sigma seats are outside their conceptual order')
+        return bank.anonymous_codes.index_select(0, sigma.candidate_indices())
 
     def order_sigma(self, order):
         """The Sigma of ``order``, or ``None``."""
@@ -10607,11 +10626,15 @@ class ConceptStore(Layer):
                 OrderFieldPi(field_width, room, count if room and order < len(layer._blocks)-1 else 0, device)
                 for order, room in enumerate(layer._blocks))
             for order, pi in enumerate(layer.field_pi):
-                pi.candidate_order = order
-                if pi.n_candidates:
+                # Sigma concept seats and Pi symbol seats are distinct.
+                # Empty order blocks reserve no tensors or learned weights.
+                pi.sigma_start = n + 2 * order * count
+                pi.seat_candidates(order, pi.sigma_start + count)
+                if count and layer._blocks[order]:
                     pi.anonymous_codes = nn.Parameter(torch.rand(count, field_width, device=device) / math.sqrt(count))
             for sigma in layer.orders:
                 if sigma.n_candidates:
+                    sigma.seat_candidates(sigma.candidate_order, layer.field_pi[sigma.candidate_order].sigma_start)
                     sigma.candidate_columns = nn.Parameter(torch.eye(count, device=device))
         # The structural sidecar saves it with the table (its record).
         table.pi._sidecar_owned = True

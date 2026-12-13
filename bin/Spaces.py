@@ -15068,7 +15068,7 @@ class ConceptualSpace(Space):
         else:
             sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
                                   nonlinear=self.nonlinear)
-        sigma.candidate_order = 0
+        sigma.seat_candidates(0, int(self.nVectors))
         sigma.enable_stated()
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma

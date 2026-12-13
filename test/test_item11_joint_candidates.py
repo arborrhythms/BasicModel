@@ -27,6 +27,16 @@ def test_each_candidate_has_one_local_seat_and_one_order():
             assert len(seats) == len(set(seats.tolist())) == layer.n_candidates
             assert seats.min() >= layer.nOutput
         assert owner.order_zero.candidate_order == 0
+        occupied = set(range(store.nOutput))
+        for layer in (owner.order_zero, *store.orders, *store.field_pi):
+            if not layer.n_candidates:
+                continue
+            assert occupied.isdisjoint(layer.candidate_seats.tolist())
+            occupied.update(layer.candidate_seats.tolist())
+        for sigma in (owner.order_zero, *store.orders):
+            codes = store.sigma_seat_codes(sigma)
+            assert codes.shape == (sigma.n_candidates, owner.outputShape[1])
+            assert id(store.field_pi[sigma.candidate_order].anonymous_codes) in params
         for order, sigma in zip(store._order_of_sigma, store.orders, strict=True):
             assert sigma.candidate_order == order
             assert id(sigma.candidate_columns) in params
@@ -61,13 +71,20 @@ def test_candidate_pi_geometry_and_sigma_columns_survive_reload(tmp_path):
             store.orders[0].candidate_columns.uniform_()
             store.field_pi[0].anonymous_codes.uniform_()
             expected = order_fields(owner, x)
+            seated = [(sigma.candidate_seats.clone(), store.sigma_seat_codes(sigma).clone())
+                      for sigma in (owner.order_zero, *store.orders)]
             model.save_weights(str(tmp_path / 'student.ckpt'))
     finally:
         model.End()
     fresh = student()
     try:
         assert fresh.load_weights(str(tmp_path / 'student.ckpt'), require_match=True)
-        actual = order_fields(fresh._concept_owner(), x)
+        owner = fresh._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        for sigma, (ids, codes) in zip((owner.order_zero, *store.orders), seated, strict=True):
+            assert torch.equal(sigma.candidate_seats, ids)
+            torch.testing.assert_close(store.sigma_seat_codes(sigma), codes)
+        actual = order_fields(owner, x)
         for a, b in zip(actual, expected, strict=True):
             torch.testing.assert_close(a, b)
     finally:
@@ -103,5 +120,29 @@ def test_two_simultaneous_readings_activate_one_pi_in_a_changing_field():
         torch.testing.assert_close(response, torch.tensor([0., .48, 0.]))
         gradient, = torch.autograd.grad(response.sum(), readings)
         assert gradient[0, 1, 0, 0] > 0 and gradient[1, 1, 1, 0] > 0
+    finally:
+        model.End()
+
+
+def test_terminal_sigma_coordinates_participate_without_an_extra_order():
+    from CandidateField import compose
+
+    model = student()
+    try:
+        owner = model._concept_owner()
+        store = owner._concept_allocator.layer(0)
+        top = store.orders[-1]
+        terminal = store.field_pi[top.candidate_order]
+        assert terminal.n_candidates == 0
+        # New feedback gains start silent. Exercise the learned path with
+        # nonzero gains and a positive field, keeping the actual topology.
+        with torch.no_grad():
+            for pi in store.field_pi:
+                if pi.n_candidates:
+                    pi.candidate_gain.fill_(.5)
+            top.candidate_gain.fill_(.5)
+        x = torch.rand(owner.order_zero.n_candidates, 2, 1, 2)
+        gradient, = torch.autograd.grad(compose(owner, x).sum(), terminal.anonymous_codes)
+        assert torch.isfinite(gradient).all() and gradient.abs().sum() > 0
     finally:
         model.End()

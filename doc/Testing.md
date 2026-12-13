@@ -1738,8 +1738,12 @@ together and cannot isolate the cost of retiring count-based allocation.
 
 ### Anonymous seats and number naming
 
-Each candidate has a layer-local seat after the permanent rows, at its
-source order only. Seat numbers are reconstructed from the layer shape.
+Each candidate has one seat at its source order. For a store with V
+permanent rows and K candidates per bank, order q starts its Sigma bank
+at V + 2qK and its Pi bank at V + (2q + 1)K. Addresses are reconstructed
+from the layer shape. Only present banks allocate tensors. The terminal
+Sigma has coordinates even when there is no higher Pi. Its activations
+weight the coordinates in the same field and project back through them.
 The field Pi owns the anonymous coordinates, and the next Sigma's extra
 columns are checkpointed with that Sigma. These seats do not allocate
 names or permanent MTM concepts. The scalar and text readings retain
@@ -1806,3 +1810,13 @@ with maximum RSS 2,638,905,344 and 2,687,254,528 bytes respectively.
 Another continuation with the final verifier again gave 3/11 and 0/11
 before and after reload. The same names passed. Both the saved and
 reassessed ages were 0.00.
+
+After separating Sigma and Pi addresses, bounded CPU run
+`20261213-032658-5b9f80` passed 24/24 (64.1 s worker, 2.93 GiB peak),
+including the whole-sentence fullgraph check. Run
+`20261213-032726-bd03a3` passed 118/118 (19.7 s worker, 1.28 GiB peak),
+including the terminal Sigma gradient check and documentation links.
+These selections overlap. Neither had a failure or skip. Loading the
+three-round naming student initialized the newly added terminal coordinates.
+Saving it again and loading a fresh model preserved all 22 individual
+responses exactly, including errors (3/11 and 1/11, respectively).

@@ -3028,7 +3028,10 @@ class BaseModel(Mereology, nn.Module):
                         params.append(p)
         _owner = self._concept_owner() if hasattr(self, '_concept_owner') else None
         if _owner is not None:
-            for _cand_layer in self._active_candidate_layers(_owner):
+            store = getattr(_owner, 'concept_parts_layer', None)
+            # The last Sigma still owns coordinates even without an outgoing Pi.
+            terminal = (pi for pi in getattr(store, 'field_pi', ()) if not pi.n_candidates)
+            for _cand_layer in (*self._active_candidate_layers(_owner), *terminal):
                 for name in ('candidate_weight', 'candidate_gain', 'anonymous_codes', 'candidate_columns'):
                     parameter = getattr(_cand_layer, name, None)
                     if parameter is None:
