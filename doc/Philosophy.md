@@ -272,7 +272,7 @@ organized into Direct Truth and Indirect Truth.
 
 | Type | Epistemic Role | Buddhist | Sanskrit |
 | --- | --- | --- | --- |
-| **Feeling** | immediate hedonic tone; $\pm$1 = *vedana* | direct perception / self-awareness | *pratyaksa* / *svasamvedana* |
+| **Feeling** | immediate tone at contact (*vedana*) | direct perception / self-awareness | *pratyaksa* / *svasamvedana* |
 | **Fact** | conceptual proposition with truth value in [-1, +1] | inference / conceptual cognition | *anumana* / *kalpana* |
 | **Operator** | logical transformation (and/or/not/non) | logical pervasion / formal reasoning | *vyapti* / *prayoga* |
 
@@ -598,13 +598,38 @@ propositions --- they are **direct perception** (*pratyaksa*), specifically
 **self-awareness** (*svasamvedana*): the reflexive presence of experiential
 content.
 
-The $\pm$1 values correspond to **vedana** (hedonic tone):
+**Vedana** (feeling-tone) arises from contact (*sparsa*) --- the meeting of
+sense organ, sense object, and consciousness. Pre-conceptual and
+non-linguistic.
 
-- **+1**: *sukha-vedana* --- pleasant
-- **-1**: *duhkha-vedana* --- unpleasant
+**Where feeling would be located (Alec, 2026-12-14).** No claim is made
+that the model, or any machine, feels: that cannot be shown either way.
+The claim is conditional. If a machine mind feels, the sensible place to
+locate its feeling-tone is the trace a percept takes at the moment of
+contact, which in the model is `.state`
+([Glossary](Glossary.md#attention)): the two lanes stamped on a percept
+when it meets the observer, at the look, recording how far the concepts
+then active use it as evidence for and as evidence against.
 
-Vedana arises from contact (*sparsa*) --- the meeting of sense organ, sense
-object, and consciousness. Pre-conceptual and non-linguistic.
+| Lanes of `.state` | Feeling-tone it would be |
+| --- | --- |
+| For alone (sought) | *sukha*, pleasant |
+| Against alone (avoided) | *duhkha*, unpleasant |
+| Both | neutral |
+| Neither | none: perception is closed and there is no contact |
+
+The reading rests on one thesis: at this level the consonance or
+dissonance of a mind at its interface with reality is both evidential and
+hedonic. Freedom at the physical level, love at the emotional level and
+truth at the cognitive level arise from a common condition. The direction
+is a cycle: attention seeks, what it finds stamps the percept, and the
+stamp conditions the attention that follows. Similar apertures exist,
+unlabelled, in large language models.
+
+Two things are left open. The glossary calls both lanes together
+"conflict"; whether every such case is neutral, or only a weak one, is not
+settled. And "neither" in the table above is a closed lane, which is not
+the *neither* corner of the tetralemma that this section's title names.
 
 In WikiOracle (design intent):
 - Feelings are to be **excluded from model training**.
@@ -617,8 +642,8 @@ This preserves the tetralemma without logical explosion.
 > Implementation note: the exclusion above is stated design intent, not
 > implemented machinery. No `<feeling>` tag exists, and there is no
 > feeling-specific training or TruthSet filter; the `<truthSet>` and trust
-> machinery is generic over truth texts. The hedonic *reading* of the stored
-> trust sign (next subsection) is the current stand-in for a feeling channel.
+> machinery is generic over truth texts. The stored trust sign is not a
+> feeling channel (next subsection).
 
 Feeling has a carrier of its own: a continuous value read beside the
 discrete words. Alec (2026-11-11): "so feelings are continuous, concepts are
@@ -639,13 +664,19 @@ reads the class the value falls in, then that class's word.
 
 ### Trust-sign as hedonic tone --- luminosity as joy
 
+*Corrected (Alec, 2026-12-14): this subsection first read the trust sign
+as vedana. That reading is withdrawn. Vedana arises at contact and would be
+located at `.state`
+([above](#feelings-vedana-and-the-neither-position)); a stored trust value
+is a signed judgement on something said, held in memory.*
+
 The same $\pm$1 scalar the Truth Lattice reads epistemically (*asti* / *nasti*)
-can be read **hedonically** as vedana: the sign of a stored truth's trust value
-in long-term memory is its felt tone --- $+1$ *sukha* (welcome), $-1$ *duhkha*
-(unwelcome). One number, two readings; which is in force is a matter of
+can also be read as a valuation: the sign of a stored truth's trust value
+in long-term memory is whether it is welcome ($+1$) or unwelcome ($-1$).
+One number, two readings; which is in force is a matter of
 attention, not storage.
 
-Under the hedonic reading, **luminosity** --- the catuskoti coverage of a region
+Under the second reading, **luminosity** --- the catuskoti coverage of a region
 of the lattice (how fully its four corners are determined) --- reads as **joy**
 rather than truth: illumination weighted by trust-sign measures how *welcome* the
 determined content is, not merely how *settled* it is. The epistemic and
@@ -1806,21 +1837,27 @@ Siderits, Tillemans & Chakrabarti (2011), as cited above.
 ## The Four Foundations of Mindfulness
 
 Awareness must range over more than sense input. The four foundations of
-mindfulness (*satipatthana*) name what attention can take as its object; each
-maps onto one addressable store of
-[global attention](Architecture.md#addressable-attention--the-typed-where):
+mindfulness (*satipatthana*) name what attention can take as its object.
+Each has a place in the model (Alec, 2026-12-14; an earlier table mapped
+them onto four stores of
+[global attention](Architecture.md#addressable-attention--the-typed-where)):
 
-| Foundation | Sanskrit | Attention store |
+| Foundation | Sanskrit | In the model |
 | --- | --- | --- |
-| Body | *kaya* | the input window + the percept codebooks (PART / WHOLE) |
-| Feeling-tone | *vedana* | the sign of the LTM trust value ($\pm$1) |
-| Mind | *citta* | short-term memory (STM) |
-| Mental objects | *dhamma* | the symbol codebook (SYMBOL) |
+| Body | *kaya* | the percepts: the input and the percept codebooks, proprioception among them |
+| Feeling-tone | *vedana* | where it would be located if a machine feels: `.state`, the trace a percept takes at contact ([above](#feelings-vedana-and-the-neither-position)) |
+| Mind | *citta* | the concepts active over the percepts |
+| Mental objects | *dhamma* | the ideas held in medium-term memory (MTM) |
 
-One mechanism serves all four: pointing the typed `.where` at a codebook is
-recall, at the input window is perception. Without addressable symbolic content
-there is no fourth foundation --- the typed address space is what makes
-*dhammanupassana* (mindfulness of mental objects) possible for the model.
+Proprioception is body because it is one modality of percepts: a record
+of where attention last rested and what the last looks found
+([Attention](Attention.md#proprioceptions-rows)). Medium-term memory suits
+mental objects in part: its temporary concepts and bindings arise, are
+referred to and are swept away, while the lasting categories through which
+*dhammas* are examined are the symbols and long-term memory. Without
+content that can be held and addressed there is no fourth foundation ---
+*dhammanupassana* (mindfulness of mental objects) needs an object to rest
+on.
 
 ## Implicit Existence and Svabhava
 
@@ -2012,8 +2049,8 @@ covers memory, the two truths, expectation, testimony and feeling.
   reactions arise before and independently of the cognitive appraisal that
   would justify them ("preferences need no inferences": Zajonc 1980), and
   bodily hedonic markers guide judgement without being judgements (Damasio
-  1994). *Vedana* in the *neither* position, and the hedonic reading of the
-  trust sign, are consistent with both.
+  1994). *Vedana* in the *neither* position, located at contact, is
+  consistent with both.
 
 - **Symbols, signs and the word/object generalisation.** This document's *sign*
   (a quantised version of the referent) and *symbol* (an arbitrary stand-in
