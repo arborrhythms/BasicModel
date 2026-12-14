@@ -63,3 +63,27 @@ def test_promotion_and_reclamation_change_without_new_graphs():
         assert added == reclaimed == count
         assert not pool.sigma_active.any()
     assert counter.frame_count == 1
+
+
+def test_demotion_checks_preserve_row_scope_and_shared_read_ownership():
+    from SigmaPi4 import dormant_reads
+    counter = CompileCounter()
+    plan = torch.compile(dormant_reads, backend=counter, fullgraph=True)
+    owners = torch.tensor([[3, 3, -1], [1, 2, 4]])
+    weights = torch.tensor([[.02, -.8, 0.], [.01, -.1, .4]])
+    for selected in (torch.tensor([True, False]), torch.tensor([False, True])):
+        expected = torch.tensor([[True, True, False], [True, False, False]]) & selected[:, None]
+        assert torch.equal(plan(owners, weights, selected, .1), expected)
+    assert counter.frame_count == 1
+
+
+def test_demotion_publishes_only_selected_rows_and_keeps_other_reads():
+    from SigmaPi4 import SparseSigma4
+    layer = SparseSigma4(nInput=16, nOutput=8, inputs=4, symbols=None)
+    for row in [1, 3]:
+        layer.set_w(layer.add_read(row, 6), .0001)
+    assert layer.demote_rows([1, 1, -1, 99]) == 1
+    assert 6 not in layer.reads(1) and 6 in layer.reads(3)
+    assert layer.demote_rows([]) == 0
+    assert layer.demote_rows(torch.tensor([3])) == 1
+    assert 6 not in layer.reads(3)
