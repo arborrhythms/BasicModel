@@ -496,7 +496,7 @@ The main checkout already contains the B1 developmental assembly in `data/corpus
 
 ### Education notebook and frozen curricula
 
-The normal entry point is `make train`. It executes `train.ipynb`, which selects the kernel's device and invokes `bin/educate.py`. `make colab_bundle` packages the trainer and AO-CHILDES shards for a VS Code notebook running in a hosted Colab kernel. The notebook smoke option runs one scene-based training presentation and one separate assessment. Reports identify the device and give the actual answer.
+The normal entry point is `make train`. It executes `BasicModel.ipynb`, which selects the kernel's device and invokes `bin/educate.py`. `make colab_bundle` packages the trainer and AO-CHILDES shards for a VS Code notebook running in a hosted Colab kernel. The notebook smoke option runs one scene-based training presentation and one separate assessment. Reports identify the device and give the actual answer.
 
 `make corpus` freezes lessons, games, felt scenes, studies, math, the cut curriculum and the aggregate manifest. `make corpus_audit` verifies the frozen files. The felt dataset key returns native scene dictionaries, document addresses and separately held targets. The math_chain key reads and verifies the nine frozen grade files. The stage manifest includes the early and cut lessons at A1, felt scenes at A2, and the synthetic extensions at A3. The validation-cost union keeps complete multimodal inputs.
 

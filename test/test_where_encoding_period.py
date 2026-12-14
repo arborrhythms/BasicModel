@@ -115,3 +115,14 @@ def test_reconstruct_buffer_period_assert_holds():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_registry_cpu_lookup_with_non_cpu_default():
+    from WhereRegistry import WhereRegistry
+
+    # Model construction may select an accelerator, but image grouping
+    # still passes CPU addresses to the registry.
+    with torch.device("meta"):
+        registry = WhereRegistry([("image", (4, 4))])
+    addresses = torch.tensor([5], device="cpu")
+    assert registry.place(addresses).tolist() == [[1, 1, 0]]

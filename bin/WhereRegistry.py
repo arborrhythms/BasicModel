@@ -65,7 +65,7 @@ class WhereRegistry:
         self.axes = tuple((a * AXIS_WIRES, (a + 1) * AXIS_WIRES) for a in range(WHERE_AXES))
         rows = [(lo, *self.boxes[name][0], *self.boxes[name][1])
                 for name, (lo, hi) in self.slices.items() if hi > lo]
-        self._box_table_cpu = torch.tensor(rows, dtype=torch.long).reshape(len(rows), -1)
+        self._box_table_cpu = torch.tensor(rows, dtype=torch.long, device="cpu").reshape(len(rows), -1)
         self._box_tables = {('cpu', 0): self._box_table_cpu}
         self.operations_origin = None
 
