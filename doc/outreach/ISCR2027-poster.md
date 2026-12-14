@@ -7,8 +7,7 @@ Kyoto, 2027 ([ISCR](https://iscrsociety.org)). The three fields under
 
 ## To settle before submitting
 
-- Author email and affiliation, and any secondary authors.
-- The acknowledgements line: the draft says no funding.
+- Settled 2026-12-14: sole author, affiliation ArborRhythms, no funding.
 - The results sentence. It states today's position: the model is at an
   infant stage on its chart and no persona comparison has been run
   ([ModelAge](../ModelAge.md#metal-babys-age-today),
@@ -16,7 +15,7 @@ Kyoto, 2027 ([ISCR](https://iscrsociety.org)). The three fields under
 
 ## Submission
 
-**Authors.** Alec Rogers (primary). Email and affiliation to be entered.
+**Authors.** Alec Rogers (primary), Researcher, ArborRhythms. The email is entered in the form and not recorded here.
 
 **Title** (max 250 characters).
 
