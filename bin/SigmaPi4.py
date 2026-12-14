@@ -1432,11 +1432,12 @@ class SparseSigma4(SelectedSigma):
         if hasattr(self, 'full_start'):
             # The norm belongs to the whole legal row, never the current
             # selection. Both poles share support without signed cancellation.
-            mass = w_pos + w_neg
-            if hasattr(self, 'source_range'):
-                cols = torch.arange(self.nInput, device=mass.device)
-                mass = mass * (((cols >= lo) & (cols < hi)) | (cols >= self._bias_column))
-            gate = self.cross_weight_gate(mass)
+            with torch.no_grad():
+                mass = w_pos.detach() + w_neg.detach()
+                if hasattr(self, 'source_range'):
+                    cols = torch.arange(self.nInput, device=mass.device)
+                    mass = mass * (((cols >= lo) & (cols < hi)) | (cols >= self._bias_column))
+                gate = self.cross_weight_gate(mass)
             w_pos, w_neg = w_pos * gate, w_neg * gate
         w_pos = w_pos.index_select(1, clamped) * valid
         w_neg = w_neg.index_select(1, clamped) * valid
