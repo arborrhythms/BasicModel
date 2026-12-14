@@ -544,10 +544,11 @@ and how much as negative. The two are kept in separate lanes, each from 0 to
 first alone is sought; the second alone is avoided; both is conflict. A
 percept is admitted to the sensory cortex by the sum of the two lanes, so
 strong evidence either way makes it important, and the direction travels
-with it without deciding whether it is seen. This is the design; the source
-does not yet behave so (the
-[STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists the
-differences). From the percept the two lanes are muxed into the concepts that read it and
+with it without deciding whether it is seen. The look stamps the two lanes in the source
+(`BasicPercepts.stamp_bank_state`), and state attention is on by default
+(`architecture.openStateAttention`); the
+[STM spec](plans/2026-12-09-stm-cognition-and-bind.md) lists what remains
+for `remember()` and the single operator loop. From the percept the two lanes are muxed into the concepts that read it and
 are transformed as those concepts combine. There is one `.state`: no label
 names a reading, and two readings differ in it only where they were reached
 by different looks.

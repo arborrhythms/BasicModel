@@ -190,7 +190,7 @@ A symbol is held apart from its concept: it has no vector, place, form or
 trust read as a direction, and its value is the activation of its row.
 
 These six stores are the substrate for the four foundations of mindfulness; the
-mapping (and the trust-sign-as-vedana / luminosity-as-joy reading of `LTM`) is in
+mapping (revised 2026-12-14; feeling-tone is no longer read from the trust sign of `LTM`) is in
 [Philosophy.md](Philosophy.md#the-four-foundations-of-mindfulness).
 
 ## Symbolic weights, reconstruction, parse-time, attention
