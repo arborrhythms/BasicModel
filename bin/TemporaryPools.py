@@ -244,6 +244,26 @@ class BindSymbolLinks(nn.Module):
         self.sigma_refcount[s, slot] = 0
         self.sigma_scheduled_delete[s, slot] = False
 
+    @staticmethod
+    def first_slot(mask):
+        """First eligible address per stream, or -1, without compacting."""
+        slots = torch.arange(mask.shape[-1], device=mask.device)
+        first = torch.where(mask, slots, len(slots)).amin(-1)
+        return torch.where(first == len(slots), -1, first)
+
+    def reservation_plan(self):
+        """Prefer free seats. Reclaim scheduled seats only on full streams."""
+        free = ~self.sigma_active
+        reclaim = (~free.any(-1, keepdim=True) & self.sigma_scheduled_delete
+                   & (self.sigma_refcount == 0))
+        return self.first_slot(free | reclaim), reclaim
+
+    def _reserve_slot(self, stream):
+        slots, reclaim = self.reservation_plan()
+        streams = torch.arange(self.batch_size, device=slots.device)
+        self._clear_mask(reclaim & (streams == stream)[:, None])
+        return int(slots[stream])
+
     def binding_slot_of(self, stream: int, occ_id: int) -> int:
         """Return active temporary ``Sigma`` slot holding ``occ_id`` on ``stream``, or ``-1``."""
         s = int(stream)
@@ -255,8 +275,7 @@ class BindSymbolLinks(nn.Module):
             & (self.sigma_weight[s] > 0)
             & (self.sigma_occ[s] == oid)
         ).any(-1)
-        slots = hit.nonzero(as_tuple=False).flatten()
-        return int(slots[0]) if slots.numel() else -1
+        return int(self.first_slot(hit))
 
     def _resolve_slot(self, stream: int, slot_or_occ: int, *, by_occ: bool = False) -> int:
         s = int(stream)
@@ -273,22 +292,21 @@ class BindSymbolLinks(nn.Module):
         dev = self.sigma_intension.device
         dt = self.sigma_intension.dtype
 
-        existing = (
-            ((self.sigma_weight[s, k] > 0) & (self.sigma_occ[s, k] == oid)).nonzero(as_tuple=False).flatten()
-            if oid >= 0 else torch.empty(0, dtype=torch.long, device=dev)
-        )
-        if existing.numel():
-            pos = int(existing[0])
+        occupied = self.sigma_weight[s, k] > 0
+        existing = occupied & (self.sigma_occ[s, k] == oid) & (oid >= 0)
+        # One host address at the dictionary API boundary. Existing
+        # members precede all free positions in the combined search.
+        pos = int(self.first_slot(torch.cat((existing, ~occupied))))
+        if pos < 0:
+            raise OverflowError(f"Temporary Sigma binding slot {k} exceeded max_members={self.max_members}")
+        if pos < self.max_members:
             if occ.get("predicate") is not None:
                 self.sigma_predicates[s, k, pos].copy_(
                     _as_vec(occ["predicate"], self.width, device=dev, dtype=dt)
                 )
             return pos
 
-        free = (self.sigma_weight[s, k] <= 0).nonzero(as_tuple=False).flatten()
-        if not free.numel():
-            raise OverflowError(f"Temporary Sigma binding slot {k} exceeded max_members={self.max_members}")
-        pos = int(free[0])
+        pos -= self.max_members
         self.sigma_weight[s, k, pos] = float(occ.get("weight", 1.0))
         self.sigma_occ[s, k, pos] = oid
         self.sigma_intension[s, k, pos].copy_(
@@ -330,13 +348,9 @@ class BindSymbolLinks(nn.Module):
         if slot < 0 and oid2 >= 0:
             slot = self.binding_slot_of(s, oid2)
         if slot < 0:
-            inactive = (~self.sigma_active[s]).nonzero(as_tuple=False).flatten()
-            if not inactive.numel():
-                self.sweep_deleted(s)
-                inactive = (~self.sigma_active[s]).nonzero(as_tuple=False).flatten()
-            if not inactive.numel():
+            slot = self._reserve_slot(s)
+            if slot < 0:
                 raise OverflowError(f"Temporary Sigma bind links exhausted on stream {s} (bind_slots={self.bind_slots})")
-            slot = int(inactive[0])
             self._clear_slot(s, slot)
             self.sigma_active[s, slot] = True
         self.sigma_kind[s, slot] = self.KIND_BIND
@@ -370,13 +384,9 @@ class BindSymbolLinks(nn.Module):
         s = int(stream)
         if not (0 <= s < self.batch_size):
             raise IndexError(f"stream index {s} out of range for batch_size={self.batch_size}")
-        inactive = (~self.sigma_active[s]).nonzero(as_tuple=False).flatten()
-        if not inactive.numel():
-            self.sweep_deleted(s)
-            inactive = (~self.sigma_active[s]).nonzero(as_tuple=False).flatten()
-        if not inactive.numel():
+        slot = self._reserve_slot(s)
+        if slot < 0:
             raise OverflowError(f"Temporary concept slots exhausted on stream {s} (bind_slots={self.bind_slots})")
-        slot = int(inactive[0])
         self._clear_slot(s, slot)
         self.sigma_active[s, slot] = True
         self.sigma_kind[s, slot] = self.KIND_IDEA
@@ -577,10 +587,10 @@ class BindSymbolLinks(nn.Module):
         hit = (
             (self.sigma_weight[s, slot] > 0)
             & (self.sigma_occ[s, slot] == int(occ_id))
-        ).nonzero(as_tuple=False).flatten()
-        if not hit.numel():
+        )
+        pos = int(self.first_slot(hit))
+        if pos < 0:
             return False
-        pos = int(hit[0])
         self.sigma_predicates[s, slot, pos].copy_(
             _as_vec(predicate, self.width, device=self.sigma_predicates.device, dtype=self.sigma_predicates.dtype)
         )

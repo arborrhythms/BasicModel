@@ -71,11 +71,14 @@ def _batched(table, masks, values, left, right):
     bank, with no data-dependent output sizes or host dispatch decisions.
     """
     result = values
+    if torch.compiler.is_compiling():
+        # Every variant reads the same incoming tick, even for shared children.
+        first_bank, second_bank = C.gather(values, left), C.gather(values, right)
     for (_, arity, kernel, _), mask in zip(table, masks):
         if torch.compiler.is_compiling():
-            first = torch.where(mask[..., None], C.gather(values, left), .5)
+            first = torch.where(mask[..., None], first_bank, .5)
             if arity == 2:
-                second = torch.where(mask[..., None], C.gather(values, right), .5)
+                second = torch.where(mask[..., None], second_bank, .5)
                 made = kernel(first, second)
             else:
                 made = kernel(first)

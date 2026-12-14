@@ -136,12 +136,11 @@ def upper(owner, rows, evidence, percepts=None, *, geometric=False, present_only
         else:
             pairs = torch.where(block.bias[:, None, None], field.new_tensor([1., 0.]), pairs)
             if not present_only and store.__dict__.get('_delayed_columns'):
-                ids = (block.delayed >= 0).nonzero().flatten()
-                if len(ids):
-                    batch = evidence.shape[1] if evidence.ndim > 2 else 1
-                    kept = owner.delayed_concepts(block.delayed[ids], batch, field.device)
-                    kept = kept[:, :, None].expand(-1, -1, field.shape[1] // batch, -1)
-                    pairs = pairs.index_copy(0, ids, kept.flatten(1, 2).to(field))
+                batch = evidence.shape[1] if evidence.ndim > 2 else 1
+                kept = owner.delayed_concepts(block.delayed.clamp_min(0), batch, field.device)
+                kept = kept[:, :, None].expand(-1, -1, field.shape[1] // batch, -1)
+                pairs = torch.where((block.delayed >= 0)[:, None, None],
+                                    kept.flatten(1, 2).to(field), pairs)
         active = (w != 0) | (shift != 0)
         pairs = torch.where(active[..., None], pairs, 0.)
         def add(terms):

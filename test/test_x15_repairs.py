@@ -6,13 +6,14 @@ import torch
 
 
 @pytest.mark.parametrize("bf16", [False, True])
-def test_occurrence_credit_replays_forward_sigma_after_new_word(bf16, monkeypatch):
+@pytest.mark.parametrize("batch", [1, 4, 8])
+def test_occurrence_credit_replays_forward_sigma_after_new_word(bf16, batch, monkeypatch):
     import torch.utils.checkpoint as cp
     from LookForecast import OccurrenceCredit
     from test_open_attend import _cs, _mint_row, wire_percepts
 
     cs = _cs(nS=64, order=2)
-    field = torch.zeros(cs.nVectors, 8, 1, 2)
+    field = torch.zeros(cs.nVectors, batch, 1, 2)
     row = _mint_row(cs, 0, 9001)
     sigma = wire_percepts(cs, row, 0)
     sigma.set_w(sigma.find(row, 0), 1.)
@@ -20,8 +21,8 @@ def test_occurrence_credit_replays_forward_sigma_after_new_word(bf16, monkeypatc
     credit = OccurrenceCredit.__new__(OccurrenceCredit)
     credit.owner, credit.choose_extent = cs, False
     credit.bank = SimpleNamespace(rows=(0, 1), row_ids=torch.arange(2),
-        span=torch.zeros(8, 1, 2), registry=None, place_axes=None, table=None)
-    request = torch.rand(cs.nVectors, 8, 2, requires_grad=True)
+        span=torch.zeros(batch, 1, 2), registry=None, place_axes=None, table=None)
+    request = torch.rand(cs.nVectors, batch, 2, requires_grad=True)
     calls = []
     checkpoint = cp.checkpoint
 
@@ -38,7 +39,7 @@ def test_occurrence_credit_replays_forward_sigma_after_new_word(bf16, monkeypatc
     gradient, = torch.autograd.grad(expected.sum(), request)
     assert gradient.abs().sum() > 0
     assert not calls
-    cs._checkpoint_occurrence_credit = None
+    cs._checkpoint_occurrence_credit = True
     with torch.autocast('cpu', dtype=torch.bfloat16, enabled=bf16):
         actual = credit.forecast(request, field)
     assert len(calls) == 1

@@ -267,21 +267,10 @@ class ConceptualMeaning:
     def __post_init__(self):
         if not torch.is_tensor(self.roles) or self.roles.ndim != 2 or self.roles.shape[0] != 3:
             raise ValueError("canonical meaning roles must have shape [3, concept_dim]")
-        raw_mask = self.role_mask
-        if raw_mask is None:
-            host_flags = (True, True, True)
-        elif not torch.is_tensor(raw_mask) and hasattr(raw_mask, "__len__") and len(raw_mask) == 3:
-            host_flags = tuple(bool(x) for x in raw_mask)
-        elif torch.is_tensor(raw_mask) and raw_mask.device.type == "cpu" and raw_mask.shape == (3,):
-            host_flags = tuple(bool(x) for x in raw_mask.tolist())
-        elif torch.is_tensor(raw_mask) and not torch.compiler.is_compiling():
-            cached_flags = getattr(raw_mask, "_role_mask_host", None)
-            host_flags = cached_flags if isinstance(cached_flags, tuple) and len(cached_flags) == 3 else None
-        else:
-            host_flags = None
-        roles, mask = _role_layout(self.roles, 3, "infix", raw_mask)
-        if host_flags is not None and not torch.compiler.is_compiling():
-            mask._role_mask_host = host_flags
+        # _role_layout already owns the canonical mask and its host
+        # flags. Re-reading the input here doubles every thought transfer.
+        roles, mask = _role_layout(self.roles, 3, "infix", self.role_mask)
+        host_flags = None if torch.compiler.is_compiling() else getattr(mask, "_role_mask_host", None)
         roles = torch.where(mask[:, None], roles, torch.zeros_like(roles))
         require_sentence_tensor(torch.isfinite(roles).all(), "non-finite occupied meaning role", FloatingPointError)
         if host_flags is not None:

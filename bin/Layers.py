@@ -8860,8 +8860,14 @@ class SelectedSigma(Layer):
             symbols, at = symbols.to(sums.device), at.to(sums.device)
         if checkpointed:
             from torch.utils.checkpoint import checkpoint
-            return checkpoint(SelectedSigma._project_presence, sums, asked, routes, rows,
-                              symbols, at, known, use_reentrant=False)
+            # The next look can reuse index storage before replay. Own
+            # compact metadata only. Routes retain their gradient path.
+            if known is not None:
+                given, ids = known
+                known = given, torch.as_tensor(ids, device=sums.device).clone()
+            return checkpoint(SelectedSigma._project_presence, sums, asked.clone(), routes,
+                              rows.clone(), symbols.clone(), at.clone(), known,
+                              use_reentrant=False, preserve_rng_state=False)
         return SelectedSigma._project_presence(sums, asked, routes, rows, symbols, at, known)
 
     @staticmethod

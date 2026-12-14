@@ -1068,7 +1068,10 @@ def _demotion_rows(rows, size, device):
     if rows is None:
         return torch.ones_like(ids, dtype=torch.bool)
     chosen = rows if torch.is_tensor(rows) else list(rows)
-    return torch.isin(ids, torch.as_tensor(chosen, device=device, dtype=torch.long))
+    indices = torch.as_tensor(chosen, device=device, dtype=torch.long).flatten()
+    # One sink absorbs invalid addresses. Duplicates are idempotent.
+    indices = torch.where((indices >= 0) & (indices < size), indices, size)
+    return torch.zeros(size + 1, device=device, dtype=torch.bool).scatter_(0, indices, True)[:size]
 
 
 def dormant_reads(owners, weights, selected, threshold):
