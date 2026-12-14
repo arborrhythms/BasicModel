@@ -21,8 +21,8 @@ def _supply_source_reading(model, monkeypatch):
     # letters. Supply the same word-level order to that menu as to compose.
     import SentenceAttends
     request = SentenceAttends.request_occurrences
-    def word_request(model, bank, query, own, eligible, field=None):
-        scores, activity = request(model, bank, query, own, eligible, field)
+    def word_request(model, bank, query, own, eligible, field=None, *, intension=None):
+        scores, activity = request(model, bank, query, own, eligible, field, intension=intension)
         whole = (bank.span[:, :, None] == bank.where[:, None]).all(-1).any(-1)
         ranked = -bank.span[..., 0].to(scores)
         return ranked.masked_fill(~(eligible & whole), -torch.inf), activity

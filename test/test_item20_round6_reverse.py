@@ -97,7 +97,9 @@ def leaf_model(radix, raw, nWhat, extent):
     # The order-zero Sigma is the identity: its way back gives each row
     # what its one concept is asked, through the model's own unchart.
     sigma = NS(nOutput=1, negation=NotLayer(1), nonlinear=True,
-               back_rows=lambda y, rows, known=None, *, checkpointed=True: y[:len(rows)])
+               back_rows=lambda y, rows, known=None, *, checkpointed=True: y[:len(rows)],
+               # With no Not, the way back reads the sought pile through the identity's one route.
+               back_presence=lambda sums, rows, known=None, *, measured=False, checkpointed=False: sums[:len(rows), ..., 0])
     basic = NS(index={0: 0}, revision=0, place_rows={}, conjunctions={}, is_value=lambda _row: False,
                form_of=lambda _row: raw, runs={}, form_root=lambda _row: None,
                native=NS(), value_codes=torch.empty(0),

@@ -194,7 +194,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         # Off their silent starts, a loss on the scores and on the request
         # reaches every layer the round passes.
         with torch.no_grad():
-            for weight in (att_net.stm_proj.weight, att_net.op_head, rr.stm_proj.weight, rr.where.weight):
+            for weight in (att_net.stm_proj.weight, att_net.op_head, rr.stm_proj.weight, rr.ask.weight):
                 weight.normal_(std=0.05)
         model.zero_grad(set_to_none=True)
         scores, percepts, request = fn(cog.symbols, cog.primed, rows, *s)
@@ -202,7 +202,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         assert request.shape[1] == B
         (scores.sum() + request.sum()).backward()
         for weight in (att_net.first.weight, att_net.stm_proj.weight, att_net.op_head, rr.first.weight,
-                       rr.stm_proj.weight, rr.where.weight, shared.stm_node.weight):
+                       rr.stm_proj.weight, rr.ask.weight, shared.stm_node.weight):
             assert weight.grad is not None and float(weight.grad.abs().sum()) > 0
     finally:
         model.End()
