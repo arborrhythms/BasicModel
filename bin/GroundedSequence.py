@@ -142,3 +142,60 @@ def answer(model, cue, like, stream):
     width = like.shape[-1]
     point = torch.nn.functional.pad(point[:width], (0, max(0, width - len(point))))
     return ConceptualMeaning.from_description(point, role_refs=(('sym', obj), None, None))
+
+
+@torch.no_grad()
+def consolidate_naming(model):
+    """At supervised close, consolidate repeated reciprocal sensory practice.
+
+    Only known, isolated cues participate. Require the same unique partner
+    in both directions across retained episodes. A single sighting, a
+    competing name, or a pre-existing definition blocks publication.
+    Never consult the answer's content or invent a new word or object.
+    """
+    from collections import Counter, defaultdict
+    from Memory import SYMBOL
+    owner = model._concept_owner()
+    store = model.symbolSpace.ltm_store
+    if store is None or getattr(owner, '_online_learning_frozen', False):
+        return
+    cues = set(observed(model)) - {None}
+    if not cues:
+        return
+    words = owner._word_definition_ids()
+    alloc = owner._concept_allocator
+    pixels = {owner.concept_id_at_row(row) for atom, row in alloc.brought.items()
+              if owner.basic_percepts.is_value(atom)}
+    pixels.discard(None)
+    if not pixels:
+        return
+
+    def identity(name):
+        row = store.index_of_row(name)
+        if row is None:
+            return None
+        tag, value = store.referent[row].tolist()
+        if tag == SYMBOL:
+            return value
+        if store.episodic_capacity:
+            return int(store.episodic_concepts[row, 0])
+        return None
+
+    edges = store.parts.reference_pairs(sorted(store.parts.transition_rows()))
+    partners = defaultdict(set)
+    counts = Counter()
+    for left, right in edges.values():
+        a, b = identity(left[1]), identity(right[1])
+        if (a in words and b in pixels) or (b in words and a in pixels):
+            counts[a, b] += 1
+            partners[a].add(b)
+            partners[b].add(a)
+    for cue in sorted(cues):
+        if len(partners[cue]) != 1:
+            continue
+        other, = partners[cue]
+        if len(partners[other]) != 1 or min(counts[cue, other], counts[other, cue]) < 2:
+            continue
+        word, obj = (cue, other) if cue in words else (other, cue)
+        if not owner.definitions.objects(word) and not owner.definitions.words(obj):
+            owner.interpret.define(word, obj)

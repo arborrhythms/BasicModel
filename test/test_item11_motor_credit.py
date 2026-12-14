@@ -216,7 +216,10 @@ def test_candidate_inverse_preserves_held_rows_and_recovers_unnamed_activity():
     sigma.full_start = 1
     sigma.select([0], torch.tensor([[0, -1]]))
     with torch.no_grad():
+        # The specified drive uses just the positive matrix. Clear the
+        # independently initialized negative lane for this linear system.
         sigma.candidate_weight.copy_(weights)
+        sigma.candidate_against.zero_()
     source = torch.tensor([[.75, .5], [.25, 0.], [0., .625]])
     activity = torch.zeros_like(source)
     activity[0] = source[0]

@@ -2815,8 +2815,13 @@ class BaseModel(Mereology, nn.Module):
         """Apply one shared placement step after the successful training step."""
         from ConceptPlacement import apply_moves
         owner = self._concept_owner()
+        pairs = getattr(self, '_paired_openings', ())
+        if pairs and not getattr(owner, '_online_learning_frozen', False):
+            from IntuitionField import learn_pairs
+            learn_pairs(owner, pairs)
         moves = getattr(self, '_placement_openings', ())
         self._placement_openings = []
+        self._paired_openings = []
         if moves and not getattr(owner, '_online_learning_frozen', False):
             apply_moves(owner, moves)
 
@@ -2941,8 +2946,15 @@ class BaseModel(Mereology, nn.Module):
         drawn = strength(self, total_loss) if drawn is None else drawn
         measure(self, costs, optimizer, reconstruction_strength=drawn)
         from GradientProjection import backward
-        backward(self, costs, optimizer, drawn,
-                 scale=1. if amp_scaler is None else amp_scaler.get_scale())
+        scale = 1. if amp_scaler is None else amp_scaler.get_scale()
+        backward(self, costs, optimizer, drawn, scale=scale)
+        if getattr(getattr(getattr(self, 'inputSpace', None), 'data', None), 'has_supervised_outputs', False):
+            # A motor inverse scales gradients reciprocally with the input
+            # weights. Keep an early answer from replacing the entire
+            # receptive field with its own few spelling columns.
+            sigma = getattr(self._concept_owner(), 'order_zero', None)
+            if hasattr(sigma, 'bound_motor_gradients'):
+                sigma.bound_motor_gradients(scale)
         self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
 
     def getOptimizer(self, lr=None):
@@ -15716,6 +15728,7 @@ class BasicModel(BaseModel):
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
         self._placement_openings = []
+        self._paired_openings = []
         self._sentence_opening_costs = {}
         self._sentence_look_fields = {}
         self._sentence_done_fields = {}
@@ -15781,6 +15794,9 @@ class BasicModel(BaseModel):
             if result[0] is not None and call['trial_mode'] != 'predict':
                 from GroundedSequence import keep
                 keep(self, training=call['train'])
+                if call['train'] and getattr(self.inputSpace.data, 'has_supervised_outputs', False):
+                    from GroundedSequence import consolidate_naming
+                    consolidate_naming(self)
             return result
 
     def _batch_objective(self, loss_out, loss_in):
@@ -23112,6 +23128,11 @@ class BasicModel(BaseModel):
                     looks._answer_charge = (parts[:, 2] if path.construction is not None
                                             and getattr(self, '_sentence_answer_questions', None) else None)
                     looks._answer_construction = path.construction
+                    if looks._answer_charge is not None and self.languageSpace.learned_legality:
+                        emission = looks.emission_loss()
+                        if emission is not None:
+                            path.registry.add('output.emission', emission, category='output',
+                                objective='chooser', side='A')
                     credited = looks.clause_credit(round_cost())
                     if credited is not None:
                         from SentenceCredit import segment_score_function

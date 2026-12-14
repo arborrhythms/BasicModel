@@ -1270,6 +1270,16 @@ class SparseSigma4(SelectedSigma):
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
+    @torch.no_grad()
+    def bound_motor_gradients(self, scale):
+        """Limit each candidate derivative in its own initialization units."""
+        limit = self._candidate_init_scale() * scale
+        for name in ('candidate_weight', 'candidate_against'):
+            grad = getattr(getattr(self, name, None), 'grad', None)
+            if grad is not None:
+                # Preserve nonfinite entries for the optimizer guard.
+                grad.copy_(torch.where(grad.isfinite(), grad.clamp(-limit, limit), grad))
+
     def _full_weights_lanes(self, inputs):
         """Non-negative two-channel ``(w⁺, w⁻)`` full candidate weights on legal inputs."""
         from Layers import weight_read
@@ -1427,6 +1437,14 @@ class SparseSigma4(SelectedSigma):
         free = ~occupied.index_select(0, ids.clamp(0, self.nInput))
         if support is not None:
             free = free & support
+        if not nonneg_pos_only:
+            # The undamped solve is invariant under a common change of
+            # units. With 0.5/nInput initialization the first squared
+            # normal-equation residual can otherwise fall below the
+            # solver floor even for a full-strength motor command.
+            scale = weights.detach().abs().amax().clamp(min=torch.finfo(weights.dtype).eps, max=1.)
+            weights = weights / scale
+            residual = residual / scale
         delta = cgls_solve_free(lambda x: F.linear(x, weights),
                                 lambda y: F.linear(y, weights.T), residual,
                                 steps=min(self.cgls_steps, self.n_candidates),
