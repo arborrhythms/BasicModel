@@ -1224,6 +1224,11 @@ class SparseSigma4(SelectedSigma):
         if int(n_candidates) > 0:
             self.enable_candidates(int(n_candidates), device=self.value.device, dtype=self.value.dtype)
 
+    def _candidate_init_scale(self) -> float:
+        """Scale nonnegative (w⁺, w⁻) candidates so initial L1 mass stays inside
+        the unit ball (E[|N(0,1)|] * 0.5 ≈ 0.40 per channel) instead of saturating tanh."""
+        return 0.5 / max(1, int(self.nInput))
+
     def enable_candidates(self, n_candidates: int = 8, *, device=None, dtype=None) -> None:
         """Enable non-negative two-channel ``(w⁺, w⁻)`` dense candidate rows."""
         from Layers import bound_weights
@@ -1306,6 +1311,8 @@ class SparseSigma4(SelectedSigma):
         sparse = super().back_presence(sums, inputs, known, measured=measured, checkpointed=checkpointed)
         if measured:
             return sparse
+        if not self.negation.scale:
+            return self._complete_inverse(sparse, sums[..., 0], inputs, known, support, nonneg_pos_only=True)
         return self._complete_inverse(sparse, sums[..., 0] - sums[..., 1], inputs, known, support)
 
     def back_rows_lanes(self, sums, inputs, known=None):
@@ -1350,11 +1357,10 @@ class SparseSigma4(SelectedSigma):
                 contrib = (F.linear(sup_lanes.movedim(0, -1), kp)
                            + F.linear(sup_lanes.flip(-1).movedim(0, -1), kn)).movedim(-1, 0)
                 dense = (dense - contrib).clamp_min(0.)
-            denom = (w_pos.square() + w_neg.square()).sum(1)
-            norm = torch.where(denom > 0, denom, 1.).reshape(-1, *([1] * (dense.ndim - 1)))
-            demand = dense / norm
-            projected = (F.linear(demand.movedim(0, -1), w_pos.T)
-                         + F.linear(demand.flip(-1).movedim(0, -1), w_neg.T)).movedim(-1, 0)
+            projected = (F.linear(dense.movedim(0, -1), w_pos.T)
+                         + F.linear(dense.flip(-1).movedim(0, -1), w_neg.T)).movedim(-1, 0)
+            col_norm = (w_pos.sum(0) + w_neg.sum(0)).clamp_min(1.0)
+            projected = projected / col_norm.reshape(-1, *([1] * (projected.ndim - 1)))
             out = out + projected.to(out)
         return out
 
@@ -1378,23 +1384,23 @@ class SparseSigma4(SelectedSigma):
         rows = self.candidate_indices() + self.full_start
         packed = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)
         dense = packed.index_select(0, rows)
-        denom = (w_pos.square() + w_neg.square()).sum(1)
-        norm = torch.where(denom > 0, denom, 1.).reshape(-1, *([1] * (dense.ndim - 1)))
-        demand = dense / norm
-        projected = F.linear(demand.movedim(0, -1), w_pos.T)
-        projected = projected + F.linear(demand.flip(-1).movedim(0, -1), w_neg.T)
+        projected = F.linear(dense.movedim(0, -1), w_pos.T)
+        projected = projected + F.linear(dense.flip(-1).movedim(0, -1), w_neg.T)
+        col_norm = (w_pos.sum(0) + w_neg.sum(0)).clamp_min(1.0)
+        projected = projected / col_norm.reshape(*([1] * (projected.ndim - 1)), -1)
         out = sums.new_zeros(self.nInput, *sums.shape[1:]).index_add(0, cols, result.to(sums))
         return torch.arange(self.nInput, device=sums.device), out.index_add(0, ids, projected.movedim(-1, 0).to(sums))
 
-    def _complete_inverse(self, sparse, a, inputs, known, support):
+    def _complete_inverse(self, sparse, a, inputs, known, support, *, nonneg_pos_only=False):
         """Solve the residual on columns still free after the indexed solve."""
         if not hasattr(self, 'full_start') or not len(inputs):
             return sparse
+        w_fn = (lambda cols: self._full_weights_lanes(cols)[0]) if nonneg_pos_only else self._full_weights
         target = a.narrow(0, self.full_start, self.n_candidates).movedim(0, -1)
         if known is not None:
             values, ids = known
-            target = target - F.linear(values.movedim(0, -1), self._full_weights(ids).to(values))
-        weights = self._full_weights(inputs).to(target)
+            target = target - F.linear(values.movedim(0, -1), w_fn(ids).to(values))
+        weights = w_fn(inputs).to(target)
         residual = target - F.linear(sparse.movedim(0, -1).to(target), weights)
         ids = torch.as_tensor(inputs, device=a.device, dtype=torch.long)
         owners = self.owner_table().flatten()
@@ -1405,7 +1411,9 @@ class SparseSigma4(SelectedSigma):
             free = free & support
         delta = cgls_solve_free(lambda x: F.linear(x, weights),
                                 lambda y: F.linear(y, weights.T), residual,
-                                steps=min(self.cgls_steps, self.n_candidates), x_mask=free)
+                                steps=min(self.cgls_steps, self.n_candidates),
+                                damping=1e-3 if nonneg_pos_only else 0.0,
+                                x_mask=free)
         return sparse + delta.movedim(-1, 0).to(sparse)
 
     def forward(self, values, inputs, rows, *, include_candidates=False,

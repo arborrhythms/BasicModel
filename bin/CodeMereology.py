@@ -8,6 +8,33 @@ import torch
 from FieldLogic import reduce
 
 
+def cross_order_codes(owner, rows, *, percept_rows=None):
+    """Option A cross-order decoder: project concept rows from any order via
+    monotone two-channel reverse flow (Salience.reverse_lanes) onto the single
+    common Order-0 / basic-percept basis ``[len(rows), R0]``."""
+    from Salience import reverse_lanes
+    rows_t = torch.as_tensor(rows, dtype=torch.long)
+    device = owner.similarity_codebook.W.device
+    V = int(owner.nVectors)
+    B = int(rows_t.shape[0])
+    promoted = getattr(owner.basic_percepts, 'promoted_rows', None)
+    if percept_rows is not None:
+        target = torch.as_tensor(percept_rows, dtype=torch.long, device=device)
+    elif promoted:
+        target = torch.tensor(sorted(promoted), dtype=torch.long, device=device)
+    else:
+        idx_map = getattr(owner.basic_percepts, 'index', None)
+        count = len(idx_map) if idx_map is not None else int(owner.basic_percepts.capacity)
+        target = torch.arange(count, dtype=torch.long, device=device)
+    if not B or not len(target):
+        return owner.similarity_codebook.W.new_zeros((B, len(target)))
+    concepts = owner.similarity_codebook.W.new_zeros((V, B, 1, 2))
+    concepts[rows_t.to(device), torch.arange(B, device=device), 0, 0] = 1.0
+    decoded = reverse_lanes(owner, concepts, target, charted=False)
+    # Return the unsigned for-lane support [len(rows), R0] on the shared basis.
+    return decoded[:, :, 0, 0].T
+
+
 def part(a, b):
     return (a <= b).all(-1)
 

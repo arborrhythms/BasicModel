@@ -4,6 +4,7 @@ import json
 
 import torch
 from ConceptEvidence import colocate, coincidence
+from ConceptPlacement import em_placement_step
 from Layers import Pi4, Sigma4
 from probe_concept_movement import interaction, move, student
 
@@ -87,6 +88,14 @@ def audit(owner):
     for name, balanced in [('centered', False), ('balanced', True)]:
         changed = move(initial, interaction(activity, balanced), .1, 1)
         result['placement'][name] = changed[:2].tolist()
+    em_in = torch.tensor([[0.5, 0.5], [0.5, 1.0]])
+    em_parts = torch.tensor([[False, False], [True, False]])
+    em_delta = torch.tensor([[1.0, 1.0], [-1.0, -1.0]])
+    em_out = em_placement_step(em_in, delta=em_delta, parts=em_parts, rate=0.2)
+    result['placement']['em'] = {
+        'after': em_out.tolist(),
+        'violations': int((em_out[0] > em_out[1]).sum()),
+    }
     return result
 
 

@@ -16946,9 +16946,11 @@ class ConceptualSpace(Space):
         if publish and self.percept_delay:
             self._step_concepts_at_opening(int(a_0.shape[1]), a_0.device)
         inventory = self._field_inventory_rows(a_0.device)
+        pf = getattr(self, '_percept_field', None)
+        reading = pf if (pf is not None and pf.values.shape[1:3] == a_0.shape[1:3]) else None
         field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory,
                                                       packed=hasattr(self, '_cs_field_caps'),
-                                                      reading=getattr(self, '_percept_field', None) if publish else None,
+                                                      reading=reading,
                                                       previous=(a_0.new_zeros(self.nVectors, a_0.shape[1], 2)
                                                                 if publish and self.percept_delay else None))
         self._publish_levels(acts, selected)

@@ -208,3 +208,86 @@ def test_mereological_cube_preserves_asymmetric_graded_parthood():
     torch.testing.assert_close(deg_pw, torch.tensor(1.0))
     assert float(deg_wp) < 0.5
     MereologicalCodes._validate_placement(torch.stack((part, whole)), torch.tensor([1, 1]))
+
+
+def test_em_placement_step_preserves_parthood_under_simultaneous_opposing_forces():
+    """em_placement_step moves toward neighborhood targets while strictly
+    preserving c(part) <= c(whole) even when part and whole are pushed toward
+    each other simultaneously or start inverted."""
+    from ConceptPlacement import em_placement_step
+
+    # 1. Opposite moves on (part, whole): part pushed up, whole pushed down.
+    codes = torch.tensor([[0.50, 0.50], [0.50, 1.00]])
+    parts = torch.tensor([[False, False], [True, False]])
+    delta = torch.tensor([[1.0, 1.0], [-1.0, -1.0]])
+    out = em_placement_step(codes, delta=delta, parts=parts, rate=0.35)
+    assert bool((out >= 0.).all() and (out <= 1.).all())
+    assert bool((out[0] <= out[1]).all())
+
+    # 2. Three-level chain a <= b <= c under mixed opposite deltas.
+    chain = torch.tensor([[0.15, 0.25, 0.20], [0.40, 0.50, 0.45], [0.80, 0.85, 0.90]])
+    chain_parts = torch.tensor([
+        [False, False, False],
+        [True, False, False],
+        [False, True, False],
+    ])
+    chain_delta = torch.tensor([[1.0, 1.0, 1.0], [0.5, -0.5, 0.5], [-1.0, -1.0, -1.0]])
+    chain_out = em_placement_step(chain, delta=chain_delta, parts=chain_parts, rate=0.4)
+    assert bool((chain_out[0] <= chain_out[1]).all())
+    assert bool((chain_out[1] <= chain_out[2]).all())
+
+    # 3. Inverted initial seed resolves into feasible [0, 1]^d ordering.
+    inverted = torch.tensor([[0.8, 0.2], [0.3, 0.9]])
+    fixed = em_placement_step(inverted, parts=parts, rate=0.2)
+    assert bool((fixed >= 0.).all() and (fixed <= 1.).all())
+    assert bool((fixed[0] <= fixed[1]).all())
+
+
+def test_cross_order_codes_option_a_recovers_part_whole_across_orders():
+    """Option A cross_order_codes projects Order-0 and Order-1 concepts down to
+    their shared basic-percept basis without coupling per-order Sigma spaces."""
+    import CodeMereology as CM
+    from basic_fixtures import feature as basic_feature
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+
+    cs = _cs(nS=16, order=3)
+    ids = [cs.new_concept() for _ in range(4)]
+    wheel = _mint_row(cs, 0, ids[0])
+    axle = _mint_row(cs, 0, ids[1])
+    stone = _mint_row(cs, 0, ids[2])
+    car = _mint_row(cs, 1, ids[3])
+    # Connect Order-0 concepts to disjoint promoted basic percepts.
+    basic_feature(cs, wheel, 'ps', 100, size=1.0)
+    basic_feature(cs, axle, 'ps', 101, size=1.0)
+    basic_feature(cs, stone, 'ps', 102, size=1.0)
+    # Connect Order-1 'car' to 'wheel' and 'axle' (excluding 'stone').
+    weigh(cs, cs.add_concept_edge(car, wheel), 0.5)
+    weigh(cs, cs.add_concept_edge(car, axle), 0.5)
+
+    codes = CM.cross_order_codes(cs, [wheel, axle, stone, car])
+    assert codes.shape == (4, 3)
+    c_wheel, c_axle, c_stone, c_car = codes
+    assert bool(CM.part(c_wheel, c_car))
+    assert bool(CM.part(c_axle, c_car))
+    assert not bool(CM.part(c_stone, c_car))
+    assert not bool(CM.part(c_car, c_wheel))
+    torch.testing.assert_close(CM.degree(c_wheel, c_car), torch.tensor(1.0))
+    assert float(CM.degree(c_car, c_wheel).detach()) < 1.0
+    torch.testing.assert_close(CM.degree(c_stone, c_car), torch.tensor(0.0))
+
+
+def test_sparse_sigma4_candidate_init_stays_inside_unit_l1_ball():
+    """Wide non-negative SparseSigma4 candidates start inside the Euclidean L1 ball
+    with unsaturated tanh outputs on uniform mid-level input."""
+    sigma = SparseSigma4(4096, 32, 8, nonlinear=True, n_candidates=16)
+    sigma.negation.scale = 0.
+    assert bool((sigma.candidate_weight >= 0.).all())
+    assert bool((sigma.candidate_against >= 0.).all())
+    total_l1 = (sigma.candidate_weight.detach().sum(1) + sigma.candidate_against.detach().sum(1))
+    assert float(total_l1.mean()) <= 1.0
+    x = torch.full((4096, 1, 1, 2), 0.5)
+    sigma.full_start = 0
+    sigma.candidate_start = 0
+    out = sigma(x, range(4096), range(16), paired=True, presence=True)
+    assert float(out.detach().abs().amax()) < 0.9

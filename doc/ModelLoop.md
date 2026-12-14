@@ -443,25 +443,47 @@ basic events need not be abstract. Application consumes arity and recursion
 consumes time. Neither operation forces a lift.
 
 **Primitive and derived operations.** `part(A, B)` reads “A is part of B.”
-`parts` and `wholes` traverse the cognitive graph. The following equations
-explain the operators, including derived expressions without a chooser entry.
+`parts` and `wholes` traverse the cognitive graph and, where a legal aligned
+comparison domain exists, read structural containment directly on the concept
+codes. The following table distinguishes operations defined on the structural
+codes themselves (and across orders by inverse decoding) from operations that
+must remain graph operations.
 
 For each represented candidate X, read `parts(A)` as the evidence for
 `part(X, A)` and `wholes(A)` as the evidence for `part(A, X)`. Keep the witnesses
 and both evidence lanes when combining or comparing these fields.
 
-| Convenience operation | Definition |
-| --- | --- |
-| `whole(A, B)` | `part(B, A)` |
-| `overlap(A, B)` | Common witnesses of `part(X, A)` and `part(X, B)`. |
-| `underlap(A, B)` | Common witnesses of `part(A, X)` and `part(B, X)`. |
-| `complement(A, B)` | Given `part(A, B)`, the parts of B left after removing A. The second operand is the whole. |
-| `boundary(A, B)` | A and B share a boundary if and only if some whole W has A and B as parts and has no other part. |
-| `connected(A, B)` | A and B overlap or share a boundary. |
-| `internalIdentity(A, B)` | The parts of A and B agree in both directions. |
-| `externalIdentity(A, B)` | The wholes of A and B agree in both directions. |
-| `isomorphicIdentity(A, B)` | `conjunction(internalIdentity(A, B), externalIdentity(A, B))` |
-| `referentialIdentity(A, B)` | A and B are the same reference, or their referents are recursively identical under this rule. |
+**Code-level mereological operations** vs. **graph-level operations**:
+
+- **Code-level operations** (`part`, `whole`, `proper_part`, `degree`, `parts`,
+  `wholes`, `overlap`, `underlap`, `fusion`, `intersection`, `union`): computed
+  within a single order on `[0, 1]^d` placement codes (or dual `[lower_bound,
+  upper_bound]` interval bounds on percepts so coordinatewise containment
+  avoids false inclusions without requiring one orthogonal bit per
+  constituent). Across orders, per-order Σ spaces remain decoupled; **Option A**
+  decodes concepts from any order down through monotone two-channel reverse
+  flow (`CodeMereology.cross_order_codes` / `Salience.reverse_lanes`) onto the
+  common Order-0 / basic-percept basis before comparing containment or graded
+  overlap.
+- **Graph-level operations** (`equal` / node-tying identity, `boundary`,
+  `complement`, immediate vs. transitive constituent links, ordered operand
+  roles, grounded spatial face adjacency): remain structural operations over
+  the cognitive graph and its typed links rather than raw coordinate comparisons
+  on placement codes alone.
+
+| Convenience operation | Kind | Definition |
+| --- | --- | --- |
+| `whole(A, B)` | Code | `part(B, A)` |
+| `overlap(A, B)` | Code | Common witnesses of `part(X, A)` and `part(X, B)`. |
+| `underlap(A, B)` | Code | Common witnesses of `part(A, X)` and `part(B, X)`. |
+| `complement(A, B)` | Graph | Given `part(A, B)`, the parts of B left after removing A. The second operand is the whole. |
+| `boundary(A, B)` | Graph | A and B share a boundary if and only if some whole W has A and B as parts and has no other part. |
+| `connected(A, B)` | Graph / Grounded | A and B overlap or share a boundary (or adjacent unit spatial cells). |
+| `equal(A, B)` | Graph | Equality ties the graph nodes for A and B symmetrically without merging raw placement codes. |
+| `internalIdentity(A, B)` | Graph / Profile | The parts of A and B agree in both directions. |
+| `externalIdentity(A, B)` | Graph / Profile | The wholes of A and B agree in both directions. |
+| `isomorphicIdentity(A, B)` | Graph / Profile | `conjunction(internalIdentity(A, B), externalIdentity(A, B))` |
+| `referentialIdentity(A, B)` | Graph | A and B are the same reference, or their referents are recursively identical under this rule. |
 
 For `boundary`, start with the common wholes given by `underlap(A, B)`. Keep
 each W whose represented constituent parts are exactly A and B. One such W

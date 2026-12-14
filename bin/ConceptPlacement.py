@@ -131,8 +131,105 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None)
 
 
 @torch.no_grad()
+def em_placement_step(codes, *, delta=None, parts=None, wholes=None, rate=0.1):
+    """Order-preserving EM step in [0, 1]^d.
+
+    E-step moves toward neighborhood targets (attraction/repulsion delta plus any
+    part/whole neighborhood centroids). M-step projects each row into the
+    mereological feasibility box [max(parts), min(wholes)] inside [0, 1]^d and
+    reconciles simultaneous opposite moves so existing coordinatewise inclusions
+    c(part) <= c(self) <= c(whole) hold strictly after the step.
+    """
+    codes = codes.clamp(0., 1.)
+    n = len(codes)
+    if not n:
+        return codes
+    rel = None
+    if parts is not None:
+        rel = parts.to(dtype=torch.bool, device=codes.device)
+    if wholes is not None:
+        w_rel = wholes.to(dtype=torch.bool, device=codes.device).T
+        rel = w_rel if rel is None else (rel | w_rel)
+    if rel is not None:
+        rel = rel.clone()
+        rel.fill_diagonal_(False)
+
+    target = codes if delta is None else (codes + float(rate) * delta)
+    # E-step: gentle neighborhood centroid blend over structural parts and wholes.
+    if rel is not None and bool(rel.any()):
+        adj = (rel | rel.T).to(codes)
+        deg = adj.sum(1, keepdim=True)
+        centroid = (adj @ codes) / deg.clamp_min(1.)
+        target = torch.where(deg > 0, (1. - float(rate)) * target + float(rate) * centroid, target)
+    target = target.clamp(0., 1.)
+
+    # M-step: project into [lower, upper] defined by represented parts and wholes.
+    if rel is None or not bool(rel.any()):
+        return target
+    rel_t = rel.T
+    lower = torch.where(rel[..., None], codes[None], 0.).amax(1)
+    upper = torch.where(rel_t[..., None], codes[None], 1.).amin(1)
+    feasible = lower <= upper
+    clamped = target.clamp(lower, upper)
+    midpoint = (0.5 * (lower + upper)).clamp(0., 1.)
+    out = torch.where(feasible, clamped, midpoint).clamp(0., 1.)
+
+    # Reconcile simultaneous part/whole moves that could cross each other, then
+    # sweep upward so out[part] <= out[whole] holds to machine precision.
+    passes = max(2, min(n, 8))
+    for _ in range(passes):
+        max_part = torch.where(rel[..., None], out[None], 0.).amax(1)
+        min_whole = torch.where(rel_t[..., None], out[None], 1.).amin(1)
+        low_v = out < max_part - 1e-7
+        high_v = out > min_whole + 1e-7
+        if not bool((low_v | high_v).any()):
+            break
+        out = torch.where(low_v, 0.5 * (out + max_part), out)
+        out = torch.where(high_v, 0.5 * (out + min_whole), out)
+    for _ in range(min(n, 8)):
+        max_part = torch.where(rel[..., None], out[None], 0.).amax(1)
+        if not bool((out < max_part).any()):
+            break
+        out = torch.maximum(out, max_part)
+    return out.clamp(0., 1.)
+
+
+def _same_order_mereology(owner, store, order, at, start, width):
+    """Boolean [n, n] (parts, wholes) masks from nonnegative same-order Sigma edges."""
+    n = len(at)
+    empty = torch.zeros((n, n), dtype=torch.bool, device=at.device)
+    orders = getattr(store, 'orders', ())
+    layer = getattr(owner, 'order_zero', None) if order == 0 else (orders[order - 1] if 0 < order <= len(orders) else None)
+    if layer is None or not getattr(layer, 'nnz', 0):
+        return empty, empty
+    lookup = at.new_full((width,), -1)
+    lookup[at - start] = torch.arange(n, device=at.device)
+    pairs = at.new_tensor(layer._host_view()[2])
+    targets, cols = pairs.T
+    # Targets in this order correspond to global rows [start, start + width).
+    t_local = targets
+    c_local = cols - start
+    valid = (t_local >= 0) & (t_local < width) & (c_local >= 0) & (c_local < width)
+    if not bool(valid.any()):
+        return empty, empty
+    ti = lookup[t_local.clamp(0, width - 1)]
+    ci = lookup[c_local.clamp(0, width - 1)]
+    places = layer._host_view()[4]
+    if getattr(layer, 'four_routes', None) is not None:
+        w = layer.four_routes.detach().index_select(0, places.to(layer.four_routes.device))[:, 0, 0].to(at.device)
+    else:
+        w = layer.w(occupied_only=True).to(at.device)
+    keep = valid & (ti >= 0) & (ci >= 0) & (ti != ci) & (w > 0)
+    if not bool(keep.any()):
+        return empty, empty
+    parts = empty.clone()
+    parts[ti[keep], ci[keep]] = True
+    return parts, parts.T
+
+
+@torch.no_grad()
 def opening_moves(owner, activity, present, *, rows=None):
-    """Shared Sigma parents collect, distinct Pi products disperse."""
+    """Shared Sigma parents collect, distinct Pi products disperse, preserving parthood."""
     from util import TheXMLConfig
     table = positions(owner)
     rate = float(TheXMLConfig.space('ConceptualSpace', 'placementRate'))
@@ -142,7 +239,7 @@ def opening_moves(owner, activity, present, *, rows=None):
     store = owner._concept_allocator.layer(0)
     occupied = sorted(store._tensor_row_keys)
     frozen = owner._frozen_rows()
-    # The unit-direction geometric update must stay float32 under AMP autocast.
+    # The geometric update must stay float32 under AMP autocast.
     with torch.autocast(device_type=table.device.type, enabled=False):
         strength = activity.detach().to(table.dtype).relu() * present[None, :, None, None].to(table)
         if rows is not None:
@@ -169,10 +266,11 @@ def opening_moves(owner, activity, present, *, rows=None):
             original = table.index_select(0, at).clamp(0., 1.)
             profiles = _profiles(store, order, at, start - width, width, table)
             delta = _motion(original, weights, *profiles)
+            parts, wholes = _same_order_mereology(owner, store, order, at, start - width, width)
             writable = torch.tensor([row not in frozen for row in block], device=table.device)
             observed = selected.any((1, 2, 3)) & writable
             move = observed & weights.gt(0).any(0) & delta.ne(0).any(1)
-            moved = (original + rate * delta).clamp(0., 1.)
+            moved = em_placement_step(original, delta=delta, parts=parts, wholes=wholes, rate=rate)
             moves.append((at, moved, move, observed))
     return moves
 

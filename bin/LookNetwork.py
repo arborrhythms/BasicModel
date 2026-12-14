@@ -483,9 +483,9 @@ class LookNetwork(_CodebookBank, nn.Module):
 
         self.first = nn.Linear(encoding.fields_width, self.width, device=device)
         if self.concept_dim > 0:
-            self.ask = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
+            self.ask = nn.Linear(self.width, self.concept_dim, bias=True, device=device)
             self.ask_bias = nn.Parameter(self.first.weight.new_zeros(1))
-            self.ask_against = nn.Linear(self.width, self.concept_dim, bias=False, device=device)
+            self.ask_against = nn.Linear(self.width, self.concept_dim, bias=True, device=device)
             self.ask_against_bias = nn.Parameter(self.first.weight.new_zeros(1))
         else:
             self.ask = nn.Linear(self.width, self.rows, device=device)

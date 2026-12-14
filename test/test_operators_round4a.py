@@ -43,8 +43,10 @@ def test_one_presentation_updates_detached_context_at_the_close(eager_reading, m
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms
         nominated_forms(model, texts)
-        with torch.no_grad():
-            model.forward(model.inputSpace.prepInput(texts))
+        opt = torch.optim.SGD(model.parameters(), lr=0.0)
+        batch = model.inputSpace.prepInput(texts)
+        for _ in range(2):
+            model.runBatch(batch_override=(batch, batch), batchSize=len(texts), optimizer=opt, train=True)
         derived = model._concept_owner().similarity_codebook.mereology
         assert derived.context_width == 128 and derived.meaning_pairs == 64 and derived.meaning_ones == 3
         context = derived.context_audit()
@@ -53,7 +55,13 @@ def test_one_presentation_updates_detached_context_at_the_close(eager_reading, m
         owner = model._concept_owner()
         places = {owner._concept_row_of(cid) for cid, kinds in owner._concept_allocator.symbol_types.items()
                   if 'place' in kinds}
-        assert len([item for item in context if item["row"] not in argument_rows | places]) == 4
+        candidates = {
+            owner.order_slice(sigma.candidate_order)[0] + sigma.full_start + k
+            for sigma in (owner.order_zero, *owner._concept_allocator.layer(0).orders)
+            if hasattr(sigma, 'full_start')
+            for k in range(sigma.n_candidates)
+        }
+        assert len([item for item in context if item["row"] not in argument_rows | places | candidates]) == 4
         for record in context:
             assert record['direction_norm'] > 0.
             if record['row'] not in argument_rows:

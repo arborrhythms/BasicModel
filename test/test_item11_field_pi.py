@@ -125,4 +125,6 @@ def test_upper_sigma_loss_reaches_field_candidate_on_a_packed_read(monkeypatch):
     torch.testing.assert_close(output[0, :, 0, 0], torch.tensor([.625, .125]).tanh())
     output.sum().backward()
     assert pi.candidate_weight.grad[0, 0].abs() > 0
-    assert store.sigma_of(green)[1].value.grad.abs().sum() > 0
+    sigma = store.sigma_of(green)[1]
+    param = sigma.four_routes if sigma.four_routes is not None else sigma.value
+    assert param.grad.abs().sum() > 0
