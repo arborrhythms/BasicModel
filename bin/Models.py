@@ -2946,8 +2946,15 @@ class BaseModel(Mereology, nn.Module):
         drawn = strength(self, total_loss) if drawn is None else drawn
         measure(self, costs, optimizer, reconstruction_strength=drawn)
         from GradientProjection import backward
-        backward(self, costs, optimizer, drawn,
-                 scale=1. if amp_scaler is None else amp_scaler.get_scale())
+        scale = 1. if amp_scaler is None else amp_scaler.get_scale()
+        backward(self, costs, optimizer, drawn, scale=scale)
+        if getattr(getattr(getattr(self, 'inputSpace', None), 'data', None), 'has_supervised_outputs', False):
+            # A motor inverse scales gradients reciprocally with the input
+            # weights. Keep an early answer from replacing the entire
+            # receptive field with its own few spelling columns.
+            sigma = getattr(self._concept_owner(), 'order_zero', None)
+            if hasattr(sigma, 'bound_motor_gradients'):
+                sigma.bound_motor_gradients(scale)
         self._single_backward_calls = getattr(self, '_single_backward_calls', 0) + 1
 
     def getOptimizer(self, lr=None):

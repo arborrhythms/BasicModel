@@ -58,3 +58,29 @@ def test_motor_inverse_keeps_a_small_full_row_command():
     torch.testing.assert_close(result, torch.tensor([[1.], [0.]]))
     result.sum().backward()
     assert torch.isfinite(command.grad).all()
+
+
+def test_motor_gradient_limit_scales_with_amp_and_preserves_nonfinite():
+    from SigmaPi4 import SparseSigma4
+    sigma = SparseSigma4(4, 2, 2, symbols=None, n_candidates=2)
+    for param in (sigma.candidate_weight, sigma.candidate_against):
+        param.grad = torch.tensor([[1., -1., .125, float('inf')]] * 2)
+    sigma.bound_motor_gradients(2.)
+    for param in (sigma.candidate_weight, sigma.candidate_against):
+        torch.testing.assert_close(param.grad, torch.tensor([[.25, -.25, .125, float('inf')]] * 2))
+
+
+def test_single_word_credit_can_stop_after_a_stroke_and_learn_silence():
+    logits = torch.zeros(2, 3, 3, requires_grad=True)
+    actions = torch.tensor([[2, 0, 1], [0, 1, 1]])
+    columns = dict(logits=logits, action=actions, failed=torch.zeros_like(actions).bool())
+    model = NS(languageSpace=NS(TREE_OPERATORS=('act',)), round_reverse_rules=False,
+               _sentence_answer_questions=('name', ''),
+               inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
+    path = NS(_motor_output=True, _round_count=3, model=model, round_column=columns.get,
+              walk=NS(chooser=NS(fragment_kinds=())), present=torch.ones(2, dtype=torch.bool))
+    Attends.emission_loss(path).sum().backward()
+    assert logits.grad[0, 0, 2] < 0
+    assert (logits.grad[0, 1:, 1] < 0).all()
+    assert (logits.grad[1, :2, 1] < 0).all()
+    assert not logits.grad[1, 2].any()

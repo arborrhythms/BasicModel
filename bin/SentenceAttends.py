@@ -1596,16 +1596,26 @@ class Attends:
         act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
         logits = self.round_column('logits').float()
         action = self.round_column('action')
-        finished = action.eq(1) | (action.eq(act) & ~self.round_column('failed'))
-        prefix = finished.long().cumsum(1) == finished.long()
+        done = action.eq(1)
+        live = done.long().cumsum(1) == done.long()
+        painted = action.eq(act) & ~self.round_column('failed')
+        before = painted.long().cumsum(1) - painted.long()
         emit, stop = logits[..., act], logits[..., 1]
-        eligible = prefix & torch.isfinite(emit) & torch.isfinite(stop) & (action >= 0)
+        eligible = live & torch.isfinite(emit) & torch.isfinite(stop) & (action >= 0)
         answers = [self.model.inputSpace.data.what(q) for q in self.model._sentence_answer_questions]
-        targets = action.new_tensor([a.available and a.what is not None and
-            not (isinstance(a.what, str) and not a.what) for a in answers], dtype=torch.bool)
-        eligible &= (targets & self.present)[:, None]
-        loss = -torch.log_softmax(logits, dim=-1)[..., act]
-        return torch.where(eligible, loss, 0.).sum(1) / eligible.sum(1).clamp_min(1)
+        values = [a.what if a.available else None for a in answers]
+        # One unbroken lexical unit has a single motor place. Longer
+        # answers retain prefix scoring for the number of strokes.
+        silent = action.new_tensor([isinstance(v, str) and not v for v in values], dtype=torch.bool)
+        single = action.new_tensor([isinstance(v, str) and v.isalnum() for v in values], dtype=torch.bool)
+        supplied = action.new_tensor([v is not None for v in values], dtype=torch.bool)
+        eligible &= (supplied & self.present)[:, None]
+        logp = torch.log_softmax(logits, dim=-1)
+        def cost(mask, column):
+            mask = mask & eligible
+            return -torch.where(mask, logp[..., column], 0.).sum(1) / mask.sum(1).clamp_min(1)
+        return (cost((before == 0) & ~silent[:, None], act)
+                + cost(silent[:, None] | ((before > 0) & single[:, None]), 1))
 
     @torch.no_grad()
     def _answer_returns(self, construction, charge):
