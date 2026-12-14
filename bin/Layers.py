@@ -8832,7 +8832,7 @@ class SelectedSigma(Layer):
         target = torch.searchsorted(slots, torch.where(held, nS + unique.repeat_interleave(most), none))
         terms = (read * coefficients[..., 0, :] if filtered_presence
                  else (read[..., None] * coefficients).sum(-2))
-        return symbols.new_zeros(len(slots), *symbols.shape[1:]).index_add(0, target, terms)
+        return symbols.new_zeros(len(slots), *symbols.shape[1:]).index_add(0, target, terms.to(symbols))
 
     def back_lanes(self, sums, active_rows, known=None):
         """Transpose a concept's two residuals onto the lower-order input lanes.

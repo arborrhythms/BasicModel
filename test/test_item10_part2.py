@@ -188,6 +188,22 @@ def test_ledger_reuse_does_not_rebind_pinned_root():
     assert links.sigma_occ[0, 0, 1] == 1
 
 
+@pytest.mark.parametrize('empty_pairs', [True, False])
+def test_pile_sums_preserves_bfloat16_under_autocast(empty_pairs):
+    from SigmaPi4 import SparseSigma4
+    sigma = SparseSigma4(4, 2, 2)
+    if not empty_pairs:
+        sigma.select([0], [(0, 1)])
+    symbols = torch.ones(sigma.nSlots + 1, 2, 2, 2, dtype=torch.bfloat16)
+    slots = torch.arange(sigma.nSlots + 1, dtype=torch.long)
+    unique = torch.arange(2, dtype=torch.long)
+    with torch.autocast('cpu', dtype=torch.bfloat16):
+        out = sigma._pile_sums(symbols, slots, unique, filtered_presence=False)
+    assert out.dtype == torch.bfloat16
+    assert out.shape == (len(slots), 2, 2, 2)
+    assert torch.isfinite(out).all()
+
+
 def test_form_witnesses_stay_on_device_until_close(monkeypatch):
     from Layers import RadixLayer
     radix = RadixLayer(4, initial_cap=16, promotion_threshold=2)
