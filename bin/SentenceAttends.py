@@ -957,9 +957,17 @@ class Attends:
 
         # The motor network reads exactly the live state and the shared
         # encoding. Only the canvas placement uses the cursor and grid.
+        articulation = self.articulation
+        if articulation is not None:
+            # An admitted word can be selected only once read into STM.
+            # The visual cue already occupies its native sensory row.
+            decisions = inputs.history.decisions
+            taken = decisions['pushed'][..., None] & (decisions['word'][..., None] == s.word_slots)
+            articulation = articulation.with_reading(taken.any(0))
         stroke = s.motor_network.stroke(
             owner, cog, encoded=encoded, count=painted[3], capacity=painted[0].shape[1],
             acting=acting, text_grid=s.motor_text_grid,
+            articulation=articulation,
         )
         return paint_canvas(painted, stroke)
 
@@ -1232,7 +1240,7 @@ class Attends:
             return column.index_copy(0, turn, value[None])
 
         def _body_step(loop_state, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
-                       has_tree=True, has_reverse=True):
+                       has_tree=True, has_reverse=True, has_stroke=True):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry = loop_state
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded = scheduled
             state = object.__new__(SentenceReading)
@@ -1304,7 +1312,7 @@ class Attends:
                 word_at = torch.where(pushing, word, word_at)
             if has_tree:
                 names = self.model.languageSpace.TREE_OPERATORS
-                if buffer.painted is not None and ('act' in enabled_tree):
+                if has_stroke and buffer.painted is not None and ('act' in enabled_tree):
                     acting = tree == names.index('act')
                     buffer = buffer._replace(
                         painted=self._act(inputs, acting, buffer.painted,
@@ -1492,7 +1500,8 @@ class Attends:
                 loop_out = _body_step(
                     loop_out, has_look=len(rows.nonzero()), has_push=len(push.nonzero()),
                     has_word_rule=len(word_rules), has_close_rule=len(close_rules),
-                    has_tree=len((tree >= 0).nonzero()), has_reverse=len((reverse >= 0).nonzero()))
+                    has_tree=len((tree >= 0).nonzero()), has_reverse=len((reverse >= 0).nonzero()),
+                    has_stroke=s.has_act and len((tree == self.model.languageSpace.TREE_OPERATORS.index('act')).nonzero()))
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry = loop_out
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
         # ``ℓ_0`` (the cover is zero) where nothing was remembered.
@@ -1584,11 +1593,12 @@ class Attends:
             record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
 
     def silent_emission_loss(self):
-        """Bootstrap voluntary act on pre-stroke rounds of non-silent supervised answers.
+        """Credit a first attempt on non-silent supervised answers.
 
-        Leaves round 0 free to look when input words are present (applying from
-        round 1 onward, or round 0 on wordless/visual cues or premature done),
-        turns off once any stroke is painted (before > 0), and never forces done.
+        Blind text responses teach looking. A successful look or wordless
+        cue allows emission credit. If a stroke failed to improve on
+        silence, spread that credit among the other legal options instead.
+        No target or correction enters inference.
         """
         if not self._motor_output or not self._round_count or self._painted is None:
             return None
@@ -1612,8 +1622,10 @@ class Attends:
         has_words = (walk_state.live.any(-1)[:, None]
                      if walk_state is not None and getattr(walk_state, 'live', None) is not None
                      else torch.zeros_like(done))
-        idx = torch.arange(eligible.shape[1], device=eligible.device)[None]
-        ready = (idx > 0) | ~has_words | done
+        observed = action.eq(0) & ~failed
+        unseen = has_words & (observed.long().cumsum(1) == observed.long())
+        premature = unseen & (done | painted) & torch.isfinite(logits[..., 0])
+        ready = ~unseen | premature
         eligible = eligible & (non_silent & self.present)[:, None] & (before == 0) & ready
         if not bool(eligible.any()):
             return None
@@ -1622,8 +1634,20 @@ class Attends:
         max_l = logits.masked_fill(~legal, -1e30).amax(-1, keepdim=True)
         shifted = torch.where(legal, logits - max_l, 0.)
         log_z = torch.where(legal, shifted.exp(), 0.).sum(-1, keepdim=True).clamp_min(1e-30).log()
-        logp_act = shifted[..., act] - log_z[..., 0]
-        return -torch.where(eligible, logp_act, 0.).sum(1) / eligible.sum(1).clamp_min(1)
+        logp_target = torch.where(premature, shifted[..., 0], shifted[..., act]) - log_z[..., 0]
+        # A sampled stroke no better than silence supplies no positive
+        # evidence for repeating that action. Keep exploring legal choices.
+        charge = getattr(self, '_answer_charge', None)
+        if charge is not None:
+            missed = painted.any(1) & (charge.detach() >= self.model.languageSpace.not_trying_cost)
+            explore = missed[:, None] & ~premature
+            alternatives = legal.clone()
+            alternatives[..., act] = False
+            explore = explore & alternatives.any(-1)
+            mean_logp = (torch.where(alternatives, shifted, 0.).sum(-1) /
+                         alternatives.sum(-1).clamp_min(1) - log_z[..., 0])
+            logp_target = torch.where(explore, mean_logp, logp_target)
+        return -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
 
     @torch.no_grad()
     def _answer_returns(self, construction, charge):
@@ -1665,6 +1689,14 @@ class Attends:
         # Illegal no-ops pay their round cost. They cannot earn the
         # improvement from later operators that actually ran.
         sampled = (self.round_column('proposal') > 0) & ~failed
+        # Before the first successful look, even an unrelated stroke
+        # replaces the untouched canvas's noise. Reward improvement over
+        # emitted silence there, not the magnitude of the noise floor.
+        walk_state = getattr(self, '_walk_state', None)
+        if walk_state is not None and getattr(walk_state, 'live', None) is not None:
+            unobserved = walk_state.live.any(-1, keepdim=True) & ((action.eq(0) & ~failed).cumsum(1) == 0)
+        else:
+            unobserved = torch.zeros_like(painted)
         for length in range(int(total.max())):
             used = (before == length) & (total > length) & available[:, None] & sampled
             if not bool(used.any()):
@@ -1675,7 +1707,7 @@ class Attends:
             error = self.model._output_target_cost(with_field(self.model, rendered, prefix), values)
             base = (scale * error)[:, None]
             if length == 0 and spells:
-                base = torch.where(painted, base, base.clamp_max(float(scale)))
+                base = torch.where(painted & ~unobserved, base, base.clamp_max(float(scale)))
             delta = torch.where(used, charge.float()[:, None] - base, delta)
         silent_done = (total == 0) & first_done & available[:, None] & sampled
         delta = torch.where(silent_done, charge.float()[:, None], delta)
@@ -1893,6 +1925,9 @@ class Attends:
         # accepted. Otherwise replay=-1 would sample an extra delimiter.
         if self.supplied is not None and not getattr(self.supplied, 'names_delimiters', False):
             live = live & ~state.delimiters
+        from Articulation import opening
+        self.articulation = (opening(model, concepts, live) if has_act and getattr(model, "answers_text", False)
+                             and getattr(model, 'motor_network', None) is not None else None)
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
@@ -2140,8 +2175,11 @@ class Attends:
         if record is not None:
             rounds = rounds._replace(seats=seated(record, attention.percepts)[..., 0].to(rounds.seats))
             encoded = encoded._replace(proprio=rounds.seats.to(encoded.proprio))
+        scores = attention.scores
+        if self.articulation is not None and buffer.painted is not None:
+            scores = self.articulation.menu(chooser, scores, buffer.painted, left, buffer.unit >= 0)
         rounds, operator, rows, rule, push, tree = rounds.choose(
-            chooser, attention.scores, left, rules=rules,
+            chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec)
         return rounds, left, operator['fragment'], rows, rule, push, tree, operator['failed'], operator['reverse'], encoded

@@ -113,6 +113,7 @@ class MotorNetwork(nn.Module):
         self.tail_scale = nn.Parameter(torch.zeros(8))
         self.proprio_scale = nn.Parameter(torch.zeros(encoding.proprio_width))
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
+        self.selection = nn.Parameter(torch.zeros(self.rows, 2))
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         self.previous_gain = nn.Parameter(torch.zeros(self.query_width))
@@ -262,7 +263,7 @@ class MotorNetwork(nn.Module):
                                      capacity=capacity, text_grid=text_grid, native_unit=native_unit, return_pressure=return_pressure)
 
     def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
-               text_grid=None):
+               text_grid=None, articulation=None):
         """Render one motor brush stroke ``(percepts [B,1,A], activity
         [B,1,A], where [B,1,W])``, for the rows ``acting`` and for no
         other."""
@@ -293,6 +294,8 @@ class MotorNetwork(nn.Module):
             motor_concepts = motor_concepts[:, :n_vectors]
         lit = reverse(owner, motor_concepts.transpose(0, 1), rows, charted=True, present_only=True)
         activity = lit.amax(2)
+        if articulation is not None:
+            activity = articulation.activity(activity)
         percepts, strength = strongest(rows, activity)
         # Keep the chosen addresses even at zero pressure. The cursor and
         # time band record an executed stroke independently of its intensity.

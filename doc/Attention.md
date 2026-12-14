@@ -70,7 +70,9 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## `act`
 
-`act` is the motor network. `MotorNetwork.stroke` weighs the symbols of the live cognitive state into concept activations, and from those gives percepts on the motor canvas. Its hidden state reads the shared encoding and has no encoder of its own: `first` over the fields' summaries, `tail_proj` over the tail seats (with their gradient), `stm_proj` over the STM embedding and `proprio_proj` over the proprioceptive rows, the three projections starting at zero, and the canvas cursor. The place of its own last stroke and the place of the last look reach it on proprioception's `stroke` and `where` rows and by no other way, so at the zero start of `proprio_proj` neither changes the stroke.
+`act` is the motor network. `MotorNetwork.stroke` weighs the symbols of the live cognitive state into concept activations and projects these to percepts on the motor canvas. Its Sigma–Pi stages use the shared encoding with trainable scales for the tail, STM and proprioceptive coordinates. The motor cursor places the stroke.
+
+[Articulation](../bin/Articulation.py) supplies a second source of evidence for seated words. Each word learns a gain for its own response and a gain for other words in its context. The strongest remaining drive changes the log odds of looking, pushing, acting or finishing according to the unread words and pending unit. These adjustments start at zero. The ordinary chooser still selects the action. A text stroke needs a push of the corresponding word to use this projection. A single intensity can supply the same coordinates through an unambiguous reciprocal definition. A stroke spends evidence at the addresses it painted. The output objective grades these gains after rendering, including on trials where the chooser made no stroke.
 
 ## Optimizer ownership
 

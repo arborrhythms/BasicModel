@@ -23119,6 +23119,9 @@ class BasicModel(BaseModel):
                     looks._answer_charge = (parts[:, 2] if path.construction is not None
                                             and getattr(self, '_sentence_answer_questions', None) else None)
                     looks._answer_construction = path.construction
+                    if looks._answer_charge is not None and getattr(looks, 'articulation', None) is not None:
+                        path.registry.add('output.articulation', looks.articulation.loss(self),
+                                          category='output', objective='output', side='A')
                     if looks._answer_charge is not None and self.languageSpace.learned_legality:
                         emission = looks.silent_emission_loss()
                         if emission is not None:
@@ -23139,6 +23142,11 @@ class BasicModel(BaseModel):
                             chance, correction, credited[1], credited[0])
                         self._last_clause_score_function = details
                         if policy.requires_grad:
+                            # MAX_N ranks complete paths. Restore answer units
+                            # for the policy update so the ranking multiplier
+                            # cannot drown out entropy and emission credit.
+                            if looks._answer_charge is not None:
+                                policy = policy / self.languageSpace.not_trying_cost
                             path.registry.add(
                                 'output.clause_score_function', policy, category='output',
                                 objective='chooser', side='A')
