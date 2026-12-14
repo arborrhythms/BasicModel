@@ -84,3 +84,40 @@ def test_single_word_credit_can_stop_after_a_stroke_and_learn_silence():
     assert (logits.grad[0, 1:, 1] < 0).all()
     assert (logits.grad[1, :2, 1] < 0).all()
     assert not logits.grad[1, 2].any()
+
+
+def test_naming_requires_repeated_mutually_unique_partners(monkeypatch):
+    import GroundedSequence as sequence
+    from Memory import SYMBOL
+
+    assigned = []
+    owner = NS(_word_definition_ids=lambda: {10, 11},
+               _concept_allocator=NS(brought={20: 20, 21: 21}),
+               basic_percepts=NS(is_value=lambda atom: True),
+               concept_id_at_row=lambda row: row,
+               definitions=NS(objects=lambda word: (), words=lambda obj: ()),
+               interpret=NS(define=lambda word, obj: assigned.append((word, obj))))
+    pairs = {}
+    store = NS(parts=NS(transition_rows=lambda: pairs.keys(), reference_pairs=lambda rows: pairs),
+               index_of_row=lambda name: name, referent=torch.tensor([[SYMBOL, i] for i in range(22)]))
+    model = NS(_concept_owner=lambda: owner, symbolSpace=NS(ltm_store=store))
+    monkeypatch.setattr(sequence, 'observed', lambda model: (20,))
+
+    def practice(edges):
+        pairs.clear()
+        pairs.update({i: ((None, a), (None, b)) for i, (a, b) in enumerate(edges)})
+        sequence.consolidate_naming(model)
+
+    repeated = [(10, 20), (20, 10)] * 2
+    practice(repeated[:-1])
+    practice(repeated + [(11, 20)])
+    practice(repeated + [(10, 21)])
+    owner._online_learning_frozen = True
+    practice(repeated)
+    owner._online_learning_frozen = False
+    owner.definitions.objects = lambda word: (21,)
+    practice(repeated)
+    assert not assigned
+    owner.definitions.objects = lambda word: ()
+    practice(repeated)
+    assert assigned == [(10, 20)]
