@@ -75,13 +75,18 @@ Questions, with what the code says and what is not measured:
    [Open issues](#open-issues)). Once the policy puts its weight on `done`, its own
    draws rarely try a longer path. Not measured: the entropy of the first
    rounds during training, and which operator the one round takes.
-3. **Control still to read:** an untrained model with `done` and `act`
-   raised, to tell what training did from what the raised `done` did.
+3. **Control, read:** an untrained model with `done` and `act` raised still
+   takes 12.0 rounds a sentence and reads 1.30 sentences/s. Raising `done`
+   does not shorten the loop; training does.
+4. **The GPU agrees.** On MPS Inductor (max-autotune, AMP off), eight epochs
+   and 4,056 cases: 1.22 to 2.89 sentences/s, 12.0 rounds to 1.0, no chart
+   row gained.
 
 ## Open issues
 
 Defects not yet closed on `main` (remove each line when its regression passes on `main`):
 
+- **MPS training and checkpoints at `d4225f41d3`** ([receipt](doc/Testing.md#does-training-raise-sustained-speed-2026-12-14)): training under bf16 stops with `index_copy_()` BFloat16 against Float in `Spaces._compose_at_rows`; two lessons of the first epoch fail to compile a generated Metal kernel under Inductor; and a checkpoint saved with `MODEL_AMP=off` is refused by `load_weights(require_match=True)` under bf16, MPS eager and CPU (buffers 11 wide in the file, 20 in the model).
 - **No entropy or exploration term in the compose chooser's credit (flagged 2026-12-14):** none was found in `SentenceAttends.py`, `AttentionNetwork.py`, `SentencePath.py`, `RootExecution.py`, `LookNetwork.py` or `Teacher.py`; `Language.py` and `Models.py` hold only cross entropy. Training draws at `composeTemperature` 1 from the policy itself, and after 1,545 lesson cases the loop takes one operator and `done` on every sentence ([measurement](doc/Testing.md#does-training-raise-sustained-speed-2026-12-14), [review questions](#for-gemini-review-2026-12-14)).
 - **Mental age ceiling at `0.70` / voluntary `act()` echo & reciprocal naming open:** Voluntary `act()` emission (`age 1.00`) and word↔intensity reciprocal naming (`age 1.50`) remain below threshold (`probe_word_object.py` Order-0 matched vs. unmatched `0.7745 vs. 0.7774` normalized).
 - **Item 1.0 speed and remaining host reads** — [December 14 CPU checks](doc/Testing.md#2026-12-14--item-10-cpu-batch-and-compiler-checks) on `codex/item10-b8-compiler` from `8fede29ed7`: 65 passed. B=8 bf16 CPU Inductor completed both steady bricks with zero new graphs at 0.113 sent/s. Eager B=4 and B=8 measured 1.048 and 0.633 sent/s. B=8 eager host reads fell from 3,681 to 1,941. Remaining work includes role-mask conversions, eager dispatch and reachability, inverse solver selection, sparse publication and accelerator verification of checkpoint replay, multi-brick reset and the ≥10 sent/s target.

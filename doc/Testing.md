@@ -1828,8 +1828,57 @@ The trained model takes one round and then `done` on every sentence, where
 the untrained one takes twelve. No chart row improved and one fell to
 nothing, so the rounds were not replaced by accurate parses: the loop
 stopped. No operator failed before or after, so there was no bad grammar
-to save. Not separated here: the untrained state has no `done` to choose,
-because `begin_echo_lesson` raises it for the training pass.
+to save.
+
+**Control.** An untrained model with `done` and `act` raised by
+`begin_echo_lesson`, measured the same way on CPU, still takes 12.0 rounds
+a sentence (0.743 s a sentence in the probe) and reads 1.3041 sentences/s
+(783 unique sentences, 0 repeated, stages 15..100, peak RSS 3,572,547,584
+bytes). Making `done` available does not shorten the loop. Training does.
+
+**GPU with Inductor.** `BASICMODEL_DEVICE=mps MODEL_COMPILE=inductor
+MODEL_COMPILE_MODE=max-autotune MODEL_AMP=off`, the same commit and machine,
+no thread limit. The training pass ran eight epochs: 4,056 cases in
+2,466.71 s (2,846.55 s for the process, peak RSS 5,885,411,328 bytes).
+Peak RSS is host memory and does not count what the GPU holds;
+`mps_alloc_bytes` was 919,491,840 untrained and 919,549,440 trained.
+
+| MPS, Inductor, max-autotune, AMP off | Untrained | Trained |
+| --- | ---: | ---: |
+| Attained `age` | 0.0 | 0.0 |
+| Chart rows passed | 0 of 26 | 0 of 26 |
+| `recognise a form` | 4 of 8 | 0 of 8 |
+| `chart_speed` (161 sentences) | 1.19 sentences/s | 2.36 sentences/s |
+| Sustained `sentences_per_second` | 1.2166 | 2.8856 |
+| `sentences` / `unique_sentences` / `repeated` | 730 / 730 / 0 | 1,732 / 1,732 / 0 |
+| `first_stage..last_stage` | 15..100 | 15..100 |
+| `peak_rss_bytes` | 925,466,624 | 2,104,328,192 |
+| Compose rounds a sentence (60 sentences) | 12.0 | 1.0 |
+| Failed operators a sentence | 0 | 0 |
+| Seconds a sentence in that probe | 0.796 | 0.414 |
+
+The GPU repeats the CPU's result with a different build and more
+training: 2.4 times the speed, one round a sentence, no row gained. At
+this size the GPU is slower than one CPU thread on both sides. With the
+default bf16 the untrained model read 1.2421 sentences/s on the GPU (746
+unique sentences, peak RSS 960,282,624 bytes).
+
+**Defects met on the GPU**, none repaired here:
+
+- Training under the default bf16 stops in its first sentence:
+  `index_copy_(): self and source expected to have the same dtype, but got
+  (self) BFloat16 and (source) Float`, from `Spaces._compose_at_rows` under
+  `FamiliarTier.open_sentence`. The pass above therefore trained with
+  `MODEL_AMP=off`.
+- In the first epoch `one word` and `recognise a form` each failed with an
+  `InductorError` (`SyntaxError: failed to compile` a generated Metal
+  kernel), so that epoch taught 451 cases. The other seven taught all 515.
+- The checkpoint saved with `MODEL_AMP=off` loads only with
+  `MODEL_AMP=off` on MPS Inductor. With bf16, with `MODEL_COMPILE=eager` on
+  MPS, and on CPU, `load_weights(require_match=True)` refuses it: buffers
+  such as `perceptualSpace.percept_expectation.context_mean` and
+  `conceptualSpaces.0.unit_delay_percepts` are 11 wide in the file and 20
+  in the model.
 
 ## Mental age and sustained speed on CPU, 2026-12-14
 
