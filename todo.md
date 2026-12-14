@@ -36,11 +36,10 @@ Current countdown milestone: **Item 1.1** (Items **1.4, 1.35, 1.3, 1.25, 1.2, an
 
 ### Assigned to Claude (Testing, Verification & Small Targeted Fixes)
 
-1. **Small isolated fixes & stale-fixture cleanup:**
-   - `test_item18_trust.py::test_55` (Sleep LTM forgetting contract under `Forgetting.serving_pass` removal).
-   - `ModifierLayer` MPS device placement in `test_operator_catalogue.py::test_modifier_is_a_repeatable_gain_with_an_exact_witness_inverse` and `test_intension_process.py::test_unprocess_and_replay_gradients_train_sigma_and_wording`.
-   - `ParseForest` `swap` child-recompute (`test_item55_mechanisms.py::test_surface_inverses`) and `test_item12_optimization.py::test_step4_cross_brick_memory_carries_across_successive_bricks` (`SourceOrder` omitted words).
-   - Residual `test_item17_echo.py` (`read_whole` at `ROUNDS=64` `.`-marked `0/19` and retired `walk emitted` assertions) & stale fixtures (`data/games/inventory.json`, `test/fixtures/when-readers-round4a0.json`, `test/comprehension_replay.py`, `test/tetralemma_audit.py`).
+1. **Open after the `f91e47f95a` sweep** ([findings](doc/Testing.md#item-11-full-checkout-cpu-sweeps)):
+   - Missing sentence program since `b6ee83f84e`: a training batch closes at depth 0 in `test_item55_mechanisms.py::test_surface_inverses` and `test_parts_of_speech.py::test_kept_readings_alone_supply_argument_views` (reused by `test_percept_transitivity.py` and `test_retire_mode.py`). Cause open.
+   - `test_intension_process.py::test_reduced_np_preorder_replay_without_stm_address` (both replays choose the same upper row).
+   - `test_item17_echo.py`: three of seven cases fail, one on a non-finite gradient for `attention_network.write.bias`.
 2. **Bounded CPU verification sweeps:** Run default `BASICMODEL_DEVICE=cpu make test` on integrated commits (respecting [Testing](doc/Testing.md) memory caps) and track remaining failure counts against [Testing](doc/Testing.md).
 
 ### Retained by Antigravity (`ArborStudio.local`, MPS Inductor)
@@ -55,7 +54,7 @@ Defects not yet closed on `main` (remove each line when its regression passes on
 - **MPS `B=8` `bf16` Inductor `LookForecast` checkpoint & `refine_over_collected` reset errors (`9f9e496fd3` / `b9ec2c6d30`):** Under `B>4`, checkpointed `reverse(owner, focused, bank_rows)` in `LookForecast.py` raises `CheckpointError`; at `B=4`, `bench_sentence_speed.py` cleared all 6 bricks (`1.796 sent/s` steady `graphs=0`, `0` OOM, `conflicts=0`) and hit `ValueError: the observed field must match the requested field` in `dispatch_per_row_reset -> _commit_autobind_from_stash -> refine_over_collected -> _reverse_presence`.
 - **In-place autograd & `while_loop` aliasing:** `test/test_sentence_path.py` (`GradientProjection.py` / `similarity_codebook.lookup_rows`) and `test/test_peer_pipeline.py::test_functional_stm_state_is_fullgraph_while_loop_safe` (`STMChunks.deposit`).
 - **Lattice/thought gaps:** `exist`/`part`/`is-a`/`has-a` in thought lack LTM/taxonomy reads; `intuit` ignores its operand; `Residual into Attention` (`Attends._choose_round` open-field input); legacy `.forward` grammar cleanup in `data/model.xml` / `XOR_grammar.xml` / `MM_*.xml`.
-- **Historical full-sweep CPU baseline:** `8,270 passed, 2 failed` at `e541a15dc1` ([Testing](doc/Testing.md#item-11-full-checkout-cpu-sweeps)); fresh full CPU sweep pending after latest `b9ec2c6d30` fixes.
+- **Full CPU sweep at `f91e47f95a`:** `8,067 passed, 305 failed, 347 skipped, 7 xfailed, 3 xpassed` of 8,729 ([Testing](doc/Testing.md#item-11-full-checkout-cpu-sweeps), [failures](doc/plans/2026-12-13-cpu-sweep-f91e47f95a.md)); `e541a15dc1` had 2 failed. The stopping gate `test_mm_xor.py::TestMMXorConvergence::test_convergence` fails at the affine plateau (loss 0.2503 against .20), with the grounded, word-boundary and curriculum XOR certificates.
 
 ## Countdown to the full training session
 
