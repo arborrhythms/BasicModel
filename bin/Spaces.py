@@ -16402,7 +16402,8 @@ class ConceptualSpace(Space):
         store = None if alloc is None else alloc._layers.get(0)
         if store is not None and hasattr(store, 'admit_pending'):
             store.admit_pending()
-        if self.__dict__.get('_pending_relations'):
+        if (self.__dict__.get('_pending_relations')
+                and getattr(getattr(self, '_model', None), '_open_sentence_slot', None) is None):
             self.consolidate_pending(optimizer)
         pending = self.__dict__.pop('_pending_scalar_views', ())
         if pending:

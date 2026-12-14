@@ -107,8 +107,67 @@ def test_sleep_trains_seated_layers(relation):
         assert report['presented']['s1' if relation else 's0'] > 0
         assert all(not torch.equal(a, b) for a, b in zip(before, params))
         assert all((s.candidate_against >= 0).all() for s in store.orders)
+        assert all((pi.candidate_weight >= 0).all()
+                   and (pi.candidate_weight.sum(-1) <= 1 + 1e-4).all()
+                   for pi in store.field_pi if pi.n_candidates)
+        assert all(((s.candidate_weight + s.candidate_against).sum(-1) <= 1 + 1e-4).all()
+                   for s in store.orders if s.n_candidates)
     finally:
         model.End()
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_cross_weight_gate_finite_fp32_and_bf16(dtype):
+    from Layers import Layer
+    x = torch.tensor([
+        [4.0, 4.0, 4.0, 4.0],
+        [1e-7, 1e-7, 1e-7, 1e-7],
+        [4.1, 0.2, 0.2, 0.2],
+        [0.0, 0.0, 0.0, 0.0],
+    ], dtype=dtype, requires_grad=True)
+    gate = Layer.cross_weight_gate(x)
+    assert torch.isfinite(gate).all()
+    assert (gate >= 0).all() and (gate <= 1).all()
+    assert torch.allclose(gate[0], torch.ones(4, dtype=dtype))
+    assert gate[2, 0] == 1 and not gate[2, 1:].any()
+    assert not gate[3].any()
+    if dtype == torch.float32:
+        tiny = torch.tensor([[1e-38, 1e-38, 1e-38, 1e-38]], dtype=dtype, requires_grad=True)
+        g_tiny = Layer.cross_weight_gate(tiny)
+        (d_tiny,) = torch.autograd.grad(g_tiny.sum(), tiny)
+        assert torch.isfinite(g_tiny).all() and torch.isfinite(d_tiny).all()
+    (grad,) = torch.autograd.grad(gate.sum(), x)
+    assert torch.isfinite(grad).all()
+
+
+def test_admit_pending_does_not_drain_relations(monkeypatch):
+    from test_item11_joint_candidates import student
+    model = student()
+    try:
+        owner = model._concept_owner()
+        owner.queue_relation(0, 1, row_handle=0, kind='has-a', trust=0.5)
+        model._open_sentence_slot = 0
+        with monkeypatch.context() as guard:
+            guard.setattr(owner, 'consolidate_pending',
+                          lambda *a, **kw: pytest.fail('sentence-close relation consolidation'))
+            owner.admit_pending()
+            assert len(owner.pending_relations()) == 1
+        owner.clear_pending_relations()
+    finally:
+        model._open_sentence_slot = None
+        model.End()
+
+
+def test_bind_and_allocate_concept_default_forest_orders():
+    from TemporaryPools import BindSymbolLinks
+    links = BindSymbolLinks(2, bind_slots=3, width=4)
+    links.forest_order = 5
+    assert not links.sigma_weight.any()
+    _, s_bind = links.bind(0, {'occ_id': 1, 'order': 1}, {'occ_id': 2, 'order': 1})
+    _, s_idea = links.allocate_concept(1, intension=torch.ones(4))
+    assert links.sigma_order[0, s_bind] == 4
+    assert links.sigma_order[1, s_idea] == 5
+    assert not links.sigma_weight[0, 1:].any() and not links.sigma_weight[1, 1:].any()
 
 
 def test_ledger_reuse_does_not_rebind_pinned_root():

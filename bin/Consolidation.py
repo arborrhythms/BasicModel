@@ -575,9 +575,15 @@ class Consolidation:
             # A local SGD step keeps the live optimizer and its gradients intact.
             for parameter, gradient in zip(params, gradients, strict=True):
                 parameter.add_(gradient, alpha=-.01)
-            for sigma, _ in layers[1:]:
-                sigma.candidate_weight.clamp_min_(0)
-                sigma.candidate_against.clamp_min_(0)
+            import CandidateBudget
+            for sigma, pi in layers:
+                if pi.n_candidates and getattr(pi, 'candidate_weight', None) is not None:
+                    pi.candidate_weight.clamp_min_(0)
+                if sigma is not layers[0][0]:
+                    sigma.candidate_weight.clamp_min_(0)
+                    if getattr(sigma, 'candidate_against', None) is not None:
+                        sigma.candidate_against.clamp_min_(0)
+            CandidateBudget.project(cs)
             for kind in kinds:
                 counts[kind] += 1
         return counts

@@ -973,14 +973,16 @@ class Layer(nn.Module):
         one as a single column dominates. Keep the peak unchanged and
         soft-threshold weaker columns, without changing seat addresses.
         """
-        tiny = torch.finfo(mass.dtype).tiny
-        p = mass / mass.sum(-1, keepdim=True).clamp_min(tiny)
+        eps = 2.0 ** -16 if mass.dtype == torch.float32 else 2.0 ** -10
+        p = mass / mass.sum(-1, keepdim=True).clamp_min(eps)
         concentration = (p.square().sum(-1, keepdim=True) - 1 / mass.size(-1)).clamp(0, 1)
         peak = mass.amax(-1, keepdim=True)
         # Leave strong entries (including indexed Pi equivalents) intact.
-        # The ramp spans one to two quarters of the excess peak.
-        cut = (peak * concentration * .25).clamp_min(tiny)
-        return ((mass - cut) / cut).clamp(0, 1)
+        # Dividing by 0.25 * peak (not cut) keeps uniform rows at gate == 1
+        # with bounded slope in both fp32 and bf16.
+        denom = (peak * .25).clamp_min(eps)
+        cut = peak * concentration * .25
+        return ((mass - cut) / denom).clamp(0, 1)
 
     def receptive_weights(self):
         w = self.candidate_weight

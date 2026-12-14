@@ -405,6 +405,8 @@ class BindSymbolLinks(nn.Module):
         self.sigma_kind[s, slot] = self.KIND_BIND
         if order is not None:
             self.sigma_order[s, slot] = max(0, int(order))
+        elif self.forest_order is not None:
+            self.sigma_order[s, slot] = max(0, self.forest_order - 1)
         else:
             o_in = max(int(o1.get("order", -1)), int(o2.get("order", -1)))
             if o_in >= 0:
@@ -421,7 +423,7 @@ class BindSymbolLinks(nn.Module):
         stream: int,
         *,
         intension: Any,
-        order: int = 0,
+        order: Optional[int] = None,
         evidence: Any = (1.0, 0.0),
         where: Any = None,
         when: Any = None,
@@ -439,7 +441,8 @@ class BindSymbolLinks(nn.Module):
         self._clear_slot(s, slot)
         self.sigma_active[s, slot] = True
         self.sigma_kind[s, slot] = self.KIND_IDEA
-        self.sigma_order[s, slot] = max(0, int(order))
+        resolved_order = (0 if self.forest_order is None else self.forest_order) if order is None else int(order)
+        self.sigma_order[s, slot] = max(0, resolved_order)
         self.sigma_refcount[s, slot] = 1
         self.sigma_scheduled_delete[s, slot] = False
         self._append_member(
